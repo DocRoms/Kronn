@@ -15,7 +15,7 @@ const t = (key: string, ...args: (string | number)[]) =>
   args.length > 0 ? `${key}:${args.join(',')}` : key;
 
 vi.mock('../../../lib/I18nContext', () => ({
-  useT: () => ({ t }),
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t }),
 }));
 
 import { RunDetail } from '../RunDetail';
@@ -151,7 +151,7 @@ describe('a run waiting for a provider quota', () => {
       expect(label.toLowerCase()).not.toContain(failure[name].toLowerCase());
       for (const key of [
         'wf.quota.waitingUntil', 'wf.quota.reset', 'wf.quota.parked.noResetTime',
-        'wf.quota.parked.afterDeadline', 'wf.quota.parked.tooManyAttempts',
+        'wf.quota.parked.afterDeadline', 'wf.quota.parked.tooManyAttempts.one', 'wf.quota.parked.tooManyAttempts.other',
         'wf.quota.parked.notResumable', 'wf.quota.resumeHint', 'wf.quota.stepHint',
       ]) {
         expect(locale[key], `${name}:${key}`).toBeTruthy();

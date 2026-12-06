@@ -1271,7 +1271,7 @@ describe('DiscussionsPage', () => {
     // Two runs fold (2 + 1); the question card between them stays.
     const markers = screen.getAllByTestId('orchestration-fold-marker');
     expect(markers).toHaveLength(2);
-    expect(markers[0]).toHaveTextContent("2 message(s) d'orchestration masqué(s)");
+    expect(markers[0]).toHaveTextContent("2 messages d'orchestration masqués");
     expect(markers[0]).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('Review requested for KT-1')).not.toBeInTheDocument();
     expect(screen.queryByText('Execution finished')).not.toBeInTheDocument();

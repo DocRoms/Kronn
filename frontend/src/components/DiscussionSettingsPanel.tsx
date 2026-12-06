@@ -478,12 +478,12 @@ export function DiscussionSettingsPanel({
                 }
               }}
             >
-              <option value="inherit">{t('disc.executionVariableRetention.inherit', variableRetention?.global_days ?? 30)}</option>
+              <option value="inherit">{tp('disc.executionVariableRetention.inherit', variableRetention?.global_days ?? 30)}</option>
               <option value="0">{t('disc.executionVariableRetention.activeRun')}</option>
-              <option value="7">{t('disc.executionVariableRetention.days', 7)}</option>
-              <option value="30">{t('disc.executionVariableRetention.days', 30)}</option>
-              <option value="60">{t('disc.executionVariableRetention.days', 60)}</option>
-              <option value="90">{t('disc.executionVariableRetention.days', 90)}</option>
+              <option value="7">{tp('disc.executionVariableRetention.days', 7)}</option>
+              <option value="30">{tp('disc.executionVariableRetention.days', 30)}</option>
+              <option value="60">{tp('disc.executionVariableRetention.days', 60)}</option>
+              <option value="90">{tp('disc.executionVariableRetention.days', 90)}</option>
             </select>
             <small>{t('disc.executionVariableRetentionHint')}</small>
           </label>

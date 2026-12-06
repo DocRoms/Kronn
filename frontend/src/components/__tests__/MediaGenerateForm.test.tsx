@@ -257,7 +257,7 @@ describe('MediaGenerateForm', () => {
     const { unmount } = render(
       <MediaGenerateForm discussionId="d-1" connections={[connection()]} t={t} />,
     );
-    expect(await screen.findByText('disc.media.estimate:0.0709,3')).toBeInTheDocument();
+    expect(await screen.findByText('disc.media.estimate.other:3,0.0709')).toBeInTheDocument();
     unmount();
 
     // A model billed nothing yet must read as unknown, not as free.
@@ -361,7 +361,7 @@ describe('MediaGenerateForm', () => {
     expect(ratioOption('16:9')).toHaveAttribute('aria-selected', 'true');
     // Let the asynchronous estimate settle inside the test so React does not
     // report a state update after the assertion phase has already ended.
-    expect(await screen.findByText('disc.media.estimate:0.0709,3')).toBeInTheDocument();
+    expect(await screen.findByText('disc.media.estimate.other:3,0.0709')).toBeInTheDocument();
   });
 
   it('offers the soundtrack as a visible, checked-by-default choice', async () => {
@@ -649,7 +649,7 @@ describe('MediaGenerateForm', () => {
     pickPicture('asset-1');
 
     expect(await screen.findByTestId('media-reference-limit'))
-      .toHaveTextContent('disc.media.referenceLimitReached:1');
+      .toHaveTextContent('disc.media.referenceLimitReached.one:1');
     // The list is gone with it: nothing more can be added.
     expect(screen.queryByTestId('media-reference-select')).toBeNull();
   });
@@ -693,7 +693,7 @@ describe('MediaGenerateForm', () => {
     fireEvent.click(screen.getByTestId('media-slot-conn-2:image'));
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'compose' } });
-    await screen.findByText('disc.media.referenceLimitExceeded:1');
+    await screen.findByText('disc.media.referenceLimitExceeded.one:1');
     expect(screen.getByTestId('media-reference-drop-asset-2')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /disc\.media\.generate/ })).toBeDisabled();
     fireEvent.click(screen.getByTestId('media-reference-drop-asset-2'));

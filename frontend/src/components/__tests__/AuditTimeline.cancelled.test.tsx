@@ -158,10 +158,10 @@ describe('AuditTimeline — cancelled runs, half-written targets, drift', () => 
     wrap(<AuditTimeline {...props()} />);
     const block = await screen.findByTestId('audit-timeline-documentary-notes');
     const held = within(block).getByTestId('audit-timeline-documentary-preexisting');
-    expect(held).toHaveTextContent(fr['auditTimeline.docnotes.preexisting'].replace('{0}', '1'));
+    expect(held).toHaveTextContent(fr['auditTimeline.docnotes.preexisting.one'].replace('{0}', '1'));
     expect(held).toHaveTextContent('docs/tech-debt/TD-1.md');
     const fixed = within(block).getByTestId('audit-timeline-documentary-autofixes');
-    expect(fixed).toHaveTextContent(fr['auditTimeline.docnotes.autofixes'].replace('{0}', '1'));
+    expect(fixed).toHaveTextContent(fr['auditTimeline.docnotes.autofixes.one'].replace('{0}', '1'));
     expect(fixed).toHaveTextContent('operations');
   });
 
@@ -175,7 +175,7 @@ describe('AuditTimeline — cancelled runs, half-written targets, drift', () => 
     wrap(<AuditTimeline {...props()} />);
     const block = await screen.findByTestId('audit-timeline-documentary-notes');
     const listed = within(block).getByTestId('audit-timeline-documentary-unverified');
-    expect(listed).toHaveTextContent(fr['auditTimeline.docnotes.unverified'].replace('{0}', '1'));
+    expect(listed).toHaveTextContent(fr['auditTimeline.docnotes.unverified.one'].replace('{0}', '1'));
     expect(listed).toHaveTextContent('config/packages/prod/monolog.yaml');
   });
 
@@ -193,12 +193,12 @@ describe('AuditTimeline — cancelled runs, half-written targets, drift', () => 
     const block = await screen.findByTestId('audit-timeline-documentary-notes');
     expect(within(block).getByTestId('audit-timeline-documentary-unverified')).toBeInTheDocument();
     const advice = within(block).getByTestId('audit-timeline-documentary-advisories');
-    expect(advice).toHaveTextContent(fr['auditTimeline.docnotes.advisories'].replace('{0}', '2'));
+    expect(advice).toHaveTextContent(fr['auditTimeline.docnotes.advisories.other'].replace('{0}', '2'));
     expect(advice).toHaveTextContent(fr['auditTimeline.docnotes.advisory.stack_conflict']);
     expect(advice).toHaveTextContent(fr['auditTimeline.docnotes.advisory.unproven_resolution']);
     expect(advice).toHaveTextContent('Symfony 7.3 here, ^8.1 in composer.json');
     const commands = within(block).getByTestId('audit-timeline-documentary-commands');
-    expect(commands).toHaveTextContent(fr['auditTimeline.docnotes.commands'].replace('{0}', '1'));
+    expect(commands).toHaveTextContent(fr['auditTimeline.docnotes.commands.one'].replace('{0}', '1'));
     expect(commands).toHaveTextContent('docs/notes.md');
     expect(commands).toHaveTextContent('make ghost');
   });
@@ -216,10 +216,12 @@ describe('AuditTimeline — cancelled runs, half-written targets, drift', () => 
 
   it('KT-1389: every language has the new documentary notes labels', async () => {
     const keys = [
-      'auditTimeline.docnotes.advisories',
+      'auditTimeline.docnotes.advisories.one',
+      'auditTimeline.docnotes.advisories.other',
       'auditTimeline.docnotes.advisory.stack_conflict',
       'auditTimeline.docnotes.advisory.unproven_resolution',
-      'auditTimeline.docnotes.commands',
+      'auditTimeline.docnotes.commands.one',
+      'auditTimeline.docnotes.commands.other',
     ] as const;
     for (const language of ['en', 'fr', 'es', 'zh']) {
       const locale = (await import(`../../lib/i18n/locales/${language}.ts`)).default as Record<string, string>;

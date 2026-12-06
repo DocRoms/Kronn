@@ -9,6 +9,7 @@ import { ContextHelp } from '../ContextHelp';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { useT } from '../../lib/I18nContext';
+import { usePlural } from './usePlural';
 
 interface CompressionSectionProps {
   agents: AgentDetection[];
@@ -39,6 +40,7 @@ function formatTokens(n: number): string {
 
 export function CompressionSection({ agents, onActivated, toast, ignoredAgents, t }: CompressionSectionProps) {
   const { locale } = useT();
+  const tp = usePlural(t);
   const [activating, setActivating] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
@@ -181,7 +183,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
           const detail = failed
             .map(a => `${a.agent_type}: ${(a.stderr || a.stdout || '').trim() || '(no output)'}`)
             .join('\n\n');
-          toast?.(t('config.rtk.activatePartial', failed.length, targetAgents.length), 'warning', {
+          toast?.(tp('config.rtk.activatePartial', targetAgents.length, failed.length), 'warning', {
             copyable: detail,
           });
           console.warn('RTK activate per-agent failures:', failed);
@@ -308,7 +310,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
               ? t('config.rtk.stateAll')
               : noneConfigured
                 ? t('config.rtk.stateNone')
-                : t('config.rtk.statePartial', configured, applicable)}
+                : tp('config.rtk.statePartial', applicable, configured)}
           </span>
           {visibleSavings?.available && visibleSavings.total > 0 && (
             <>

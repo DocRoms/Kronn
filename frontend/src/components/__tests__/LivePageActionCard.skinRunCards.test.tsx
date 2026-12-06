@@ -19,7 +19,7 @@ const api = vi.hoisted(() => ({ outcome: vi.fn(), discussionOutcome: vi.fn() }))
 
 vi.mock('../../lib/api', () => ({ runsApi: api }));
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({ t: (key: string) => key }),
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t: (key: string) => key }),
 }));
 vi.mock('../MessageBubble', () => ({
   MarkdownContent: ({ content }: { content: string }) => <div>{content}</div>,

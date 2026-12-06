@@ -4,6 +4,15 @@ import { BatchComparePanel } from '../BatchComparePanel';
 import type { Discussion, MessageTarget, ModelTiersConfig } from '../../types/generated';
 import type { ExternalApiConnectionView } from '../../lib/api';
 
+// The details panel reads its own translator from the context.
+vi.mock('../../lib/I18nContext', () => ({
+  useT: () => ({
+    locale: 'en',
+    t: (key: string, ...args: (string | number)[]) => `${key}${args.length ? ` ${args.join(' ')}` : ''}`,
+    tp: (key: string, ...args: (string | number)[]) => `${key} ${args.join(' ')}`,
+  }),
+}));
+
 const zeroModelTiers: ModelTiersConfig = {
   claude_code: { economy: null, default: null, reasoning: null },
   codex: { economy: null, default: null, reasoning: null },

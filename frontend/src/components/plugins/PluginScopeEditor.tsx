@@ -4,6 +4,7 @@ import type { HostSyncMode, Project } from '../../types/generated';
 import { isHiddenPath } from '../../lib/constants';
 import { HostSyncPreview } from '../HostSyncPreview';
 import { hasAgentScope } from './mcpPageHelpers';
+import { usePlural } from '../settings/usePlural';
 
 const PROJECT_TOGGLE_LIMIT = 10;
 
@@ -50,6 +51,7 @@ export function PluginScopeEditor({
   supportsHostSync, hostSync, onSetHostSync, hostSyncHint, hostSyncNote,
   onRepairOrphan, testIdPrefix = 'mcp-scope',
 }: PluginScopeEditorProps) {
+  const tp = usePlural(t);
   const [showAllProjects, setShowAllProjects] = useState(false);
 
   const showOrphanWarning = !!onRepairOrphan
@@ -128,7 +130,7 @@ export function PluginScopeEditor({
         })}
         {hiddenCount > 0 && (
           <button type="button" className="mcp-more-projects-btn" onClick={() => setShowAllProjects(true)}>
-            {t('mcp.moreProjects', hiddenCount)}
+            {tp('mcp.moreProjects', hiddenCount)}
           </button>
         )}
         {showAllProjects && sorted.length > PROJECT_TOGGLE_LIMIT && (

@@ -140,7 +140,7 @@ describe('ThreadNotices — one slot', () => {
     const onRevealMessage = vi.fn();
     render(<ThreadNotices discussionId="d-1" messageRevision="m-1" onRevealMessage={onRevealMessage} />);
     const banner = await screen.findByTestId('disc-question-banner');
-    expect(banner).toHaveTextContent('disc.question.bannerPending 1');
+    expect(banner).toHaveTextContent('disc.question.bannerPending.one');
     expect(banner).toHaveTextContent('Which one?');
     // Waiting on a decision is not a failure: attention, never danger.
     expect(banner).toHaveAttribute('data-tone', 'warning');

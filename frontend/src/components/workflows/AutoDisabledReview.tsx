@@ -95,8 +95,8 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
     const disabled = items.filter(item => !item.enabled);
     const scheduled = disabled.filter(isScheduled).length;
     const message = scheduled > 0
-      ? t('wf.autoDisabled.confirmAllScheduled', disabled.length, scheduled)
-      : t('wf.autoDisabled.confirmAll', disabled.length);
+      ? t('wf.autoDisabled.confirmAllScheduled', tp('wf.autoDisabled.confirmAllScheduled.n0', disabled.length), tp('wf.autoDisabled.confirmAllScheduled.n1', scheduled))
+      : tp('wf.autoDisabled.confirmAll', disabled.length);
     if (!window.confirm(message)) return;
     if (allLines.length === 0) {
       await onReenable(disabled.map(item => item.id));
@@ -205,7 +205,7 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
       <div className="wf-auto-disabled-banner" data-testid="auto-disabled-banner">
         <ShieldAlert size={14} />
         <span className="flex-1">
-          {disabledCount > 0 && t('wf.autoDisabled.banner', disabledCount)}
+          {disabledCount > 0 && tp('wf.autoDisabled.banner', disabledCount)}
           {allLines.length > 0 && (
             <>
               {disabledCount > 0 && ' · '}

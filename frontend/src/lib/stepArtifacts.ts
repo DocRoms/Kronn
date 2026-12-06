@@ -3,6 +3,7 @@
  * offers per execution, which executions a mosaic shows, and what a delete
  * confirmation says about the library Artifacts that go with the runs.
  */
+import type { TranslatePlural } from './i18n/plural';
 import type {
   ExecutionHtml,
   LivePage,
@@ -93,21 +94,21 @@ export function artifactRowLabel(link: StepArtifactLink, mainLabel: string): str
  * The sentence about library Artifacts a run delete adds: how many, or that the
  * count is unknown; none when there are none, as for most deletes.
  */
-function artifactsSentence(t: Translate, key: string, artifacts: number | null): string | null {
+function artifactsSentence(t: Translate, tp: TranslatePlural, key: string, artifacts: number | null): string | null {
   if (artifacts === null) return t(`${key}Unknown`);
-  return artifacts === 0 ? null : t(key, artifacts);
+  return artifacts === 0 ? null : tp(key, artifacts);
 }
 
 /** The confirmation of deleting one run. */
-export function deleteRunConfirmation(t: Translate, artifacts: number | null): string {
-  const sentence = artifactsSentence(t, 'wf.deleteRunArtifacts', artifacts);
+export function deleteRunConfirmation(t: Translate, tp: TranslatePlural, artifacts: number | null): string {
+  const sentence = artifactsSentence(t, tp, 'wf.deleteRunArtifacts', artifacts);
   return sentence ? `${t('wf.deleteRunConfirm')}\n\n${sentence}` : t('wf.deleteRunConfirm');
 }
 
 /** The confirmation of deleting every run of a workflow. */
-export function deleteAllRunsConfirmation(t: Translate, runs: number, artifacts: number | null): string {
-  const sentence = artifactsSentence(t, 'wf.deleteRunsArtifacts', artifacts);
-  return sentence ? `${t('wf.deleteAllRunsConfirm', runs)}\n\n${sentence}` : t('wf.deleteAllRunsConfirm', runs);
+export function deleteAllRunsConfirmation(t: Translate, tp: TranslatePlural, runs: number, artifacts: number | null): string {
+  const sentence = artifactsSentence(t, tp, 'wf.deleteRunsArtifacts', artifacts);
+  return sentence ? `${tp('wf.deleteAllRunsConfirm', runs)}\n\n${sentence}` : tp('wf.deleteAllRunsConfirm', runs);
 }
 
 /**
@@ -116,8 +117,8 @@ export function deleteAllRunsConfirmation(t: Translate, runs: number, artifacts:
  * that does not wrap, so the Artifacts are counted beside the runs rather than
  * in a sentence of their own.
  */
-export function workflowDeleteImpact(t: Translate, runs: number, artifacts: number | null): string {
+export function workflowDeleteImpact(t: Translate, tp: TranslatePlural, runs: number, artifacts: number | null): string {
   if (runs === 0) return t('automation.deleteImpactNone');
-  if (artifacts === null) return t('wf.deleteImpactArtifactsUnknown', runs);
-  return artifacts === 0 ? t('wf.deleteImpact', runs) : t('wf.deleteImpactArtifacts', runs, artifacts);
+  if (artifacts === null) return tp('wf.deleteImpactArtifactsUnknown', runs);
+  return artifacts === 0 ? tp('wf.deleteImpact', runs) : t('wf.deleteImpactArtifacts', tp('wf.deleteImpactArtifacts.n0', runs), tp('wf.deleteImpactArtifacts.n1', artifacts));
 }

@@ -61,7 +61,7 @@ test('exports, imports and replays a discussion idempotently', async ({ page, re
   };
   await openImportPicker();
   await page.locator('input[type="file"][accept*=".kronn-discussion.json"]').setInputFiles(bundlePath);
-  await expect(page.getByText(/Discussion importée : \d+ messages/)).toBeVisible();
+  await expect(page.getByText(/Discussion importée : \d+ messages?,/)).toBeVisible();
 
   const afterImport = await request.get('/api/discussions');
   const afterImportBody = await afterImport.json();

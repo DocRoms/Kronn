@@ -38,7 +38,7 @@ export function RunOutcomePanel({
   runActive: boolean;
   onOpenDiscussion: (discussionId: string) => void;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const agentWorking = outcome?.discussions.some(discussion => discussion.agent_status === 'working') ?? false;
@@ -113,7 +113,7 @@ export function RunOutcomePanel({
           </li>
         ))}
       </ul>
-      {hidden > 0 && <p className="run-outcome__hidden">{t('disc.action.outcome.more', hidden)}</p>}
+      {hidden > 0 && <p className="run-outcome__hidden">{tp('disc.action.outcome.more', hidden)}</p>}
     </section>
   );
 }

@@ -24,7 +24,7 @@ export function PlaceholderDocsBadge({ docs, disabled, onRun }: {
   disabled?: boolean;
   onRun: (steps: number[]) => void;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const steps = placeholderSteps(docs);
   // Docs no step fills stay in the tooltip: a badge with no action would never go away.
   if (steps.length === 0) return null;
@@ -36,7 +36,7 @@ export function PlaceholderDocsBadge({ docs, disabled, onRun }: {
     <>
       <span className="dash-badge-drift" data-testid="project-placeholder-docs" title={title}>
         <AlertTriangle size={9} />
-        {t('audit.placeholderDocs', String(owned.length))}
+        {tp('audit.placeholderDocs', owned.length)}
       </span>
       <button
         type="button"
@@ -47,7 +47,7 @@ export function PlaceholderDocsBadge({ docs, disabled, onRun }: {
         title={title}
       >
         <RefreshCw size={9} />
-        {t('audit.fillPlaceholders', String(steps.length))}
+        {tp('audit.fillPlaceholders', steps.length)}
       </button>
     </>
   );
@@ -65,7 +65,7 @@ export function TemplateReinstall({ projectId, onRunSteps, onChanged }: {
   /** The docs changed on disk: the card refreshes its status and drift. */
   onChanged?: () => void;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
 
@@ -147,7 +147,7 @@ export function TemplateReinstall({ projectId, onRunSteps, onChanged }: {
         <div className="tm-success" role="status" data-testid="template-reinstall-done">
           <CheckCircle2 size={14} />
           <div>
-            <strong>{t('templateReinstall.done.title', phase.report.replaced.length, phase.report.created.length)}</strong>
+            <strong>{t('templateReinstall.done.title', tp('templateReinstall.done.title.n0', phase.report.replaced.length), tp('templateReinstall.done.title.n1', phase.report.created.length))}</strong>
             {phase.report.backup_dir && (
               <p className="tm-small">{t('templateReinstall.done.backups')} <code>{phase.report.backup_dir}</code></p>
             )}
@@ -159,7 +159,7 @@ export function TemplateReinstall({ projectId, onRunSteps, onChanged }: {
               </ul>
             )}
             {phase.report.skipped.length > 0 && (
-              <p className="tm-small" data-testid="template-reinstall-skipped">{t('templateReinstall.done.skipped', phase.report.skipped.length)}</p>
+              <p className="tm-small" data-testid="template-reinstall-skipped">{tp('templateReinstall.done.skipped', phase.report.skipped.length)}</p>
             )}
             {phase.report.to_reconfirm.length > 0 && (
               <p className="tm-small" data-testid="template-reinstall-reconfirm">{t('templateReinstall.done.reconfirm', phase.report.to_reconfirm.join(', '))}</p>
@@ -178,7 +178,7 @@ function NextStep({ report, onRunSteps }: {
   report: TemplateReinstallReport;
   onRunSteps?: (steps: number[]) => void;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   // A raw entry means the whole docs tree is back to template: the full audit flow owns that.
   if (report.audit_status === 'TemplateInstalled') {
     return <p className="tm-small" data-testid="template-reinstall-entry-template">{t('templateReinstall.done.entryTemplate')}</p>;
@@ -190,7 +190,7 @@ function NextStep({ report, onRunSteps }: {
     <>
       {owned.length > 0 && (
         <div data-testid="template-reinstall-placeholders">
-          <p className="tm-small">{t('templateReinstall.done.placeholders', owned.length)}</p>
+          <p className="tm-small">{tp('templateReinstall.done.placeholders', owned.length)}</p>
           <ul className="tm-path-list">
             {owned.map(d => <li key={d.path}><code>{d.path}</code></li>)}
           </ul>
@@ -201,7 +201,7 @@ function NextStep({ report, onRunSteps }: {
               onClick={() => onRunSteps(steps)}
               data-testid="template-reinstall-run-steps"
             >
-              <RefreshCw size={12} /> {t('templateReinstall.done.runSteps', steps.length)}
+              <RefreshCw size={12} /> {tp('templateReinstall.done.runSteps', steps.length)}
             </button>
           )}
         </div>
@@ -224,7 +224,7 @@ function ConfirmBody({ plan, onConfirm, onCancel, returnFocus }: {
   onCancel: () => void;
   returnFocus: RefObject<HTMLButtonElement | null>;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   // Inline in the project card, so non-modal: Tab may leave it and only Escape pressed inside closes it.
   // The open button is re-rendered on cancel, hence returnFocus.
   const dialogRef = useDialogFocus<HTMLDivElement>({ onEscape: onCancel, returnFocus, trap: false });
@@ -252,7 +252,7 @@ function ConfirmBody({ plan, onConfirm, onCancel, returnFocus }: {
         <code>{f.path}</code>
       </label>
       {f.human_sections.length > 0 ? (
-        <span className="tm-dim" data-testid="template-reinstall-notice"> · {t('templateReinstall.reconfirmHuman', f.human_sections.join(', '))}</span>
+        <span className="tm-dim" data-testid="template-reinstall-notice"> · {tp('templateReinstall.reconfirmHuman', f.human_sections.length, f.human_sections.join(', '))}</span>
       ) : f.human_validated && (
         <span className="tm-dim" data-testid="template-reinstall-notice"> · {t('templateReinstall.reconfirmValidated')}</span>
       )}
@@ -287,7 +287,7 @@ function ConfirmBody({ plan, onConfirm, onCancel, returnFocus }: {
         <>
           {damaged.length > 0 && (
             <>
-              <p className="tm-summary"><strong>{t('templateReinstall.replaceTitle', damaged.length)}</strong> {t('templateReinstall.replaceDesc')}</p>
+              <p className="tm-summary"><strong>{tp('templateReinstall.replaceTitle', damaged.length)}</strong> {t('templateReinstall.replaceDesc')}</p>
               <ul className="tm-path-list" data-testid="template-reinstall-replace-list">{damaged.map(row)}</ul>
             </>
           )}
@@ -295,14 +295,14 @@ function ConfirmBody({ plan, onConfirm, onCancel, returnFocus }: {
             <div className="tm-warning" data-testid="template-reinstall-filled">
               <AlertTriangle size={14} className="tm-warning-icon" />
               <div>
-                <strong>{t('templateReinstall.filledTitle', filled.length)}</strong>
+                <strong>{tp('templateReinstall.filledTitle', filled.length)}</strong>
                 <p data-testid="template-reinstall-filled-warning">{t('templateReinstall.filledWarning')}</p>
                 <ul className="tm-path-list" data-testid="template-reinstall-filled-list">{filled.map(row)}</ul>
               </div>
             </div>
           )}
           {created.length > 0 && (
-            <p className="tm-small tm-dim" data-testid="template-reinstall-create-count">{t('templateReinstall.createCount', created.length)}</p>
+            <p className="tm-small tm-dim" data-testid="template-reinstall-create-count">{tp('templateReinstall.createCount', created.length)}</p>
           )}
         </>
       )}
@@ -315,7 +315,7 @@ function ConfirmBody({ plan, onConfirm, onCancel, returnFocus }: {
             disabled={plan.audit_running || count === 0}
             data-testid="template-reinstall-confirm-button"
           >
-            <Wrench size={12} /> {t('templateReinstall.confirm', count)}
+            <Wrench size={12} /> {tp('templateReinstall.confirm', count)}
           </button>
         )}
         <button type="button" className="tm-btn" onClick={onCancel}>{t('templateMerge.cancel')}</button>

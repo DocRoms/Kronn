@@ -36,7 +36,7 @@ export function ProjectGitBlock({
   repoUrl: string | null;
   enabled: boolean;
 }) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const { data: git, fetchedAt, refreshing, error, refresh } = useCachedResource<GitStatusResponse>({
     key: enabled ? projectGitCacheKey(projectId) : null,
     load: async (force, publish) => {
@@ -74,8 +74,8 @@ export function ProjectGitBlock({
     if (git.ahead > 0 && git.behind > 0) {
       return { tone: 'warning', label: t('projects.master.overview.diverged', git.ahead, git.behind) };
     }
-    if (git.behind > 0) return { tone: 'warning', label: t('projects.master.overview.behind', git.behind) };
-    if (git.ahead > 0) return { tone: 'info', label: t('projects.master.overview.ahead', git.ahead) };
+    if (git.behind > 0) return { tone: 'warning', label: tp('projects.master.overview.behind', git.behind) };
+    if (git.ahead > 0) return { tone: 'info', label: tp('projects.master.overview.ahead', git.ahead) };
     return { tone: 'success', label: t('projects.master.overview.upToDate') };
   })();
 
@@ -145,7 +145,7 @@ export function ProjectGitBlock({
         )}
         {!!git?.files.length && (
           <span className="project-overview-git-chip" data-tone="warning">
-            {t('projects.master.overview.localChanges', git.files.length)}
+            {tp('projects.master.overview.localChanges', git.files.length)}
           </span>
         )}
         {languageCheckedTime && (

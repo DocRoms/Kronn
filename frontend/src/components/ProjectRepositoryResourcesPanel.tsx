@@ -108,7 +108,7 @@ type Sheet = { type: 'compare' | 'approve'; key: string };
 const canTick = (row?: ResourceRow): boolean => row?.state === 'kronn_only' && !row.suggested;
 
 export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, onOpenGit, onAddKey }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [data, setData] = useState<ProjectRepositoryResources | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<ProjectRepositoryResourcesTab>(
@@ -234,7 +234,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
   const toggleSelected = (key: string) => {
     const result = toggleLinked(graph, selected, key, dep => canTick(graph.get(dep)));
     setSelected(result.checked);
-    setLinkNote(linkedToggleNote(t, graph, key, result));
+    setLinkNote(linkedToggleNote(t, tp, graph, key, result));
   };
 
   const tree = useMemo(() => {
@@ -495,7 +495,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       {uncommitted.length > 0 && (
         <div className="project-repository-resources-banner" role="status" data-banner="uncommitted">
           <GitBranch size={16} aria-hidden="true" />
-          <span>{t('projects.repositoryResources.banner.uncommitted', uncommitted.length)}</span>
+          <span>{tp('projects.repositoryResources.banner.uncommitted', uncommitted.length)}</span>
           {onOpenGit && (
             <button type="button" className="rr-link" onClick={onOpenGit}>
               {t('projects.repositoryResources.banner.openGit')}
@@ -555,7 +555,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
                   {nativeSkillRoots.map(root => (
                     <li key={root.path}>
                       <code>{root.path}/</code>
-                      <span>{t('projects.repositoryResources.skillRoots.count', root.skill_count)}</span>
+                      <span>{tp('projects.repositoryResources.skillRoots.count', root.skill_count)}</span>
                     </li>
                   ))}
                 </ul>

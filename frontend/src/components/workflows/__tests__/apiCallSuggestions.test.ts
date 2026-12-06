@@ -30,7 +30,7 @@ describe('suggestPaths', () => {
     const allTitles = sugg.find(s => s.path === '$.pages[*].title');
     expect(allTitles).toBeDefined();
     expect(allTitles!.kind).toBe('array-field');
-    expect(allTitles!.args).toEqual(['title', 2]);
+    expect(allTitles!.args).toEqual([2, 'title']);
 
     // Iterate → wildcard path on the array.
     expect(sugg.find(s => s.path === '$.pages[*]')).toBeDefined();

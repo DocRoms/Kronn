@@ -81,6 +81,7 @@ import {
   usageModels,
 } from './usageFilters';
 import '../../pages/SettingsPage.css';
+import { usePlural } from './usePlural';
 
 /** KT-1925 — the state an agent card's status badge says. */
 type AgentCardState = 'ready' | 'disabled' | 'auth-required' | 'missing';
@@ -202,6 +203,7 @@ export function AgentsSection({
   sections,
 }: AgentsSectionProps) {
   const { locale } = useT();
+  const tp = usePlural(t);
   // The tier to point at, kept until it is found: the arrival intent is
   // acknowledged at once (a reload or a Back must not replay it), while the
   // picker only renders once the agents and the catalogue have loaded.
@@ -1804,9 +1806,7 @@ export function AgentsSection({
                         <option key={limit} value={limit}>
                           {limit === 0
                             ? t('config.agentHandoffPaidLimitZero')
-                            : limit === 1
-                              ? t('config.agentHandoffPaidLimitOne')
-                              : t('config.agentHandoffPaidLimitMany', limit)}
+                            : tp('config.agentHandoffPaidLimit', limit)}
                         </option>
                       ))}
                       <option value="unlimited">{t('config.agentHandoffPaidLimitUnlimited')}</option>

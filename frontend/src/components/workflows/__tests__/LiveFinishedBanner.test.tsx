@@ -22,7 +22,7 @@ describe('LiveFinishedBanner — colour mapping', () => {
     expect(banner).not.toBeNull();
     expect(banner!.getAttribute('data-status')).toBe('success');
     expect(screen.getByText(/wf\.runDone:Success/)).toBeInTheDocument();
-    expect(screen.getByText(/wf\.stepsExecuted:3/)).toBeInTheDocument();
+    expect(screen.getByText(/wf\.stepsExecuted\.other:3/)).toBeInTheDocument();
   });
 
   it('paints amber + Hand + "wf.runWaiting" for WaitingApproval runs (NOT red)', () => {

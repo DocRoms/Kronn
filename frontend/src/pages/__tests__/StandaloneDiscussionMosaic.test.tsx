@@ -9,7 +9,12 @@ vi.mock('../../components/DiscussionMosaicComposer', () => ({
   DiscussionMosaicComposer: ({ discussionId, title }: { discussionId: string | null; title: string }) =>
     <div data-testid="mosaic-composer">{discussionId ?? 'none'}|{title}</div>,
 }));
-vi.mock('../../lib/I18nContext', () => ({ useT: () => ({ t: (key: string, ...args: (string | number)[]) => args.length ? `${key}:${args.join(',')}` : key }) }));
+vi.mock('../../lib/I18nContext', () => ({
+  useT: () => ({
+    t: (key: string, ...args: (string | number)[]) => args.length ? `${key}:${args.join(',')}` : key,
+    tp: (key: string, count: number, ...args: (string | number)[]) => `${key}:${[count, ...args].join(',')}`,
+  }),
+}));
 const preview = (title: string, overrides: Partial<DiscussionMonitorPreview> = {}): DiscussionMonitorPreview => ({
   title, shared_id: null, agent: 'Codex', connection_name: null, awaiting_agent: false, agent_running: false,
   progress_phase: null, pending_question_count: 0, updated_at: '2026-09-23T10:00:00Z',
@@ -44,7 +49,7 @@ describe('discussion mosaic', () => {
     expect(alpha.getByText('disc.mosaic.question')).toBeInTheDocument();
     expect(alpha.getByText('disc.mosaic.plan:2,6')).toBeInTheDocument();
     expect(alpha.getByRole('progressbar')).toHaveAttribute('value', '2');
-    expect(alpha.getByText('disc.mosaic.planDetails:1,2,1,0')).toBeInTheDocument();
+    expect(alpha.getByText('disc.mosaic.planDetails:disc.mosaic.planDetails.n0:1,disc.mosaic.planDetails.n1:2,disc.mosaic.planDetails.n2:1,disc.mosaic.planDetails.n3:0')).toBeInTheDocument();
     expect(alpha.getByText('disc.mosaic.later:3')).toBeInTheDocument();
     expect(alpha.getByText('Codex · CLI 2')).toBeInTheDocument();
     expect(alpha.getByText('served-model')).toBeInTheDocument();

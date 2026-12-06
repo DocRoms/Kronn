@@ -62,7 +62,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
       const drift = driftBySlug[config.server_id]?.[0];
       if (drift) badges.push({
         id: 'endpoint', tone: 'warning', text: t('mcp.drift.short'), testId: `mcp-endpoint-drift-${config.server_id}`,
-        label: t(drift.successes > 0 ? 'mcp.drift.sometimes' : 'mcp.drift.never', drift.failures, drift.endpoint_path, `HTTP ${drift.http_status}`),
+        label: tp(drift.successes > 0 ? 'mcp.drift.sometimes' : 'mcp.drift.never', drift.failures, drift.endpoint_path, `HTTP ${drift.http_status}`),
       });
       return badges;
     },
@@ -71,7 +71,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
         config.is_global ? t('mcp.globalAll') : null,
         config.include_general ? t('disc.general') : null,
         config.project_ids.length > 0
-          ? `${config.project_ids.length} ${config.project_ids.length > 1 ? t('mcp.projectPlural') : t('mcp.project')}`
+          ? tp('mcp.projectCount', config.project_ids.length)
           : null,
       ].filter((label): label is string => Boolean(label));
       const kind = PLUGIN_KIND_META[config.effective_kind];

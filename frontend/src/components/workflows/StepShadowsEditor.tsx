@@ -20,6 +20,8 @@ import { shadowSkillIds, stepMainAgent } from './shadowRowModel';
 import type {
   ModelTiersConfig, Project, QuickPrompt, ShadowAgent, ShadowBudget, ShadowMerge, ShadowPrompt, Skill, StepShadow, WorkflowStep,
 } from '../../types/generated';
+import { useT } from '../../lib/I18nContext';
+import { usePlural } from '../settings/usePlural';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -420,6 +422,7 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
 }
 
 export function StepShadowsEditor({ step, onChange, projects, skills, quickPrompts, agentChoices, modelTiers, t, focusOnOpen = false, onFocused, defaultExpanded, testId = 'wf-step-shadows' }: Props) {
+  const { tp } = useT();
   const agentContext: AgentContext = { main: stepMainAgent(step), choices: agentChoices, modelTiers };
   const shadows = step.shadows ?? [];
   const [expanded, setExpanded] = useState(focusOnOpen || (defaultExpanded ?? shadows.length > 0));
@@ -455,7 +458,7 @@ export function StepShadowsEditor({ step, onChange, projects, skills, quickPromp
         <FlaskConical size={14} />
         <span>{t('wf.shadow.title')}</span>
         <span className="text-muted wf-retention-summary">
-          {shadows.length > 0 ? t('wf.shadow.summary', shadows.length, tested) : t('wf.shadow.summaryNone')}
+          {shadows.length > 0 ? t('wf.shadow.summary', tp('wf.shadow.summary.n0', shadows.length), tp('wf.shadow.summary.n1', tested)) : t('wf.shadow.summaryNone')}
         </span>
       </button>
       {expanded && (
@@ -506,6 +509,7 @@ export function ShadowStatusButton({ steps, projects, onOpen, t }: {
   onOpen: () => void;
   t: Translate;
 }) {
+  const tp = usePlural(t);
   const shadowed = (steps ?? []).filter(step => (step.shadows ?? []).some(shadow => shadow.enabled !== false));
   const count = shadowed.reduce((total, step) => total + (step.shadows ?? []).filter(shadow => shadow.enabled !== false).length, 0);
   const active = count > 0;
@@ -519,8 +523,8 @@ export function ShadowStatusButton({ steps, projects, onOpen, t }: {
   const tally = shadowTally(steps);
   const label = active
     ? [
-      t(tally.shadows === 1 ? 'wf.shadow.entryShadowsOne' : 'wf.shadow.entryShadowsMany', tally.shadows),
-      t(tally.steps === 1 ? 'wf.shadow.entryStepsOne' : 'wf.shadow.entryStepsMany', tally.steps),
+      tp('wf.shadow.entryShadows', tally.shadows),
+      tp('wf.shadow.entrySteps', tally.steps),
       ...(tally.merged ? [t('wf.shadow.entryMerge')] : []),
     ].join(' · ')
     : t('wf.shadow.entryOff');

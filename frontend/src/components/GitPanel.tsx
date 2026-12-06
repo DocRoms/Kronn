@@ -141,7 +141,7 @@ export function GitPanel({
   initialWorkspaceId,
   onClose,
 }: Props) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMoreCommits, setLoadingMoreCommits] = useState(false);
@@ -940,7 +940,7 @@ export function GitPanel({
               <div className="git-file-header">
                 <span className="git-file-count">
                   <GitCommit size={11} style={{ marginRight: 4 }} />
-                  {t('git.commits', String(commitsTotal))}
+                  {tp('git.commits', commitsTotal)}
                 </span>
                 <small className="git-commit-history-progress">
                   {t('git.commitsShown', String(visibleCommits.length), String(commitsTotal))}
@@ -972,7 +972,7 @@ export function GitPanel({
             <>
               <div className="git-file-header">
                 <span className="git-file-count">
-                  {status.files.length} {t('git.filesChanged')}
+                  {tp('git.filesChanged', status.files.length)}
                 </span>
                 <div className="flex-row gap-2">
                   {!showCommit && (
@@ -1017,7 +1017,7 @@ export function GitPanel({
                     disabled={commitLoading || !commitMsg.trim() || selectedFiles.length === 0}
                   >
                     {commitLoading ? <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <GitCommit size={12} />}
-                    {t('git.commitSelected', String(selectedFiles.length))}
+                    {tp('git.commitSelected', selectedFiles.length)}
                   </button>
                 </div>
               )}
@@ -1062,7 +1062,7 @@ export function GitPanel({
               <div className="git-file-header">
                 <span className="git-file-count">
                   <GitCommit size={11} style={{ marginRight: 4 }} />
-                  {t('git.committedOnBranch', String(status.committed_files.length), status.default_branch || 'main')}
+                  {tp('git.committedOnBranch', status.committed_files.length, status.default_branch || 'main')}
                 </span>
               </div>
               <div className="git-file-list">

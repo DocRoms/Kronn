@@ -113,7 +113,7 @@ describe('CompressionSection', () => {
       />,
     );
     // 1 configured out of 3 applicable.
-    expect(screen.getByText('config.rtk.statePartial:1,3')).toBeInTheDocument();
+    expect(screen.getByText('config.rtk.statePartial.other:3,1')).toBeInTheDocument();
     // "Activate on the 2 remaining"
     expect(screen.getByRole('button', { name: /config\.rtk\.activateRemaining:2/ })).toBeInTheDocument();
   });
@@ -146,7 +146,7 @@ describe('CompressionSection', () => {
       />,
     );
     // Codex keeps reading ~/.codex/AGENTS.md, its hook included: only Claude's is out, 2 of 3.
-    expect(screen.getByText('config.rtk.statePartial:2,3')).toBeInTheDocument();
+    expect(screen.getByText('config.rtk.statePartial.other:3,2')).toBeInTheDocument();
     expect(screen.queryByText('config.rtk.stateAll')).not.toBeInTheDocument();
     // The hooks are written already: enabling again would change nothing.
     expect(screen.queryByRole('button', { name: /config\.rtk\.activate/ })).not.toBeInTheDocument();

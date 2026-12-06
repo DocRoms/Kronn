@@ -57,13 +57,13 @@ function pendingQuotaWait(run: WorkflowRun): QuotaWait | null {
 
 /** Why the run waits, and until when or what a human must do. */
 export function QuotaWaitNotice({ wait }: { wait: QuotaWait }) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const at = (iso: string) => new Date(iso).toLocaleString(locale);
   // KT-1657 — always labelled paused; the parked reason says what a human must do.
   let detail: string | null = null;
   if (!wait.wake_at) {
     if (wait.parked === 'after_deadline') detail = t('wf.quota.parked.afterDeadline');
-    else if (wait.parked === 'too_many_attempts') detail = t('wf.quota.parked.tooManyAttempts', wait.attempt - 1);
+    else if (wait.parked === 'too_many_attempts') detail = tp('wf.quota.parked.tooManyAttempts', wait.attempt - 1);
     else if (wait.parked === 'not_resumable') detail = t('wf.quota.parked.notResumable', wait.detail ?? '');
     else detail = t('wf.quota.parked.noResetTime');
   }
@@ -314,6 +314,7 @@ function TriageManifestPanel({
   manifest: TriageManifest;
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
+  const { tp } = useT();
   const [openCat, setOpenCat] = useState<Record<string, boolean>>({
     clear: false,
     decided: true,
@@ -371,7 +372,7 @@ function TriageManifestPanel({
               </div>
               {it.options_considered && it.options_considered.length > 0 && (
                 <details className="wf-triage-entry-considered">
-                  <summary>{t('wf.gate.triage.optionsConsidered', it.options_considered.length)}</summary>
+                  <summary>{tp('wf.gate.triage.optionsConsidered', it.options_considered.length)}</summary>
                   <ul>
                     {it.options_considered.map((o, i) => <li key={i}>{o}</li>)}
                   </ul>
@@ -453,7 +454,7 @@ function TriageManifestPanel({
           onToggle={(e) => setOpenFiles((e.target as HTMLDetailsElement).open)}
         >
           <summary>
-            {t('wf.gate.triage.filesTouched', manifest.files_touched.length)}
+            {tp('wf.gate.triage.filesTouched', manifest.files_touched.length)}
           </summary>
           <ul className="wf-triage-files-list">
             {manifest.files_touched.map((f, i) => <li key={i}><code>{f}</code></li>)}
@@ -588,6 +589,7 @@ function ProducedBranchesPanel({
   branches: ProducedBranch[];
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
+  const { tp } = useT();
   type State = { kind: 'idle' } | { kind: 'creating' } | { kind: 'ready', path: string } | { kind: 'error', msg: string };
   const [state, setState] = useState<Record<number, State>>({});
 
@@ -619,7 +621,7 @@ function ProducedBranchesPanel({
     <div className="wf-produced-branches mt-3">
       <div className="wf-produced-branches-title">
         <GitBranch size={11} />
-        <span>{t('wf.produced.title', branches.length)}</span>
+        <span>{tp('wf.produced.title', branches.length)}</span>
       </div>
       {branches.map((b, i) => {
         const st = state[i] ?? { kind: 'idle' };
@@ -632,7 +634,7 @@ function ProducedBranchesPanel({
               <span className="text-xs text-faint">·</span>
               <code className="text-xs" title={b.head_sha}>{b.head_sha.slice(0, 8)}</code>
               <span className="text-xs text-faint">·</span>
-              <span className="text-xs text-muted">{t('wf.produced.aheadCount', b.ahead)}</span>
+              <span className="text-xs text-muted">{tp('wf.produced.aheadCount', b.ahead)}</span>
               {b.pushed_upstream ? (
                 <span className="wf-produced-pill wf-produced-pill--pushed">
                   <Check size={9} /> {t('wf.produced.pushed')}
@@ -708,7 +710,7 @@ function ProducedBranchesPanel({
 }
 
 export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel, onResume, onDecide, onNavigateToWorkflow, onNavigateToRun }: RunDetailProps) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const heavyOutputKb = useHeavyOutputThreshold();
   const [expandedStep, setExpandedStep] = useState<number | null>(null);
   const statusTimeline = runStatusTimeline(run);
@@ -1046,10 +1048,10 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                   {step.documents.map(doc => (
                     <li key={doc.path}>
                       {t('wf.possibleSecrets.lines', doc.path, doc.lines.join(', '))}
-                      {doc.moreLines > 0 && <> {t('wf.possibleSecrets.moreLines', doc.moreLines)}</>}
+                      {doc.moreLines > 0 && <> {tp('wf.possibleSecrets.moreLines', doc.moreLines)}</>}
                     </li>
                   ))}
-                  {step.moreDocuments > 0 && <li>{t('wf.possibleSecrets.moreDocuments', step.moreDocuments)}</li>}
+                  {step.moreDocuments > 0 && <li>{tp('wf.possibleSecrets.moreDocuments', step.moreDocuments)}</li>}
                 </ul>
               </div>
             ))}
@@ -1170,7 +1172,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                         : { color: 'var(--kr-success)', borderColor: 'rgba(var(--kr-success-rgb), 0.4)' }}
                     >
                       {foreach.failed > 0
-                        ? `⚠ ${foreach.succeeded}/${foreach.total} · ${foreach.failed} ${t('wf.foreachFailedChip')}`
+                        ? `⚠ ${foreach.succeeded}/${foreach.total} · ${tp('wf.foreachFailedChip', foreach.failed)}`
                         : `${foreach.succeeded}/${foreach.total}`}
                     </span>
                   )}

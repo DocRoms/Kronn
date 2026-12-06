@@ -182,7 +182,7 @@ export function KronnActionCard<T extends KronnAction>({
   initiallyExpanded = false,
   testIdPrefix = 'discussion-action',
 }: KronnActionCardProps<T>) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const current = action;
   const [values, setValues] = useState<Record<string, string>>(() => initialValues(action, prefill));
   // Fields the reader has typed in: a prefill that arrives late never overwrites them.
@@ -409,9 +409,7 @@ export function KronnActionCard<T extends KronnAction>({
           {resolvedValues.length > 0 && (
             <details className="discussion-action-card__details" data-testid="action-card-resolved">
               <summary>
-                {resolvedValues.length === 1
-                  ? t('disc.action.resolvedValues.one')
-                  : t('disc.action.resolvedValues.other', resolvedValues.length)}
+                {tp('disc.action.resolvedValues', resolvedValues.length)}
               </summary>
               <ul className="discussion-action-card__resolved-list">
                 {resolvedValues.map(value => {

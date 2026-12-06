@@ -19,7 +19,7 @@ vi.mock('../../../lib/api', () => ({
   },
 }));
 vi.mock('../../../lib/I18nContext', () => ({
-  useT: () => ({ t: (key: string, ...args: unknown[]) => [key, ...args].join('|') }),
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t: (key: string, ...args: unknown[]) => [key, ...args].join('|') }),
 }));
 
 import { UnsafeStepsPanel } from '../UnsafeStepsPanel';
@@ -146,7 +146,7 @@ describe('UnsafeStepsPanel', () => {
 
     const prompt = await screen.findByLabelText('wf.unsafeAgentPromptLabel');
     const text = prompt.textContent ?? '';
-    expect(text).toContain('wf.unsafeAgentPrompt|PR review|wf-1|2|');
+    expect(text).toContain('wf.unsafeAgentPrompt|2|PR review|wf-1|');
     expect(text).toContain(`- heredoc : {{issue.title}} — ${manual.manual_fix}`);
     expect(text).toContain('- write_ctx (stdin) : {{steps.whoami.data.login}}');
     expect(text).not.toContain('- greet');
@@ -188,8 +188,8 @@ describe('UnsafeStepsPanel', () => {
     readiness.mockResolvedValue(verdict);
     render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
     const chain = await screen.findByTestId('readiness-chain');
-    expect(chain.textContent).toContain('wf.readinessChildItem|WF2|2|2');
-    expect(chain.textContent).toContain('wf.readinessChildItem|WF3|1|0');
+    expect(chain.textContent).toContain('wf.readinessChildItem|2|WF2|2');
+    expect(chain.textContent).toContain('wf.readinessChildItem|1|WF3|0');
     expect(readiness).toHaveBeenCalledWith('wf-1');
   });
 

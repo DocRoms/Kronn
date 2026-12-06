@@ -19,6 +19,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import { useTheme } from '../lib/ThemeContext';
 import { useT } from '../lib/I18nContext';
+import { usePlural } from './settings/usePlural';
 import { useLocalIdentity } from '../lib/localIdentity';
 import { MatrixText } from './MatrixText';
 import { DocPreview } from './DocPreview';
@@ -364,6 +365,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     defaultTargets = [],
     onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, projectId, quotaResumed = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], t } = props;
   const { locale } = useT();
+  const tp = usePlural(t);
   const [fileOpenRequest, setFileOpenRequest] = useState<{ assetId: string; nonce: number } | null>(null);
   const fileLinkContext = useMemo<MessageFileLinkContextValue>(() => ({
     attachments: discussionMedia ?? attachments,
@@ -1433,16 +1435,16 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                   ? <Check size={8} />
                   : lintSeverity === 'lane' ? <GitBranch size={8} /> : <AlertTriangle size={8} />}{' '}
                 {lintSeverity === 'fabricated'
-                  ? <>{lint.fabricated_count} {t('disc.lintFabricated')}</>
+                  ? <>{tp('disc.lintFabricated', lint.fabricated_count)}</>
                   : lintSeverity === 'unsourced'
-                    ? <>{lint.unsourced_count} {t('disc.lintUnsourced')}</>
+                    ? <>{tp('disc.lintUnsourced', lint.unsourced_count)}</>
                     : lintSeverity === 'unverified'
-                      ? <>{unverifiedCount} {t('disc.lintUnverified')}</>
+                      ? <>{tp('disc.lintUnverified', unverifiedCount)}</>
                       : lintSeverity === 'unchecked'
-                        ? <>{unverifiableCount} {t('disc.lintUnverifiable')}</>
+                        ? <>{tp('disc.lintUnverifiable', unverifiableCount)}</>
                         : lintSeverity === 'lane'
                           ? <>{laneCount} {t('disc.lintLane')}</>
-                          : <>{verifiedCount} {t('disc.lintVerified')}</>}
+                          : <>{tp('disc.lintVerified', verifiedCount)}</>}
               </button>
             )}
             {/* When the headline pill is a WARNING but the reply also has
@@ -1460,7 +1462,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                 title={t('disc.lintPillHintVerified')}
                 data-testid="lint-pill-verified"
               >
-                <Check size={8} /> {verifiedCount} {t('disc.lintVerified')}
+                <Check size={8} /> {tp('disc.lintVerified', verifiedCount)}
               </button>
             )}
             {msg.role === 'Agent' && lint && lintSeverity && lintSeverity !== 'lane' && laneCount > 0 && (
@@ -2326,7 +2328,7 @@ export const MarkdownContent = memo(({
  *  Collapsed by default so the agent's instructions stay the visible signal;
  *  click to expand the (markdown-rendered) payload. */
 const InjectedContextCard = memo(({ title, body, discussionId }: { title: string; body: string; discussionId?: string }) => {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [open, setOpen] = useState(false);
   const lineCount = useMemo(() => body.trim().split('\n').length, [body]);
   return (
@@ -2336,7 +2338,7 @@ const InjectedContextCard = memo(({ title, body, discussionId }: { title: string
       icon={<ClipboardList />}
       title={title ? `${t('disc.injectedContext')} · ${title}` : t('disc.injectedContext')}
       foldable
-      summary={t('disc.injectedContextLines', lineCount)}
+      summary={tp('disc.injectedContextLines', lineCount)}
       expanded={open}
       onExpandedChange={setOpen}
     >

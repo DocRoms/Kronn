@@ -275,7 +275,7 @@ test.describe('Audit card & tab states (0.9.0 dogfooding)', () => {
     // one), then the card NAVIGATES to Discussions — asserting "stale text
     // absent" alone would be a false positive on an unmounted card.
     await expect(
-      page.getByText('3 section(s) mises à jour — discussion de validation créée, on y va'),
+      page.getByText('3 sections mises à jour — discussion de validation créée, on y va'),
     ).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/L'audit partiel s'est arrêté sur une erreur/)).toHaveCount(0);
     await expect(page.locator('.project-detail-card')).toHaveCount(0, { timeout: 10_000 });

@@ -34,7 +34,7 @@ function perRow(bytes: number, rows: number): string | null {
 }
 
 export function DbUsageChart() {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const [usage, setUsage] = useState<DbUsage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,9 +86,9 @@ export function DbUsageChart() {
     const tailBytes = tail.reduce((sum, table) => sum + table.bytes, 0);
     const tailRows = tail.reduce((sum, table) => sum + table.rows, 0);
     return tailBytes > 0
-      ? [...head, { name: t('config.dbUsage.otherTables', tail.length), bytes: tailBytes, index_bytes: 0, rows: tailRows }]
+      ? [...head, { name: tp('config.dbUsage.otherTables', tail.length), bytes: tailBytes, index_bytes: 0, rows: tailRows }]
       : head;
-  }, [usage, t]);
+  }, [usage, tp]);
 
   // The denominator is what the slices actually cover, so the percentages add
   // up to 100 instead of quietly losing the free pages to rounding.
@@ -135,7 +135,7 @@ export function DbUsageChart() {
                 {((slice.bytes / chartedBytes) * 100).toFixed(1)} %
               </td>
               <td className="text-sm text-muted set-db-usage-num">
-                {t('config.dbUsage.rows', slice.rows.toLocaleString(locale))}
+                {tp('config.dbUsage.rows', slice.rows, slice.rows.toLocaleString(locale))}
               </td>
               <td className="text-sm text-dim set-db-usage-num">
                 {perRow(slice.bytes, slice.rows) ?? '—'}

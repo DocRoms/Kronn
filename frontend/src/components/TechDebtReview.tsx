@@ -46,7 +46,7 @@ interface TdRowProps {
 }
 
 const TdRow = memo(function TdRow({ item, current, checked, onSelect, onToggle }: TdRowProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   return (
     <li className="td-row" data-current={current ? 'true' : 'false'} data-testid={`td-row-${item.id}`}>
       <input
@@ -69,8 +69,8 @@ const TdRow = memo(function TdRow({ item, current, checked, onSelect, onToggle }
         <span className="td-chip">{item.area}</span>
         <span className="td-pill" data-state={item.state}>{t(`techDebt.state.${item.state}`)}</span>
         {item.talk_count > 0 && (
-          <span className="td-row-talk" title={t('techDebt.talkCount', item.talk_count)}>
-            <MessageSquare size={11} aria-label={t('techDebt.talkCount', item.talk_count)} />
+          <span className="td-row-talk" title={tp('techDebt.talkCount', item.talk_count)}>
+            <MessageSquare size={11} aria-label={tp('techDebt.talkCount', item.talk_count)} />
           </span>
         )}
       </button>
@@ -82,7 +82,7 @@ const TdRow = memo(function TdRow({ item, current, checked, onSelect, onToggle }
 export function TechDebtReview({
   project, list, agents, modelTiers, toast, onReload, onValidate, onClose, onOpenDiscussion, onNavigate,
 }: TechDebtReviewProps) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const [filter, setFilter] = useState<TdFilter>('todo');
   const [severities, setSeverities] = useState<ReadonlySet<string>>(new Set());
   const [query, setQuery] = useState('');
@@ -183,7 +183,7 @@ export function TechDebtReview({
     if (items.length === 0) return;
     const outcome = await decide(items);
     if (outcome) {
-      toast(t('techDebt.bulk.done', outcome.results.length), 'success');
+      toast(tp('techDebt.bulk.done', outcome.results.length), 'success');
       setChecked(new Set());
     }
   };
@@ -238,8 +238,8 @@ export function TechDebtReview({
             <h2>{t('techDebt.review.title')}</h2>
             <span className="td-review-sub">
               {project.name} · {auditDate
-                ? t('techDebt.review.subtitle', auditDate, total)
-                : t('techDebt.review.subtitleNoDate', total)}
+                ? tp('techDebt.review.subtitle', total, auditDate)
+                : tp('techDebt.review.subtitleNoDate', total)}
             </span>
           </div>
           <div className="td-review-progress">
@@ -309,7 +309,7 @@ export function TechDebtReview({
 
         {checked.size > 0 && (
           <div className="td-bulk" data-testid="td-bulk">
-            <span>{t('techDebt.bulk.selected', checked.size)}</span>
+            <span>{tp('techDebt.bulk.selected', checked.size)}</span>
             {TD_DECISIONS.map(decision => (
               <button
                 key={decision}

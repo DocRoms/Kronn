@@ -51,7 +51,8 @@ describe('transfer effects', () => {
     });
     const publish = describeTransfer({ kind: 'publish', rows: buildRows(carried).automation }, context);
     expect(publish.find(line => line.key.includes('skillsNotCarried'))).toMatchObject({
-      key: 'projects.repositoryResources.effect.skillsNotCarried.other',
+      key: 'projects.repositoryResources.effect.skillsNotCarried',
+      count: 2,
       args: [2, 'A (v1) (custom-a@1), B (custom-b)'],
     });
     const missing = listing({
@@ -59,7 +60,8 @@ describe('transfer effects', () => {
     });
     const load = describeTransfer({ kind: 'import', rows: buildRows(missing).automation }, context);
     expect(load.find(line => line.key.includes('skillsUnresolved'))).toMatchObject({
-      key: 'projects.repositoryResources.effect.skillsUnresolved.one',
+      key: 'projects.repositoryResources.effect.skillsUnresolved',
+      count: 1,
       args: [1, 'custom-gone'],
     });
     // A skill line already names a loss: the closing line must not say nothing is lost.

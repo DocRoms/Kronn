@@ -31,6 +31,7 @@ import { StatusBadge } from '../ui/StatusBadge';
 import type { StatusTone } from '../ui/statusTones';
 import './FallbackRow.css';
 import '../../pages/SettingsPage.css';
+import { usePlural } from './usePlural';
 
 interface OllamaCardProps {
   t: (key: string, ...args: (string | number)[]) => string;
@@ -147,6 +148,7 @@ function PullProgressRow({ model, state, active, onCancel, t }: {
 
 export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, toolsControl, title }: OllamaCardProps) {
   const { locale } = useT();
+  const tp = usePlural(t);
   const [health, setHealth] = useState<OllamaHealthResponse | null>(null);
   const [models, setModels] = useState<OllamaModel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -411,7 +413,7 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
       : 'neutral';
 
   const statusLabel = health?.status === 'online'
-    ? `${t('ollama.online')} — ${health.models_count} ${t('ollama.models')}`
+    ? `${t('ollama.online')} — ${tp('ollama.models', health.models_count)}`
     : health?.status === 'offline'
       ? t('ollama.offline')
       : health?.status === 'unreachable'
@@ -644,9 +646,9 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
                 <span className="set-ollama-download-title">{t('ollama.pullTitle')}</span>
                 {!downloadOpen && (
                   <span className="set-ollama-download-meta">
-                    {t('ollama.pullSummarySuggestions', suggestions.length)}
-                    {updatesAvailable > 0 && ` · ${t('ollama.pullSummaryUpdates', updatesAvailable)}`}
-                    {activePulls.size > 0 && ` · ${t('ollama.pullSummaryActive', activePulls.size)}`}
+                    {tp('ollama.pullSummarySuggestions', suggestions.length)}
+                    {updatesAvailable > 0 && ` · ${tp('ollama.pullSummaryUpdates', updatesAvailable)}`}
+                    {activePulls.size > 0 && ` · ${tp('ollama.pullSummaryActive', activePulls.size)}`}
                   </span>
                 )}
               </summary>

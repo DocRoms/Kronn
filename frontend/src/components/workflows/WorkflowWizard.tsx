@@ -351,7 +351,7 @@ export interface WorkflowWizardProps {
 export type WorkflowWizardSection = 'shadow';
 
 export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, installedAgentTypes, agentChoices, agentAccess, configLanguage, initialPresetId, initialProjectId, initialStepId, focusedStepOnly = false, initialSection, onNavigatePage, onNavigateSettings }: WorkflowWizardProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   // The access a step runs under: the workflow's once saved, the default before.
   const { view: workflowAccess } = useAccessLevel(
     editWorkflow?.id ? { scope: 'workflow', id: editWorkflow.id } : { scope: 'instance' },
@@ -3688,7 +3688,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       ) : (
                         <>
                         <div className="wf-transform-selection-summary">
-                          <strong>{t('wiz.transformDataMappingsActive', config.fields.length)}</strong>
+                          <strong>{tp('wiz.transformDataMappingsActive', config.fields.length)}</strong>
                           <span>{t('wiz.transformDataMappingsExplain')}</span>
                           {config.fields.length > 0 && (
                             <>
@@ -3727,7 +3727,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           <section className="wf-transform-mapper-panel">
                             <div className="wf-transform-output-head">
                               <strong>{t('wiz.transformDataOutputTitle')}</strong>
-                              <span>{t('wiz.transformDataMappingCount', config.fields.length)}</span>
+                              <span>{tp('wiz.transformDataMappingCount', config.fields.length)}</span>
                             </div>
                             <p className="text-2xs text-ghost">{t('wiz.transformDataOutputExplain')}</p>
                             {transformPreviewResults[i] ? (
@@ -3857,9 +3857,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     try {
                       const parsed = JSON.parse(raw);
                       if (Array.isArray(parsed)) {
-                        summary = t('wiz.jsonDataSummaryArray', parsed.length);
+                        summary = tp('wiz.jsonDataSummaryArray', parsed.length);
                       } else if (parsed && typeof parsed === 'object') {
-                        summary = t('wiz.jsonDataSummaryObject', Object.keys(parsed).length);
+                        summary = tp('wiz.jsonDataSummaryObject', Object.keys(parsed).length);
                       } else {
                         summary = t('wiz.jsonDataSummaryScalar');
                       }
@@ -4113,12 +4113,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       )}
                       {pendingChild && (
                         <p className="text-2xs text-ghost mt-2">
-                          {t('wiz.subWorkflowBundleNote', String(pendingChild.steps.length))}
+                          {tp('wiz.subWorkflowBundleNote', pendingChild.steps.length)}
                         </p>
                       )}
                       {selected && (
                         <p className="text-2xs text-ghost mt-2">
-                          {t('wiz.subWorkflowSelected', selected.name, String(selected.step_count))}
+                          {tp('wiz.subWorkflowSelected', selected.step_count, selected.name)}
                         </p>
                       )}
                       <ChildWorkflowVariablesEditor
@@ -4448,13 +4448,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       </span>
                       <span className="wf-agent-context-badges">
                         {(step.skill_ids?.length ?? 0) > 0 && (
-                          <span>{t('wiz.agentContextSkillsCount', String(step.skill_ids?.length ?? 0))}</span>
+                          <span>{tp('wiz.agentContextSkillsCount', step.skill_ids?.length ?? 0)}</span>
                         )}
                         {(step.profile_ids?.length ?? 0) > 0 && (
-                          <span>{t('wiz.agentContextProfilesCount', String(step.profile_ids?.length ?? 0))}</span>
+                          <span>{tp('wiz.agentContextProfilesCount', step.profile_ids?.length ?? 0)}</span>
                         )}
                         {(step.directive_ids?.length ?? 0) > 0 && (
-                          <span>{t('wiz.agentContextDirectivesCount', String(step.directive_ids?.length ?? 0))}</span>
+                          <span>{tp('wiz.agentContextDirectivesCount', step.directive_ids?.length ?? 0)}</span>
                         )}
                         {(step.skill_ids?.length ?? 0) === 0
                           && (step.profile_ids?.length ?? 0) === 0
@@ -5627,12 +5627,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                             ? <span className="text-dim text-xs"> ({(() => {
                                 const p = s.json_data_payload;
                                 if (p === null || p === undefined) return t('wiz.jsonDataMissingPayload');
-                                if (Array.isArray(p)) return t('wiz.jsonDataSummaryArray', p.length);
-                                if (typeof p === 'object') return t('wiz.jsonDataSummaryObject', Object.keys(p as object).length);
+                                if (Array.isArray(p)) return tp('wiz.jsonDataSummaryArray', p.length);
+                                if (typeof p === 'object') return tp('wiz.jsonDataSummaryObject', Object.keys(p as object).length);
                                 return t('wiz.jsonDataSummaryScalar');
                               })()})</span>
                             : isCollectData
-                              ? <span className="text-dim text-xs"> ({t('wiz.collectApiSourcesCount', s.collect_api_data?.sources.length ?? 0)})</span>
+                              ? <span className="text-dim text-xs"> ({tp('wiz.collectApiSourcesCount', s.collect_api_data?.sources.length ?? 0)})</span>
                               : isTransformData
                                 ? <span className="text-dim text-xs"> ({s.transform_data?.fields.length ?? 0} fields)</span>
                             : typeKind === 'Agent' ? <> ({AGENT_LABELS[s.agent] ?? s.agent})</>

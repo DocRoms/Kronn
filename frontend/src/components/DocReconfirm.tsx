@@ -56,7 +56,7 @@ export function DocReconfirm({
   project, auditActive, toast,
   open: controlledOpen, onOpenChange, hideTrigger = false, onChanged,
 }: DocReconfirmProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [count, setCount] = useState(0);
   const [internalOpen, setInternalOpen] = useState(false);
   const [report, setReport] = useState<DocProvenanceReport | null>(null);
@@ -107,7 +107,7 @@ export function DocReconfirm({
       const after = await projectsApi.confirmDocProvenance(project.id, docs);
       setCount(after.to_reconfirm);
       onChanged?.();
-      toast(t('docReconfirm.done', String(docs.length || (report?.to_reconfirm ?? 0))), 'success');
+      toast(tp('docReconfirm.done', docs.length || (report?.to_reconfirm ?? 0)), 'success');
       if (after.to_reconfirm === 0) {
         setOpen(false);
       } else {

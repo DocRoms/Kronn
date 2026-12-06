@@ -187,15 +187,16 @@ describe('GithubConnectionChip', () => {
 
 describe('githubScopeSummary', () => {
   const t = (key: string, ...args: (string | number)[]) => [key, ...args].join('|');
+  const tp = (key: string, count: number, ...args: (string | number)[]) => t(key, count, ...args);
   it('names scopes, repositories or why the scope is unknown', () => {
-    expect(githubScopeSummary(null, t)).toBe('github.scope.notChecked');
-    expect(githubScopeSummary(scope(), t)).toBe('github.scope.scopes|repo, workflow');
-    expect(githubScopeSummary(scope({ scopes: [] }), t)).toBe('github.scope.noScopes');
-    expect(githubScopeSummary(scope({ token_kind: 'fine_grained', scopes: [], repositories: ['o/a', 'o/b', 'o/c', 'o/d'] }), t))
+    expect(githubScopeSummary(null, t, tp)).toBe('github.scope.notChecked');
+    expect(githubScopeSummary(scope(), t, tp)).toBe('github.scope.scopes|repo, workflow');
+    expect(githubScopeSummary(scope({ scopes: [] }), t, tp)).toBe('github.scope.noScopes');
+    expect(githubScopeSummary(scope({ token_kind: 'fine_grained', scopes: [], repositories: ['o/a', 'o/b', 'o/c', 'o/d'] }), t, tp))
       .toBe('github.scope.repositories|4|o/a, o/b, o/c…');
-    expect(githubScopeSummary(scope({ token_kind: 'fine_grained', repositories: ['o/réseau'], repositories_truncated: true }), t))
+    expect(githubScopeSummary(scope({ token_kind: 'fine_grained', repositories: ['o/réseau'], repositories_truncated: true }), t, tp))
       .toBe('github.scope.repositoriesMore|1|o/réseau');
-    expect(githubScopeSummary(scope({ verified: false, reason: 'GitHub refused the token (401)' }), t))
+    expect(githubScopeSummary(scope({ verified: false, reason: 'GitHub refused the token (401)' }), t, tp))
       .toBe('github.scope.notVerified|GitHub refused the token (401)');
   });
 });

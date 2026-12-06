@@ -7,6 +7,7 @@ import { listing, resource, skill } from './repositoryResourceFixtures';
 vi.mock('../../lib/I18nContext', () => ({
   useT: () => ({
     t: (key: string, ...args: Array<string | number>) => (args.length > 0 ? `${key}:${args.join('|')}` : key),
+    tp: (key: string, count: number, ...args: Array<string | number>) => `${key}:${[count, ...args].join('|')}`,
   }),
 }));
 

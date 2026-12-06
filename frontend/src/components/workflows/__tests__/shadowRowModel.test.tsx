@@ -15,6 +15,8 @@ import { agentModelLabel, resolveAgentModel, shadowDifferences, stepLoadLabel, s
 
 const t = (key: string, ...args: (string | number)[]) => (key === 'wf.shadow.rows.defaultModel' ? 'DEFAULT-MODEL' : args.length ? `${key}(${args.join('|')})` : key);
 
+const tp = (key: string, count: number, ...args: (string | number)[]) => t(`${key}.${count === 1 ? 'one' : 'other'}`, count, ...args);
+
 const familyTiers = {
   ollama: { economy: null, default: 'qwen3.8:27b-mlx', reasoning: null },
   open_code: { economy: null, default: 'opencode-go/kimi-k3.1-thinking', reasoning: 'opencode-go/kimi-k3.1-max' },
@@ -130,9 +132,9 @@ describe('what a row loads', () => {
   const diff = (extra: Partial<StepShadow>, of: WorkflowStep = reviewed) => shadowDifferences(of, shadow('s', extra), names, t);
 
   it('names the principal\'s prompt, its version and the skills its prompt brings', () => {
-    expect(stepLoadLabel(reviewed, names, t)).toBe('wf.shadow.rows.load.promptVersion(PR review|8) · wf.shadow.rows.load.skills(3)');
-    expect(stepLoadLabel(step({ skill_ids: ['custom-rubric@2'] }), names, t)).toBe('wf.shadow.rows.load.skill(1)');
-    expect(stepLoadLabel(step(), names, t)).toBe('');
+    expect(stepLoadLabel(reviewed, names, t, tp)).toBe('wf.shadow.rows.load.promptVersion(PR review|8) · wf.shadow.rows.load.skills.other(3)');
+    expect(stepLoadLabel(step({ skill_ids: ['custom-rubric@2'] }), names, t, tp)).toBe('wf.shadow.rows.load.skills.one(1)');
+    expect(stepLoadLabel(step(), names, t, tp)).toBe('');
   });
 
   it('says nothing differs for a shadow that only changes agent', () => {

@@ -76,7 +76,7 @@ describe('AuditTimeline — docs modified outside Kronn (KT-1489)', () => {
     expect(banner).toHaveTextContent('Contrôle gratuit des citations, sans agent.');
     const docs = within(banner).getByTestId('audit-timeline-outside-docs') as HTMLDetailsElement;
     expect(docs.open).toBe(false);
-    expect(docs).toHaveTextContent('Voir les 2 doc(s) modifiée(s)');
+    expect(docs).toHaveTextContent('Voir les 2 docs modifiées');
   });
 
   it('shows no banner while an audit is running', async () => {
@@ -154,9 +154,9 @@ describe('AuditTimeline — docs modified outside Kronn (KT-1489)', () => {
     const banner = screen.getByTestId('audit-timeline-outside-kronn');
     const broken = await within(banner).findByTestId('audit-timeline-outside-broken') as HTMLDetailsElement;
     expect(broken.open).toBe(false);
-    expect(broken).toHaveTextContent('Voir les 1 citation(s) à corriger');
+    expect(broken).toHaveTextContent('Voir la citation à corriger');
     expect(broken).toHaveTextContent('src/gone.rs:3');
-    expect(banner).toHaveTextContent('ne pointent plus vers le code');
+    expect(banner).toHaveTextContent('ne pointe plus vers le code');
     expect(onVersionValidated).not.toHaveBeenCalled();
     // The fix action, named by its outcome, replaces the validation; the retry is a quiet link.
     // KT-1899 — neither is solid: the tab's one solid button is the launch.

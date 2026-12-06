@@ -24,6 +24,8 @@ export interface EffectLine {
   tone: EffectTone;
   key: string;
   args: Array<string | number>;
+  /** Set when `key` is a counted label (`<key>.one` / `.other`): `args[0]` is the count, read with `tp()`. */
+  count?: number;
 }
 
 export interface EffectContext {
@@ -36,6 +38,9 @@ export interface EffectContext {
 const PREFIX = 'projects.repositoryResources.effect.';
 const line = (tone: EffectTone, key: string, ...args: Array<string | number>): EffectLine => (
   { tone, key: `${PREFIX}${key}`, args }
+);
+const counted = (tone: EffectTone, key: string, count: number, ...args: Array<string | number>): EffectLine => (
+  { tone, key: `${PREFIX}${key}`, args: [count, ...args], count }
 );
 
 export const writesToRepository = (kind: TransferKind): boolean => (
@@ -64,7 +69,7 @@ function skillLines(plan: TransferPlan, writes: boolean): EffectLine[] {
     : [...new Set(rows.flatMap(row => row.skillsUnresolved))];
   if (named.length === 0) return [];
   const base = writes ? 'skillsNotCarried' : 'skillsUnresolved';
-  return [line('loss', `${base}.${named.length === 1 ? 'one' : 'other'}`, named.length, named.join(', '))];
+  return [counted('loss', base, named.length, named.join(', '))];
 }
 
 /** The sentence(s) shown before a transfer: what is written and where,
@@ -72,7 +77,7 @@ function skillLines(plan: TransferPlan, writes: boolean): EffectLine[] {
 export function describeTransfer(plan: TransferPlan, context: EffectContext): EffectLine[] {
   const [row] = plan.rows;
   const linked = plan.linked ?? [];
-  const linkedLine = linked.length > 0 ? [line('write', 'linkedIncluded', linked.length)] : [];
+  const linkedLine = linked.length > 0 ? [counted('write', 'linkedIncluded', linked.length)] : [];
   if (writesToRepository(plan.kind)) {
     const lines = [line('write', 'write', writtenPaths([...linked, ...plan.rows]).join(', '))];
     lines.push(...linkedLine);

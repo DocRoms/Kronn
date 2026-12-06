@@ -147,3 +147,20 @@ the text (« {0} image(s) »), a `{1}` argument the caller fills with `'s'`
 (« {0} workflow{1} en cours »), and key pairs chosen in the component
 (`…Plural`, `…One` / `…Many` with `=== 1` or `> 1`). Each moves to `tp()`
 with the screen it belongs to.
+
+KT-1916 moved every `(s)` label to this pair, and `lint-i18n.mjs` now **fails**
+on a suffix written in the text (`item(s)`, `elemento(s)`, `{{plural}}`) and on
+a `…Plural` / `.plural` twin key. Two rules for the entries:
+
+- A sentence with several counts (« {0} tâche(s), {1} ignorée(s) ») stores one
+  fragment per count, `<key>.n<i>.one` / `.other`, and a plain template `<key>`
+  that receives the rendered fragments: `t(key, tp(`${key}.n0`, a), tp(`${key}.n1`, b))`.
+- The verb and the pronouns of a sentence agree with the count, so the `one` and
+  `other` forms may differ beyond the noun (« sera ignoré » / « seront ignorés »).
+
+The lint also **fails** on a `…One` / `…Many` key pair (the code picking
+`n === 1 ? t('xOne') : t('xMany')` is a second plural mechanism) and on a plain
+« {0} things » English label. A label that never needs a pair (a name, a range, a
+limit, a token amount) goes in `PLAIN_COUNT_ALLOWLIST` in `lint-i18n.mjs`, with the
+reason; a count that is not the first number of the sentence moves to `{0}` in the
+text (`tp(key, total, other)`), or is pre-formatted and read as `{1}`.

@@ -41,7 +41,7 @@ function fmtDuration(ms: number | null | undefined): string {
 }
 
 export default function QPCardMetricsChip({ qpId, refreshKey, onUsageLoaded }: Props) {
-  const { t } = useT();
+  const { tp } = useT();
   const { data: metrics } = useApi(() => quickPromptsApi.metrics(qpId), [qpId, refreshKey]);
   useEffect(() => {
     if (!metrics) return;
@@ -58,7 +58,7 @@ export default function QPCardMetricsChip({ qpId, refreshKey, onUsageLoaded }: P
     <span
       className="qp-card-metrics-chip"
       data-testid={`qp-card-metrics-${qpId}`}
-      title={t('qp.metrics.chipTooltip', current.version_index, current.launches)}
+      title={tp('qp.metrics.chipTooltip', current.launches, current.version_index)}
     >
       🚀 {current.launches}
       <span className="qp-card-metrics-sep"> · </span>

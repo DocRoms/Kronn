@@ -226,13 +226,13 @@ describe('regression tests', () => {
       'git.title',
       'git.refresh',
       'git.noChanges',
-      'git.filesChanged',
+      'git.filesChanged.other',
       'git.onDefaultBranch',
       'git.createBranch',
       'git.branchName',
       'git.commit',
       'git.commitMessage',
-      'git.commitSelected',
+      'git.commitSelected.other',
       'git.push',
       'git.pushSuccess',
       'git.selectAll',
@@ -306,8 +306,8 @@ describe('regression tests', () => {
 
   describe('drift detection i18n keys exist in all locales', () => {
     const driftKeys = [
-      'audit.staleSections',
-      'audit.updateStale',
+      'audit.staleSections.other',
+      'audit.updateStale.other',
       'audit.noStale',
       'audit.auditDate',
     ];

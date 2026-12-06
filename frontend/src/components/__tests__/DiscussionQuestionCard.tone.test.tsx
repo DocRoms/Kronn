@@ -10,7 +10,7 @@ import { cssText } from '../../test/cssBlocks';
 const { questionsMock } = vi.hoisted(() => ({ questionsMock: vi.fn() }));
 
 vi.mock('../../lib/api', () => ({ discussions: { questions: questionsMock } }));
-vi.mock('../../lib/I18nContext', () => ({ useT: () => ({ t: (key: string) => key }) }));
+vi.mock('../../lib/I18nContext', () => ({ useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t: (key: string) => key }) }));
 
 import { DiscussionQuestionCard } from '../DiscussionQuestionCard';
 import { ThreadNotices } from '../ThreadNotices';

@@ -45,7 +45,7 @@ describe('Detect repositories', () => {
     const rows = screen.getAllByTestId('detect-repos-row');
     expect(rows.map(r => within(r).getByRole('checkbox').getAttribute('aria-label'))).toEqual(['alpha', 'beta', 'gamma']);
     for (const row of rows) expect(within(row).getByRole('checkbox')).toBeChecked();
-    expect(screen.getByTestId('detect-repos-add')).toHaveTextContent('Ajouter 3 sélectionné(s)');
+    expect(screen.getByTestId('detect-repos-add')).toHaveTextContent('Ajouter 3 sélectionnés');
     // Nothing was created by looking.
     expect(projectsApi.create).not.toHaveBeenCalled();
   });
@@ -53,11 +53,11 @@ describe('Detect repositories', () => {
   it('adds only the repositories that stay checked', async () => {
     const { onAdded, onClose, toast } = await openDialog();
     fireEvent.click(screen.getByRole('checkbox', { name: 'beta' }));
-    expect(screen.getByTestId('detect-repos-add')).toHaveTextContent('Ajouter 2 sélectionné(s)');
+    expect(screen.getByTestId('detect-repos-add')).toHaveTextContent('Ajouter 2 sélectionnés');
     await act(async () => { fireEvent.click(screen.getByTestId('detect-repos-add')); });
 
     expect(vi.mocked(projectsApi.create).mock.calls.map(([r]) => r.name)).toEqual(['alpha', 'gamma']);
-    expect(toast).toHaveBeenCalledWith('2 projet(s) ajouté(s)', 'success');
+    expect(toast).toHaveBeenCalledWith('2 projets ajoutés', 'success');
     expect(onAdded).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -74,7 +74,7 @@ describe('Detect repositories', () => {
     await act(async () => { fireEvent.click(within(row).getByTestId('detect-repos-hide')); });
     expect(projectsApi.hideScanned).toHaveBeenCalledWith('/home/me/alpha');
     expect(screen.queryByRole('checkbox', { name: 'alpha' })).toBeNull();
-    expect(screen.getByTestId('detect-repos-add')).toHaveTextContent('Ajouter 2 sélectionné(s)');
+    expect(screen.getByTestId('detect-repos-add')).toHaveTextContent('Ajouter 2 sélectionnés');
 
     await act(async () => { fireEvent.click(screen.getByTestId('detect-repos-add')); });
     expect(vi.mocked(projectsApi.create).mock.calls.map(([r]) => r.name)).toEqual(['beta', 'gamma']);

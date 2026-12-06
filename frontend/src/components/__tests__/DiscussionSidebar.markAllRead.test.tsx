@@ -29,6 +29,16 @@ import { render, fireEvent, screen } from '@testing-library/react';
 import { DiscussionSidebar } from '../DiscussionSidebar';
 import type { Discussion } from '../../types/generated';
 
+// The sidebar reads the plural translator from the context, the rest from its `t` prop.
+vi.mock('../../lib/I18nContext', () => ({
+  useT: () => ({
+    locale: 'en',
+    t: (key: string) => key,
+    tp: (key: string, count: number, ...args: (string | number)[]) => `${key}:${[count, ...args].join(',')}`,
+  }),
+}));
+
+
 const noop = () => {};
 
 const baseProps = {

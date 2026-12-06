@@ -298,7 +298,7 @@ export function ProjectList({
       await Promise.all(selected.map(project => projectsApi.delete(project.id)));
       if (expandedId && selected.some(project => project.id === expandedId)) onSetExpandedId(null);
       onRefetch();
-      toast(t('collection.deleteSuccess', selected.length), 'success');
+      toast(tp('collection.deleteSuccess', selected.length), 'success');
     } catch (cause) {
       toast(t('collection.deleteError', String(cause)), 'error');
       throw cause;
@@ -324,7 +324,7 @@ export function ProjectList({
       const badges: CollectionRowBadge[] = [];
       if (project.path_exists === false) badges.push({ id: 'missing', tone: 'warning', text: t('projects.master.pathMissing'), label: t('projects.master.pathMissing') });
       const debt = project.tech_debt_count ?? 0;
-      if (debt > 0) badges.push({ id: 'debt', tone: 'warning', text: tp('projects.row.techDebt', debt), label: t('projects.techDebtBadge', debt) });
+      if (debt > 0) badges.push({ id: 'debt', tone: 'warning', text: tp('projects.row.techDebt', debt), label: tp('projects.techDebtBadge', debt) });
       const stale = driftByProject[project.id]?.stale_sections.length ?? 0;
       if (stale > 0) badges.push({ id: 'stale', tone: 'warning', text: tp('projects.row.stale', stale), label: tp('projects.row.stale', stale) });
       return badges;
@@ -396,9 +396,7 @@ export function ProjectList({
         <div className="dash-missing-banner" role="status" data-testid="missing-path-banner">
           <AlertTriangle size={15} className="dash-missing-banner-icon" />
           <span className="dash-missing-banner-text">
-            {missingPathProjects.length > 1
-              ? t('projects.missingBanner.plural', missingPathProjects.length)
-              : t('projects.missingBanner.one')}
+            {tp('projects.missingBanner', missingPathProjects.length)}
           </span>
           <button
             className="dash-missing-banner-btn"

@@ -17,7 +17,7 @@ export interface TdTasksButtonProps {
  * a second click only reports the tasks already linked.
  */
 export function TdTasksButton({ project, auditActive, toast }: TdTasksButtonProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [busy, setBusy] = useState(false);
 
   const convert = useAsyncGuard(async () => {
@@ -25,7 +25,7 @@ export function TdTasksButton({ project, auditActive, toast }: TdTasksButtonProp
     try {
       const outcome = await projectsApi.convertTdTasks(project.id);
       toast(
-        t('audit.tdTasks.done', String(outcome.created), String(outcome.already_linked), String(outcome.skipped)),
+        t('audit.tdTasks.done', tp('audit.tdTasks.done.n0', outcome.created), tp('audit.tdTasks.done.n1', outcome.already_linked), tp('audit.tdTasks.done.n2', outcome.skipped)),
         outcome.created > 0 ? 'success' : 'info',
       );
     } catch (e) {

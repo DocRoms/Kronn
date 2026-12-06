@@ -82,7 +82,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
     if (busy || !report || report.orphan_count === 0) return;
     const freed = formatBytes(realBytes(report.orphan_unique_bytes, report.orphan_bytes));
     if (!(await confirm({
-      title: t('settings.disk.confirmOrphans', report.orphan_count, freed),
+      title: tp('settings.disk.confirmOrphans', report.orphan_count, freed),
       confirmLabel: t('settings.disk.purgeOrphans', report.orphan_count, freed),
     }))) return;
     setBusy(true);
@@ -182,7 +182,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
                   </div>
                   <small className="text-dim">
                     {total.unique_bytes !== null && `${t('settings.disk.apparent', formatBytes(total.bytes))} · `}
-                    {t('settings.disk.entries', total.entries)}
+                    {tp('settings.disk.entries', total.entries)}
                   </small>
                 </div>
               ))}

@@ -52,6 +52,7 @@ import { DetailHeader } from '../ui/DetailHeader';
 import { Button } from '../ui/Button';
 import { StatusBadge } from '../ui/StatusBadge';
 import '../../pages/WorkflowsPage.css';
+import { usePlural } from '../settings/usePlural';
 
 
 function ExecutionVariablesInspector({ runId }: { runId: string }) {
@@ -450,6 +451,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
    *  compact list instead of another level of cards). Bounds recursion. */
   nested?: boolean;
 }) {
+  const { tp } = useT();
   // The workflow's access decides whether Claude Code or Codex runs confined.
   const { view: workflowAccess } = useAccessLevel({ scope: 'workflow', id: workflowId });
   const isBatch = step.step_type?.type === 'BatchQuickPrompt';
@@ -786,8 +788,8 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
               const p = step.json_data_payload;
               if (p === null || p === undefined) return null;
               const summary = Array.isArray(p)
-                ? t('wiz.jsonDataSummaryArray', p.length)
-                : (typeof p === 'object' ? t('wiz.jsonDataSummaryObject', Object.keys(p as object).length) : t('wiz.jsonDataSummaryScalar'));
+                ? tp('wiz.jsonDataSummaryArray', p.length)
+                : (typeof p === 'object' ? tp('wiz.jsonDataSummaryObject', Object.keys(p as object).length) : t('wiz.jsonDataSummaryScalar'));
               return (
                 <span className="text-xs text-ghost" style={{ fontWeight: 400, marginLeft: 6 }}>
                   {summary}
@@ -800,7 +802,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
           <span className="wf-step-kind-badge" data-kind="collect-data" title={t('wiz.stepTypeCollectApiDataHint')}>
             <Database size={10} /> {t('wiz.stepTypeCollectApiData')}
             <span className="text-xs text-ghost" style={{ fontWeight: 400, marginLeft: 6 }}>
-              {t('wiz.collectApiSourcesCount', step.collect_api_data?.sources.length ?? 0)}
+              {tp('wiz.collectApiSourcesCount', step.collect_api_data?.sources.length ?? 0)}
             </span>
           </span>
         )}
@@ -808,7 +810,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
           <span className="wf-step-kind-badge" data-kind="transform-data" title={t('wiz.stepTypeTransformDataHint')}>
             <Shuffle size={10} /> {t('wiz.stepTypeTransformData')}
             <span className="text-xs text-ghost" style={{ fontWeight: 400, marginLeft: 6 }}>
-              {t('wiz.transformDataFieldsCount', step.transform_data?.fields.length ?? 0)}
+              {tp('wiz.transformDataFieldsCount', step.transform_data?.fields.length ?? 0)}
             </span>
           </span>
         )}
@@ -817,7 +819,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             <span className="wf-step-kind-badge" data-kind="page-data" title={t('wiz.stepTypePublishPageHint')}>
               <FileText size={10} /> {t('wiz.stepTypePublishPage')}
               <span className="text-xs text-ghost" style={{ fontWeight: 400, marginLeft: 6 }}>
-                {publishPageId || '?'} · {t('pages.datasetCount', step.page_publish?.writes.length ?? 0)}
+                {publishPageId || '?'} · {tp('pages.datasetCount', step.page_publish?.writes.length ?? 0)}
               </span>
             </span>
             {publishPageId && onNavigatePage && (
@@ -957,7 +959,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                 : t('wf.batchStepFireForget')}
             </span>
             <span className="wf-batch-step-flag">
-              {t('wf.batchStepMaxItems', step.batch_max_items ?? 50)}
+              {tp('wf.batchStepMaxItems', step.batch_max_items ?? 50)}
             </span>
             {step.batch_workspace_mode === 'Isolated' && (
               <span className="wf-batch-step-flag wf-batch-step-flag-worktree">
@@ -1020,7 +1022,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                 // 3rd level of cards; show a compact list to bound depth.
                 <>
                   <div className="text-2xs text-ghost" style={{ marginBottom: 6 }}>
-                    {t('wf.subWorkflowChildSteps', childWf.name, childWf.steps.length)}
+                    {tp('wf.subWorkflowChildSteps', childWf.steps.length, childWf.name)}
                   </div>
                   {childWf.steps.map((cs, ci) => (
                     <div key={ci} className="flex-row gap-2" style={{ alignItems: 'center', padding: '2px 0' }}>
@@ -1234,7 +1236,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             <div className="wf-batch-preview mt-2">
               {batchPreview.errors.length > 0 ? (
                 <div className="wf-test-error">
-                  <strong>{t('wiz.testBatchErrors', batchPreview.errors.length)}</strong>
+                  <strong>{tp('wiz.testBatchErrors', batchPreview.errors.length)}</strong>
                   <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>
                     {batchPreview.errors.map((err, i) => <li key={i}>{err}</li>)}
                   </ul>
@@ -1248,7 +1250,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                   config has a smell that would fail in production. */}
               {batchPreview.warnings.length > 0 && (
                 <div className="wf-test-warning mt-2">
-                  <strong>⚠️ {t('wiz.testBatchWarnings', batchPreview.warnings.length)}</strong>
+                  <strong>⚠️ {tp('wiz.testBatchWarnings', batchPreview.warnings.length)}</strong>
                   <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>
                     {batchPreview.warnings.map((w, i) => <li key={i}>{w}</li>)}
                   </ul>
@@ -1256,7 +1258,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
               )}
               <div className="wf-batch-preview-summary mt-2">
                 <div className="text-sm">
-                  <strong>{batchPreview.total_items}</strong> {t('wiz.testBatchItemsCount')}
+                  <strong>{batchPreview.total_items}</strong> {tp('wiz.testBatchItemsCount', batchPreview.total_items)}
                   {batchPreview.total_items > batchPreview.capped_at && (
                     <span className="text-xs text-muted">
                       {' '}({t('wiz.testBatchCappedAt', batchPreview.capped_at)})
@@ -1324,6 +1326,7 @@ export function LiveFinishedBanner({
   stepsExecuted: number;
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
+  const tp = usePlural(t);
   const isSuccess = status === 'Success';
   const isPartial = status === 'Partial';
   const isWaiting = status === 'WaitingApproval';
@@ -1352,7 +1355,7 @@ export function LiveFinishedBanner({
           : <X size={12} className="text-error" />}
       <span className="text-base font-semibold" style={{ color }}>{label}</span>
       <span className="text-xs text-dim">
-        {t('wf.stepsExecuted', stepsExecuted)}
+        {tp('wf.stepsExecuted', stepsExecuted)}
       </span>
     </div>
   );
@@ -1696,7 +1699,7 @@ function SubWorkflowOverview({
 }
 
 export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onDelete, onBack, onClose, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const [showRuns, setShowRuns] = useState(true);
   const [isWorkflowIdCopied, setIsWorkflowIdCopied] = useState(false);
   // KT-2185 — the access sits in the side panel, opened from Details or the header chip.
@@ -2571,7 +2574,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
       </div>
 
       {showRuns && runs.length === 0 && (
-        <p className="text-sm text-faint mt-4">{noOpRunsHidden > 0 ? t('wf.runs.noOp.onlyHidden', noOpRunsHidden) : t('wf.noRuns')}</p>
+        <p className="text-sm text-faint mt-4">{noOpRunsHidden > 0 ? tp('wf.runs.noOp.onlyHidden', noOpRunsHidden) : t('wf.noRuns')}</p>
       )}
 
       {/* #2 — control bar: only when the list is long enough to warrant it. */}
@@ -2677,7 +2680,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                 title={t('wf.runBatchChipHint')}
               >
                 <MessageSquare size={11} />
-                {t('wf.runBatchChip', childBatch.batch_total)}
+                {tp('wf.runBatchChip', childBatch.batch_total)}
                 {childBatch.status === 'Running' && (
                   <span className="wf-run-batch-chip-status">⏳</span>
                 )}
@@ -2750,7 +2753,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                       onClick={() => toggleNoOpFold(item.key)}
                     >
                       <ChevronRight size={12} className={open ? 'wf-chevron-rotated' : 'wf-chevron'} />
-                      <span>{t('wf.runs.noOp.fold', item.runs.length, since)}</span>
+                      <span>{tp('wf.runs.noOp.fold', item.runs.length, since)}</span>
                     </button>
                     {open && <div className="wf-run-group-body">{item.runs.map(renderRunItem)}</div>}
                   </div>
@@ -2775,8 +2778,8 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                         {g.tickAt ? new Date(g.tickAt).toLocaleString(locale) : (g.parentName ?? t('wf.runs.groupFallback'))}
                       </span>
                       <span className="wf-run-group-meta">
-                        {t('wf.runs.groupSummary', g.runs.length)}
-                        {failed > 0 && <span className="wf-run-group-failed"> · {t('wf.runs.groupFailed', failed)}</span>}
+                        {tp('wf.runs.groupSummary', g.runs.length)}
+                        {failed > 0 && <span className="wf-run-group-failed"> · {tp('wf.runs.groupFailed', failed)}</span>}
                       </span>
                     </button>
                     {gExpanded && <div className="wf-run-group-body">{g.runs.map(renderRunItem)}</div>}

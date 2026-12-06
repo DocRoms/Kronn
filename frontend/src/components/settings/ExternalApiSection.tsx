@@ -53,6 +53,7 @@ import { Menu } from '../ui/Menu';
 import { StatusBadge } from '../ui/StatusBadge';
 import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
+import { useT } from '../../lib/I18nContext';
 
 interface ExternalApiSectionProps {
   t: (key: string, ...args: (string | number)[]) => string;
@@ -237,6 +238,7 @@ function ConnectionForm({
   /** The saved connection's catalogue, for what earlier calls proved. */
   savedModels?: CatalogModelEntry[];
 }) {
+  const { tp } = useT();
   const presets: { id: ExternalApiPreset; label: string }[] = [
     { id: 'lite_llm', label: 'LiteLLM' },
     { id: 'nvidia', label: 'NVIDIA' },
@@ -404,14 +406,14 @@ function ConnectionForm({
             <p className="set-hint" data-testid="ext-api-test-result" data-status={testResult.status}>
               {testResult.status === 'billing_error'
                 ? t('config.extApi.billingError')
-                : testResult.hint ?? (testResult.models.length > 0 ? t('config.extApi.modelsLoaded', testResult.models.length) : t('config.extApi.noModels'))}
+                : testResult.hint ?? (testResult.models.length > 0 ? tp('config.extApi.modelsLoaded', testResult.models.length) : t('config.extApi.noModels'))}
             </p>
           ) : <p className="set-hint" data-testid="ext-api-test-required">{t('config.extApi.testRequired')}</p>}
           {testResult?.model_checks?.length ? (() => {
             const sweep = modelSweepCounts(testResult.model_checks);
             return (
               <p className="set-hint" data-testid="ext-api-model-sweep" data-refused={sweep.refused}>
-                {t('config.extApi.modelSweep', sweep.called, sweep.answered, sweep.refused)}
+                {t('config.extApi.modelSweep', tp('config.extApi.modelSweep.n0', sweep.called), tp('config.extApi.modelSweep.n1', sweep.answered), tp('config.extApi.modelSweep.n2', sweep.refused))}
               </p>
             );
           })() : null}
@@ -632,6 +634,7 @@ function ConnectionForm({
 }
 
 export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChanged, modelsBlock }: ExternalApiSectionProps) {
+  const { tp } = useT();
   const [connections, setConnections] = useState<ExternalApiConnectionView[] | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const cardCatalog = useModelCatalogSnapshot(true);
@@ -1183,7 +1186,7 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
                   <p className="set-hint" data-testid={`ext-api-saved-test-result-${c.id}`} data-status={savedTests[c.id]?.status}>
                     {savedTests[c.id]?.status === 'billing_error' ? t('config.extApi.billingError') : savedTests[c.id]?.hint ?? (
                       savedTests[c.id]?.models.length
-                        ? t('config.extApi.modelsLoaded', savedTests[c.id]?.models.length ?? 0)
+                        ? tp('config.extApi.modelsLoaded', savedTests[c.id]?.models.length ?? 0)
                         : t('config.extApi.noModels')
                     )}
                   </p>
@@ -1192,7 +1195,7 @@ export function ExternalApiSection({ t, toast, modelCostSuffix, onModelTiersChan
                   const sweep = modelSweepCounts(savedTests[c.id]?.model_checks);
                   return (
                     <p className="set-hint" data-testid={`ext-api-saved-model-sweep-${c.id}`} data-refused={sweep.refused}>
-                      {t('config.extApi.modelSweep', sweep.called, sweep.answered, sweep.refused)}
+                      {t('config.extApi.modelSweep', tp('config.extApi.modelSweep.n0', sweep.called), tp('config.extApi.modelSweep.n1', sweep.answered), tp('config.extApi.modelSweep.n2', sweep.refused))}
                     </p>
                   );
                 })() : null}

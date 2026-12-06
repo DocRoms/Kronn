@@ -8,6 +8,7 @@ import { Dropdown } from '../Dropdown';
 import { authSlotsForServer, type AuthSlot } from './apiCallAuth';
 import { suggestPaths, type PathSuggestion } from './apiCallSuggestions';
 import { collectPlaceholders, substitutePlaceholders } from './apiCallPlaceholders';
+import { usePlural } from '../settings/usePlural';
 
 /** Plugin + config pair rendered in the plugin picker. */
 export interface ApiPluginOption {
@@ -1408,7 +1409,11 @@ function SuggestChip({
   onPick: (path: string) => void;
   t: (k: string, ...a: (string | number)[]) => string;
 }) {
-  const label = t(suggestion.i18nKey as 'wf.apicall.suggest.iterate', ...suggestion.args);
+  const tp = usePlural(t);
+  const [first, ...rest] = suggestion.args;
+  const label = suggestion.kind === 'array-field' || suggestion.kind === 'array-iter'
+    ? tp(suggestion.i18nKey, Number(first), ...rest)
+    : t(suggestion.i18nKey, ...suggestion.args);
   return (
     <button
       type="button"

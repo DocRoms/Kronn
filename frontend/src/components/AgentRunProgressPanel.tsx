@@ -34,7 +34,7 @@ function relativeAge(iso: string, now: number, locale: string): string {
 }
 
 export function AgentRunProgressPanel({ run, agentLabel }: { run: LiveRun; agentLabel: string }) {
-  const { t, locale } = useT();
+  const { t, locale, tp } = useT();
   const stopped = run.progress.stopped;
   // Ticks only while the run lives: a stopped run's durations are frozen.
   const now = useSecondTicker(!stopped);
@@ -56,7 +56,7 @@ export function AgentRunProgressPanel({ run, agentLabel }: { run: LiveRun; agent
         <span className="disc-run-progress-phase" role="status" aria-live="polite" data-testid="run-phase">
           {phaseLabel(progress.phase)}
           {progress.phase === 'opening_session' && progress.mcp_servers
-            ? ` · ${t('runProgress.mcpServers', progress.mcp_servers)}`
+            ? ` · ${tp('runProgress.mcpServers', progress.mcp_servers)}`
             : ''}
         </span>
         <span className="disc-run-progress-time" aria-hidden="true" data-testid="run-phase-elapsed">

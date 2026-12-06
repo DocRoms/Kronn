@@ -20,6 +20,9 @@ import type { UILocale } from '../i18n';
 export const PLURAL_FORMS = ['one', 'other'] as const;
 export type PluralForm = typeof PLURAL_FORMS[number];
 
+/** A translator for countable labels: `tp(key, count, ...args)` reads `<key>.one` / `<key>.other`. */
+export type TranslatePlural = (key: string, count: number, ...args: (string | number)[]) => string;
+
 export function pluralForm(locale: UILocale, count: number): PluralForm {
   if (!Number.isFinite(count)) return 'other';
   const n = Math.abs(count);

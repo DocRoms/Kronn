@@ -434,7 +434,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
         await workflowsApi.update(owner, request);
       }
       if (ids.length > 0) await workflowsApi.reenable(ids);
-      toastProp?.(t('wf.autoDisabled.approvedToast', lines.length), 'success');
+      toastProp?.(tp('wf.autoDisabled.approvedToast', lines.length), 'success');
     } catch (e) {
       toastProp?.(userError(e), 'error');
     }
@@ -949,7 +949,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const finishExport = async ({ filename, blob, name }: WorkflowExportFile) => {
     triggerDownload(filename, blob);
     if (toastProp) toastProp(t('wf.exportDone').replace('{name}', name), 'success');
-    const notice = await exportRedactionNotice(blob, t);
+    const notice = await exportRedactionNotice(blob, t, tp);
     if (notice && toastProp) toastProp(notice, 'info');
   };
 
@@ -985,7 +985,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   // KT-561 — a step that names a deleted prompt or API fails on its next run,
   // not at deletion time; the person deleting would otherwise never learn why.
   const usageImpact = (count: number, key: 'qp.deleteImpact' | 'qa.deleteImpact') =>
-    count === 0 ? t('automation.deleteImpactNone') : t(key, count);
+    count === 0 ? t('automation.deleteImpactNone') : tp(key, count);
   // KT-1898 — Delete is the last item of each detail's menu: the impact is read
   // first, then said in the confirmation; a refusal is reported, never swallowed.
   const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
@@ -1315,8 +1315,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       : workflowsApi.stepArtifactCount(workflow.id))
       .then(answer => answer.count, () => null);
     const confirmation = runId
-      ? deleteRunConfirmation(t, artifacts)
-      : deleteAllRunsConfirmation(t, detailRunTotal + detailNoOpHidden, artifacts);
+      ? deleteRunConfirmation(t, tp, artifacts)
+      : deleteAllRunsConfirmation(t, tp, detailRunTotal + detailNoOpHidden, artifacts);
     if (!confirm(confirmation)) return;
     try {
       if (runId) await workflowsApi.deleteRun(workflow.id, runId);
@@ -2437,7 +2437,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     // 1 variable per batch — multi-var comes in Phase 2 with auto-fetch.
     const keyVar = qp.variables[0];
     // Confirm before firing — N agents × ~X tokens is not cheap.
-    const estimateMsg = t('qp.batch.confirm', lines.length, qp.name);
+    const estimateMsg = tp('qp.batch.confirm', lines.length, qp.name);
     if (!confirm(estimateMsg)) return;
 
     batchLaunchingRef.current = true;
@@ -2951,12 +2951,12 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
             }
             refetchAutomations();
             if (failures.length) {
-              toastProp?.(t('automation.bulkDeleteFailed', failures.length, failures[0]), 'error');
+              toastProp?.(tp('automation.bulkDeleteFailed', failures.length, failures[0]), 'error');
               // Thrown so the shell keeps the selection: the operator can see
               // what survived and retry it.
               throw new Error(failures[0]);
             }
-            toastProp?.(t('automation.bulkDeleteDone', items.length), 'success');
+            toastProp?.(tp('automation.bulkDeleteDone', items.length), 'success');
           },
         }]}
         selectedId={openAutomationId}
@@ -3208,7 +3208,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           onReenable={async (ids) => {
             try {
               await workflowsApi.reenable(ids);
-              if (toastProp) toastProp(t('wf.autoDisabled.reenabled', ids.length), 'success');
+              if (toastProp) toastProp(tp('wf.autoDisabled.reenabled', ids.length), 'success');
             } catch (e) {
               if (toastProp) toastProp(userError(e), 'error');
             }
@@ -3518,7 +3518,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     const runCount = await workflowsApi.countRuns(wf.id);
                     const artifacts = runCount === 0 ? 0 : await workflowsApi.stepArtifactCount(wf.id)
                       .then(answer => answer.count, () => null);
-                    return workflowDeleteImpact(t, runCount, artifacts);
+                    return workflowDeleteImpact(t, tp, runCount, artifacts);
                   }, () => handleDelete(wf.id));
                 }}
                 onExport={async () => {
@@ -3739,7 +3739,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           idChip={<CopyIdPill id={qp.id} title={t('automation.copyId', qp.name)} />}
                           description={<>
                             {agentPicker}
-                            {qp.variables.length > 0 && <span className="qp-card-vars">{t('qp.vars', qp.variables.length)}</span>}
+                            {qp.variables.length > 0 && <span className="qp-card-vars">{tp('qp.vars', qp.variables.length)}</span>}
                             <QPCardMetricsChip qpId={qp.id} onUsageLoaded={recordQuickPromptUsage} />
                           </>}
                           primaryAction={(
@@ -3761,7 +3761,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                               disabled={compareAgentChoices.length === 0}
                               aria-pressed={compareOpen}
                               onClick={toggleCompare}
-                              title={t('qp.compareAgents.button', compareAgentChoices.length)}
+                              title={tp('qp.compareAgents.button', compareAgentChoices.length)}
                             >
                               {t('qp.compareAgents.short')}
                             </Button>,
@@ -3824,7 +3824,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
 
                       {!isDetail && <div className="qp-card-meta">
                         {qp.variables.length > 0 && (
-                          <span className="qp-card-vars">{t('qp.vars', qp.variables.length)}</span>
+                          <span className="qp-card-vars">{tp('qp.vars', qp.variables.length)}</span>
                         )}
                         {/* 0.8.5 — fitness chip: current-version avg tokens / duration
                             + launch count. Hidden until the QP has ≥ 1 launch. */}
@@ -3899,8 +3899,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                             data-testid="qp-compare-agents-btn"
                             disabled={compareAgentChoices.length === 0}
                             onClick={toggleCompare}
-                            title={t('qp.compareAgents.button', compareAgentChoices.length)}
-                            aria-label={`${t('qp.compareAgents.button', compareAgentChoices.length)} — ${qp.name}`}
+                            title={tp('qp.compareAgents.button', compareAgentChoices.length)}
+                            aria-label={`${tp('qp.compareAgents.button', compareAgentChoices.length)} — ${qp.name}`}
                           >
                             🤝 {t('qp.compareAgents.short')}
                           </button>
@@ -3939,12 +3939,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           <p className="qp-syntax-hint">
                             {/* Same multi-separator split as handleBatchLaunch
                                 so the live count matches what will actually run */}
-                            {t(
-                              'qp.batch.countHint',
-                              new Set(
+                            {tp('qp.batch.countHint', new Set(
                                 batchInputLines.split(/[\n,;]/).map(s => s.trim()).filter(Boolean)
-                              ).size
-                            )}
+                              ).size)}
                           </p>
                           {/* Isolated-worktree toggle — only meaningful if the QP is project-linked */}
                           <label
@@ -4205,7 +4202,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                         const { filename, blob } = await quickApisApi.exportQa(qa.id);
                         triggerDownload(filename, blob);
                         if (toastProp) toastProp(t('qa.exportDone').replace('{name}', qa.name), 'success');
-                        const notice = await exportRedactionNotice(blob, t);
+                        const notice = await exportRedactionNotice(blob, t, tp);
                         if (notice && toastProp) toastProp(notice, 'info');
                       } catch (e) {
                         if (toastProp) toastProp(userError(e), 'error');
@@ -4252,7 +4249,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           description={<>
                             <span className="qp-card-api-plugin">{apiLabel}</span>
                             {endpoint}
-                            {qa.variables.length > 0 && <span className="qp-card-vars">{t('qa.vars', qa.variables.length)}</span>}
+                            {qa.variables.length > 0 && <span className="qp-card-vars">{tp('qa.vars', qa.variables.length)}</span>}
                           </>}
                           primaryAction={<Button variant={qaFormHoldsSubmit ? 'neutral' : 'primary'} icon={<Play />} onClick={launchQa}>{t('qa.launch')}</Button>}
                           menu={{
@@ -4306,7 +4303,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                         <span className="qp-card-api-plugin">{apiLabel}</span>
                         {endpoint}
                         {qa.variables.length > 0 && (
-                          <span className="qp-card-vars">{t('qa.vars', qa.variables.length)}</span>
+                          <span className="qp-card-vars">{tp('qa.vars', qa.variables.length)}</span>
                         )}
                       </div>}
 
@@ -4384,17 +4381,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           />
                           <p className="qp-syntax-hint">
                             {qa.variables.length > 1
-                              ? t('qa.batch.jsonCountHint',
-                                  (() => {
+                              ? tp('qa.batch.jsonCountHint', (() => {
                                     try {
                                       const arr = JSON.parse(batchQAInput);
                                       return Array.isArray(arr) ? arr.length : 0;
                                     } catch { return 0; }
-                                  })()
-                                )
-                              : t('qa.batch.countHint',
-                                  new Set(batchQAInput.split(/[\n,;]/).map(s => s.trim()).filter(Boolean)).size
-                                )
+                                  })())
+                              : tp('qa.batch.countHint', new Set(batchQAInput.split(/[\n,;]/).map(s => s.trim()).filter(Boolean)).size)
                             }
                           </p>
                           <div className="flex-row gap-4 mb-2" style={{ alignItems: 'center' }}>
@@ -4432,11 +4425,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           {batchQAResult && (
                             <div style={{ marginTop: 12 }}>
                               <p className="text-xs text-muted mb-2">
-                                {t('qa.batch.resultSummary',
-                                  batchQAResult.succeeded,
-                                  batchQAResult.total,
-                                  batchQAResult.failed
-                                )}
+                                {tp('qa.batch.resultSummary', batchQAResult.failed, batchQAResult.succeeded, batchQAResult.total)}
                                 {' '}
                                 <span style={{
                                   fontWeight: 600,
@@ -4650,7 +4639,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   const exportQe = async () => {
                     const result = await quickExecsApi.export(quickExec.id);
                     triggerDownload(result.filename, result.blob);
-                    const notice = await exportRedactionNotice(result.blob, t);
+                    const notice = await exportRedactionNotice(result.blob, t, tp);
                     if (notice && toastProp) toastProp(notice, 'info');
                   };
                   const pinLabel = `${quickExec.pinned ? t('wf.unpin') : t('wf.pin')} · ${quickExec.name}`;
@@ -4659,7 +4648,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     <span>{quickExec.output_format.toUpperCase()}</span>
                     <span>{quickExec.timeout_secs}s</span>
                     {project && <span>{project.name}</span>}
-                    {quickExec.variables.length > 0 && <span>{t('qp.vars', quickExec.variables.length)}</span>}
+                    {quickExec.variables.length > 0 && <span>{tp('qp.vars', quickExec.variables.length)}</span>}
                   </>;
                   return (
                     <Fragment key={quickExec.id}>
@@ -5071,7 +5060,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   if (missing.length > 0) {
                     setLaunchingWorkflow(prev => prev ? {
                       ...prev,
-                      error: t('wf.launchModalRequired').replace('{names}', missing.join(', ')),
+                      error: tp('wf.launchModalRequired', missing.length, missing.join(', ')),
                     } : prev);
                     return;
                   }

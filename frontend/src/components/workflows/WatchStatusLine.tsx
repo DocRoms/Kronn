@@ -5,7 +5,7 @@ import './WatchStatusLine.css';
 
 /** Poll history of a Watch workflow on its card: polls create no run, so this is their only trace. */
 export function WatchStatusLine({ status }: { status: WatchStatus }) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   return (
     <div className="wf-watch-status" data-testid="watch-status" data-failing={status.failing}>
       <Eye size={11} aria-hidden />
@@ -21,12 +21,12 @@ export function WatchStatusLine({ status }: { status: WatchStatus }) {
         </span>
       )}
       <span className="wf-watch-status-counters" title={t('wf.watch.countersTip')}>
-        {t('wf.watch.counters', String(status.unchanged_count), String(status.changed_count), String(status.error_count))}
+        {t('wf.watch.counters', tp('wf.watch.counters.n0', status.unchanged_count), tp('wf.watch.counters.n1', status.changed_count), tp('wf.watch.counters.n2', status.error_count))}
       </span>
       {status.failing && (
         <span className="wf-watch-failing-badge" title={status.last_error ?? undefined} role="alert">
           <AlertTriangle size={10} />
-          {t('wf.watch.failing', String(status.consecutive_failures))}
+          {tp('wf.watch.failing', status.consecutive_failures)}
         </span>
       )}
     </div>

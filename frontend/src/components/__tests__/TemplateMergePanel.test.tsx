@@ -102,8 +102,8 @@ describe('TemplateMergePanel — plan warnings', () => {
     const warning = await screen.findByTestId('template-merge-warnings');
     expect(warning).toHaveTextContent('docs/a.md, docs/b.md');
     // Worded from the code by the active locale, not by the backend.
-    expect(warning).toHaveTextContent('5 doc(s) locaux');
-    expect(warning).toHaveTextContent('et 3 autre(s)');
+    expect(warning).toHaveTextContent('5 docs locaux');
+    expect(warning).toHaveTextContent('et 3 autres');
   });
 });
 
@@ -124,7 +124,7 @@ describe('TemplateMergePanel — plan', () => {
     expect(within(rows[2]).getByText('Non textuel')).toBeInTheDocument();
     expect(within(rows[3]).getByText('Cible existante')).toBeInTheDocument();
     expect(rows.filter(r => r.classList.contains('tm-row-unmapped'))).toHaveLength(1);
-    expect(screen.getByTestId('template-merge-unmapped-note')).toHaveTextContent('1 section(s) non classée(s)');
+    expect(screen.getByTestId('template-merge-unmapped-note')).toHaveTextContent('1 section non classée');
     expect(screen.queryByTestId('template-merge-untracked')).toBeNull();
   });
 
@@ -132,7 +132,7 @@ describe('TemplateMergePanel — plan', () => {
     api.templateMergePlan.mockResolvedValueOnce(plan({ untracked_in_checkout: ['docs/draft.md', 'NOTES.md'] }));
     wrap(<TemplateMergePanel projectId="p1" />);
     const warning = await screen.findByTestId('template-merge-untracked');
-    expect(warning).toHaveTextContent('2 doc(s) non suivie(s) par git');
+    expect(warning).toHaveTextContent('2 docs non suivies par git');
     expect(warning).toHaveTextContent('commitez d\'abord');
     expect(within(warning).getByText('docs/draft.md')).toBeInTheDocument();
     expect(screen.getByTestId('template-merge-launch')).toBeInTheDocument();
@@ -164,7 +164,7 @@ describe('TemplateMergePanel — result', () => {
     await screen.findByTestId('template-merge-accepted');
     expect(api.templateMergeAccept).toHaveBeenCalledTimes(1);
     expect(api.templateMergeAccept).toHaveBeenCalledWith('p1', ['docs/testing-quality.md']);
-    expect(screen.getByTestId('template-merge-accepted')).toHaveTextContent('1 fichier(s) commité(s) sur kronn/template-v2-merge (abcdef12)');
+    expect(screen.getByTestId('template-merge-accepted')).toHaveTextContent('1 fichier commité sur kronn/template-v2-merge (abcdef12)');
     const left = screen.getAllByTestId('template-merge-file');
     expect(left).toHaveLength(1);
     expect(within(left[0]).getByText('docs/glossary.md')).toBeInTheDocument();
@@ -337,14 +337,14 @@ describe('merge already on disk (KT-1182)', () => {
     wrap(<TemplateMergePanel projectId="p1" />);
     const box = await screen.findByTestId('template-merge-in-progress');
     expect(box).toHaveTextContent('Fusion en cours');
-    expect(box).toHaveTextContent('3 fichier(s) à valider, 1 commit(s) déjà accepté(s)');
+    expect(box).toHaveTextContent('3 fichiers à valider, 1 commit déjà accepté');
     expect(box).toHaveTextContent('/repo/.kronn/worktrees/template-v2-merge');
     expect(screen.queryByTestId('template-merge-launch')).toBeNull();
     expect(api.templateMergeStart).not.toHaveBeenCalled();
     expect(api.templateMergeDiscard).not.toHaveBeenCalled();
 
     fireEvent.click(within(box).getByTestId('template-merge-discard'));
-    expect(box).toHaveTextContent('La branche et ses 1 commit(s) acceptés seront supprimés.');
+    expect(box).toHaveTextContent('La branche et son commit accepté seront supprimés.');
     expect(api.templateMergeDiscard).not.toHaveBeenCalled();
     fireEvent.click(within(box).getByRole('button', { name: 'Annuler' }));
 

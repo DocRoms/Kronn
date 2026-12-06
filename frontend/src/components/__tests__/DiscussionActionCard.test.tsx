@@ -28,6 +28,7 @@ vi.mock('../../lib/I18nContext', () => ({
   useT: () => ({
     t: (key: string, ...args: (string | number)[]) =>
       args.length > 0 ? `${key}:${args.join('/')}` : key,
+    tp: (key: string, count: number, ...args: (string | number)[]) => `${key}.${count === 1 ? 'one' : 'other'}:${[count, ...args].join('/')}`,
   }),
 }));
 // The shared catalogue selectors (KT-630) as plain controls, so a test can drive them.

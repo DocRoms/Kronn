@@ -105,7 +105,7 @@ export function RunStatusCard({ model: initialModel, runId, compact = false, hid
    *  included, so a `href: null` passed in props would come back a second later. */
   hideRunLink?: boolean;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const rootRef = useRef<HTMLElement>(null);
   // Start suspended: without a real IntersectionObserver measurement yet, a
   // freshly-mounted card must not assume it is on-screen (DoD #6/#7) — a
@@ -223,7 +223,7 @@ export function RunStatusCard({ model: initialModel, runId, compact = false, hid
           {progress && progressPercent != null && (
             <div className="run-status-card-progress">
               <div className="run-status-card-progress-label">
-                <span>{t('run.progress', progress.completed, progress.total)}</span>
+                <span>{tp('run.progress', progress.completed, progress.total)}</span>
                 {progress.currentLabel && <span>{progress.currentLabel}</span>}
               </div>
               <div className="run-status-card-progress-track" role="progressbar" aria-valuenow={progress.completed} aria-valuemax={progress.total}>
@@ -274,7 +274,7 @@ export function RunStatusCard({ model: initialModel, runId, compact = false, hid
                   <table className="run-status-card-table">
                     <caption>
                       {apiPreview.table.label ? `${apiPreview.table.label} · ` : ''}
-                      {t('run.preview.items', apiPreview.table.total)}
+                      {tp('run.preview.items', apiPreview.table.total)}
                     </caption>
                     <thead>
                       <tr>{apiPreview.table.columns.map(column => <th key={column} scope="col">{column}</th>)}</tr>

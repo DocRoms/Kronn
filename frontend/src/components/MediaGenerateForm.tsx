@@ -18,6 +18,7 @@ import type {
 } from '../lib/api';
 import type { ContextFile } from '../types/generated';
 import './MediaGenerateForm.css';
+import { usePlural } from './settings/usePlural';
 
 /** The local ComfyUI media source (KT-1381). */
 const LOCAL_COMFYUI_ID = 'local:comfyui';
@@ -133,6 +134,7 @@ export function MediaGenerateForm({
   initialPrompt?: string;
   initialModality?: MediaModality;
 }) {
+  const tp = usePlural(t);
   const slots = useMemo(() => slotsOf(connections), [connections]);
   const [selectedKey, setSelectedKey] = useState<string>('');
   const [prompt, setPrompt] = useState(initialPrompt ?? '');
@@ -716,7 +718,7 @@ export function MediaGenerateForm({
                 </p>
               )}
               {referenceOverLimit && <p role="alert" className="media-generate-reference-warning">
-                {t('disc.media.referenceLimitExceeded', referenceLimit)}
+                {tp('disc.media.referenceLimitExceeded', referenceLimit)}
               </p>}
             </div>
           )}
@@ -767,7 +769,7 @@ export function MediaGenerateForm({
             // simply stopped responding would read as broken.
             reference?.mode === 'reference' && (
               <p className="set-hint" data-testid="media-reference-limit">
-                {t('disc.media.referenceLimitReached', referenceLimit)}
+                {tp('disc.media.referenceLimitReached', referenceLimit)}
               </p>
             )
           )}
@@ -794,7 +796,7 @@ export function MediaGenerateForm({
         {isLocalSource
           ? t('disc.media.localNoCost')
           : estimate && estimate.usd !== null && estimate.samples > 0
-            ? t('disc.media.estimate', estimate.usd.toFixed(4), estimate.samples)
+            ? tp('disc.media.estimate', estimate.samples, estimate.usd.toFixed(4))
             : t('disc.media.estimateUnknown')}
       </p>
 

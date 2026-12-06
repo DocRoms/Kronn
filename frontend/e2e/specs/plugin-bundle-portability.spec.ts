@@ -80,7 +80,7 @@ test('exports a selection and imports it again through the Plugins UI', async ({
   for (const id of importBody?.data?.imported_config_ids ?? []) {
     createdConfigIds.add(id as string);
   }
-  await expect(importDialog.getByText(/1 configuration\(s\) créée\(s\)/)).toBeVisible();
+  await expect(importDialog.getByText(/1 configuration créée/)).toBeVisible();
   expect(createdConfigIds.size).toBe(1);
 
   // The import scope is the shared plugin scope editor (KT-831): "All

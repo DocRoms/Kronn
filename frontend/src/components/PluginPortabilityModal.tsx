@@ -47,7 +47,7 @@ export function PluginPortabilityModal({
   onClose,
   onImported,
 }: PluginPortabilityModalProps) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const { toast } = useToast();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [preview, setPreview] = useState<PluginBundlePreview | null>(null);
@@ -147,7 +147,7 @@ export function PluginPortabilityModal({
         confirmation: includeValues ? confirmation : null,
       });
       triggerDownload(result.filename, result.blob);
-      toast(t('mcp.portability.exportDone', selected.size), 'success');
+      toast(tp('mcp.portability.exportDone', selected.size), 'success');
       onClose();
     } catch (caught) {
       setError(userError(caught));
@@ -226,7 +226,7 @@ export function PluginPortabilityModal({
       toast(
         nextReport.already_imported
           ? t('mcp.portability.importAlready')
-          : t('mcp.portability.importDone', nextReport.imported_config_ids.length),
+          : tp('mcp.portability.importDone', nextReport.imported_config_ids.length),
         nextReport.conflicts.length > 0 ? 'warning' : 'success',
       );
     } catch (caught) {
@@ -345,7 +345,7 @@ export function PluginPortabilityModal({
               >
                 {t('mcp.portability.selectAll')}
               </Button>
-              <span>{t('mcp.portability.selectedCount', selected.size)}</span>
+              <span>{tp('mcp.portability.selectedCount', selected.size)}</span>
             </div>
             <div className="mcp-portability-plugin-list">
               {orderedConfigs.map(config => (
@@ -461,7 +461,7 @@ export function PluginPortabilityModal({
             </label>
             {importHeader && (
               <div className="mcp-portability-import-summary">
-                <strong>{t('mcp.portability.bundleContents', labels.length)}</strong>
+                <strong>{tp('mcp.portability.bundleContents', labels.length)}</strong>
                 {labels.map(label => <span key={label}>{label}</span>)}
                 {importHeader.encrypted && (
                   <label className="mcp-field-label">
@@ -578,7 +578,7 @@ export function PluginPortabilityModal({
             {report && (
               <div className="mcp-portability-report">
                 <strong>{t('mcp.portability.report')}</strong>
-                <span>{t('mcp.portability.importedCount', report.imported_config_ids.length)}</span>
+                <span>{tp('mcp.portability.importedCount', report.imported_config_ids.length)}</span>
                 {report.imported_configs.length > 0 && (
                   <div className="mcp-portability-scope-editor">
                     <div className="mcp-portability-scope-heading">

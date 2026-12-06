@@ -117,7 +117,7 @@ export function BatchCompareDetailsPanel({
   onClose,
   t,
 }: BatchCompareDetailsPanelProps) {
-  const { locale } = useT();
+  const { tp, locale } = useT();
   const [details, setDetails] = useState<BatchCompareDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -507,7 +507,7 @@ export function BatchCompareDetailsPanel({
                             key={score}
                             disabled={savingDiscussionId === discussion.id}
                             onClick={() => { void saveManual(discussion.id, manualScore === score ? null : score); }}
-                            aria-label={t('disc.compare.setHumanScore', score, agentLabel)}
+                            aria-label={tp('disc.compare.setHumanScore', score, agentLabel)}
                             aria-pressed={manualScore === score}
                           >
                             <Star size={16} fill={filled ? 'currentColor' : 'none'} />

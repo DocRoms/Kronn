@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { media } from '../../lib/api';
 import type { MediaModality, MediaModelCapabilities } from '../../types/generated';
 import { Button } from '../ui/Button';
+import { usePlural } from './usePlural';
 
 interface Props {
   connectionId: string;
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function MediaReferenceSettings({ connectionId, model, modality, t }: Props) {
+  const tp = usePlural(t);
   const id = useId();
   const [open, setOpen] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -63,7 +65,7 @@ export function MediaReferenceSettings({ connectionId, model, modality, t }: Pro
       <summary className="set-ollama-context-summary text-xs text-muted">{t('media.references.title', modality === 'image' ? t('comfyui.slot.image') : t('comfyui.slot.video'))}</summary>
       {open && <div className="set-ollama-context-card">
         {loading ? <p role="status">{t('media.references.loading')}</p> : <>
-          <p>{caps?.max_input_references == null ? t('media.references.unknown') : t('media.references.effective', caps.max_input_references)}</p>
+          <p>{caps?.max_input_references == null ? t('media.references.unknown') : tp('media.references.effective', caps.max_input_references)}</p>
           {caps?.reference_support && <p className="set-hint">{t(`media.references.source.${caps.reference_support.source}`)}</p>}
           {caps?.reference_support?.blocker && <p role="status" className="set-hint">{caps.reference_support.blocker}</p>}
           <div className="set-ollama-context-editor">
