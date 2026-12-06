@@ -35,7 +35,7 @@ const KRONN_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[openapi(
     info(
         title = "Kronn API",
-        description = "Self-hosted control plane for AI coding agents. \
+        description = "Self-hosted agentic engineering platform: deterministic workflows run the mechanical steps, AI agents handle the rest. \
             Routes are grouped by tag — each tag corresponds to a backend module \
             (`api::discussions`, `api::version`, etc.). Auth: Bearer token \
             in `Authorization` header (skip-able for localhost requests by default — \

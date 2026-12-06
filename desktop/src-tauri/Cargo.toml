@@ -2,7 +2,7 @@
 name = "kronn-desktop"
 version = "0.15.4"
 edition = "2021"
-description = "Kronn Desktop — Self-hosted AI coding agent control plane"
+description = "Kronn Desktop — self-hosted agentic engineering platform"
 license = "AGPL-3.0-only"
 
 [dependencies]
