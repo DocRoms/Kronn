@@ -64,7 +64,7 @@
         "configurations?": 56
       },
       "step": {
-        "steps?": 125
+        "steps?": 124
       },
       "task": {
         "planification": 11
@@ -104,7 +104,7 @@
         "configuraci(?:ón|ones)": 73
       },
       "step": {
-        "steps?": 76
+        "steps?": 75
       },
       "task": {
         "planificaci(?:ón|ones)": 15
@@ -1051,7 +1051,6 @@
       "wf.stepPrevious": ["822b23a3","term:step:steps?"],
       "wf.stepTokensHint": ["cd6493c0","term:step:steps?"],
       "wf.stepTokensUnknownHint": ["80012593","term:step:steps?"],
-      "wf.stepsAgentHint": ["41f81d92","term:step:steps?"],
       "wf.stepsDetermHint": ["1b492970","term:step:steps?"],
       "wf.stepsExecuted.one": ["dd890106","term:step:steps?"],
       "wf.stepsExecuted.other": ["5d9376a6","term:step:steps?"],
@@ -1648,7 +1647,6 @@
       "wf.stepPrevious": ["7d8e1586","term:step:steps?"],
       "wf.stepTokensHint": ["4ae49ba7","term:step:steps?"],
       "wf.stepTokensUnknownHint": ["63bbbb73","term:step:steps?"],
-      "wf.stepsAgentHint": ["f434ee0f","term:step:steps?"],
       "wf.stepsDetermHint": ["8a3e9dfd","term:step:steps?"],
       "wf.stepsExecuted.one": ["00710f45","term:step:steps?"],
       "wf.stepsExecuted.other": ["9acb9d17","term:step:steps?"],

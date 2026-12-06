@@ -17,6 +17,7 @@ vi.mock('../../../lib/api', () => buildApiMock());
 
 import { workflows as workflowsApi } from '../../../lib/api';
 import { WorkflowDetail } from '../WorkflowDetail';
+import { I18nProvider } from '../../../lib/I18nContext';
 import type { AgentType, AgentsConfig, Workflow, WorkflowStep } from '../../../types/generated';
 
 // Minimal step factory — spreads the defaults the renderer dereferences so
@@ -556,5 +557,50 @@ describe('WorkflowDetail — focused steps pipeline', () => {
     );
     expect(copilotRow()).toBeInTheDocument();
     expect(screen.queryByTestId('agent-needs-full-access')).not.toBeInTheDocument();
+  });
+});
+
+describe('WorkflowDetail — the step counter (KT-2195)', () => {
+  // One Agent, one AI decision and nine deterministic steps: the header used
+  // to read « 1 avec agent · 10 déterministe ».
+  const decideWorkflow = [
+    mkStep({ id: 'a0000000-0000-4000-8000-000000000001', name: 'review', step_type: { type: 'Agent' } }),
+    mkStep({ id: 'a0000000-0000-4000-8000-000000000002', name: 'decide', step_type: { type: 'Decide' } }),
+    ...Array.from({ length: 9 }, (_, i) => mkStep({
+      id: `b0000000-0000-4000-8000-00000000000${i}`,
+      name: `exec_${i}`,
+      step_type: { type: 'Exec' },
+    })),
+  ];
+
+  it('counts a Decide step with the steps that call a model, in the interface language', async () => {
+    const { container } = render(
+      <I18nProvider>
+        <WorkflowDetail
+          workflow={mkWorkflow(decideWorkflow)}
+          runs={[]}
+          liveRun={null}
+          onTrigger={() => {}}
+          onRefresh={() => {}}
+          onEdit={() => {}}
+          onDeleteRun={() => {}}
+          onDeleteAllRuns={() => {}}
+          triggering={false}
+        />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(container.querySelector('.wf-steps-count[data-kind="agent"]')).toHaveTextContent('2 avec IA'));
+    expect(container.querySelector('.wf-steps-count[data-kind="determ"]')).toHaveTextContent('9 déterministes');
+    expect(container.querySelectorAll('.wf-pipe-chip[data-class="agent"]')).toHaveLength(2);
+  });
+
+  it('shows a delegation step as a delegation that calls a model, not as an Agent step', () => {
+    const { container } = renderDetail([
+      mkStep({ id: 'c0000000-0000-4000-8000-000000000001', name: 'delegate', step_type: { type: 'DelegateSubtasks' } }),
+    ]);
+    const chip = container.querySelector('.wf-pipe-chip');
+    expect(chip).toHaveAttribute('data-kind', 'delegate');
+    expect(chip).toHaveAttribute('data-class', 'agent');
+    expect(container.querySelector('.wf-pipe-chip-type')).toHaveTextContent('wiz.stepTypeDelegateSubtasks');
   });
 });
