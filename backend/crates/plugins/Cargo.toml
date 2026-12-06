@@ -14,12 +14,13 @@ path = "../../src/plugins.rs"
 default = ["full-tests"]
 full-tests = []
 # Test helpers of this crate, for the tests of the crates above it.
-test-support = ["kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support"]
+test-support = ["kronn-l0/test-support", "kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support"]
 
 [dependencies]
 kronn-l0 = { path = "../l0", default-features = false }
 kronn-l1 = { path = "../l1", default-features = false }
 kronn-audit = { path = "../audit", default-features = false }
+kronn-federation = { path = "../federation", default-features = false }
 kronn-lanes = { path = "../lanes", default-features = false }
 kronn-portability = { path = "../portability", default-features = false }
 kronn-l2 = { path = "../l2", default-features = false }
@@ -45,6 +46,7 @@ uuid = { workspace = true }
 kronn-l0 = { path = "../l0", default-features = false, features = ["test-support"] }
 kronn-l1 = { path = "../l1", default-features = false, features = ["test-support"] }
 kronn-audit = { path = "../audit", default-features = false, features = ["test-support"] }
+kronn-federation = { path = "../federation", default-features = false, features = ["test-support"] }
 kronn-lanes = { path = "../lanes", default-features = false, features = ["test-support"] }
 kronn-portability = { path = "../portability", default-features = false, features = ["test-support"] }
 kronn-l2 = { path = "../l2", default-features = false, features = ["test-support"] }

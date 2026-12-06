@@ -32,7 +32,6 @@ pub mod api {
     pub mod discussion_questions;
     pub mod discussion_scope;
     pub mod discussions;
-    pub mod ollama;
     pub mod projects;
     pub mod skills;
     pub mod trust;
@@ -48,8 +47,6 @@ pub mod db {
     pub use kronn_l2::db::*;
     pub mod audit_validation;
     pub mod discussion_questions;
-    pub mod live_page_action_trusts;
-    pub mod live_page_actions;
     pub mod message_ingest;
 }
 pub use kronn_l2::debug_without_secrets;
