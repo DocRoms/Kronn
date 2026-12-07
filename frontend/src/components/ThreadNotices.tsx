@@ -13,6 +13,7 @@ import {
 import { questionCardSelector } from '../lib/questionReveal';
 import { userError } from '../lib/userError';
 import { THREAD_NOTICES, type SlotNotice } from '../lib/noticeSlot';
+import { dismissUnauditedNotice, isUnauditedNoticeDismissed } from '../lib/unauditedNotice';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import { PAGE_PATHS, projectPath } from '../lib/routes';
 import { AgentReadinessSummary } from './AgentReadinessPanel';
@@ -50,6 +51,10 @@ export function ThreadNotices({
     if (discussionId) refreshDiscussionQuestions(discussionId);
   }, [discussionId, messageRevision]);
   const declineAll = useDeclineAll(discussionId, pendingCount);
+  // Closed here, or earlier for this project (remembered across reloads).
+  const [closedProject, setClosedProject] = useState<string | null>(null);
+  const unauditedClosed = !!unaudited
+    && (closedProject === unaudited.projectId || isUnauditedNoticeDismissed(unaudited.projectId));
 
   const notices: SlotNotice[] = [];
   if (loadError) {
@@ -138,10 +143,15 @@ export function ThreadNotices({
       onDismiss: readiness.onDismiss,
     });
   }
-  if (unaudited) {
+  if (unaudited && !unauditedClosed) {
     // With a briefing the audit can start; without one the briefing comes first.
     notices.push({
       id: 'unaudited',
+      testId: 'disc-unaudited-notice',
+      onDismiss: () => {
+        dismissUnauditedNotice(unaudited.projectId);
+        setClosedProject(unaudited.projectId);
+      },
       content: unaudited.hasBriefing ? t('audit.unauditedWarningWithBriefing') : t('audit.unauditedWarning'),
       action: {
         label: unaudited.hasBriefing ? t('audit.unauditedCtaLaunch') : t('audit.unauditedCtaBriefing'),
