@@ -442,10 +442,19 @@ pub enum FirstBuild {
         step: WarmingStepKind,
         duration_ms: u64,
     },
+    /// KT-2260 — the wait for the integration seed or a build slot ran out of
+    /// its own bound: nothing was built, and the launch fails with `detail`.
+    WaitExceeded {
+        waited_ms: u64,
+        detail: String,
+    },
 }
 
 /// The reason of a root left alone because the lane already built it.
 pub const ALREADY_BUILT_REASON: &str = "already built for this Cargo.lock and compiler environment";
+
+/// KT-2260 — why a lane whose wait for a build slot ran out is not built.
+pub const WAIT_EXCEEDED: &str = "the wait for the integration seed or a build slot was exceeded";
 
 impl WarmedCrate {
     /// Whether the worker finds this root warm: built now or before.
@@ -579,7 +588,8 @@ impl WarmStartRecord {
             FirstBuild::Cancelled { duration_ms } => Some(*duration_ms).filter(|ms| *ms > 0),
             FirstBuild::Skipped { .. }
             | FirstBuild::NotWarmable { .. }
-            | FirstBuild::Stalled { .. } => None,
+            | FirstBuild::Stalled { .. }
+            | FirstBuild::WaitExceeded { .. } => None,
         };
         // A build that was skipped after waiting for a slot (the queue did not
         // drain) still spent that wait.
@@ -1164,7 +1174,10 @@ enum SlotFailure {
 struct Slot<'a, F: FnOnce(usize)> {
     gate: &'a BuildGate,
     limit: usize,
+    /// KT-2260 — the wait's own bound, not the first build's.
     max_wait: Duration,
+    /// What `max_wait` exceeds the warm-up's bound by (the beacon allows it).
+    beyond: Duration,
     cancel: &'a CancellationToken,
     on_wait: Option<F>,
     permit: Option<BuildPermit<'a>>,
@@ -1183,7 +1196,7 @@ impl<'a, F: FnOnce(usize)> Slot<'a, F> {
         }
         // KT-2226 — the beacon says the warm-up queues; the caller marks what
         // it runs once the slot is its own.
-        warm_beacon::mark(WarmingStepKind::GateWait);
+        warm_beacon::mark_beyond(WarmingStepKind::GateWait, self.beyond);
         let queued = Instant::now();
         let mut waited = false;
         let on_wait = self.on_wait.take();
@@ -1215,6 +1228,49 @@ impl<'a, F: FnOnce(usize)> Slot<'a, F> {
             }
         }
     }
+
+    /// KT-2260 — the outcome of a lane whose wait for its slot ran out.
+    fn exceeded(&self) -> FirstBuild {
+        FirstBuild::WaitExceeded {
+            waited_ms: self.queued_ms,
+            detail: format!(
+                "{WAIT_EXCEEDED} after {} (its bound: {}): the lane was not built",
+                minutes(Duration::from_millis(self.queued_ms)),
+                minutes(self.max_wait)
+            ),
+        }
+    }
+}
+
+/// A wait as a principal reads it: whole minutes, rounded up.
+fn minutes(wait: Duration) -> String {
+    format!("{} min", wait.as_secs().div_ceil(60))
+}
+
+/// KT-2260 — how long a lane may queue for a build slot: behind a seed build
+/// (the seed's own bound), then behind one first build, plus what the slot's
+/// holder does outside both bounds (the seed's checkout and freeze, a clone).
+fn slot_wait(settings: &WarmStartSettings, seed_bound: Duration) -> Duration {
+    seed_bound
+        .saturating_add(settings.first_build_timeout)
+        .saturating_add(warm_beacon::WARM_STALL_GRACE)
+}
+
+/// Tests pin the slot wait of the lanes of a main checkout (canonical path).
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_slot_waits() -> &'static Mutex<std::collections::HashMap<PathBuf, Duration>> {
+    static WAITS: OnceLock<Mutex<std::collections::HashMap<PathBuf, Duration>>> = OnceLock::new();
+    WAITS.get_or_init(Default::default)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn pinned_slot_wait(lane: &WorkerLane) -> Option<Duration> {
+    let main = lane.main_checkout.as_ref()?.canonicalize().ok()?;
+    test_slot_waits()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&main)
+        .copied()
 }
 
 /// One Rust root of the worktree while it is warmed.
@@ -1604,10 +1660,23 @@ fn warm_lane_inner(
             Vec::new(),
         );
     }
+    let seed_bound =
+        host.integration_seed
+            .as_ref()
+            .map_or(integration_seed::DEFAULT_BUILD_BOUND, |seed| {
+                integration_seed::build_bound(&integration_seed::SeedLayout::of(
+                    &seed.repo,
+                    &seed.branch,
+                ))
+            });
+    let max_wait = slot_wait(settings, seed_bound);
+    #[cfg(any(test, feature = "test-support"))]
+    let max_wait = pinned_slot_wait(lane).unwrap_or(max_wait);
     let mut slot = Slot {
         gate,
         limit: settings.max_concurrent_builds,
-        max_wait: settings.first_build_timeout,
+        max_wait,
+        beyond: max_wait.saturating_sub(settings.first_build_timeout),
         cancel,
         on_wait: Some(on_wait),
         permit: None,
@@ -1668,6 +1737,20 @@ fn warm_lane_inner(
                     },
                     jobs,
                     FirstBuild::Cancelled { duration_ms: 0 },
+                    slot.queued_ms,
+                    Some(seeding.elapsed().as_millis() as u64),
+                    Vec::new(),
+                );
+            }
+            IntegrationChoice::WaitExceeded(used) => {
+                extras.integration_seed = used;
+                return record_of(
+                    lock_hash,
+                    SeedOutcome::NotApplicable {
+                        reason: WAIT_EXCEEDED.into(),
+                    },
+                    jobs,
+                    slot.exceeded(),
                     slot.queued_ms,
                     Some(seeding.elapsed().as_millis() as u64),
                     Vec::new(),
@@ -1783,12 +1866,20 @@ fn warm_lane_inner(
                                     Vec::new(),
                                 );
                             }
-                            Err(SlotFailure::TimedOut) => SeedAlignment::NotAligned {
-                                reason: format!(
-                                    "no build slot freed within {}s: the seed is cloned as it is",
-                                    settings.first_build_timeout.as_secs()
-                                ),
-                            },
+                            // KT-2260 — no clone and no build for a lane whose wait ran out.
+                            Err(SlotFailure::TimedOut) => {
+                                return record_of(
+                                    lock_hash,
+                                    SeedOutcome::NotApplicable {
+                                        reason: WAIT_EXCEEDED.into(),
+                                    },
+                                    jobs,
+                                    slot.exceeded(),
+                                    slot.queued_ms,
+                                    Some(seeding.elapsed().as_millis() as u64),
+                                    Vec::new(),
+                                );
+                            }
                         },
                     };
                 }
@@ -2045,25 +2136,17 @@ fn warm_lane_inner(
                 Some(seed_ms),
                 Vec::new(),
             ),
-            // Never stall a worker behind a queue that does not drain: it starts
-            // with the target it has, as before KT-1250.
-            SlotFailure::TimedOut => {
-                let reason = format!(
-                    "no build slot freed within {}s: the worker starts with the target it has",
-                    settings.first_build_timeout.as_secs()
-                );
-                record_of(
-                    lock_hash,
-                    seed,
-                    jobs,
-                    FirstBuild::Skipped {
-                        reason: reason.clone(),
-                    },
-                    slot.queued_ms,
-                    Some(seed_ms),
-                    skipped_crates(&states, &reason),
-                )
-            }
+            // KT-2260 — a queue that did not drain within the wait's own bound
+            // fails the lane with that reason: its worker is not started cold.
+            SlotFailure::TimedOut => record_of(
+                lock_hash,
+                seed,
+                jobs,
+                slot.exceeded(),
+                slot.queued_ms,
+                Some(seed_ms),
+                skipped_crates(&states, WAIT_EXCEEDED),
+            ),
         };
     }
     let queued_ms = slot.queued_ms;
@@ -2223,7 +2306,8 @@ fn warm_lane_inner(
             | FirstBuild::Cancelled { duration_ms } => *duration_ms,
             FirstBuild::Skipped { .. }
             | FirstBuild::NotWarmable { .. }
-            | FirstBuild::Stalled { .. } => 0,
+            | FirstBuild::Stalled { .. }
+            | FirstBuild::WaitExceeded { .. } => 0,
         })
         .sum();
     let first_build = attempted
@@ -2269,6 +2353,8 @@ enum IntegrationChoice {
     /// The main checkout's target is the seed, as before; why, when it was tried.
     Fallback(Option<IntegrationSeedUse>),
     Cancelled(Option<IntegrationSeedUse>),
+    /// KT-2260 — no build slot freed within the lane's wait bound.
+    WaitExceeded(Option<IntegrationSeedUse>),
 }
 
 /// The integration seed of the lane's branch when it is usable for this lane,
@@ -2337,13 +2423,19 @@ fn choose_integration_seed<F: FnOnce(usize)>(
             None,
         );
     }
+    // KT-2260 — the seed's own bound (its measured build), not the lane's first build's.
+    let seed_bound =
+        integration_seed::build_bound(&integration_seed::SeedLayout::of(&seed_host.repo, &branch));
     match slot.take() {
-        Ok(()) => warm_beacon::mark(WarmingStepKind::SeedClone),
+        Ok(()) => warm_beacon::mark_beyond(
+            WarmingStepKind::SeedClone,
+            seed_bound.saturating_sub(settings.first_build_timeout),
+        ),
         Err(SlotFailure::Cancelled) => {
             return IntegrationChoice::Cancelled(Some(not_used(why, None)))
         }
         Err(SlotFailure::TimedOut) => {
-            return fallback(format!("{why}; no build slot freed to refresh it"), None)
+            return IntegrationChoice::WaitExceeded(Some(not_used(why, None)))
         }
     }
     let bootstrap = lane.main_checkout.as_ref().and_then(|main| {
@@ -2364,7 +2456,7 @@ fn choose_integration_seed<F: FnOnce(usize)>(
         repo: &seed_host.repo,
         branch: &branch,
         inputs: &|_| Some(inputs.clone()),
-        timeout: settings.first_build_timeout,
+        timeout: seed_bound,
         // A refresh in progress is not waited out: the lane seeds as before.
         lock_wait: integration_seed::BRIEF_LOCK_WAIT,
         fetch: seed_host.fetch.clone(),
@@ -2581,7 +2673,8 @@ fn with_total(build: FirstBuild, total_ms: &mut u64) -> FirstBuild {
         },
         skipped @ (FirstBuild::Skipped { .. }
         | FirstBuild::NotWarmable { .. }
-        | FirstBuild::Stalled { .. }) => skipped,
+        | FirstBuild::Stalled { .. }
+        | FirstBuild::WaitExceeded { .. }) => skipped,
     }
 }
 
@@ -2826,8 +2919,10 @@ fn refresh_newest(
     let settings = WarmStartSettings::from_host_with_timeout(
         task_worker_lane_settings::effective_for(repo, Some(repo)).configured_first_build_timeout(),
     );
-    let deadline = Instant::now() + settings.first_build_timeout;
     let layout = integration_seed::SeedLayout::of(repo, branch);
+    // KT-2260 — the build has the seed's own bound; the wait, a lane's for its slot.
+    let seed_bound = integration_seed::build_bound(&layout);
+    let deadline = Instant::now() + slot_wait(&settings, seed_bound);
     // Read from the tip's tree, as a lane at the tip reads its own worktree.
     let inputs = |checkout: &Path| {
         let plan = tree_plan(checkout, validations)?;
@@ -2864,7 +2959,7 @@ fn refresh_newest(
         repo,
         branch,
         inputs: &inputs,
-        timeout: settings.first_build_timeout,
+        timeout: seed_bound,
         lock_wait: integration_seed::BRIEF_LOCK_WAIT,
         fetch,
     };

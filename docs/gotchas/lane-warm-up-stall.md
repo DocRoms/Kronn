@@ -28,6 +28,10 @@ A deferred lane warm-up kept its execution `Provisioning` for hours with no
   `Lease` of it.
 - `record_lane_warm_start` supervises the warm-up thread. Once the current
   step outlives `first_build_timeout + WARM_STALL_GRACE`, it gives the thread
+  up. A step with a longer bound of its own moves the beacon with `mark_beyond`
+  instead, which adds the excess to that step only (KT-2260): `gate_wait` gets
+  the lane's whole wait bound and a lane's own seed refresh the seed's build
+  bound [src: file: backend/src/core/warm_beacon.rs:350-370#mark_beyond]. Given
   up: its token is cancelled, its lease revoked (a later `mark` moves nothing)
   and the build slot it holds forfeited (`BuildGate::forfeit`). It journals
   `lane_warm_stalled`, tells the parent room, records

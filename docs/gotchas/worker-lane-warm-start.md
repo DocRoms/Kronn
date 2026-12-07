@@ -22,7 +22,7 @@ first build under a host-wide cap, then dispatches the worker.
    writes the brief and takes the `Provisioning -> Working` checkpoint that
    dispatches the worker.
 
-Failure modes, all ending in a (cold) dispatch:
+Failure modes; all but a wait that runs out end in a (cold) dispatch:
 
 - a failed or timed-out first build is journalled in `lane_warm_start` (with the
   first error lines of the build, KT-1736), announced in the worker's room
@@ -75,9 +75,16 @@ Failure modes, all ending in a (cold) dispatch:
   timeout, a cancellation or a build that never started is never cached. A project
   can list the roots to warm (project card, `rust_roots`; default every detected
   root);
-- a queue that does not drain is given up after
-  `KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS` (default 60 min) and the worker
-  starts with the target it has;
+- a queue that does not drain is given up at its own bound (KT-2260): the
+  lane's integration seed bound (half again its longest measured build, at most
+  3 h, 90 min before any measure) plus one first-build bound plus
+  `WARM_STALL_GRACE`. The lane then fails with `the wait for the integration
+  seed or a build slot was exceeded`: nothing is built, the worker is not
+  started cold and the execution is parked `Blocked` with the code
+  `lane_wait_exceeded`. `task_exec_resume` (its `next_action`) warms it again in
+  its worktree. The first-build bound starts once the lane holds its slot. See
+  `docs/operations/worktree-build-artifacts.md`, "A lane's wait and a seed build
+  have bounds of their own";
 - a backend restart during the warm-up is the ordinary boot recovery
   (`ResumeProvisioning`): the saga skips what is persisted and warms again; the
   dispatch is made only by the checkpoint compare-and-swap, so it happens once;
@@ -294,7 +301,7 @@ The clone itself takes 14-38 s and no disk space.
 | --- | --- | --- |
 | `KRONN_WORKER_CARGO_JOBS` | performance cores / 2 | `CARGO_BUILD_JOBS` of a worker, and the budget of its test and build tools (KT-1634) |
 | `KRONN_WORKER_MAX_CONCURRENT_BUILDS` | 2 | first builds running at once on this backend process |
-| `KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS` | 3600 (was 1800 until KT-1742) | bound of the first build and of its queue wait; used only when neither the project's nor the global `first_build_timeout_min` is set (project > global > this variable > default) |
+| `KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS` | 3600 (was 1800 until KT-1742) | bound of the first build (since KT-2260 neither of its queue wait nor of a seed build); used only when neither the project's nor the global `first_build_timeout_min` is set (project > global > this variable > default) |
 | `KRONN_WORKER_PRIVATE_CARGO_HOME` | unset | `1` keeps KT-1246's lane-private `CARGO_HOME` (no seeding) |
 
 ## Where the warming time goes (KT-1637)

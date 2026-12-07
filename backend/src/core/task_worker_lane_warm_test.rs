@@ -1701,33 +1701,65 @@ fn the_process_runner_kills_a_cancelled_build_and_what_it_started() {
     assert!(!alive, "the build's own child was killed with it");
 }
 
+/// KT-2260 — the wait has its own bound (the seed's, then a first build's, plus
+/// the grace); a lane that reaches it fails with that reason and is not built cold.
 #[test]
-fn a_worker_stuck_behind_a_full_gate_starts_with_the_target_it_has() {
+fn a_worker_stuck_behind_a_full_gate_fails_at_the_wait_s_own_bound_unbuilt() {
     let fx = fixture();
     let lane = fx.lane("kt-1250-stuck", LOCK_A);
     let gate = BuildGate::new();
     let _held = gate.try_acquire(1).expect("the running build");
     let runner = ScriptedBuild::ok();
     let settings = WarmStartSettings::resolve(Some("2"), Some("1"), Some("1"), 8);
+    // A seed measured at 100 ms: its bound is 150 ms, the wait's 1.15 s and
+    // the grace, which the test leaves out.
+    let seed = integration_seed::SeedLayout::of(&fx.repo, "integ");
+    std::fs::create_dir_all(&seed.root).unwrap();
+    integration_seed::record_measure(&seed, Duration::from_millis(100));
+    let seed_bound = integration_seed::build_bound(&seed);
+    assert_eq!(seed_bound, Duration::from_millis(150));
+    assert_eq!(
+        slot_wait(&settings, seed_bound),
+        Duration::from_millis(1150) + warm_beacon::WARM_STALL_GRACE
+    );
+    let main = lane.main_checkout.as_ref().expect("a managed lane");
+    test_slot_waits()
+        .lock()
+        .unwrap()
+        .insert(main.canonicalize().unwrap(), Duration::from_millis(1150));
+    let seed_runner = SeedRunner {
+        mechanism: Arc::new(|| Ok(crate::core::task_worker_sandbox::Mechanism::Seatbelt)),
+        inner: Arc::new(NeverRuns),
+    };
+    let host = WarmHost {
+        integration_seed: Some(IntegrationSeedHost {
+            repo: fx.repo.clone(),
+            branch: "integ".into(),
+            runner: &seed_runner,
+            fetch: None,
+        }),
+        ..host()
+    };
 
     let started = Instant::now();
     let record = warm_lane(
         &lane,
         &provisioned(),
         &settings,
-        &host(),
+        &host,
         &gate,
         &runner,
         &|_, _| Err(io::Error::from(io::ErrorKind::Unsupported)),
         |_| {},
     );
 
-    // The gate wait is bounded (1 s): an unbounded one never returns.
-    assert!(started.elapsed() < Duration::from_secs(120));
-    assert!(
-        matches!(record.first_build, FirstBuild::Skipped { .. }),
-        "{record:?}"
-    );
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(1150), "{waited:?}");
+    assert!(waited < Duration::from_secs(120));
+    let FirstBuild::WaitExceeded { detail, .. } = &record.first_build else {
+        panic!("{record:?}");
+    };
+    assert!(detail.starts_with(WAIT_EXCEEDED), "{detail}");
     assert!(runner.calls().is_empty(), "no build ran outside the gate");
     assert!(
         read_marker(&lane.cargo_target_dir).is_none(),
@@ -2257,6 +2289,9 @@ fn the_alignment_is_journalled_as_tagged_json() {
 
 #[path = "task_worker_lane_warm_roots_test.rs"]
 mod roots;
+
+#[path = "task_worker_lane_warm_seed_wait_test.rs"]
+mod seed_wait;
 
 // ── KT-1727: the integration seed ────────────────────────────────────────
 

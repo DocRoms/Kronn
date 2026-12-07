@@ -1063,3 +1063,62 @@ fn a_directory_held_open_across_the_checks_never_changes_the_kept_target() {
         "built"
     );
 }
+
+/// KT-2260 — a seed build's bound is half again its longest measured build,
+/// capped at 3 h; 90 min before any measure.
+#[test]
+fn kt2260_a_seed_build_is_bounded_by_its_longest_build_and_a_half_capped_at_three_hours() {
+    assert_eq!(bound_for(None), Duration::from_secs(90 * 60));
+    assert_eq!(bound_for(Some(0)), DEFAULT_BUILD_BOUND);
+    assert_eq!(
+        bound_for(Some(51 * 60_000)),
+        Duration::from_secs(76 * 60 + 30)
+    );
+    assert_eq!(bound_for(Some(10 * 3_600_000)), MAX_BUILD_BOUND);
+    assert_eq!(bound_for(Some(u64::MAX)), MAX_BUILD_BOUND);
+
+    let (_tmp, repo) = repo();
+    let layout = SeedLayout::of(&repo, "integ");
+    assert_eq!(build_bound(&layout), DEFAULT_BUILD_BOUND);
+
+    // A build cut at its bound took at least that long.
+    let cut = Arc::new(Builds {
+        ok: false,
+        calls: Mutex::new(Vec::new()),
+        on_build: Some(Box::new(|_: &ProbeCommand| {
+            std::thread::sleep(Duration::from_millis(400))
+        })),
+    });
+    let given = inputs(&plan());
+    let outcome = refresh(
+        &RefreshRequest {
+            timeout: Duration::from_millis(300),
+            ..request(&repo, &|_| Some(given.clone()), BRIEF_LOCK_WAIT, None)
+        },
+        &sandboxed(&cut),
+        &CancellationToken::new(),
+    );
+    assert!(matches!(outcome, SeedRefresh::Failed { .. }), "{outcome:?}");
+    let cut_bound = build_bound(&layout);
+    assert!(
+        cut_bound >= bound_for(Some(400)) && cut_bound < DEFAULT_BUILD_BOUND,
+        "{cut_bound:?}"
+    );
+
+    // A longer build that ends is the new measure.
+    commit_change(&repo, "README.md", "two\n");
+    let slow = Builds::doing(|_| std::thread::sleep(Duration::from_secs(1)));
+    let SeedRefresh::Built { build_ms, .. } = refresh_with(&repo, &plan(), &slow) else {
+        panic!("the seed is built");
+    };
+    assert_eq!(build_bound(&layout), bound_for(Some(build_ms)));
+
+    // A shorter one (nothing it compiles changed) keeps it.
+    commit_change(&repo, "README.md", "three\n");
+    let quick = refresh_with(&repo, &plan(), &Builds::new(true));
+    assert!(
+        matches!(quick, SeedRefresh::Built { rebuilt: true, .. }),
+        "{quick:?}"
+    );
+    assert_eq!(build_bound(&layout), bound_for(Some(build_ms)));
+}

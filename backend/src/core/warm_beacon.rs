@@ -29,6 +29,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::models::WarmingStepKind;
 
+/// KT-2226 — what a warm-up step may take past the warm-up's own bound before
+/// it counts as stalled: what follows a bounded wait (killing a build, cloning
+/// a seed target, dating the lane's sources) is not bounded by it.
+pub const WARM_STALL_GRACE: Duration = Duration::from_secs(10 * 60);
+
 /// The step a warm-up is on, as the outside reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WarmBeacon {
@@ -37,9 +42,12 @@ pub struct WarmBeacon {
     pub since: SystemTime,
     /// The same instant, monotonic (what the stall is judged on).
     pub started: Instant,
-    /// How long one step may last before the warm-up counts as stalled: the
-    /// warm-up's own bound plus a grace for what follows a bounded wait.
+    /// How long the current step may last before the warm-up counts as
+    /// stalled: the warm-up's own bound plus a grace for what follows a bounded
+    /// wait, plus what a step bounded on its own adds ([`mark_beyond`]).
     pub stall_after: Duration,
+    /// `stall_after` as the beacon was opened: a step with no bound of its own.
+    base: Duration,
     generation: u64,
 }
 
@@ -116,6 +124,7 @@ pub fn open(exec_id: &str, step: WarmingStepKind, stall_after: Duration) -> Beac
                 since: SystemTime::now(),
                 started: Instant::now(),
                 stall_after,
+                base: stall_after,
                 generation,
             },
         )
@@ -166,6 +175,7 @@ pub fn enter(exec_id: &str, generation: u64, step: WarmingStepKind) {
             beacon.step = step;
             beacon.since = SystemTime::now();
             beacon.started = Instant::now();
+            beacon.stall_after = beacon.base;
         }
     });
 }
@@ -337,6 +347,12 @@ pub fn current_lease() -> Option<u64> {
 /// The warm-up on this thread starts `step`. Nothing on a thread that is not a
 /// warm-up's (a test, the integration refresh), nor on one given up on.
 pub fn mark(step: WarmingStepKind) {
+    mark_beyond(step, Duration::ZERO);
+}
+
+/// KT-2260 — [`mark`] for a step whose own bound exceeds the warm-up's by
+/// `beyond`: a wait for a seed or a build slot, a seed build.
+pub fn mark_beyond(step: WarmingStepKind, beyond: Duration) {
     let Some(lease) = BOUND.with(|bound| bound.borrow().clone()) else {
         return;
     };
@@ -353,6 +369,7 @@ pub fn mark(step: WarmingStepKind) {
             beacon.step = step;
             beacon.since = SystemTime::now();
             beacon.started = Instant::now();
+            beacon.stall_after = beacon.base.saturating_add(beyond);
         }
     });
 }

@@ -462,6 +462,9 @@ pub enum BlockedReasonCode {
     /// beyond the rebuild budget of one attempt. Parked in `Blocked`; a resume
     /// rebuilds on the tip it then finds.
     IntegrationTargetDrifted,
+    /// KT-2260 — the lane's wait for the integration seed or a build slot ran out:
+    /// nothing was built or dispatched. A resume warms the lane again.
+    LaneWaitExceeded,
 }
 
 impl BlockedReasonCode {
@@ -472,6 +475,7 @@ impl BlockedReasonCode {
             Self::IntegrationTargetNotCheckedOut => "integration_target_not_checked_out",
             Self::IntegrationRefused => "integration_refused",
             Self::IntegrationTargetDrifted => "integration_target_drifted",
+            Self::LaneWaitExceeded => "lane_wait_exceeded",
         }
     }
 }
@@ -485,6 +489,7 @@ impl std::str::FromStr for BlockedReasonCode {
             "integration_target_not_checked_out" => Ok(Self::IntegrationTargetNotCheckedOut),
             "integration_refused" => Ok(Self::IntegrationRefused),
             "integration_target_drifted" => Ok(Self::IntegrationTargetDrifted),
+            "lane_wait_exceeded" => Ok(Self::LaneWaitExceeded),
             _ => anyhow::bail!("Unknown blocked reason code: {value}"),
         }
     }

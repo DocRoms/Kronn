@@ -5134,6 +5134,7 @@ fn parse_blocked_reason_code_is_strict() {
         IntegrationTargetNotCheckedOut,
         IntegrationRefused,
         IntegrationTargetDrifted,
+        LaneWaitExceeded,
     ] {
         assert_eq!(
             parse_blocked_reason_code(30, Some(code.as_str().into())).unwrap(),
