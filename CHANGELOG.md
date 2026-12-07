@@ -281,6 +281,20 @@ Release notes for 0.9.3 and earlier are available in the
 - Discussions: on a narrow screen a message header (human, agent, orchestrator
   or system) moves its author, chips, #id and time to the next line instead of
   splitting their words letter by letter (« Orc/hes/trat/eur »; KT-2255).
+- Agents: a launch refused for a reason that waiting cannot change (a Codex
+  room Kronn cannot confine, a missing CLI binary, a refused configuration) now
+  ends the turn at once with that reason, instead of being retried every 30 s
+  with no end and nothing shown. A runtime that is only unavailable is retried
+  with a growing delay (15 s up to 2 min, 10 tries whatever each one's
+  reason, task workers included), the discussion says so once, then the turn
+  ends with the reason. A task worker a fallback moved there and refused this
+  way goes on to its next link. A retry no longer rewrites the agents' MCP
+  config files when nothing in them changed (KT-2261).
+- Task workers: a backend restart resumes a worker whose earlier end without a
+  delivery was already resumed, like any other worker. The restart read that
+  used decision again and sent the worker to a human (`await_human`,
+  `worker_failed_without_delivery`), which only a reassignment could undo; a
+  decision still waiting keeps the worker parked as before (KT-2276).
 - Discussions: a question waiting for your answer is drawn in the attention
   colour (the card, the pinned banner and the list's decision badge), no longer
   in red. Red stays for failures: a refused question fence is the one red card

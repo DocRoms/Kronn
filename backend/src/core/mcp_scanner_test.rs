@@ -507,6 +507,66 @@ mod tests {
         cleanup(&tmp);
     }
 
+    // KT-2261 — a launch retried every 30 s rewrote every agent config each
+    // time: a sync with nothing new must leave the files as they are.
+    #[cfg(unix)] // the inode tells a rewrite from an untouched file
+    #[test]
+    fn a_sync_with_nothing_new_rewrites_no_config_file() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = setup_tmp("json-owned-unchanged");
+        let path = tmp.to_string_lossy();
+        let data = make_test_data();
+        assert!(write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &data).unwrap());
+        let config = tmp.join(".kiro/settings/mcp.json");
+        let state = tmp.join(".kronn/mcp-managed.json");
+        let inode = |file: &std::path::Path| std::fs::metadata(file).unwrap().ino();
+        let (config_before, state_before) = (inode(&config), inode(&state));
+        let bytes_before = std::fs::read(&config).unwrap();
+
+        assert!(
+            !write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &data).unwrap(),
+            "reported as written, so its sync line would be logged"
+        );
+
+        assert_eq!(std::fs::read(&config).unwrap(), bytes_before);
+        assert_eq!(inode(&config), config_before, "the config was rewritten");
+        assert_eq!(
+            inode(&state),
+            state_before,
+            "the ownership state was rewritten"
+        );
+
+        // A real change is still written.
+        let mut changed = make_test_data();
+        changed.mcp_servers.remove("context7");
+        assert!(
+            write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &changed).unwrap()
+        );
+        assert_ne!(std::fs::read(&config).unwrap(), bytes_before);
+
+        // The Vibe merge says the same, which gates its sync and trust lines.
+        let vibe = tmp.join(".vibe/config.toml");
+        std::fs::create_dir_all(vibe.parent().unwrap()).unwrap();
+        let entries = vec![VibeMcpEntry {
+            name: "managed".into(),
+            transport: "stdio".into(),
+            command: Some("run".into()),
+            args: None,
+            url: None,
+            env: HashMap::new(),
+        }];
+        let (owned, written) = merge_vibe_config(&path, &vibe, &entries, &BTreeSet::new()).unwrap();
+        assert!(written);
+        let vibe_before = inode(&vibe);
+        let (_, written) = merge_vibe_config(&path, &vibe, &entries, &owned).unwrap();
+        assert!(
+            !written,
+            "Vibe reported as written, so its sync line would be logged"
+        );
+        assert_eq!(inode(&vibe), vibe_before, "the Vibe config was rewritten");
+        cleanup(&tmp);
+    }
+
     #[test]
     fn invalid_ownership_state_blocks_config_mutation() {
         let tmp = setup_tmp("ownership-invalid-refuse");
@@ -572,7 +632,7 @@ command = "manual-command"
             },
         ];
 
-        let owned =
+        let (owned, _) =
             merge_vibe_config(&tmp.to_string_lossy(), &file, &desired, &BTreeSet::new()).unwrap();
 
         let merged: toml::Table = toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
@@ -617,7 +677,7 @@ command = "manual-command"
                 env: HashMap::new(),
             },
         ];
-        let owned =
+        let (owned, _) =
             merge_vibe_config(&tmp.to_string_lossy(), &file, &first, &BTreeSet::new()).unwrap();
         let mut table: toml::Table =
             toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
@@ -642,7 +702,8 @@ command = "manual-command"
             env: HashMap::new(),
         }];
 
-        let now_owned = merge_vibe_config(&tmp.to_string_lossy(), &file, &second, &owned).unwrap();
+        let (now_owned, _) =
+            merge_vibe_config(&tmp.to_string_lossy(), &file, &second, &owned).unwrap();
 
         let merged: toml::Table = toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         let servers = merged["mcp_servers"].as_array().unwrap();
@@ -3671,14 +3732,27 @@ args = ["@example/old-mcp"]
         crate::core::child_env::set_var("KRONN_INTROSPECTION_PUBLIC_PATH", &b);
         crate::core::child_env::set_var("KRONN_DISC_INTROSPECTION_MCP", &b);
 
-        let wrote = crate::agents::with_cold_detection_cache(|| {
-            write_kronn_internal_only(&tmp.to_string_lossy()).unwrap()
+        let (wrote, again) = crate::agents::with_cold_detection_cache(|| {
+            (
+                write_kronn_internal_only(&tmp.to_string_lossy()).unwrap(),
+                write_kronn_internal_only(&tmp.to_string_lossy()).unwrap(),
+            )
         });
 
         crate::core::child_env::remove_var("KRONN_INTROSPECTION_PUBLIC_PATH");
         crate::core::child_env::remove_var("KRONN_DISC_INTROSPECTION_MCP");
 
-        assert!(wrote, "bridge resolved via env → files should be written");
+        assert_eq!(
+            wrote,
+            Some(true),
+            "bridge resolved via env → files should be written"
+        );
+        // KT-2261 — nothing new: nothing written, so no sync line.
+        assert_eq!(
+            again,
+            Some(false),
+            "the same configs were reported as written"
+        );
         for (path, label) in &[
             (".mcp.json", "Claude Code"),
             (".kiro/settings/mcp.json", "Kiro"),

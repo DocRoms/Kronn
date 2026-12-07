@@ -69,8 +69,8 @@ The safe fresh-session fallback is restricted to absent resume capability or a
 positively identified missing session before a prompt is sent. Authentication,
 timeouts and ambiguous transport errors fail visibly. Prompt, cancellation and
 persistence failures are not followed by an automatic fresh-session replay.
-[src: file: backend/src/agents/runner.rs:6253-6309#resume_refused]
-[src: file: backend/src/agents/runner.rs:6694-6759#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:6326-6382#resume_refused]
+[src: file: backend/src/agents/runner.rs:6767-6832#acp_failure_diagnostic]
 
 OpenCode v1.18.27 defines a structured missing-session error using code -32602,
 the exact message `session not found: <id>` and `data.sessionId`. The transport

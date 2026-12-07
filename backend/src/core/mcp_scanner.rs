@@ -426,17 +426,17 @@ pub fn outside_agent_files_dir(project_path: &str) -> Option<PathBuf> {
 /// project had no other MCPs, so project-bound discussions lost kronn-internal
 /// entirely (reported 2026-06-26). Mirrors `write_general_mcp_json`.
 ///
-/// Returns `false` when the bridge path can't be resolved (host-CLI safety, cf.
+/// Returns `None` when the bridge path can't be resolved (host-CLI safety, cf.
 /// [`disc_introspection_mcp_path_for_shared_config`]); the caller then removes
-/// any stale files instead.
-pub fn write_kronn_internal_only(project_path: &str) -> Result<bool, String> {
+/// any stale files instead. `Some(written)`: whether a file changed (KT-2261).
+pub fn write_kronn_internal_only(project_path: &str) -> Result<Option<bool>, String> {
     let mut only_internal = McpJsonFile {
         mcp_servers: HashMap::new(),
     };
     if !inject_kronn_internal(&mut only_internal) {
-        return Ok(false);
+        return Ok(None);
     }
-    write_owned_mcp_json_to_subpath(project_path, ".mcp.json", &only_internal)?;
+    let mut written = write_owned_mcp_json_to_subpath(project_path, ".mcp.json", &only_internal)?;
     ensure_local_exclude(project_path, ".mcp.json");
     let merged = read_mcp_json(project_path).unwrap_or_else(|| only_internal.clone());
     sync_claude_enabled_servers(project_path, &merged.mcp_servers);
@@ -453,10 +453,10 @@ pub fn write_kronn_internal_only(project_path: &str) -> Result<bool, String> {
         if !crate::agents::installed_or_unknown(&agent) {
             continue;
         }
-        write_owned_mcp_json_to_subpath(project_path, subpath, &only_internal)?;
+        written |= write_owned_mcp_json_to_subpath(project_path, subpath, &only_internal)?;
         ensure_local_exclude(project_path, ignore);
     }
-    Ok(true)
+    Ok(Some(written))
 }
 
 fn backup_before_refusal(project_path: &str, file: &Path) -> Result<(), String> {
@@ -482,11 +482,14 @@ fn backup_before_refusal(project_path: &str, file: &Path) -> Result<(), String> 
     if backup.exists() {
         // A backup taken before Kronn kept these values encrypted holds them.
         if crate::core::mcp_secret_refs::enabled() {
-            if let Some(redacted) = std::fs::read_to_string(&backup)
-                .ok()
-                .and_then(|content| redact_mcp_env_values(&content))
+            let current = std::fs::read_to_string(&backup).ok();
+            if let Some(redacted) = current
+                .as_deref()
+                .and_then(redact_mcp_env_values)
+                .map(|redacted| format!("{redacted}\n"))
+                .filter(|redacted| current.as_deref() != Some(redacted.as_str()))
             {
-                std::fs::write(&backup, format!("{redacted}\n"))
+                std::fs::write(&backup, redacted)
                     .map_err(|e| format!("Failed to redact backup {}: {e}", backup.display()))?;
             }
         }
@@ -609,22 +612,44 @@ fn save_mcp_ownership(project_path: &str, state: &McpOwnershipState) -> Result<(
             )
         })?;
     }
-    let content = serde_json::to_string_pretty(state)
-        .map_err(|e| format!("Failed to serialize MCP ownership state: {e}"))?;
-    atomic_write(&path, &format!("{content}\n"))?;
+    let content = format!(
+        "{}\n",
+        serde_json::to_string_pretty(state)
+            .map_err(|e| format!("Failed to serialize MCP ownership state: {e}"))?
+    );
+    if std::fs::read(&path).is_ok_and(|current| current == content.as_bytes()) {
+        return secure_file_0600(&path);
+    }
+    atomic_write(&path, &content)?;
     secure_file_0600(&path)
 }
 
+/// KT-2261 — a merge that produced the bytes already on disk writes nothing: a
+/// launch retried every few seconds must not rewrite every agent's config.
+/// `Ok(false)` when nothing was written.
+fn write_merged_config(
+    file: &Path,
+    content: &str,
+    observed: Option<&[u8]>,
+) -> Result<bool, String> {
+    if observed == Some(content.as_bytes()) {
+        return Ok(false);
+    }
+    atomic_write_if_unchanged(file, content, observed)?;
+    Ok(true)
+}
+
+/// The entries Kronn now owns in `file`, and whether the file was written.
 fn merge_mcp_json_file(
     project_path: &str,
     file: &Path,
     data: &McpJsonFile,
     previously_owned: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, String> {
+) -> Result<(BTreeSet<String>, bool), String> {
     refuse_project_symlink_chain(project_path, file, "MCP JSON config path")?;
     let existed = file.exists();
     if !existed && data.mcp_servers.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok((BTreeSet::new(), false));
     }
     let observed_content;
     let mut root = if existed {
@@ -722,9 +747,9 @@ fn merge_mcp_json_file(
     }
     let content = serde_json::to_string_pretty(&serde_json::Value::Object(root))
         .map_err(|e| format!("JSON serialize error for {}: {e}", file.display()))?;
-    atomic_write_if_unchanged(file, &format!("{content}\n"), observed_content.as_deref())?;
+    let written = write_merged_config(file, &format!("{content}\n"), observed_content.as_deref())?;
     secure_file_0600(file)?;
-    Ok(now_owned)
+    Ok((now_owned, written))
 }
 
 /// Merge an MCP section into an arbitrary project-local JSON config. Existing
@@ -748,11 +773,12 @@ pub fn write_mcp_json_to_subpath(
     merge_mcp_json_file(project_path, &file, data, &BTreeSet::new()).map(|_| ())
 }
 
+/// `Ok(false)` when the config file already held these bytes (KT-2261).
 pub fn write_owned_mcp_json_to_subpath(
     project_path: &str,
     subpath: &str,
     data: &McpJsonFile,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mut state = load_mcp_ownership(project_path)?;
     let previous = state.files.get(subpath).cloned().unwrap_or_default();
     let resolved = resolve_host_path(project_path);
@@ -762,13 +788,14 @@ pub fn write_owned_mcp_json_to_subpath(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create dir {}: {e}", parent.display()))?;
     }
-    let now_owned = merge_mcp_json_file(project_path, &file, data, &previous)?;
+    let (now_owned, written) = merge_mcp_json_file(project_path, &file, data, &previous)?;
     if now_owned.is_empty() {
         state.files.remove(subpath);
     } else {
         state.files.insert(subpath.to_string(), now_owned);
     }
-    save_mcp_ownership(project_path, &state)
+    save_mcp_ownership(project_path, &state)?;
+    Ok(written)
 }
 
 #[cfg(any(windows, any(test, feature = "test-support")))]
@@ -1443,11 +1470,13 @@ pub fn sync_project_mcps_to_disk(
         // `write_general_mcp_json` ("always write, even when only the injected
         // bridge is present"). Without this, a project with no other MCPs lost
         // kronn-internal entirely (the file was deleted) — reported 2026-06-26.
-        if write_kronn_internal_only(&target)? {
-            tracing::info!(
-                "Synced kronn-internal-only MCP configs for {} (no user MCPs)",
-                project.path
-            );
+        if let Some(written) = write_kronn_internal_only(&target)? {
+            if written {
+                tracing::info!(
+                    "Synced kronn-internal-only MCP configs for {} (no user MCPs)",
+                    project.path
+                );
+            }
         } else {
             // Bridge path unresolved: remove only entries whose ownership was
             // previously recorded by Kronn. User settings and manual MCPs stay.
@@ -1485,13 +1514,14 @@ pub fn sync_project_mcps_to_disk(
         // for project-bound discussions too. Disc id is forwarded via
         // the agent process env (KRONN_DISCUSSION_ID) — see runner.rs.
         inject_kronn_internal(&mut claude_data);
-        write_owned_mcp_json_to_subpath(&target, ".mcp.json", &claude_data)?;
+        if write_owned_mcp_json_to_subpath(&target, ".mcp.json", &claude_data)? {
+            tracing::info!(
+                "Synced .mcp.json for {} ({} stdio MCPs)",
+                project.path,
+                claude_data.mcp_servers.len()
+            );
+        }
         ensure_local_exclude(&target, ".mcp.json");
-        tracing::info!(
-            "Synced .mcp.json for {} ({} stdio MCPs)",
-            project.path,
-            claude_data.mcp_servers.len()
-        );
 
         // ── Claude Code settings.local.json: keep enabledMcpjsonServers in sync ──
         let merged_claude = read_mcp_json(&target).unwrap_or_else(|| claude_data.clone());
@@ -1564,33 +1594,37 @@ pub fn sync_project_mcps_to_disk(
         inject_kronn_internal(&mut kiro_data);
 
         // ── Kiro: .kiro/settings/mcp.json ──
+        // KT-2261 — a line only for a file that was written.
         let kiro = crate::agents::installed_or_unknown(&AgentType::Kiro);
         if kiro {
-            write_owned_mcp_json_to_subpath(&target, ".kiro/settings/mcp.json", &kiro_data)?;
+            if write_owned_mcp_json_to_subpath(&target, ".kiro/settings/mcp.json", &kiro_data)? {
+                tracing::info!(
+                    "Synced .kiro/settings/mcp.json for {} ({} servers, {} excluded)",
+                    project.path,
+                    kiro_data.mcp_servers.len(),
+                    kiro_excluded_count
+                );
+            }
             ensure_local_exclude(&target, ".kiro/settings/");
         }
-        tracing::info!(
-            "Synced .kiro/settings/mcp.json for {} ({} servers, {} excluded)",
-            project.path,
-            kiro_data.mcp_servers.len(),
-            kiro_excluded_count
-        );
 
         // ── Gemini CLI: .gemini/settings.json (same JSON format as Claude) ──
         let mut gemini_data = data.clone();
         inject_kronn_internal(&mut gemini_data);
         if crate::agents::installed_or_unknown(&AgentType::GeminiCli) {
-            write_owned_mcp_json_to_subpath(&target, ".gemini/settings.json", &gemini_data)?;
+            if write_owned_mcp_json_to_subpath(&target, ".gemini/settings.json", &gemini_data)? {
+                tracing::info!("Synced .gemini/settings.json for {}", project.path);
+            }
             ensure_local_exclude(&target, ".gemini/");
         }
-        tracing::info!("Synced .gemini/settings.json for {}", project.path);
 
         // ── Kiro (new format): .ai/mcp/mcp.json ──
         if kiro {
-            write_owned_mcp_json_to_subpath(&target, ".ai/mcp/mcp.json", &kiro_data)?;
+            if write_owned_mcp_json_to_subpath(&target, ".ai/mcp/mcp.json", &kiro_data)? {
+                tracing::info!("Synced .ai/mcp/mcp.json for {}", project.path);
+            }
             ensure_local_exclude(&target, ".ai/mcp/");
         }
-        tracing::info!("Synced .ai/mcp/mcp.json for {}", project.path);
 
         // NOTE: per-MCP usage-context files (`<docs>/operations/mcp-servers/<slug>.md`)
         // are NO LONGER auto-generated here. The plugin's usage knowledge already
@@ -1675,16 +1709,17 @@ fn ensure_redirectors(project_path: &str) {
 
 // ─── Vibe per-project sync ────────────────────────────────────────────────────
 
+/// The entries Kronn now owns in `file`, and whether the file was written.
 pub fn merge_vibe_config(
     project_path: &str,
     file: &Path,
     entries: &[VibeMcpEntry],
     previously_owned: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, String> {
+) -> Result<(BTreeSet<String>, bool), String> {
     refuse_project_symlink_chain(project_path, file, "Vibe config path")?;
     let existed = file.exists();
     if !existed && entries.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok((BTreeSet::new(), false));
     }
     let observed_content;
     let mut root = if existed {
@@ -1784,13 +1819,13 @@ pub fn merge_vibe_config(
     })?;
     let header =
         "# MCP section managed by Kronn; unrelated settings and manual MCPs are preserved.\n\n";
-    atomic_write_if_unchanged(
+    let written = write_merged_config(
         file,
         &format!("{header}{content}"),
         observed_content.as_deref(),
     )?;
     secure_file_0600(file)?;
-    Ok(now_owned)
+    Ok((now_owned, written))
 }
 
 /// Write .vibe/config.toml for a project with its MCP servers.
@@ -1898,7 +1933,7 @@ fn sync_vibe_project_config(
     refuse_project_symlink_chain(project_path, &vibe_config, "Vibe config path")?;
     std::fs::create_dir_all(&vibe_dir)
         .map_err(|e| format!("Failed to create .vibe dir at {}: {e}", vibe_dir.display()))?;
-    let now_owned = merge_vibe_config(project_path, &vibe_config, &entries, &previous)?;
+    let (now_owned, written) = merge_vibe_config(project_path, &vibe_config, &entries, &previous)?;
     if track_ownership {
         if now_owned.is_empty() {
             state.files.remove(".vibe/config.toml");
@@ -1910,8 +1945,10 @@ fn sync_vibe_project_config(
         save_mcp_ownership(project_path, &state)?;
     }
     ensure_local_exclude(project_path, ".vibe/");
-    tracing::info!("Safely merged .vibe/config.toml for {}", project_path);
-    warn_if_vibe_trust_blocks(&vibe_dir);
+    if written {
+        tracing::info!("Safely merged .vibe/config.toml for {}", project_path);
+        warn_if_vibe_trust_blocks(&vibe_dir);
+    }
     Ok(())
 }
 

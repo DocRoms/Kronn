@@ -352,7 +352,7 @@ async fn an_unreachable_endpoint_fails_its_agent_fast_and_the_others_still_start
         start(state.clone(), "d-claude")
     );
 
-    let AgentExecutionOutcome::PreflightFailed { diagnostic } = lite else {
+    let AgentExecutionOutcome::PreflightFailed { diagnostic, .. } = lite else {
         panic!("an unreachable endpoint refuses the start: {lite:?}");
     };
     // Behaviour first: this wording and card detail exist only on the

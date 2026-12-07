@@ -15175,6 +15175,69 @@ fn only_a_confined_codex_room_turn_takes_the_room_profile() {
     }
 }
 
+// KT-2261 — a Codex room Kronn cannot confine was deferred every 30 s for
+// hours: the launch now types it as a refusal, which the dispatch settles at
+// once, while an outage keeps its retryable kind.
+#[tokio::test]
+async fn a_confinement_kronn_cannot_build_is_typed_as_a_refusal() {
+    use crate::core::access::Confinement;
+    let level = (
+        crate::models::TrustLevel::Standard,
+        crate::core::access::AccessSource {
+            scope: crate::models::TrustScope::Instance,
+            id: None,
+            agent_exception: false,
+            migrated: false,
+        },
+        crate::models::TrustLevel::Standard,
+    );
+    let mut access =
+        crate::core::access_launch::discussion_access(&AgentType::Codex, level, true, &[]);
+    access.confinement = Confinement::KronnCodexProfile;
+    let tokens = crate::models::setup::TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: Vec::new(),
+        disabled_overrides: Vec::new(),
+    };
+    // A shared directory is never opened as a room's repository.
+    let shared = std::env::temp_dir().canonicalize().unwrap();
+    let shared = shared.to_str().unwrap();
+    let failure = match start_agent_classified(AgentStartConfig {
+        work_dir: Some(shared),
+        access: Some(&access),
+        mcp_context_override: Some(""),
+        ..AgentStartConfig::new(
+            &AgentType::Codex,
+            shared,
+            "prompt",
+            &tokens,
+            crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+        )
+    })
+    .await
+    {
+        Ok(_) => panic!("a shared directory must not be opened as a Codex room"),
+        Err(failure) => failure,
+    };
+    assert_eq!(
+        failure.kind,
+        StartFailureKind::Refused,
+        "{}",
+        failure.message
+    );
+    // In CI the data directory lies in the temp dir, so that refusal can come first.
+    assert!(
+        failure.message.contains("shared directory")
+            || failure
+                .message
+                .contains("overlaps the Kronn data directory"),
+        "{}",
+        failure.message
+    );
+}
+
 // Argon A Y-6 — Claude Code on a host with no OS sandbox (Restricted) keeps the
 // CLI's own rules: the project's settings are not loaded and the own repository's
 // secrets, hooks and agent settings are denied to the file tools.
@@ -20371,6 +20434,30 @@ fn an_unknown_registered_list_refuses_a_confined_codex_launch_on_linux() {
         codex_registered_hiding(false, work.path(), &[], &unknown),
         Ok(Vec::new())
     );
+}
+
+// KT-2261 — the spawn's refusal is the launch site's reason, word for word: the
+// direct route knows it as a refusal by it, settles it at once, and does not
+// retry it through npx (on Linux it was retried 10 times, ~16 min).
+#[test]
+fn a_registered_list_refusal_at_the_spawn_is_typed_as_a_refusal() {
+    use crate::agents::runner::{
+        codex_registered_hiding, is_codex_registered_refusal, RegisteredProjects,
+    };
+    use crate::core::vault_guard::{registered_hidden_for, CodexMode, LaunchSandbox};
+    let work = tempfile::tempdir().unwrap();
+    let unknown = RegisteredProjects::Unknown("database locked".into());
+    let registered = codex_registered_hiding(true, work.path(), &[], &unknown);
+    let codex = LaunchSandbox::Codex(CodexMode::ReadOnly);
+    let refusal = registered_hidden_for(codex, false, true, &registered).unwrap_err();
+
+    assert!(is_codex_registered_refusal(&registered, &refusal));
+    // Any other spawn failure keeps its retryable kind.
+    assert!(!is_codex_registered_refusal(
+        &registered,
+        "Binary 'codex' not found"
+    ));
+    assert!(!is_codex_registered_refusal(&Ok(Vec::new()), &refusal));
 }
 
 // KT-2103 (F8) — the spawn applies it: a confined Codex launch handed a list

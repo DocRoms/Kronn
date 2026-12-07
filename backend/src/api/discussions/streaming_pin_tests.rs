@@ -280,3 +280,129 @@ async fn batch_children_start_on_the_pinned_skills_and_directives_even_after_a_r
     let _ = crate::core::skills::delete_custom_skill(&skill);
     let _ = crate::core::directives::delete_custom_directive(&directive);
 }
+
+/// KT-2261 — a launch refused for good (a skill of another project) ends its
+/// dispatch at once: `Failed` with the reason and the error card linked to it.
+/// It used to be settled as an unavailable runtime and deferred, then retried.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_refused_start_fails_its_dispatch_with_the_card_linked() {
+    use crate::db::agent_dispatch::DispatchStatus;
+    let _data_dir = crate::core::config::TestDataDir::new();
+    let project = tempfile::tempdir().unwrap();
+    let project_path = project.path().to_str().unwrap().to_owned();
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let work_dir =
+        crate::agents::runner::resolve_agent_work_dir(Some(&project_path), &project_path).unwrap();
+    // A launch past the refusal would reach this fixture, never a real CLI.
+    let _route = crate::agents::runner::test_acp_routes::route(
+        &work_dir,
+        Arc::new(Recording(prompts.clone(), Box::new(|| {}))),
+    );
+    let _saved = crate::core::config::test_saved_access::set(&AgentType::ClaudeCode, true);
+    let skill = crate::core::skills::save_custom_skill(
+        "Elsewhere Skill",
+        "desc",
+        "S",
+        &SkillCategory::Domain,
+        "ELSEWHERE-BODY",
+        None,
+        None,
+        Some("proj-elsewhere"),
+    )
+    .unwrap();
+
+    let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+    let project_row: crate::models::Project = serde_json::from_value(serde_json::json!({
+        "id": "proj-here", "name": "proj-here", "path": project_path,
+        "repo_url": null, "token_override": null, "ai_config": {"detected": false, "configs": []},
+        "created_at": chrono::Utc::now().to_rfc3339(), "updated_at": chrono::Utc::now().to_rfc3339()
+    }))
+    .unwrap();
+    let foreign = skill.clone();
+    let job = db
+        .with_conn(move |conn| {
+            crate::db::projects::insert_project(conn, &project_row)?;
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, project_id, created_at,
+                                          updated_at, awaiting_agent, skill_ids_json)
+                 VALUES ('d-refused', 'refused', 'ClaudeCode', 'en', 'proj-here', datetime('now'),
+                         datetime('now'), 1, ?1)",
+                [serde_json::to_string(&[foreign])?],
+            )?;
+            let mut user =
+                crate::api::orchestration::orchestrator_message("d-refused-u".into(), "go".into());
+            user.role = crate::models::MessageRole::User;
+            user.author_pseudo = None;
+            user.kind = Default::default();
+            crate::db::discussions::insert_message(conn, "d-refused", &user)?;
+            crate::db::agent_dispatch::enqueue_for_latest_user(
+                conn,
+                crate::db::agent_dispatch::NewLatestUserDispatch {
+                    id: "j-refused",
+                    discussion_id: "d-refused",
+                    dedupe_key: "message:d-refused-u",
+                    agent_override: Some(&AgentType::ClaudeCode),
+                    chain_prompt_ids: &[],
+                    batch_item: None,
+                    group_id: None,
+                    group_concurrency_limit: None,
+                },
+            )?;
+            Ok(crate::db::agent_dispatch::claim(conn, "j-refused")?.expect("claimed"))
+        })
+        .await
+        .unwrap();
+
+    let state = state_on(db.clone());
+    if let Some(stream) =
+        crate::api::discussions::runtime::stream_claimed_dispatch_job(state, job, None).await
+    {
+        use axum::response::IntoResponse;
+        let _ = axum::body::to_bytes(stream.into_response().into_body(), 1024 * 1024).await;
+    }
+    // The settlement runs once the stream has ended.
+    let mut settled = None;
+    for _ in 0..100 {
+        let current = db
+            .with_conn(|conn| crate::db::agent_dispatch::get(conn, "j-refused"))
+            .await
+            .unwrap()
+            .unwrap();
+        if current.status != DispatchStatus::Running {
+            settled = Some(current);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let settled = settled.expect("the dispatch is settled");
+    assert_eq!(
+        settled.status,
+        DispatchStatus::Failed,
+        "deferred as if waiting could help: {:?}",
+        settled.last_error
+    );
+    let error = settled.last_error.unwrap_or_default();
+    assert!(error.contains("belongs to another project"), "{error}");
+    let cards = db
+        .with_read_conn(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT content FROM messages WHERE discussion_id = 'd-refused'
+                   AND agent_dispatch_job_id = 'j-refused'",
+            )?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .await
+        .unwrap();
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert!(
+        cards[0].contains("belongs to another project"),
+        "{}",
+        cards[0]
+    );
+    assert!(prompts.lock().unwrap().is_empty(), "nothing was started");
+    let _ = crate::core::skills::delete_custom_skill(&skill);
+}

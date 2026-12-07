@@ -1431,9 +1431,9 @@ pub fn approval_comes_from_the_worker_turn(
 /// about 230 characters; the whole sentence is the point.
 pub const LAUNCH_REFUSAL_DETAIL_CHARS: usize = 600;
 
-/// KT-1758 — consecutive deferrals of a task worker's dispatch for the same
-/// unavailable-runtime reason before Kronn stops retrying and says why: ten
-/// tries at 30 s is five minutes, longer than any start that is only slow. A
+/// KT-1758 — consecutive deferrals of a dispatch for an unavailable runtime
+/// before Kronn stops retrying and says why (KT-2261: ordinary turns too, with
+/// a delay growing from 15 s to 2 min, about 16 minutes in all). A
 /// refusal that never changes used to be retried forever (live: a native ACP
 /// agent refused as a task worker, every 30 s for 1h35).
 pub const RUNTIME_UNAVAILABLE_MAX_DEFERRALS: u32 = 10;
@@ -1477,10 +1477,10 @@ pub fn fallback_dispatch_wait_reason(
         if let Some(previous) = previous_session_of_hold(detail.trim()) {
             return match lang {
                 RoomLang::Fr => format!(
-                    "une session précédente de ce worker (dispatch `{previous}`) est en cours d'arrêt ; Kronn réessaie toutes les 30 s ({deferrals}/{bound} essais) puis s'arrête"
+                    "une session précédente de ce worker (dispatch `{previous}`) est en cours d'arrêt ; Kronn réessaie avec un délai croissant ({deferrals}/{bound} essais) puis s'arrête"
                 ),
                 RoomLang::En => format!(
-                    "a previous session of this worker (dispatch `{previous}`) is being stopped; Kronn retries every 30 s ({deferrals}/{bound} tries), then stops"
+                    "a previous session of this worker (dispatch `{previous}`) is being stopped; Kronn retries with a growing delay ({deferrals}/{bound} tries), then stops"
                 ),
             };
         }
@@ -1493,10 +1493,10 @@ pub fn fallback_dispatch_wait_reason(
             .collect();
         return match lang {
             RoomLang::Fr => format!(
-                "le runtime `{provider}` n'a pas pu démarrer ({detail}) ; Kronn réessaie toutes les 30 s ({deferrals}/{bound} essais) puis s'arrête"
+                "le runtime `{provider}` n'a pas pu démarrer ({detail}) ; Kronn réessaie avec un délai croissant ({deferrals}/{bound} essais) puis s'arrête"
             ),
             RoomLang::En => format!(
-                "the `{provider}` runtime could not start ({detail}); Kronn retries every 30 s ({deferrals}/{bound} tries), then stops"
+                "the `{provider}` runtime could not start ({detail}); Kronn retries with a growing delay ({deferrals}/{bound} tries), then stops"
             ),
         };
     }
@@ -2075,9 +2075,8 @@ async fn refresh_integration_recovery(
 /// absent) a fresh pending one, so `/resume` never answers « already consumed »
 /// to an interruption nobody has decided yet.
 ///
-/// Only an undelivered `resume_worker` is re-armed as is (a restart
-/// classification would instead park it for a human, and it has no state to
-/// re-read). Every other decision predates this interruption and is re-derived:
+/// Only an undelivered `resume_worker` is re-armed as is: it has no state to
+/// re-read. Every other decision predates this interruption and is re-derived:
 /// from the real Git target for an integration origin, from the child room, the
 /// worktree and the CLI for any other.
 async fn rearm_stranded_interruption(state: &AppState, exec_id: &str) -> Result<()> {

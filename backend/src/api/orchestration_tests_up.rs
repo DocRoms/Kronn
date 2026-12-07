@@ -21498,10 +21498,11 @@ async fn a_cli_reassignment_forgets_the_chain_origin() {
     );
 }
 
-/// KT-1758 — a transient `RuntimeUnavailable` is still retried (every 30 s,
-/// its count kept in the dispatch), a different reason starts a new count,
-/// and the same reason ten times in a row ends the retries: the dispatch
-/// fails with the reason and both rooms are told.
+/// KT-1758 — a transient `RuntimeUnavailable` is still retried (with a growing
+/// delay, its count kept in the dispatch), and ten tries in a row end the
+/// retries: the dispatch fails with the reason and both rooms are told.
+/// KT-2261 — every try counts, whatever its reason: one that alternates does not
+/// restart the count (it used to, so such a worker was retried without end).
 #[tokio::test]
 async fn a_transient_runtime_unavailable_retries_then_stops_after_the_bound() {
     let repo = init_repo();
@@ -21514,16 +21515,14 @@ async fn a_transient_runtime_unavailable_retries_then_stops_after_the_bound() {
     let bound = crate::api::discussions::runtime::RUNTIME_UNAVAILABLE_MAX_DEFERRALS;
     let reason = "OpenCode ACP spawn failed: connection refused";
 
-    let job = claim_when_due(&db, &dispatch).await;
-    crate::api::discussions::runtime::defer_or_stop_runtime_unavailable(
-        &state,
-        &job,
-        "another cause",
-    )
-    .await;
     for attempt in 1..=bound {
         let job = claim_when_due(&db, &dispatch).await;
-        crate::api::discussions::runtime::defer_or_stop_runtime_unavailable(&state, &job, reason)
+        let said = if attempt % 2 == 1 {
+            "another cause"
+        } else {
+            reason
+        };
+        crate::api::discussions::runtime::defer_or_stop_runtime_unavailable(&state, &job, said)
             .await;
         let after = dispatch_of(&db, dispatch.clone()).await;
         assert_eq!(
@@ -21533,10 +21532,10 @@ async fn a_transient_runtime_unavailable_retries_then_stops_after_the_bound() {
         );
         assert_eq!(
             after.last_error.as_deref(),
-            Some(crate::db::agent_dispatch::runtime_unavailable_marker(attempt, reason).as_str()),
-            "a different reason started a new count"
+            Some(crate::db::agent_dispatch::runtime_unavailable_marker(attempt, said).as_str()),
+            "try {attempt}: a different reason must not restart the count"
         );
-        assert!(after.available_at > chrono::Utc::now(), "30 s apart");
+        assert!(after.available_at > chrono::Utc::now(), "retried later");
         assert_eq!(after.attempts, 0, "no attempt is spent");
     }
 
@@ -21581,6 +21580,323 @@ async fn a_transient_runtime_unavailable_retries_then_stops_after_the_bound() {
     assert_eq!(
         exec_of(&db, &was.id).await.status,
         TaskExecutionStatus::Interrupted
+    );
+}
+
+/// KT-2261 — an ordinary turn (no task worker), claimed and ready to be deferred.
+async fn plain_turn_dispatch(db: &Database, room: &str) -> String {
+    let (room, dispatch) = (room.to_string(), format!("{room}-job"));
+    let job = dispatch.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT INTO discussions (id, title, created_at, updated_at, awaiting_agent)
+             VALUES (?1, 'plain turn', datetime('now'), datetime('now'), 1)",
+            [&room],
+        )?;
+        let trigger_id = format!("{room}-trigger");
+        let mut trigger =
+            crate::api::orchestration::orchestrator_message(trigger_id.clone(), "question".into());
+        trigger.role = crate::models::MessageRole::User;
+        let trigger_sort_order = crate::db::discussions::insert_message(conn, &room, &trigger)?;
+        crate::db::agent_dispatch::enqueue(
+            conn,
+            crate::db::agent_dispatch::NewAgentDispatchJob {
+                id: &job,
+                discussion_id: &room,
+                trigger_message_id: &trigger_id,
+                trigger_sort_order,
+                dedupe_key: &job,
+                agent_override: Some(&AgentType::Codex),
+                chain_prompt_ids: &[],
+                batch_item: None,
+                group_id: None,
+                group_concurrency_limit: None,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    dispatch
+}
+
+/// Messages of `room` linked to `dispatch`: the turn's visible end.
+async fn turn_end_messages(db: &Database, room: &str, dispatch: &str) -> Vec<String> {
+    let (room, dispatch) = (room.to_string(), dispatch.to_string());
+    db.with_read_conn(move |conn| {
+        let mut statement = conn.prepare(
+            "SELECT content FROM messages WHERE discussion_id = ?1 AND agent_dispatch_job_id = ?2",
+        )?;
+        let rows = statement
+            .query_map([&room, &dispatch], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })
+    .await
+    .unwrap()
+}
+
+/// KT-2261 — live: two Codex discussions were deferred every 30 s for 5 h 30
+/// (570 tries), silent. An ordinary turn is now retried with a growing delay,
+/// says so once, and after the bound ends with its reason, whatever the wording
+/// of each try.
+#[tokio::test]
+async fn an_ordinary_turn_whose_runtime_stays_unavailable_ends_with_its_reason() {
+    use crate::api::discussions::runtime::{
+        defer_or_stop_runtime_unavailable, runtime_unavailable_retry_delay_seconds,
+        runtime_wait_notice_id, RUNTIME_UNAVAILABLE_MAX_DEFERRALS,
+    };
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = quota_test_state(&db);
+    let room = "plain-outage";
+    let dispatch = plain_turn_dispatch(&db, room).await;
+    let bound = RUNTIME_UNAVAILABLE_MAX_DEFERRALS;
+    let mut delays = Vec::new();
+
+    for attempt in 1..=bound {
+        let job = claim_when_due(&db, &dispatch).await;
+        // A pid in the reason must not restart the count.
+        let reason = format!("agent runtime busy (pid {attempt})");
+        let before = chrono::Utc::now();
+        assert!(defer_or_stop_runtime_unavailable(&state, &job, &reason).await);
+        let after = dispatch_of(&db, dispatch.clone()).await;
+        assert_eq!(
+            after.status,
+            crate::db::agent_dispatch::DispatchStatus::Pending,
+            "try {attempt}: still retried"
+        );
+        assert_eq!(after.attempts, 0, "no attempt is spent");
+        let waited = (after.available_at - before).num_seconds();
+        let expected = runtime_unavailable_retry_delay_seconds(attempt);
+        assert!(
+            (expected..=expected + 2).contains(&waited),
+            "try {attempt}: waits {waited} s, expected {expected} s"
+        );
+        delays.push(waited);
+        let notice = room_message(&db, room.into(), runtime_wait_notice_id(&dispatch))
+            .await
+            .expect("the discussion says the turn is being retried");
+        assert!(notice.contains("agent runtime busy (pid 1)"), "{notice}");
+        assert!(notice.contains(&bound.to_string()), "{notice}");
+    }
+    assert!(
+        delays.windows(2).all(|pair| pair[0] <= pair[1]) && delays[0] < delays[delays.len() - 1],
+        "the delay grows: {delays:?}"
+    );
+    assert!(turn_end_messages(&db, room, &dispatch).await.is_empty());
+
+    let job = claim_when_due(&db, &dispatch).await;
+    assert!(defer_or_stop_runtime_unavailable(&state, &job, "agent runtime busy (pid 11)").await);
+    let ended = dispatch_of(&db, dispatch.clone()).await;
+    assert_eq!(
+        ended.status,
+        crate::db::agent_dispatch::DispatchStatus::Failed,
+        "the bound ends the turn"
+    );
+    let error = ended.last_error.unwrap_or_default();
+    assert!(error.contains("agent runtime busy (pid 11)"), "{error}");
+    assert!(
+        error.contains(&format!("{} times in a row", bound + 1)),
+        "{error}"
+    );
+    let end = turn_end_messages(&db, room, &dispatch).await;
+    assert_eq!(end.len(), 1, "{end:?}");
+    assert!(end[0].contains("agent runtime busy (pid 11)"), "{}", end[0]);
+}
+
+/// KT-2261 — a binary that is not on the host is not installed by waiting: the
+/// ordinary turn ends at once with the reason, nothing is retried.
+#[tokio::test]
+async fn an_ordinary_turn_whose_binary_is_missing_ends_at_once() {
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = quota_test_state(&db);
+    let room = "plain-missing-binary";
+    let dispatch = plain_turn_dispatch(&db, room).await;
+    let job = claim_when_due(&db, &dispatch).await;
+
+    assert!(
+        crate::api::discussions::runtime::defer_or_stop_runtime_unavailable(
+            &state,
+            &job,
+            "Binary 'codex' not found",
+        )
+        .await
+    );
+
+    let ended = dispatch_of(&db, dispatch.clone()).await;
+    assert_eq!(
+        ended.status,
+        crate::db::agent_dispatch::DispatchStatus::Failed
+    );
+    assert_eq!(
+        ended.last_error.as_deref(),
+        Some("Binary 'codex' not found")
+    );
+    let end = turn_end_messages(&db, room, &dispatch).await;
+    assert_eq!(end.len(), 1, "{end:?}");
+    assert!(end[0].contains("Binary 'codex' not found"), "{}", end[0]);
+    assert!(
+        room_message(
+            &db,
+            room.into(),
+            crate::api::discussions::runtime::runtime_wait_notice_id(&dispatch)
+        )
+        .await
+        .is_none(),
+        "nothing is retried, so nothing says it is"
+    );
+}
+
+/// KT-2261 — a retried turn's wait notice is the turn's own line: a restart while
+/// the turn then runs puts it back in the queue (`backend_restarted`). The notice
+/// used to read as the room speaking past the turn, which retired it unanswered.
+#[tokio::test]
+async fn a_restart_requeues_a_turn_that_runs_after_its_runtime_wait_notice() {
+    use crate::api::discussions::runtime::{
+        defer_or_stop_runtime_unavailable, runtime_wait_notice_id,
+    };
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = quota_test_state(&db);
+    let room = "plain-restart";
+    let dispatch = plain_turn_dispatch(&db, room).await;
+    let job = claim_when_due(&db, &dispatch).await;
+    assert!(defer_or_stop_runtime_unavailable(&state, &job, "agent runtime busy").await);
+    assert!(
+        room_message(&db, room.into(), runtime_wait_notice_id(&dispatch))
+            .await
+            .is_some()
+    );
+
+    // The runtime is back: the turn runs, then the backend restarts.
+    claim_when_due(&db, &dispatch).await;
+    let started = dispatch.clone();
+    db.with_conn(move |conn| crate::db::agent_dispatch::mark_agent_started(conn, &started))
+        .await
+        .unwrap();
+    let recovery = db
+        .with_conn(crate::db::agent_dispatch::recover_after_restart)
+        .await
+        .unwrap();
+
+    assert_eq!(recovery.superseded, 0, "the turn's own notice retired it");
+    let after = dispatch_of(&db, dispatch.clone()).await;
+    assert_eq!(
+        after.status,
+        crate::db::agent_dispatch::DispatchStatus::Pending,
+        "{:?}",
+        after.last_error
+    );
+    assert_eq!(after.last_error.as_deref(), Some("backend_restarted"));
+}
+
+/// KT-2261 — two agents mentioned on one message: the first was retried (its
+/// wait notice stays), then answered. A restart while the second runs requeues
+/// it: that notice is linked to no job, so the sibling rule could not spare it.
+#[tokio::test]
+async fn a_restart_requeues_a_sibling_turn_running_after_another_turns_wait_notice() {
+    use crate::api::discussions::runtime::{
+        defer_or_stop_runtime_unavailable, runtime_wait_notice_id,
+    };
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = quota_test_state(&db);
+    let room = "plain-restart-sibling";
+    let first = plain_turn_dispatch(&db, room).await;
+    let second = format!("{room}-sibling");
+    let (sibling, of) = (second.clone(), first.clone());
+    db.with_conn(move |conn| {
+        let first = crate::db::agent_dispatch::get(conn, &of)?.expect("first turn");
+        crate::db::agent_dispatch::enqueue(
+            conn,
+            crate::db::agent_dispatch::NewAgentDispatchJob {
+                id: &sibling,
+                discussion_id: &first.discussion_id,
+                trigger_message_id: &first.trigger_message_id,
+                trigger_sort_order: first.trigger_sort_order,
+                dedupe_key: &sibling,
+                agent_override: Some(&AgentType::ClaudeCode),
+                chain_prompt_ids: &[],
+                batch_item: None,
+                group_id: None,
+                group_concurrency_limit: None,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let job = claim_when_due(&db, &first).await;
+    assert!(defer_or_stop_runtime_unavailable(&state, &job, "agent runtime busy").await);
+    assert!(
+        room_message(&db, room.into(), runtime_wait_notice_id(&first))
+            .await
+            .is_some()
+    );
+    claim_when_due(&db, &first).await;
+    let done = first.clone();
+    db.with_conn(move |conn| {
+        crate::db::agent_dispatch::mark_agent_started(conn, &done)?;
+        crate::db::agent_dispatch::mark_completed(conn, &done)
+    })
+    .await
+    .unwrap();
+
+    // The second turn runs, then the backend restarts.
+    claim_when_due(&db, &second).await;
+    let started = second.clone();
+    db.with_conn(move |conn| crate::db::agent_dispatch::mark_agent_started(conn, &started))
+        .await
+        .unwrap();
+    let recovery = db
+        .with_conn(crate::db::agent_dispatch::recover_after_restart)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        recovery.superseded, 0,
+        "the first turn's notice retired the second"
+    );
+    let after = dispatch_of(&db, second.clone()).await;
+    assert_eq!(
+        after.status,
+        crate::db::agent_dispatch::DispatchStatus::Pending,
+        "{:?}",
+        after.last_error
+    );
+    assert_eq!(after.last_error.as_deref(), Some("backend_restarted"));
+}
+
+/// KT-2261 — a turn the user cancelled while its unavailable runtime was being
+/// settled stays cancelled with nothing posted: no "runtime unavailable" card.
+#[tokio::test]
+async fn a_turn_cancelled_before_its_runtime_end_gets_no_end_card() {
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let state = quota_test_state(&db);
+    let room = "plain-cancelled";
+    let dispatch = plain_turn_dispatch(&db, room).await;
+    let job = claim_when_due(&db, &dispatch).await;
+    let cancelled = room.to_string();
+    db.with_conn(move |conn| crate::db::agent_dispatch::cancel_for_discussion(conn, &cancelled))
+        .await
+        .unwrap();
+
+    assert!(
+        crate::api::discussions::runtime::defer_or_stop_runtime_unavailable(
+            &state,
+            &job,
+            "Binary 'codex' not found"
+        )
+        .await
+    );
+
+    assert_eq!(
+        dispatch_of(&db, dispatch.clone()).await.status,
+        crate::db::agent_dispatch::DispatchStatus::Cancelled
+    );
+    assert_eq!(
+        turn_end_messages(&db, room, &dispatch).await,
+        Vec::<String>::new(),
+        "the cancelled turn got an end card"
     );
 }
 
@@ -21808,13 +22124,18 @@ async fn a_preflight_refusal_reaches_the_next_link_only_when_it_is_a_task_worker
         &mut Some(tx),
         "model catalogue preflight refused this model",
     );
-    let AgentExecutionOutcome::PreflightFailed { diagnostic } = rx.await.unwrap() else {
+    let AgentExecutionOutcome::PreflightFailed {
+        diagnostic,
+        refused: typed,
+    } = rx.await.unwrap()
+    else {
         panic!("a refused preflight settles as PreflightFailed");
     };
     crate::api::discussions::runtime::settle_preflight_failure(
         &state,
         &job,
         &diagnostic,
+        typed,
         Some(available.to_vec()),
     )
     .await;
@@ -21855,13 +22176,18 @@ async fn a_preflight_refusal_reaches_the_next_link_only_when_it_is_a_task_worker
     let job = dispatch_of(&db, refused.clone()).await;
     let (tx, rx) = tokio::sync::oneshot::channel();
     finish_tracked_preflight(&mut Some(tx), &late_route_refusal());
-    let AgentExecutionOutcome::PreflightFailed { diagnostic } = rx.await.unwrap() else {
+    let AgentExecutionOutcome::PreflightFailed {
+        diagnostic,
+        refused: typed,
+    } = rx.await.unwrap()
+    else {
         panic!("a refused preflight settles as PreflightFailed");
     };
     crate::api::discussions::runtime::settle_preflight_failure(
         &state,
         &job,
         &diagnostic,
+        typed,
         Some(available.to_vec()),
     )
     .await;
@@ -21873,6 +22199,156 @@ async fn a_preflight_refusal_reaches_the_next_link_only_when_it_is_a_task_worker
         dispatch_of(&db, refused).await.failure_kind.as_deref(),
         Some("launch_refused")
     );
+}
+
+/// KT-2261 — a launch refusal typed `Refused` (here a model the CLI would read as
+/// an option) on a fallback worker moves it on to the next link, whatever its
+/// wording, and the parent room says why. Settled at once with no `refused`
+/// flag, it used to park the execution with no link tried and no notice.
+#[tokio::test]
+async fn a_typed_launch_refusal_on_a_fallback_worker_moves_it_to_the_next_link() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    // KT-2000 — prelocalised: Ollama, an HTTP model, may take it.
+    let was = economy_claude_executions(&db, repo.path(), 1)
+        .await
+        .remove(0);
+    let was = agent_fallback_runs::prelocalise(&db, &was.id).await;
+    let state = quota_test_state(&db);
+    let limits = default_dispatch_limits(&state).await;
+    let available = [AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama];
+    opt_into_fallback_among(&db, &was.id, &available).await;
+    let claude = was.dispatch_job_id.clone().unwrap();
+    assert!(run_then_refuse(&db, &limits, &claude, true).await);
+    assert_eq!(
+        refuse_through_the_fallback(
+            &state,
+            &db,
+            &was.id,
+            chrono::Utc::now() + chrono::Duration::hours(2),
+            &available
+        )
+        .await,
+        Some(AgentType::Codex)
+    );
+    let refused = exec_of(&db, &was.id).await.dispatch_job_id.unwrap();
+    assert!(run_then_refuse(&db, &limits, &refused, false).await);
+    let job = dispatch_of(&db, refused.clone()).await;
+    let refusal = crate::agents::runner::check_launch_model(Some("--x".into()), || {
+        crate::agents::runner::LaunchModelSource::Pinned
+    })
+    .unwrap_err();
+    assert!(!crate::api::discussions::runtime::is_permanent_task_worker_refusal(&refusal));
+
+    crate::api::discussions::runtime::settle_preflight_failure(
+        &state,
+        &job,
+        &refusal,
+        true,
+        Some(available.to_vec()),
+    )
+    .await;
+
+    let next = exec_of(&db, &was.id).await;
+    assert_eq!(next.worker_agent_type.as_deref(), Some("Ollama"));
+    assert_eq!(next.status, TaskExecutionStatus::Working);
+    let failed = dispatch_of(&db, refused.clone()).await;
+    assert_eq!(failed.failure_kind.as_deref(), Some("launch_refused"));
+    let notice = room_message(
+        &db,
+        next.parent_discussion_id.clone(),
+        format!("worker-launch-fallback:{refused}"),
+    )
+    .await
+    .expect("the parent room says why the execution moved on");
+    assert!(notice.contains("starts with '-'"), "{notice}");
+}
+
+/// KT-2261 — the same, through the real launch: a skill of another project
+/// refuses the fallback worker's start for good, and the chain settles it
+/// (`launch_refused`). Without the typed flag it ended as an ordinary turn.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_refused_start_of_a_fallback_worker_reaches_the_chain_through_the_launch() {
+    use crate::db::agent_dispatch::DispatchStatus;
+    let _data_dir = crate::core::config::TestDataDir::new();
+    let skill = crate::core::skills::save_custom_skill(
+        "Elsewhere Skill",
+        "desc",
+        "S",
+        &crate::models::SkillCategory::Domain,
+        "ELSEWHERE-BODY",
+        None,
+        None,
+        Some("proj-elsewhere"),
+    )
+    .unwrap();
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let was = economy_claude_executions(&db, repo.path(), 1)
+        .await
+        .remove(0);
+    let was = agent_fallback_runs::prelocalise(&db, &was.id).await;
+    let state = quota_test_state(&db);
+    let limits = default_dispatch_limits(&state).await;
+    let available = [AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama];
+    opt_into_fallback_among(&db, &was.id, &available).await;
+    let claude = was.dispatch_job_id.clone().unwrap();
+    assert!(run_then_refuse(&db, &limits, &claude, true).await);
+    assert_eq!(
+        refuse_through_the_fallback(
+            &state,
+            &db,
+            &was.id,
+            chrono::Utc::now() + chrono::Duration::hours(2),
+            &available
+        )
+        .await,
+        Some(AgentType::Codex)
+    );
+    let codex = exec_of(&db, &was.id).await.dispatch_job_id.unwrap();
+    let (room, foreign) = (
+        dispatch_of(&db, codex.clone()).await.discussion_id,
+        skill.clone(),
+    );
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE discussions SET skill_ids_json = ?2 WHERE id = ?1",
+            rusqlite::params![room, serde_json::to_string(&[foreign])?],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let job = claim_when_due(&db, &codex).await;
+    if let Some(stream) =
+        crate::api::discussions::runtime::stream_claimed_dispatch_job(state.clone(), job, None)
+            .await
+    {
+        use axum::response::IntoResponse;
+        let _ = axum::body::to_bytes(stream.into_response().into_body(), 1024 * 1024).await;
+    }
+    // The settlement runs once the stream has ended.
+    let mut settled = None;
+    for _ in 0..200 {
+        let current = dispatch_of(&db, codex.clone()).await;
+        if current.status != DispatchStatus::Running {
+            settled = Some(current);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let settled = settled.expect("the dispatch is settled");
+    let _ = crate::core::skills::delete_custom_skill(&skill);
+    assert_eq!(
+        settled.failure_kind.as_deref(),
+        Some("launch_refused"),
+        "settled as an ordinary turn: {:?}",
+        settled.last_error
+    );
+    let error = settled.last_error.unwrap_or_default();
+    assert!(error.contains("belongs to another project"), "{error}");
 }
 
 /// KT-1758 — the deferral count rides in `last_error` through the claim; the

@@ -4063,6 +4063,47 @@ pub const TASK_WORKER_REFUSED_PREFIX: &str = "Task worker refused:";
 /// Prefix of the refusal of a native ACP launch without full access.
 pub const NATIVE_FULL_ACCESS_REQUIRED: &str = "native_full_access_required";
 
+/// KT-2261 — whether waiting can change why a launch did not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartFailureKind {
+    /// Settled by the launch's own inputs (a confinement Kronn cannot build, a
+    /// refused configuration): the next try is refused the same way.
+    Refused,
+    /// Anything else: it may clear by itself.
+    Unavailable,
+}
+
+/// A launch that did not start, typed by whether a later try can help.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartFailure {
+    pub kind: StartFailureKind,
+    pub message: String,
+}
+
+impl StartFailure {
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self {
+            kind: StartFailureKind::Refused,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<String> for StartFailure {
+    fn from(message: String) -> Self {
+        Self {
+            kind: StartFailureKind::Unavailable,
+            message,
+        }
+    }
+}
+
+impl From<&str> for StartFailure {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
 /// Whether a launch keeps the shared credential stores of the home readable
 /// (`~/.ssh`, `~/.aws`, …, KT-1656): only the owner's full access does, and not
 /// one that carries read-only grants (a read policy is a restricted launch,
@@ -4358,8 +4399,32 @@ pub fn codex_registered_hiding(
     }
 }
 
+/// KT-2261 — a spawn refused because the registered projects cannot be hidden
+/// from a confined Codex launch: [`vault_guard::registered_hidden_for`] returns
+/// exactly the reason [`codex_registered_hiding`] gave (Linux only).
+///
+/// [`vault_guard::registered_hidden_for`]: crate::core::vault_guard::registered_hidden_for
+pub fn is_codex_registered_refusal(
+    codex_registered: &Result<Vec<PathBuf>, String>,
+    spawn_error: &str,
+) -> bool {
+    codex_registered
+        .as_ref()
+        .err()
+        .is_some_and(|refusal| refusal == spawn_error)
+}
+
 /// Start an agent process with full configuration.
 pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<AgentProcess, String> {
+    start_agent_classified(config)
+        .await
+        .map_err(|failure| failure.message)
+}
+
+/// [`start_agent_with_config`], its failure typed by whether a later try can help.
+pub async fn start_agent_classified(
+    config: AgentStartConfig<'_>,
+) -> Result<AgentProcess, StartFailure> {
     // Every route (discussion, room, workflow step, Quick Prompt, audit,
     // resume) launches through here: a native runtime without full access is
     // refused before anything is prepared or spawned, never upgraded.
@@ -4368,16 +4433,18 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     // author's, a value cached at the start of a run) can stand in for it.
     let native = requires_explicit_full_access(config.agent_type);
     if native && !crate::core::config::saved_native_enabled(config.agent_type) {
-        return Err(native_full_access_refusal(config.agent_type));
+        return Err(StartFailure::refused(native_full_access_refusal(
+            config.agent_type,
+        )));
     }
     let has_read_only_paths =
         !config.read_only_repos.is_empty() || !config.read_only_dirs.is_empty();
     if config.task_worker_context.is_some()
         && (has_read_only_paths || !config.room_checkouts.is_empty())
     {
-        return Err(
-            "read_only_repos is a workflow Agent policy, not a task-worker override".into(),
-        );
+        return Err(StartFailure::refused(
+            "read_only_repos is a workflow Agent policy, not a task-worker override",
+        ));
     }
     let confined_room = *config.agent_type == AgentType::ClaudeCode
         && config.task_worker_context.is_none()
@@ -4434,14 +4501,16 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             ((Ok(roots), _), true) => Some(crate::acp::BrokerRoots::Unlimited(roots)),
             ((Ok(roots), _), false) => Some(crate::acp::BrokerRoots::Within(roots)),
             ((Err(_), fallback), true) => Some(crate::acp::BrokerRoots::Unlimited(fallback)),
-            ((Err(error), _), false) => return Err(error),
+            ((Err(error), _), false) => return Err(StartFailure::refused(error)),
         }
     } else {
         None
     };
     let codex_room = if confined_codex {
         if has_read_only_paths {
-            return Err("room checkouts and read_only_repos are separate read policies".into());
+            return Err(StartFailure::refused(
+                "room checkouts and read_only_repos are separate read policies",
+            ));
         }
         let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
         let checkouts = config.room_checkouts.to_vec();
@@ -4451,7 +4520,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 super::read_only_repos::codex_room_launch_hiding(&work_dir, &checkouts, &registered)
             })
             .await
-            .map_err(|error| format!("room policy resolution failed: {error}"))??,
+            .map_err(|error| format!("room policy resolution failed: {error}"))?
+            .map_err(StartFailure::refused)?,
         )
     } else {
         None
@@ -4483,7 +4553,9 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     };
     let read_only_repos = if confined_room {
         if has_read_only_paths {
-            return Err("room checkouts and read_only_repos are separate read policies".into());
+            return Err(StartFailure::refused(
+                "room checkouts and read_only_repos are separate read policies",
+            ));
         }
         let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
         let agent_type = config.agent_type.clone();
@@ -4499,11 +4571,14 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 )
             })
             .await
-            .map_err(|error| format!("room policy resolution failed: {error}"))??,
+            .map_err(|error| format!("room policy resolution failed: {error}"))?
+            .map_err(StartFailure::refused)?,
         )
     } else if !config.room_checkouts.is_empty() && !confined_codex && !native_room {
         if has_read_only_paths {
-            return Err("room checkouts and read_only_repos are separate read policies".into());
+            return Err(StartFailure::refused(
+                "room checkouts and read_only_repos are separate read policies",
+            ));
         }
         let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
         // The scan for secrets and the Git read are blocking: off the executor.
@@ -4513,7 +4588,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             super::read_only_repos::ReadOnlyRepos::resolve_room(&agent_type, &work_dir, &checkouts)
         })
         .await
-        .map_err(|error| format!("room policy resolution failed: {error}"))??
+        .map_err(|error| format!("room policy resolution failed: {error}"))?
+        .map_err(StartFailure::refused)?
     } else if !has_read_only_paths {
         None
     } else {
@@ -4523,19 +4599,21 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             &work_dir,
             config.read_only_repos,
             config.read_only_dirs,
-        )?
+        )
+        .map_err(StartFailure::refused)?
     };
     super::generation_settings::validate(
         config.agent_type,
         config.reasoning_effort_override,
         config.max_tokens_override,
-    )?;
+    )
+    .map_err(StartFailure::refused)?;
     let launch_full_access = task_worker_route_policy(
         config.agent_type,
         native_launch_reach(native, config.access, config.full_access),
         config.task_worker_context.is_some(),
     )
-    .map_err(|reason| format!("{TASK_WORKER_REFUSED_PREFIX} {reason}"))?;
+    .map_err(|reason| StartFailure::refused(format!("{TASK_WORKER_REFUSED_PREFIX} {reason}")))?;
     // Read MCP context: use override if provided (general discussions),
     // otherwise read from project filesystem.
     let mcp_context = if let Some(override_ctx) = config.mcp_context_override {
@@ -4581,7 +4659,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             Some(run_id) => crate::core::skills::get_skills_snapshot(run_id, config.skill_ids),
             None => crate::core::skills::get_skills_by_ids(config.skill_ids),
         };
-        crate::core::skills::refuse_foreign_project_skills(&launched_skills, config.project_id)?;
+        crate::core::skills::refuse_foreign_project_skills(&launched_skills, config.project_id)
+            .map_err(StartFailure::refused)?;
     }
     let agent_cwd = config.work_dir.unwrap_or(config.project_path);
     // KT-1096 — a pinned run gets its skills and profiles inline: a shared
@@ -4966,7 +5045,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 )
             }
             (AgentType::Ollama, _) => {
-                return Err(missing_ollama_model_error())
+                return Err(StartFailure::refused(missing_ollama_model_error()))
             }
             _ => {
                 return Err(
@@ -5029,7 +5108,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             config.activity,
             config.run_progress,
         )
-        .await;
+        .await
+        .map_err(StartFailure::from);
     }
 
     // Resolve model: explicit per-step/per-QP override wins, else tier → model.
@@ -5040,7 +5120,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
         config.agent_type,
         config.tier,
         config.model_tiers,
-    )?;
+    )
+    .map_err(StartFailure::refused)?;
     provenance::resolve_model(config.provenance.as_ref(), model_flag.as_deref(), None);
     // KT-646 — resolve reasoning effort the same way: explicit override wins,
     // else the tier's configured preset, else no flag (CLI default). Gated to
@@ -5051,7 +5132,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
         config.agent_type,
         config.tier,
         config.model_tiers,
-    )?;
+    )
+    .map_err(StartFailure::refused)?;
 
     let task_worker = config.task_worker_context.is_some();
     if task_worker
@@ -5060,7 +5142,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     {
         return Err(
             "Codex task worker cannot start: the kronn-internal delivery bridge is unavailable"
-                .to_string(),
+                .into(),
         );
     }
     // Use work_dir (or project_path) for the agent's CWD
@@ -5075,7 +5157,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             launch_full_access,
             &work_dir,
             &config.registered,
-        )?
+        )
+        .map_err(StartFailure::refused)?
         .map(LaunchPolicy::Claude)
         .or_else(|| claude_vault_policy(config.agent_type, task_worker)),
     };
@@ -5111,7 +5194,7 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
     // without the browser the step was written for.
     if config.owner_browser {
         if let Some(refusal) = owner_browser_route_refusal(config.agent_type, acp_route) {
-            return Err(refusal);
+            return Err(StartFailure::refused(refusal));
         }
     }
     match acp_route {
@@ -5137,7 +5220,9 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             };
             #[cfg(any(test, feature = "test-support"))]
             if let Some(transport) = test_acp_routes::transport_for(&config, &work_dir) {
-                return run_acp_session(request, transport).await;
+                return run_acp_session(request, transport)
+                    .await
+                    .map_err(StartFailure::from);
             }
             // Kiro ships as a host binary; the Linux container needs its own
             // copy before the ACP subprocess can start.
@@ -5164,7 +5249,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
             };
             return start_native_acp(request, launch_full_access, native_env)
                 .await
-                .map(|process| process.holding_bridge_token(bridge));
+                .map(|process| process.holding_bridge_token(bridge))
+                .map_err(StartFailure::from);
         }
         crate::acp::AcpProductionRoute::AdaptedAcp => {
             tracing::info!(
@@ -5201,7 +5287,8 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                     },
                     transport,
                 )
-                .await;
+                .await
+                .map_err(StartFailure::from);
             }
             let env_key = if *config.agent_type == AgentType::ClaudeCode {
                 "ANTHROPIC_API_KEY"
@@ -5255,17 +5342,18 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                 launch,
             )
             .await
-            .map(|process| process.holding_bridge_token(bridge));
+            .map(|process| process.holding_bridge_token(bridge))
+            .map_err(StartFailure::from);
         }
         _ => {}
     }
     // The direct CLI route has no declared-tools policy: refusing is honest,
     // silently launching with every tool is not (KT-908).
     if config.step_tools.is_some() {
-        return Err(format!(
+        return Err(StartFailure::refused(format!(
             "{:?}: `agent_settings.tools` needs the ACP route; it is not applied by the direct CLI fallback",
             config.agent_type
-        ));
+        )));
     }
     let (binary, npx_pkg, mut args, env_key, stderr_mode, output_mode) =
         agent_command_with_task_worker_policy(
@@ -5413,6 +5501,10 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
         &codex_registered,
     ) {
         Ok(c) => c,
+        // KT-2261 — npx and every later try meet the same refusal.
+        Err(e) if is_codex_registered_refusal(&codex_registered, &e) => {
+            return Err(StartFailure::refused(e));
+        }
         Err(e) => {
             tracing::info!("Direct binary '{}' failed ({}), trying npx...", binary, e);
             if let Some(pkg) = npx_pkg {
@@ -5451,10 +5543,15 @@ pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<Age
                     &codex_registered,
                 )
                 .map_err(|error| {
-                    format!("Direct CLI launch failed: {e}; npx fallback failed: {error}")
+                    if is_codex_registered_refusal(&codex_registered, &error) {
+                        StartFailure::refused(error)
+                    } else {
+                        format!("Direct CLI launch failed: {e}; npx fallback failed: {error}")
+                            .into()
+                    }
                 })?
             } else {
-                return Err(e);
+                return Err(e.into());
             }
         }
     };

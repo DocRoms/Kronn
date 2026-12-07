@@ -65,7 +65,7 @@ like a credential, so a plugin export never carries a secret. Agents only see
 the header names in their API context, never the values.
 [src: file: backend/src/api/mcps.rs:1231-1236#validate_custom_payload]
 [src: file: backend/src/api/mcps.rs:1192-1256#validate_default_headers]
-[src: file: backend/src/core/mcp_scanner.rs:4024-4035#default_headers]
+[src: file: backend/src/core/mcp_scanner.rs:4042-4053#default_headers]
 
 ## Test endpoint of a plugin
 
