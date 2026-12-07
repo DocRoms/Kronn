@@ -275,9 +275,11 @@ Release notes for 0.9.3 and earlier are available in the
   room Kronn cannot confine, a missing CLI binary, a refused configuration) now
   ends the turn at once with that reason, instead of being retried every 30 s
   with no end and nothing shown. A runtime that is only unavailable is retried
-  with a growing delay (15 s up to 2 min, 10 tries), the discussion says so
-  once, then the turn ends with the reason. A retry no longer rewrites the
-  agents' MCP config files when nothing in them changed (KT-2261).
+  with a growing delay (15 s up to 2 min, 10 tries whatever each one's
+  reason, task workers included), the discussion says so once, then the turn
+  ends with the reason. A task worker a fallback moved there and refused this
+  way goes on to its next link. A retry no longer rewrites the agents' MCP
+  config files when nothing in them changed (KT-2261).
 - Task workers: a backend restart resumes a worker whose earlier end without a
   delivery was already resumed, like any other worker. The restart read that
   used decision again and sent the worker to a human (`await_human`,

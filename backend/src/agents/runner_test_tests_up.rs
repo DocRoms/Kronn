@@ -20429,6 +20429,30 @@ fn an_unknown_registered_list_refuses_a_confined_codex_launch_on_linux() {
     );
 }
 
+// KT-2261 — the spawn's refusal is the launch site's reason, word for word: the
+// direct route knows it as a refusal by it, settles it at once, and does not
+// retry it through npx (on Linux it was retried 10 times, ~16 min).
+#[test]
+fn a_registered_list_refusal_at_the_spawn_is_typed_as_a_refusal() {
+    use crate::agents::runner::{
+        codex_registered_hiding, is_codex_registered_refusal, RegisteredProjects,
+    };
+    use crate::core::vault_guard::{registered_hidden_for, CodexMode, LaunchSandbox};
+    let work = tempfile::tempdir().unwrap();
+    let unknown = RegisteredProjects::Unknown("database locked".into());
+    let registered = codex_registered_hiding(true, work.path(), &[], &unknown);
+    let codex = LaunchSandbox::Codex(CodexMode::ReadOnly);
+    let refusal = registered_hidden_for(codex, false, true, &registered).unwrap_err();
+
+    assert!(is_codex_registered_refusal(&registered, &refusal));
+    // Any other spawn failure keeps its retryable kind.
+    assert!(!is_codex_registered_refusal(
+        &registered,
+        "Binary 'codex' not found"
+    ));
+    assert!(!is_codex_registered_refusal(&Ok(Vec::new()), &refusal));
+}
+
 // KT-2103 (F8) — the spawn applies it: a confined Codex launch handed a list
 // that could not be read is refused before anything starts (its work
 // directory does not even exist, so a launch past the gate fails otherwise).

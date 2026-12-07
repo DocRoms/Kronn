@@ -516,14 +516,17 @@ mod tests {
         let tmp = setup_tmp("json-owned-unchanged");
         let path = tmp.to_string_lossy();
         let data = make_test_data();
-        write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &data).unwrap();
+        assert!(write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &data).unwrap());
         let config = tmp.join(".kiro/settings/mcp.json");
         let state = tmp.join(".kronn/mcp-managed.json");
         let inode = |file: &std::path::Path| std::fs::metadata(file).unwrap().ino();
         let (config_before, state_before) = (inode(&config), inode(&state));
         let bytes_before = std::fs::read(&config).unwrap();
 
-        write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &data).unwrap();
+        assert!(
+            !write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &data).unwrap(),
+            "reported as written, so its sync line would be logged"
+        );
 
         assert_eq!(std::fs::read(&config).unwrap(), bytes_before);
         assert_eq!(inode(&config), config_before, "the config was rewritten");
@@ -536,7 +539,9 @@ mod tests {
         // A real change is still written.
         let mut changed = make_test_data();
         changed.mcp_servers.remove("context7");
-        write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &changed).unwrap();
+        assert!(
+            write_owned_mcp_json_to_subpath(&path, ".kiro/settings/mcp.json", &changed).unwrap()
+        );
         assert_ne!(std::fs::read(&config).unwrap(), bytes_before);
         cleanup(&tmp);
     }

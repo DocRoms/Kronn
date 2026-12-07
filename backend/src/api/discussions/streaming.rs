@@ -1399,9 +1399,18 @@ pub async fn make_agent_stream(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentExecutionOutcome {
-    Finished { success: bool },
-    PreflightFailed { diagnostic: String },
-    RuntimeUnavailable { reason: String },
+    Finished {
+        success: bool,
+    },
+    /// `refused`: the launch typed it a refusal the next try meets again
+    /// (KT-2261), which moves a fallback task worker on to its next link.
+    PreflightFailed {
+        diagnostic: String,
+        refused: bool,
+    },
+    RuntimeUnavailable {
+        reason: String,
+    },
 }
 
 fn agent_start_failure_outcome(agent_type: &AgentType, error: &str) -> AgentExecutionOutcome {
@@ -1441,6 +1450,7 @@ fn agent_start_failure_outcome(agent_type: &AgentType, error: &str) -> AgentExec
             // start: …`), and the carrier rule still holds: they name what
             // offends, never its value.
             diagnostic: error.to_string(),
+            refused: false,
         }
     } else {
         AgentExecutionOutcome::RuntimeUnavailable {
@@ -1657,6 +1667,7 @@ pub fn finish_tracked_preflight(
     if let Some(sender) = completion_tx.take() {
         let _ = sender.send(AgentExecutionOutcome::PreflightFailed {
             diagnostic: diagnostic.to_string(),
+            refused: false,
         });
     }
 }
@@ -6825,6 +6836,7 @@ pub(super) async fn make_agent_stream_inner(
                     if settled_now {
                         AgentExecutionOutcome::PreflightFailed {
                             diagnostic: e.clone(),
+                            refused: refused_for_good,
                         }
                     } else {
                         agent_start_failure_outcome(&agent_type, &e)
@@ -8026,7 +8038,7 @@ mod agent_lifecycle_tests {
         );
         assert!(slot.is_none(), "the sender is consumed exactly once");
         let outcome = rx.await.expect("the tracked run must be settled");
-        let AgentExecutionOutcome::PreflightFailed { diagnostic } = outcome else {
+        let AgentExecutionOutcome::PreflightFailed { diagnostic, .. } = outcome else {
             panic!("a refused preflight must not be reported as anything else");
         };
         assert_eq!(
@@ -8043,7 +8055,7 @@ mod agent_lifecycle_tests {
         finish_tracked_preflight(&mut slot, "discussion not found");
         // A second call must be a no-op rather than a panic on a taken sender.
         finish_tracked_preflight(&mut slot, "something else entirely");
-        let AgentExecutionOutcome::PreflightFailed { diagnostic } = rx.await.unwrap() else {
+        let AgentExecutionOutcome::PreflightFailed { diagnostic, .. } = rx.await.unwrap() else {
             panic!("unexpected outcome");
         };
         assert_eq!(
@@ -8064,7 +8076,7 @@ mod agent_lifecycle_tests {
             (AgentType::Custom, "connection has no endpoint"),
         ] {
             let outcome = agent_start_failure_outcome(&agent, error);
-            let AgentExecutionOutcome::PreflightFailed { diagnostic } = outcome else {
+            let AgentExecutionOutcome::PreflightFailed { diagnostic, .. } = outcome else {
                 panic!("{agent:?}: a settled refusal must not be deferred as retryable");
             };
             assert_eq!(
@@ -8096,13 +8108,15 @@ mod agent_lifecycle_tests {
         assert_eq!(
             agent_start_failure_outcome(&AgentType::LiteLlm, "LiteLLM unreachable at http://proxy"),
             AgentExecutionOutcome::PreflightFailed {
-                diagnostic: "LiteLLM unreachable at http://proxy".into()
+                diagnostic: "LiteLLM unreachable at http://proxy".into(),
+                refused: false,
             }
         );
         assert_eq!(
             agent_start_failure_outcome(&AgentType::Ollama, "Ollama unreachable at localhost"),
             AgentExecutionOutcome::PreflightFailed {
-                diagnostic: "Ollama unreachable at localhost".into()
+                diagnostic: "Ollama unreachable at localhost".into(),
+                refused: false,
             }
         );
         assert_eq!(
@@ -8118,7 +8132,8 @@ mod agent_lifecycle_tests {
             ),
             AgentExecutionOutcome::PreflightFailed {
                 diagnostic:
-                    "Copilot task worker cannot start: phase=auth; failure_kind=invalid_auth".into()
+                    "Copilot task worker cannot start: phase=auth; failure_kind=invalid_auth".into(),
+                refused: false,
             }
         );
     }
@@ -8132,7 +8147,8 @@ mod agent_lifecycle_tests {
         assert_eq!(
             agent_start_failure_outcome(&AgentType::ClaudeCode, kronn_check),
             AgentExecutionOutcome::PreflightFailed {
-                diagnostic: kronn_check.into()
+                diagnostic: kronn_check.into(),
+                refused: false,
             },
             "the carrier's name must reach the operator, not a generic preflight message"
         );
@@ -8142,7 +8158,8 @@ mod agent_lifecycle_tests {
         assert_eq!(
             agent_start_failure_outcome(&AgentType::ClaudeCode, os_message),
             AgentExecutionOutcome::PreflightFailed {
-                diagnostic: os_message.into()
+                diagnostic: os_message.into(),
+                refused: false,
             }
         );
 
@@ -8191,7 +8208,7 @@ mod agent_lifecycle_tests {
         .unwrap();
         agent_dispatch::claim(&conn, "nul-job").unwrap().unwrap();
         let error = "Spawn failed for npx: nul byte found in provided data";
-        let AgentExecutionOutcome::PreflightFailed { diagnostic } =
+        let AgentExecutionOutcome::PreflightFailed { diagnostic, .. } =
             agent_start_failure_outcome(&AgentType::ClaudeCode, error)
         else {
             panic!("a deterministic NUL failure must not defer");
@@ -10306,7 +10323,8 @@ for line in sys.stdin:
         assert_eq!(
             agent_start_failure_outcome(&AgentType::OpenCode, &refusal),
             AgentExecutionOutcome::PreflightFailed {
-                diagnostic: refusal.clone()
+                diagnostic: refusal.clone(),
+                refused: false,
             },
             "the whole sentence reaches the rooms"
         );

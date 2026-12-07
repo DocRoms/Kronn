@@ -2075,9 +2075,8 @@ async fn refresh_integration_recovery(
 /// absent) a fresh pending one, so `/resume` never answers « already consumed »
 /// to an interruption nobody has decided yet.
 ///
-/// Only an undelivered `resume_worker` is re-armed as is (a restart
-/// classification would instead park it for a human, and it has no state to
-/// re-read). Every other decision predates this interruption and is re-derived:
+/// Only an undelivered `resume_worker` is re-armed as is: it has no state to
+/// re-read. Every other decision predates this interruption and is re-derived:
 /// from the real Git target for an integration origin, from the child room, the
 /// worktree and the CLI for any other.
 async fn rearm_stranded_interruption(state: &AppState, exec_id: &str) -> Result<()> {

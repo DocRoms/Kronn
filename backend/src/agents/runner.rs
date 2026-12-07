@@ -4399,6 +4399,21 @@ pub fn codex_registered_hiding(
     }
 }
 
+/// KT-2261 — a spawn refused because the registered projects cannot be hidden
+/// from a confined Codex launch: [`vault_guard::registered_hidden_for`] returns
+/// exactly the reason [`codex_registered_hiding`] gave (Linux only).
+///
+/// [`vault_guard::registered_hidden_for`]: crate::core::vault_guard::registered_hidden_for
+pub fn is_codex_registered_refusal(
+    codex_registered: &Result<Vec<PathBuf>, String>,
+    spawn_error: &str,
+) -> bool {
+    codex_registered
+        .as_ref()
+        .err()
+        .is_some_and(|refusal| refusal == spawn_error)
+}
+
 /// Start an agent process with full configuration.
 pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<AgentProcess, String> {
     start_agent_classified(config)
@@ -5486,6 +5501,10 @@ pub async fn start_agent_classified(
         &codex_registered,
     ) {
         Ok(c) => c,
+        // KT-2261 — npx and every later try meet the same refusal.
+        Err(e) if is_codex_registered_refusal(&codex_registered, &e) => {
+            return Err(StartFailure::refused(e));
+        }
         Err(e) => {
             tracing::info!("Direct binary '{}' failed ({}), trying npx...", binary, e);
             if let Some(pkg) = npx_pkg {
@@ -5524,7 +5543,12 @@ pub async fn start_agent_classified(
                     &codex_registered,
                 )
                 .map_err(|error| {
-                    format!("Direct CLI launch failed: {e}; npx fallback failed: {error}")
+                    if is_codex_registered_refusal(&codex_registered, &error) {
+                        StartFailure::refused(error)
+                    } else {
+                        format!("Direct CLI launch failed: {e}; npx fallback failed: {error}")
+                            .into()
+                    }
                 })?
             } else {
                 return Err(e.into());

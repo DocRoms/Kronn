@@ -626,23 +626,30 @@ fn save_mcp_ownership(project_path: &str, state: &McpOwnershipState) -> Result<(
 
 /// KT-2261 — a merge that produced the bytes already on disk writes nothing: a
 /// launch retried every few seconds must not rewrite every agent's config.
-fn write_merged_config(file: &Path, content: &str, observed: Option<&[u8]>) -> Result<(), String> {
+/// `Ok(false)` when nothing was written.
+fn write_merged_config(
+    file: &Path,
+    content: &str,
+    observed: Option<&[u8]>,
+) -> Result<bool, String> {
     if observed == Some(content.as_bytes()) {
-        return Ok(());
+        return Ok(false);
     }
-    atomic_write_if_unchanged(file, content, observed)
+    atomic_write_if_unchanged(file, content, observed)?;
+    Ok(true)
 }
 
+/// The entries Kronn now owns in `file`, and whether the file was written.
 fn merge_mcp_json_file(
     project_path: &str,
     file: &Path,
     data: &McpJsonFile,
     previously_owned: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, String> {
+) -> Result<(BTreeSet<String>, bool), String> {
     refuse_project_symlink_chain(project_path, file, "MCP JSON config path")?;
     let existed = file.exists();
     if !existed && data.mcp_servers.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok((BTreeSet::new(), false));
     }
     let observed_content;
     let mut root = if existed {
@@ -740,9 +747,9 @@ fn merge_mcp_json_file(
     }
     let content = serde_json::to_string_pretty(&serde_json::Value::Object(root))
         .map_err(|e| format!("JSON serialize error for {}: {e}", file.display()))?;
-    write_merged_config(file, &format!("{content}\n"), observed_content.as_deref())?;
+    let written = write_merged_config(file, &format!("{content}\n"), observed_content.as_deref())?;
     secure_file_0600(file)?;
-    Ok(now_owned)
+    Ok((now_owned, written))
 }
 
 /// Merge an MCP section into an arbitrary project-local JSON config. Existing
@@ -766,11 +773,12 @@ pub fn write_mcp_json_to_subpath(
     merge_mcp_json_file(project_path, &file, data, &BTreeSet::new()).map(|_| ())
 }
 
+/// `Ok(false)` when the config file already held these bytes (KT-2261).
 pub fn write_owned_mcp_json_to_subpath(
     project_path: &str,
     subpath: &str,
     data: &McpJsonFile,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mut state = load_mcp_ownership(project_path)?;
     let previous = state.files.get(subpath).cloned().unwrap_or_default();
     let resolved = resolve_host_path(project_path);
@@ -780,13 +788,14 @@ pub fn write_owned_mcp_json_to_subpath(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create dir {}: {e}", parent.display()))?;
     }
-    let now_owned = merge_mcp_json_file(project_path, &file, data, &previous)?;
+    let (now_owned, written) = merge_mcp_json_file(project_path, &file, data, &previous)?;
     if now_owned.is_empty() {
         state.files.remove(subpath);
     } else {
         state.files.insert(subpath.to_string(), now_owned);
     }
-    save_mcp_ownership(project_path, &state)
+    save_mcp_ownership(project_path, &state)?;
+    Ok(written)
 }
 
 #[cfg(any(windows, any(test, feature = "test-support")))]
@@ -1503,13 +1512,14 @@ pub fn sync_project_mcps_to_disk(
         // for project-bound discussions too. Disc id is forwarded via
         // the agent process env (KRONN_DISCUSSION_ID) — see runner.rs.
         inject_kronn_internal(&mut claude_data);
-        write_owned_mcp_json_to_subpath(&target, ".mcp.json", &claude_data)?;
+        if write_owned_mcp_json_to_subpath(&target, ".mcp.json", &claude_data)? {
+            tracing::info!(
+                "Synced .mcp.json for {} ({} stdio MCPs)",
+                project.path,
+                claude_data.mcp_servers.len()
+            );
+        }
         ensure_local_exclude(&target, ".mcp.json");
-        tracing::info!(
-            "Synced .mcp.json for {} ({} stdio MCPs)",
-            project.path,
-            claude_data.mcp_servers.len()
-        );
 
         // ── Claude Code settings.local.json: keep enabledMcpjsonServers in sync ──
         let merged_claude = read_mcp_json(&target).unwrap_or_else(|| claude_data.clone());
@@ -1582,33 +1592,37 @@ pub fn sync_project_mcps_to_disk(
         inject_kronn_internal(&mut kiro_data);
 
         // ── Kiro: .kiro/settings/mcp.json ──
+        // KT-2261 — a line only for a file that was written.
         let kiro = crate::agents::installed_or_unknown(&AgentType::Kiro);
         if kiro {
-            write_owned_mcp_json_to_subpath(&target, ".kiro/settings/mcp.json", &kiro_data)?;
+            if write_owned_mcp_json_to_subpath(&target, ".kiro/settings/mcp.json", &kiro_data)? {
+                tracing::info!(
+                    "Synced .kiro/settings/mcp.json for {} ({} servers, {} excluded)",
+                    project.path,
+                    kiro_data.mcp_servers.len(),
+                    kiro_excluded_count
+                );
+            }
             ensure_local_exclude(&target, ".kiro/settings/");
         }
-        tracing::info!(
-            "Synced .kiro/settings/mcp.json for {} ({} servers, {} excluded)",
-            project.path,
-            kiro_data.mcp_servers.len(),
-            kiro_excluded_count
-        );
 
         // ── Gemini CLI: .gemini/settings.json (same JSON format as Claude) ──
         let mut gemini_data = data.clone();
         inject_kronn_internal(&mut gemini_data);
         if crate::agents::installed_or_unknown(&AgentType::GeminiCli) {
-            write_owned_mcp_json_to_subpath(&target, ".gemini/settings.json", &gemini_data)?;
+            if write_owned_mcp_json_to_subpath(&target, ".gemini/settings.json", &gemini_data)? {
+                tracing::info!("Synced .gemini/settings.json for {}", project.path);
+            }
             ensure_local_exclude(&target, ".gemini/");
         }
-        tracing::info!("Synced .gemini/settings.json for {}", project.path);
 
         // ── Kiro (new format): .ai/mcp/mcp.json ──
         if kiro {
-            write_owned_mcp_json_to_subpath(&target, ".ai/mcp/mcp.json", &kiro_data)?;
+            if write_owned_mcp_json_to_subpath(&target, ".ai/mcp/mcp.json", &kiro_data)? {
+                tracing::info!("Synced .ai/mcp/mcp.json for {}", project.path);
+            }
             ensure_local_exclude(&target, ".ai/mcp/");
         }
-        tracing::info!("Synced .ai/mcp/mcp.json for {}", project.path);
 
         // NOTE: per-MCP usage-context files (`<docs>/operations/mcp-servers/<slug>.md`)
         // are NO LONGER auto-generated here. The plugin's usage knowledge already
