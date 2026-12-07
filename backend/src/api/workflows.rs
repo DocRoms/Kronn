@@ -3645,6 +3645,7 @@ pub async fn install_autocode_issue(
             data: None,
             error: refusal.error,
             error_code: refusal.error_code,
+            error_params: refusal.error_params,
             notice: refusal.notice,
             readiness: None,
             connection_notes: refusal.connection_notes,
@@ -8129,6 +8130,10 @@ pub struct DeletedBatchResponse {
     /// it keeps no branch.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// KT-2270 — each kept worktree and branch above, its reason as a code
+    /// the interface words in its own language.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<crate::models::BatchDeleteKept>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -8182,7 +8187,10 @@ pub async fn retry_batch_run(
             )
             .await
             {
-                return Json(ApiResponse::err(format!("Failed to retry batch: {error}")));
+                return Json(crate::api::quick_prompts::isolated_base_refusal(
+                    &error,
+                    format!("Failed to retry batch: {error}"),
+                ));
             }
         }
         Ok(_) => {}
@@ -8232,6 +8240,7 @@ pub(crate) async fn delete_batch_run(
                 kept_worktrees: Vec::new(),
                 kept_branches: Vec::new(),
                 notes: Vec::new(),
+                kept: Vec::new(),
             }),
     )
 }
@@ -8242,6 +8251,7 @@ pub struct DeletedBatch {
     pub kept_worktrees: Vec<String>,
     pub kept_branches: Vec<String>,
     pub notes: Vec<String>,
+    pub kept: Vec<crate::models::BatchDeleteKept>,
 }
 
 /// The response of a batch delete, with what of the children's worktrees stays.
@@ -8255,6 +8265,7 @@ pub fn deleted_batch_response(
             kept_worktrees: deleted.kept_worktrees,
             kept_branches: deleted.kept_branches,
             notes: deleted.notes,
+            kept: deleted.kept,
         })),
         Err(e) => Json(ApiResponse::err(format!("Failed to delete batch: {}", e))),
     }

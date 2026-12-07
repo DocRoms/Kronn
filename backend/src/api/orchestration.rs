@@ -6994,7 +6994,30 @@ pub struct SettleNote {
     /// The checkout went and its branch stayed because it holds a commit no
     /// other branch, tag or remote reaches. A note about a release that only
     /// copied ignored files is no kept branch to report.
-    pub branch_kept: bool,
+    pub kept_branch: Option<KeptBranch>,
+}
+
+/// KT-2270 — a branch a release kept, and the commit only it reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptBranch {
+    pub branch: String,
+    pub commit: String,
+}
+
+/// How a delete's refusal for unfinished task executions starts (KT-2270).
+pub const UNFINISHED_EXECUTIONS: &str =
+    "this discussion is the room or sub-discussion of unfinished task execution(s) ";
+
+/// How a delete's refusal for an orphaned checkout holding work starts (KT-2270).
+pub const ORPHAN_HOLDS_WORK: &str = "an orphaned worker checkout still holds work: ";
+
+/// How a refusal says when its checkout may be released, an RFC 3339 time last.
+const RETRY_AFTER: &str = "; retry after ";
+
+/// KT-2270 — the time a checkout refusal says to retry after, for the interface.
+pub fn retry_after(refusal: &str) -> Option<&str> {
+    let (_, at) = refusal.rsplit_once(RETRY_AFTER)?;
+    chrono::DateTime::parse_from_rfc3339(at).ok().map(|_| at)
 }
 
 /// KT-2209 — what a delete's release of a discussion's checkouts did.
@@ -7006,6 +7029,8 @@ pub struct SettleReport {
     pub notes: Vec<SettleNote>,
     /// Why the delete is refused. What `released` names went before it.
     pub refusal: Option<String>,
+    /// How many task executions are unfinished, when that is the refusal.
+    pub unfinished: usize,
 }
 
 impl SettleReport {
@@ -7021,6 +7046,8 @@ impl SettleReport {
 pub struct DeleteReleasePreview {
     /// Why its delete is refused: a task execution is not finished (KT-2084).
     pub refusal: Option<String>,
+    /// How many are not (KT-2270).
+    pub unfinished: usize,
     /// It has an execution checkout or an orphaned checkout to release.
     pub releases: bool,
 }
@@ -7044,11 +7071,14 @@ pub async fn delete_release_preview(db: &Database, disc_id: &str) -> Result<Dele
     Ok(DeleteReleasePreview {
         refusal: (!unfinished.is_empty()).then(|| {
             format!(
-                "this discussion is the room or sub-discussion of unfinished task execution(s) {}: cancel them first",
+                "{UNFINISHED_EXECUTIONS}{}: cancel them first",
                 unfinished.join(", ")
             )
         }),
-        releases: executions.iter().any(|execution| execution.checkout.is_some())
+        unfinished: unfinished.len(),
+        releases: executions
+            .iter()
+            .any(|execution| execution.checkout.is_some())
             || !orphans.is_empty(),
     })
 }
@@ -7077,8 +7107,9 @@ pub async fn settle_discussion_executions_for_delete_notes(
         .map(crate::db::orchestration::DiscussionExecution::label)
         .collect();
     if !unfinished.is_empty() {
+        report.unfinished = unfinished.len();
         return Ok(report.refused(format!(
-            "this discussion is the room or sub-discussion of unfinished task execution(s) {}: cancel them first",
+            "{UNFINISHED_EXECUTIONS}{}: cancel them first",
             unfinished.join(", ")
         )));
     }
@@ -7141,9 +7172,9 @@ pub async fn settle_discussion_executions_for_delete_notes(
                 let ignored = ignored_copied_note(copied.as_deref());
                 match note {
                     // Its branch holds a commit nothing else reaches.
-                    Some(note) => report.notes.push(SettleNote {
+                    Some((note, kept)) => report.notes.push(SettleNote {
                         text: format!("{note}{ignored}"),
-                        branch_kept: true,
+                        kept_branch: Some(kept),
                     }),
                     // Its ignored files were copied; its branch holds nothing
                     // another ref does not.
@@ -7151,7 +7182,7 @@ pub async fn settle_discussion_executions_for_delete_notes(
                         text: format!(
                             "orphaned worker checkout {path} released, branch kept{ignored}"
                         ),
-                        branch_kept: false,
+                        kept_branch: None,
                     }),
                     None => {}
                 }
@@ -7188,7 +7219,7 @@ async fn finished_checkout_refusal(
             let ready = *at + window;
             if chrono::Utc::now() < ready {
                 return Ok(Err(format!(
-                    "it finished less than {minutes} minutes ago; retry after {}",
+                    "it finished less than {minutes} minutes ago{RETRY_AFTER}{}",
                     ready.to_rfc3339()
                 )));
             }
@@ -7301,7 +7332,7 @@ async fn delete_write_window_refusal(checkout_path: &str) -> Option<String> {
         Ok(Ok(Some(written))) => {
             let ready = chrono::DateTime::<chrono::Utc>::from(written + DELETE_RELEASE_WINDOW);
             Some(format!(
-                "it was written less than {} minutes ago; retry after {}",
+                "it was written less than {} minutes ago{RETRY_AFTER}{}",
                 DELETE_RELEASE_WINDOW.as_secs() / 60,
                 ready.to_rfc3339()
             ))
@@ -7318,7 +7349,7 @@ enum OrphanVerdict {
     /// Gone from disk: only its row goes.
     Gone,
     /// Holds no work; the note says when its branch stays because of its commits.
-    Releasable(Option<String>),
+    Releasable(Option<(String, KeptBranch)>),
 }
 
 /// Whether a delete may release an orphaned checkout (KT-2084), judged as its
@@ -7361,7 +7392,8 @@ async fn orphaned_checkout_refusal(
         .flatten()
         .map(|path| scanner::resolve_host_path(&path));
     let (branch, shown) = (orphan.branch.clone(), recorded.clone());
-    type Judged = std::result::Result<std::result::Result<Option<String>, String>, String>;
+    type Judged =
+        std::result::Result<std::result::Result<Option<(String, KeptBranch)>, String>, String>;
     let judged = tokio::task::spawn_blocking(move || -> Judged {
         let repo = repo.ok_or("its project is unavailable")?;
         let saved = worktree::Saved::IgnoredFiles;
@@ -7369,16 +7401,15 @@ async fn orphaned_checkout_refusal(
             return Ok(Err(work));
         }
         Ok(Ok(worktree::commit_unique_to_branch(&repo, &branch)?.map(|commit| {
-            format!("orphaned worker checkout {shown} released, branch kept: {branch} (it holds commit {commit}, which no other branch, tag or remote reaches)")
+            let note = format!("orphaned worker checkout {shown} released, branch kept: {branch} (it holds commit {commit}, which no other branch, tag or remote reaches)");
+            (note, KeptBranch { branch: branch.clone(), commit })
         })))
     })
     .await
     .unwrap_or_else(|error| Err(format!("the check failed: {error}")));
     match judged {
         Ok(Ok(note)) => Ok(OrphanVerdict::Releasable(note)),
-        Ok(Err(work)) => Err(format!(
-            "an orphaned worker checkout still holds work: {work}"
-        )),
+        Ok(Err(work)) => Err(format!("{ORPHAN_HOLDS_WORK}{work}")),
         Err(error) => Err(format!(
             "the orphaned worker checkout {recorded} cannot be read ({error}): check it, then retry"
         )),
@@ -21202,6 +21233,7 @@ pub async fn task_exec_reassign_as(
                     .and_then(|view| serde_json::to_value(view).ok()),
                 error: response.error,
                 error_code: response.error_code,
+                error_params: response.error_params,
                 notice: None,
                 readiness: None,
                 connection_notes: Vec::new(),

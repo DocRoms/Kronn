@@ -3609,3 +3609,104 @@ pub struct ExecLineCheck {
     /// `setup: terraform`, `stdin: duckdb`); empty when none needs it.
     pub covered: Vec<String>,
 }
+
+/// KT-2270 — what a batch delete kept: a worktree, or a branch whose worktree went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum BatchDeleteKeptKind {
+    Worktree,
+    Branch,
+}
+
+/// KT-2270 — why a batch delete kept an item, a code the interface words; `other`
+/// is a text Kronn did not write (git's output, a failed check), quoted as received.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "code", rename_all = "snake_case")]
+#[ts(export)]
+pub enum BatchDeleteKeptReason {
+    /// Discussions outside the batch work in this worktree too.
+    SharedWorktree {
+        discussions: Vec<String>,
+    },
+    /// Git no longer lists it as a worktree: it is never judged nor removed.
+    UnregisteredWorktree,
+    /// It is not one of the project's registered `.kronn/worktrees`.
+    UnmanagedWorktree,
+    /// It was written to during the delete.
+    UnsavedWork,
+    /// Its state cannot be read (a broken or reftable repository).
+    UnreadableWorktree,
+    /// It holds a nested repository Kronn never removes by hand.
+    NestedRepository,
+    /// Its removal stopped midway.
+    PartlyRemoved,
+    /// A commit on the branch is reachable from no other ref.
+    UnmergedCommit {
+        commit: String,
+    },
+    /// Another discussion, worktree row or active orchestration run names the branch.
+    BranchInUse,
+    /// The worktree was on this branch, not on the discussion's `expected` one.
+    NotTheDiscussionBranch {
+        expected: String,
+    },
+    /// The discussion names no branch of its own.
+    NoOwnBranch,
+    Other,
+}
+
+/// KT-2270 — one worktree or branch a batch delete kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct BatchDeleteKept {
+    pub kind: BatchDeleteKeptKind,
+    /// The worktree's path as its row named it (a worktree).
+    pub path: Option<String>,
+    /// The branch (a branch, when known).
+    pub branch: Option<String>,
+    pub reason: BatchDeleteKeptReason,
+    /// The English sentence `kept_worktrees` or `kept_branches` carries, for
+    /// agents and logs.
+    pub detail: String,
+}
+
+impl BatchDeleteKept {
+    pub fn worktree(path: String, reason: BatchDeleteKeptReason, detail: String) -> Self {
+        Self {
+            kind: BatchDeleteKeptKind::Worktree,
+            path: Some(path),
+            branch: None,
+            reason,
+            detail,
+        }
+    }
+
+    pub fn branch(branch: Option<String>, reason: BatchDeleteKeptReason, detail: String) -> Self {
+        Self {
+            kind: BatchDeleteKeptKind::Branch,
+            path: None,
+            branch,
+            reason,
+            detail,
+        }
+    }
+
+    pub fn shared_worktree(path: String, discussions: Vec<String>) -> Self {
+        let detail = Self::shared_worktree_detail(&path, &discussions);
+        Self::worktree(
+            path,
+            BatchDeleteKeptReason::SharedWorktree { discussions },
+            detail,
+        )
+    }
+
+    /// Why a delete keeps a worktree other discussions also name: one sentence
+    /// for the delete of one discussion and the batch delete.
+    pub fn shared_worktree_detail(path: &str, sharers: &[String]) -> String {
+        format!(
+            "worktree kept at {path}: it is also the worktree of discussion(s) {}",
+            sharers.join(", ")
+        )
+    }
+}

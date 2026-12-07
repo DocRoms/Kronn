@@ -9,6 +9,7 @@
 // 3. If it's gibberish (stack trace, TypeError), fall back to generic message
 
 import { ApiRequestError } from './apiRequestError';
+import type { ApiResponse } from './api';
 
 /** Known backend error prefixes that are already human-readable. */
 const BACKEND_PREFIXES = [
@@ -81,6 +82,87 @@ export function refusalMessage(e: unknown): string {
     return e.message.trim();
   }
   return userError(e);
+}
+
+/** A coded refusal's sentence: its key and the `error_params` it shows, in order.
+ *  `count` names the one `tp` counts (shown as `{0}`, the others after it). */
+interface CodedSentence { key: string; params: readonly string[]; count?: string }
+
+/** KT-2270 — the refusals the interface words itself, by `error_code`, first sentence whose values came
+ *  (English `error` for agents: docs/conventions/server-reason-codes.md); a Rust test checks `batch_*`. */
+const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
+  batch_child_running: [{ key: 'refusal.batchChildRunning', params: ['child'] }],
+  batch_changed: [{ key: 'refusal.batchChanged', params: [] }],
+  batch_child_worktree_in_use: [{ key: 'refusal.batchChildWorktreeInUse', params: ['child'] }],
+  batch_child_unsaved_work: [{ key: 'refusal.batchChildUnsavedWork', params: ['child'] }],
+  batch_child_worktree_unreadable: [{ key: 'refusal.batchChildWorktreeUnreadable', params: ['child'] }],
+  batch_child_orphan_checkout: [{ key: 'refusal.batchChildOrphanCheckout', params: ['child'] }],
+  batch_child_worktree_changed: [{ key: 'refusal.batchChildWorktreeChanged', params: ['child'] }],
+  batch_child_task_execution: [
+    { key: 'refusal.batchChildTaskExecution', params: ['executions', 'child'], count: 'executions' },
+  ],
+  batch_child_checkout_held: [
+    { key: 'refusal.batchChildCheckoutHeldUntil', params: ['child', 'retry_after'] },
+    { key: 'refusal.batchChildCheckoutHeld', params: ['child'] },
+  ],
+  isolated_base_unresolved: [{ key: 'refusal.isolatedBaseUnresolved', params: [] }],
+};
+
+/** The named values a coded refusal's sentence shows (`error_params`), when the body has them. */
+export function refusalParams(e: unknown): Record<string, string> {
+  const params = e instanceof ApiRequestError
+    ? (e.body as Partial<ApiResponse<unknown>> | undefined)?.error_params
+    : undefined;
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) return {};
+  return Object.fromEntries(
+    Object.entries(params).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+  );
+}
+
+/** The server's own text of a refusal, exactly as received (« Details »), when it sent one. */
+export function refusalDetail(e: unknown): string | null {
+  if (!(e instanceof ApiRequestError) || e.body === undefined) return null;
+  const error = (e.body as Partial<ApiResponse<unknown>>).error;
+  return typeof error === 'string' && error.trim() ? error : null;
+}
+
+type Translate = (key: string, ...args: (string | number)[]) => string;
+type TranslatePlural = (key: string, count: number, ...args: (string | number)[]) => string;
+
+/** A time a refusal names, in the interface's language: the day too when it is not today. */
+function refusalTime(iso: string, locale: string): string | undefined {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return undefined;
+  const today = at.toDateString() === new Date().toDateString();
+  return today
+    ? at.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+    : at.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
+}
+
+/** A refusal in the interface's language when its code is known, else `refusalMessage`.
+ *  A server that sends fewer values than every sentence shows (an older one) keeps its own. */
+export function localizedRefusal(
+  e: unknown,
+  t: Translate,
+  tp?: TranslatePlural,
+  locale = 'en',
+): string {
+  if (!(e instanceof ApiRequestError) || !e.code || !Object.hasOwn(CODED_REFUSALS, e.code)) {
+    return refusalMessage(e);
+  }
+  const given = refusalParams(e);
+  for (const { key, params, count } of CODED_REFUSALS[e.code]) {
+    const values = params.map(name => (name === 'retry_after' && given[name] !== undefined
+      ? refusalTime(given[name], locale)
+      : given[name]));
+    if (values.some(value => value === undefined)) continue;
+    if (count === undefined) return t(key, ...(values as string[]));
+    const counted = Number(given[count]);
+    if (!Number.isInteger(counted) || counted < 0) continue;
+    const others = params.flatMap((name, index) => (name === count ? [] : [values[index] as string]));
+    return tp ? tp(key, counted, ...others) : t(`${key}.other`, counted, ...others);
+  }
+  return refusalMessage(e);
 }
 
 function genericError(): string {

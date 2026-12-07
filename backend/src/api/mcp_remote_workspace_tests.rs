@@ -476,6 +476,11 @@ async fn the_http_batch_route_refuses_an_isolated_batch_on_a_non_git_project() {
     )
     .await;
     assert!(!refused.success, "a non-git project was accepted");
+    // KT-2270 — coded: the interface words it in its own language.
+    assert_eq!(
+        refused.error_code.as_deref(),
+        Some("isolated_base_unresolved")
+    );
     let error = refused.error.unwrap_or_default();
     assert!(error.contains("Isolated needs a commit"), "{error}");
     assert_eq!(count(&state, "discussions").await, 0, "nothing was stored");

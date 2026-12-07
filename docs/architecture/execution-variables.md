@@ -21,7 +21,7 @@ The editor lists only the names available to the selected project and inserts
 the recommended form; it never receives or displays their values.
 
 [src: file: backend/src/models/quick.rs:308-315#declarations_with_template_environment_variables]
-[src: file: backend/src/api/quick_prompts.rs:1067-1079#declarations_with_template_environment_variables]
+[src: file: backend/src/api/quick_prompts.rs:1183-1195#declarations_with_template_environment_variables]
 [src: file: backend/src/api/mcps.rs:253-274#project_environment_names]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:159-163#insertEnvironmentVariable]
 
@@ -65,7 +65,7 @@ the human left empty or no binding filled, launches like a manual trigger
 without the key. A present empty value from any other source (a step output,
 a trigger field) still does not fall back.
 [src: file: backend/src/workflows/template.rs:91-112#set_launch_variables]
-[src: file: backend/src/workflows/runner.rs:2213#set_launch_variables]
+[src: file: backend/src/workflows/runner.rs:2240#set_launch_variables]
 
 [src: file: backend/src/core/execution_variables.rs:54-188#resolve]
 [src: file: backend/src/api/execution_variables.rs:23-101#preview]

@@ -1155,16 +1155,38 @@ pub fn executions_of_discussion(
 /// of it is unfinished or still holds a checkout. Run in the deleting closure, so
 /// one launched since the first check is not cascaded away.
 pub fn discussion_delete_blocker(conn: &Connection, disc_id: &str) -> Result<Option<String>> {
-    let held: Vec<String> = executions_of_discussion(conn, disc_id)?
+    Ok(discussion_delete_blockers(conn, disc_id)?.map(|(reason, _)| reason))
+}
+
+/// [`discussion_delete_blocker`], with how many of those executions are unfinished
+/// (KT-2270): none when finished ones only hold a checkout, with nothing to cancel.
+pub fn discussion_delete_blockers(
+    conn: &Connection,
+    disc_id: &str,
+) -> Result<Option<(String, usize)>> {
+    let executions = executions_of_discussion(conn, disc_id)?;
+    let unfinished = executions
+        .iter()
+        .filter(|execution| !execution.status.is_terminal())
+        .count();
+    let held: Vec<String> = executions
         .iter()
         .filter(|execution| !execution.status.is_terminal() || execution.checkout.is_some())
         .map(DiscussionExecution::label)
         .collect();
     Ok((!held.is_empty()).then(|| {
-        format!(
-            "task execution(s) {} of this discussion are unfinished or still hold a checkout: cancel them first, then retry",
-            held.join(", ")
-        )
+        let reason = if unfinished > 0 {
+            format!(
+                "task execution(s) {} of this discussion are unfinished or still hold a checkout: cancel them first, then retry",
+                held.join(", ")
+            )
+        } else {
+            format!(
+                "finished task execution(s) {} of this discussion still hold a checkout: retry once it is released",
+                held.join(", ")
+            )
+        };
+        (reason, unfinished)
     }))
 }
 

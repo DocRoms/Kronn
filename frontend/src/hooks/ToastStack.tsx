@@ -7,7 +7,11 @@ import './toastStack.css';
  *  under the app's top bar below it; newest at the bottom. The stack is
  *  capped to the window and scrolls, so each new toast is scrolled into view;
  *  a re-render that adds nothing leaves the user's scroll alone. */
-export function ToastStack({ toasts, onDismiss }: { toasts: readonly Toast[]; onDismiss: (id: number) => void }) {
+export function ToastStack({ toasts, onDismiss, onHide }: {
+  toasts: readonly Toast[];
+  onDismiss: (id: number) => void;
+  onHide: (id: number, hidden: boolean) => void;
+}) {
   const stack = useRef<HTMLDivElement>(null);
   const newest = toasts.length ? toasts[toasts.length - 1].id : null;
   useLayoutEffect(() => {
@@ -16,8 +20,14 @@ export function ToastStack({ toasts, onDismiss }: { toasts: readonly Toast[]; on
   }, [newest]);
   return (
     <div className="kr-toast-stack" ref={stack}>
-      {toasts.map(item => (
-        <ToastItem key={item.id} toast={item} onDismiss={() => onDismiss(item.id)} />
+      {toasts.filter(item => !item.hidden).map(item => (
+        <ToastItem
+          key={item.id}
+          toast={item}
+          onDismiss={() => onDismiss(item.id)}
+          onStepAside={() => onHide(item.id, true)}
+          onRestore={() => onHide(item.id, false)}
+        />
       ))}
     </div>
   );

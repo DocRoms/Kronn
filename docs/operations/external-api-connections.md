@@ -103,7 +103,7 @@ an unavailable or deliberately replaced model is not forced back into a retry.
 [src: file: frontend/src/pages/WorkflowsPage.tsx:141-154#externalConnectionSwitchTarget]
 [src: file: backend/src/models/quick.rs:509-513#connection_id]
 [src: file: frontend/src/lib/compareTargets.ts:5-9#CompareTarget]
-[src: file: backend/src/db/workflows.rs:955-1004#connection_tier_model]
+[src: file: backend/src/db/workflows.rs:1014-1063#connection_tier_model]
 
 ## Credential handling
 
@@ -149,7 +149,7 @@ the shared selector, and creation persists the connection-qualified initial
 target rather than only the generic `Custom` wire type.
 [src: file: frontend/src/components/NewDiscussionForm.tsx:227-238#launchTargets]
 [src: file: frontend/src/lib/externalAgentIdentity.ts:63-79#externalAgentTargets]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:668-675#initialTargets]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:665-672#initialTargets]
 
 Discussion headers, messages and comparison views recover the provider name
 from that durable `MessageTarget.connection_id`; editable titles are not the
@@ -157,7 +157,7 @@ identity source once the detailed discussion is loaded. OpenAI-compatible
 usage markers are also counted for `Custom`, so OpenRouter token totals follow
 the same per-turn aggregation as LiteLLM and NVIDIA.
 [src: file: frontend/src/lib/externalAgentIdentity.ts:81-107#discussionConnectionId]
-[src: file: backend/src/agents/runner.rs:16518-16549#ollama_tokens]
+[src: file: backend/src/agents/runner.rs:16581-16612#ollama_tokens]
 
 Aliases are unique without regard to case. If an alias is already owned by
 another connection, create or update fails instead of silently routing to the
@@ -317,7 +317,7 @@ those tokens ahead of the call.
   tried instead. The catalogue now answers in every discussion, and a
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
-  [src: file: backend/src/api/orchestration.rs:19918-19927#task_worker_catalogue]
+  [src: file: backend/src/api/orchestration.rs:20043-20052#task_worker_catalogue]
   [src: file: backend/scripts/disc-introspection-mcp.py:6231-6246#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:190-208#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]

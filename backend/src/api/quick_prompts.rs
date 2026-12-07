@@ -657,13 +657,30 @@ pub(crate) async fn isolated_base_resolves(
             .map(|_| ())
             .map_err(|error| {
                 format!(
-                    "Isolated needs a commit to start each worktree from: `{base}` is not one in \
-                     the project's repository ({error})"
+                    "{ISOLATED_BASE_UNRESOLVED}: `{base}` is not one in the project's repository \
+                     ({error})"
                 )
             })
     })
     .await
     .unwrap_or_else(|error| Err(format!("the base check failed: {error}")))
+}
+
+/// KT-2270 — how the refusal of an Isolated launch with no commit to start
+/// from begins: the HTTP routes give it the `isolated_base_unresolved` code.
+const ISOLATED_BASE_UNRESOLVED: &str = "Isolated needs a commit to start each worktree from";
+
+/// The refusal `message` of an Isolated launch, coded when its base check says no
+/// commit could be resolved (KT-2270).
+pub(crate) fn isolated_base_refusal<T: serde::Serialize>(
+    error: &str,
+    message: String,
+) -> ApiResponse<T> {
+    if error.starts_with(ISOLATED_BASE_UNRESOLVED) {
+        ApiResponse::err_coded(crate::models::ApiErrorCode::IsolatedBaseUnresolved, message)
+    } else {
+        ApiResponse::err(message)
+    }
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -786,7 +803,7 @@ pub async fn batch_run(
     // launches, instead of storing N children that each fail at dispatch.
     if let (true, Some(project)) = (workspace_mode == "Isolated", effective_project.as_deref()) {
         if let Err(error) = isolated_base_resolves(&state, project, None).await {
-            return Json(ApiResponse::err(error));
+            return Json(isolated_base_refusal(&error, error.clone()));
         }
     }
     let declarations = crate::models::declarations_with_template_environment_variables(

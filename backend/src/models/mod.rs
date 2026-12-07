@@ -200,6 +200,26 @@ pub enum ApiErrorCode {
     /// A batch delete is refused while a child's agent or command still runs:
     /// the screen names « Stop the batch » (KT-2209). A conflict (→ 409).
     BatchChildRunning,
+    /// KT-2270 — the batch delete's other refusals, each a conflict (→ 409)
+    /// whose `error_params` name the child. The batch changed during the checks.
+    BatchChanged,
+    /// A workflow run works in a child's worktree.
+    BatchChildWorktreeInUse,
+    /// A child's worktree holds work its removal would lose.
+    BatchChildUnsavedWork,
+    /// A child's worktree state cannot be read.
+    BatchChildWorktreeUnreadable,
+    /// An orphaned worker checkout of a child holds work.
+    BatchChildOrphanCheckout,
+    /// A child's worktree changed during the checks.
+    BatchChildWorktreeChanged,
+    /// A task execution of a child is unfinished or holds a checkout.
+    BatchChildTaskExecution,
+    /// A finished task checkout of a child cannot be released yet.
+    BatchChildCheckoutHeld,
+    /// An Isolated launch whose worktrees have no commit to start from (no git
+    /// repository, no commit, an unknown base): the screen words it (KT-2270).
+    IsolatedBaseUnresolved,
 }
 
 impl ApiErrorCode {
@@ -221,6 +241,15 @@ impl ApiErrorCode {
             ApiErrorCode::EnrolmentPending => "enrolment_pending",
             ApiErrorCode::AccessChanged => "access_changed",
             ApiErrorCode::BatchChildRunning => "batch_child_running",
+            ApiErrorCode::BatchChanged => "batch_changed",
+            ApiErrorCode::BatchChildWorktreeInUse => "batch_child_worktree_in_use",
+            ApiErrorCode::BatchChildUnsavedWork => "batch_child_unsaved_work",
+            ApiErrorCode::BatchChildWorktreeUnreadable => "batch_child_worktree_unreadable",
+            ApiErrorCode::BatchChildOrphanCheckout => "batch_child_orphan_checkout",
+            ApiErrorCode::BatchChildWorktreeChanged => "batch_child_worktree_changed",
+            ApiErrorCode::BatchChildTaskExecution => "batch_child_task_execution",
+            ApiErrorCode::BatchChildCheckoutHeld => "batch_child_checkout_held",
+            ApiErrorCode::IsolatedBaseUnresolved => "isolated_base_unresolved",
         }
     }
 }
@@ -234,6 +263,10 @@ pub struct ApiResponse<T: Serialize> {
     /// when unset so legacy clients + untouched handlers are unaffected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    /// KT-2270 — the named values a coded error's localized sentence shows (a
+    /// child's name); `error` already says them in English. Omitted when empty.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub error_params: std::collections::BTreeMap<String, String>,
     /// Something a successful write leaves to a human (KT-1017: Exec lines an
     /// agent wrote that wait for an approval). Omitted when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -255,6 +288,7 @@ impl<T: Serialize> ApiResponse<T> {
             data: Some(data),
             error: None,
             error_code: None,
+            error_params: std::collections::BTreeMap::new(),
             notice: None,
             readiness: None,
             connection_notes: Vec::new(),
@@ -267,6 +301,7 @@ impl<T: Serialize> ApiResponse<T> {
             data: None,
             error: Some(msg.into()),
             error_code: None,
+            error_params: std::collections::BTreeMap::new(),
             notice: None,
             readiness: None,
             connection_notes: Vec::new(),
@@ -281,10 +316,17 @@ impl<T: Serialize> ApiResponse<T> {
             data: None,
             error: Some(msg.into()),
             error_code: Some(code.as_str().to_string()),
+            error_params: std::collections::BTreeMap::new(),
             notice: None,
             readiness: None,
             connection_notes: Vec::new(),
         }
+    }
+
+    /// The same error with the values its code's sentence names.
+    pub fn with_error_params(mut self, params: std::collections::BTreeMap<String, String>) -> Self {
+        self.error_params = params;
+        self
     }
 
     /// The same response with a notice for whoever made the write.

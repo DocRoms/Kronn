@@ -158,8 +158,8 @@ keep calling the originals.
 [src: file: backend/src/core/export_report.rs:520-523#replace_pasted_ids_in_files]
 [src: file: backend/src/core/skill_bundle.rs:288-291#same_but_pasted]
 [src: file: backend/src/core/binding_bundle.rs:360-362#apply_decided]
-[src: file: backend/src/core/bridge_token.rs:1763-1766#ReadScope]
-[src: file: backend/src/core/bridge_token.rs:1792-1797#keeps_whole]
+[src: file: backend/src/core/bridge_token.rs:1847-1850#ReadScope]
+[src: file: backend/src/core/bridge_token.rs:1876-1881#keeps_whole]
 [src: file: backend/src/db/resource_identities.rs:85-85#CopyKind]
 [src: file: backend/src/db/resource_identities.rs:133-138#copy_is_live]
 [src: file: backend/src/db/resource_identities.rs:152-155#record_import_copy]
@@ -217,7 +217,7 @@ definitions and import identities, and refuses stale decisions. All resources,
 datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
-[src: file: backend/src/lib.rs:1234-1255#artifact_portability]
+[src: file: backend/src/lib.rs:1236-1257#artifact_portability]
 [src: file: backend/src/api/artifact_portability/import.rs:1562-1564#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
@@ -358,7 +358,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:8284-8310#delete_run]
+[src: file: backend/src/api/workflows.rs:8499-8525#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -1076,10 +1076,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1230-1253#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:18265-18454#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:19681-19723#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:19918-19960#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:19959-20029#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:18390-18579#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:19806-19848#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:20043-20085#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:20084-20154#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1118,8 +1118,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:10238-10273#_PAGE_ACTION_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10648-10657#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10246-10281#_PAGE_ACTION_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10656-10665#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:392-399#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records

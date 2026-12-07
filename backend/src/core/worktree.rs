@@ -3688,10 +3688,10 @@ pub fn remove_deleted_discussion_worktree(
     let own = expected_branch.filter(|expected| expected.starts_with("kronn/"));
     if own != Some(branch.as_str()) {
         let reason = match expected_branch {
-            Some(expected) => format!(
-                "the worktree was on it, not on the discussion's branch {expected}: neither is deleted"
-            ),
-            None => "the discussion names no branch of its own".to_string(),
+            Some(expected) => {
+                format!("{NOT_THE_DISCUSSION_BRANCH}{expected}{NOT_THE_DISCUSSION_BRANCH_END}")
+            }
+            None => NO_OWN_BRANCH.to_string(),
         };
         return Ok(DeletedDiscussionBranch::Kept { branch, reason });
     }
@@ -3712,10 +3712,40 @@ pub fn remove_deleted_discussion_worktree(
                 String::from_utf8_lossy(&output.stderr).trim()
             )
         }
-        Ok(Some(commit)) => format!("commit {commit} is reachable from no other ref"),
+        Ok(Some(commit)) => unmerged_commit_reason(&commit),
         Err(reason) => reason,
     };
     Ok(DeletedDiscussionBranch::Kept { branch, reason })
+}
+
+const UNMERGED_COMMIT_SUFFIX: &str = " is reachable from no other ref";
+
+/// Why a deleted discussion's branch stays when it names none of its own.
+pub const NO_OWN_BRANCH: &str = "the discussion names no branch of its own";
+const NOT_THE_DISCUSSION_BRANCH: &str = "the worktree was on it, not on the discussion's branch ";
+const NOT_THE_DISCUSSION_BRANCH_END: &str = ": neither is deleted";
+
+/// KT-2270 — the discussion's branch a kept branch's reason names when the
+/// worktree was on another one.
+pub fn not_the_discussion_branch(reason: &str) -> Option<&str> {
+    reason
+        .strip_prefix(NOT_THE_DISCUSSION_BRANCH)?
+        .strip_suffix(NOT_THE_DISCUSSION_BRANCH_END)
+        .filter(|branch| !branch.is_empty())
+}
+
+/// Why a deleted discussion's branch stays: `commit` on it no other ref reaches.
+fn unmerged_commit_reason(commit: &str) -> String {
+    format!("commit {commit}{UNMERGED_COMMIT_SUFFIX}")
+}
+
+/// KT-2270 — the commit a kept branch's reason names when no other ref reaches
+/// it, so the interface can say so in its own language.
+pub fn unmerged_commit(reason: &str) -> Option<&str> {
+    reason
+        .strip_prefix("commit ")?
+        .strip_suffix(UNMERGED_COMMIT_SUFFIX)
+        .filter(|commit| !commit.is_empty() && !commit.contains(char::is_whitespace))
 }
 
 /// Whether `checkout` is a worktree Kronn manages for `repo_path` (KT-2084): a registered
@@ -3758,6 +3788,14 @@ impl Judgement {
     }
 }
 
+const NESTED_REPOSITORY: &str =
+    " hold(s) a repository Kronn never removes by hand: move it out first";
+
+/// KT-2270 — whether a worktree stayed because it holds a nested repository.
+pub fn holds_nested_repository(reason: &str) -> bool {
+    reason.ends_with(NESTED_REPOSITORY)
+}
+
 /// Kronn's judgement is the verdict (KT-2084): a fresh look at the worktree, its submodules
 /// and every submodule repository finds nothing to lose, then Kronn removes the checkout and
 /// its registration itself. No git runs in the worktree or its submodules after that look.
@@ -3780,7 +3818,7 @@ fn remove_clean_discussion_worktree(repo_path: &Path, worktree_path: &str) -> Re
     drop(judged);
     if !found.files.nested.is_empty() {
         return Err(format!(
-            "{} hold(s) a repository Kronn never removes by hand: move it out first",
+            "{}{NESTED_REPOSITORY}",
             name_files(&found.files.nested)
         ));
     }
@@ -9127,6 +9165,45 @@ mod tests {
             "{outcome:?}"
         );
         assert_eq!(branch_commit(repo.path(), &detached.branch), Some(sha));
+    }
+
+    /// KT-2270 — the reasons a batch delete codes are recognised as Kronn writes
+    /// them: a nested repository, another branch, no branch of its own.
+    #[test]
+    fn a_deleted_discussion_worktrees_kept_reasons_are_recognised() {
+        let repo = make_test_repo("deleted-disc-reasons");
+        let nested = create_discussion_worktree(repo.path(), "proj", "nested", "main").unwrap();
+        let inner = Path::new(&nested.path).join("inner");
+        fs::create_dir(&inner).unwrap();
+        git(&inner, &["init", "-q"]);
+        let reason = remove_deleted(repo.path(), &nested.path).unwrap_err();
+        assert!(holds_nested_repository(&reason), "{reason}");
+        assert!(inner.exists());
+
+        let other = create_discussion_worktree(repo.path(), "proj", "other", "main").unwrap();
+        let kept = remove_deleted_discussion_worktree(
+            repo.path(),
+            &other.path,
+            Some("kronn/expected"),
+            &Default::default(),
+        );
+        let Ok(DeletedDiscussionBranch::Kept { reason, .. }) = kept else {
+            panic!("{kept:?}");
+        };
+        assert_eq!(not_the_discussion_branch(&reason), Some("kronn/expected"));
+
+        let unnamed = create_discussion_worktree(repo.path(), "proj", "unnamed", "main").unwrap();
+        let kept = remove_deleted_discussion_worktree(
+            repo.path(),
+            &unnamed.path,
+            None,
+            &Default::default(),
+        );
+        let Ok(DeletedDiscussionBranch::Kept { reason, .. }) = kept else {
+            panic!("{kept:?}");
+        };
+        assert_eq!(reason, NO_OWN_BRANCH);
+        assert_eq!(not_the_discussion_branch(NO_OWN_BRANCH), None);
     }
 
     /// KT-2084 — a file written after the handler's look is seen by Kronn's own look right

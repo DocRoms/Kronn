@@ -3,7 +3,12 @@ import { Check, Copy, X } from 'lucide-react';
 import type { Toast } from './toastTypes';
 import { useT } from '../lib/I18nContext';
 
-export function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }) {
+export function ToastItem({ toast, onDismiss, onStepAside, onRestore }: {
+  toast: Toast;
+  onDismiss: () => void;
+  onStepAside: () => void;
+  onRestore: () => void;
+}) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
 
@@ -52,7 +57,7 @@ export function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () =>
       }}
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-        {/* KT-2209 — `pre-line`: a message's line breaks (a list of paths) show. */}
+        {/* KT-2209 — `pre-line`: a message's line breaks (one kept item per line) show. */}
         <div style={{ flex: 1, wordBreak: 'break-word', whiteSpace: 'pre-line', userSelect: 'text' }}>
           {toast.message}
         </div>
@@ -75,7 +80,10 @@ export function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () =>
           <button
             type="button"
             className="kr-toast-action"
-            onClick={() => { toast.action?.onSelect(); onDismiss(); }}
+            onClick={() => {
+              toast.action?.onSelect(onRestore);
+              if (toast.action?.keepOpen) onStepAside(); else onDismiss();
+            }}
           >
             {toast.action.label}
           </button>

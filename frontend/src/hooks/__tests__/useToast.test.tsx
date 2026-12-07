@@ -249,3 +249,39 @@ describe('useToast — a persistent toast is never evicted (KT-1883)', () => {
     }
   });
 });
+
+// KT-2270 — « Details » on a batch delete's toast opens a dialog: the toast steps
+// aside (on a phone it would cover the dialog), comes back when the dialog closes
+// for the person to open it again, and only its × closes it.
+describe('useToast — an action that keeps the toast open (KT-2270)', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('steps aside while its action is open, comes back on restore; only × closes it', () => {
+    let restore = () => {};
+    const onSelect = vi.fn((back: () => void) => { restore = back; });
+    render(<ToastDemo run={t => t('Kronn kept 1 worktree', 'warning', {
+      persistent: true, action: { label: 'Details', onSelect, keepOpen: true },
+    })} />);
+    act(() => { screen.getByText('fire').click(); });
+    act(() => { screen.getByRole('button', { name: 'Details' }).click(); });
+    expect(screen.queryByText('Kronn kept 1 worktree')).toBeNull();
+    act(() => { restore(); });
+    act(() => { screen.getByRole('button', { name: 'Details' }).click(); });
+    act(() => { restore(); });
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Kronn kept 1 worktree')).toBeInTheDocument();
+    act(() => { screen.getByRole('button', { name: 'common.close' }).click(); });
+    expect(screen.queryByText('Kronn kept 1 worktree')).toBeNull();
+  });
+
+  it('still closes the toast after an action that does not keep it (Undo)', () => {
+    const onSelect = vi.fn();
+    render(<ToastDemo run={t => t('Archived', 'success', { action: { label: 'Undo', onSelect } })} />);
+    act(() => { screen.getByText('fire').click(); });
+    act(() => { screen.getByRole('button', { name: 'Undo' }).click(); });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Archived')).toBeNull();
+  });
+});

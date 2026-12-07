@@ -8,7 +8,7 @@ exact CLI never accepted the KT-328 control offer, or its re-offer after a
 review round — had no path back to the principal: `task_exec_reassign` failed
 with "Blocked, not a resumable worker state", stranding real work (checkout,
 history, attempts, budget) behind a worker that never showed up.
-[src: file: backend/src/db/orchestration.rs:9785-9810#resumable_worker_state]
+[src: file: backend/src/db/orchestration.rs:9807-9832#resumable_worker_state]
 
 The gate now also accepts a `Blocked` row whose `blocked_reason_code` is
 exactly `AwaitingWorkerAcceptance` — the ONE hold where the worker process
@@ -20,7 +20,7 @@ a review round, so a redirect here can also be reclaiming an attempt with
 real prior review history, not only a brand-new one. Every other `Blocked`
 reason (`WorkerSessionCommittedElsewhere`, or an `Applying`-origin
 infra/dirty-main hold) still falls through to the refusal.
-[src: file: backend/src/db/orchestration.rs:9807-9822#AwaitingWorkerAcceptance]
+[src: file: backend/src/db/orchestration.rs:9829-9844#AwaitingWorkerAcceptance]
 
 Before doing anything else, the function resumes the checkpoint the ADR §3
 state machine actually allows: `Blocked` clears back ONLY to
@@ -36,8 +36,8 @@ acceptance. A second, sequential reassignment call against the same row loses
 the CAS inside that same `transition_execution` and is refused the ordinary
 way ("not a resumable worker state") rather than silently double-applying —
 this is NOT a test of two simultaneous callers racing each other.
-[src: file: backend/src/db/orchestration.rs:9811-9845#Provisioning]
-[src: file: backend/src/db/orchestration.rs:9931#cancel_live_offers_for_execution]
+[src: file: backend/src/db/orchestration.rs:9833-9867#Provisioning]
+[src: file: backend/src/db/orchestration.rs:9953#cancel_live_offers_for_execution]
 
 The caller decides what Provisioning becomes next, exactly like the initial
 launch: a native worker dispatches straight to `Working` (added to the
@@ -45,8 +45,8 @@ existing `Interrupted | ChangesRequested | Escalated` resume match), while a
 CLI target reuses the pre-existing generic "not-Interrupted → Interrupted,
 then open a fresh `cli_reassignment` offer" path unchanged — no per-status
 branch was needed there.
-[src: file: backend/src/api/orchestration.rs:18202-18220#Provisioning]
-[src: file: backend/src/api/orchestration.rs:18381-18399#cli_reassignment]
+[src: file: backend/src/api/orchestration.rs:18327-18345#Provisioning]
+[src: file: backend/src/api/orchestration.rs:18506-18524#cli_reassignment]
 
 Regression coverage, and exactly what each layer proves:
 

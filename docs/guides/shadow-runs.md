@@ -85,10 +85,10 @@ Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
 [src: file: backend/src/api/workflows.rs:3119#AGENT_SHADOW_REFUSAL]
-[src: file: backend/src/workflows/shadow.rs:1122-1124#keep_stored_shadows]
+[src: file: backend/src/workflows/shadow.rs:1133-1135#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
-[src: file: backend/src/workflows/shadow.rs:967-969#validate]
+[src: file: backend/src/workflows/shadow.rs:978-980#validate]
 An Artifact's **Quick Prompts and skills** panel also adds a shadow that tests a
 version on a step, changes the version a shadow tests, and removes a shadow.
 
@@ -106,7 +106,7 @@ A shadow never runs such a step, and never a Gate: saving refuses shadows on
 them, and one saved by hand is recorded as *skipped* instead of run. A later step
 marked `external_effect` runs once, in the main path: no GitHub write, no message,
 no publication happens because of a shadow.
-[src: file: backend/src/workflows/shadow.rs:753-755#run_one]
+[src: file: backend/src/workflows/shadow.rs:760-762#run_one]
 
 Two cautions:
 
@@ -131,7 +131,7 @@ shadow, and a crash in it is recorded on its own row.
 - the **token and cost budgets** are checked when the shadow ends: one that
   spent more is marked *over budget* with the limit, its output kept;
   `max_tokens` is also handed to an agent that takes a generation cap;
-  [src: file: backend/src/workflows/shadow.rs:901-902#budget_exceeded]
+  [src: file: backend/src/workflows/shadow.rs:912-913#budget_exceeded]
 - a shadow left running by a restart is marked *interrupted*.
   [src: file: backend/src/db/step_shadows.rs:154-158#interrupt_running]
 
@@ -143,12 +143,12 @@ outputs with the run's.
 
 Open a run: for each step that ran shadows, the run view shows the main
 execution beside its shadows.
-[src: file: backend/src/workflows/shadow.rs:1399-1401#comparisons]
+[src: file: backend/src/workflows/shadow.rs:1410-1412#comparisons]
 `GET /api/workflows/{id}/runs/{run_id}/step-shadows` returns the same data.
 
 - **a header per execution** says what differs from the others (agent, model,
   prompt version, skill versions) and groups what is identical;
-  [src: file: frontend/src/lib/shadowRuns.ts:101-102#compareIdentities]
+  [src: file: frontend/src/lib/shadowRuns.ts:102-103#compareIdentities]
 - **tokens, cost and duration** of each, and how far a shadow is from the main
   execution;
 - **the output of each shadow against the main one**, with a line diff where
@@ -156,10 +156,10 @@ execution beside its shadows.
   Each execution is named with its agent and model. JSON fields are compared
   in alphabetical order at every depth, so two models that write the same
   fields in another order are not shown as different; lists keep their order.
-  [src: file: frontend/src/lib/shadowRuns.ts:120-129#withSortedKeys]
+  [src: file: frontend/src/lib/shadowRuns.ts:121-130#withSortedKeys]
 - **a determinism summary** when some shadows are identical to the step: how many
   distinct outputs there are out of N+1.
-  [src: file: frontend/src/lib/shadowRuns.ts:189-191#determinism]
+  [src: file: frontend/src/lib/shadowRuns.ts:198-200#determinism]
 
 While a shadow is still going, the comparison refreshes and shows it as running.
 
@@ -255,10 +255,10 @@ workflow delete, shown on one line of the workflow card, counts them in the
 same short sentence as its runs.
 Deleting one Artifact only removes its link: the run view offers the button
 again. Run retention never trims nor deletes a run that has such an Artifact.
-[src: file: backend/src/db/workflows.rs:2686-2693#delete_run]
+[src: file: backend/src/db/workflows.rs:2775-2782#delete_run]
 [src: file: backend/src/db/run_retention.rs:56#step_execution_artifacts]
 [src: file: frontend/src/lib/stepArtifacts.ts:92-101#artifactsSentence]
-[src: file: frontend/src/lib/stepArtifacts.ts:114-120#workflowDeleteImpact]
+[src: file: frontend/src/lib/stepArtifacts.ts:118-124#workflowDeleteImpact]
 
 What each output keeps, so you know what a render can hold: a shadow keeps at
 most 1 000 000 bytes of output and marks a longer one cut, which is then
@@ -337,7 +337,7 @@ the workflow card and the token statistics show the same tokens, steps plus
 shadows (KT-1957): each run stores what its shadows spent, recounted whenever
 one of them finishes. The MCP status and wait answers keep the steps' tokens,
 next to the steps they list.
-[src: file: frontend/src/lib/shadowRuns.ts:354-359#mergeTally]
+[src: file: frontend/src/lib/shadowRuns.ts:387-392#mergeTally]
 
 ## Show the shadows on an Artifact
 
@@ -412,7 +412,7 @@ loads and the one each of its shadows tests.
 
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
-[src: file: backend/src/workflows/shadow.rs:1184#promote]
+[src: file: backend/src/workflows/shadow.rs:1195#promote]
 [src: file: backend/src/api/workflows.rs:3040-3044#promote_shadow]
 
 ## From the workflow-level shadow
@@ -424,9 +424,9 @@ of a flat shadow is named `shadow`, a lane keeps its id, label, projects,
 sampling, skills, prompt and budget, and an agent set for a named step goes to
 that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
-[src: file: backend/src/workflows/shadow.rs:1446#legacy_shadow_to_steps]
-[src: file: backend/src/workflows/shadow.rs:1446#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:3037-3040#split_shadows]
+[src: file: backend/src/workflows/shadow.rs:1457#legacy_shadow_to_steps]
+[src: file: backend/src/workflows/shadow.rs:1457#migrate_workflow_shadows]
+[src: file: backend/src/db/workflows.rs:3128-3131#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

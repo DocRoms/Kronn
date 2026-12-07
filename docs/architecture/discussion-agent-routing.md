@@ -86,8 +86,8 @@ time, so any other Kronn call ends that wait; the call's result carries
 host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1719-1788#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1182-1186#AWARENESS_MAX_MESSAGES]
-[src: file: backend/scripts/disc-introspection-mcp.py:7457-7488#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:12555-12562#_with_wait_preempted]
+[src: file: backend/scripts/disc-introspection-mcp.py:7459-7490#_WAIT_PREEMPTED_NOTICE]
+[src: file: backend/scripts/disc-introspection-mcp.py:12577-12584#_with_wait_preempted]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -102,8 +102,8 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
 [src: file: backend/src/api/disc_invite.rs:1477-1505#ack_awareness_upto]
 [src: file: backend/scripts/disc-introspection-mcp.py:3532-3541#_PENDING_AWARENESS_ACK_BY_DISC]
-[src: file: backend/scripts/disc-introspection-mcp.py:4041-4058#_ack_pending_read_cursors]
-[src: file: backend/scripts/disc-introspection-mcp.py:4083-4095#_stage_awareness_ack]
+[src: file: backend/scripts/disc-introspection-mcp.py:4043-4060#_ack_pending_read_cursors]
+[src: file: backend/scripts/disc-introspection-mcp.py:4085-4097#_stage_awareness_ack]
 [src: file: backend/src/db/discussion_sessions.rs:462-496#create_session]
 
 ## Queue, restart, and edit/resend
@@ -164,12 +164,12 @@ mention that launched nobody is annotated with its reason (already scheduled
 on the root turn, or no marker), computed from `message_targets`.
 [src: file: frontend/src/lib/agentDelegation.ts:62-149#detectDelegation]
 [src: file: backend/src/db/discussions.rs:1789-1833#native_agents_scheduled_for_root_turn]
-[src: file: backend/src/api/discussions/crud.rs:630-642#initial_participants]
+[src: file: backend/src/api/discussions/crud.rs:665-677#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:115-158#enqueue_dispatches_for_trigger]
-[src: file: backend/src/api/discussions/crud.rs:1094-1098#attach_discussion_participants]
-[src: file: backend/src/api/discussions/streaming.rs:2540-2652#independent_sibling_notice]
+[src: file: backend/src/api/discussions/crud.rs:1175-1179#attach_discussion_participants]
+[src: file: backend/src/api/discussions/streaming.rs:2920-3032#independent_sibling_notice]
 [src: file: backend/src/api/discussions/streaming.rs:2354-2409#discussion_at_dispatch_trigger]
-[src: file: backend/src/api/discussions/streaming.rs:2356-2391#thread_under_trigger]
+[src: file: backend/src/api/discussions/streaming.rs:2736-2771#thread_under_trigger]
 [src: file: backend/src/db/discussions.rs:2042-2066#already_scheduled]
 
 ## Joined agent turn (MCP)
@@ -268,7 +268,7 @@ Two distinctions the reason must not blur, and does not:
   the untracked path alone changes nothing a room user sees — which is exactly how the
   second producer of the generic string survived the first fix. `strings` on the built
   binary, not a source grep, is what proved a second one existed.
-[src: file: backend/src/api/discussions/streaming.rs:1400-1445#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:1647-1662#finish_tracked_preflight]
+[src: file: backend/src/api/discussions/streaming.rs:1719-1764#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:1966-1981#finish_tracked_preflight]
 
 ## Exact model of a discussion (KT-1993)
 
@@ -330,7 +330,7 @@ the model its tier maps to.
   New-discussion `@alias` routing is persisted on the initial user message
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
-  [src: file: backend/src/api/discussions/crud.rs:695-742#replace_message_targets]
+  [src: file: backend/src/api/discussions/crud.rs:733-780#replace_message_targets]
   [src: file: backend/src/api/discussions/runtime.rs:1026-1045#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.

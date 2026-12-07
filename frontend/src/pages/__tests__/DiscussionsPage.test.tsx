@@ -160,6 +160,7 @@ vi.mock('../../lib/api', () => ({
   workflows: {
     listBatchRunSummaries: vi.fn().mockResolvedValue([]),
     getBatchCompareDetails: vi.fn(),
+    deleteBatchRun: vi.fn(),
   },
   quickPrompts: {
     list: vi.fn().mockResolvedValue([]),
@@ -263,6 +264,7 @@ import { discardImportantDraft } from '../../lib/importantMessageDraft';
 import type { ActiveAgentDispatch, ActiveWorkflowStep, AgentDetection, AgentType, AgentsConfig, AiAuditStatus, ContextFile, Discussion, Project, SharedRun, WsMessage } from '../../types/generated';
 import type { ExternalApiConnectionView } from '../../lib/api';
 import type { ToastFn } from '../../hooks/useToast';
+import type { ToastOptions } from '../../hooks/toastTypes';
 import { ApiRequestError } from '../../lib/apiRequestError';
 
 const noop = () => {};
@@ -6117,6 +6119,93 @@ describe('KT-1252 — a workflow step working for the room', () => {
     expect(bubble).toHaveTextContent('Framing');
     expect(bubble).toHaveTextContent('copie des dépôts');
     expect(bubble).toHaveTextContent("n'est pas encore entré dans la salle");
+  });
+});
+
+// KT-2270 — a batch delete that kept a worktree says so in a toast whose
+// « Détails » opens the whole list; the toast stays for another look.
+describe('DiscussionsPage — what a batch delete kept', () => {
+  // Batches are listed under their project.
+  const project = {
+    id: 'p-shop', name: 'Shop', path: '/r/shop', repo_url: null, token_override: null,
+    ai_config: { detected: false, configs: [] }, audit_status: 'NoTemplate',
+    ai_todo_count: 0, tech_debt_count: 0, needs_docs_migration: false, path_exists: true,
+    write_access: { status: 'Writable' }, mcp_sync_report: null, default_skill_ids: [],
+    briefing_notes: null, linked_repos: [], pinned: false,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  } as Project;
+  const child = (id: string): Discussion =>
+    ({ ...makeListDiscussion(id, 2), project_id: project.id, workflow_run_id: 'run-k' });
+
+  /** The batch deleted from its menu; the last toast's options. */
+  const deleteTheBatch = async (toast: ToastFn, kind: string, text: string) => {
+    render(
+      <I18nProvider>
+        <DiscussionsPage
+          projects={[project]}
+          agents={[]}
+          allDiscussions={[child('b1'), child('b2')]}
+          configLanguage="fr"
+          agentAccess={null}
+          refetchDiscussions={vi.fn()}
+          refetchProjects={vi.fn()}
+          onNavigate={vi.fn()}
+          toast={toast}
+          {...liftedProps()}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Plus d’actions pour cette exécution' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' }));
+    const confirm = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Supprimer le batch' }));
+    await waitFor(() => expect(workflowsApi.deleteBatchRun).toHaveBeenCalledWith('run-k'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining(text), kind, expect.anything()));
+    return vi.mocked(toast).mock.calls.at(-1)![2] as ToastOptions;
+  };
+
+  it('opens the kept items from the toast « Détails »', async () => {
+    const path = '/repo/.kronn/worktrees/p--fiche-mug-1a2b3c4d';
+    vi.mocked(workflowsApi.deleteBatchRun).mockResolvedValue({
+      discussions_deleted: 2,
+      kept: [{ kind: 'worktree', path, branch: null, reason: { code: 'unsaved_work' }, detail: `worktree kept at ${path}: unsaved work` }],
+    } as never);
+    const options = await deleteTheBatch(vi.fn(), 'warning', 'Kronn a gardé 1 worktree');
+    expect(options.persistent).toBe(true);
+    expect(options.action).toMatchObject({ label: 'Détails', keepOpen: true });
+    expect(screen.queryByRole('dialog', { name: 'Gardés après la suppression du batch' })).toBeNull();
+
+    const restore = vi.fn();
+    act(() => { options.action!.onSelect(restore); });
+    const dialog = await screen.findByRole('dialog', { name: 'Gardés après la suppression du batch' });
+    expect(within(dialog).getByText(path)).toBeTruthy();
+    // The toast stepped aside for the dialog: closing it brings the toast back.
+    expect(restore).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByText('Fermer'));
+    expect(restore).toHaveBeenCalledTimes(1);
+  });
+
+  // KT-2270 — the toast says the gist in French; « Détails » shows the server's
+  // whole English text: the checkouts released before the refusal, their paths.
+  it('opens a refusal whole, released checkouts included, from the error toast « Détails »', async () => {
+    const released = 'the orphaned worker checkout /repo/.kronn/worktrees/w-1 («Discussion b1»)';
+    const error = '«Discussion b2» cannot be deleted: the checkout of finished task execution e-1 (KT-3) cannot be '
+      + `released yet: another release holds it; retry once it has settled\nBefore this refusal, these checkouts were released: ${released}.`
+      + '\nNo discussion was deleted and no work was stopped.';
+    vi.mocked(workflowsApi.deleteBatchRun).mockRejectedValue(new ApiRequestError(error, 'batch_child_checkout_held', {
+      success: false, data: null, error, error_code: 'batch_child_checkout_held',
+      error_params: { child: 'Discussion b2', released: '1' },
+    }));
+    const toast = vi.fn();
+    const options = await deleteTheBatch(toast, 'error', 'Avant de refuser, Kronn a libéré 1 checkout de tâche');
+    expect(vi.mocked(toast).mock.calls.at(-1)![0]).not.toContain('/repo/');
+    expect(options.persistent).toBe(true);
+    expect(options.action).toMatchObject({ label: 'Détails', keepOpen: true });
+
+    act(() => { options.action!.onSelect(vi.fn()); });
+    const dialog = await screen.findByRole('dialog', { name: 'Pourquoi le batch n’a pas été supprimé' });
+    expect(within(dialog).getByTestId('batch-refusal-text').textContent).toBe(error);
+    expect(within(dialog).getByTestId('batch-refusal-text').textContent).toContain(released);
   });
 });
 

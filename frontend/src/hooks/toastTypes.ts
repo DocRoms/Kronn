@@ -1,9 +1,13 @@
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
-/** A button in the toast that acts, then closes it (e.g. Undo). */
+/** A button in the toast that acts, then closes it unless `keepOpen` (e.g. Undo). */
 export interface ToastAction {
   label: string;
-  onSelect: () => void;
+  /** `restore` shows a `keepOpen` toast again. */
+  onSelect: (restore: () => void) => void;
+  /** KT-2270 — the toast steps aside, never over the dialog the action opened (full
+   *  screen on a phone), and comes back on `restore`: « Details » opens again. */
+  keepOpen?: boolean;
 }
 
 export interface ToastOptions {
@@ -20,6 +24,8 @@ export interface Toast {
   persistent: boolean;
   copyable: string | null;
   action?: ToastAction;
+  /** Stepped aside for its `keepOpen` action. */
+  hidden?: boolean;
 }
 
 export type ToastFn = (

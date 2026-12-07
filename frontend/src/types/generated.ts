@@ -1857,6 +1857,35 @@ export type BatchComparePromptImpact = "all" | "some";
 export type BatchComparePromptReview = { worth_improving: boolean, strengths: Array<string>, weaknesses: Array<BatchComparePromptFinding>, recommendations: Array<BatchComparePromptFinding>, };
 
 /**
+ * KT-2270 — one worktree or branch a batch delete kept.
+ */
+export type BatchDeleteKept = { kind: BatchDeleteKeptKind,
+/**
+ * The worktree's path as its row named it (a worktree).
+ */
+path: string | null,
+/**
+ * The branch (a branch, when known).
+ */
+branch: string | null, reason: BatchDeleteKeptReason,
+/**
+ * The English sentence `kept_worktrees` or `kept_branches` carries, for
+ * agents and logs.
+ */
+detail: string, };
+
+/**
+ * KT-2270 — what a batch delete kept: a worktree, or a branch whose worktree went.
+ */
+export type BatchDeleteKeptKind = "worktree" | "branch";
+
+/**
+ * KT-2270 — why a batch delete kept an item, a code the interface words; `other`
+ * is a text Kronn did not write (git's output, a failed check), quoted as received.
+ */
+export type BatchDeleteKeptReason = { "code": "shared_worktree", discussions: Array<string>, } | { "code": "unregistered_worktree" } | { "code": "unmanaged_worktree" } | { "code": "unsaved_work" } | { "code": "unreadable_worktree" } | { "code": "nested_repository" } | { "code": "partly_removed" } | { "code": "unmerged_commit", commit: string, } | { "code": "branch_in_use" } | { "code": "not_the_discussion_branch", expected: string, } | { "code": "no_own_branch" } | { "code": "other" };
+
+/**
  * 0.6.0 — payload for `POST /api/quick-apis/:id/batch`. Fan-out the same
  * QA over a list of items (sub-domains, ticket keys, languages, etc.)
  * without needing a workflow. Mirror of the `BatchApiCall` step type
