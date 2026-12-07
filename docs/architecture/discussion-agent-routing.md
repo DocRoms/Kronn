@@ -169,7 +169,7 @@ on the root turn, or no marker), computed from `message_targets`.
 [src: file: backend/src/api/discussions/crud.rs:1175-1179#attach_discussion_participants]
 [src: file: backend/src/api/discussions/streaming.rs:2920-3032#independent_sibling_notice]
 [src: file: backend/src/api/discussions/streaming.rs:2354-2409#discussion_at_dispatch_trigger]
-[src: file: backend/src/api/discussions/streaming.rs:2736-2771#thread_under_trigger]
+[src: file: backend/src/api/discussions/streaming.rs:2747-2782#thread_under_trigger]
 [src: file: backend/src/db/discussions.rs:2042-2066#already_scheduled]
 
 ## Joined agent turn (MCP)
@@ -268,7 +268,7 @@ Two distinctions the reason must not blur, and does not:
   the untracked path alone changes nothing a room user sees — which is exactly how the
   second producer of the generic string survived the first fix. `strings` on the built
   binary, not a source grep, is what proved a second one existed.
-[src: file: backend/src/api/discussions/streaming.rs:1719-1764#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:1966-1981#finish_tracked_preflight]
+[src: file: backend/src/api/discussions/streaming.rs:1719-1764#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:1976-1992#finish_tracked_preflight]
 
 ## Exact model of a discussion (KT-1993)
 
@@ -331,7 +331,7 @@ the model its tier maps to.
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
   [src: file: backend/src/api/discussions/crud.rs:733-780#replace_message_targets]
-  [src: file: backend/src/api/discussions/runtime.rs:1026-1045#dispatch_target_tier]
+  [src: file: backend/src/api/discussions/runtime.rs:1041-1060#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.
 - `messages.target_agent` remains the first-target compatibility projection.

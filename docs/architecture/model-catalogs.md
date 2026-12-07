@@ -148,7 +148,7 @@ this is permission to attempt execution, not proof of account access. Missing CL
 authentication failures and unavailable/unknown identities are not covered by
 that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1288-1324#retained_claude_model]
-[src: file: backend/src/api/discussions/streaming.rs:5007-5053#preflight_resolve]
+[src: file: backend/src/api/discussions/streaming.rs:5018-5064#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:1766-1851#preflight_resolve]
 [src: file: backend/src/workflows/steps.rs:1510-1563#preflight_workflow_launch]
 
@@ -218,8 +218,8 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:14737-14868#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:14984-15015#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:14834-14965#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15081-15112#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:462-507#model_reasoning_effort]
 [src: file: backend/src/agents/runner.rs:5828-5856#adapter_task_worker_args]
@@ -261,7 +261,7 @@ when it was not. QPs with no effort or only whitespace keep the old behavior.
 [src: file: backend/src/db/sql/176_discussion_effort_snapshots.sql:1-8#discussion_effort_snapshots]
 [src: file: backend/src/api/discussions/crud.rs:713-735#capture]
 [src: file: backend/src/api/discussions/crud.rs:834-842#UnresolvedQuickPromptEffort]
-[src: file: backend/src/api/discussions/streaming.rs:4923-4976#for_run]
+[src: file: backend/src/api/discussions/streaming.rs:4934-4987#for_run]
 [src: file: backend/src/db/discussion_effort.rs:56-76#for_run]
 
 These snapshots are local execution state, not a portable QP setting. Exporting

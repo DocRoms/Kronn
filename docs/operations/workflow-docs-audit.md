@@ -65,7 +65,7 @@ shorter than 32 characters and reworded, a part of it without a digit and
 in one case, or in a sensitive file over 4 MiB, which is read by lines only),
 is reported and not blocked. A step
 cancelled or stopped by a guard while it runs is not audited at all
-(KT-1796). [src: file: backend/src/core/docs_write_filter.rs:127-163#possible_secret_lines] [src: file: backend/src/workflows/runner.rs:32-60#possible_secrets_report] [src: file: frontend/src/lib/docsPossibleSecrets.ts:49-54#runPossibleSecrets]
+(KT-1796). [src: file: backend/src/core/docs_write_filter.rs:127-163#possible_secret_lines] [src: file: backend/src/workflows/runner.rs:63-91#possible_secrets_report] [src: file: frontend/src/lib/docsPossibleSecrets.ts:49-54#runPossibleSecrets]
 Unchanged content that was already modified, staged or untracked before the
 step is outside this audit. Changes committed during the step are still checked.
 In a changed document, only the lines the step added are checked: a line the
@@ -92,7 +92,7 @@ the step, clear its condition action and stop normal workflow continuation.
 The persisted step output names the paths and detection reasons without
 copying suspected credentials. Files and index entries remain available for
 inspection. An incomplete snapshot prevents the agent launch; an incomplete
-post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:17-26#fail_document_audit] [src: file: backend/src/workflows/runner.rs:2886-2893#preparation_error] [src: file: backend/src/workflows/runner.rs:3117-3184#audit_docs_writes]
+post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:44-53#fail_document_audit] [src: file: backend/src/workflows/runner.rs:2919-2926#preparation_error] [src: file: backend/src/workflows/runner.rs:3117-3184#audit_docs_writes]
 
 Explicit failure compensation and workspace hooks keep their existing
 behavior. This audit is a post-step check, not a sandbox: it cannot undo an
