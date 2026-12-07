@@ -3212,10 +3212,25 @@ export const workflows = {
   /** Delete a batch workflow run AND all its child discussions atomically.
    *  Returns the count of discussions actually deleted. */
   deleteBatchRun: (runId: string) =>
-    api<{ run_id: string; discussions_deleted: number }>('DELETE', `/workflow-runs/${runId}`),
+    // KT-2209 — `kept_worktrees` / `kept_branches` (absent when empty): each
+    // child worktree or branch left on disk, with why; `notes`: what releasing
+    // a child's finished task checkouts says otherwise.
+    api<{
+      run_id: string;
+      discussions_deleted: number;
+      kept_worktrees?: string[];
+      kept_branches?: string[];
+      notes?: string[];
+    }>('DELETE', `/workflow-runs/${runId}`),
   /** Re-run the durable agent+tier+connection matrix with today's model mapping. */
   retryBatchRun: (runId: string) =>
     api<BatchRunResponse>('POST', `/workflow-runs/${runId}/retry`),
+  /** KT-2209 — « Stop the batch »: its running agents are stopped and no
+   *  pending child is admitted afterwards. */
+  stopBatchRun: (runId: string) =>
+    api<{ run_cancelled: boolean; child_discs_cancelled: number }>(
+      'POST', `/workflow-runs/${runId}/cancel`, {}
+    ),
   /** Rankings + independent human/AI quality evaluations for a Compare run. */
   getBatchCompareDetails: (runId: string) =>
     api<BatchCompareDetails>('GET', `/workflow-runs/${runId}/compare-details`),

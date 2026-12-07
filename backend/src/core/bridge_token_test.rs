@@ -723,6 +723,31 @@ fn a_trigger_naming_no_project_gets_the_bound_one() {
         .is_none());
 }
 
+/// KT-2209 — the body an older bridge sends to `qp_run` / `qp_batch_run`
+/// under a token (`{qp_id, fallback_project_id}`) is admitted when the
+/// fallback is the token's project, and refused when it names another.
+#[test]
+fn a_qp_launch_fallback_project_is_bounded_to_the_token_project() {
+    let grant = grant(&["a-room"]);
+    for pattern in ["/api/mcp/qp-run", "/api/mcp/qp-batch-run"] {
+        let route = route("POST", pattern);
+        let admit = |fallback: &str| {
+            let raw = json!({"qp_id": "a-qp", "fallback_project_id": fallback});
+            let body = prepare_body(route, Some("p1"), Some(&raw))
+                .map_err(|refusal| refusal.0)?
+                .unwrap_or(raw);
+            let ids = collect_ids(route, &[], None, Some(&body)).map_err(|refusal| refusal.0)?;
+            assert!(
+                has(&ids, Kind::Project, fallback),
+                "{pattern}: the fallback is a project id"
+            );
+            authorize(&grant, route, Some("p1"), &ids, world).map_err(|refusal| refusal.0)
+        };
+        assert_eq!(admit("p1"), Ok(()), "{pattern}: own project");
+        assert!(admit("p2").is_err(), "{pattern}: another project");
+    }
+}
+
 // ─── Authorization ──────────────────────────────────────────────────────────
 
 #[test]

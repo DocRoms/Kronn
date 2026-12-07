@@ -469,6 +469,15 @@ async fn execute_batch_quick_prompt_step_with_budget(
              Either attach the QP to a project, or switch back to Direct mode.",
         );
     }
+    // KT-2209 — the project is a git repository whose default branch exists:
+    // checked before any child is stored, as the HTTP and MCP launches do.
+    if let (true, Some(project)) = (workspace_mode == "Isolated", qp.project_id.as_deref()) {
+        if let Err(error) =
+            crate::api::quick_prompts::isolated_base_resolves(&state, project, None).await
+        {
+            return fail(step, start, error);
+        }
+    }
 
     // Render the QP template for each item. Two item shapes are supported:
     //   • JSON object — its fields map onto the QP's `{{var}}` placeholders by
@@ -660,6 +669,7 @@ async fn execute_batch_quick_prompt_step_with_budget(
                     language: "fr".into(),
                     workspace_mode: workspace_mode_for_tx,
                     chain_prompt_ids: chain_prompt_ids_for_tx,
+                    base_branch: None,
                     chain_batch_items: chain_batch_items_for_tx,
                     group_concurrency_limit: Some(group_concurrency_limit_for_tx),
                 },
@@ -2170,6 +2180,72 @@ mod tests {
             exec_agent_lines: vec![],
             sub_workflow_variables: std::collections::HashMap::new(),
         }
+    }
+
+    /// KT-2209 — an Isolated step on a project that is not a git repository
+    /// fails before any child is stored, as the HTTP and MCP launches refuse.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_isolated_batch_step_on_a_non_git_project_stores_no_child() {
+        let state = e2e_state();
+        let plain = tempfile::tempdir().unwrap();
+        // git searches upward for a repository: a temp dir inside a checkout
+        // (as on the integration host) would make this folder look like one. A
+        // `.git` file pointing at nothing stops that search.
+        std::fs::write(plain.path().join(".git"), "gitdir: missing-repository\n").unwrap();
+        let path = plain.path().to_string_lossy().into_owned();
+        let qp = seed_qp(&state).await;
+        let qp_id = qp.id.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, path, created_at, updated_at)
+                     VALUES ('p-plain', 'Plain', ?1, 'now', 'now')",
+                    [&path],
+                )?;
+                conn.execute(
+                    "UPDATE quick_prompts SET project_id = 'p-plain' WHERE id = ?1",
+                    [&qp_id],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let parent_run_id = seed_parent_run(&state).await;
+        let mut step = batch_step(&qp.id, false);
+        step.batch_workspace_mode = Some("Isolated".into());
+
+        let outcome = execute_batch_quick_prompt_step(
+            &step,
+            &parent_run_id,
+            state.clone(),
+            &TemplateContext::new(),
+        )
+        .await;
+
+        assert_eq!(
+            outcome.result.status,
+            RunStatus::Failed,
+            "{}",
+            outcome.result.output
+        );
+        assert!(
+            outcome.result.output.contains("Isolated needs a commit"),
+            "{}",
+            outcome.result.output
+        );
+        let children = state
+            .db
+            .with_conn(|conn| {
+                Ok(
+                    conn.query_row("SELECT COUNT(*) FROM discussions", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(children, 0, "no child was stored");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -58,7 +58,7 @@ import { NewDiscussionForm } from '../components/NewDiscussionForm';
 import type { NewDiscConfig } from '../components/NewDiscussionForm';
 import { AgentQuestionForm } from '../components/AgentQuestionForm';
 import { parseAgentQuestions } from '../lib/agent-question-parse';
-import { userError } from '../lib/userError';
+import { refusalMessage, userError } from '../lib/userError';
 import { archiveDiscussionWithUndo } from '../lib/archiveDiscussion';
 import { getDeployedVersion, setDeployedVersion } from '../lib/qp-improver-banner';
 import { sanitizeQpImproverPayload } from '../lib/qp-improver-sanitize';
@@ -110,6 +110,11 @@ import {
 import { inertAgentMentions, inertMentionsFor } from '../lib/agentDelegation';
 import { externalConnectionForDiscussion } from '../lib/externalAgentIdentity';
 import { safeGetItem, safeSetItem } from '../lib/safeStorage';
+import {
+  BATCH_CHILD_RUNNING, batchDeleteRefusal, batchDeleteToast, pruneLiveRuns, stopBatch, withRun,
+  withoutRun,
+} from '../lib/batchDelete';
+import { ApiRequestError } from '../lib/apiRequestError';
 import { receiveRunFrame, receiveRunSnapshot, type AgentRunProgressFrame, type ReplyIds } from '../lib/agentRunProgress';
 
 type LoadedDiscussion = Discussion
@@ -670,6 +675,8 @@ export function DiscussionsPage({
     } catch { return new Set(['__contacts__']); }
   });
   const [openBatchRuns, setOpenBatchRuns] = useState<Set<string>>(() => new Set());
+  // KT-2209 — batches whose delete was refused while a child's work ran.
+  const [liveBatchRunIds, setLiveBatchRunIds] = useState<ReadonlySet<string>>(() => new Set());
   const [orchState, setOrchState] = useState<Record<string, {
     active: boolean;
     round: number | string;
@@ -857,6 +864,11 @@ export function DiscussionsPage({
         console.warn('Failed to load batch run summaries:', e);
       });
   }, []);
+  // KT-2209 — a batch that a refresh shows ended (or gone) with no child's
+  // work live no longer offers « Stop the batch ».
+  useEffect(() => {
+    setLiveBatchRunIds(prev => pruneLiveRuns(prev, batchSummaries));
+  }, [batchSummaries]);
   const reconcileLoadedDiscussion = useCallback((disc: LoadedDiscussion) => {
     setLoadedDiscussions(prev => ({ ...prev, [disc.id]: disc }));
     setInterruptedStreams(previous => {
@@ -2353,7 +2365,10 @@ export function DiscussionsPage({
         profile_ids: config.profileIds.length > 0 ? config.profileIds : undefined,
         ...(config.directiveIds.length > 0 ? { directive_ids: config.directiveIds } : {}),
         workspace_mode: config.workspaceMode === 'Isolated' ? 'Isolated' : undefined,
-        base_branch: config.workspaceMode === 'Isolated' ? config.baseBranch : undefined,
+        // KT-2209 — left empty, the backend starts from the project's default branch.
+        base_branch: config.workspaceMode === 'Isolated' && config.baseBranch.trim()
+          ? config.baseBranch.trim()
+          : undefined,
         tier: config.tier !== 'default' ? config.tier : undefined,
         // KT-1994 — the picker's « Personnalisé »: an exact model that wins over the tier.
         ...(config.model ? { model: config.model } : {}),
@@ -2364,7 +2379,9 @@ export function DiscussionsPage({
         no_agent: config.launchAgentNow ? undefined : true,
       });
     } catch (e) {
-      toast(userError(e), 'error');
+      // KT-2209 — a refused creation (an Isolated worktree that cannot be
+      // made, a path in its reason) is shown whole.
+      toast(refusalMessage(e), 'error');
       return;
     }
     setShowNewDiscussion(false);
@@ -4186,24 +4203,47 @@ export function DiscussionsPage({
           onStopDiscussion={handleDiscStop}
           batchSummaries={batchSummaries}
           onNavigateWorkflow={(workflowId) => onNavigate('workflows', { workflowId })}
+          liveBatchRunIds={liveBatchRunIds}
           onDeleteBatch={async (runId, count) => {
             try {
               const res = await workflowsApi.deleteBatchRun(runId);
-              toast(tp('disc.batchDeletedToast', res.discussions_deleted), 'success');
+              const done = batchDeleteToast(res, t, tp);
+              toast(done.message, done.kind, { persistent: done.persistent });
               setOpenBatchRuns(prev => {
                 const next = new Set(prev);
                 next.delete(runId);
                 return next;
               });
+              setLiveBatchRunIds(prev => withoutRun(prev, runId));
               refetchDiscussions();
               refetchBatchSummaries();
             } catch (e) {
-              toast(t('disc.batchDeleteError', userError(e)), 'error');
+              // KT-2209 — the refusal names the child and why: shown whole,
+              // with « Stop the batch » named when a child's work still runs,
+              // and that action offered in the batch menu from now on.
+              const code = e instanceof ApiRequestError ? e.code : undefined;
+              toast(batchDeleteRefusal(refusalMessage(e), code, t), 'error');
+              if (code === BATCH_CHILD_RUNNING) {
+                setLiveBatchRunIds(prev => withRun(prev, runId));
+                refetchBatchSummaries();
+              }
               // Touch `count` so the linter accepts it — useful for future
               // optimistic-UI fallbacks if we want to roll back a fake removal.
               void count;
             }
           }}
+          onStopBatch={(runId) => stopBatch(runId, {
+            stop: workflowsApi.stopBatchRun,
+            toast: (message, kind) => toast(message, kind),
+            // KT-2209 — Stop answered: the item comes back only if the next
+            // summary still shows a child's work live.
+            forget: (stopped) => setLiveBatchRunIds(prev => withoutRun(prev, stopped)),
+            refresh: () => {
+              refetchDiscussions();
+              refetchBatchSummaries();
+            },
+            t,
+          })}
           onRetryBatch={async (oldRunId, qpId, discIds) => {
             // The backend owns replay semantics: it reads every durable child
             // target (agent+tier+connection), resolves today's model for that
@@ -4234,7 +4274,8 @@ export function DiscussionsPage({
               refetchBatchSummaries();
               void qpId; // retained in the sidebar callback for compatibility.
             } catch (e) {
-              toast(t('disc.batchRetryError', userError(e)), 'error');
+              // KT-2209 — a refused retry (its base no longer resolves) is shown whole.
+              toast(t('disc.batchRetryError', refusalMessage(e)), 'error');
             }
           }}
           onReviewBatch={openBatchReview}

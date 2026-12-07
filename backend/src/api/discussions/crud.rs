@@ -554,11 +554,47 @@ pub async fn create(
         }
     }
 
+    // KT-2209 — the workspace is checked as a Quick Prompt batch's is: exactly
+    // `Direct` or `Isolated` (an unknown or padded mode used to be stored as
+    // is, and then ran in the main checkout), Isolated needs a project, and
+    // `base_branch` only means something with Isolated. A review sets its own.
+    if req.review_head.is_none() && req.review_base.is_none() {
+        match crate::api::quick_prompts::batch_workspace(
+            req.workspace_mode.as_deref(),
+            req.base_branch.as_deref(),
+            req.project_id.as_deref(),
+        ) {
+            Ok((mode, base_branch)) => {
+                req.workspace_mode = Some(mode);
+                req.base_branch = base_branch;
+            }
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::Validation, error)),
+        }
+    }
+
     // KT-1645 — a review (any discussion naming a commit) gets its own detached
     // worktree before anything is stored; a refusal fails the creation, it never
     // degrades to the project's main checkout.
     let review_workspace = if req.review_head.is_some() || req.review_base.is_some() {
         match provision_review_workspace(&state, &req, &discussion_id).await {
+            Ok(workspace) => Some(workspace),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(ApiErrorCode::Validation, error));
+            }
+        }
+    } else {
+        None
+    };
+
+    // KT-2209 — an Isolated discussion of a project gets its worktree before
+    // anything is stored. A worktree that cannot be made fails the creation:
+    // the person sees why, and no agent starts in the project's main checkout
+    // (it used to be logged and the discussion kept without one).
+    let isolated_workspace = if review_workspace.is_none()
+        && req.workspace_mode.as_deref() == Some("Isolated")
+        && req.project_id.is_some()
+    {
+        match provision_isolated_workspace(&state, &req, &discussion_id).await {
             Ok(workspace) => Some(workspace),
             Err(error) => {
                 return Json(ApiResponse::err_coded(ApiErrorCode::Validation, error));
@@ -621,7 +657,6 @@ pub async fn create(
     } else {
         req.workspace_mode.unwrap_or_else(|| "Direct".into())
     };
-    let base_branch = req.base_branch;
 
     let mut initial_participants = vec![req.agent.clone()];
     for target in &req.initial_targets {
@@ -666,8 +701,11 @@ pub async fn create(
         archived: false,
         pinned: false,
         workspace_mode: workspace_mode.clone(),
-        workspace_path: review_workspace.as_ref().map(|w| w.path.clone()),
-        worktree_branch: None,
+        workspace_path: review_workspace
+            .as_ref()
+            .map(|w| w.path.clone())
+            .or_else(|| isolated_workspace.as_ref().map(|w| w.path.clone())),
+        worktree_branch: isolated_workspace.as_ref().map(|w| w.branch.clone()),
         summary_cache: None,
         summary_up_to_msg_idx: None,
         summary_strategy: default_summary_strategy,
@@ -756,76 +794,29 @@ pub async fn create(
         })
         .await
     {
-        Ok(discussion) => {
-            // If workspace_mode is "Isolated", create a worktree
-            if workspace_mode == "Isolated" {
-                if let Some(ref pid) = discussion.project_id {
-                    let pid = pid.clone();
-                    let project = state
-                        .db
-                        .with_conn(move |conn| crate::db::projects::get_project(conn, &pid))
-                        .await
-                        .ok()
-                        .flatten();
-
-                    if let Some(project) = project {
-                        let resolved = crate::core::scanner::resolve_host_path(&project.path);
-                        let repo_path = std::path::Path::new(&resolved);
-
-                        let project_slug = &project.name;
-                        let discussion_slug = &discussion.title;
-                        let branch = base_branch.as_deref().unwrap_or("main");
-
-                        match crate::core::worktree::create_discussion_worktree(
-                            repo_path,
-                            project_slug,
-                            discussion_slug,
-                            branch,
-                        ) {
-                            Ok(info) => {
-                                let disc_id = discussion.id.clone();
-                                let wp = info.path.clone();
-                                let wb = info.branch.clone();
-                                if let Err(e) = state
-                                    .db
-                                    .with_conn(move |conn| {
-                                        crate::db::discussions::update_discussion_workspace(
-                                            conn, &disc_id, &wp, &wb,
-                                        )
-                                    })
-                                    .await
-                                {
-                                    tracing::error!("Failed to update discussion workspace: {e}");
-                                }
-
-                                // Return the updated discussion
-                                let disc_id = discussion.id.clone();
-                                if let Ok(Some(updated)) = state
-                                    .db
-                                    .with_conn(move |conn| {
-                                        crate::db::discussions::get_discussion(conn, &disc_id)
-                                    })
-                                    .await
-                                {
-                                    return Json(ApiResponse::ok(updated));
-                                }
-                            }
-                            Err(e) => {
-                                tracing::error!(
-                                    "Failed to create worktree for discussion {}: {}",
-                                    discussion.id,
-                                    e
-                                );
-                                // Discussion is still created in Direct mode — don't fail the whole request
-                            }
-                        }
-                    }
+        Ok(discussion) => Json(ApiResponse::ok(discussion)),
+        Err(e) => {
+            // An Isolated worktree made for this creation has no discussion to
+            // belong to either. One that existed before is not this
+            // creation's to remove. git runs off the async runtime (KT-2084).
+            if let Some(workspace) = isolated_workspace.filter(|w| w.fresh) {
+                let removed = tokio::task::spawn_blocking(move || {
+                    crate::core::worktree::remove_discussion_worktree(
+                        std::path::Path::new(&workspace.repo_path),
+                        &workspace.path,
+                        workspace.new_branch.then_some(workspace.branch.as_str()),
+                    )
+                })
+                .await
+                .unwrap_or_else(|error| Err(format!("the removal task failed: {error}")));
+                if let Err(cleanup) = removed {
+                    tracing::warn!(
+                        "Failed to remove the worktree of discussion {}: {}",
+                        discussion_id,
+                        cleanup
+                    );
                 }
             }
-
-            Json(ApiResponse::ok(discussion))
-        }
-        Err(e) => {
             // The review's worktree has no discussion to belong to: remove it.
             if let Some(workspace) = &review_workspace {
                 if let Err(cleanup) = crate::core::worktree::remove_discussion_worktree(
@@ -920,6 +911,96 @@ async fn provision_review_workspace(
         path: worktree.path,
         repo_path: resolved.to_string_lossy().into_owned(),
     })
+}
+
+/// The worktree and branch an Isolated discussion runs in.
+struct IsolatedWorkspace {
+    path: String,
+    branch: String,
+    repo_path: String,
+    /// Made by this creation, not handed back from an earlier one.
+    fresh: bool,
+    /// Its branch too: only then does a rollback delete the branch.
+    new_branch: bool,
+}
+
+/// KT-2209 — make an Isolated discussion's worktree and branch, from
+/// `base_branch` or else the project's default branch. Any refusal is an
+/// `Err` the creation returns: the discussion is never kept without its
+/// worktree, which would leave its agent the project's main checkout.
+async fn provision_isolated_workspace(
+    state: &AppState,
+    req: &CreateDiscussionRequest,
+    discussion_id: &str,
+) -> Result<IsolatedWorkspace, String> {
+    let Some(project_id) = req.project_id.clone() else {
+        return Err("An Isolated discussion needs a project".into());
+    };
+    let project = state
+        .db
+        .with_conn(move |conn| crate::db::projects::get_project(conn, &project_id))
+        .await
+        .map_err(|e| format!("DB error: {e}"))?
+        .ok_or_else(|| "Project not found".to_string())?;
+    let named_base = match req
+        .base_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+    {
+        Some(base) => {
+            // A branch, tag or `origin/<branch>`: a revision like `HEAD~1` is
+            // no branch name, and is refused (KT-2209).
+            crate::core::lane_git::check_branch_name(base)
+                .map_err(|e| format!("Invalid base_branch: {e}"))?;
+            Some(base.to_string())
+        }
+        None => None,
+    };
+    // Two discussions may share a title: the id keeps their worktrees and
+    // branches apart, and a title with no letter still names a branch.
+    let slug = crate::core::worktree::dispatch_worktree_slug(&req.title, discussion_id);
+    // git runs on a blocking thread, never on the async runtime (KT-2084).
+    tokio::task::spawn_blocking(move || {
+        let resolved = crate::core::scanner::resolve_host_path(&project.path);
+        let repo_path = std::path::Path::new(&resolved);
+        let named = named_base.is_some();
+        let base =
+            named_base.unwrap_or_else(|| crate::core::worktree::default_worktree_base(repo_path));
+        // What the create itself did (KT-2209): a rollback removes only a
+        // checkout it added, never one it found.
+        let made = crate::core::worktree::create_discussion_worktree_made(
+            repo_path,
+            &project.name,
+            &slug,
+            &base,
+        )
+        .map_err(|e| {
+            format!(
+                "Cannot create the worktree of this Isolated discussion from `{base}`: {e}. \
+                 Kronn does not run it in the project's main checkout."
+            )
+        })?;
+        let (info, fresh, new_branch) = (made.info, made.added, made.branch_created);
+        // A worktree handed back from before started from whatever it started
+        // from: never passed off as one made from the base asked for.
+        if named && !fresh {
+            return Err(format!(
+                "A worktree already exists at {} for this discussion: it was not made from \
+                 `{base}`. Remove it, then retry.",
+                info.path
+            ));
+        }
+        Ok(IsolatedWorkspace {
+            path: info.path,
+            branch: info.branch,
+            repo_path: resolved.to_string_lossy().into_owned(),
+            fresh,
+            new_branch: fresh && new_branch,
+        })
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("the worktree task failed: {error}")))
 }
 
 pub use crate::api::disc_git::{release_review_worktree, sweep_archived_review_worktrees};
@@ -1413,15 +1494,773 @@ async fn delete_discussion_and_worktree(
     Ok(outcome)
 }
 
+/// DELETE /api/workflow-runs/:run_id — KT-2209: a batch's delete
+/// (`workflows::delete_batch_run`) also removes each child's own worktree and
+/// branch, as the delete of one discussion does. An Isolated child has one
+/// since its first dispatch; without this, a batch of 50 left 50 checkouts
+/// and 50 `kronn/*` branches behind.
+///
+/// Every refusal comes before anything changes: a run that is no batch, a
+/// child whose agent or command runs, a worktree a workflow run uses or that
+/// holds unsaved work, an unfinished task execution. Only then are finished
+/// task checkouts released (a refusal past that point says which were), and
+/// the rows deleted in one transaction that judges everything once more.
+pub async fn delete_batch_run_and_worktrees(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+) -> Json<ApiResponse<crate::api::workflows::DeletedBatchResponse>> {
+    let conflict = |refusal| Json(ApiResponse::err_coded(ApiErrorCode::Conflict, refusal));
+    let running = |refusal| {
+        Json(ApiResponse::err_coded(
+            ApiErrorCode::BatchChildRunning,
+            refusal,
+        ))
+    };
+    let internal = |error: String| Json(ApiResponse::err_coded(ApiErrorCode::Internal, error));
+    if let Some((code, refusal)) = crate::api::workflows::batch_run_refusal(
+        &state,
+        &run_id,
+        "This run is not a batch: delete it from its workflow.",
+    )
+    .await
+    {
+        return Json(ApiResponse::err_coded(code, refusal));
+    }
+    // A first look, from the rows alone: a child whose work runs refuses at once.
+    let facts = match BatchDeleteFacts::read_from(&state.db, &run_id).await {
+        Ok(facts) => facts,
+        Err(error) => {
+            return internal(format!(
+                "this batch cannot be checked before its delete: {error}"
+            ))
+        }
+    };
+    if let Some(refusal) = facts.live_agent(&state) {
+        return running(refusal);
+    }
+    #[cfg(test)]
+    run_batch_delete_hook(&run_id, BatchDeletePhase::BeforeStartLocks).await;
+    // Under every child's start lock (the one a dispatch takes to make its
+    // worktree and for its last check before its agent starts), everything is
+    // read and judged again: an agent that passed its check is refused here,
+    // one that checks later finds its row gone, and no worktree is made or
+    // re-attached meanwhile.
+    let mut ids: Vec<String> = facts
+        .children
+        .iter()
+        .map(|child| child.id.clone())
+        .collect();
+    ids.sort();
+    let mut start_locks = Vec::with_capacity(ids.len());
+    for id in &ids {
+        start_locks.push(super::streaming::ProvisioningLock::acquire(id).await);
+    }
+    let facts = match BatchDeleteFacts::read_from(&state.db, &run_id).await {
+        Ok(facts) => facts,
+        Err(error) => {
+            return internal(format!(
+                "this batch cannot be checked before its delete: {error}"
+            ))
+        }
+    };
+    if facts.children.iter().map(|child| &child.id).ne(ids.iter()) {
+        return conflict(BATCH_CHANGED.to_string());
+    }
+    if let Some(refusal) = facts.live_agent(&state) {
+        return running(refusal);
+    }
+    let children: Vec<(String, String)> = facts
+        .children
+        .iter()
+        .map(|child| (child.id.clone(), child.title.clone()))
+        .collect();
+    // The disk is judged off the connection and off the runtime, once.
+    let judged = match tokio::task::spawn_blocking(move || facts.judge()).await {
+        Ok(Ok(judged)) => judged,
+        Ok(Err(refusal)) => return conflict(refusal),
+        Err(error) => return internal(format!("the worktree check failed: {error}")),
+    };
+    #[cfg(test)]
+    run_batch_delete_hook(&run_id, BatchDeletePhase::UnderStartLocks).await;
+    // An unfinished task execution refuses before any checkout is released.
+    let mut releasing = Vec::new();
+    for (id, title) in &children {
+        match crate::api::orchestration::delete_release_preview(&state.db, id).await {
+            Ok(preview) => {
+                if let Some(refusal) = preview.refusal {
+                    return conflict(child_refusal(title, &refusal));
+                }
+                if preview.releases {
+                    releasing.push((id.clone(), title.clone()));
+                }
+            }
+            Err(error) => {
+                return internal(format!(
+                    "the task executions of «{title}» cannot be read: {error}"
+                ))
+            }
+        }
+    }
+    // A child's finished, clean execution checkouts are released, as the
+    // delete of one discussion does; what they keep (a branch) is said. From
+    // here on, a refusal names the children whose checkouts were released.
+    let live_tokens: std::collections::HashSet<String> = state
+        .cancel_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .keys()
+        .cloned()
+        .collect();
+    let mut kept = KeptAfterDelete::default();
+    // Each checkout actually released, named with its child.
+    let mut released: Vec<String> = Vec::new();
+    for (id, title) in &releasing {
+        match crate::api::orchestration::settle_discussion_executions_for_delete_notes(
+            &state.db,
+            id,
+            &live_tokens,
+        )
+        .await
+        {
+            Ok(report) => {
+                let short: String = title.chars().take(60).collect();
+                released.extend(
+                    report
+                        .released
+                        .iter()
+                        .map(|checkout| format!("{checkout} («{short}»)")),
+                );
+                for note in report.notes {
+                    if note.branch_kept {
+                        kept.branches.push(note.text);
+                    } else {
+                        kept.notes.push(note.text);
+                    }
+                }
+                if let Some(refusal) = report.refusal {
+                    return conflict(after_releases(
+                        child_refusal(title, &refusal),
+                        &released,
+                        &kept,
+                    ));
+                }
+            }
+            Err(error) => {
+                return internal(after_releases(
+                    format!("the task executions of «{title}» cannot be read: {error}"),
+                    &released,
+                    &kept,
+                ))
+            }
+        }
+    }
+    // An orphaned checkout the release left behind still holds work.
+    let judged = match judged
+        .with_orphans_after_release(&state.db, &children)
+        .await
+    {
+        Ok(Ok(judged)) => judged,
+        Ok(Err(refusal)) => return conflict(after_releases(refusal, &released, &kept)),
+        Err(error) => {
+            return internal(after_releases(
+                format!("this batch cannot be checked before its delete: {error}"),
+                &released,
+                &kept,
+            ))
+        }
+    };
+    let deleted =
+        crate::api::workflows::delete_batch_run_reading(&state, run_id, move |conn, ids| {
+            WorktreesOfDeleted::read(conn, ids, &judged)
+        })
+        .await;
+    drop(start_locks);
+    match deleted {
+        Ok((summary, worktrees)) => {
+            let removed = worktrees.remove(&state.db).await;
+            kept.worktrees.extend(removed.worktrees);
+            kept.branches.extend(removed.branches);
+            crate::api::workflows::deleted_batch_response(Ok(crate::api::workflows::DeletedBatch {
+                summary,
+                kept_worktrees: kept.worktrees,
+                kept_branches: kept.branches,
+                notes: kept.notes,
+            }))
+        }
+        Err(error) if error.is::<BatchDeleteRefused>() => {
+            conflict(after_releases(error.to_string(), &released, &kept))
+        }
+        Err(error) => Json(ApiResponse::err(after_releases(
+            format!("Failed to delete batch: {error}"),
+            &released,
+            &kept,
+        ))),
+    }
+}
+
+/// [`after_releases`], for the tests that check what a refused batch delete names.
+#[cfg(any(test, feature = "test-support"))]
+pub fn after_releases_for_tests(
+    refusal: String,
+    released: &[String],
+    kept: &KeptAfterDelete,
+) -> String {
+    after_releases(refusal, released, kept)
+}
+
+/// A refusal given once some children's task checkouts were released: it
+/// names each checkout that went (and only those), then what their release
+/// kept or said. Releasing them is all the delete changed before refusing.
+fn after_releases(refusal: String, released: &[String], kept: &KeptAfterDelete) -> String {
+    if released.is_empty() && kept.branches.is_empty() && kept.notes.is_empty() {
+        return refusal;
+    }
+    let mut text = refusal;
+    if !released.is_empty() {
+        text.push_str(&format!(
+            "\nBefore this refusal, these checkouts were released: {}.",
+            released.join("; ")
+        ));
+    }
+    for note in kept.branches.iter().chain(&kept.notes) {
+        text.push('\n');
+        text.push_str(note);
+    }
+    text.push_str("\nNo discussion was deleted and no work was stopped.");
+    text
+}
+
+/// The refusal a batch delete gives while one of its children's agents or
+/// commands runs, with the code `batch_child_running`: the frontend names the
+/// batch menu's « Stop the batch » in the person's language.
+pub const CHILD_AGENT_RUNNING: &str = "its agent or one of its commands is still running.";
+
+/// A child came or went between the delete's first look and its checks.
+const BATCH_CHANGED: &str =
+    "This batch changed while its delete was being checked: nothing was deleted. Retry.";
+
+/// The cancel-registry keys under which work of discussion `id` may be live:
+/// its legacy stream, each of its dispatches, and each of its resume jobs
+/// (a command job runs in the discussion's folder).
+fn discussion_cancel_keys(conn: &rusqlite::Connection, id: &str) -> anyhow::Result<Vec<String>> {
+    let keys = conn
+        .prepare(
+            "SELECT ?1
+             UNION SELECT id FROM agent_dispatch_jobs WHERE discussion_id = ?1
+             UNION SELECT 'agent-job:' || id FROM agent_resume_jobs WHERE discussion_id = ?1",
+        )?
+        .query_map([id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(keys)
+}
+
+/// The first child (title, its cancel keys) whose work is live: a token
+/// registered under one of its keys, or an agent runtime registered under one.
+fn live_agent_refusal(state: &AppState, children: &[(String, Vec<String>)]) -> Option<String> {
+    let tokens = state
+        .cancel_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let runtimes = state
+        .agent_runtime_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    children
+        .iter()
+        .find(|(_, keys)| {
+            keys.iter()
+                .any(|key| tokens.contains_key(key) || runtimes.contains(key))
+        })
+        .map(|(title, _)| child_refusal(title, CHILD_AGENT_RUNNING))
+}
+
+/// KT-2209 — where a test hook runs in a batch delete.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum BatchDeletePhase {
+    /// After the first look, before the start locks.
+    BeforeStartLocks,
+    /// Under the start locks, after the last live and disk checks, before
+    /// anything is released, cancelled or deleted.
+    UnderStartLocks,
+}
+
+#[cfg(test)]
+pub(crate) static BATCH_DELETE_HOOKS: std::sync::LazyLock<
+    std::sync::Mutex<
+        std::collections::HashMap<(String, BatchDeletePhase), super::streaming::AfterWorktreeMade>,
+    >,
+> = std::sync::LazyLock::new(Default::default);
+
+#[cfg(test)]
+async fn run_batch_delete_hook(run_id: &str, phase: BatchDeletePhase) {
+    let hook = BATCH_DELETE_HOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&(run_id.to_string(), phase));
+    if let Some(hook) = hook {
+        hook().await;
+    }
+}
+
+/// KT-2209 — the deleting transaction refused: something changed in a child
+/// since the handler's checks. Nothing was deleted.
+#[derive(Debug)]
+struct BatchDeleteRefused(String);
+
+impl std::fmt::Display for BatchDeleteRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BatchDeleteRefused {}
+
+/// KT-2209 — a refusal about one child, named by its title: short enough for
+/// the person to read it whole.
+fn child_refusal(title: &str, reason: &str) -> String {
+    let title: String = title.chars().take(60).collect();
+    format!("«{title}» cannot be deleted: {reason}")
+}
+
+/// KT-2209 — one child of a batch about to be deleted, as read from its row.
+struct BatchChild {
+    id: String,
+    title: String,
+    /// Its own worktree, if it has one that is no task execution's checkout.
+    own: Option<OwnWorktree>,
+    /// The keys its live work would be registered under: an agent or a
+    /// command found under one may write in `own`.
+    cancel_keys: Vec<String>,
+}
+
+/// KT-2209 — what a batch delete is judged on, read on the connection so that
+/// no disk is touched while it is held.
+struct BatchDeleteFacts {
+    children: Vec<BatchChild>,
+    /// Active workflow runs and the worktree each works in.
+    active_runs: Vec<(String, String)>,
+    /// Every discussion's worktree (id, path).
+    worktree_rows: Vec<(String, String)>,
+}
+
+impl BatchDeleteFacts {
+    async fn read_from(db: &crate::db::Database, run_id: &str) -> anyhow::Result<Self> {
+        let run_id = run_id.to_string();
+        db.with_conn(move |conn| Self::read(conn, &run_id)).await
+    }
+
+    fn read(conn: &rusqlite::Connection, run_id: &str) -> anyhow::Result<Self> {
+        let rows = conn
+            .prepare("SELECT id, title FROM discussions WHERE workflow_run_id = ?1 ORDER BY id")?
+            .query_map([run_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut children = Vec::new();
+        for (id, title) in rows {
+            children.push(BatchChild {
+                own: own_worktree_of(conn, &id)?,
+                cancel_keys: discussion_cancel_keys(conn, &id)?,
+                id,
+                title,
+            });
+        }
+        let pairs = |query: &str| -> anyhow::Result<Vec<(String, String)>> {
+            Ok(conn
+                .prepare(query)?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        Ok(Self {
+            children,
+            active_runs: pairs(ACTIVE_RUN_WORKTREES)?,
+            worktree_rows: pairs(DISCUSSION_WORKTREES)?,
+        })
+    }
+
+    /// A child whose agent or command still runs: its worktree is never
+    /// judged, nor removed, while a process may be writing in it. The person
+    /// stops the batch, then deletes it.
+    fn live_agent(&self, state: &AppState) -> Option<String> {
+        let children: Vec<(String, Vec<String>)> = self
+            .children
+            .iter()
+            .map(|child| (child.title.clone(), child.cancel_keys.clone()))
+            .collect();
+        live_agent_refusal(state, &children)
+    }
+
+    /// What the delete of each child alone would refuse for its worktree: a
+    /// workflow run still works in it, or it holds unsaved work. One worktree
+    /// another discussion shares is kept whatever it holds; one two children
+    /// share is judged and removed once. Runs git: blocking.
+    fn judge(self) -> Result<JudgedBatch, String> {
+        let batch: std::collections::HashSet<String> =
+            self.children.iter().map(|child| child.id.clone()).collect();
+        let mut judged = JudgedBatch {
+            children: Vec::new(),
+            active_run_ids: self.active_runs.iter().map(|(id, _)| id.clone()).collect(),
+            worktree_row_ids: self
+                .worktree_rows
+                .iter()
+                .map(|(id, _)| id.clone())
+                .collect(),
+        };
+        let mut removed: Vec<String> = Vec::new();
+        for child in self.children {
+            let mut verdict = JudgedChild {
+                id: child.id.clone(),
+                own: None,
+                own_path: child.own.as_ref().map(|own| own.path.clone()),
+                orphans: Vec::new(),
+            };
+            if let Some(own) = child.own {
+                if let Some((run, _)) = self
+                    .active_runs
+                    .iter()
+                    .find(|(_, path)| same_worktree(path, &own.path))
+                {
+                    return Err(child_refusal(
+                        &child.title,
+                        &format!(
+                            "workflow run {run} is still working in its worktree. Retry once it has finished."
+                        ),
+                    ));
+                }
+                let shared = self.worktree_rows.iter().any(|(id, path)| {
+                    id != &child.id
+                        && !batch.contains(id.as_str())
+                        && same_worktree(path, &own.path)
+                });
+                let twin = removed.iter().any(|path| same_worktree(path, &own.path));
+                if !shared && !twin {
+                    if let Some(reason) = unsaved_work_refusal(&own) {
+                        return Err(child_refusal(&child.title, &reason));
+                    }
+                    removed.push(own.path.clone());
+                    verdict.own = Some(own);
+                }
+            }
+            judged.children.push(verdict);
+        }
+        Ok(judged)
+    }
+}
+
+const ACTIVE_RUN_WORKTREES: &str =
+    "SELECT id, workspace_path FROM workflow_runs WHERE workspace_path IS NOT NULL
+        AND status IN ('Pending', 'Running', 'WaitingApproval', 'WaitingQuota')
+      ORDER BY id";
+
+const DISCUSSION_WORKTREES: &str = "SELECT id, workspace_path FROM discussions
+      WHERE workspace_path IS NOT NULL AND workspace_path != '' ORDER BY id";
+
+/// KT-2209 — one child as the batch delete judged it under the locks.
+struct JudgedChild {
+    id: String,
+    /// Its worktree, to remove once its row is gone: `None` when it has none,
+    /// another discussion outside the batch shares it, or an earlier child of
+    /// the batch is removing the same one.
+    own: Option<OwnWorktree>,
+    /// The worktree its row named when judged.
+    own_path: Option<String>,
+    /// Its orphaned checkouts' paths once the release ran: none holds work.
+    orphans: Vec<String>,
+}
+
+/// KT-2209 — a batch as its delete judged it, for the deleting transaction to
+/// check against with no disk look: anything changed since refuses.
+struct JudgedBatch {
+    children: Vec<JudgedChild>,
+    active_run_ids: std::collections::HashSet<String>,
+    worktree_row_ids: std::collections::HashSet<String>,
+}
+
+impl JudgedBatch {
+    /// Read the children's orphaned checkouts once the release ran, then look
+    /// at the disk off the connection: one still there holds work, and
+    /// refuses, as the delete of one discussion does.
+    async fn with_orphans_after_release(
+        mut self,
+        db: &crate::db::Database,
+        children: &[(String, String)],
+    ) -> anyhow::Result<Result<Self, String>> {
+        let lookup = children.to_vec();
+        let orphans = db
+            .with_conn(move |conn| {
+                lookup
+                    .into_iter()
+                    .map(|(id, title)| {
+                        let paths: Vec<String> =
+                            crate::db::discussion_workspaces::orphaned_checkouts_of_discussion(
+                                conn, &id,
+                            )?
+                            .into_iter()
+                            .map(|orphan| orphan.canonical_path.unwrap_or_default())
+                            .collect();
+                        Ok((id, title, paths))
+                    })
+                    .collect::<anyhow::Result<Vec<_>>>()
+            })
+            .await?;
+        let held = tokio::task::spawn_blocking({
+            let orphans = orphans.clone();
+            move || {
+                orphans.iter().find_map(|(_, title, paths)| {
+                    paths
+                        .iter()
+                        .find(|path| crate::core::scanner::resolve_host_path(path).exists())
+                        .map(|path| {
+                            child_refusal(
+                                title,
+                                &format!(
+                                    "an orphaned worker checkout still holds work at {path}: retry once it is saved or released"
+                                ),
+                            )
+                        })
+                })
+            }
+        })
+        .await
+        .unwrap_or_else(|error| Some(format!("the orphaned checkout check failed: {error}")));
+        if let Some(refusal) = held {
+            return Ok(Err(refusal));
+        }
+        for (id, _, paths) in orphans {
+            if let Some(child) = self.children.iter_mut().find(|child| child.id == id) {
+                child.orphans = paths;
+            }
+        }
+        Ok(Ok(self))
+    }
+}
+
+/// The name a worktree's folder has: two paths naming one folder end in it.
+fn folder_name(path: &str) -> Option<std::ffi::OsString> {
+    std::path::Path::new(path)
+        .file_name()
+        .map(std::ffi::OsStr::to_os_string)
+}
+
+/// KT-2209 — the own worktrees of discussions about to be deleted together (a
+/// batch's children), read from their rows before they go.
+#[derive(Debug, Default)]
+pub struct WorktreesOfDeleted(Vec<(String, OwnWorktree)>);
+
+impl WorktreesOfDeleted {
+    /// Read in the deleting transaction, before the rows are deleted, with no
+    /// disk look (KT-2209): anything that changed in a child since `judged`
+    /// (an execution, an orphaned checkout, its worktree, a workflow run in a
+    /// worktree of the batch) refuses the whole delete, before any row goes.
+    fn read(
+        conn: &rusqlite::Connection,
+        ids: &[String],
+        judged: &JudgedBatch,
+    ) -> anyhow::Result<Self> {
+        let refuse = |id: &str, reason: &str| -> anyhow::Error {
+            let title: String = conn
+                .query_row("SELECT title FROM discussions WHERE id = ?1", [id], |row| {
+                    row.get(0)
+                })
+                .unwrap_or_else(|_| id.to_string());
+            BatchDeleteRefused(child_refusal(&title, reason)).into()
+        };
+        if judged.children.iter().map(|child| &child.id).ne(ids.iter()) {
+            return Err(BatchDeleteRefused(BATCH_CHANGED.to_string()).into());
+        }
+        // The folders of the batch's worktrees: a row naming one of them is
+        // the same worktree, however it spells the path.
+        let mut folders: Vec<(std::ffi::OsString, usize)> = Vec::new();
+        for (index, child) in judged.children.iter().enumerate() {
+            if let Some(name) = child.own_path.as_deref().and_then(folder_name) {
+                folders.push((name, index));
+            }
+        }
+        for child in &judged.children {
+            if let Some(reason) =
+                crate::db::orchestration::discussion_delete_blocker(conn, &child.id)?
+            {
+                return Err(refuse(&child.id, &reason));
+            }
+            for orphan in
+                crate::db::discussion_workspaces::orphaned_checkouts_of_discussion(conn, &child.id)?
+            {
+                let path = orphan.canonical_path.unwrap_or_default();
+                if !child.orphans.contains(&path) {
+                    return Err(refuse(
+                        &child.id,
+                        &format!(
+                            "an orphaned worker checkout appeared at {path} since the delete's check: retry"
+                        ),
+                    ));
+                }
+            }
+            let own = own_worktree_of(conn, &child.id)?.map(|own| own.path);
+            if own != child.own_path {
+                return Err(refuse(
+                    &child.id,
+                    "its worktree changed since the delete's check: retry",
+                ));
+            }
+        }
+        let pairs = |query: &str| -> anyhow::Result<Vec<(String, String)>> {
+            Ok(conn
+                .prepare(query)?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        let in_folder = |path: &str| {
+            folder_name(path).and_then(|name| {
+                folders
+                    .iter()
+                    .find(|(folder, _)| *folder == name)
+                    .map(|(_, index)| *index)
+            })
+        };
+        for (run, path) in pairs(ACTIVE_RUN_WORKTREES)? {
+            if judged.active_run_ids.contains(&run) {
+                continue;
+            }
+            if let Some(index) = in_folder(&path) {
+                return Err(refuse(
+                    &judged.children[index].id,
+                    &format!(
+                        "workflow run {run} started in its worktree since the delete's check. Retry once it has finished."
+                    ),
+                ));
+            }
+        }
+        // A discussion outside the batch that took a batch worktree since the
+        // check shares it: that worktree is kept.
+        let mut shared = std::collections::HashSet::new();
+        for (id, path) in pairs(DISCUSSION_WORKTREES)? {
+            if judged.worktree_row_ids.contains(&id) || ids.contains(&id) {
+                continue;
+            }
+            if let Some(index) = in_folder(&path) {
+                shared.insert(index);
+            }
+        }
+        Ok(Self(
+            judged
+                .children
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !shared.contains(index))
+                .filter_map(|(_, child)| child.own.clone().map(|own| (child.id.clone(), own)))
+                .collect(),
+        ))
+    }
+
+    /// Once the rows are gone, remove each worktree and its branch as the
+    /// delete of one discussion does: one another discussion still names
+    /// stays, and so does one written to since the delete's check. Returns
+    /// what stays, and why. The rows are read once, the paths compared and
+    /// the disk looked at off the connection and off the runtime.
+    pub async fn remove(self, db: &crate::db::Database) -> KeptAfterDelete {
+        let mut kept = KeptAfterDelete::default();
+        if self.0.is_empty() {
+            return kept;
+        }
+        let ids: Vec<String> = self.0.iter().map(|(id, _)| id.clone()).collect();
+        let named = db
+            .with_conn(move |conn| {
+                let rows = conn
+                    .prepare(DISCUSSION_WORKTREES)?
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let branch_users = ids
+                    .iter()
+                    .map(|id| branches_named_elsewhere(conn, id))
+                    .collect::<anyhow::Result<Vec<_>>>()?;
+                Ok((rows, branch_users))
+            })
+            .await;
+        let (rows, branch_users) = match named {
+            Ok(named) => named,
+            Err(error) => {
+                for (_, own) in self.0 {
+                    kept.worktrees
+                        .push(format!("worktree kept at {}: {error}", own.path));
+                }
+                return kept;
+            }
+        };
+        let owned = self.0;
+        let sharers = tokio::task::spawn_blocking({
+            let owned = owned.clone();
+            move || {
+                owned
+                    .iter()
+                    .map(|(id, own)| {
+                        rows.iter()
+                            .filter(|(other, path)| other != id && same_worktree(path, &own.path))
+                            .map(|(other, _)| other.clone())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            }
+        })
+        .await
+        .unwrap_or_else(|_| vec![vec!["(the check failed)".to_string()]; owned.len()]);
+        for (((id, own), sharers), branch_users) in owned.into_iter().zip(sharers).zip(branch_users)
+        {
+            if !sharers.is_empty() {
+                kept.worktrees.push(format!(
+                    "worktree kept at {}: it is also the worktree of discussion(s) {}",
+                    own.path,
+                    sharers.join(", ")
+                ));
+                continue;
+            }
+            match remove_own_worktree(&id, own, branch_users).await {
+                Some(note) if note.starts_with(BRANCH_KEPT) => kept.branches.push(note),
+                Some(note) => kept.worktrees.push(note),
+                None => {}
+            }
+        }
+        kept
+    }
+}
+
+/// KT-2209 — what a batch delete left on disk, and why.
+#[derive(Debug, Default)]
+pub struct KeptAfterDelete {
+    /// Worktrees: shared with another discussion, or written to since the
+    /// delete's check.
+    pub worktrees: Vec<String>,
+    /// Branches whose worktree went: a commit on them is reachable from no
+    /// other ref, or another discussion names them.
+    pub branches: Vec<String>,
+    /// What the release of a child's finished task checkouts says that keeps
+    /// no branch.
+    pub notes: Vec<String>,
+}
+
+/// How [`remove_own_worktree`] says a branch, not a worktree, stayed.
+const BRANCH_KEPT: &str = "branch kept: ";
+
 /// A discussion's own worktree, as its delete handles it.
 #[derive(Debug, Clone)]
 struct OwnWorktree {
     path: String,
-    repo: std::path::PathBuf,
+    /// The project's folder as stored: resolved only where the disk is used
+    /// (under Docker, resolving stats `/host-home…`), never on the connection.
+    project_path: String,
     /// A review's detached checkout is disposable (KT-1645).
     review: bool,
     /// The discussion's own branch: the only one its delete may remove.
     branch: Option<String>,
+}
+
+impl OwnWorktree {
+    /// The project's repository on this host.
+    fn repo(&self) -> std::path::PathBuf {
+        crate::core::scanner::resolve_host_path(&self.project_path)
+    }
 }
 
 /// The worktree of `id`, unless it has none or it is a task execution's checkout.
@@ -1443,7 +2282,7 @@ fn own_worktree_of(conn: &rusqlite::Connection, id: &str) -> anyhow::Result<Opti
     }
     Ok(Some(OwnWorktree {
         path,
-        repo: crate::core::scanner::resolve_host_path(&project_path),
+        project_path,
         review: disc.workspace_mode == crate::db::discussions::REVIEW_WORKSPACE_MODE,
         branch: disc.worktree_branch.filter(|branch| !branch.is_empty()),
     }))
@@ -1593,17 +2432,17 @@ fn unsaved_work_refusal(own: &OwnWorktree) -> Option<String> {
     }
     // A worktree Kronn does not manage, or one git no longer lists, stays on disk whatever it
     // holds: nothing to judge.
-    if crate::core::worktree::is_unregistered_managed_worktree(&own.repo, &checkout) {
+    if crate::core::worktree::is_unregistered_managed_worktree(&own.repo(), &checkout) {
         return None;
     }
     if matches!(
-        crate::core::worktree::is_managed_discussion_worktree(&own.repo, &checkout),
+        crate::core::worktree::is_managed_discussion_worktree(&own.repo(), &checkout),
         Ok(false)
     ) {
         return None;
     }
     let path = &own.path;
-    crate::core::worktree::unsaved_work(&own.repo, &checkout, path).unwrap_or_else(|error| {
+    crate::core::worktree::unsaved_work(&own.repo(), &checkout, path).unwrap_or_else(|error| {
         // A reftable repository: retrying changes nothing, the reason says what to do.
         if error.contains(crate::core::lane_git::snapshot::REFTABLE_FORMAT) {
             return Some(error);
@@ -1629,21 +2468,21 @@ async fn remove_own_worktree(
         }
         let checkout = crate::core::scanner::resolve_host_path(&own.path);
         if checkout.exists()
-            && crate::core::worktree::is_unregistered_managed_worktree(&own.repo, &checkout)
+            && crate::core::worktree::is_unregistered_managed_worktree(&own.repo(), &checkout)
         {
             return Err(crate::core::worktree::UNREGISTERED_WORKTREE.to_string());
         }
         if checkout.exists()
-            && !crate::core::worktree::is_managed_discussion_worktree(&own.repo, &checkout)?
+            && !crate::core::worktree::is_managed_discussion_worktree(&own.repo(), &checkout)?
         {
             return Err(crate::core::worktree::UNMANAGED_WORKTREE.to_string());
         }
         if own.review {
-            return crate::core::worktree::remove_discussion_worktree(&own.repo, &own.path, None)
+            return crate::core::worktree::remove_discussion_worktree(&own.repo(), &own.path, None)
                 .map(|()| crate::core::worktree::DeletedDiscussionBranch::NoBranch);
         }
         crate::core::worktree::remove_deleted_discussion_worktree(
-            &own.repo,
+            &own.repo(),
             &own.path,
             own.branch.as_deref(),
             &branch_users,
@@ -1654,7 +2493,7 @@ async fn remove_own_worktree(
     match removed {
         Ok(crate::core::worktree::DeletedDiscussionBranch::Kept { branch, reason }) => {
             tracing::warn!("discussion {disc_id} deleted, its branch {branch} kept: {reason}");
-            Some(format!("branch kept: {branch} ({reason})"))
+            Some(format!("{BRANCH_KEPT}{branch} ({reason})"))
         }
         Ok(_) => None,
         // Stopped midway: the reason says what of the worktree is left.

@@ -337,7 +337,7 @@ fn completion_message(
     }
 }
 
-fn settle_and_dispatch(
+pub(crate) fn settle_and_dispatch(
     conn: &rusqlite::Connection,
     job: &crate::db::agent_jobs::AgentResumeJobRecord,
     result: Option<&quick_exec::QuickExecResult>,
@@ -350,6 +350,13 @@ fn settle_and_dispatch(
         .context("agent resume job vanished before settlement")?;
     if current.view.status != AgentResumeJobStatus::Running {
         return Ok(current.view.completion_dispatch_id);
+    }
+    // KT-2209 — a child of a stopped batch is not dispatched again: its job
+    // (claimed before Stop settled the run) is cancelled, with no dispatch.
+    if crate::db::agent_jobs::discussion_batch_stopped(&transaction, &current.view.discussion_id)? {
+        crate::db::agent_jobs::cancel(&transaction, &current.view.id, &current.view.discussion_id)?;
+        transaction.commit()?;
+        return Ok(None);
     }
     let message = completion_message(&current, result);
     let target = MessageTarget::agent(current.view.target_agent.clone());
@@ -437,19 +444,42 @@ fn quick_exec_job_refusal(quick: &crate::models::QuickExec, argv: &[String]) -> 
     })
 }
 
-async fn run_job(state: AppState, id: String) {
-    let claim_id = id.clone();
-    let job = match state
+/// KT-2209 — register job `id`'s `agent-job:` token, then claim the job. The
+/// token is in the registry before the claim can succeed: « Stop the batch »
+/// marks the run stopped, then cancels the children's jobs and signals their
+/// tokens, so a job claimed before the run was stopped always has its token
+/// signalled, and one claimed after is refused. `None` when the claim is
+/// refused (the token is then dropped from the registry).
+///
+/// The runner can spawn two tasks for one Pending job (it rescans on every
+/// notify). The key is reserved with `try_insert`: when it is already held,
+/// another task is claiming or running this job, so this one claims nothing
+/// and leaves that task's token in place. With a plain `insert`, the second
+/// task replaced the first one's token, and its refused claim then removed the
+/// key: the winner's command could no longer be stopped or seen as live work.
+pub(crate) async fn claim_with_token(
+    state: &AppState,
+    id: &str,
+) -> Option<(crate::db::agent_jobs::AgentResumeJobRecord, CancelGuard)> {
+    let guard = CancelGuard::try_insert(&state.cancel_registry, format!("agent-job:{id}"))?;
+    let claim_id = id.to_string();
+    match state
         .db
-        .with_conn(move |conn| crate::db::agent_jobs::claim(conn, &claim_id))
+        .with_conn(move |conn| crate::db::agent_jobs::claim_unless_batch_stopped(conn, &claim_id))
         .await
     {
-        Ok(Some(job)) => job,
-        Ok(None) => return,
+        Ok(Some(job)) => Some((job, guard)),
+        Ok(None) => None,
         Err(error) => {
             tracing::error!(job_id = %id, "agent resume job claim failed: {error}");
-            return;
+            None
         }
+    }
+}
+
+pub(crate) async fn run_job(state: AppState, id: String) {
+    let Some((job, guard)) = claim_with_token(&state, &id).await else {
+        return;
     };
 
     let result = if job.view.kind == AgentResumeJobKind::Command {
@@ -469,8 +499,11 @@ async fn run_job(state: AppState, id: String) {
                 return;
             }
         };
-        let guard =
-            CancelGuard::insert(&state.cancel_registry, format!("agent-job:{}", job.view.id));
+        // A token signalled since the claim (Stop, a delete) came with the
+        // job's row cancelled: the command is not started at all.
+        if guard.token.is_cancelled() {
+            return;
+        }
         let result = quick_exec::run(&validated, None, &guard.token).await;
         drop(guard);
         match result {
@@ -611,6 +644,30 @@ pub async fn cancel(
             error.to_string(),
         )),
     }
+}
+
+/// [`run_job`], for the tests that run a resume job of a stopped batch.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn run_job_for_tests(state: AppState, id: String) {
+    run_job(state, id).await
+}
+
+/// [`claim_with_token`], for the tests that race a claim into « Stop the batch ».
+#[cfg(any(test, feature = "test-support"))]
+pub async fn claim_with_token_for_tests(
+    state: &AppState,
+    id: &str,
+) -> Option<(crate::db::agent_jobs::AgentResumeJobRecord, CancelGuard)> {
+    claim_with_token(state, id).await
+}
+
+/// [`settle_and_dispatch`], for the tests that settle a job of a stopped batch.
+#[cfg(any(test, feature = "test-support"))]
+pub fn settle_and_dispatch_for_tests(
+    conn: &rusqlite::Connection,
+    job: &crate::db::agent_jobs::AgentResumeJobRecord,
+) -> Result<Option<String>> {
+    settle_and_dispatch(conn, job, None)
 }
 
 #[cfg(all(test, feature = "full-tests"))]

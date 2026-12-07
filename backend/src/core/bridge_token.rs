@@ -1296,6 +1296,11 @@ const ID_KEYS: &[(&str, Kind)] = &[
     ("project_id", Kind::Project),
     ("project_ids", Kind::Project),
     ("target_project_id", Kind::Project),
+    // KT-2209 — the room project a tokenless bridge sends to `qp_run` /
+    // `qp_batch_run`. Declared so an older bridge that still sends it under a
+    // token keeps working when the value is the token's own project; any other
+    // project is refused, like every project id.
+    ("fallback_project_id", Kind::Project),
     ("task_id", Kind::Task),
     ("blocker_task_id", Kind::Task),
     ("task_reference", Kind::Task),

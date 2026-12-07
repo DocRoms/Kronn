@@ -2117,6 +2117,9 @@ impl ToolExecutor for KronnToolExecutor {
                         agent: None,
                         project_id: None,
                         title: call.arguments["title"].as_str().map(str::to_owned),
+                        workspace_mode: None,
+                        fallback_project_id: None,
+                        base_branch: None,
                         launch: Some(crate::core::launch_context::LaunchContext {
                             discussion_id: self.disc_id.clone(),
                             project_id: project_id.clone(),

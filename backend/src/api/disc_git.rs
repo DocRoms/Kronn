@@ -855,6 +855,9 @@ pub async fn worktree_lock(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<String>> {
+    // KT-2209 — one re-attach per discussion at a time, never beside a
+    // dispatch provisioning it or a batch delete removing it.
+    let _provisioning = crate::core::worktree::ProvisioningLock::acquire(&id).await;
     let disc = match state
         .db
         .with_conn({
@@ -898,7 +901,13 @@ pub async fn worktree_lock(
     let repo_path = crate::core::scanner::resolve_host_path(&project.path);
 
     let reattached = off_runtime({
-        let (name, title) = (project.name.clone(), disc.title.clone());
+        let (name, title) = (
+            project.name.clone(),
+            crate::core::worktree::discussion_worktree_slug(
+                &disc.title,
+                disc.worktree_branch.as_deref(),
+            ),
+        );
         move || crate::core::worktree::reattach_worktree(&repo_path, &name, &title, &branch)
     })
     .await;
@@ -1023,6 +1032,9 @@ pub async fn test_mode_enter(
         )))
     };
 
+    // KT-2209 — its worktree is removed then re-attached below: one at a time
+    // per discussion, never beside a dispatch provisioning it.
+    let _provisioning = crate::core::worktree::ProvisioningLock::acquire(&id).await;
     let did = id.clone();
     let disc = match state
         .db
@@ -1192,7 +1204,13 @@ pub async fn test_mode_enter(
     // ── Checkout the discussion branch in the main repo ─────────────────
     let checked_out = off_runtime({
         let (repo, branch, message) = (repo_path.clone(), branch.clone(), stash_message.clone());
-        let (name, title) = (project.name.clone(), disc.title.clone());
+        let (name, title) = (
+            project.name.clone(),
+            crate::core::worktree::discussion_worktree_slug(
+                &disc.title,
+                disc.worktree_branch.as_deref(),
+            ),
+        );
         move || {
             let checked_out = crate::core::worktree::checkout_branch(&repo, &branch);
             if checked_out.is_err() {
@@ -1244,7 +1262,10 @@ pub async fn test_mode_enter(
                 (repo_path.clone(), previous_branch.clone(), branch.clone());
             let (name, title, message) = (
                 project.name.clone(),
-                disc.title.clone(),
+                crate::core::worktree::discussion_worktree_slug(
+                    &disc.title,
+                    disc.worktree_branch.as_deref(),
+                ),
                 stash_message.clone(),
             );
             move || {
@@ -1285,6 +1306,8 @@ pub async fn test_mode_exit(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<TestModeExitResponse>> {
+    // KT-2209 — its worktree is re-attached below: one at a time per discussion.
+    let _provisioning = crate::core::worktree::ProvisioningLock::acquire(&id).await;
     let did = id.clone();
     let disc = match state
         .db
@@ -1356,7 +1379,14 @@ pub async fn test_mode_exit(
     let mut worktree_restored = false;
     if !worktree_branch.is_empty() {
         let reattached = off_runtime({
-            let (repo, name, title) = (repo_path.clone(), project.name.clone(), disc.title.clone());
+            let (repo, name, title) = (
+                repo_path.clone(),
+                project.name.clone(),
+                crate::core::worktree::discussion_worktree_slug(
+                    &disc.title,
+                    disc.worktree_branch.as_deref(),
+                ),
+            );
             move || crate::core::worktree::reattach_worktree(&repo, &name, &title, &worktree_branch)
         })
         .await;

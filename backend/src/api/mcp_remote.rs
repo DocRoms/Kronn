@@ -431,14 +431,28 @@ pub struct McpQpRunRequest {
     /// Optional agent override — defaults to the QP's declared agent.
     #[serde(default)]
     pub agent: Option<AgentType>,
-    /// Optional project override — defaults to the QP's project_id, or
-    /// the disc-resolved project_id if the agent is mid-conversation.
+    /// Optional project override — defaults to the QP's project_id, else
+    /// (KT-2209) the calling agent's project: see [`launch_project`].
     #[serde(default)]
     pub project_id: Option<String>,
+    /// KT-2209 — the project of the discussion the bridge runs in, sent only
+    /// when the agent names no `project_id`. Used only for a QP without a
+    /// project, and never for a bridge token (see [`launch_project`]).
+    #[serde(default)]
+    pub fallback_project_id: Option<String>,
     /// Optional discussion title prefix. Defaults to the QP name +
     /// " — MCP run".
     #[serde(default)]
     pub title: Option<String>,
+    /// KT-2209 — `Direct` (default) or `Isolated`: the discussion gets its own
+    /// git worktree and branch of the project before its agent runs. Checked
+    /// like the HTTP batch route (`quick_prompts::batch_workspace`).
+    #[serde(default)]
+    pub workspace_mode: Option<String>,
+    /// KT-2209 — Isolated only: the commit the worktree starts from. Default:
+    /// the project's default branch.
+    #[serde(default)]
+    pub base_branch: Option<String>,
     /// Deterministic source-discussion context for a launch proposed inline
     /// from a discussion (KT-476). Server-owned: never accepted from the
     /// wire, so an MCP caller cannot spoof another project's environment.
@@ -446,7 +460,33 @@ pub struct McpQpRunRequest {
     pub launch: Option<crate::core::launch_context::LaunchContext>,
 }
 
-crate::debug_without_secrets!(McpQpRunRequest { qp_id, agent, project_id, title, launch; masked: vars });
+crate::debug_without_secrets!(McpQpRunRequest { qp_id, agent, project_id, fallback_project_id, title, workspace_mode, base_branch, launch; masked: vars });
+
+/// KT-2209 — the project a `qp_run` / `qp_batch_run` launch runs in when the
+/// request names none: the QP's own, else the caller's. A bridge token's
+/// caller is its token's project (`caller_scope = Some(project)`, which the
+/// agent cannot choose; admission already adds it to the body). Without a
+/// token, the bridge sends its discussion's project as `fallback`: it never
+/// wins over the QP's own project, and a token caller never uses it.
+pub(crate) fn launch_project(
+    named: Option<&str>,
+    quick_prompt: Option<&str>,
+    caller_scope: Option<&Option<String>>,
+    fallback: Option<&str>,
+) -> Option<String> {
+    // A blank id (empty or spaces) is no project: it never shadows the next one.
+    let given = |id: Option<&str>| {
+        id.map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    };
+    given(named)
+        .or_else(|| given(quick_prompt))
+        .or_else(|| match caller_scope {
+            Some(token_project) => given(token_project.as_deref()),
+            None => given(fallback),
+        })
+}
 
 #[derive(Debug, Serialize)]
 pub struct McpQpRunResponse {
@@ -538,10 +578,45 @@ pub async fn qp_run_scoped(
     }
 
     let launch = req.launch.clone().unwrap_or_default();
-    let target_project_id = req.project_id.clone().or_else(|| qp.project_id.clone());
+    // A blank `project_id` is no project: the QP's own still applies.
+    let target_project_id = launch_project(
+        req.project_id.as_deref(),
+        qp.project_id.as_deref(),
+        None,
+        None,
+    );
+    // KT-2209 — an agent that names no project keeps the QP's own; a QP with
+    // none runs in the calling agent's project (see `launch_project`).
     let project_id = launch
         .effective_project_id(target_project_id.as_deref())
-        .map(str::to_owned);
+        .map(str::to_owned)
+        .or_else(|| {
+            launch_project(
+                None,
+                None,
+                metrics_scope.as_ref(),
+                req.fallback_project_id.as_deref(),
+            )
+        });
+    let (workspace_mode, base_branch) = match crate::api::quick_prompts::batch_workspace(
+        req.workspace_mode.as_deref(),
+        req.base_branch.as_deref(),
+        project_id.as_deref(),
+    ) {
+        Ok(workspace) => workspace,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
+    if let (true, Some(project)) = (workspace_mode == "Isolated", project_id.as_deref()) {
+        if let Err(error) = crate::api::quick_prompts::isolated_base_resolves(
+            &state,
+            project,
+            base_branch.as_deref(),
+        )
+        .await
+        {
+            return Json(ApiResponse::err(error));
+        }
+    }
     let (secret, retention_days) = {
         let config = state.config.read().await;
         let Some(secret) = config.encryption_secret.clone() else {
@@ -648,8 +723,9 @@ pub async fn qp_run_scoped(
                     author_pseudo,
                     author_avatar_email,
                     language: "fr".into(),
-                    workspace_mode: "Direct".into(),
+                    workspace_mode,
                     chain_prompt_ids: Vec::new(),
+                    base_branch,
                     chain_batch_items: Vec::new(),
                     group_concurrency_limit: None,
                 },
@@ -750,10 +826,23 @@ crate::debug_without_secrets!(McpBatchItem { title; masked: vars });
 pub struct McpQpBatchRunRequest {
     pub qp_id: String,
     pub items: Vec<McpBatchItem>,
+    /// Optional project override — defaults to the QP's project_id, else
+    /// (KT-2209) the calling agent's project: see [`launch_project`].
     #[serde(default)]
     pub project_id: Option<String>,
+    /// KT-2209 — as [`McpQpRunRequest::fallback_project_id`].
+    #[serde(default)]
+    pub fallback_project_id: Option<String>,
     #[serde(default)]
     pub batch_name: Option<String>,
+    /// KT-2209 — `Direct` (default) or `Isolated`: each child gets its own git
+    /// worktree and branch of the project before its agent runs.
+    #[serde(default)]
+    pub workspace_mode: Option<String>,
+    /// KT-2209 — Isolated only: the commit the worktrees start from. Default:
+    /// the project's default branch.
+    #[serde(default)]
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -856,7 +945,35 @@ pub async fn qp_batch_run(
     );
     let supplied_items: Vec<HashMap<String, String>> =
         req.items.iter().map(|item| item.vars.clone()).collect();
-    let selected_project = req.project_id.clone().or_else(|| qp.project_id.clone());
+    // KT-2209 — same project rule as `qp_run`.
+    let project_id = launch_project(
+        req.project_id.as_deref(),
+        qp.project_id.as_deref(),
+        metrics_scope.as_ref(),
+        req.fallback_project_id.as_deref(),
+    );
+    // Checked before the variables are prepared: preparing writes resolved
+    // values, and a batch that cannot run must leave none behind.
+    let (workspace_mode, base_branch) = match crate::api::quick_prompts::batch_workspace(
+        req.workspace_mode.as_deref(),
+        req.base_branch.as_deref(),
+        project_id.as_deref(),
+    ) {
+        Ok(workspace) => workspace,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
+    if let (true, Some(project)) = (workspace_mode == "Isolated", project_id.as_deref()) {
+        if let Err(error) = crate::api::quick_prompts::isolated_base_resolves(
+            &state,
+            project,
+            base_branch.as_deref(),
+        )
+        .await
+        {
+            return Json(ApiResponse::err(error));
+        }
+    }
+    let selected_project = project_id.clone();
     let snapshot_ids = assigned_discussion_ids.clone();
     let prepared = state
         .db
@@ -911,7 +1028,6 @@ pub async fn qp_batch_run(
             config.server.avatar_email.clone(),
         )
     };
-    let project_id = req.project_id.clone().or_else(|| qp.project_id.clone());
     let batch_name = req.batch_name.clone().unwrap_or_else(|| {
         format!(
             "MCP batch · {} · {}",
@@ -940,8 +1056,9 @@ pub async fn qp_batch_run(
                     author_pseudo,
                     author_avatar_email,
                     language: "fr".into(),
-                    workspace_mode: "Direct".into(),
+                    workspace_mode,
                     chain_prompt_ids: Vec::new(),
+                    base_branch,
                     chain_batch_items: Vec::new(),
                     group_concurrency_limit: None,
                 },
@@ -1449,3 +1566,7 @@ mod tests {
         assert_eq!(clamp_wait_timeout(Some(9999)), WAIT_MAX_TIMEOUT_S);
     }
 }
+
+#[cfg(test)]
+#[path = "mcp_remote_workspace_tests.rs"]
+mod workspace_tests;

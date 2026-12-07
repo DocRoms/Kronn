@@ -197,6 +197,9 @@ pub enum ApiErrorCode {
     /// The access levels changed while a write was being confirmed: it would now
     /// raise an agent's access (KT-2103).
     AccessChanged,
+    /// A batch delete is refused while a child's agent or command still runs:
+    /// the screen names « Stop the batch » (KT-2209). A conflict (→ 409).
+    BatchChildRunning,
 }
 
 impl ApiErrorCode {
@@ -217,6 +220,7 @@ impl ApiErrorCode {
             ApiErrorCode::ConfirmationLocked => "confirmation_locked",
             ApiErrorCode::EnrolmentPending => "enrolment_pending",
             ApiErrorCode::AccessChanged => "access_changed",
+            ApiErrorCode::BatchChildRunning => "batch_child_running",
         }
     }
 }

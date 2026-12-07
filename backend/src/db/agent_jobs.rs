@@ -336,6 +336,40 @@ pub fn cancel_for_discussion(conn: &Connection, discussion_id: &str) -> Result<V
     Ok(ids)
 }
 
+/// KT-2209 — whether `discussion_id` is a child of a batch the person stopped.
+/// A resume job of such a child (a wake scheduled while Stop ran, or one that
+/// landed between Stop's job cancel and its run settlement) starts nothing.
+pub fn discussion_batch_stopped(conn: &Connection, discussion_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM discussions AS discussion
+             JOIN workflow_runs AS run ON run.id = discussion.workflow_run_id
+             WHERE discussion.id = ?1 AND run.run_type = 'batch'
+               AND run.status = 'Cancelled')",
+        [discussion_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Claim `id` unless its discussion's batch was stopped: such a job is settled
+/// Cancelled, with no completion dispatch, and `None` comes back.
+pub fn claim_unless_batch_stopped(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<AgentResumeJobRecord>> {
+    let transaction = conn.unchecked_transaction()?;
+    let Some(job) = claim(&transaction, id)? else {
+        return Ok(None);
+    };
+    if discussion_batch_stopped(&transaction, &job.view.discussion_id)? {
+        cancel(&transaction, &job.view.id, &job.view.discussion_id)?;
+        transaction.commit()?;
+        return Ok(None);
+    }
+    transaction.commit()?;
+    Ok(Some(job))
+}
+
 pub fn cancel(conn: &Connection, id: &str, discussion_id: &str) -> Result<bool> {
     Ok(conn.execute(
         "UPDATE agent_resume_jobs

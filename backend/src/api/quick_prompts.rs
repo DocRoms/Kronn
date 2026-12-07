@@ -584,6 +584,88 @@ pub struct BatchRunRequest {
     pub workspace_mode: Option<String>,
 }
 
+/// KT-2209 — the workspace a Quick Prompt batch's children run in, checked the
+/// same way by the HTTP batch route and the MCP `qp_run` / `qp_batch_run`.
+///
+/// `workspace_mode` is `Direct` (the default) or `Isolated`; Isolated needs a
+/// project (the request's or the Quick Prompt's), since each child gets a git
+/// worktree of it. `base_branch` — the commit those worktrees start from — is
+/// only meaningful with Isolated, and must be a name Kronn passes to git.
+/// Returns the mode and the base branch, `None` meaning the project's default
+/// branch.
+pub fn batch_workspace(
+    workspace_mode: Option<&str>,
+    base_branch: Option<&str>,
+    project_id: Option<&str>,
+) -> Result<(String, Option<String>), String> {
+    // Exactly as spelled: a padded ` Isolated ` is refused, never stored for
+    // a dispatch that compares it with `Isolated` (KT-2209).
+    let mode = match workspace_mode {
+        None | Some("") | Some("Direct") => "Direct",
+        Some("Isolated") => "Isolated",
+        Some(other) => {
+            return Err(format!(
+                "Unknown workspace_mode `{}`: expected `Direct` or `Isolated`",
+                other.escape_debug()
+            ))
+        }
+    };
+    if mode == "Isolated" && project_id.is_none_or(|id| id.trim().is_empty()) {
+        return Err(
+            "Isolated workspace mode requires a project_id (the Quick Prompt or the batch request must target a git-backed project)".into(),
+        );
+    }
+    let base_branch = match base_branch.map(str::trim) {
+        None | Some("") => None,
+        Some(base) => {
+            if mode != "Isolated" {
+                return Err(
+                    "base_branch applies only to the Isolated workspace mode: a Direct run works in the project's own checkout".into(),
+                );
+            }
+            crate::core::lane_git::check_branch_name(base)
+                .map_err(|error| format!("Invalid base_branch: {error}"))?;
+            Some(base.to_string())
+        }
+    };
+    Ok((mode.to_string(), base_branch))
+}
+
+/// KT-2209 — for an Isolated launch, the project is a git repository and the
+/// commit its worktrees start from (`base_branch`, else the project's default
+/// branch) exists. Checked at launch, before anything is stored: a bad base
+/// would otherwise create every child, then refuse each one at its dispatch.
+/// Reads only; git runs on a blocking thread (KT-2084).
+pub(crate) async fn isolated_base_resolves(
+    state: &AppState,
+    project_id: &str,
+    base_branch: Option<&str>,
+) -> Result<(), String> {
+    let lookup = project_id.to_string();
+    let project = state
+        .db
+        .with_read_conn(move |conn| crate::db::projects::get_project(conn, &lookup))
+        .await
+        .map_err(|e| format!("DB error: {e}"))?
+        .ok_or_else(|| format!("Project {project_id} not found"))?;
+    let base_branch = base_branch.map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        let repo = crate::core::scanner::resolve_host_path(&project.path);
+        let base =
+            base_branch.unwrap_or_else(|| crate::core::worktree::default_worktree_base(&repo));
+        crate::core::worktree::resolve_commit(&repo, &base)
+            .map(|_| ())
+            .map_err(|error| {
+                format!(
+                    "Isolated needs a commit to start each worktree from: `{base}` is not one in \
+                     the project's repository ({error})"
+                )
+            })
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("the base check failed: {error}")))
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct BatchRunResponse {
     pub run_id: String,
@@ -677,20 +759,35 @@ pub async fn batch_run(
         };
         (secret, config.server.execution_variable_retention_days)
     };
-    let effective_project = req.project_id.clone().or(qp.project_id.clone());
-    let workspace_mode = req
-        .workspace_mode
-        .clone()
-        .unwrap_or_else(|| "Direct".into());
+    // KT-2209 — a blank `project_id` (empty or spaces) is no project: it
+    // never shadows the Quick Prompt's own.
+    let given = |id: Option<&String>| {
+        id.map(|id| id.trim())
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    };
+    let effective_project =
+        given(req.project_id.as_ref()).or_else(|| given(qp.project_id.as_ref()));
 
     // Safety: Isolated mode needs a project (git repo) to worktree against.
     // Checked BEFORE the variables are prepared, because preparing them writes
     // resolved values to the database — a batch that cannot run must not leave
     // any behind.
-    if workspace_mode == "Isolated" && effective_project.is_none() {
-        return Json(ApiResponse::err(
-            "Isolated workspace mode requires a project_id (the Quick Prompt or the batch request must target a git-backed project)"
-        ));
+    let workspace_mode = match batch_workspace(
+        req.workspace_mode.as_deref(),
+        None,
+        effective_project.as_deref(),
+    ) {
+        Ok((mode, _)) => mode,
+        Err(error) => return Json(ApiResponse::err(error)),
+    };
+    // KT-2209 — an Isolated batch on a project that is not a git repository
+    // (or whose default branch is missing) is refused here, like the MCP
+    // launches, instead of storing N children that each fail at dispatch.
+    if let (true, Some(project)) = (workspace_mode == "Isolated", effective_project.as_deref()) {
+        if let Err(error) = isolated_base_resolves(&state, project, None).await {
+            return Json(ApiResponse::err(error));
+        }
     }
     let declarations = crate::models::declarations_with_template_environment_variables(
         &qp.prompt_template,
@@ -705,6 +802,7 @@ pub async fn batch_run(
     let assigned_discussion_ids: Vec<String> =
         prepared_inputs.iter().map(|(id, _)| id.clone()).collect();
     let snapshot_inputs = prepared_inputs.clone();
+    let snapshot_project = effective_project.clone();
     let prepared_items = state
         .db
         .with_conn(move |conn| {
@@ -717,7 +815,7 @@ pub async fn batch_run(
                             declarations: &declarations,
                             supplied: &item.variables,
                             context: &std::collections::HashMap::new(),
-                            project_id: effective_project.as_deref(),
+                            project_id: snapshot_project.as_deref(),
                             discussion_id: None,
                             environment_ref: "project_mcp_configs",
                             run_kind: "quick_prompt_batch_item",
@@ -747,7 +845,7 @@ pub async fn batch_run(
     };
     // Captured before the `move` closure below takes ownership of `qp`/`req` —
     // used to stamp the shared runs created per child discussion.
-    let shared_project_id = req.project_id.clone().or_else(|| qp.project_id.clone());
+    let shared_project_id = effective_project.clone();
 
     let outcome = match state
         .db
@@ -758,13 +856,14 @@ pub async fn batch_run(
                     quick_prompt: &qp,
                     items,
                     batch_name: Some(req.batch_name),
-                    project_id: req.project_id,
+                    project_id: effective_project,
                     parent_run_id: None,
                     author_pseudo,
                     author_avatar_email,
                     language: "fr".into(),
                     workspace_mode,
                     chain_prompt_ids: Vec::new(),
+                    base_branch: None,
                     chain_batch_items: Vec::new(),
                     group_concurrency_limit: None,
                 },
@@ -1147,6 +1246,7 @@ pub async fn compare_agents(
                     language: "fr".into(),
                     workspace_mode: "Direct".into(),
                     chain_prompt_ids: Vec::new(),
+                    base_branch: None,
                     chain_batch_items: Vec::new(),
                     group_concurrency_limit: None,
                 },

@@ -3246,6 +3246,11 @@ pub struct BatchRunSummary {
     /// 1-based position of the parent linear run among all runs of that
     /// workflow (ordered by started_at). None for manual batches.
     pub parent_run_sequence: Option<u32>,
+    /// KT-2209 — whether a child's work is live: an agent, a dispatch or a
+    /// resume job (a command) registered under one of its keys, as the batch
+    /// delete checks. The sidebar offers « Stop the batch » while it is.
+    #[serde(default)]
+    pub live_work: bool,
 }
 
 // ─── Workflow suggestions ─────────────────────────────────────────────────

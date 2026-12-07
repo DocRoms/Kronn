@@ -111,6 +111,15 @@ export interface DiscussionSidebarProps {
    *  (top-level manual batches; nested workflow batches need a different
    *  surface). Tya's audit on 2026-05-09 flagged the missing retry. */
   onRetryBatch?: (runId: string, qpId: string, discIds: string[]) => void;
+  /** KT-2209 — « Stop the batch »: its running agents are stopped and no
+   *  pending child is admitted afterwards. A batch delete refused while a
+   *  child's agent runs names this action. */
+  onStopBatch?: (runId: string) => void;
+  /** KT-2209 — batches whose delete was refused because a child's work still
+   *  runs (a command resume job, an agent process ending after a Stop). They
+   *  may look finished here, yet the refusal sends the person to « Stop the
+   *  batch »: the menu offers it for them too. */
+  liveBatchRunIds?: ReadonlySet<string>;
   /** Opens the batch review cockpit. Parent loads the child messages on
    *  demand so the sidebar list stays cheap. */
   onReviewBatch?: (runId: string, label: string, discIds: string[]) => void;
@@ -211,6 +220,8 @@ export function DiscussionSidebar({
   onNavigateWorkflow,
   onDeleteBatch,
   onRetryBatch,
+  onStopBatch,
+  liveBatchRunIds = EMPTY_BATCH_RUNS,
   onReviewBatch,
   onCompareBatch,
   collapsedGroups,
@@ -710,6 +721,23 @@ export function DiscussionSidebar({
                 confirmLabel: t('disc.batchRetryConfirmLabel'),
                 tone: 'primary',
               }).then(ok => { if (ok) onRetryBatch(bg.runId, qpId, discIds); });
+            },
+          });
+        }
+        // KT-2209 — running, a child's work still live (a command after its
+        // agent's turn ended), or refused a delete for that until the next
+        // refresh. A finished batch has nothing to stop.
+        if (onStopBatch && (isLive || summary?.live_work === true || liveBatchRunIds.has(bg.runId))) {
+          actions.push({
+            id: 'stop', label: t('disc.batchStopAction'), icon: <Square />,
+            onSelect: () => {
+              void askConfirm({
+                title: t('disc.batchStopConfirmTitle', campaign.label),
+                message: t('disc.batchStopConfirm'),
+                confirmLabel: t('disc.batchStopAction'),
+                cancelLabel: t('common.cancel'),
+                tone: 'danger',
+              }).then(ok => { if (ok) onStopBatch(bg.runId); });
             },
           });
         }

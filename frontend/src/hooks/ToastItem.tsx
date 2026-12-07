@@ -52,7 +52,8 @@ export function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () =>
       }}
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-        <div style={{ flex: 1, wordBreak: 'break-word', userSelect: 'text' }}>
+        {/* KT-2209 — `pre-line`: a message's line breaks (a list of paths) show. */}
+        <div style={{ flex: 1, wordBreak: 'break-word', whiteSpace: 'pre-line', userSelect: 'text' }}>
           {toast.message}
         </div>
         {toast.copyable && (

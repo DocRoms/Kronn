@@ -2128,6 +2128,114 @@ pub fn long_path(p: &Path) -> PathBuf {
     }
 }
 
+/// KT-2209 — the slug of a worktree Kronn makes for a discussion when its agent
+/// is first dispatched: the title, then the first 8 characters of the
+/// discussion id. Two children of one batch may carry the same title; with the
+/// title alone they would get the same branch, and [`create_discussion_worktree`]
+/// would hand the second one the first one's checkout.
+pub fn dispatch_worktree_slug(title: &str, discussion_id: &str) -> String {
+    let id: String = slugify(discussion_id).chars().take(8).collect();
+    let title: String = slugify(title)
+        .chars()
+        .take(MAX_SLUG_LEN.saturating_sub(id.chars().count() + 1))
+        .collect();
+    let title = title.trim_end_matches('-');
+    match (title.is_empty(), id.is_empty()) {
+        (true, _) => id,
+        (false, true) => title.to_string(),
+        (false, false) => format!("{title}-{id}"),
+    }
+}
+
+/// KT-2209 — the slug of the worktree a discussion already has, from its
+/// recorded branch: [`create_discussion_worktree`] names the branch
+/// `kronn/<slug>` and the folder `<project>--<slug>`, so the branch says which
+/// folder is this discussion's. The title alone is ambiguous since two
+/// discussions may share it ([`dispatch_worktree_slug`]); it is the slug only
+/// for a branch Kronn did not name.
+pub fn discussion_worktree_slug(title: &str, branch: Option<&str>) -> String {
+    branch
+        .and_then(|branch| branch.strip_prefix("kronn/"))
+        .map(slugify)
+        .filter(|slug| !slug.is_empty())
+        .unwrap_or_else(|| title.to_string())
+}
+
+/// KT-2209 — one worktree provisioning per discussion at a time. A room may
+/// run several agents at once (KT-2103): two dispatches of one Isolated
+/// discussion would otherwise both make the same worktree, and the loser's
+/// cleanup could remove the winner's checkout.
+///
+/// The same lock guards a dispatch's last check before its agent starts (its
+/// row still there, its token not cancelled), a batch delete's checks and
+/// delete of its children, and the `disc_git` actions that re-attach a
+/// discussion's worktree: a dispatch either passed its check with its token
+/// registered, and the delete sees that token and refuses, or it checks after
+/// the delete and finds its row gone.
+///
+/// The map holds weak handles: a waiter dropped before it got the lock (its
+/// dispatch future dropped) leaves no live entry, and dead entries are swept
+/// at the next acquire.
+static WORKTREE_PROVISIONING: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Held while a dispatch makes or re-attaches one discussion's worktree, or
+/// makes its last check before its agent starts, while a batch delete checks
+/// and deletes that discussion, and while `disc_git` re-attaches it.
+pub struct ProvisioningLock {
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl ProvisioningLock {
+    pub async fn acquire(id: &str) -> Self {
+        let lock = {
+            let mut locks = WORKTREE_PROVISIONING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            match locks.get(id).and_then(std::sync::Weak::upgrade) {
+                Some(lock) => lock,
+                None => {
+                    let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+                    locks.insert(id.to_string(), std::sync::Arc::downgrade(&lock));
+                    lock
+                }
+            }
+        };
+        Self {
+            _guard: lock.lock_owned().await,
+        }
+    }
+}
+
+/// KT-2209 — how many hold or wait for discussion `id`'s lock (tests).
+#[doc(hidden)]
+pub fn provisioning_lock_users(id: &str) -> usize {
+    WORKTREE_PROVISIONING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(id)
+        .map_or(0, std::sync::Weak::strong_count)
+}
+
+/// KT-2209 — whether the lock map still has an entry for `id`, live or dead
+/// (tests: a dead one is swept by the next acquire, of any discussion).
+#[doc(hidden)]
+pub fn provisioning_lock_entry(id: &str) -> bool {
+    WORKTREE_PROVISIONING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains_key(id)
+}
+
+/// KT-2209 — the commit a discussion's worktree starts from when nobody named
+/// one: the project's default branch (`origin/HEAD`, else `main`, else
+/// `master`), else the checkout's `HEAD` for a repository that has none of them.
+pub fn default_worktree_base(repo_path: &Path) -> String {
+    crate::core::lane_git::default_branch_ref(repo_path).unwrap_or_else(|| "HEAD".to_string())
+}
+
 /// Create a persistent worktree for a discussion.
 ///
 /// - `repo_path`: the git repo path (resolved via resolve_host_path)
@@ -2140,6 +2248,30 @@ pub fn create_discussion_worktree(
     discussion_slug: &str,
     base_branch: &str,
 ) -> Result<WorktreeInfo, String> {
+    create_discussion_worktree_made(repo_path, project_slug, discussion_slug, base_branch)
+        .map(|made| made.info)
+}
+
+/// KT-2209 — a worktree a discussion was given, and what the call itself did
+/// to give it: a rollback removes only that, never a checkout or a branch it
+/// found.
+#[derive(Debug)]
+pub struct WorktreeMade {
+    pub info: WorktreeInfo,
+    /// This call ran `git worktree add`: the checkout is its own.
+    pub added: bool,
+    /// This call created the branch too (`git worktree add -b`).
+    pub branch_created: bool,
+}
+
+/// [`create_discussion_worktree`], saying whether it made the checkout and its
+/// branch, or handed back one it found.
+pub fn create_discussion_worktree_made(
+    repo_path: &Path,
+    project_slug: &str,
+    discussion_slug: &str,
+    base_branch: &str,
+) -> Result<WorktreeMade, String> {
     let project_slug = slugify(project_slug);
     let discussion_slug = slugify(discussion_slug);
     let branch = format!("kronn/{}", discussion_slug);
@@ -2203,10 +2335,14 @@ pub fn create_discussion_worktree(
             branch,
             existing_path.display()
         );
-        return Ok(WorktreeInfo {
-            path: existing_path.to_string_lossy().to_string(),
-            branch,
-            is_main_repo: false,
+        return Ok(WorktreeMade {
+            info: WorktreeInfo {
+                path: existing_path.to_string_lossy().to_string(),
+                branch,
+                is_main_repo: false,
+            },
+            added: false,
+            branch_created: false,
         });
     }
 
@@ -2222,11 +2358,22 @@ pub fn create_discussion_worktree(
     crate::core::git_global_config::ensure_safe_directory(&worktree_path);
 
     // Create the worktree with a new branch based on base_branch
+    // `--end-of-options` (KT-2209): the base is never read as an option.
+    // `--no-track`: a base such as `origin/main` must not become the new
+    // branch's upstream, or a bare `git pull` / `git push` in the worktree
+    // would merge from, or write to, that remote branch.
     let mut add = crate::core::cmd::project_git_cmd();
-    add.args(["worktree", "add", "-b", &branch])
-        .arg(&worktree_path)
-        .arg(base_branch)
-        .current_dir(repo_path);
+    add.args([
+        "worktree",
+        "add",
+        "--no-track",
+        "-b",
+        &branch,
+        "--end-of-options",
+    ])
+    .arg(&worktree_path)
+    .arg(base_branch)
+    .current_dir(repo_path);
     // Bounded (KT-2100): git reads every registration, and a FIFO in one never ends.
     let output = bounded_worktree_add(
         repo_path,
@@ -2255,10 +2402,14 @@ pub fn create_discussion_worktree(
 
     copy_agent_configs(repo_path, &worktree_path);
 
-    Ok(WorktreeInfo {
-        path: worktree_path.to_string_lossy().to_string(),
-        branch,
-        is_main_repo: false,
+    Ok(WorktreeMade {
+        info: WorktreeInfo {
+            path: worktree_path.to_string_lossy().to_string(),
+            branch,
+            is_main_repo: false,
+        },
+        added: true,
+        branch_created: true,
     })
 }
 
@@ -3280,6 +3431,18 @@ pub fn reattach_worktree(
     discussion_slug: &str,
     existing_branch: &str,
 ) -> Result<WorktreeInfo, String> {
+    reattach_worktree_made(repo_path, project_slug, discussion_slug, existing_branch)
+        .map(|made| made.info)
+}
+
+/// [`reattach_worktree`], saying whether it added the checkout or handed back
+/// the one it found. It never creates the branch.
+pub fn reattach_worktree_made(
+    repo_path: &Path,
+    project_slug: &str,
+    discussion_slug: &str,
+    existing_branch: &str,
+) -> Result<WorktreeMade, String> {
     let project_slug = slugify(project_slug);
     let discussion_slug = slugify(discussion_slug);
     let dir_name = format!("{}--{}", project_slug, discussion_slug);
@@ -3296,12 +3459,43 @@ pub fn reattach_worktree(
         }
     }
 
-    // If worktree already exists at new path, just return it
-    if worktree_path.exists() {
-        return Ok(WorktreeInfo {
-            path: worktree_path.to_string_lossy().to_string(),
-            branch: existing_branch.to_string(),
-            is_main_repo: false,
+    // Something already at the path is handed back only when it is this
+    // branch's worktree (KT-2209): a real folder, not a link (one placed in
+    // `.kronn/worktrees` would run the discussion in its target, the main
+    // checkout say), registered with this repository as a worktree Kronn
+    // manages, and on `existing_branch`.
+    if let Ok(meta) = std::fs::symlink_metadata(&worktree_path) {
+        if !meta.is_dir() {
+            return Err(format!(
+                "{} is not a folder Kronn made (a link, or a file): Kronn does not run a \
+                 discussion in it. Remove it, then retry.",
+                worktree_path.display()
+            ));
+        }
+        if !is_managed_discussion_worktree(repo_path, &worktree_path)? {
+            return Err(format!(
+                "{} is not a worktree Kronn manages for this project: Kronn does not run a \
+                 discussion in it. Remove it, then retry.",
+                worktree_path.display()
+            ));
+        }
+        let on = find_branch_for_worktree(repo_path, &worktree_path.to_string_lossy());
+        if on.as_deref() != Some(existing_branch) {
+            return Err(format!(
+                "the worktree at {} is on {}, not on this discussion's branch {existing_branch}: \
+                 Kronn does not run the discussion in it",
+                worktree_path.display(),
+                on.as_deref().unwrap_or("no branch")
+            ));
+        }
+        return Ok(WorktreeMade {
+            info: WorktreeInfo {
+                path: worktree_path.to_string_lossy().to_string(),
+                branch: existing_branch.to_string(),
+                is_main_repo: false,
+            },
+            added: false,
+            branch_created: false,
         });
     }
 
@@ -3322,7 +3516,8 @@ pub fn reattach_worktree(
 
     // Attach existing branch to new worktree path (no -b, branch already exists)
     let mut add = crate::core::cmd::project_git_cmd();
-    add.args(["worktree", "add"])
+    // `--end-of-options` (KT-2209): neither the path nor the branch is read as an option.
+    add.args(["worktree", "add", "--end-of-options"])
         .arg(&worktree_path)
         .arg(existing_branch)
         .current_dir(repo_path);
@@ -3348,10 +3543,14 @@ pub fn reattach_worktree(
 
     fix_worktree_paths(repo_path, &worktree_path);
 
-    Ok(WorktreeInfo {
-        path: worktree_path.to_string_lossy().to_string(),
-        branch: existing_branch.to_string(),
-        is_main_repo: false,
+    Ok(WorktreeMade {
+        info: WorktreeInfo {
+            path: worktree_path.to_string_lossy().to_string(),
+            branch: existing_branch.to_string(),
+            is_main_repo: false,
+        },
+        added: true,
+        branch_created: false,
     })
 }
 

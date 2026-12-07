@@ -7436,9 +7436,29 @@ pub async fn count_runs(
 pub async fn list_batch_run_summaries(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<Vec<BatchRunSummary>>> {
+    // KT-2209 — the keys work is live under now (the same registries a batch
+    // delete checks), mapped to their batch runs with the summaries.
+    let live_keys: Vec<String> = {
+        let mut keys: Vec<String> = state
+            .cancel_registry
+            .lock()
+            .map(|registry| registry.keys().cloned().collect())
+            .unwrap_or_default();
+        if let Ok(runtimes) = state.agent_runtime_registry.lock() {
+            keys.extend(runtimes.iter().cloned());
+        }
+        keys
+    };
     match state
         .db
-        .with_read_conn(crate::db::workflows::list_batch_run_summaries)
+        .with_read_conn(move |conn| {
+            let mut summaries = crate::db::workflows::list_batch_run_summaries(conn)?;
+            let live = crate::db::workflows::batch_runs_with_live_keys(conn, &live_keys)?;
+            for summary in &mut summaries {
+                summary.live_work = live.contains(&summary.run_id);
+            }
+            Ok(summaries)
+        })
         .await
     {
         Ok(summaries) => Json(ApiResponse::ok(summaries)),
@@ -8097,6 +8117,18 @@ pub async fn switch_quota_agent_inner(
 pub struct DeletedBatchResponse {
     pub run_id: String,
     pub discussions_deleted: u32,
+    /// KT-2209 — the children's worktrees left on disk, and why: another
+    /// discussion shares them, or they were written to since the delete's check.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept_worktrees: Vec<String>,
+    /// KT-2209 — the children's branches left once their worktree went, and
+    /// why: a commit on them no other ref reaches, or another discussion names them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept_branches: Vec<String>,
+    /// KT-2209 — what releasing a child's finished task checkouts says, when
+    /// it keeps no branch.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -8122,6 +8154,40 @@ pub async fn retry_batch_run(
             config.server.avatar_email.clone(),
         )
     };
+    // KT-2209 — an Isolated batch's base is checked before its children are
+    // made again, as at its launch: a base that no longer resolves would
+    // otherwise create every child, then refuse each one at its dispatch.
+    let lookup = run_id.clone();
+    let isolated = state
+        .db
+        .with_conn(move |conn| {
+            let first = crate::db::discussions::list_discussions_by_run(conn, &lookup)?
+                .into_iter()
+                .next();
+            let Some(first) = first.filter(|child| child.workspace_mode == "Isolated") else {
+                return Ok(None);
+            };
+            Ok(Some((
+                first.project_id,
+                crate::db::workflows::batch_base_branch(conn, &lookup)?,
+            )))
+        })
+        .await;
+    match isolated {
+        Ok(Some((Some(project_id), base))) => {
+            if let Err(error) = crate::api::quick_prompts::isolated_base_resolves(
+                &state,
+                &project_id,
+                base.as_deref(),
+            )
+            .await
+            {
+                return Json(ApiResponse::err(format!("Failed to retry batch: {error}")));
+            }
+        }
+        Ok(_) => {}
+        Err(error) => return Json(ApiResponse::err(format!("Failed to retry batch: {error}"))),
+    }
     match state
         .db
         .with_conn(move |conn| {
@@ -8148,96 +8214,234 @@ pub async fn retry_batch_run(
 /// batch et ses N discussions" → confirm → this handler. Returns the count
 /// of discussions actually deleted so the toast can show the right number
 /// (a batch may have grown/shrunk between when the UI computed N and now).
-pub async fn delete_batch_run(
+///
+/// The route itself is `discussions::crud::delete_batch_run_and_worktrees`
+/// (KT-2209), which also removes the children's own worktrees and refuses
+/// while a child's work is live; this layer cannot reach them. So this one
+/// has no route and only serves the tests of the delete's transaction.
+#[cfg(test)]
+pub(crate) async fn delete_batch_run(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
 ) -> Json<ApiResponse<DeletedBatchResponse>> {
-    // Cancel BEFORE deleting, or the batch's child agents keep
-    // running, write into rows that no longer exist (FOREIGN KEY constraint
-    // failed) and hold their semaphore permits. Same sequence as `cancel_run`:
-    // trigger the dispatch-keyed tokens of the children + the run's own token,
-    // then let the DB delete proceed. Best-effort: a registry hiccup must not
-    // block the delete. A child's own agent-task finally path handles the rest.
-    let run_id_for_discs = run_id.clone();
-    let (child_disc_ids, child_dispatch_ids): (Vec<String>, Vec<String>) = match state
-        .db
-        .with_conn(move |conn| {
-            let mut stmt = conn.prepare("SELECT id FROM discussions WHERE workflow_run_id = ?1")?;
-            let ids: Vec<String> = stmt
-                .query_map(rusqlite::params![&run_id_for_discs], |row| {
-                    row.get::<_, String>(0)
-                })?
-                .filter_map(|r| r.ok())
-                .collect();
-            let dispatch_ids = ids
-                .iter()
-                .filter_map(|discussion_id| {
-                    crate::db::agent_dispatch::find_active_for_discussion(conn, discussion_id)
-                        .ok()
-                        .flatten()
-                        .map(|job| job.id)
-                })
-                .collect();
-            Ok((ids, dispatch_ids))
-        })
-        .await
-    {
-        Ok(ids) => ids,
-        Err(e) => {
-            tracing::warn!(
-                "delete_batch_run {}: failed to load child discussions for pre-cancel: {}",
-                run_id,
-                e
-            );
-            (Vec::new(), Vec::new())
-        }
-    };
+    deleted_batch_response(
+        delete_batch_run_reading(&state, run_id, |_, _| Ok(()))
+            .await
+            .map(|(summary, ())| DeletedBatch {
+                summary,
+                kept_worktrees: Vec::new(),
+                kept_branches: Vec::new(),
+                notes: Vec::new(),
+            }),
+    )
+}
 
-    if let Ok(mut map) = state.cancel_registry.lock() {
-        let mut cancelled = 0u32;
-        if let Some(token) = map.remove(&run_id) {
-            token.cancel();
-            cancelled += 1;
-        }
-        for disc_id in &child_disc_ids {
-            if let Some(token) = map.remove(disc_id) {
-                token.cancel();
-                cancelled += 1;
-            }
-        }
-        for dispatch_id in &child_dispatch_ids {
-            if let Some(token) = map.remove(dispatch_id) {
-                token.cancel();
-                cancelled += 1;
-            }
-        }
-        if cancelled > 0 {
-            tracing::info!(
-                "delete_batch_run {}: cancelled {} live token(s) before delete",
-                run_id,
-                cancelled,
-            );
-        }
-    } else {
-        tracing::warn!(
-            "delete_batch_run {}: cancel registry poisoned — deleting without cancel",
-            run_id
-        );
-    }
+/// What a batch delete removed, and what of its children it kept.
+pub struct DeletedBatch {
+    pub summary: crate::db::workflows::DeletedBatchSummary,
+    pub kept_worktrees: Vec<String>,
+    pub kept_branches: Vec<String>,
+    pub notes: Vec<String>,
+}
 
-    let run_id_for_db = run_id.clone();
-    match state
-        .db
-        .with_conn(move |conn| {
-            crate::db::workflows::delete_batch_run_with_discussions(conn, &run_id_for_db)
-        })
-        .await
-    {
-        Ok(summary) => Json(ApiResponse::ok(DeletedBatchResponse {
-            run_id: summary.run_id,
-            discussions_deleted: summary.discussions_deleted as u32,
+/// The response of a batch delete, with what of the children's worktrees stays.
+pub fn deleted_batch_response(
+    deleted: anyhow::Result<DeletedBatch>,
+) -> Json<ApiResponse<DeletedBatchResponse>> {
+    match deleted {
+        Ok(deleted) => Json(ApiResponse::ok(DeletedBatchResponse {
+            run_id: deleted.summary.run_id,
+            discussions_deleted: deleted.summary.discussions_deleted as u32,
+            kept_worktrees: deleted.kept_worktrees,
+            kept_branches: deleted.kept_branches,
+            notes: deleted.notes,
         })),
         Err(e) => Json(ApiResponse::err(format!("Failed to delete batch: {}", e))),
+    }
+}
+
+/// POST /api/workflow-runs/:run_id/cancel — KT-2209: « Stop the batch ».
+/// The batch run is cancelled with its children: every running dispatch of
+/// theirs is stopped and their pending dispatches settled, so no pending child
+/// is admitted afterwards; their resume jobs (a running command, a pending
+/// wake) are cancelled too, so none of them dispatches the child again. A
+/// batch delete refused while a child's work runs sends the person here.
+///
+/// A command's token is signalled but stays registered until its process has
+/// ended: the batch delete waits for that, never removing a worktree a command
+/// still writes in.
+pub async fn stop_batch_run(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+) -> Json<ApiResponse<CancelRunResponse>> {
+    if let Some((code, refusal)) = batch_run_refusal(
+        &state,
+        &run_id,
+        "This run is not a batch: stop it from its workflow.",
+    )
+    .await
+    {
+        return Json(ApiResponse::err_coded(code, refusal));
+    }
+    // The run is marked stopped (with its dispatches settled) before its
+    // children's resume jobs are cancelled: a job claimed after that is refused
+    // by its claim, and one claimed before is Running here, so it is cancelled
+    // and its token (registered before its claim) signalled. In the other
+    // order a job claimed in between ran its command to the end.
+    let stopped = crate::workflows::cancellation::cancel_run_tree(
+        &state,
+        &run_id,
+        crate::workflows::cancellation::CancellationScope::RunTree,
+        "stopped_by_operator",
+    )
+    .await;
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let hook = STOP_BATCH_BETWEEN_PHASES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&run_id);
+        if let Some(hook) = hook {
+            hook().await;
+        }
+    }
+    let lookup = run_id.clone();
+    let jobs = state
+        .db
+        .with_conn(move |conn| {
+            let transaction = conn.unchecked_transaction()?;
+            let children: Vec<String> = transaction
+                .prepare("SELECT id FROM discussions WHERE workflow_run_id = ?1 ORDER BY id")?
+                .query_map([&lookup], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut jobs = Vec::new();
+            for child in &children {
+                jobs.extend(crate::db::agent_jobs::cancel_for_discussion(
+                    &transaction,
+                    child,
+                )?);
+            }
+            transaction.commit()?;
+            Ok(jobs)
+        })
+        .await;
+    let jobs = match jobs {
+        Ok(jobs) => jobs,
+        Err(error) => return Json(ApiResponse::err(format!("Stop batch failed: {error}"))),
+    };
+    if let Ok(map) = state.cancel_registry.lock() {
+        for job in &jobs {
+            if let Some(token) = map.get(&format!("agent-job:{job}")) {
+                token.cancel();
+            }
+        }
+    }
+    // Every cancelled resume job counts as stopped work, a pending wake as
+    // much as a running command: « nothing to stop » only when none was.
+    let jobs_stopped = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
+    match stopped {
+        Ok(outcome) => Json(ApiResponse::ok(CancelRunResponse {
+            run_cancelled: outcome.run_cancelled,
+            child_discs_cancelled: outcome.child_discs_cancelled.saturating_add(jobs_stopped),
+        })),
+        Err(error) => Json(ApiResponse::err(format!("Stop batch failed: {error}"))),
+    }
+}
+
+/// KT-2209 — test hook run by [`stop_batch_run`] of run `id` once the run is
+/// marked stopped, before its children's resume jobs are cancelled.
+#[cfg(any(test, feature = "test-support"))]
+pub type StopBatchHook = Box<dyn FnOnce() -> futures::future::BoxFuture<'static, ()> + Send>;
+#[cfg(any(test, feature = "test-support"))]
+pub static STOP_BATCH_BETWEEN_PHASES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, StopBatchHook>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// [`delete_batch_run`]'s work: delete the run and its children in one
+/// transaction. `read` runs in that transaction, before the rows go, with the
+/// children's ids (KT-2209: their own worktrees, and the last refusals): its
+/// `Err` rolls the whole delete back.
+///
+/// KT-2209 — nothing is cancelled before the transaction: the caller refuses
+/// while any child's work is live, so a refused delete stops nothing. In the
+/// transaction, the children's resume jobs are cancelled (rolled back with a
+/// refusal); once the rows are gone, the tokens of whatever registered since
+/// the caller's check (a dispatch waiting for its start check, a resume job
+/// claimed meanwhile, the run's own) are cancelled.
+pub async fn delete_batch_run_reading<T: Send + 'static>(
+    state: &AppState,
+    run_id: String,
+    read: impl FnOnce(&rusqlite::Connection, &[String]) -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<(crate::db::workflows::DeletedBatchSummary, T)> {
+    let run_key = run_id.clone();
+    let (summary, (read, mut keys)) = state
+        .db
+        .with_conn(move |conn| {
+            crate::db::workflows::delete_batch_run_checked(conn, &run_id, |conn, children| {
+                let read = read(conn, children)?;
+                let mut keys = children.to_vec();
+                let mut active = conn.prepare(
+                    "SELECT id FROM agent_dispatch_jobs
+                      WHERE discussion_id = ?1 AND status IN ('Pending', 'Running')",
+                )?;
+                for child in children {
+                    keys.extend(
+                        active
+                            .query_map([child], |row| row.get::<_, String>(0))?
+                            .collect::<rusqlite::Result<Vec<_>>>()?,
+                    );
+                    // As the delete of one discussion: its resume jobs are
+                    // cancelled, in this transaction.
+                    keys.extend(
+                        crate::db::agent_jobs::cancel_for_discussion(conn, child)?
+                            .into_iter()
+                            .map(|job| format!("agent-job:{job}")),
+                    );
+                }
+                Ok((read, keys))
+            })
+        })
+        .await?;
+    keys.push(run_key);
+    if let Ok(mut map) = state.cancel_registry.lock() {
+        for key in &keys {
+            if let Some(token) = map.remove(key) {
+                token.cancel();
+            }
+        }
+    }
+    Ok((summary, read))
+}
+
+/// KT-2209 — why `run_id` is no batch a batch action may touch: `None` when
+/// it is one. Read before the action changes anything.
+pub async fn batch_run_refusal(
+    state: &AppState,
+    run_id: &str,
+    not_batch: &'static str,
+) -> Option<(ApiErrorCode, String)> {
+    use rusqlite::OptionalExtension;
+    let lookup = run_id.to_string();
+    let run_type = state
+        .db
+        .with_conn(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT run_type FROM workflow_runs WHERE id = ?1",
+                    [&lookup],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?)
+        })
+        .await;
+    match run_type {
+        Ok(Some(kind)) if kind == "batch" => None,
+        Ok(Some(_)) => Some((ApiErrorCode::Validation, not_batch.to_string())),
+        Ok(None) => Some((ApiErrorCode::NotFound, "Run not found".to_string())),
+        Err(error) => Some((
+            ApiErrorCode::Internal,
+            format!("this run cannot be read: {error}"),
+        )),
     }
 }
 
