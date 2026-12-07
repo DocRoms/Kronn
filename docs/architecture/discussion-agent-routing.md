@@ -63,7 +63,7 @@ same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
 [src: file: backend/src/db/discussions.rs:962-981#set_disc_no_agent_within_tx]
 [src: file: backend/src/db/agent_dispatch.rs:1036-1124#claim_with_limits]
-[src: file: backend/src/db/agent_dispatch.rs:1408-1426#mark_agent_started]
+[src: file: backend/src/db/agent_dispatch.rs:1412-1430#mark_agent_started]
 
 Current bridges send their durable session id on every wait (resolved by
 session id alone when the provider is unknown). Waking and seeing are separate

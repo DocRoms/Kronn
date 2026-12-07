@@ -222,7 +222,7 @@ same route as ordinary turns, with their isolated worker arguments.
 [src: file: backend/src/agents/runner.rs:14984-15015#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:462-507#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:5804-5832#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:5828-5856#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is

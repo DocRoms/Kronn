@@ -33534,6 +33534,195 @@ async fn an_undelivered_worker_resumes_once_and_only_the_replay_is_consumed() {
     );
 }
 
+/// KT-2276 — a worker that ended undelivered, then was resumed: the decision
+/// is used (`pending = 0`) and the worker is Working on a fresh dispatch,
+/// left as `dispatch` says (`Some(true)` Running, `Some(false)` Pending).
+/// `None`: a fresh Working worker, the control.
+async fn worker_before_restart(
+    db: &std::sync::Arc<Database>,
+    repo: &Path,
+    key: &str,
+    dispatch: Option<bool>,
+) -> TaskExecution {
+    let Some(running) = dispatch else {
+        let (task_ref, parent_id, _) = seed(db, repo).await;
+        return provision_single_task_execution(
+            db,
+            ProvisionInput {
+                task_reference: task_ref,
+                parent_discussion_id: parent_id,
+                worker: native_worker(),
+                base_rev: Some("main".into()),
+                idempotency_key: Some(key.into()),
+            },
+        )
+        .await
+        .unwrap();
+    };
+    let execution = undelivered_native_worker(db, repo, key).await;
+    let Json(resumed) =
+        resume_execution(State(recovery_test_state(db)), Path(execution.id.clone())).await;
+    assert!(resumed.success, "resume refused: {:?}", resumed.error);
+    let working = exec_of(db, &execution.id).await;
+    assert_eq!(working.status, TaskExecutionStatus::Working);
+    let used = recovery_of(db, &execution.id).await;
+    assert!(!used.pending, "the resume used the decision");
+    assert!(crate::db::orchestration::is_undelivered_worker_reason(
+        &used.recovery_reason
+    ));
+    if running {
+        let dispatch = working.dispatch_job_id.clone().unwrap();
+        db.with_conn(move |conn| {
+            crate::db::agent_dispatch::claim(conn, &dispatch)?.context("the dispatch runs")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    working
+}
+
+/// KT-2276 — live 06/12: a restart escalated two healthy workers to a human
+/// (`worker_failed_without_delivery`) because each had once ended undelivered
+/// and been resumed. A used decision is history: they restart like any worker.
+#[tokio::test]
+async fn a_restart_resumes_a_worker_whose_undelivered_end_was_already_resumed() {
+    for (case, dispatch) in [
+        ("running", Some(true)),
+        ("pending", Some(false)),
+        ("fresh", None),
+    ] {
+        let repo = init_repo();
+        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+        let before =
+            worker_before_restart(&db, repo.path(), &format!("restart-{case}"), dispatch).await;
+        let old_dispatch = before.dispatch_job_id.clone().unwrap();
+
+        let report =
+            reconcile_at_boot_with_agents(&recovery_test_state(&db), &[AgentType::ClaudeCode])
+                .await;
+        assert!(report.errors.is_empty(), "{case}: {:?}", report.errors);
+
+        let after = exec_of(&db, &before.id).await;
+        assert_eq!(after.status, TaskExecutionStatus::Working, "{case}");
+        let recovery = recovery_of(&db, &before.id).await;
+        assert_eq!(
+            recovery.recovery_action,
+            ExecutionRecoveryAction::ResumeWorker,
+            "{case}: {}",
+            recovery.recovery_reason
+        );
+        assert!(
+            !crate::db::orchestration::is_undelivered_worker_reason(&recovery.recovery_reason),
+            "{case}: {}",
+            recovery.recovery_reason
+        );
+        assert_eq!(
+            dispatch_of(&db, old_dispatch.clone()).await.status,
+            crate::db::agent_dispatch::DispatchStatus::Cancelled,
+            "{case}"
+        );
+        let new_dispatch = after.dispatch_job_id.clone().unwrap();
+        assert_ne!(new_dispatch, old_dispatch, "{case}");
+        assert!(
+            matches!(
+                dispatch_of(&db, new_dispatch).await.status,
+                crate::db::agent_dispatch::DispatchStatus::Pending
+                    | crate::db::agent_dispatch::DispatchStatus::Running
+            ),
+            "{case}: a live dispatch owns the execution"
+        );
+    }
+}
+
+/// KT-2276 — the boot classification reads only a decision still waiting: a
+/// used undelivered one does not send the worker to a human.
+#[tokio::test]
+async fn the_boot_classification_ignores_a_used_undelivered_decision() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let working =
+        worker_before_restart(&db, repo.path(), "classify-used-decision", Some(true)).await;
+    let id = working.id.clone();
+    db.with_conn(move |conn| {
+        let stale = crate::db::orchestration::reconcile_stale_task_executions(conn)?;
+        assert!(stale.contains(&id), "{stale:?}");
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    classify_interrupted_execution(&db, &working.id, &[AgentType::ClaudeCode])
+        .await
+        .unwrap();
+
+    let recovery = recovery_of(&db, &working.id).await;
+    assert_eq!(
+        recovery.recovery_action,
+        ExecutionRecoveryAction::ResumeWorker,
+        "{}",
+        recovery.recovery_reason
+    );
+    assert!(
+        !crate::db::orchestration::is_undelivered_worker_reason(&recovery.recovery_reason),
+        "{}",
+        recovery.recovery_reason
+    );
+}
+
+/// KT-2276 guard — a second undelivered end after the resume is a decision
+/// still waiting: the restart keeps the worker parked for a human.
+#[tokio::test]
+async fn a_second_undelivered_end_after_a_resume_stays_parked_across_a_restart() {
+    let repo = init_repo();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let working =
+        worker_before_restart(&db, repo.path(), "second-undelivered-end", Some(true)).await;
+    let second = working.dispatch_job_id.clone().unwrap();
+    let failed = second.clone();
+    db.with_conn(move |conn| {
+        crate::db::agent_dispatch::mark_failed(conn, &failed, "the worker failed again")?;
+        crate::db::orchestration::interrupt_undelivered_execution_for_dispatch(
+            conn,
+            &failed,
+            "worker_failed_without_delivery",
+            &backend_actor(),
+        )?
+        .context("the second end parks the execution")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let report =
+        reconcile_at_boot_with_agents(&recovery_test_state(&db), &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+
+    let after = exec_of(&db, &working.id).await;
+    assert_eq!(after.status, TaskExecutionStatus::Escalated);
+    assert_eq!(after.dispatch_job_id.as_deref(), Some(second.as_str()));
+    let recovery = recovery_of(&db, &working.id).await;
+    assert!(
+        recovery
+            .recovery_reason
+            .starts_with("worker_failed_without_delivery"),
+        "{}",
+        recovery.recovery_reason
+    );
+    let child = working.sub_discussion_id.clone().unwrap();
+    let dispatches: i64 = db
+        .with_conn(move |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE discussion_id = ?1",
+                [child],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(dispatches, 2, "no boot may relaunch the parked worker");
+}
+
 /// KT-2118 review — a restart retires the dispatch a finished execution owns, not
 /// a human follow-up that runs in its child room.
 #[tokio::test]
