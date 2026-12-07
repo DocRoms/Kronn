@@ -72,10 +72,10 @@ describe('StepShadowRows — the sub-rows', () => {
     expect(within(rowArgon).getByText('wf.shadow.rows.transport.http')).toBeInTheDocument();
     // The label is written on the row, so two rows on the same agent read apart.
     expect(within(rowArgon).getByTestId('wf-shadow-rows-argon-label')).toHaveTextContent('Argon');
-    expect(rowArgon).toHaveAttribute('title', 'Argon');
+    expect(rowArgon).toHaveAttribute('title', 'LiteLLM · gemini-4-argon — Argon');
     const rowTwin = screen.getByTestId('wf-shadow-rows-twin');
     expect(within(rowTwin).getByTestId('wf-shadow-rows-twin-label')).toHaveTextContent('Qwen identique');
-    expect(rowTwin).toHaveAttribute('title', 'Qwen identique');
+    expect(rowTwin).toHaveAttribute('title', 'Ollama · qwen3.8:27b-mlx — Qwen identique');
     // Without an agent of its own the shadow shows the principal's, resolved, with a muted « = principal ».
     const twinAgent = within(rowTwin).getByTestId('wf-shadow-rows-twin-agent');
     expect(twinAgent).toHaveTextContent('Ollama · qwen3.8:27b-mlx');
@@ -292,6 +292,34 @@ describe('StepShadowRows — the agent/model menu', () => {
     fireEvent.click(await within(menu).findByRole('menuitem', { name: 'Ollama · llama4:8b' }));
     expect(edits[0].shadows.find(s => s.id === 'twin')?.agent).toEqual({ agent: 'Ollama', model: 'llama4:8b' });
     expect(screen.queryByTestId('wf-shadow-rows-twin-agent-menu')).toBeNull();
+  });
+
+  it('a label Kronn generated follows the new model; a label the human wrote stays (KT-2289)', async () => {
+    const byModel = shadow('bymodel', { label: 'gemini-4-argon', agent: { agent: 'LiteLlm', model: 'gemini-4-argon', connection_id: 'lite-1' } });
+    const byName = shadow('byname', { label: 'LiteLLM · gemini-4-argon', agent: { agent: 'LiteLlm', model: 'gemini-4-argon', connection_id: 'lite-1' } });
+    const edits = renderRows(step({ shadows: [byModel, byName, argon] }));
+    for (const id of ['bymodel', 'byname', 'argon']) {
+      const menu = await open(`wf-shadow-rows-${id}-agent`);
+      await unfold(menu, 'Ollama');
+      fireEvent.click(await within(menu).findByRole('menuitem', { name: 'Ollama · llama4:8b' }));
+    }
+    const label = (edit: number, id: string) => edits[edit].shadows.find(s => s.id === id)?.label;
+    expect(label(0, 'bymodel')).toBe('llama4:8b');
+    expect(label(1, 'byname')).toBe('Ollama · llama4:8b');
+    expect(label(2, 'argon')).toBe('Argon');
+  });
+
+  it('flags a label that names another model, and names the row by what runs it (KT-2289)', () => {
+    const stale = shadow('stale', { label: 'qwen4 rapide', agent: { agent: 'Ollama', model: 'llama4:8b' } });
+    renderRows(step({ shadows: [stale, argon] }));
+    const row = screen.getByTestId('wf-shadow-rows-stale');
+    const note = within(row).getByTestId('wf-shadow-rows-stale-label');
+    expect(note).toHaveAttribute('data-misleads', 'true');
+    expect(note).toHaveAttribute('title', 'wf.shadow.labelOtherModel(qwen4 rapide)');
+    expect(row).toHaveAttribute('title', 'Ollama · llama4:8b — wf.shadow.labelOtherModel(qwen4 rapide)');
+    expect(within(row).getByTestId('wf-shadow-rows-stale-agent')).toHaveTextContent('Ollama · llama4:8b');
+    expect(within(row).getByTestId('wf-shadow-rows-stale-remove')).toHaveAttribute('aria-label', 'wf.shadow.remove(Ollama · llama4:8b)');
+    expect(screen.getByTestId('wf-shadow-rows-argon-label')).toHaveAttribute('data-misleads', 'false');
   });
 
   it('picks a connection: the shadow keeps its connection id', async () => {

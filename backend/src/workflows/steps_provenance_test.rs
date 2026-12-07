@@ -666,3 +666,31 @@ async fn a_native_reviewer_never_inherits_its_author_s_full_access() {
         );
     }
 }
+
+/// KT-2289 — a reply stopped at its output budget keeps what it generated and
+/// what it spent, and is not retried: the same budget would cut it again.
+#[tokio::test]
+async fn an_answer_cut_at_its_output_budget_keeps_its_text_and_tokens_without_a_retry() {
+    let cut = (
+        200,
+        json!({
+            "model": "proxy-alias",
+            "choices": [{"message": {"content": "<html><body><canvas id=\"map\">"}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 4375, "completion_tokens": 8192, "total_tokens": 12567},
+        }),
+    );
+    let result = run(&step(), vec![cut]).await;
+    assert_eq!(result.status, RunStatus::Failed, "{}", result.output);
+    assert!(
+        result.output.starts_with("<html><body><canvas id=\"map\">"),
+        "{}",
+        result.output
+    );
+    assert!(result.output.contains(ANSWER_CUT_NOTE), "{}", result.output);
+    assert!(
+        result.output.contains("finish_reason: length"),
+        "{}",
+        result.output
+    );
+    assert_eq!(result.tokens_used, Some(12_567));
+}

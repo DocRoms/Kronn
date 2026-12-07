@@ -64,7 +64,9 @@ describe('StepShadowsEditor — the merge of a step (KT-1544)', () => {
     const onChange = renderEditor(step({ shadows: [...two, shadow('third')], shadow_merge: merge() }));
     // « All » is the starting point: every shadow reads as selected.
     expect(screen.getByTestId('wf-step-shadows-merge-all')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('wf-step-shadows-merge-shadow-other')).toHaveTextContent('Other model');
+    // Named by what runs it (KT-2289); the label is the chip's title.
+    expect(screen.getByTestId('wf-step-shadows-merge-shadow-other')).not.toHaveTextContent('Other model');
+    expect(screen.getByTestId('wf-step-shadows-merge-shadow-other')).toHaveAttribute('title', 'Other model');
     fireEvent.click(screen.getByTestId('wf-step-shadows-merge-shadow-local'));
     expect(onChange).toHaveBeenLastCalledWith(expect.anything(), { enabled: true, shadows: ['other', 'third'] });
   });
@@ -235,7 +237,8 @@ describe('StepShadowCompare — the merged step (KT-1544)', () => {
     ]);
     renderCompare();
     const missing = await screen.findByTestId('wf-shadow-merge-missing-review-local');
-    expect(missing.textContent).toContain('Local qwen');
+    // KT-2289 — named by the agent and model that ran it, the label a note.
+    expect(missing.querySelector('strong')?.textContent).toBe('Claude Code · opus (Local qwen)');
     expect(missing.textContent).toContain('still running');
   });
 
@@ -295,7 +298,7 @@ describe('merge helpers', () => {
   it('names the executions of a merge, and knows when one is still going', () => {
     const comparison = merged();
     expect(mergeExecutionLabel('main', comparison, 'Main')).toBe('Main (Claude Code · opus)');
-    expect(mergeExecutionLabel('shadow:local', comparison, 'Main')).toBe('Local qwen (Claude Code · opus)');
+    expect(mergeExecutionLabel('shadow:local', comparison, 'Main')).toBe('Claude Code · opus (Local qwen)');
     expect(mergeExecutionLabel('shadow:ghost', comparison, 'Main')).toBe('ghost');
     expect(mergeInProgress(report({ status: 'waiting' }))).toBe(true);
     expect(mergeInProgress(report({ status: 'condensing' }))).toBe(true);

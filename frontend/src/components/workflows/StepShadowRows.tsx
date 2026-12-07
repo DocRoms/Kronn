@@ -14,7 +14,7 @@
  * row takes two lines instead of cutting the agent and model.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CircleHelp, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { AlertTriangle, CircleHelp, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { DEFAULT_MERGE_MINUTES, MAX_MERGE_MINUTES } from '../../lib/shadowRuns';
 import {
@@ -22,7 +22,7 @@ import {
   withShadowMerged, withShadowRemoved, type ShadowEdit,
 } from '../../lib/shadowMerge';
 import { MAX_SHADOWS, stepCanCarryShadows } from './shadowEditorModel';
-import { agentModelLabel, shadowDifferences, stepLoadLabel, stepMainAgent, type LoadNames } from './shadowRowModel';
+import { agentModelLabel, shadowDifferences, shadowLabelMisleads, withShadowAgent, stepLoadLabel, stepMainAgent, type LoadNames } from './shadowRowModel';
 import { AgentSwitchPicker, TransportBadge, type AgentSwitchTarget, type ExactModelSelection, type MainAgent } from '../AgentSwitchPicker';
 import './StepShadowRows.css';
 import type { ModelTiersConfig, StepShadow, WorkflowStep } from '../../types/generated';
@@ -194,7 +194,9 @@ export function StepShadowRows({
         const isMerged = merged.includes(shadow.id);
         const active = shadow.enabled !== false;
         const name = agentName(shadow);
-        const tooltip = shadow.label || shadow.id;
+        // Named by what runs it (KT-2289); the label is a note, flagged when it names another model.
+        const misleads = shadowLabelMisleads(shadow, main, targets, modelTiers);
+        const tooltip = shadow.label ? `${name} — ${misleads ? t('wf.shadow.labelOtherModel', shadow.label) : shadow.label}` : name;
         const differences = names ? shadowDifferences(step, shadow, names, t) : [];
         const mergeTip = nextStepName ? t('wf.shadow.rows.mergeTip', name, nextStepName) : t('wf.shadow.rows.mergeTipLast', name);
         return (
@@ -207,11 +209,21 @@ export function StepShadowRows({
                 main={main}
                 modelTiers={modelTiers}
                 disabled={!editable}
-                ariaLabel={t('wf.shadow.rows.pickerLabel', tooltip)}
+                ariaLabel={t('wf.shadow.rows.pickerLabel', name)}
                 testId={`${rowId}-agent`}
-                onChange={agent => onEdit?.(withShadowChanged(shadows, merge, shadow.id, { ...shadow, agent }))}
+                onChange={agent => onEdit?.(withShadowChanged(shadows, merge, shadow.id, withShadowAgent(shadow, agent, main, targets, t, modelTiers)))}
               />
-              {shadow.label && <span className="wf-shadow-subrow-label" data-testid={`${rowId}-label`}>{shadow.label}</span>}
+              {shadow.label && (
+                <span
+                  className="wf-shadow-subrow-label"
+                  data-testid={`${rowId}-label`}
+                  data-misleads={misleads}
+                  title={misleads ? t('wf.shadow.labelOtherModel', shadow.label) : undefined}
+                >
+                  {misleads && <AlertTriangle size={10} aria-hidden />}
+                  {shadow.label}
+                </span>
+              )}
             </span>
             <TransportBadge agent={shadow.agent?.agent ?? step.agent} connectionId={shadow.agent ? shadow.agent.connection_id : step.agent_settings?.connection_id} t={t} />
             <span className="wf-shadow-subrow-toggles">
@@ -238,8 +250,8 @@ export function StepShadowRows({
                   type="button"
                   className="wf-shadow-subrow-remove"
                   data-testid={`${rowId}-remove`}
-                  aria-label={t('wf.shadow.remove', tooltip)}
-                  title={t('wf.shadow.remove', tooltip)}
+                  aria-label={t('wf.shadow.remove', name)}
+                  title={t('wf.shadow.remove', name)}
                   onClick={() => onEdit?.(withShadowRemoved(shadows, merge, shadow.id))}
                 >
                   <X size={11} aria-hidden />

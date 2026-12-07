@@ -8982,6 +8982,8 @@ const zh: TranslationDict = {
   "wf.shadow.remove": "移除影子 {0}",
   "wf.shadow.removeShort": "移除",
   "wf.shadow.idTaken": "此步骤的另一个影子已使用该 ID。",
+  "wf.shadow.labelOtherModel": "标签 « {0} » 指向另一个模型",
+  "wf.shadow.labelMisleads": "标签 « {0} » 指向的模型或提供商与实际运行的（{1}）不同。它只作为备注显示，绝不作为影子的名称。",
   "wf.shadow.idInvalid": "ID 为 1 到 40 个字符，可用 a-z、0-9、“.”、“_”或“-”。",
   "wf.shadow.identicalHint": "与步骤完全相同：用于衡量同一智能体在相同输入下会给出多少种不同输出。",
   "wf.shadow.changesHint": "仅更改下方所设内容；其余仍沿用步骤本身的设置。",

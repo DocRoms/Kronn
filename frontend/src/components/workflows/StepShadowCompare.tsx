@@ -16,7 +16,7 @@ import {
   mergeExecutionLabel, mergeStatusKey, mergeTally, percent, readableFieldValue, readableOutput, shadowLabel, shadowStatusKey,
   type IdentityField, type IdentityNames,
 } from '../../lib/shadowRuns';
-import type { ShadowExecution, ShadowMergeReport, StepShadowComparison } from '../../types/generated';
+import type { MissingShadow, ShadowExecution, ShadowMergeReport, StepShadowComparison } from '../../types/generated';
 import { useStepShadows } from './useStepShadows';
 import { StepFallbackHops } from '../FallbackNoticeLine';
 import { ExecutionArtifact, StepArtifactMosaic, type StepArtifactContext } from './StepArtifactControls';
@@ -108,6 +108,11 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
   const mainLabel = t('wf.shadow.compare.main');
   const name = (token: string) => mergeExecutionLabel(token, comparison, mainLabel, t);
   const merged: ShadowExecution = { ...main, shadow_id: undefined, output: merge.merged_output };
+  // The execution names the agent and model that ran; the stored label alone may not (KT-2289).
+  const missingName = (missing: MissingShadow) => {
+    const execution = shadows.find(shadow => shadow.shadow_id === missing.shadow_id);
+    return execution ? shadowLabel(execution, mainLabel, t) : missing.label || missing.shadow_id;
+  };
   const executions = [main, ...shadows].filter(hasOutput);
   const published = merge.status === 'merged';
   const tally = mergeTally(merge);
@@ -128,7 +133,7 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
           <ul className="wf-shadow-merge-list">
             {merge.missing.map(missing => (
               <li key={missing.shadow_id} data-testid={`wf-shadow-merge-missing-${step}-${missing.shadow_id}`}>
-                <strong>{missing.label || missing.shadow_id}</strong> <span className="text-muted">— {missing.reason}</span>
+                <strong>{missingName(missing)}</strong> <span className="text-muted">— {missing.reason}</span>
               </li>
             ))}
           </ul>
