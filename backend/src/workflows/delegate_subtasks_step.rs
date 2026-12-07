@@ -910,7 +910,7 @@ async fn advance(
                 {
                     return Ok(Progress::Stopped(Stop::new(
                         DelegationSignal::Blocked,
-                        format!("{} integration refused: {reason}", subtask.reference),
+                        refused_integration_stop(&subtask.reference, &reason),
                     )));
                 }
                 moved = true;
@@ -1038,6 +1038,19 @@ async fn advance(
         )));
     }
     Ok(Progress::Idle)
+}
+
+/// Why a refused integration stops the step. KT-2239 — a timeout hold is no refusal:
+/// it waits for a rerun the principal starts.
+fn refused_integration_stop(reference: &str, reason: &str) -> String {
+    let held = crate::api::orchestration::is_validation_timeout_reason(reason);
+    // Stored, shown and fed to later steps: the reason's gate command can carry a credential.
+    let reason = crate::core::redact::redact_stored_text(reason);
+    if held {
+        format!("{reference} integration held for a rerun: {reason}; `task_exec_resume` reruns it")
+    } else {
+        format!("{reference} integration refused: {reason}")
+    }
 }
 
 async fn integrate(
@@ -1236,7 +1249,7 @@ async fn review(
                     {
                         return Ok(Some(Stop::new(
                             DelegationSignal::Blocked,
-                            format!("{} integration refused: {reason}", subtask.reference),
+                            refused_integration_stop(&subtask.reference, &reason),
                         )));
                     }
                     Ok(None)

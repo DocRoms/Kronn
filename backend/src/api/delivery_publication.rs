@@ -541,11 +541,12 @@ pub async fn publish_accepted_delivery(
     execution: &TaskExecution,
 ) -> anyhow::Result<Option<crate::db::delivery_summaries::Published>> {
     let execution_id = execution.id.clone();
-    let attempt_no = execution.attempt_no;
+    let current_attempt = execution.attempt_no;
     let task_id = execution.task_id.clone();
 
     let sub_discussion_id = execution.sub_discussion_id.clone();
     let (
+        attempt_no,
         delivery,
         task,
         assignment_started_at,
@@ -557,6 +558,11 @@ pub async fn publish_accepted_delivery(
         citations_settled,
     ) = db
         .with_conn(move |conn| {
+            // KT-2239 — the attempt the integration carries: after a KT-862
+            // revalidation the current attempt is the undelivered one the
+            // send-back opened, and the accepted delivery is the approved one.
+            let attempt_no = crate::db::orchestration::approved_attempt(conn, &execution_id)?
+                .unwrap_or(current_attempt);
             let delivery =
                 crate::db::worker_deliveries::get_delivery(conn, &execution_id, attempt_no)?;
             let task = crate::db::planning::get_task(conn, &task_id)?;
@@ -584,6 +590,7 @@ pub async fn publish_accepted_delivery(
             let citations_settled =
                 crate::db::orchestration::citations_settled(conn, &execution_id)?;
             Ok((
+                attempt_no,
                 delivery,
                 task,
                 assignment_started_at,
@@ -1037,8 +1044,8 @@ mod tests {
             )?;
             conn.execute(
                 "INSERT INTO task_executions \
-                 (id, orchestration_run_id, task_id, parent_discussion_id, status, created_at, updated_at) \
-                 VALUES ('exec-kt-613', 'run-kt-613', 'task-kt-613', 'parent-kt-613', 'Approved', ?1, ?1)",
+                 (id, orchestration_run_id, task_id, parent_discussion_id, status, attempt_no, created_at, updated_at) \
+                 VALUES ('exec-kt-613', 'run-kt-613', 'task-kt-613', 'parent-kt-613', 'Approved', 1, ?1, ?1)",
                 ["2026-09-01T09:00:00Z"],
             )?;
             crate::db::worker_deliveries::upsert_delivery(

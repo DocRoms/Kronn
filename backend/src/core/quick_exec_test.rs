@@ -2698,3 +2698,28 @@ fn a_captured_nextest_run_names_its_six_failed_tests_and_the_first_panic() {
     }
     assert!(summary.len() <= SUMMARY_MAX_BYTES);
 }
+
+/// KT-2239 — a location is read from the right: a Windows path keeps its line.
+#[test]
+fn kt2239_clippy_keeps_the_line_of_a_windows_path() {
+    let extracted = summarise(
+        Summariser::Clippy,
+        "",
+        "error[E0425]: cannot find value `x` in this scope\n  --> C:\\work\\src\\lib.rs:3:5\n",
+        QuickExecStatus::Failed,
+        true,
+    );
+    assert_eq!(extracted.diagnostics.len(), 1);
+    assert_eq!(
+        extracted.diagnostics[0].path.as_deref(),
+        Some("C:\\work\\src\\lib.rs")
+    );
+    assert_eq!(extracted.diagnostics[0].line, Some(3));
+    assert!(
+        extracted
+            .summary
+            .contains("C:\\work\\src\\lib.rs:3 error[E0425]"),
+        "{}",
+        extracted.summary
+    );
+}

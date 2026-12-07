@@ -1418,3 +1418,47 @@ async fn an_approved_subtask_ends_its_workers_turn_before_the_integration() {
         "no worker turn is left to run in the integrated lane"
     );
 }
+
+/// KT-2239 — a subtask whose integration gate hit its time limit stops the step `Blocked`,
+/// held for the rerun its principal starts (not refused), its gate command redacted.
+#[tokio::test]
+async fn kt2239_a_cut_integration_gate_stops_the_step_as_held_for_a_rerun() {
+    let fixture = fixture(1, &[]).await;
+    let world = FakeWorld::new(fixture.state.db.clone(), Box::new(approve));
+    let control = tempfile::tempdir().unwrap();
+    let gate = control.path().join("gate.py");
+    std::fs::write(
+        &gate,
+        "import time\nprint('Compiling kronn (lib test)', flush=True)\ntime.sleep(120)\n",
+    )
+    .unwrap();
+    // Built at run time so no token shape sits in the source.
+    let token = format!("ghp_{}", "Zq7".repeat(12));
+    let mut config = config(1, 3);
+    config.validations = vec![crate::models::ValidationSpec {
+        command: format!("python3 {} --token {token}", gate.display()),
+        quick_exec_id: None,
+        timeout_secs: Some(8),
+    }];
+    let report = delegate(&fixture, &config, &world, None).await;
+
+    assert_eq!(
+        report.signal,
+        DelegationSignal::Blocked,
+        "{}",
+        report.summary
+    );
+    assert!(
+        report.summary.contains("held for a rerun")
+            && report.summary.contains("`task_exec_resume`"),
+        "{}",
+        report.summary
+    );
+    assert!(!report.summary.contains("refused"), "{}", report.summary);
+    assert!(report.summary.contains("--token"), "{}", report.summary);
+    assert!(
+        !report.summary.contains(&token),
+        "the stop output is redacted: {}",
+        report.summary
+    );
+}

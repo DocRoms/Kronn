@@ -4155,6 +4155,11 @@ pub fn hold_refused_integration(
             }
             _ => return Ok(None),
         };
+        // KT-2239 — a rerun refused at apply is held by that new cause: release the
+        // timeout hold its resume left pending, or the status and send-back read it.
+        if parked != Interrupted {
+            release_validation_timeout_hold(conn, exec_id, parked)?;
+        }
         record_execution_event(
             conn,
             exec_id,
@@ -4172,6 +4177,375 @@ pub fn hold_refused_integration(
         announce_integration_refusal(conn, &execution, parked, reason, fix, now)?;
         Ok(Some(parked))
     })
+}
+
+/// The recovery reason prefix of a validation timeout hold (KT-2239): the row waits
+/// for its principal, and a restart neither defers nor applies its decision.
+pub const VALIDATION_TIMEOUT_REASON: &str = "validation_timeout";
+
+/// Whether `recovery` is the still-pending decision of a validation timeout hold.
+pub fn is_validation_timeout_hold(recovery: &TaskExecutionRecovery) -> bool {
+    recovery.pending
+        && recovery
+            .recovery_reason
+            .starts_with(VALIDATION_TIMEOUT_REASON)
+}
+
+/// KT-2239 — release the pending validation timeout hold of `exec_id`, now
+/// parked `parked` for another cause. Any other pending decision is left as is.
+fn release_validation_timeout_hold(
+    conn: &Connection,
+    exec_id: &str,
+    parked: TaskExecutionStatus,
+) -> Result<()> {
+    let released = conn.execute(
+        "UPDATE task_execution_recovery SET pending = 0, updated_at = ?2 \
+         WHERE task_execution_id = ?1 AND pending = 1 AND instr(recovery_reason, ?3) = 1",
+        params![exec_id, Utc::now().to_rfc3339(), VALIDATION_TIMEOUT_REASON],
+    )?;
+    if released > 0 {
+        record_reconciliation_event(
+            conn,
+            "execution",
+            exec_id,
+            "validation_timeout_hold_released",
+            serde_json::json!({ "parked": parked.as_str() }),
+        )?;
+    }
+    Ok(())
+}
+
+/// The validation a timeout hold reports (KT-2239).
+pub struct ValidationTimeoutHold<'a> {
+    /// The durable machine reason (event, outcome): `validation_timeout: …`.
+    pub reason: &'a str,
+    pub command: &'a str,
+    pub limit_secs: u64,
+    pub ceiling_secs: u64,
+    /// What the command printed before it was stopped.
+    pub output: &'a str,
+}
+
+/// How many of the stopped command's last output lines the hold message shows.
+const VALIDATION_TIMEOUT_OUTPUT_LINES: usize = 30;
+
+/// Park an integration a validation's time limit stopped (KT-2239), its gated
+/// decision stored in the same transaction so no restart sees the hold without it.
+pub fn hold_validation_timeout(
+    conn: &Connection,
+    exec_id: &str,
+    hold: &ValidationTimeoutHold<'_>,
+    action: ExecutionRecoveryAction,
+    decision: &str,
+    actor: &OrchestrationActor,
+) -> Result<bool> {
+    in_savepoint(conn, |conn| {
+        let Some(execution) = get_task_execution(conn, exec_id)? else {
+            return Ok(false);
+        };
+        if !matches!(
+            execution.status,
+            TaskExecutionStatus::Integrating | TaskExecutionStatus::Validating
+        ) {
+            return Ok(false);
+        }
+        let code = BlockedReasonCode::IntegrationRefused;
+        let changes = serde_json::json!({
+            "reason": hold.reason,
+            "code": code.as_str(),
+            "recovery": VALIDATION_TIMEOUT_REASON,
+        });
+        if !transition_execution(
+            conn,
+            exec_id,
+            TaskExecutionStatus::Interrupted,
+            actor,
+            changes,
+        )? {
+            return Ok(false);
+        }
+        let Some(held) = get_task_execution(conn, exec_id)? else {
+            bail!("execution {exec_id} vanished on its validation timeout hold");
+        };
+        let Some(run) = get_orchestration_run(conn, &held.orchestration_run_id)? else {
+            bail!("orchestration run of {exec_id} vanished on its validation timeout hold");
+        };
+        set_execution_recovery(
+            conn,
+            &held,
+            &run,
+            action,
+            &format!("{VALIDATION_TIMEOUT_REASON}: {decision}"),
+        )?;
+        let lang = crate::db::discussions::room_lang(conn, &held.parent_discussion_id);
+        record_execution_event(
+            conn,
+            exec_id,
+            "integration_refused",
+            None,
+            None,
+            actor,
+            serde_json::json!({
+                "reason": hold.reason,
+                "code": code.as_str(),
+                "fix": validation_timeout_fix(action, lang),
+                "parked": TaskExecutionStatus::Interrupted.as_str(),
+                "recovery_action": action.as_str(),
+            }),
+        )?;
+        announce_validation_timeout(conn, &held, &run, hold, action, Utc::now())?;
+        Ok(true)
+    })
+}
+
+/// The one-line action a validation timeout hold owes the principal, worded
+/// from the decision a resume would apply.
+fn validation_timeout_fix(action: ExecutionRecoveryAction, lang: RoomLang) -> &'static str {
+    match action {
+        ExecutionRecoveryAction::RunValidations => lang.pick(
+            "Relancez les validations sur le même candidat (`task_exec_resume`), ou renvoyez le \
+             travail au worker avec un motif (`task_exec_review` avec `request_changes`).",
+            "Rerun the validations on the same candidate (`task_exec_resume`), or send the work \
+             back to the worker with a reason (`task_exec_review` with `request_changes`).",
+        ),
+        ExecutionRecoveryAction::RebuildCandidate => lang.pick(
+            "Reconstruisez le candidat sur la pointe de la branche cible et relancez toutes les \
+             validations (`task_exec_resume`), ou renvoyez le travail au worker avec un motif \
+             (`task_exec_review` avec `request_changes`).",
+            "Rebuild the candidate on the target branch's tip and rerun every validation \
+             (`task_exec_resume`), or send the work back to the worker with a reason \
+             (`task_exec_review` with `request_changes`).",
+        ),
+        _ => lang.pick(
+            "Appliquez la décision de reprise enregistrée (`task_exec_resume`), ou renvoyez le \
+             travail au worker avec un motif (`task_exec_review` avec `request_changes`).",
+            "Apply the stored recovery decision (`task_exec_resume`), or send the work back to \
+             the worker with a reason (`task_exec_review` with `request_changes`).",
+        ),
+    }
+}
+
+/// The last lines of a stopped command's output, without Kronn's timeout marker.
+fn validation_timeout_output_tail(output: &str, lang: RoomLang) -> String {
+    let lines: Vec<&str> = output
+        .lines()
+        .filter(|line| crate::api::orchestration::parse_timeout_marker(line).is_none())
+        .collect();
+    let start = lines.len().saturating_sub(VALIDATION_TIMEOUT_OUTPUT_LINES);
+    let tail = lines[start..].join("\n");
+    if tail.trim().is_empty() {
+        return lang.pick("(aucune sortie)", "(no output)").to_string();
+    }
+    crate::api::orchestration::fenced_output(&tail, lang)
+}
+
+/// Post a validation timeout hold in the principal room: it names only what Kronn
+/// has not done, the rerun worded from the decision actually stored.
+fn announce_validation_timeout(
+    conn: &Connection,
+    execution: &TaskExecution,
+    run: &OrchestrationRun,
+    hold: &ValidationTimeoutHold<'_>,
+    action: ExecutionRecoveryAction,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let exec_id = execution.id.as_str();
+    let occurrence: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM task_execution_events \
+         WHERE task_execution_id = ?1 AND action = 'integration_refused'",
+        [exec_id],
+        |row| row.get(0),
+    )?;
+    let task: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT task_number, title FROM planning_tasks WHERE id = ?1",
+            [&execution.task_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((task_number, title)) = task else {
+        return Ok(());
+    };
+    let parent = execution.parent_discussion_id.as_str();
+    let Some(principal) = crate::db::discussions::get_discussion(conn, parent)? else {
+        return Ok(());
+    };
+    let reference = format!("KT-{task_number}");
+    let lang = RoomLang::from_code(&principal.language);
+    // A room transcript is kept and sent to models: the command can carry a credential.
+    // The output tail is redacted by `fenced_output`.
+    let command = crate::core::redact::redact_stored_text(hold.command);
+    let (limit, ceiling) = (hold.limit_secs, hold.ceiling_secs);
+    let output = validation_timeout_output_tail(hold.output, lang);
+    let campaign = run.kind == OrchestrationRunKind::Campaign;
+    let body = match lang {
+        RoomLang::Fr => format!(
+            "L'exécution `{exec_id}` (**{title}**) est approuvée, mais la validation `{command}` \
+             de son candidat d'intégration a atteint sa limite de temps après {limit} s \
+             (plafond {ceiling} s) avant de finir.\n\n\
+             Kronn n'a pas renvoyé le travail au worker et n'a relancé aucun worker. \
+             L'exécution est `Interrupted` et attend votre décision ; Kronn n'a rien intégré à \
+             la branche cible.\n\n\
+             Dernières lignes de la sortie :\n\n{output}"
+        ),
+        RoomLang::En => format!(
+            "Execution `{exec_id}` (**{title}**) is approved, but the validation `{command}` of \
+             its integration candidate hit its time limit after {limit}s (ceiling {ceiling}s) \
+             before it finished.\n\n\
+             Kronn has not sent the work back to the worker and has relaunched no worker. The \
+             execution is `Interrupted` and waits for your decision; Kronn has integrated \
+             nothing into the target branch.\n\n\
+             Last lines of the output:\n\n{output}"
+        ),
+    };
+    let rerun = match (action, lang) {
+        (ExecutionRecoveryAction::RunValidations, RoomLang::Fr) => {
+            "relancer les validations sur ce même candidat, sans nouvelle livraison : \
+             `task_exec_resume` ; une validation déjà passée sur ce candidat n'est pas rejouée. \
+             Si la branche cible a avancé d'ici là, la reprise reconstruit le candidat sur sa \
+             pointe et rejoue toutes les validations."
+        }
+        (ExecutionRecoveryAction::RunValidations, RoomLang::En) => {
+            "rerun the validations on this same candidate, with no new delivery: \
+             `task_exec_resume`; a validation that already passed on this candidate is not run \
+             again. If the target branch has moved by then, the resume rebuilds the candidate \
+             on its tip and reruns every validation."
+        }
+        (ExecutionRecoveryAction::RebuildCandidate, RoomLang::Fr) => {
+            "la branche cible a avancé pendant la validation : `task_exec_resume` reconstruit le \
+             candidat sur sa pointe et rejoue toutes les validations, sans nouvelle livraison."
+        }
+        (ExecutionRecoveryAction::RebuildCandidate, RoomLang::En) => {
+            "the target branch moved during the validation: `task_exec_resume` rebuilds the \
+             candidate on its tip and reruns every validation, with no new delivery."
+        }
+        (_, RoomLang::Fr) => {
+            "`task_exec_resume` applique la décision de reprise enregistrée (voir \
+             `task_exec_status`), sans nouvelle livraison."
+        }
+        (_, RoomLang::En) => {
+            "`task_exec_resume` applies the stored recovery decision (see `task_exec_status`), \
+             with no new delivery."
+        }
+    };
+    let limit_setting = match (campaign, lang) {
+        (false, RoomLang::Fr) => {
+            "la limite se règle par validation (`timeout_secs`, `task_exec_reassign` avec \
+             `validations`) sous le plafond de Paramètres > Workers ou des réglages du projet."
+        }
+        (false, RoomLang::En) => {
+            "the limit is set per validation (`timeout_secs`, `task_exec_reassign` with \
+             `validations`) under the ceiling of Settings > Workers or the project's settings."
+        }
+        (true, RoomLang::Fr) => {
+            "la limite se règle par validation (`timeout_secs`) dans la politique de la \
+             campagne, sous le plafond de Paramètres > Workers ou des réglages du projet ; \
+             `task_exec_reassign` avec `validations` est refusé pour une exécution de campagne."
+        }
+        (true, RoomLang::En) => {
+            "the limit is set per validation (`timeout_secs`) in the campaign's policy, under \
+             the ceiling of Settings > Workers or the project's settings; `task_exec_reassign` \
+             with `validations` is refused for an execution of a campaign."
+        }
+    };
+    let next = match lang {
+        RoomLang::Fr => format!(
+            "**Deux choix :**\n\
+             - {rerun}\n\
+             - renvoyer le travail au worker avec un motif : `task_exec_review` avec \
+             `request_changes` et ce motif en `comment` ; le worker reçoit la commande et sa \
+             sortie.\n\n\
+             Si la machine était chargée (builds concurrents), attendez qu'elle se libère avant \
+             de relancer ; {limit_setting}"
+        ),
+        RoomLang::En => format!(
+            "**Two choices:**\n\
+             - {rerun}\n\
+             - send the work back to the worker with a reason: `task_exec_review` with \
+             `request_changes` and that reason as `comment`; the worker gets the command and \
+             its output.\n\n\
+             If the machine was loaded (concurrent builds), wait for it to free up before \
+             rerunning; {limit_setting}"
+        ),
+    };
+    let headline = lang.pick(
+        "Validation arrêtée par sa limite de temps",
+        "Validation stopped by its time limit",
+    );
+    let highlight = match lang {
+        RoomLang::Fr => {
+            format!("{reference} est approuvée ; une validation a atteint sa limite de temps.")
+        }
+        RoomLang::En => format!("{reference} is approved; a validation hit its time limit."),
+    };
+    let message = DiscussionMessage {
+        id: format!("orch-integration-refused:{exec_id}:{occurrence}"),
+        role: MessageRole::User,
+        channel: MessageChannel::Main,
+        content: format!("**{headline} — {reference}**\n\n{body}\n\n{next}"),
+        agent_type: None,
+        timestamp: now,
+        tokens_used: 0,
+        session_tokens_at_message: None,
+        recovered_partial: false,
+        auth_mode: None,
+        model_tier: None,
+        model: None,
+        cost_usd: None,
+        author_pseudo: Some("Orchestrateur".to_string()),
+        author_avatar_email: None,
+        source_msg_id: None,
+        duration_ms: None,
+        lint_report: None,
+        target_agent: None,
+        reply_to_message_id: None,
+        author_cli_ordinal: None,
+        session_continuity: None,
+        kind: crate::models::MessageKind::Orchestration,
+    };
+    let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
+    crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
+        conn,
+        parent,
+        &message,
+        &targets,
+        &[],
+        None,
+    )?;
+    crate::db::discussion_important::publish_steering_card(
+        conn,
+        parent,
+        &message.id,
+        crate::db::discussion_important::SteeringCard {
+            category: crate::db::discussion_important::ImportantCategory::HumanActionRequired,
+            dedup_key: &format!("orch.integration.refused.{exec_id}.{occurrence}"),
+            title: &format!(
+                "{reference} — {}",
+                lang.pick(
+                    "validation arrêtée par sa limite de temps",
+                    "validation stopped by its time limit"
+                )
+            ),
+            highlight: &highlight,
+            impact: lang.pick(
+                "La branche cible n'avance pas tant que vous n'avez pas relancé les validations \
+                 ou renvoyé le travail.",
+                "The target branch does not advance until you rerun the validations or send the \
+                 work back.",
+            ),
+            action_required: crate::db::discussion_important::ImportantAction::owed(
+                validation_timeout_fix(action, lang),
+                lang.pick("Humain", "Human"),
+            ),
+            references: crate::db::discussion_important::ImportantReferences {
+                task_ref: Some(reference.clone()),
+                execution_id: Some(exec_id.to_string()),
+                ..Default::default()
+            },
+        },
+        &message.timestamp.to_rfc3339(),
+    )?;
+    Ok(())
 }
 
 /// Post the refusal in the principal room, message and steering card together.
@@ -4206,6 +4580,9 @@ fn announce_integration_refusal(
     };
     let reference = format!("KT-{task_number}");
     let lang = RoomLang::from_code(&principal.language);
+    // KT-2239 — a reason or a fix can quote a validation command or its output.
+    let redact = crate::core::redact::redact_stored_text;
+    let (reason, fix) = (redact(reason), redact(fix));
     let (headline, body, next, highlight) = match (parked, lang) {
         (TaskExecutionStatus::Blocked, RoomLang::Fr) => (
             "Intégration suspendue",
@@ -4326,7 +4703,7 @@ fn announce_integration_refusal(
                 "The target branch does not advance until the cause is fixed.",
             ),
             action_required: crate::db::discussion_important::ImportantAction::owed(
-                fix,
+                &fix,
                 lang.pick("Humain", "Human"),
             ),
             references: crate::db::discussion_important::ImportantReferences {
@@ -5763,6 +6140,9 @@ pub struct IntegrationRework<'a> {
     pub exec_id: &'a str,
     /// The attempt the execution is on; the rework opens the next one.
     pub from_attempt: u32,
+    /// KT-2239 — the status the row must still be in, checked in the same
+    /// transaction, so a hold a resume took meanwhile is never sent back mid-validation.
+    pub from_status: Option<TaskExecutionStatus>,
     /// One line naming the cause. Journaled, and quoted on both cards.
     pub reason: &'a str,
     /// The worktree HEAD the worker is sent back with. A later re-validation is
@@ -5809,7 +6189,11 @@ pub fn commit_integration_rework(
     let Some(execution) = get_task_execution(&tx, input.exec_id)? else {
         return Ok(IntegrationReworkOutcome::ExecutionRaced);
     };
-    if execution.attempt_no != input.from_attempt {
+    if execution.attempt_no != input.from_attempt
+        || input
+            .from_status
+            .is_some_and(|required| execution.status != required)
+    {
         return Ok(IntegrationReworkOutcome::ExecutionRaced);
     }
     let next_attempt = input.from_attempt + 1;
@@ -5901,7 +6285,11 @@ pub fn commit_integration_rework(
                 .unwrap_or(&[]),
             None,
         )?;
-    let reason_line: String = input.reason.chars().take(300).collect();
+    // KT-2239 — redacted before the cut: a token cut in two would escape the patterns.
+    let reason_line: String = crate::core::redact::redact_stored_text(input.reason)
+        .chars()
+        .take(300)
+        .collect();
     crate::db::discussion_important::publish_steering_card(
         &tx,
         input.child_discussion_id,
@@ -7447,17 +7835,9 @@ pub enum IntegrationCheckpointOutcome {
 /// supplies no principal evidence). Unreadable stored JSON yields nothing: the
 /// unticked-item guard then refuses the completion instead of guessing.
 fn approved_dod_evidence(conn: &Connection, exec_id: &str) -> Result<Vec<(String, String)>> {
-    let Some(attempt_no) = conn
-        .query_row(
-            "SELECT attempt_no FROM task_executions WHERE id = ?1",
-            params![exec_id],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?
-    else {
+    let Some(attempt_no) = approved_attempt(conn, exec_id)? else {
         return Ok(Vec::new());
     };
-    let attempt_no = attempt_no as u32;
     let mut evidence: Vec<(String, String)> = Vec::new();
     if let Some(delivery) = crate::db::worker_deliveries::get_delivery(conn, exec_id, attempt_no)? {
         if let Ok(manifest) =
@@ -7484,6 +7864,36 @@ fn approved_dod_evidence(conn: &Connection, exec_id: &str) -> Result<Vec<(String
         }
     }
     Ok(evidence)
+}
+
+/// The attempt the integration carries: the current one, or after a send-back taken back
+/// (KT-862), the latest delivered attempt when its review is an approve (KT-2239).
+pub fn approved_attempt(conn: &Connection, exec_id: &str) -> Result<Option<u32>> {
+    let Some(current) = conn
+        .query_row(
+            "SELECT attempt_no FROM task_executions WHERE id = ?1",
+            params![exec_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let current = current as u32;
+    if crate::db::worker_deliveries::get_delivery(conn, exec_id, current)?.is_some() {
+        return Ok(Some(current));
+    }
+    let Some(delivered) = crate::db::worker_deliveries::list_deliveries(conn, exec_id)?
+        .into_iter()
+        .map(|delivery| delivery.attempt_no)
+        .filter(|attempt| *attempt < current)
+        .max()
+    else {
+        return Ok(Some(current));
+    };
+    let approved = crate::db::worker_reviews::get_review(conn, exec_id, delivered)?
+        .is_some_and(|review| review.decision == "approve");
+    Ok(Some(if approved { delivered } else { current }))
 }
 
 /// KT-1262 — the worker DoD items the Integrated checkpoint would leave
