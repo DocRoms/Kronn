@@ -16,6 +16,7 @@ vi.mock('../../lib/I18nContext', () => ({
 
 import { ThreadNotices } from '../ThreadNotices';
 import { resetDiscussionQuestions } from '../../lib/discussionQuestions';
+import { UNAUDITED_NOTICE_DISMISSED_KEY } from '../../lib/unauditedNotice';
 
 function disc(overrides: Partial<Discussion> = {}): Discussion {
   return {
@@ -37,6 +38,7 @@ const notices = () => screen.getByTestId('thread-notices').querySelectorAll('.ui
 beforeEach(() => {
   vi.clearAllMocks();
   resetDiscussionQuestions();
+  localStorage.removeItem(UNAUDITED_NOTICE_DISMISSED_KEY);
   questionsMock.mockResolvedValue({ questions: [], pending_count: 0 });
 });
 afterEach(() => cleanup());
@@ -103,6 +105,24 @@ describe('ThreadNotices — one slot', () => {
     render(<ThreadNotices unaudited={{ projectId: 'p-1', hasBriefing: true, onOpenProject: vi.fn() }} />);
     expect(notices()[0]).toHaveTextContent('audit.unauditedWarningWithBriefing');
     expect(screen.getByRole('button', { name: 'audit.unauditedCtaLaunch' })).toBeInTheDocument();
+  });
+
+  it('closes the unaudited notice, and keeps it closed for that project only after a reload', () => {
+    const unaudited = (projectId: string) => ({ projectId, hasBriefing: false, onOpenProject: vi.fn() });
+    const { unmount } = render(<ThreadNotices discussionId="d-1" unaudited={unaudited('p-1')} />);
+    const notice = screen.getByTestId('disc-unaudited-notice');
+    fireEvent.click(within(notice).getByRole('button', { name: 'ui.notice.dismiss' }));
+    expect(screen.queryByTestId('disc-unaudited-notice')).toBeNull();
+    expect(localStorage.getItem(UNAUDITED_NOTICE_DISMISSED_KEY)).toBe('["p-1"]');
+    unmount();
+
+    // Another room of the same project, after a reload: still closed.
+    const again = render(<ThreadNotices discussionId="d-2" unaudited={unaudited('p-1')} />);
+    expect(screen.queryByTestId('disc-unaudited-notice')).toBeNull();
+    again.unmount();
+    // Another project still says it.
+    render(<ThreadNotices discussionId="d-3" unaudited={unaudited('p-2')} />);
+    expect(screen.getByTestId('disc-unaudited-notice')).toHaveTextContent('audit.unauditedWarning');
   });
 
   it('says what Vibe and Kiro cannot do, from the locale files', () => {

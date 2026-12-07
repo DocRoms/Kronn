@@ -56,6 +56,8 @@ export const SYNCED_KEYS: readonly string[] = [
   // KT-2247 — the activity panel stays open beside the page (`ActivityBell`).
   'kronn:activityPanelPinned',
   'kronn:githubUpgradeNoticeDismissed',
+  // KT-2291 — projects whose « no validated AI audit » notice was closed (`lib/unauditedNotice.ts`).
+  'kronn:unauditedNoticeDismissed',
 ];
 
 // KT-1894 — `kronn:collection-view:<page>`: a list's filters and sort (`useCollectionView`).
