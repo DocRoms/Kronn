@@ -890,7 +890,7 @@ describe('NewDiscussionForm — workspace toggle', () => {
     expect(isolatedBtn.disabled).toBe(true);
   });
 
-  it('reveals the branch-name / base-branch inputs when the user picks Isolated', async () => {
+  it('reveals the base-branch input, alone, when the user picks Isolated', async () => {
     mount([PROJECT_WITH_REPO]);
     const projectSelect = screen.getByRole('combobox', { name: 'disc.project' });
     fireEvent.focus(projectSelect);
@@ -903,8 +903,15 @@ describe('NewDiscussionForm — workspace toggle', () => {
       fireEvent.click(isolatedBtn);
     });
     await waitFor(() => {
-      expect(document.querySelector('.disc-workspace-branch-grid')).not.toBeNull();
+      expect(document.querySelector('.disc-workspace-branch-row')).not.toBeNull();
     });
+    // KT-2209 — no "branch name" field: it was never sent, Kronn names the branch.
+    expect(screen.queryByRole('textbox', { name: 'disc.branchName' })).toBeNull();
+    // KT-2209 — the base starts empty: the backend then uses the project's
+    // default branch (main, master, develop…) instead of a hard-coded `main`.
+    const base = screen.getByRole('textbox', { name: 'disc.baseBranch' }) as HTMLInputElement;
+    expect(base.value).toBe('');
+    expect(base.placeholder).toBe('disc.baseBranchPlaceholder');
   });
 });
 

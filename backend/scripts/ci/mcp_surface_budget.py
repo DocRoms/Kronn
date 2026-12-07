@@ -196,7 +196,10 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # of the two tools: ceiling lowered by 4 B (84_210 -> 84_206), not raised.
 # KT-2143: the page tools say « Artifact » (the UI name), paid for by the two
 # `page_id` schema descriptions dropping their noun: net zero, ceiling unchanged.
-CATALOGUE_MAX_BYTES = 84_206
+# KT-2209: `qp_run` and `qp_batch_run` take the launch's isolation and base
+# branch, paid for inside their own descriptions: ceiling lowered by 25 B
+# (84_206 -> 84_181), not raised.
+CATALOGUE_MAX_BYTES = 84_181
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is

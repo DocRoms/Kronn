@@ -4635,11 +4635,13 @@ button.disc-contact-open {
   margin-top: 1px;
 }
 
-.disc-workspace-branch-grid {
+/* KT-2209 — the base branch alone, on the whole row: its placeholder
+   (« La branche par défaut du projet ») reads in full at any width. */
+.disc-workspace-branch-row {
   margin-top: 8px;
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
 }
 
 /* ── Advanced options ─────────────────────────────────── */

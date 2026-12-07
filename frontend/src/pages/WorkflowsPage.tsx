@@ -10,7 +10,7 @@ import { useT } from '../lib/I18nContext';
 import { isWorkflowRunning } from '../lib/runFilters';
 import { workflows as workflowsApi, discussions as discussionsApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, skills as skillsApi, projects as projectsApi, profiles as profilesApi, directives as directivesApi, externalApi as externalApiConnections, autoTriggersApi } from '../lib/api';
 import type { ExternalApiConnectionView } from '../lib/api';
-import { userError } from '../lib/userError';
+import { refusalMessage, userError } from '../lib/userError';
 import { useApi } from '../hooks/useApi';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import type {
@@ -2510,7 +2510,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
       setBatchInputLines('');
     } catch (e) {
       console.warn('Batch launch failed:', e);
-      notify(t('qp.batch.failed', userError(e)), 'error');
+      // KT-2209 — a refusal (an Isolated batch on no git project…) is shown whole.
+      notify(t('qp.batch.failed', refusalMessage(e)), 'error');
     } finally {
       batchLaunchingRef.current = false;
       setBatchLaunching(false);

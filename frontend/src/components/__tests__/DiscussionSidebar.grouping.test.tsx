@@ -117,6 +117,7 @@ const mkBatchSummary = (over: Partial<BatchRunSummary> & { run_id: string }): Ba
   parent_workflow_id: null,
   parent_workflow_name: null,
   parent_run_sequence: null,
+  live_work: false,
   ...over,
 });
 
@@ -1032,6 +1033,120 @@ describe('DiscussionSidebar — batch groups', () => {
     expect(onRetryBatch).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'disc.batchRetryConfirmLabel' }));
     await waitFor(() => expect(onRetryBatch).toHaveBeenCalledWith(runId, 'qp-7', ['b1', 'b2']));
+  });
+
+  // KT-2209 — a batch delete refused while a child's agent runs names this action.
+  it('stop-batch button confirms then calls onStopBatch with the run id', async () => {
+    const onStopBatch = vi.fn();
+    render(
+      <DiscussionSidebar
+        {...baseProps}
+        projects={projects}
+        discussions={batchDiscs}
+        sendingMap={{ b1: true }}
+        batchSummaries={[mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents' })]}
+        onStopBatch={onStopBatch}
+      />
+    );
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+
+    openBatchMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: /disc\.batchStopAction/ }));
+    // KT-2209 — the ConfirmDialog asks (no native confirm, KT-1881).
+    const dialog = await screen.findByRole('alertdialog', { name: 'disc.batchStopConfirmTitle:Compare agents' });
+    expect(within(dialog).getByText('disc.batchStopConfirm')).toBeTruthy();
+    expect(onStopBatch).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'disc.batchStopAction' }));
+    await waitFor(() => expect(onStopBatch).toHaveBeenCalledWith(runId));
+  });
+
+  it('cancelling the stop confirm does NOT call onStopBatch', async () => {
+    const onStopBatch = vi.fn();
+    render(
+      <DiscussionSidebar
+        {...baseProps}
+        projects={projects}
+        discussions={batchDiscs}
+        sendingMap={{ b1: true }}
+        batchSummaries={[mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents' })]}
+        onStopBatch={onStopBatch}
+      />
+    );
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+
+    openBatchMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: /disc\.batchStopAction/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(onStopBatch).not.toHaveBeenCalled();
+  });
+
+  // KT-2209 — a finished batch has nothing to stop: its menu does not offer it.
+  it('a finished batch menu offers no « Stop the batch »', async () => {
+    render(
+      <DiscussionSidebar
+        {...baseProps}
+        projects={projects}
+        discussions={batchDiscs}
+        batchSummaries={[mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents' })]}
+        onStopBatch={vi.fn()}
+        onDeleteBatch={vi.fn()}
+      />
+    );
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+
+    openBatchMenu();
+    expect(screen.queryByRole('menuitem', { name: /disc\.batchStopAction/ })).toBeNull();
+  });
+
+  // KT-2209 — a batch that looks finished while a child still runs a command:
+  // its delete was refused and named « Stop the batch », so the menu offers it.
+  it('a finished-looking batch whose delete found live work offers « Stop the batch »', async () => {
+    const onStopBatch = vi.fn();
+    render(
+      <DiscussionSidebar
+        {...baseProps}
+        projects={projects}
+        discussions={batchDiscs}
+        batchSummaries={[mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents' })]}
+        liveBatchRunIds={new Set([runId])}
+        onStopBatch={onStopBatch}
+        onDeleteBatch={vi.fn()}
+      />
+    );
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+
+    openBatchMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: /disc\.batchStopAction/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'disc.batchStopAction' }));
+    await waitFor(() => expect(onStopBatch).toHaveBeenCalledWith(runId));
+  });
+
+  // KT-2209 — a finished batch whose summary reports a child's work live (a
+  // command running after its agent's turn) offers « Stop the batch » with no
+  // refused delete first; once a refresh reports it ended, the item goes.
+  it('a finished batch offers « Stop the batch » exactly while its summary reports live work', async () => {
+    const props = {
+      ...baseProps,
+      projects,
+      discussions: batchDiscs,
+      onStopBatch: vi.fn(),
+      onDeleteBatch: vi.fn(),
+    };
+    const live = [mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents', live_work: true })];
+    const { rerender } = render(<DiscussionSidebar {...props} batchSummaries={live} />);
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+
+    openBatchMenu();
+    expect(screen.getByRole('menuitem', { name: /disc\.batchStopAction/ })).toBeTruthy();
+
+    const ended = [mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents' })];
+    rerender(<DiscussionSidebar {...props} batchSummaries={ended} />);
+    // The menu is still open: only the item went.
+    expect(screen.getByRole('menuitem', { name: /disc\.batchDeleteAction/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /disc\.batchStopAction/ })).toBeNull();
   });
 
   it('review-batch entry calls onReviewBatch with run id, label, and child ids', async () => {

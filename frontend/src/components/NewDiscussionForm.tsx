@@ -98,7 +98,6 @@ export interface NewDiscConfig {
   tier: 'economy' | 'default' | 'reasoning';
   /** KT-1994 — an exact model chosen outside the modes (« Personnalisé »); it wins over the tier. */
   model?: string | null;
-  branchName: string;
   baseBranch: string;
   pendingFiles?: File[];
   /** Agents explicitly mentioned in the initial prompt. Empty means the
@@ -197,8 +196,8 @@ export function NewDiscussionForm({
   // legacy "create + run" flow for the 80% common case.
   const [launchAgentNow, setLaunchAgentNow] = useState(true);
   const [entryMode, setEntryMode] = useState<'conversation' | 'media'>('conversation');
-  const [newDiscBranchName, setNewDiscBranchName] = useState('');
-  const [newDiscBaseBranch, setNewDiscBaseBranch] = useState('main');
+  // KT-2209 — empty: the backend starts from the project's default branch.
+  const [newDiscBaseBranch, setNewDiscBaseBranch] = useState('');
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const newDiscFileInputRef = useRef<HTMLInputElement>(null);
   const newDiscPromptRef = useRef<HTMLTextAreaElement>(null);
@@ -414,8 +413,7 @@ export function NewDiscussionForm({
   const handleClose = () => {
     setNewDiscPrefilled(false);
     setNewDiscWorkspaceMode('Direct');
-    setNewDiscBranchName('');
-    setNewDiscBaseBranch('main');
+    setNewDiscBaseBranch('');
     dismiss();
   };
 
@@ -575,8 +573,7 @@ export function NewDiscussionForm({
       projectId,
     ));
     setNewDiscWorkspaceMode('Direct');
-    setNewDiscBranchName('');
-    setNewDiscBaseBranch('main');
+    setNewDiscBaseBranch('');
   };
 
   const handleCreate = async () => {
@@ -690,7 +687,6 @@ export function NewDiscussionForm({
         workspaceMode: newDiscWorkspaceMode,
         tier: agentLaunchMode === 'prompt' ? primaryTier : newDiscTier,
         ...(agentLaunchMode === 'selected' && newDiscModel ? { model: newDiscModel } : {}),
-        branchName: newDiscBranchName,
         baseBranch: newDiscBaseBranch,
         pendingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
         targetAgents: agentLaunchMode === 'prompt'
@@ -1079,10 +1075,6 @@ export function NewDiscussionForm({
                 if (newDiscPrefilled) return;
                 const val = e.target.value;
                 setNewDiscTitle(val);
-                if (newDiscWorkspaceMode === 'Isolated') {
-                  const slug = val.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-                  setNewDiscBranchName(slug || `disc-${Date.now()}`);
-                }
               }}
               readOnly={newDiscPrefilled}
             />
@@ -1433,7 +1425,7 @@ export function NewDiscussionForm({
                   className="disc-workspace-btn"
                   data-active={newDiscWorkspaceMode === 'Direct'}
                   data-mode="direct"
-                  onClick={() => { setNewDiscWorkspaceMode('Direct'); setNewDiscBranchName(''); }}
+                  onClick={() => setNewDiscWorkspaceMode('Direct')}
                 >
                   <Folder size={12} />
                   <div>
@@ -1447,11 +1439,6 @@ export function NewDiscussionForm({
                   onClick={() => {
                     if (!hasRepo) return;
                     setNewDiscWorkspaceMode('Isolated');
-                    if (!newDiscBranchName) {
-                      const title = newDiscTitle.trim();
-                      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-                      setNewDiscBranchName(slug || `disc-${Date.now()}`);
-                    }
                   }}
                   className="disc-workspace-btn"
                   data-active={newDiscWorkspaceMode === 'Isolated'}
@@ -1468,28 +1455,20 @@ export function NewDiscussionForm({
                   </div>
                 </button>
               </div>
+              {/* KT-2209 — the base branch alone, on the whole row so its
+                  placeholder reads in full. Kronn names the branch itself
+                  (`kronn/<title>-<id>`): a "branch name" field was shown here,
+                  but never sent. */}
               {newDiscWorkspaceMode === 'Isolated' && hasRepo && (
-                <div className="disc-workspace-branch-grid">
-                  <div>
-                    <label className="disc-form-label" data-size="xs">{t('disc.branchName')}</label>
-                    <input
-                      className="disc-input-styled"
-                      value={newDiscBranchName}
-                      onChange={e => setNewDiscBranchName(e.target.value)}
-                      placeholder="feature/my-branch"
-                      aria-label={t('disc.branchName')}
-                    />
-                  </div>
-                  <div>
-                    <label className="disc-form-label" data-size="xs">{t('disc.baseBranch')}</label>
-                    <input
-                      className="disc-input-styled"
-                      value={newDiscBaseBranch}
-                      onChange={e => setNewDiscBaseBranch(e.target.value)}
-                      placeholder={t('disc.baseBranchPlaceholder')}
-                      aria-label={t('disc.baseBranch')}
-                    />
-                  </div>
+                <div className="disc-workspace-branch-row">
+                  <label className="disc-form-label" data-size="xs">{t('disc.baseBranch')}</label>
+                  <input
+                    className="disc-input-styled"
+                    value={newDiscBaseBranch}
+                    onChange={e => setNewDiscBaseBranch(e.target.value)}
+                    placeholder={t('disc.baseBranchPlaceholder')}
+                    aria-label={t('disc.baseBranch')}
+                  />
                 </div>
               )}
             </div>

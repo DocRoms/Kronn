@@ -1915,7 +1915,13 @@ parent_workflow_id: string | null, parent_workflow_name: string | null,
  * 1-based position of the parent linear run among all runs of that
  * workflow (ordered by started_at). None for manual batches.
  */
-parent_run_sequence: number | null, };
+parent_run_sequence: number | null,
+/**
+ * KT-2209 — whether a child's work is live: an agent, a dispatch or a
+ * resume job (a command) registered under one of its keys, as the batch
+ * delete checks. The sidebar offers « Stop the batch » while it is.
+ */
+live_work: boolean, };
 
 /**
  * One bundled directive or profile as an import preview shows it (KT-1843):

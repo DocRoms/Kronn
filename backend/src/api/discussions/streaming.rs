@@ -1381,6 +1381,325 @@ mod dispatch_liveness_tests {
     }
 }
 
+/// KT-2209 — the `base_branch` an Isolated discussion's batch run was launched
+/// with, if any; its first worktree starts there, else from the project's
+/// default branch.
+/// An error (the run cannot be read, or its value is no branch name) refuses
+/// the run rather than starting from another commit.
+async fn requested_worktree_base(
+    state: &AppState,
+    disc: &Discussion,
+) -> Result<Option<String>, String> {
+    let Some(run_id) = disc.workflow_run_id.clone() else {
+        return Ok(None);
+    };
+    state
+        .db
+        .with_read_conn(move |conn| crate::db::workflows::batch_base_branch(conn, &run_id))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// What the person reads when an Isolated discussion's worktree cannot be made.
+fn isolated_worktree_refusal(base: &str, error: &str) -> String {
+    format!(
+        "Unable to create this discussion's worktree from `{base}`: {error}. Kronn does not \
+         run an Isolated discussion in the project's main checkout."
+    )
+}
+
+/// What the person reads when an Isolated discussion was deleted while its
+/// dispatch was making its worktree, and that worktree was removed.
+const DELETED_WHILE_PROVISIONING: &str = "This discussion was deleted while its worktree was \
+     being made: that worktree was removed, and no agent runs.";
+
+/// [`DELETED_WHILE_PROVISIONING`], when the worktree was one this dispatch
+/// found, not made, or its removal failed: it stays.
+fn deleted_while_provisioning_kept(path: &str) -> String {
+    format!(
+        "This discussion was deleted while its worktree was being made: the worktree at {path} \
+         stays, and no agent runs."
+    )
+}
+
+/// What the person reads when an Isolated discussion was deleted before its
+/// dispatch made any worktree.
+const DELETED_BEFORE_PROVISIONING: &str = "This discussion was deleted before its worktree was \
+     made: no worktree was made, and no agent runs.";
+
+#[cfg(test)]
+pub(crate) use crate::core::worktree::provisioning_lock_users;
+pub(crate) use crate::core::worktree::ProvisioningLock;
+
+/// KT-2209 — the worktree a dispatch made or re-attached for an Isolated
+/// discussion, until it is recorded on the discussion's row.
+struct DispatchWorktree {
+    info: crate::core::worktree::WorktreeInfo,
+    repo: std::path::PathBuf,
+    /// This dispatch ran `git worktree add`: the checkout is its own.
+    fresh: bool,
+    /// Its branch too (`git worktree add -b`).
+    new_branch: bool,
+}
+
+/// Make (no `branch` yet) or re-attach (`branch` recorded) an Isolated
+/// discussion's worktree. Runs git: blocking.
+fn provision_dispatch_worktree(
+    project_path: &str,
+    project_name: &str,
+    title: &str,
+    discussion_id: &str,
+    branch: Option<String>,
+    requested_base: Result<Option<String>, String>,
+) -> Result<DispatchWorktree, String> {
+    let repo = crate::core::scanner::resolve_host_path(project_path);
+    // What git itself did decides what a rollback removes: never a checkout
+    // or a branch this dispatch found.
+    let made = match branch {
+        Some(branch) => {
+            let slug = crate::core::worktree::discussion_worktree_slug(title, Some(&branch));
+            crate::core::worktree::reattach_worktree_made(&repo, project_name, &slug, &branch)
+                .map_err(|e| {
+                    tracing::warn!("Auto re-lock failed for '{}': {}", title, e);
+                    if e.contains("currently checked out") {
+                        e
+                    } else {
+                        format!("Failed to re-create worktree: {}", e)
+                    }
+                })?
+        }
+        None => {
+            let base = match requested_base {
+                Ok(Some(base)) => base,
+                Ok(None) => crate::core::worktree::default_worktree_base(&repo),
+                Err(error) => return Err(isolated_worktree_refusal("its batch's base", &error)),
+            };
+            let slug = crate::core::worktree::dispatch_worktree_slug(title, discussion_id);
+            crate::core::worktree::create_discussion_worktree_made(
+                &repo,
+                project_name,
+                &slug,
+                &base,
+            )
+            .map_err(|e| {
+                tracing::warn!(
+                    "Worktree creation failed for Isolated discussion '{}': {}",
+                    title,
+                    e
+                );
+                isolated_worktree_refusal(&base, &e)
+            })?
+        }
+    };
+    Ok(DispatchWorktree {
+        info: made.info,
+        repo,
+        fresh: made.added,
+        new_branch: made.added && made.branch_created,
+    })
+}
+
+/// Remove what this dispatch added: a checkout it found registered, or a
+/// branch it did not make, is not its to remove. Runs git: blocking.
+/// Whether the checkout is gone.
+fn roll_back_dispatch_worktree(made: &DispatchWorktree) -> bool {
+    if !made.fresh {
+        return false;
+    }
+    let branch = made.new_branch.then_some(made.info.branch.as_str());
+    match crate::core::worktree::remove_discussion_worktree(&made.repo, &made.info.path, branch) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(
+                "the worktree {} made for a discussion that cannot use it stays: {error}",
+                made.info.path
+            );
+            false
+        }
+    }
+}
+
+/// Record `made` on discussion `id`. A row gone (the discussion, or its batch,
+/// was deleted meanwhile) or a failed write removes what this dispatch made:
+/// no worktree is left locked for a discussion nobody can see, and no agent
+/// runs.
+async fn record_dispatch_worktree(
+    state: &AppState,
+    id: &str,
+    made: DispatchWorktree,
+) -> Result<DispatchWorktree, String> {
+    let (did, wp, wb) = (
+        id.to_string(),
+        made.info.path.clone(),
+        made.info.branch.clone(),
+    );
+    let recorded = state
+        .db
+        .with_conn(move |conn| {
+            crate::db::discussions::update_discussion_workspace(conn, &did, &wp, &wb)
+        })
+        .await;
+    let error = match recorded {
+        Ok(true) => return Ok(made),
+        Ok(false) => None,
+        Err(error) => Some(error.to_string()),
+    };
+    let path = made.info.path.clone();
+    let removed = tokio::task::spawn_blocking(move || roll_back_dispatch_worktree(&made))
+        .await
+        .unwrap_or(false);
+    Err(match (error, removed) {
+        (None, true) => DELETED_WHILE_PROVISIONING.to_string(),
+        (None, false) => deleted_while_provisioning_kept(&path),
+        (Some(error), true) => format!(
+            "The worktree of this discussion could not be recorded ({error}): it was removed, \
+             and no agent runs."
+        ),
+        (Some(error), false) => format!(
+            "The worktree of this discussion could not be recorded ({error}): the worktree at \
+             {path} stays, and no agent runs."
+        ),
+    })
+}
+
+/// KT-2209 — give the Isolated discussion `disc` its worktree, under its
+/// provisioning lock: read back one another dispatch recorded meanwhile, else
+/// make (or re-attach) it, then record it on the row or roll it back. Spawned
+/// by the dispatch, so that it runs to its end even when the dispatch is
+/// dropped, and the lock is held for as long as git runs.
+async fn attach_isolated_worktree(
+    state: AppState,
+    disc: Discussion,
+    project_path: String,
+    project_name: String,
+) -> Result<crate::core::worktree::WorktreeInfo, String> {
+    let _provisioning = ProvisioningLock::acquire(&disc.id).await;
+    match recorded_workspace(&state, &disc.id).await {
+        Ok(None) => Err(DELETED_BEFORE_PROVISIONING.to_string()),
+        Err(error) => Err(format!(
+            "this discussion's worktree cannot be read: {error}"
+        )),
+        // Another dispatch made it while this one waited.
+        Ok(Some((Some(path), branch))) => Ok(crate::core::worktree::WorktreeInfo {
+            path,
+            branch: branch.unwrap_or_default(),
+            is_main_repo: false,
+        }),
+        Ok(Some((None, branch))) => {
+            let requested_base = match branch {
+                Some(_) => Ok(None),
+                None => requested_worktree_base(&state, &disc).await,
+            };
+            // git runs on a blocking thread, never on the async runtime
+            // (KT-2084): a batch dispatches one per child.
+            let (title, id) = (disc.title.clone(), disc.id.clone());
+            let made = tokio::task::spawn_blocking(move || {
+                provision_dispatch_worktree(
+                    &project_path,
+                    &project_name,
+                    &title,
+                    &id,
+                    branch,
+                    requested_base,
+                )
+            })
+            .await
+            .unwrap_or_else(|error| Err(format!("the worktree task failed: {error}")));
+            #[cfg(test)]
+            if made.is_ok() {
+                run_test_hook(&AFTER_WORKTREE_MADE, &disc.id).await;
+            }
+            match made {
+                Ok(made) => record_dispatch_worktree(&state, &disc.id, made)
+                    .await
+                    .map(|made| made.info),
+                Err(error) => Err(error),
+            }
+        }
+    }
+}
+
+/// The worktree a discussion's row names now (path, branch); `None`: the row
+/// is gone.
+async fn recorded_workspace(
+    state: &AppState,
+    id: &str,
+) -> Result<Option<(Option<String>, Option<String>)>, String> {
+    let id = id.to_string();
+    state
+        .db
+        .with_read_conn(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT workspace_path, worktree_branch FROM discussions WHERE id = ?1",
+                    [&id],
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                        ))
+                    },
+                )
+                .optional()?)
+        })
+        .await
+        .map(|row| {
+            row.map(|(path, branch)| {
+                (
+                    path.filter(|path| !path.is_empty()),
+                    branch.filter(|branch| !branch.is_empty()),
+                )
+            })
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// KT-2209 — test hook run once the dispatch of discussion `id` has made its
+/// worktree, before recording it: a delete can be raced into that window.
+#[cfg(test)]
+pub(crate) type AfterWorktreeMade =
+    Box<dyn FnOnce() -> futures::future::BoxFuture<'static, ()> + Send>;
+#[cfg(test)]
+pub(crate) static AFTER_WORKTREE_MADE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, AfterWorktreeMade>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// KT-2209 — test hook run once the dispatch of discussion `id` has registered
+/// its cancel token, before its last check: a stop or a delete can be raced
+/// into that window.
+#[cfg(test)]
+pub(crate) static BEFORE_START_CHECK: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, AfterWorktreeMade>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// KT-2209 — test hook run once the dispatch of discussion `id` has made its
+/// last check (passed or refused), before it acts on it.
+#[cfg(test)]
+pub(crate) static AFTER_START_CHECK: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, AfterWorktreeMade>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// KT-2209 — the discussions whose next start check fails to read its row (tests).
+#[cfg(test)]
+pub(crate) static START_CHECK_FAILS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Run and drop the test hook `hooks` holds for `id`, if any.
+#[cfg(test)]
+pub(crate) async fn run_test_hook(
+    hooks: &std::sync::Mutex<std::collections::HashMap<String, AfterWorktreeMade>>,
+    id: &str,
+) {
+    let hook = hooks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(id);
+    if let Some(hook) = hook {
+        hook().await;
+    }
+}
+
 /// Shared SSE stream builder.
 ///
 /// 0.8.6 phase 4 — visibility bumped to `pub(crate)` so the MCP-remote
@@ -1658,6 +1977,67 @@ pub fn finish_tracked_preflight(
         let _ = sender.send(AgentExecutionOutcome::PreflightFailed {
             diagnostic: diagnostic.to_string(),
         });
+    }
+}
+
+/// A run refused before its agent started: the person reads why in the
+/// discussion, and the enqueue-time awaiting marker is cleared. A row that is
+/// gone takes neither; nothing else is in the way.
+async fn persist_start_refusal(
+    state: &AppState,
+    discussion_id: &str,
+    reason: &str,
+    reply_to_message_id: Option<String>,
+    tracked_dispatch: bool,
+) {
+    let persisted_err = DiscussionMessage {
+        recovered_partial: false,
+        session_tokens_at_message: None,
+        author_cli_ordinal: None,
+        session_continuity: None,
+        kind: crate::models::MessageKind::Failure,
+        model: None,
+        lint_report: None,
+        id: Uuid::new_v4().to_string(),
+        role: MessageRole::System,
+        channel: MessageChannel::Main,
+        content: format!("Erreur: {reason}"),
+        agent_type: None,
+        timestamp: Utc::now(),
+        tokens_used: 0,
+        auth_mode: None,
+        model_tier: None,
+        cost_usd: None,
+        author_pseudo: None,
+        author_avatar_email: None,
+        source_msg_id: None,
+        duration_ms: None,
+        target_agent: None,
+        reply_to_message_id,
+    };
+    let did = discussion_id.to_string();
+    if let Err(db_err) = state
+        .db
+        .with_conn(move |conn| {
+            let present = conn
+                .query_row(
+                    "SELECT 1 FROM discussions WHERE id = ?1",
+                    [&did],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if !present {
+                return Ok(());
+            }
+            // Both ops even if the insert fails.
+            let inserted = crate::db::discussions::insert_message(conn, &did, &persisted_err);
+            let cleared = clear_awaiting_after_terminal(conn, &did, tracked_dispatch);
+            inserted.and(cleared)
+        })
+        .await
+    {
+        tracing::error!("Failed to persist a refused agent start: {db_err}");
     }
 }
 
@@ -3072,7 +3452,7 @@ pub(super) async fn make_agent_stream_inner(
         return Sse::new(prepend_initial_event(stream, initial_event.take()));
     }
 
-    let disc = match disc {
+    let mut disc = match disc {
         Some(d) => d,
         None => {
             finish_tracked_preflight(&mut completion_tx, "discussion not found");
@@ -3402,12 +3782,14 @@ pub(super) async fn make_agent_stream_inner(
         String::new()
     };
 
-    // Auto re-lock: if discussion is Isolated but worktree was unlocked, re-create it
-    if disc.workspace_mode == "Isolated" && workspace_path.is_none() && !project_path.is_empty() {
-        if let Some(ref branch) = disc.worktree_branch {
-            let resolved = crate::core::scanner::resolve_host_path(&project_path);
-            let repo_path = std::path::Path::new(&resolved);
-
+    // Auto re-lock: if discussion is Isolated but worktree was unlocked, re-create it.
+    // KT-2209 — an Isolated discussion that never got a worktree (a batch child,
+    // whose rows are inserted without one) gets its own now, before its agent
+    // runs. A worktree that cannot be made refuses the run: an Isolated agent
+    // never starts in the project's main checkout, nor in a scratch folder when
+    // its project has none.
+    if !tool_free_judge && disc.workspace_mode == "Isolated" && workspace_path.is_none() {
+        {
             // Fetch project name for slug
             let pname = if let Some(ref pid) = disc.project_id {
                 let pid = pid.clone();
@@ -3423,73 +3805,53 @@ pub(super) async fn make_agent_stream_inner(
                 String::new()
             };
 
-            match crate::core::worktree::reattach_worktree(repo_path, &pname, &disc.title, branch) {
+            // One provisioning per discussion at a time; what another dispatch
+            // recorded meanwhile is read back under the lock, never made twice.
+            // The provisioning runs in a task of its own, which holds the lock:
+            // a dispatch dropped meanwhile (its client gone) neither frees the
+            // lock while git still adds the worktree, nor leaves that worktree
+            // unrecorded. The task records it or rolls it back, then lets go.
+            let attached = if project_path.is_empty() {
+                Err(
+                    "This Isolated discussion has no project folder to make its worktree in: \
+                     Kronn does not run it in another folder."
+                        .to_string(),
+                )
+            } else {
+                tokio::spawn(attach_isolated_worktree(
+                    state.clone(),
+                    disc.clone(),
+                    project_path.clone(),
+                    pname,
+                ))
+                .await
+                .unwrap_or_else(|error| Err(format!("the worktree task failed: {error}")))
+            };
+            match attached {
                 Ok(info) => {
-                    let did = disc.id.clone();
-                    let wp = info.path.clone();
-                    let wb = info.branch.clone();
-                    let _ = state
-                        .db
-                        .with_conn(move |conn| {
-                            crate::db::discussions::update_discussion_workspace(
-                                conn, &did, &wp, &wb,
-                            )
-                        })
-                        .await;
-                    tracing::info!("Auto re-locked worktree for discussion '{}'", disc.title);
+                    tracing::info!(
+                        "Discussion '{}' runs in its worktree {} (branch {})",
+                        disc.title,
+                        info.path,
+                        info.branch
+                    );
+                    disc.worktree_branch = Some(info.branch).filter(|branch| !branch.is_empty());
+                    disc.workspace_path = Some(info.path.clone());
                     workspace_path = Some(info.path);
                 }
-                Err(e) => {
-                    tracing::warn!("Auto re-lock failed for '{}': {}", disc.title, e);
-                    let err_msg = if e.contains("currently checked out") {
-                        e.clone()
-                    } else {
-                        format!("Failed to re-create worktree: {}", e)
-                    };
+                Err(err_msg) => {
                     // Same terminal handling as the agent-start-failed arm.
                     // Persist the error and clear the enqueue-time awaiting
                     // marker. Durable dispatch settlement owns batch progress
                     // atomically with the job's terminal state.
-                    let persisted_err = DiscussionMessage {
-                        recovered_partial: false,
-                        session_tokens_at_message: None,
-                        author_cli_ordinal: None,
-                        session_continuity: None,
-                        kind: crate::models::MessageKind::Failure,
-                        model: None,
-                        lint_report: None,
-                        id: Uuid::new_v4().to_string(),
-                        role: MessageRole::System,
-                        channel: MessageChannel::Main,
-                        content: format!("Erreur: {}", err_msg),
-                        agent_type: None,
-                        timestamp: Utc::now(),
-                        tokens_used: 0,
-                        auth_mode: None,
-                        model_tier: None,
-                        cost_usd: None,
-                        author_pseudo: None,
-                        author_avatar_email: None,
-                        source_msg_id: None,
-                        duration_ms: None,
-                        target_agent: None,
-                        reply_to_message_id: dispatch_trigger_message_id.clone(),
-                    };
-                    let did = discussion_id.clone();
-                    if let Err(db_err) = state
-                        .db
-                        .with_conn(move |conn| {
-                            // Both ops even if the insert fails.
-                            let inserted =
-                                crate::db::discussions::insert_message(conn, &did, &persisted_err);
-                            let cleared =
-                                clear_awaiting_after_terminal(conn, &did, tracked_dispatch);
-                            inserted.and(cleared)
-                        })
-                        .await
-                    {
-                        tracing::error!("Failed to persist re-lock preflight error: {db_err}");
-                    }
+                    persist_start_refusal(
+                        &state,
+                        &discussion_id,
+                        &err_msg,
+                        dispatch_trigger_message_id.clone(),
+                        tracked_dispatch,
+                    )
+                    .await;
                     let stream: SseStream = Box::pin(futures::stream::once(async move {
                         Ok::<_, Infallible>(
                             Event::default()
@@ -4805,6 +5167,97 @@ pub(super) async fn make_agent_stream_inner(
         }
     };
     let cancel_token = cancel_guard.token.clone();
+
+    // KT-2209 — a discussion deleted since its preflight (a batch deleted while
+    // this child made its worktree), or stopped, starts no agent. Its token is
+    // registered from here on, and the check runs under the discussion's lock
+    // that a batch delete also takes for its last check: either this dispatch
+    // passes first and the delete sees its token and refuses, or it checks
+    // after the delete and finds its row gone.
+    #[cfg(test)]
+    run_test_hook(&BEFORE_START_CHECK, &disc_id).await;
+    let start_refusal = {
+        let _start = ProvisioningLock::acquire(&disc_id).await;
+        let id = disc_id.clone();
+        #[cfg(test)]
+        let fails = START_CHECK_FAILS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&disc_id);
+        #[cfg(not(test))]
+        let fails = false;
+        let dispatch = dispatch_job_id.clone();
+        let still_there = state
+            .db
+            .with_conn(move |conn| {
+                if fails {
+                    anyhow::bail!("the row check failed (test)");
+                }
+                let row = conn
+                    .query_row("SELECT 1 FROM discussions WHERE id = ?1", [&id], |_| Ok(()))
+                    .optional()?
+                    .is_some();
+                // A dispatch stopped before it registered its token (« Stop the
+                // batch » found no token, so it settled the row Cancelled) is
+                // no longer Running: it starts no agent either.
+                let dispatch_running = match dispatch.as_deref() {
+                    Some(dispatch) => conn
+                        .query_row(
+                            "SELECT 1 FROM agent_dispatch_jobs
+                             WHERE id = ?1 AND status = 'Running'",
+                            [dispatch],
+                            |_| Ok(()),
+                        )
+                        .optional()?
+                        .is_some(),
+                    None => true,
+                };
+                Ok((row, dispatch_running))
+            })
+            .await;
+        // A row the delete removed reads « deleted » even when the delete
+        // cancelled the token too.
+        match still_there {
+            Ok((false, _)) => Some(
+                "This discussion was deleted before its agent started: no agent runs.".to_string(),
+            ),
+            Ok((true, false)) => Some(
+                "This discussion was stopped before its agent started: no agent runs.".to_string(),
+            ),
+            _ if cancel_token.is_cancelled() => Some(
+                "This discussion was stopped before its agent started: no agent runs.".to_string(),
+            ),
+            Ok((true, true)) => None,
+            Err(error) => Some(format!(
+                "This discussion could not be checked before its agent started ({error}): no \
+                 agent runs."
+            )),
+        }
+    };
+    #[cfg(test)]
+    run_test_hook(&AFTER_START_CHECK, &disc_id).await;
+    if let Some(reason) = start_refusal {
+        persist_start_refusal(
+            &state,
+            &disc_id,
+            &reason,
+            dispatch_trigger_message_id.clone(),
+            tracked_dispatch,
+        )
+        .await;
+        finish_tracked_preflight(
+            &mut completion_tx,
+            "the discussion was deleted or stopped before its agent started",
+        );
+        let stream: SseStream = Box::pin(futures::stream::once(async move {
+            Ok::<_, Infallible>(
+                Event::default()
+                    .event("error")
+                    .data(serde_json::json!({ "error": reason }).to_string()),
+            )
+        }));
+        return Sse::new(prepend_initial_event(stream, initial_event.take()));
+    }
 
     // An agent run WILL start past this point (every preflight
     // early-return is above): mark the disc as owed a reply so a restart

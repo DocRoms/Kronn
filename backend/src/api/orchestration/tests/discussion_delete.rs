@@ -845,6 +845,192 @@ async fn an_orphaned_checkout_whose_branch_holds_a_commit_is_released_with_its_b
     );
 }
 
+/// KT-2209 — the release a batch delete runs says, in a field, which of its
+/// notes keep a branch: the batch delete sorts them on that field, never on
+/// the note's wording.
+#[tokio::test]
+async fn a_release_that_keeps_a_branch_flags_its_note_as_branch_kept() {
+    let fx = running_native_worker().await;
+    fx.orphan_the_checkout().await;
+    fx.stop_orphan_runs().await;
+    let checkout = std::path::Path::new(&fx.path);
+    std::fs::write(checkout.join("work.txt"), "committed").unwrap();
+    assert!(git(checkout, &["add", "work.txt"]).status.success());
+    assert!(git(checkout, &["commit", "-m", "worker work"])
+        .status
+        .success());
+
+    let report =
+        settle_discussion_executions_for_delete_notes(&fx.db, &fx.child, &Default::default())
+            .await
+            .unwrap();
+
+    assert_eq!(report.refusal, None);
+    let notes = &report.notes;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].branch_kept, "{notes:?}");
+    assert!(notes[0].text.contains(&fx.branch), "{notes:?}");
+    assert_eq!(
+        report.released,
+        vec![format!("the orphaned worker checkout {}", fx.path)]
+    );
+    assert!(!checkout.exists(), "released");
+}
+
+/// KT-2209 — `rooms` made the children of one batch run, `run-batch`.
+async fn batch_of(db: &Database, rooms: &[&str]) -> String {
+    let rooms: Vec<String> = rooms.iter().map(|room| room.to_string()).collect();
+    db.with_conn(move |conn| {
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO workflows (id, name, trigger_json, steps_json, created_at, updated_at)
+             VALUES ('wf-batch', 'Batch', '{}', '[]', ?1, ?1)",
+            [&now],
+        )?;
+        conn.execute(
+            "INSERT INTO workflow_runs (id, workflow_id, run_type, status, started_at, batch_total)
+             VALUES ('run-batch', 'wf-batch', 'batch', 'Success', ?1, ?2)",
+            rusqlite::params![now, rooms.len() as i64],
+        )?;
+        for room in &rooms {
+            conn.execute(
+                "UPDATE discussions SET workflow_run_id = 'run-batch' WHERE id = ?1",
+                [room],
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    "run-batch".to_string()
+}
+
+async fn delete_batch(
+    state: &AppState,
+    run_id: &str,
+) -> crate::models::ApiResponse<crate::api::workflows::DeletedBatchResponse> {
+    crate::api::discussions::crud::delete_batch_run_and_worktrees(
+        State(state.clone()),
+        axum::extract::Path(run_id.to_string()),
+    )
+    .await
+    .0
+}
+
+/// A second room, `zz-room-b` (it sorts after the fixture's `parent-1`), the
+/// room of an execution still running.
+async fn room_with_an_unfinished_execution(fx: &RunningWorker) -> String {
+    let room = "zz-room-b".to_string();
+    let discussion = plain_discussion(&room, "proj-1");
+    let task = fx
+        .db
+        .with_conn(move |conn| {
+            crate::db::discussions::insert_discussion(conn, &discussion)?;
+            Ok(create_todo_task(conn, "proj-1", "Faire la chose B")
+                .summary
+                .reference)
+        })
+        .await
+        .unwrap();
+    let execution = provision_single_task_execution(
+        &fx.db,
+        ProvisionInput {
+            task_reference: task,
+            parent_discussion_id: room.clone(),
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("kt-2209-room-b".into()),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!exec_of(&fx.db, &execution.id).await.status.is_terminal());
+    room
+}
+
+/// KT-2209 — a batch delete refuses on any child's unfinished task execution
+/// before it releases any checkout: child A (first in order) has a finished
+/// task checkout, child B an unfinished execution; A's checkout is still there
+/// after the refusal. A loop that released each child before judging the next
+/// one released A's checkout, then refused on B.
+#[tokio::test]
+async fn a_batch_delete_refused_on_one_child_releases_no_other_childs_checkout() {
+    let fx = running_native_worker().await;
+    fx.finished_long_ago("Cancelled").await;
+    let room_b = room_with_an_unfinished_execution(&fx).await;
+    assert!(fx.parent.as_str() < room_b.as_str(), "A is judged first");
+    let run_id = batch_of(&fx.db, &[&fx.parent, &room_b]).await;
+
+    let refused = delete_batch(&fx.state, &run_id).await;
+
+    assert!(!refused.success, "the delete must be refused");
+    assert_eq!(refused.error_code.as_deref(), Some("conflict"));
+    let error = refused.error.unwrap_or_default();
+    assert!(error.contains("cancel them first"), "{error}");
+    assert!(!error.contains("were released"), "{error}");
+    assert!(std::path::Path::new(&fx.path).exists(), "A's checkout went");
+    assert_eq!(fx.workspace_row().await.0, "attached", "nothing released");
+    assert!(discussion_exists(&fx.db, &fx.parent).await);
+    assert!(discussion_exists(&fx.db, &room_b).await);
+}
+
+/// KT-2209 — a refusal that comes once checkouts were released names each
+/// checkout that went, with its child, and what its release kept; nothing
+/// else changed.
+#[test]
+fn a_refusal_after_releases_names_each_released_checkout_and_what_it_kept() {
+    use crate::api::discussions::crud::{after_releases_for_tests, KeptAfterDelete};
+    let kept = KeptAfterDelete {
+        branches: vec!["orphaned worker checkout /w released, branch kept: kronn/x".into()],
+        ..Default::default()
+    };
+    let released = vec![
+        "the checkout of finished task execution e-1 (T-1) («Child A»)".to_string(),
+        "the orphaned worker checkout /w («Child A»)".to_string(),
+    ];
+
+    let text =
+        after_releases_for_tests("«Child B» cannot be deleted: busy".into(), &released, &kept);
+
+    assert_eq!(
+        text,
+        "«Child B» cannot be deleted: busy\n\
+         Before this refusal, these checkouts were released: the checkout of finished task \
+         execution e-1 (T-1) («Child A»); the orphaned worker checkout /w («Child A»).\n\
+         orphaned worker checkout /w released, branch kept: kronn/x\n\
+         No discussion was deleted and no work was stopped."
+    );
+    assert_eq!(
+        after_releases_for_tests("plain".into(), &[], &KeptAfterDelete::default()),
+        "plain"
+    );
+}
+
+/// KT-2209 — a release that only copied ignored files keeps no branch worth
+/// reporting (it holds nothing another ref does not): its note is a plain
+/// note, and the release is still named.
+#[tokio::test]
+async fn a_release_that_only_copies_ignored_files_is_no_kept_branch() {
+    let fx = running_native_worker().await;
+    let evidence = fx.orphan_holding_an_ignored_file().await;
+
+    let report =
+        settle_discussion_executions_for_delete_notes(&fx.db, &fx.child, &Default::default())
+            .await
+            .unwrap();
+
+    assert_eq!(report.refusal, None);
+    assert_eq!(report.notes.len(), 1, "{:?}", report.notes);
+    assert!(!report.notes[0].branch_kept, "{:?}", report.notes);
+    assert!(
+        report.notes[0].text.contains("ignored files copied to"),
+        "{:?}",
+        report.notes
+    );
+    assert_eq!(report.released.len(), 1, "{:?}", report.released);
+    fx.assert_released_with_a_copy(&evidence);
+}
+
 impl RunningWorker {
     /// An orphaned checkout holding an ignored `.env`, its runs stopped, and the folder its
     /// release copies ignored files into, emptied.

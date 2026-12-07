@@ -39,17 +39,17 @@ pub async fn cancel_run_tree(
     scope: CancellationScope,
     reason: &str,
 ) -> Result<CancellationOutcome> {
-    // Tokens are taken now but signalled once the rows are settled: a crash
-    // between the two must not leave rows saying a stopped run still runs.
+    // KT-2209 — the rows are settled first, the tokens taken after. A dispatch
+    // registers its token, then checks under its start lock that its row is
+    // still Running: one that registered before the take has its token
+    // signalled here, and one that registers after it finds its row already
+    // Cancelled. Taking the tokens first left a window where a dispatch
+    // registered after the take, read its row still Running, and started an
+    // agent whose token nobody cancelled.
     let mut tokens = SignalOnDrop::default();
-    let run_cancelled_in_memory = if scope == CancellationScope::RunTree {
-        take_registered_token(state, run_id, &mut tokens.0)?
-    } else {
-        false
-    };
 
     let lookup_id = run_id.to_string();
-    let (descendant_run_ids, child_disc_ids, child_dispatch_ids) = state
+    let found = state
         .db
         .with_conn(move |conn| {
             let mut runs =
@@ -65,36 +65,38 @@ pub async fn cancel_run_tree(
             ))?;
             let rows = stmt.query_map([&lookup_id], |row| row.get::<_, String>(0))?;
             let discussion_ids = rows.filter_map(|row| row.ok()).collect::<Vec<_>>();
-            let dispatch_ids = discussion_ids
-                .iter()
-                .filter_map(|discussion_id| {
-                    crate::db::agent_dispatch::find_active_for_discussion(conn, discussion_id)
-                        .ok()
-                        .flatten()
-                        .map(|job| job.id)
-                })
-                .collect::<Vec<_>>();
+            // KT-2209 — every active dispatch of a child is stopped, the
+            // running one and each pending one that registered its token, not
+            // the first active one alone.
+            let mut active = conn.prepare(
+                "SELECT id FROM agent_dispatch_jobs
+                  WHERE discussion_id = ?1 AND status IN ('Pending', 'Running')
+                  ORDER BY id",
+            )?;
+            let mut dispatch_ids = Vec::new();
+            for discussion_id in &discussion_ids {
+                dispatch_ids.extend(
+                    active
+                        .query_map([discussion_id], |row| row.get::<_, String>(0))?
+                        .filter_map(|row| row.ok()),
+                );
+            }
             Ok((descendant_run_ids, discussion_ids, dispatch_ids))
         })
         .await
-        .context("find child discussions for workflow cancellation")?;
-
-    // Descendant runners are stopped with the rest once their rows are settled below.
-    for descendant in &descendant_run_ids {
-        take_registered_token(state, descendant, &mut tokens.0)?;
-    }
-    // The step shadows of the run and of its descendants run detached from the
-    // runners: they stop here, or they would go on spending and writing.
-    take_step_shadows(state, run_id, &descendant_run_ids, &mut tokens.0)?;
-    let mut child_discs_cancelled = 0u32;
-    for discussion_id in &child_disc_ids {
-        child_discs_cancelled +=
-            u32::from(take_registered_token(state, discussion_id, &mut tokens.0)?);
-    }
-    for dispatch_id in &child_dispatch_ids {
-        child_discs_cancelled +=
-            u32::from(take_registered_token(state, dispatch_id, &mut tokens.0)?);
-    }
+        .context("find child discussions for workflow cancellation");
+    let (descendant_run_ids, child_disc_ids, child_dispatch_ids) = match found {
+        Ok(found) => found,
+        Err(error) => {
+            // Nothing could be settled, but the run itself still stops: its
+            // token and its step shadows are signalled as `tokens` drops.
+            if scope == CancellationScope::RunTree {
+                take_registered_token(state, run_id, &mut tokens.0)?;
+            }
+            take_step_shadows(state, run_id, &[], &mut tokens.0)?;
+            return Err(error);
+        }
+    };
 
     let settle_ids = child_disc_ids.clone();
     let settle_run_id = run_id.to_string();
@@ -105,6 +107,23 @@ pub async fn cancel_run_tree(
             let transaction = conn.unchecked_transaction()?;
             let now = chrono::Utc::now().to_rfc3339();
             let mut settled = 0u32;
+            // The dispatches this settles: one that became active since the
+            // lookup has its token taken too.
+            let mut settled_dispatch_ids = Vec::new();
+            let mut active = transaction.prepare(&format!(
+                "{DESCENDANTS_CTE} SELECT id FROM agent_dispatch_jobs
+                  WHERE status IN ('Pending', 'Running')
+                    AND discussion_id IN (
+                        SELECT d.id FROM discussions d
+                        WHERE d.workflow_run_id = ?1
+                           OR d.workflow_run_id IN (SELECT id FROM descendants))"
+            ))?;
+            settled_dispatch_ids.extend(
+                active
+                    .query_map([&settle_run_id], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?,
+            );
+            drop(active);
             for discussion_id in &settle_ids {
                 settled = settled.saturating_add(transaction.execute(
                     "UPDATE agent_dispatch_jobs
@@ -151,13 +170,52 @@ pub async fn cancel_run_tree(
                 rusqlite::params![settle_run_id, now],
             )?;
             transaction.commit()?;
-            Ok((forced_parent, settled))
+            Ok((forced_parent, settled, settled_dispatch_ids))
         })
         .await
         .context("settle workflow cancellation");
-    // A failed settlement still stops the run: the tokens left the registry.
+
+    // A failed settlement still stops the run: the tokens are taken and
+    // signalled all the same.
+    let run_cancelled_in_memory = if scope == CancellationScope::RunTree {
+        take_registered_token(state, run_id, &mut tokens.0)?
+    } else {
+        false
+    };
+    // Descendant runners are stopped with the rest, their rows settled above.
+    for descendant in &descendant_run_ids {
+        take_registered_token(state, descendant, &mut tokens.0)?;
+    }
+    // The step shadows of the run and of its descendants run detached from the
+    // runners: they stop here, or they would go on spending and writing.
+    take_step_shadows(state, run_id, &descendant_run_ids, &mut tokens.0)?;
+    let mut child_discs_cancelled = 0u32;
+    for discussion_id in &child_disc_ids {
+        child_discs_cancelled +=
+            u32::from(take_registered_token(state, discussion_id, &mut tokens.0)?);
+    }
+    let mut dispatch_ids = child_dispatch_ids;
+    if let Ok((_, _, settled_ids)) = &settled {
+        dispatch_ids.extend(settled_ids.iter().cloned());
+    }
+    dispatch_ids.sort();
+    dispatch_ids.dedup();
+    for dispatch_id in &dispatch_ids {
+        child_discs_cancelled +=
+            u32::from(take_registered_token(state, dispatch_id, &mut tokens.0)?);
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let hook = AFTER_TOKENS_TAKEN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(run_id);
+        if let Some(hook) = hook {
+            hook().await;
+        }
+    }
     drop(tokens);
-    let (forced_parent, child_dispatches_settled) = settled?;
+    let (forced_parent, child_dispatches_settled, _) = settled?;
     state.agent_dispatch_notify.notify_waiters();
     Ok(CancellationOutcome {
         run_cancelled: run_cancelled_in_memory || forced_parent > 0,
@@ -165,6 +223,15 @@ pub async fn cancel_run_tree(
         child_dispatches_settled,
     })
 }
+
+/// KT-2209 — test hook run by [`cancel_run_tree`] of run `id` once it has
+/// taken the registered tokens, before it signals them.
+#[cfg(any(test, feature = "test-support"))]
+pub type CancelRunTreeHook = Box<dyn FnOnce() -> futures::future::BoxFuture<'static, ()> + Send>;
+#[cfg(any(test, feature = "test-support"))]
+pub static AFTER_TOKENS_TAKEN: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, CancelRunTreeHook>>,
+> = std::sync::LazyLock::new(Default::default);
 
 /// Tokens taken out of the registry. They are signalled when this goes out of
 /// scope, on every exit: a lookup that fails early must not drop them unsignalled.

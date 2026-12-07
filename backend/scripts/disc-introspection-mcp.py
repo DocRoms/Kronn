@@ -2551,10 +2551,9 @@ TOOLS = [
         "name": "qp_run",
         "description": (
             "Launch an existing Quick Prompt as one fresh background discussion. "
-            "Resolve its id and required variables with `qp_list`; every required "
-            "value must be non-empty. The response includes `disc_id` and "
-            "`next_check`; read the result with `disc_load_other`. Agent and project "
-            "overrides are optional. Tracking details: `tool_manual({tool: \"qp_run\"})`."
+            "Resolve its id and required variables with `qp_list`. The response includes `disc_id` and "
+            "`next_check`; read the result with `disc_load_other`. Project and "
+            "workspace rules: `tool_manual({tool: \"qp_run\"})`."
         ),
         "inputSchema": {
             "type": "object",
@@ -2562,7 +2561,7 @@ TOOLS = [
                 "qp_id": {"type": "string", "description": "Quick Prompt id (from `qp_list`)."},
                 "vars": {
                     "type": "object",
-                    "description": "Variable values for `{{var}}` placeholders, as a flat key→value map (string values).",
+                    "description": "`{{var}}` values, a flat string map.",
                 },
                 "agent": {
                     "type": "string",
@@ -2570,12 +2569,14 @@ TOOLS = [
                 },
                 "project_id": {
                     "type": "string",
-                    "description": "Optional project override. Defaults to the QP's declared project.",
+                    "description": "Optional. Default: the QP's project, else this disc's.",
                 },
                 "title": {
                     "type": "string",
                     "description": "Optional disc title. Defaults to `<qp_name> — MCP run`.",
                 },
+                "workspace_mode": {"type": "string", "enum": ["Direct", "Isolated"]},
+                "base_branch": {"type": "string", "description": "Isolated only."},
             },
             "required": ["qp_id"],
         },
@@ -2583,11 +2584,10 @@ TOOLS = [
     {
         "name": "qp_batch_run",
         "description": (
-            "Launch an existing Quick Prompt into 1–50 child discussions under one "
+            "Launch an existing Quick Prompt into 1-50 child discussions under one "
             "trackable batch. Resolve the id and variables with `qp_list`; each item's "
             "required values must be non-empty. Returns `run_id`, `disc_ids` and "
-            "`next_check`; use workflow run tools for progress, then `disc_load_other`. "
-            "Full item and timing contract: `tool_manual({tool: \"qp_batch_run\"})`."
+            "`next_check`; then `disc_load_other`. Items, workspace, progress: `tool_manual({tool: \"qp_batch_run\"})`."
         ),
         "inputSchema": {
             "type": "object",
@@ -2595,7 +2595,7 @@ TOOLS = [
                 "qp_id": {"type": "string", "description": "Quick Prompt id (from `qp_list`)."},
                 "items": {
                     "type": "array",
-                    "description": "One entry per child disc: `{title?: string, vars?: {name: value}}`. Max 50.",
+                    "description": "One `{title?, vars?}` per child disc. Max 50.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -2606,12 +2606,14 @@ TOOLS = [
                 },
                 "project_id": {
                     "type": "string",
-                    "description": "Optional project override. Defaults to the QP's project, else the current disc's project.",
+                    "description": "Optional. Default: the QP's project, else this disc's.",
                 },
                 "batch_name": {
                     "type": "string",
-                    "description": "Optional sidebar group name. Defaults to `MCP batch · <qp_name> · <time>`.",
+                    "description": "Optional sidebar group name.",
                 },
+                "workspace_mode": {"type": "string", "enum": ["Direct", "Isolated"]},
+                "base_branch": {"type": "string", "description": "Isolated only."},
             },
             "required": ["qp_id", "items"],
         },
@@ -9389,6 +9391,21 @@ def call_qe_run(args):
     return _unwrap(_http("POST", f"/api/quick-execs/{qe_id}/run", {"variables": variables}))
 
 
+def _add_project_fallback(body):
+    """KT-2209 — the project rule of `qp_run` / `qp_batch_run` when the agent
+    names none: the QP's own project, else the current discussion's. Sending
+    the discussion's project as `project_id` would override the QP's own, so it
+    travels as `fallback_project_id`, which the backend uses only for a QP
+    without a project. Under a bridge token the backend uses the token's own
+    project instead and never reads the fallback, so it is sent only without
+    one (admission would still bound it to the token's project)."""
+    if "project_id" in body or os.environ.get("KRONN_BRIDGE_TOKEN"):
+        return
+    current = _current_project_id()
+    if current:
+        body["fallback_project_id"] = current
+
+
 def call_qp_run(args):
     """0.8.6 phase 4 — launch a Quick Prompt as a fresh disc.
 
@@ -9409,16 +9426,11 @@ def call_qp_run(args):
     if isinstance(vars_obj, dict):
         # Same coercion as workflow_trigger — the backend expects strings.
         body["vars"] = {str(k): str(v) for k, v in vars_obj.items()}
-    for k in ("agent", "project_id", "title"):
+    for k in ("agent", "project_id", "title", "workspace_mode", "base_branch"):
         v = args.get(k)
         if v is not None:
             body[k] = v
-    # Auto-inherit current disc's project when the agent doesn't pass
-    # one explicitly — same UX pattern as disc_create / workflow_create_draft.
-    if "project_id" not in body:
-        inherited = _current_project_id()
-        if inherited:
-            body["project_id"] = inherited
+    _add_project_fallback(body)
     return _unwrap(_http("POST", "/api/mcp/qp-run", body))
 
 
@@ -9451,15 +9463,11 @@ def call_qp_batch_run(args):
             norm["vars"] = {str(k): str(v) for k, v in vars_obj.items()}
         norm_items.append(norm)
     body = {"qp_id": qp_id, "items": norm_items}
-    for k in ("project_id", "batch_name"):
+    for k in ("project_id", "batch_name", "workspace_mode", "base_branch"):
         v = args.get(k)
         if v is not None:
             body[k] = v
-    # Auto-inherit current disc's project (same UX as qp_run / disc_create).
-    if "project_id" not in body:
-        inherited = _current_project_id()
-        if inherited:
-            body["project_id"] = inherited
+    _add_project_fallback(body)
     return _unwrap(_http("POST", "/api/mcp/qp-batch-run", body))
 
 
@@ -10763,8 +10771,18 @@ TOOL_MANUALS = {
         "and every required value must be non-empty. `qp_run` launches an existing QP — it "
         "does not create or update the definition.\n\n"
         "The QP's declared agent and project are used by default. `agent` and `project_id` "
-        "are explicit overrides; omitting project scope preserves the QP's project or no "
-        "project. The returned `next_check` is based on the QP's weighted-average first-reply "
+        "are explicit overrides. Omitting `project_id` keeps the QP's own project; a QP "
+        "without a project runs in the current discussion's project, else in none (the "
+        "bridge sends that project only as a fallback, never over the QP's own). "
+        "`workspace_mode` is `Direct` (default: the project's checkout) or `Isolated`: the "
+        "discussion gets its own git worktree and branch before its agent runs, from "
+        "`base_branch` or else the project's default branch. Isolated needs a project; "
+        "`base_branch` is refused without Isolated. An Isolated launch on a project that is "
+        "not a git repository, or with a `base_branch` that does not exist, is refused at "
+        "launch and creates no discussion. A worktree that still cannot be made when the "
+        "agent is dispatched stops that run with the error in the discussion; the agent "
+        "never runs in the main checkout.\n\n"
+        "The returned `next_check` is based on the QP's weighted-average first-reply "
         "duration across versions. After that delay, read the fresh discussion through "
         "`disc_load_other(disc_id)`; the agent already runs in the background."
     ),
@@ -10772,7 +10790,11 @@ TOOL_MANUALS = {
         "Call `qp_list` first, then pass `items: [{title?, vars?}, ...]`. Each item renders "
         "the QP's `{{var}}` placeholders independently; every required variable must be "
         "non-empty on every item. Titles default to `<qp_name> #<n>` and the batch is capped "
-        "at 50 children.\n\n"
+        "at 50 children. `batch_name` (the sidebar group) defaults to "
+        "`MCP batch · <qp_name> · <time>`. Project, `workspace_mode` and `base_branch` "
+        "follow `qp_run`'s "
+        "rules; with `Isolated`, each child gets its own worktree and branch, so children "
+        "that write code never share a checkout.\n\n"
         "All children share the returned `run_id`. Poll `workflow_run_status({run_id})` for "
         "`batch_completed / batch_total`, or enumerate them with "
         "`workflow_run_discussions({run_id})`, then read selected results with "

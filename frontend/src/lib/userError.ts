@@ -8,6 +8,8 @@
 // 2. If it's a network error, translate to plain language
 // 3. If it's gibberish (stack trace, TypeError), fall back to generic message
 
+import { ApiRequestError } from './apiRequestError';
+
 /** Known backend error prefixes that are already human-readable. */
 const BACKEND_PREFIXES = [
   'Project path',
@@ -66,6 +68,19 @@ export function userError(e: unknown, fallback?: string): string {
 
   // Gibberish — generic fallback
   return fallback ?? genericError();
+}
+
+/**
+ * KT-2209 — a refusal the backend worded for the person (an API response
+ * with `success: false`, below HTTP 500), shown whole however long it is:
+ * `userError` would replace a long one, or one with "at " in a path, by the
+ * generic message, and retrying would fail the same way.
+ */
+export function refusalMessage(e: unknown): string {
+  if (e instanceof ApiRequestError && e.body !== undefined && e.message.trim()) {
+    return e.message.trim();
+  }
+  return userError(e);
 }
 
 function genericError(): string {

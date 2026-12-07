@@ -6114,17 +6114,92 @@ class QpRunTests(unittest.TestCase):
         self.assertEqual(body["project_id"], "proj-explicit")
         self.assertEqual(body["title"], "Custom title")
 
-    def test_auto_inherits_project_id_from_current_disc_when_absent(self):
-        # The current disc lives in project `proj-inherited` — the wrapper
-        # should auto-fill that into the body so the new disc doesn't
-        # accidentally land in "Général".
+    def test_sends_the_current_disc_project_only_as_a_fallback(self):
+        # KT-2209 — the manual's rule: omitting project_id keeps the QP's own
+        # project, and only a QP without one runs in the current discussion's.
+        # Sent as `project_id`, the room's project used to override the QP's;
+        # it now travels as `fallback_project_id`, which the backend applies
+        # after the QP's own (backend: mcp_remote_workspace_tests.rs). Only a
+        # tokenless bridge (a CLI launched on the host) sends it: the backend
+        # reads it only when no bridge token names the caller's project.
         self.mod._CURRENT_DISC_META_CACHE.update({
             "checked": True,
             "value": {"id": "disc-parent", "project_id": "proj-inherited"},
         })
+        with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": ""}):
+            self.mod.call_qp_run({"qp_id": "qp-audit"})
+        _, _, body = self.fake_http.call_args.args
+        self.assertNotIn("project_id", body)
+        self.assertEqual(body["fallback_project_id"], "proj-inherited")
+
+    def test_a_bridge_token_caller_sends_no_fallback(self):
+        # KT-2209 — under a token the backend runs a project-less QP in the
+        # token's project and never reads the fallback, so a token caller
+        # does not send it.
+        self.mod._CURRENT_DISC_META_CACHE.update({
+            "checked": True,
+            "value": {"id": "disc-parent", "project_id": "proj-inherited"},
+        })
+        with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": "kbt_scoped"}):
+            self.mod.call_qp_run({"qp_id": "qp-audit"})
+            _, _, body = self.fake_http.call_args.args
+            self.assertEqual(body, {"qp_id": "qp-audit"})
+            self.mod.call_qp_batch_run({"qp_id": "qp-audit", "items": [{"vars": {}}]})
+            _, _, body = self.fake_http.call_args.args
+            self.assertNotIn("project_id", body)
+            self.assertNotIn("fallback_project_id", body)
+
+    def test_explicit_project_id_sends_no_fallback(self):
+        self.mod._CURRENT_DISC_META_CACHE.update({
+            "checked": True,
+            "value": {"id": "disc-parent", "project_id": "proj-inherited"},
+        })
+        self.mod.call_qp_run({"qp_id": "qp-audit", "project_id": "proj-explicit"})
+        _, _, body = self.fake_http.call_args.args
+        self.assertEqual(body["project_id"], "proj-explicit")
+        self.assertNotIn("fallback_project_id", body)
+
+    def test_a_project_less_room_sends_no_fallback(self):
+        self.mod._CURRENT_DISC_META_CACHE.update({
+            "checked": True,
+            "value": {"id": "disc-parent", "project_id": None},
+        })
         self.mod.call_qp_run({"qp_id": "qp-audit"})
         _, _, body = self.fake_http.call_args.args
-        self.assertEqual(body["project_id"], "proj-inherited")
+        self.assertNotIn("project_id", body)
+        self.assertNotIn("fallback_project_id", body)
+
+    def test_manual_and_schema_state_the_same_project_rule(self):
+        # KT-2209 — the manual, the schema and the wrapper agree.
+        manual = self.mod.TOOL_MANUALS["qp_run"]
+        self.assertIn("Omitting `project_id` keeps the QP's own project", manual)
+        self.assertIn("current discussion's project", manual)
+        tool = next(t for t in self.mod.TOOLS if t["name"] == "qp_run")
+        described = tool["inputSchema"]["properties"]["project_id"]["description"]
+        self.assertIn("Default: the QP's project, else this disc's", described)
+        self.assertIn("follow `qp_run`'s", self.mod.TOOL_MANUALS["qp_batch_run"])
+
+    def test_passes_through_workspace_mode_and_base_branch(self):
+        # KT-2209 — Isolated launches are forwarded as asked; the backend
+        # validates them (Isolated needs a project, base only with Isolated).
+        self.mod.call_qp_run({
+            "qp_id": "qp-audit",
+            "workspace_mode": "Isolated",
+            "base_branch": "develop",
+        })
+        _, _, body = self.fake_http.call_args.args
+        self.assertEqual(body["workspace_mode"], "Isolated")
+        self.assertEqual(body["base_branch"], "develop")
+        tool = next(t for t in self.mod.TOOLS if t["name"] == "qp_run")
+        props = tool["inputSchema"]["properties"]
+        self.assertEqual(props["workspace_mode"]["enum"], ["Direct", "Isolated"])
+        self.assertIn("base_branch", props)
+
+    def test_omitted_workspace_fields_stay_absent(self):
+        self.mod.call_qp_run({"qp_id": "qp-audit"})
+        _, _, body = self.fake_http.call_args.args
+        self.assertNotIn("workspace_mode", body)
+        self.assertNotIn("base_branch", body)
 
     def test_explicit_project_id_wins_over_inheritance(self):
         # Explicit > inherited — matches disc_create / workflow_create_draft.
@@ -6888,14 +6963,33 @@ class QpBatchRunTests(unittest.TestCase):
         self.assertEqual(body["items"][1], {"vars": {"count": "4"}})
         self.assertEqual(out["run_id"], "batch-run-1")
 
-    def test_auto_inherits_project_id_when_absent(self):
+    def test_sends_the_current_disc_project_only_as_a_fallback(self):
+        # KT-2209 — same rule as qp_run: the QP's own project first, the
+        # current discussion's only for a QP without one.
         self.mod._CURRENT_DISC_META_CACHE.update({
             "checked": True,
             "value": {"id": "disc-parent", "project_id": "proj-inherited"},
         })
-        self.mod.call_qp_batch_run({"qp_id": "qp-audit", "items": [{"vars": {}}]})
+        with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": ""}):
+            self.mod.call_qp_batch_run({"qp_id": "qp-audit", "items": [{"vars": {}}]})
         _, _, body = self.fake_http.call_args.args
-        self.assertEqual(body["project_id"], "proj-inherited")
+        self.assertNotIn("project_id", body)
+        self.assertEqual(body["fallback_project_id"], "proj-inherited")
+
+    def test_passes_through_workspace_mode_and_base_branch(self):
+        self.mod.call_qp_batch_run({
+            "qp_id": "qp-audit",
+            "items": [{"vars": {}}, {"vars": {}}],
+            "workspace_mode": "Isolated",
+            "base_branch": "develop",
+        })
+        _, _, body = self.fake_http.call_args.args
+        self.assertEqual(body["workspace_mode"], "Isolated")
+        self.assertEqual(body["base_branch"], "develop")
+        tool = next(t for t in self.mod.TOOLS if t["name"] == "qp_batch_run")
+        props = tool["inputSchema"]["properties"]
+        self.assertEqual(props["workspace_mode"]["enum"], ["Direct", "Isolated"])
+        self.assertIn("base_branch", props)
 
     def test_explicit_project_id_and_batch_name_pass_through(self):
         self.mod.call_qp_batch_run({

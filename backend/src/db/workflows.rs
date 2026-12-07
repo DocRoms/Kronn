@@ -418,10 +418,43 @@ pub fn list_batch_run_summaries(conn: &Connection) -> Result<Vec<BatchRunSummary
             parent_workflow_id,
             parent_workflow_name,
             parent_run_sequence,
+            // Filled from the live registries by the API, not from rows.
+            live_work: false,
         });
     }
 
     Ok(out)
+}
+
+/// KT-2209 — the batch runs one of whose children has work registered under
+/// one of `keys` (cancel-registry and agent-runtime keys): the child's own id
+/// (a stream), one of its dispatches' ids, or `agent-job:<id>` of one of its
+/// resume jobs — the keys a batch delete checks.
+pub fn batch_runs_with_live_keys(
+    conn: &Connection,
+    keys: &[String],
+) -> Result<std::collections::HashSet<String>> {
+    if keys.is_empty() {
+        return Ok(Default::default());
+    }
+    let keys = serde_json::to_string(keys)?;
+    let runs = conn
+        .prepare(
+            "WITH live(key) AS (SELECT value FROM json_each(?1)),
+                  children(id) AS (
+                      SELECT d.id FROM discussions d WHERE d.id IN (SELECT key FROM live)
+                      UNION SELECT j.discussion_id FROM agent_dispatch_jobs j
+                             WHERE j.id IN (SELECT key FROM live)
+                      UNION SELECT r.discussion_id FROM agent_resume_jobs r
+                             WHERE 'agent-job:' || r.id IN (SELECT key FROM live))
+             SELECT DISTINCT run.id FROM children
+               JOIN discussions d ON d.id = children.id
+               JOIN workflow_runs run ON run.id = d.workflow_run_id
+              WHERE run.run_type = 'batch'",
+        )?
+        .query_map([keys], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(runs)
 }
 
 /// Result of [`delete_batch_run_with_discussions`].
@@ -450,6 +483,18 @@ pub fn delete_batch_run_with_discussions(
     conn: &Connection,
     run_id: &str,
 ) -> Result<DeletedBatchSummary> {
+    delete_batch_run_checked(conn, run_id, |_, _| Ok(())).map(|(summary, ())| summary)
+}
+
+/// KT-2209 — [`delete_batch_run_with_discussions`], with `inside` run in the
+/// deleting transaction on the children's ids before any row goes: its
+/// refusal (an `Err`) rolls back everything it changed too, so a refused
+/// delete leaves no state changed.
+pub fn delete_batch_run_checked<T>(
+    conn: &Connection,
+    run_id: &str,
+    inside: impl FnOnce(&Connection, &[String]) -> Result<T>,
+) -> Result<(DeletedBatchSummary, T)> {
     // Validate that the target is a batch run, not a linear one.
     let run =
         get_run(conn, run_id)?.ok_or_else(|| anyhow::anyhow!("Batch run not found: {}", run_id))?;
@@ -463,7 +508,12 @@ pub fn delete_batch_run_with_discussions(
     }
 
     conn.execute_batch("BEGIN")?;
-    let tx_result: Result<usize> = (|| {
+    let tx_result: Result<(usize, T)> = (|| {
+        let children: Vec<String> = conn
+            .prepare("SELECT id FROM discussions WHERE workflow_run_id = ?1 ORDER BY id")?
+            .query_map([run_id], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let inside = inside(conn, &children)?;
         let mut judge_stmt = conn.prepare(
             "SELECT judge_discussion_id FROM batch_compare_judge_runs
              WHERE run_id = ?1 AND judge_discussion_id IS NOT NULL",
@@ -483,16 +533,19 @@ pub fn delete_batch_run_with_discussions(
         // KT-1492: the deleted rooms' settings are gone (trigger); what their
         // levels approved is taken back before the commit, or not at all.
         crate::db::trust::withdraw(conn, "Kronn (batch run rooms deleted)")?;
-        Ok(n_discs)
+        Ok((n_discs, inside))
     })();
 
     match tx_result {
-        Ok(n) => {
+        Ok((n, inside)) => {
             conn.execute_batch("COMMIT")?;
-            Ok(DeletedBatchSummary {
-                run_id: run_id.to_string(),
-                discussions_deleted: n,
-            })
+            Ok((
+                DeletedBatchSummary {
+                    run_id: run_id.to_string(),
+                    discussions_deleted: n,
+                },
+                inside,
+            ))
         }
         Err(e) => {
             let _ = conn.execute_batch("ROLLBACK");
@@ -565,11 +618,16 @@ pub struct CreateBatchRunInput<'a> {
     pub language: String,
     /// Workspace mode for each child discussion. `"Direct"` (default) runs
     /// all children in the project's main working tree — fine for read-only
-    /// analysis batches. `"Isolated"` triggers a per-disc git worktree on the
-    /// first agent run, branch named after the discussion title. Essential
-    /// when the agents write code in parallel, otherwise they clobber each
-    /// other in the main tree.
+    /// analysis batches. `"Isolated"` gives each child its own git worktree
+    /// and branch, made when its agent is first dispatched (KT-2209,
+    /// `api/discussions/streaming.rs`), named after the title and the
+    /// discussion id. Essential when the agents write code in parallel,
+    /// otherwise they clobber each other in the main tree.
     pub workspace_mode: String,
+    /// KT-2209 — the commit an Isolated child's worktree starts from. `None`:
+    /// the project's default branch. Kept in the run's `trigger_context`
+    /// (`base_branch`), where the dispatch reads it back.
+    pub base_branch: Option<String>,
     pub chain_prompt_ids: Vec<String>,
     pub chain_batch_items: Vec<Option<String>>,
     pub group_concurrency_limit: Option<u32>,
@@ -656,6 +714,7 @@ pub fn create_batch_run_with_launch_settings(
             "quick_prompt_version": originating_version,
             "batch_size": batch_total,
             "parent_run_id": input.parent_run_id,
+            "base_branch": input.base_branch,
         })),
         step_results: vec![],
         tokens_used: 0,
@@ -1040,6 +1099,8 @@ pub fn retry_batch_run(
             language,
             workspace_mode,
             chain_prompt_ids: Vec::new(),
+            // KT-2209 — the retried children start from the same commit.
+            base_branch: batch_base_branch(conn, old_run_id)?,
             chain_batch_items: Vec::new(),
             group_concurrency_limit: None,
         },
@@ -1953,6 +2014,34 @@ pub fn backfill_foreach_output(
     out.push('\n');
     out.push_str(&output[end..]);
     Some(out)
+}
+
+/// KT-2209 — the `base_branch` a batch run was launched with, if any: the
+/// commit its Isolated children's worktrees start from. Only a batch run's
+/// trigger context is read: another run's `base_branch` means something else.
+pub fn batch_base_branch(conn: &Connection, run_id: &str) -> Result<Option<String>> {
+    // A run that is gone is an error, not "no base": its batch was deleted
+    // while a child was being dispatched, and the default branch is not what
+    // it asked for.
+    let run = get_run(conn, run_id)?
+        .ok_or_else(|| anyhow::anyhow!("workflow run {run_id} no longer exists"))?;
+    let base = Some(run).and_then(|run| {
+        if run.run_type != "batch" {
+            return None;
+        }
+        run.trigger_context?
+            .get("base_branch")?
+            .as_str()
+            .filter(|base| !base.is_empty())
+            .map(str::to_owned)
+    });
+    // Checked again when read back (defence in depth): a stored value that is
+    // no branch name never reaches git, and is an error, not a silent default.
+    if let Some(base) = &base {
+        crate::core::lane_git::check_branch_name(base)
+            .map_err(|e| anyhow::anyhow!("the batch's base_branch is invalid: {e}"))?;
+    }
+    Ok(base)
 }
 
 pub fn get_run(conn: &Connection, run_id: &str) -> Result<Option<WorkflowRun>> {

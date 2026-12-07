@@ -314,6 +314,9 @@ async fn execute_claimed_action(
                     agent: None,
                     project_id: action.project_id.clone(),
                     title: Some(action.target_name.clone()),
+                    workspace_mode: None,
+                    fallback_project_id: None,
+                    base_branch: None,
                     launch: Some(launch.clone()),
                 }),
             )

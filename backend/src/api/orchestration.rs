@@ -6980,6 +6980,88 @@ pub async fn settle_discussion_executions_for_delete(
     disc_id: &str,
     live_tokens: &std::collections::HashSet<String>,
 ) -> Result<std::result::Result<Vec<String>, String>> {
+    let report = settle_discussion_executions_for_delete_notes(db, disc_id, live_tokens).await?;
+    Ok(match report.refusal {
+        Some(refusal) => Err(refusal),
+        None => Ok(report.notes.into_iter().map(|note| note.text).collect()),
+    })
+}
+
+/// KT-2209 — one thing a delete's release of a discussion's checkouts says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettleNote {
+    pub text: String,
+    /// The checkout went and its branch stayed because it holds a commit no
+    /// other branch, tag or remote reaches. A note about a release that only
+    /// copied ignored files is no kept branch to report.
+    pub branch_kept: bool,
+}
+
+/// KT-2209 — what a delete's release of a discussion's checkouts did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettleReport {
+    /// Each checkout actually released, worded (a checkout found already
+    /// gone, or with nothing to release, is not in it).
+    pub released: Vec<String>,
+    pub notes: Vec<SettleNote>,
+    /// Why the delete is refused. What `released` names went before it.
+    pub refusal: Option<String>,
+}
+
+impl SettleReport {
+    fn refused(mut self, refusal: String) -> Self {
+        self.refusal = Some(refusal);
+        self
+    }
+}
+
+/// KT-2209 — what a discussion delete would do to its task executions,
+/// read before anything is released.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteReleasePreview {
+    /// Why its delete is refused: a task execution is not finished (KT-2084).
+    pub refusal: Option<String>,
+    /// It has an execution checkout or an orphaned checkout to release.
+    pub releases: bool,
+}
+
+/// [`DeleteReleasePreview`] of `disc_id`, from its rows alone.
+pub async fn delete_release_preview(db: &Database, disc_id: &str) -> Result<DeleteReleasePreview> {
+    let id = disc_id.to_string();
+    let (executions, orphans) = db
+        .with_conn(move |conn| {
+            Ok((
+                crate::db::orchestration::executions_of_discussion(conn, &id)?,
+                crate::db::discussion_workspaces::orphaned_checkouts_of_discussion(conn, &id)?,
+            ))
+        })
+        .await?;
+    let unfinished: Vec<String> = executions
+        .iter()
+        .filter(|execution| !execution.status.is_terminal())
+        .map(crate::db::orchestration::DiscussionExecution::label)
+        .collect();
+    Ok(DeleteReleasePreview {
+        refusal: (!unfinished.is_empty()).then(|| {
+            format!(
+                "this discussion is the room or sub-discussion of unfinished task execution(s) {}: cancel them first",
+                unfinished.join(", ")
+            )
+        }),
+        releases: executions.iter().any(|execution| execution.checkout.is_some())
+            || !orphans.is_empty(),
+    })
+}
+
+/// [`settle_discussion_executions_for_delete`], saying what was released,
+/// each note saying whether it kept a branch, and a refusal that came after
+/// some checkouts were released.
+pub async fn settle_discussion_executions_for_delete_notes(
+    db: &Database,
+    disc_id: &str,
+    live_tokens: &std::collections::HashSet<String>,
+) -> Result<SettleReport> {
+    let mut report = SettleReport::default();
     let id = disc_id.to_string();
     let (executions, orphans) = db
         .with_conn(move |conn| {
@@ -6995,7 +7077,7 @@ pub async fn settle_discussion_executions_for_delete(
         .map(crate::db::orchestration::DiscussionExecution::label)
         .collect();
     if !unfinished.is_empty() {
-        return Ok(Err(format!(
+        return Ok(report.refused(format!(
             "this discussion is the room or sub-discussion of unfinished task execution(s) {}: cancel them first",
             unfinished.join(", ")
         )));
@@ -7009,7 +7091,7 @@ pub async fn settle_discussion_executions_for_delete(
             }
             Err(reason) => reason,
         };
-        return Ok(Err(format!(
+        return Ok(report.refused(format!(
             "the checkout of finished task execution {} ({}) cannot be released yet: {reason}",
             execution.execution_id, execution.task_reference
         )));
@@ -7019,7 +7101,7 @@ pub async fn settle_discussion_executions_for_delete(
         match orphaned_checkout_refusal(db, &orphan).await {
             Ok(OrphanVerdict::Releasable(note)) => releasable.push((orphan, note)),
             Ok(OrphanVerdict::Gone) => {}
-            Err(reason) => return Ok(Err(reason)),
+            Err(reason) => return Ok(report.refused(reason)),
         }
     }
     // Decided only at release, after earlier checkouts may be gone: the evidence cap, a
@@ -7030,22 +7112,22 @@ pub async fn settle_discussion_executions_for_delete(
     );
     for (execution, claim) in claimed {
         let exec_id = &execution.execution_id;
-        let refused = |reason: &str| {
-            Err(format!(
-                "the checkout of finished task execution {exec_id} ({}) cannot be released yet: {reason}",
-                execution.task_reference
-            ))
-        };
+        let checkout = format!(
+            "the checkout of finished task execution {exec_id} ({})",
+            execution.task_reference
+        );
         let window = (DELETE_RELEASE_WINDOW, window_name.as_str());
         match release_claimed_finished_checkout(db, exec_id, window, &claim).await {
             Ok(FinishedCheckoutRelease::Released(outcome)) => {
-                tracing::info!(execution_id = %exec_id, "released before deleting discussion {disc_id}: {outcome}")
+                tracing::info!(execution_id = %exec_id, "released before deleting discussion {disc_id}: {outcome}");
+                report.released.push(checkout);
             }
             Ok(FinishedCheckoutRelease::NothingToRelease | FinishedCheckoutRelease::Claimed) => {}
-            Err(reason) => return Ok(refused(&reason)),
+            Err(reason) => {
+                return Ok(report.refused(format!("{checkout} cannot be released yet: {reason}")))
+            }
         }
     }
-    let mut notes = Vec::new();
     for (orphan, note) in releasable {
         let path = orphan.canonical_path.clone().unwrap_or_default();
         match release_orphaned_checkout(db, &orphan).await {
@@ -7053,23 +7135,35 @@ pub async fn settle_discussion_executions_for_delete(
                 tracing::info!(
                     "released orphaned checkout {path} before deleting discussion {disc_id}"
                 );
+                report
+                    .released
+                    .push(format!("the orphaned worker checkout {path}"));
                 let ignored = ignored_copied_note(copied.as_deref());
                 match note {
-                    Some(note) => notes.push(format!("{note}{ignored}")),
-                    None if copied.is_some() => notes.push(format!(
-                        "orphaned worker checkout {path} released, branch kept{ignored}"
-                    )),
+                    // Its branch holds a commit nothing else reaches.
+                    Some(note) => report.notes.push(SettleNote {
+                        text: format!("{note}{ignored}"),
+                        branch_kept: true,
+                    }),
+                    // Its ignored files were copied; its branch holds nothing
+                    // another ref does not.
+                    None if copied.is_some() => report.notes.push(SettleNote {
+                        text: format!(
+                            "orphaned worker checkout {path} released, branch kept{ignored}"
+                        ),
+                        branch_kept: false,
+                    }),
                     None => {}
                 }
             }
             Err(OrphanKept::Preserved(reason) | OrphanKept::Cleanup(reason)) => {
-                return Ok(Err(format!(
+                return Ok(report.refused(format!(
                     "the orphaned worker checkout {path} cannot be released: {reason}"
                 )))
             }
         }
     }
-    Ok(Ok(notes))
+    Ok(report)
 }
 
 /// Why the delete may not release `execution`'s checkout yet, else the claim

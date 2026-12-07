@@ -4888,6 +4888,9 @@ async fn a_quick_prompt_run_by_a_held_agent_keeps_its_quick_exec_lines_waiting()
                 agent: None,
                 project_id: None,
                 title: None,
+                workspace_mode: None,
+                fallback_project_id: None,
+                base_branch: None,
                 launch: None,
             };
             let Json(opened) =

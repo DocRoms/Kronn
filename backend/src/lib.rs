@@ -2633,11 +2633,17 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route(
             "/api/workflow-runs/{run_id}",
-            delete(api::workflows::delete_batch_run),
+            // KT-2209 — also removes the children's own worktrees.
+            delete(api::discussions::crud::delete_batch_run_and_worktrees),
         )
         .route(
             "/api/workflow-runs/{run_id}/retry",
             post(api::workflows::retry_batch_run),
+        )
+        // KT-2209 — « Stop the batch »: no pending child is admitted after it.
+        .route(
+            "/api/workflow-runs/{run_id}/cancel",
+            post(api::workflows::stop_batch_run),
         )
         .route(
             "/api/workflow-runs/{run_id}/resume",

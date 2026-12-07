@@ -31,6 +31,8 @@ pub mod monitor;
 pub mod orchestration;
 pub use crate::core::prompt_limit;
 #[cfg(test)]
+mod isolated_workspace_tests;
+#[cfg(test)]
 mod review_workspace_tests;
 pub mod routing;
 pub mod runtime;
