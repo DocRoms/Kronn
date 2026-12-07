@@ -258,6 +258,13 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Discussions: a row's meta line ends with « … » when it is too long, also when
+  the row shows a status (« En file »). Before, the agent's name was cut
+  mid-letter. Automation: on a narrow screen a Quick Prompt card shows its name
+  again; its star, id and agent chip go under it instead of covering the icon or
+  running past the card's edge. A status badge draws its icon at the size of its
+  label: the hourglass of « En file », the access shield and others were 24 px,
+  taller than the badge (KT-2281).
 - Discussions: on a narrow screen a message header (human, agent, orchestrator
   or system) moves its author, chips, #id and time to the next line instead of
   splitting their words letter by letter (« Orc/hes/trat/eur »; KT-2255).

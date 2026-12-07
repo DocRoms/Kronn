@@ -40,3 +40,9 @@
   flex-shrink: 0;
   color: var(--ui-status-colour);
 }
+
+/* KT-2281 — at the label's size: an icon passed without one is 24 px, taller than the badge. */
+.ui-status-badge-icon svg {
+  width: 1em;
+  height: 1em;
+}

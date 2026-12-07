@@ -151,6 +151,16 @@
   vertical-align: middle;
 }
 
+/* KT-2281 — an inline-flex box is clipped whole, never ended by the line's
+   ellipsis: in the meta line the agent identity is inline text like the rest. */
+.collection-row-meta .ui-agent-identity {
+  display: inline;
+}
+
+.collection-row-meta .ui-agent-identity-icon {
+  margin-inline-end: var(--kr-space-1);
+}
+
 /* The muted tone falls under 4.5:1 on the selected background. */
 .collection-row[data-selected="true"] .collection-row-meta,
 .collection-row[data-multi-selected="true"] .collection-row-meta {
