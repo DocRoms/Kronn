@@ -15,7 +15,7 @@ included, and can read a discussion back on its own.
 [src: file: backend/src/api/agent_tools.rs:1541-1560#disc_read]
 
 Vibe likewise has MCP: Kronn synchronises its servers into `.vibe/config.toml`.
-[src: file: backend/src/core/mcp_scanner.rs:1810-1930#sync_vibe_project_config]
+[src: file: backend/src/core/mcp_scanner.rs:1827-1947#sync_vibe_project_config]
 
 ## Why it matters
 

@@ -2628,7 +2628,10 @@ pub async fn classify_interrupted_execution(
                 && (crate::db::orchestration::is_undelivered_worker_reason(
                     &recovery.recovery_reason,
                 ) || recovery.recovery_reason.starts_with("quota_exhausted:")))
+                // KT-2276 — a resume uses the decision (`pending = 0`) and leaves its
+                // reason behind: only one still waiting parks the worker again.
                 || (recovery.recovery_action == ExecutionRecoveryAction::ResumeWorker
+                    && recovery.pending
                     && crate::db::orchestration::is_undelivered_worker_reason(
                         &recovery.recovery_reason,
                     ))
