@@ -620,7 +620,7 @@ by Kronn at integration, and the worker commits and delivers in the same turn
 without ever waiting on a background command (its shell tool cuts a command at
 600 s, and a worker that hands the turn back to wait ends without delivering,
 `worker_completed_without_delivery`).
-`[src: file: backend/src/api/orchestration.rs:13658#can_run_shell]`
+`[src: file: backend/src/api/orchestration.rs:13657#can_run_shell]`
 
 `task_exec_status` returns `next_action.tool = task_exec_resume` for an
 integration hold (an Applying-origin checkpoint, a pending integration recovery
@@ -643,7 +643,7 @@ The request waits about 3 s for an answer: a refusal comes back as usual,
 otherwise the outcome is `accepted: the resume goes on in the background`.
 Follow the resume with `task_exec_status`. A client timeout (the MCP bridge
 stops at 120 s) no longer drops the saga mid-validation.
-[src: file: backend/src/api/orchestration.rs:18365-18370#resume_execution_answering_within]
+[src: file: backend/src/api/orchestration.rs:18364-18369#resume_execution_answering_within]
 A resume nobody waits for any more journals its outcome. When it fails or
 panics, the parent room gets one line with the error, `task_exec_status` shows
 it as `last_background_resume`, and the sweep's interruption records it as the
@@ -951,7 +951,7 @@ the MCP entry's `env_vars`. Kronn writes a narrow `KRONN_*` allowlist into the
 global Codex config and repeats it as a per-run `-c` override, so the dynamic
 discussion/task capability reaches that run immediately without rewriting
 shared config or leaking unrelated host variables.
-`[src: file: backend/src/agents/runner.rs:14625-14675#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2748-2776#KRONN_INTERNAL_CODEX_ENV_VARS]`
+`[src: file: backend/src/agents/runner.rs:14649-14699#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2748-2776#KRONN_INTERNAL_CODEX_ENV_VARS]`
 `[src: file: backend/src/api/discussions/streaming.rs:148-233#cli_task_worker_context]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5965-5997#_spawned_task_worker_context]` `[src: file: backend/scripts/disc-introspection-mcp.py:5995-6008#_spawned_task_worker_mode]`
 

@@ -63,7 +63,7 @@ same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
 [src: file: backend/src/db/discussions.rs:962-981#set_disc_no_agent_within_tx]
 [src: file: backend/src/db/agent_dispatch.rs:1036-1124#claim_with_limits]
-[src: file: backend/src/db/agent_dispatch.rs:1408-1426#mark_agent_started]
+[src: file: backend/src/db/agent_dispatch.rs:1412-1430#mark_agent_started]
 
 Current bridges send their durable session id on every wait (resolved by
 session id alone when the provider is unknown). Waking and seeing are separate
@@ -168,8 +168,8 @@ on the root turn, or no marker), computed from `message_targets`.
 [src: file: backend/src/api/discussions/messaging.rs:115-158#enqueue_dispatches_for_trigger]
 [src: file: backend/src/api/discussions/crud.rs:1094-1098#attach_discussion_participants]
 [src: file: backend/src/api/discussions/streaming.rs:2540-2652#independent_sibling_notice]
-[src: file: backend/src/api/discussions/streaming.rs:2354-2409#discussion_at_dispatch_trigger]
-[src: file: backend/src/api/discussions/streaming.rs:2356-2391#thread_under_trigger]
+[src: file: backend/src/api/discussions/streaming.rs:2365-2420#discussion_at_dispatch_trigger]
+[src: file: backend/src/api/discussions/streaming.rs:2367-2402#thread_under_trigger]
 [src: file: backend/src/db/discussions.rs:2042-2066#already_scheduled]
 
 ## Joined agent turn (MCP)
@@ -268,7 +268,7 @@ Two distinctions the reason must not blur, and does not:
   the untracked path alone changes nothing a room user sees — which is exactly how the
   second producer of the generic string survived the first fix. `strings` on the built
   binary, not a source grep, is what proved a second one existed.
-[src: file: backend/src/api/discussions/streaming.rs:1400-1445#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:1647-1662#finish_tracked_preflight]
+[src: file: backend/src/api/discussions/streaming.rs:1400-1445#AgentExecutionOutcome] [src: file: backend/src/api/discussions/streaming.rs:1657-1673#finish_tracked_preflight]
 
 ## Exact model of a discussion (KT-1993)
 

@@ -148,7 +148,7 @@ this is permission to attempt execution, not proof of account access. Missing CL
 authentication failures and unavailable/unknown identities are not covered by
 that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1288-1324#retained_claude_model]
-[src: file: backend/src/api/discussions/streaming.rs:4645-4691#preflight_resolve]
+[src: file: backend/src/api/discussions/streaming.rs:4656-4702#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:1766-1851#preflight_resolve]
 [src: file: backend/src/workflows/steps.rs:1473-1526#preflight_workflow_launch]
 
@@ -218,11 +218,11 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:14747-14878#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:14994-15025#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:14771-14902#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15018-15049#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:462-507#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:5804-5832#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:5828-5856#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is

@@ -315,7 +315,7 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/cmd.rs:395-404#sync_cmd_with]
 [src: file: backend/src/core/task_worker_env.rs:849]
 [src: file: backend/src/core/task_worker_lane_warm.rs:843]
-[src: file: backend/src/agents/runner.rs:15639-15648#agent_launch_priority]
+[src: file: backend/src/agents/runner.rs:15663-15672#agent_launch_priority]
 [src: file: backend/src/core/quick_exec.rs:665-689#build_command]
 [src: file: backend/src/workflows/steps.rs:1411]
 [src: file: backend/src/workflows/exec_step.rs:74-90#EXEC_STEP_PRIORITY]
@@ -1034,7 +1034,7 @@ load, not a performance guarantee.
 [src: file: backend/src/models/setup.rs:145-159#bash_max_timeout_min]
 [src: file: backend/src/models/setup.rs:364-371#effective_bash_timeouts_ms]
 [src: file: backend/src/core/task_worker_env.rs:1122-1132#apply_bash_timeouts]
-[src: file: backend/src/agents/runner.rs:16153-16155#apply_bash_timeouts]
+[src: file: backend/src/agents/runner.rs:16177-16179#apply_bash_timeouts]
 [src: file: backend/src/core/worktree.rs:5726-5727#set_bash_timeouts]
 [src: file: backend/src/core/child_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11346-11356]
@@ -1094,7 +1094,7 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_lane_warm.rs:2657-2665#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:631-633#skipped_by_validations]
 [src: file: backend/src/api/orchestration.rs:14272-14277#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:15121-15124#record_toolchain_smoke_check_on]
+[src: file: backend/src/api/orchestration.rs:15120-15123#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:8511#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)

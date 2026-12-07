@@ -226,7 +226,7 @@ Kronn derives one fixed-layout report; replay does not produce another.
 [src: file: backend/src/api/orchestration.rs:15550#has_room_publication]
 [src: file: backend/src/api/orchestration.rs:15580-15604#parent_milestones]
 [src: file: backend/src/api/orchestration.rs:12674-12698#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:25298-25408#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration_tests_up.rs:25610-25720#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -686,13 +686,13 @@ Three rules:
   model has no shell, so it can neither build, run the tests nor commit. It is
   skipped and the next agent is tried: a mixed list gives its CLI agent. Only a
   prelocalised (`scoped`) worker continues on an HTTP model.
-  [src: file: backend/src/api/discussions/runtime.rs:1176#needs_shell]
+  [src: file: backend/src/api/discussions/runtime.rs:1181#needs_shell]
   The rule covers the moves Kronn makes on its own, and the reassignment
   itself refuses such a quota fallback, whichever step chose it. An explicit
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:19378#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:19377#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the
