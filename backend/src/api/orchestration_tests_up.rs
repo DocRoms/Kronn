@@ -7727,6 +7727,521 @@ async fn a_slow_validation_replayed_after_a_restart_does_not_delay_health() {
     );
 }
 
+/// KT-2225 — a validation gate as a Python script: it marks `<name>-started`,
+/// waits for `go` when `hold`, then marks `<name>-ran`.
+fn kt2225_gate(control: &Path, name: &str, hold: bool) -> ValidationSpec {
+    let script = control.join(format!("{name}.py"));
+    let control = control.display();
+    let wait = if hold {
+        format!(
+            "deadline = time.time() + 60\n\
+             while not os.path.exists(os.path.join('{control}', 'go')) and time.time() < deadline:\n    \
+                 time.sleep(0.05)\n"
+        )
+    } else {
+        String::new()
+    };
+    std::fs::write(
+        &script,
+        format!(
+            "import os, time\n\
+             open(os.path.join('{control}', '{name}-started'), 'w').write('')\n\
+             {wait}\
+             open(os.path.join('{control}', '{name}-ran'), 'w').write('')\n"
+        ),
+    )
+    .unwrap();
+    ValidationSpec {
+        command: format!("python3 {}", script.display()),
+        quick_exec_id: None,
+        timeout_secs: Some(90),
+    }
+}
+
+/// KT-2225 — an approved execution whose candidate is built and whose saga is in
+/// `Validating`, with no task driving it: what a dropped resume leaves behind.
+async fn kt2225_validating_execution(
+    db: &Database,
+    repo: &Path,
+    key: &str,
+    gates: Vec<ValidationSpec>,
+) -> (TaskExecution, String) {
+    let (execution, _, child) =
+        approved_execution_with_commit(db, repo, key, "worker.txt", "done", gates).await;
+    let anchor = git_rev(repo, "main");
+    checkpoint(db, &execution.id, CheckpointStep::Anchored(anchor.clone()))
+        .await
+        .unwrap();
+    let worktree::CandidateOutcome::Built { sha } =
+        worktree::build_candidate(&child, &anchor).unwrap()
+    else {
+        panic!("candidate");
+    };
+    checkpoint(db, &execution.id, CheckpointStep::Built(sha.clone()))
+        .await
+        .unwrap();
+    checkpoint(db, &execution.id, CheckpointStep::Validating)
+        .await
+        .unwrap();
+    assert_eq!(
+        exec_of(db, &execution.id).await.status,
+        TaskExecutionStatus::Validating
+    );
+    (execution, sha)
+}
+
+async fn kt2225_wait_done(db: &Database, exec_id: &str) -> TaskExecution {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    loop {
+        let execution = exec_of(db, exec_id).await;
+        if execution.status == TaskExecutionStatus::Done {
+            return execution;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the integration never finished: {:?}",
+            execution.status
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn kt2225_validation_runs(
+    db: &Database,
+    exec_id: &str,
+) -> Vec<crate::models::TaskExecutionValidationRun> {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| crate::db::orchestration::list_validation_runs(conn, &id))
+        .await
+        .unwrap()
+}
+
+/// KT-2225 DoD 1 — the client of a resume gives up (the MCP bridge's 120 s
+/// timeout) while a validation runs: the request future is dropped, yet the
+/// gate's result is recorded, the next gate runs and the row reaches `Done`.
+#[tokio::test]
+async fn a_resume_whose_request_is_dropped_mid_validation_still_runs_the_next_gate() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let gates = vec![
+        kt2225_gate(control.path(), "clippy", true),
+        kt2225_gate(control.path(), "tests", false),
+    ];
+    let (execution, sha) =
+        kt2225_validating_execution(&db, repo.path(), "kt2225-dropped-resume", gates).await;
+    let state = recovery_test_state(&db);
+    let report = reconcile_at_boot_with_agents(&state, &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.deferred_resumes, vec![execution.id.clone()]);
+    assert_eq!(
+        recovery_action_of(&db, &execution.id).await,
+        ExecutionRecoveryAction::RunValidations
+    );
+
+    // The request waits as long as the inline resume did; its client drops it
+    // while the first gate runs.
+    let request = resume_execution_answering_within(
+        state.clone(),
+        execution.id.clone(),
+        Duration::from_secs(600),
+    );
+    let first_gate_started = control.path().join("clippy-started");
+    tokio::select! {
+        response = request => panic!("the resume answered mid-validation: {:?}", response.0.error),
+        _ = wait_for_file(&first_gate_started) => {}
+    }
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::Validating
+    );
+    assert!(
+        crate::core::integration_drivers::is_driven(&execution.id),
+        "the dropped request did not take the saga with it"
+    );
+    std::fs::write(control.path().join("go"), "").unwrap();
+
+    let done = kt2225_wait_done(&db, &execution.id).await;
+    assert_eq!(done.integrated_sha.as_deref(), Some(sha.as_str()));
+    assert_eq!(git_rev(repo.path(), "main"), sha);
+    assert!(control.path().join("clippy-ran").exists());
+    assert!(
+        control.path().join("tests-ran").exists(),
+        "the next gate ran"
+    );
+    let runs = kt2225_validation_runs(&db, &execution.id).await;
+    assert_eq!(runs.len(), 2, "both gates recorded: {runs:?}");
+    assert!(runs.iter().all(|run| run.exit_code == Some(0)), "{runs:?}");
+    let recovery = recovery_view_of(&db, &execution.id).await;
+    assert!(
+        recovery.is_some_and(|recovery| !recovery.pending),
+        "the background resume consumed the decision it applied"
+    );
+}
+
+async fn recovery_view_of(
+    db: &Database,
+    exec_id: &str,
+) -> Option<crate::models::TaskExecutionRecovery> {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| crate::db::orchestration::get_execution_recovery(conn, &id))
+        .await
+        .unwrap()
+}
+
+/// KT-2225 DoD 1 — `/resume` answers once the resume is accepted, not when its
+/// validations end; the running resume keeps its slot until it does.
+#[tokio::test]
+async fn a_resume_answers_at_once_and_its_integration_goes_on() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let gates = vec![kt2225_gate(control.path(), "clippy", true)];
+    let (execution, sha) =
+        kt2225_validating_execution(&db, repo.path(), "kt2225-answer-at-once", gates).await;
+    let state = recovery_test_state(&db);
+    let report = reconcile_at_boot_with_agents(&state, &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+
+    let Json(accepted) = tokio::time::timeout(
+        Duration::from_secs(20),
+        resume_execution_answering_within(
+            state.clone(),
+            execution.id.clone(),
+            Duration::from_millis(300),
+        ),
+    )
+    .await
+    .expect("the resume answers without waiting for its validations");
+    assert!(accepted.success, "{:?}", accepted.error);
+    assert_eq!(
+        accepted.data.and_then(|view| view.outcome).as_deref(),
+        Some(RESUME_ACCEPTED_OUTCOME)
+    );
+    wait_for_file(&control.path().join("clippy-started")).await;
+    let Json(concurrent) = resume_execution(State(state.clone()), Path(execution.id.clone())).await;
+    assert!(
+        concurrent
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("already running")),
+        "{:?}",
+        concurrent.error
+    );
+
+    std::fs::write(control.path().join("go"), "").unwrap();
+    let done = kt2225_wait_done(&db, &execution.id).await;
+    assert_eq!(done.integrated_sha.as_deref(), Some(sha.as_str()));
+}
+
+/// The last background resume of `exec_id`, once one is journalled.
+async fn kt2225_wait_background_resume(db: &Database, exec_id: &str) -> serde_json::Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let id = exec_id.to_string();
+        let last = db
+            .with_read_conn(move |conn| last_background_resume(conn, &id))
+            .await
+            .unwrap();
+        if let Some(last) = last {
+            return last;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the background resume outcome was never journalled"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// KT-2225 review — a resume that fails (or panics) after the request answered
+/// « accepted » is not lost in the logs: its outcome is journalled, the parent
+/// room gets the error, `task_exec_status` shows it, and the sweep's later
+/// interruption names it as the cause instead of a vanished driver.
+#[tokio::test]
+async fn a_background_resume_that_fails_after_the_window_is_reported() {
+    for panics in [false, true] {
+        let repo = init_repo();
+        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+        let (execution, _) = kt2225_validating_execution(
+            &db,
+            repo.path(),
+            &format!("kt2225-background-failure-{panics}"),
+            vec![],
+        )
+        .await;
+        let state = kt790_state(&db);
+        let marker = if panics {
+            "kt2225 resume panic marker"
+        } else {
+            "kt2225 git provisioning marker"
+        };
+        // A git error carries the remote URL, token included: every place the
+        // error reaches shows it redacted (review SF-1). Built at run time so no
+        // token shape sits in the source.
+        let token = format!("ghp_{}", "Zq7".repeat(12));
+        let failure = format!(
+            "{marker}: fatal: unable to access 'https://x-access-token:{token}@github.com/o/r.git/'"
+        );
+        let unredacted = |text: &str| text.contains(&token);
+
+        // The resume drives the integration, then fails once the request has
+        // stopped waiting for it, leaving the row in Validating.
+        let (fail, failing) = tokio::sync::oneshot::channel::<()>();
+        let resume = {
+            let id = execution.id.clone();
+            let failure = failure.clone();
+            async move {
+                let _driver = crate::core::integration_drivers::drive(&id);
+                failing.await.unwrap();
+                if panics {
+                    panic!("{failure}");
+                }
+                Json(ApiResponse::<ExecutionRecoveryView>::err_coded(
+                    ApiErrorCode::Internal,
+                    failure,
+                ))
+            }
+        };
+        let Json(accepted) = resume_answering_within(
+            state.clone(),
+            execution.id.clone(),
+            Duration::from_millis(100),
+            resume,
+        )
+        .await;
+        assert!(accepted.success, "{:?}", accepted.error);
+        assert_eq!(
+            accepted.data.and_then(|view| view.outcome).as_deref(),
+            Some(RESUME_ACCEPTED_OUTCOME)
+        );
+        fail.send(()).unwrap();
+
+        let last = kt2225_wait_background_resume(&db, &execution.id).await;
+        assert_eq!(
+            last["result"],
+            if panics { "panicked" } else { "failed" },
+            "{last}"
+        );
+        assert!(
+            last["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(marker) && !unredacted(error)),
+            "{last}"
+        );
+        assert!(
+            last["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("github.com")),
+            "the redaction keeps the rest of the error: {last}"
+        );
+
+        // One line in the parent room, with the error. It is posted just after
+        // the event is journalled, so wait for it.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let notices: Vec<String> = loop {
+            let (parent, id) = (execution.parent_discussion_id.clone(), execution.id.clone());
+            let notices: Vec<String> = db
+                .with_read_conn(move |conn| {
+                    let mut statement = conn.prepare(
+                        "SELECT content FROM messages WHERE discussion_id = ?1 AND id LIKE ?2",
+                    )?;
+                    let rows = statement
+                        .query_map(
+                            rusqlite::params![
+                                parent,
+                                format!("orch-background-resume-failed:{id}:%")
+                            ],
+                            |row| row.get::<_, String>(0),
+                        )?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(rows)
+                })
+                .await
+                .unwrap();
+            if !notices.is_empty() || tokio::time::Instant::now() >= deadline {
+                break notices;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains(marker) && !unredacted(&notices[0]),
+            "{}",
+            notices[0]
+        );
+
+        // The slot is free again; the sweep interrupts the row and keeps the cause.
+        while crate::core::integration_drivers::is_driven(&execution.id) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            sweep_undriven_integrations(&db).await,
+            vec![execution.id.clone()]
+        );
+        let id = execution.id.clone();
+        let events = db
+            .with_read_conn(move |conn| crate::db::orchestration::list_execution_events(conn, &id))
+            .await
+            .unwrap();
+        let interruption = events
+            .iter()
+            .rev()
+            .find(|event| {
+                event.action == "transition"
+                    && event.to_status == Some(TaskExecutionStatus::Interrupted)
+            })
+            .expect("the sweep interrupted the row");
+        let changes = &interruption.changes;
+        assert_eq!(
+            changes["reason"], BACKGROUND_RESUME_FAILED_REASON,
+            "{changes}"
+        );
+        assert!(
+            changes["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(marker) && !unredacted(error)),
+            "{changes}"
+        );
+        // Nothing journalled for this execution holds the token.
+        for event in &events {
+            assert!(
+                !unredacted(&event.changes.to_string()),
+                "{:?}",
+                event.changes
+            );
+        }
+
+        // task_exec_status shows what became of the accepted resume.
+        seed_cli_session(&db, 202, &execution.parent_discussion_id, "principal-sess").await;
+        let Json(status) = task_exec_status(
+            State(state.clone()),
+            Path(execution.id.clone()),
+            None,
+            Json(kt790_principal_status(vec![], None)),
+        )
+        .await;
+        let body = status.data.expect("status answers");
+        assert_eq!(
+            body["last_background_resume"]["result"],
+            if panics { "panicked" } else { "failed" },
+            "{body}"
+        );
+        assert!(
+            body["last_background_resume"]["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(marker) && !unredacted(error)),
+            "{body}"
+        );
+        assert!(!unredacted(&body.to_string()), "{body}");
+        assert_eq!(body["lineage"]["execution"]["status"], "Interrupted");
+    }
+}
+
+/// KT-2225 DoD 2 and 3 — a `Validating` row whose driving task is gone is seen
+/// without a restart: the status stops calling it in progress, the sweep (or the
+/// resume itself) interrupts it with its decision, and the resume completes it.
+#[tokio::test]
+async fn an_integration_whose_driver_is_gone_becomes_resumable_without_a_restart() {
+    for via_sweep in [true, false] {
+        let repo = init_repo();
+        let control = tempfile::tempdir().unwrap();
+        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+        let gates = vec![kt2225_gate(control.path(), "clippy", false)];
+        let (execution, sha) = kt2225_validating_execution(
+            &db,
+            repo.path(),
+            &format!("kt2225-stranded-{via_sweep}"),
+            gates,
+        )
+        .await;
+        let next_action = |db: std::sync::Arc<Database>, id: String| async move {
+            db.with_conn(move |conn| Ok(compact_next_action(&execution_detail(conn, &id)?)))
+                .await
+                .unwrap()
+                .expect("a next action")
+        };
+
+        // While a saga drives it, it is in progress and the sweep leaves it alone.
+        let driver = crate::core::integration_drivers::drive(&execution.id);
+        let driven = next_action(db.clone(), execution.id.clone()).await;
+        assert!(
+            driven.reason.starts_with("in progress"),
+            "{}",
+            driven.reason
+        );
+        assert!(sweep_undriven_integrations(&db).await.is_empty());
+        assert_eq!(
+            exec_of(&db, &execution.id).await.status,
+            TaskExecutionStatus::Validating
+        );
+
+        // Its task is gone: nothing says it progresses, nothing waits on it.
+        drop(driver);
+        let stranded = next_action(db.clone(), execution.id.clone()).await;
+        assert_eq!(
+            stranded.tool,
+            Some("task_exec_resume"),
+            "{}",
+            stranded.reason
+        );
+        assert!(
+            !stranded.reason.contains("in progress"),
+            "{}",
+            stranded.reason
+        );
+        let wait = tokio::time::timeout(
+            Duration::from_secs(10),
+            crate::api::orchestration::wait_for_execution_status(
+                &db,
+                &execution.id,
+                &[TaskExecutionStatus::Done],
+                Some(300),
+            ),
+        )
+        .await
+        .expect("a wait on a stranded integration ends at once")
+        .unwrap();
+        assert!(!wait.matched && !wait.timed_out, "{wait:?}");
+
+        if via_sweep {
+            assert_eq!(
+                sweep_undriven_integrations(&db).await,
+                vec![execution.id.clone()]
+            );
+            let interrupted = exec_of(&db, &execution.id).await;
+            assert_eq!(interrupted.status, TaskExecutionStatus::Interrupted);
+            assert_eq!(
+                interrupted.interrupted_from_status,
+                Some(TaskExecutionStatus::Validating)
+            );
+            let recovery = recovery_view_of(&db, &execution.id)
+                .await
+                .expect("a recovery decision");
+            assert!(recovery.pending);
+            assert_eq!(
+                recovery.recovery_action,
+                ExecutionRecoveryAction::RunValidations
+            );
+            let resumable = next_action(db.clone(), execution.id.clone()).await;
+            assert_eq!(resumable.tool, Some("task_exec_resume"));
+        }
+
+        // The exact refusal of the incident (« execution is Validating, not
+        // Interrupted ») is gone: the resume applies the decision.
+        let Json(resumed) =
+            resume_execution(State(recovery_test_state(&db)), Path(execution.id.clone())).await;
+        assert!(
+            resumed.success,
+            "via_sweep={via_sweep}: {:?}",
+            resumed.error
+        );
+        let done = kt2225_wait_done(&db, &execution.id).await;
+        assert_eq!(done.integrated_sha.as_deref(), Some(sha.as_str()));
+        assert!(control.path().join("clippy-ran").exists());
+    }
+}
+
 #[tokio::test]
 async fn a_worker_interrupted_by_a_restart_is_woken_before_serving() {
     let repo = init_repo();
