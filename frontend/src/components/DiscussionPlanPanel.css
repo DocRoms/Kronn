@@ -833,7 +833,10 @@
 .plan-orch-launch > button { padding: 6px 9px; border-radius: var(--kr-radius-sm); }
 
 .plan-orch-launch { margin: 8px 0; padding: 8px; }
-.orch-exec { display: grid; gap: 10px; margin: 10px 0; padding: 10px; }
+/* KT-2264 — one column no wider than the card: an implicit `auto` column takes
+ * the min-content of the nowrap title, so every row (facts, rate-limit wait,
+ * queue, DoD, actions) grew past the panel and the title never ellipsed. */
+.orch-exec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 10px 0; padding: 10px; }
 .orch-exec-head { display: flex; align-items: center; gap: 7px; }
 .orch-exec-status { padding: 2px 6px; border-radius: 999px; background: rgba(var(--kr-accent-rgb), .1); color: var(--kr-accent); font-size: 9px; text-transform: uppercase; }
 .orch-exec-task { overflow: hidden; flex: 1; font-size: var(--kr-fs-xs); text-overflow: ellipsis; white-space: nowrap; }
@@ -845,6 +848,9 @@
 .orch-exec-warming ul { display: grid; gap: 2px; margin: 0; padding: 0; color: var(--kr-text-secondary); font-family: var(--kr-font-mono); list-style: none; }
 .orch-exec-warming p { margin: 0; color: var(--kr-text-primary); font-family: var(--kr-font-mono); }
 .orch-exec-partial { display: block; color: var(--kr-warning); font-family: var(--kr-font-sans); }
+.orch-exec-failing,
+.orch-exec-queued,
+.orch-exec-recovery { overflow-wrap: anywhere; }
 .orch-exec-failing,
 .orch-exec-recovery { padding: 7px; border-left: 2px solid var(--kr-warning); background: rgba(var(--kr-warning-rgb), .07); color: var(--kr-warning); font-size: var(--kr-fs-2xs); }
 .orch-exec-dod { color: var(--kr-text-secondary); font-size: var(--kr-fs-2xs); }
