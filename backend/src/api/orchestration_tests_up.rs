@@ -1929,6 +1929,7 @@ async fn stale_spawned_worker_cannot_commit_or_deliver_after_reassignment() {
             room_agent_of: Vec::new(),
             own_execution: own_execution.map(str::to_string),
             own_sessions: Vec::new(),
+            full_access: false,
         })
     };
     let request = || DeliverRequest {
@@ -24950,6 +24951,7 @@ async fn a_proven_live_check_tick_is_journaled_under_the_proven_identity() {
             room_agent_of: Vec::new(),
             own_execution: None,
             own_sessions: Vec::new(),
+            full_access: false,
         }))
     };
     let forged = |principal_fields: bool| -> UpdateDodItemBody {
@@ -24998,6 +25000,7 @@ async fn a_proven_live_check_tick_is_journaled_under_the_proven_identity() {
     let joined = token(&[parent_id.as_str()]).map(|axum::Extension(grant)| {
         axum::Extension(crate::core::bridge_token::BridgeCaller {
             own_sessions: vec![102],
+            full_access: false,
             ..grant
         })
     });
@@ -34377,6 +34380,7 @@ async fn a_worker_bridge_token_cannot_extend_its_own_review_rounds() {
         room_agent_of: Vec::new(),
         own_execution: None,
         own_sessions: Vec::new(),
+        full_access: false,
     };
     // The worker names the principal's real session; only its token tells it apart.
     let extend = |bridge: Option<&BridgeCaller>| {
@@ -34435,6 +34439,7 @@ async fn a_worker_bridge_token_cannot_extend_its_own_review_rounds() {
     // session it names), then the non-bridge path.
     let principal = BridgeCaller {
         own_sessions: vec![103],
+        full_access: false,
         ..bridge(&[parent.as_str()])
     };
     let extended = extend(Some(&principal)).await;
@@ -34716,6 +34721,7 @@ async fn a_room_agent_proves_a_live_check_only_with_the_principals_own_grant() {
         room_agent_of: rooms.iter().map(|room| room.to_string()).collect(),
         own_execution: None,
         own_sessions: Vec::new(),
+        full_access: false,
     };
     let proven = |room: SpawnedAgentCaller, bridge: Option<BridgeCaller>| {
         let (db, task_id) = (db.clone(), execution.task_id.clone());
@@ -34779,6 +34785,7 @@ async fn a_room_agent_proves_a_live_check_only_with_the_principals_own_grant() {
         room_agent_of: Vec::new(),
         own_execution: None,
         own_sessions: Vec::new(),
+        full_access: false,
         ..bridge(&["d-parent"])
     };
     assert_eq!(proven(own(), Some(hosted)).await, None);
@@ -34819,6 +34826,7 @@ async fn a_room_agent_identity_is_the_principal_only_with_that_agents_own_grant(
         room_agent_of: rooms.iter().map(|room| room.to_string()).collect(),
         own_execution: None,
         own_sessions: Vec::new(),
+        full_access: false,
     };
     let own = || lifecycle_room("d-parent", "job-1", "msg-1");
     let before = execution_state(&db, &execution_id).await;
@@ -34847,6 +34855,7 @@ async fn a_room_agent_identity_is_the_principal_only_with_that_agents_own_grant(
             BridgeCaller {
                 own_execution: Some(execution_id.clone()),
                 own_sessions: Vec::new(),
+                full_access: false,
                 ..grant(&["d-parent"])
             },
         ),
@@ -34927,6 +34936,7 @@ async fn a_declared_session_holds_a_role_only_with_a_grant_that_can_hold_it() {
         room_agent_of: Vec::new(),
         own_execution: own_execution.map(str::to_string),
         own_sessions: Vec::new(),
+        full_access: false,
     };
     fn answer<T: Serialize>(name: &'static str, r: ApiResponse<T>) -> LifecycleAnswer {
         (name, r.success, r.error, r.error_code)
@@ -35141,6 +35151,7 @@ async fn a_declared_session_holds_a_role_only_with_a_grant_that_can_hold_it() {
         Path(exec_id.clone()),
         Some(axum::Extension(BridgeCaller {
             own_sessions: vec![worker_pk],
+            full_access: false,
             ..grant(&[parent.as_str()], None)
         })),
         Json(TaskExecCancelRequest {
@@ -35159,6 +35170,7 @@ async fn a_declared_session_holds_a_role_only_with_a_grant_that_can_hold_it() {
         Path(exec_id.clone()),
         Some(axum::Extension(BridgeCaller {
             own_sessions: vec![worker_pk, 103],
+            full_access: false,
             ..grant(&[parent.as_str()], None)
         })),
         Json(TaskExecCancelRequest {
@@ -35181,6 +35193,7 @@ async fn a_declared_session_holds_a_role_only_with_a_grant_that_can_hold_it() {
     // The grant that joined the principal's session itself.
     let principal_grant = || BridgeCaller {
         own_sessions: vec![103],
+        full_access: false,
         ..grant(&[parent.as_str()], None)
     };
     let Json(prepared) = task_exec_prepare(
@@ -35269,6 +35282,7 @@ async fn a_bridge_token_accepts_an_offer_only_for_a_session_of_its_own_room() {
         room_agent_of: Vec::new(),
         own_execution: None,
         own_sessions: Vec::new(),
+        full_access: false,
     };
     let accept = |session: &str, bridge: Option<BridgeCaller>| {
         let (state, offer_id, session) = (state.clone(), offer_id.clone(), session.to_string());

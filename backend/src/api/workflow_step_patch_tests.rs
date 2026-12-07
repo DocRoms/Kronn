@@ -22,6 +22,7 @@ fn bridge() -> Option<axum::Extension<crate::core::bridge_token::BridgeCaller>> 
         room_agent_of: Vec::new(),
         own_execution: None,
         own_sessions: Vec::new(),
+        full_access: false,
     }))
 }
 

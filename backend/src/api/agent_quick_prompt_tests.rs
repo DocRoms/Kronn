@@ -393,8 +393,8 @@ fn quick_prompt_declarations_are_loaded_together_and_exclude_destructive_or_batc
             .get("agent")
             .is_none());
     }
-    assert!(quick_prompt_write_request(None, &json!({"name":"Invalid","prompt_template":"{{topic}}","variables":[{"name":"topic","required":true}]}), None).is_err());
-    assert!(quick_prompt_write_request(None, &json!([]), None).is_err());
+    assert!(quick_prompt_write_request(None, &json!({"name":"Invalid","prompt_template":"{{topic}}","variables":[{"name":"topic","required":true}]}), None, false).is_err());
+    assert!(quick_prompt_write_request(None, &json!([]), None, false).is_err());
 }
 
 #[test]

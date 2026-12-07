@@ -185,8 +185,8 @@ task worker room keep the single root, held by the same rules as a room's own ro
 `write_is_closed` (Git hooks and config, hook managers, `.envrc`, agent settings, a nested
 `.git`), the hooks path, Kronn's data; a step's instruction files are closed too, an audit and
 a worker deliver them. A shared directory (the home, the temp dir) is read, never written. An
-environment template such as `.env.example` stays readable and listing a name is allowed. At Accès complet the room's bridge token also reaches
-planning in every project, like a human's « every project » grant; credentials and effects stay the bound project's.
+environment template such as `.env.example` stays readable and listing a name is allowed. At Accès complet the room's bridge token also reads and
+writes every project's resources and the general ones, with or without a project, and uses every project's API configs, Quick APIs and workflows as the owner would (KT-2286); Kronn's own settings, the human-only routes and other rooms' discussions stay closed.
 
 #### One access model for every launch (KT-2103)
 

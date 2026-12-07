@@ -30,15 +30,16 @@ fn version_index(
 impl KronnToolExecutor {
     pub(super) async fn execute_version_tool(&self, call: &ToolCall) -> ToolOutcome {
         let project_id = self.effective_project_id().await;
+        let full = self.full_access().await;
         match call.name.as_str() {
             "skill_get" => {
                 // Reading and scanning a skill folder is blocking work: off the async workers.
                 let owned = call.clone();
-                tokio::task::spawn_blocking(move || skill_get(&owned, project_id.as_deref()))
+                tokio::task::spawn_blocking(move || skill_get(&owned, project_id.as_deref(), full))
                     .await
                     .unwrap_or_else(|_| fail(call, "the skill scan did not finish"))
             }
-            "qp_get" => self.qp_get(call, project_id.as_deref()).await,
+            "qp_get" => self.qp_get(call, project_id.as_deref(), full).await,
             _ => fail(call, "Unknown version tool"),
         }
     }
@@ -109,7 +110,7 @@ impl KronnToolExecutor {
         unwrap_api(call, res.success, res.data, res.error)
     }
 
-    async fn qp_get(&self, call: &ToolCall, project_id: Option<&str>) -> ToolOutcome {
+    async fn qp_get(&self, call: &ToolCall, project_id: Option<&str>, full: bool) -> ToolOutcome {
         let Some(id) = call.arguments["qp_id"]
             .as_str()
             .map(str::trim)
@@ -143,7 +144,7 @@ impl KronnToolExecutor {
             Err(error) => return fail(call, format!("DB error: {error}")),
         };
         let Some(saved) =
-            saved.filter(|qp| project_is_in_scope(qp.project_id.as_deref(), project_id))
+            saved.filter(|qp| project_is_in_scope(qp.project_id.as_deref(), project_id, full))
         else {
             return fail(
                 call,
@@ -169,7 +170,7 @@ impl KronnToolExecutor {
     }
 }
 
-fn skill_get(call: &ToolCall, project_id: Option<&str>) -> ToolOutcome {
+fn skill_get(call: &ToolCall, project_id: Option<&str>, full: bool) -> ToolOutcome {
     let Some(id) = call.arguments["skill_id"]
         .as_str()
         .map(str::trim)
@@ -182,7 +183,7 @@ fn skill_get(call: &ToolCall, project_id: Option<&str>) -> ToolOutcome {
         Err(error) => return fail(call, error),
     };
     let Some(skill) = crate::core::skills::get_skill(base)
-        .filter(|skill| project_is_in_scope(skill.project_id.as_deref(), project_id))
+        .filter(|skill| project_is_in_scope(skill.project_id.as_deref(), project_id, full))
     else {
         return fail(
             call,

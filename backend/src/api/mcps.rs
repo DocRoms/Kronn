@@ -52,7 +52,11 @@ pub async fn overview(
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     marker: crate::core::bridge_token::AgentMark,
 ) -> Json<ApiResponse<McpOverview>> {
-    let bound: Option<Option<String>> = bridge.as_ref().map(|caller| caller.0.project.clone());
+    // At Accès complet every project's configs, still as an agent reads them (KT-2286).
+    let bound: Option<Option<String>> = bridge
+        .as_ref()
+        .filter(|caller| !caller.0.full_access)
+        .map(|caller| caller.0.project.clone());
     // A host-launched CLI has no bridge token but carries the marker: it is still an agent.
     let reader = if crate::core::bridge_token::agent_authored(&bridge, &marker) {
         ScanReader::Agent

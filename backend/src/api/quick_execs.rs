@@ -533,8 +533,9 @@ pub async fn run(
     Json(request): Json<RunQuickExecRequest>,
 ) -> Json<ApiResponse<RunQuickExecResponse>> {
     let mut launch = request.launch.clone().unwrap_or_default();
-    // A Kronn-launched agent runs a shared Quick Exec for its own project only.
-    if let Some(axum::Extension(caller)) = &bridge {
+    // A Kronn-launched agent runs a shared Quick Exec for its own project only;
+    // at Accès complet, wherever its owner would (KT-2286).
+    if let Some(axum::Extension(caller)) = bridge.as_ref().filter(|caller| !caller.0.full_access) {
         launch.project_id = caller.project.clone();
     }
     let run_id = uuid::Uuid::new_v4().to_string();
@@ -1571,6 +1572,7 @@ mod tests {
                         room_agent_of: Vec::new(),
                         own_execution: None,
                         own_sessions: Vec::new(),
+                        full_access: false,
                     })
                 });
                 import(
@@ -1678,6 +1680,7 @@ mod tests {
             room_agent_of: Vec::new(),
             own_execution: None,
             own_sessions: Vec::new(),
+            full_access: false,
         }))
     }
 
@@ -1754,6 +1757,7 @@ mod tests {
             room_agent_of: Vec::new(),
             own_execution: None,
             own_sessions: Vec::new(),
+            full_access: false,
         }))
     }
 

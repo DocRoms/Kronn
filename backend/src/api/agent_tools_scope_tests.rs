@@ -414,6 +414,95 @@ async fn a_task_execution_never_reads_another_projects_task() {
     }
 }
 
+/// KT-2286 — the owner's case: Ollama in a room without a project, set to
+/// Accès complet in Détails › Accès, creates a general Page and edits every
+/// project's tasks; lowered, it is refused again on the next call.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_ollama_room_without_a_project_at_full_access_writes_everywhere() {
+    let _data = crate::core::config::TestDataDir::new();
+    let World {
+        state,
+        task_a,
+        task_b,
+        ..
+    } = two_projects().await;
+    let agent = room_agent(&state, "general");
+    let set_level = |level: crate::models::TrustLevel| {
+        let state = state.clone();
+        async move {
+            state
+                .db
+                .with_conn(move |conn| {
+                    crate::db::trust::set_level(
+                        conn,
+                        crate::models::TrustScope::Room,
+                        Some("general"),
+                        level,
+                        "test",
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    };
+    let page = json!({"title": "Liens", "slug": "liens", "html": "<h1>x</h1>", "datasets": []});
+    set_level(crate::models::TrustLevel::Full).await;
+    let created = call(agent.as_ref(), "page_create", page).await;
+    assert!(created.ok, "{}", created.content);
+    for task in [&task_a, &task_b] {
+        let edited = call(
+            agent.as_ref(),
+            "task_update",
+            json!({"task_id": task, "title": "edited at full access"}),
+        )
+        .await;
+        assert!(edited.ok, "{task}: {}", edited.content);
+    }
+    // Another project's Quick Exec and Quick Prompt are listed and usable too.
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute("INSERT INTO quick_execs (id,name,project_id,command,created_at,updated_at) VALUES ('qe-b','qe-b','b','echo','2026-10-17T00:00:00Z','2026-10-17T00:00:00Z')", [])?;
+            conn.execute("INSERT INTO quick_prompts (id,name,prompt_template,project_id,created_at,updated_at) VALUES ('qp-b','qp-b','x','b','2026-10-17T00:00:00Z','2026-10-17T00:00:00Z')", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (tool, id) in [("qe_list", "qe-b"), ("qp_list", "qp-b")] {
+        let listed = call(agent.as_ref(), tool, json!({})).await;
+        assert!(
+            listed.content.to_string().contains(id),
+            "{tool}: {}",
+            listed.content
+        );
+    }
+    let edited = call(
+        agent.as_ref(),
+        "qp_update",
+        json!({"qp_id": "qp-b", "description": "edited at full access"}),
+    )
+    .await;
+    assert!(edited.ok, "{}", edited.content);
+    set_level(crate::models::TrustLevel::Standard).await;
+    for (tool, id) in [("qe_list", "qe-b"), ("qp_list", "qp-b")] {
+        let listed = call(agent.as_ref(), tool, json!({})).await;
+        assert!(
+            !listed.content.to_string().contains(id),
+            "{tool}: {}",
+            listed.content
+        );
+    }
+    let refused_again = call(
+        agent.as_ref(),
+        "task_update",
+        json!({"task_id": task_b, "title": "x"}),
+    )
+    .await;
+    assert!(refused(&refused_again), "{}", refused_again.content);
+}
+
 #[tokio::test]
 async fn a_room_without_a_project_writes_the_general_resources_only_once_a_human_allowed_it() {
     let World { state, .. } = two_projects().await;
@@ -421,7 +510,7 @@ async fn a_room_without_a_project_writes_the_general_resources_only_once_a_human
     let page = json!({"title": "G", "slug": "g", "html": "<h1>x</h1>", "datasets": []});
     let refused_page = call(agent.as_ref(), "page_create", page.clone()).await;
     assert!(refused(&refused_page), "{}", refused_page.content);
-    assert!(refused_page.content.to_string().contains("General · write"));
+    assert!(refused_page.content.to_string().contains("Accès complet"));
     let refused_qp = call(
         agent.as_ref(),
         "qp_create_draft",

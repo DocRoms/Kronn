@@ -189,6 +189,10 @@ pub struct BridgeCaller {
     pub own_execution: Option<String>,
     /// The CLI sessions this launch joined or resumed through the bridge.
     pub own_sessions: Vec<i64>,
+    /// KT-2286 — the room is at Accès complet for this agent: handlers that
+    /// scope a list, a credential or a launch themselves let it act as the
+    /// owner would (Kronn's own settings excepted).
+    pub full_access: bool,
 }
 
 impl BridgeCaller {
@@ -927,7 +931,7 @@ pub fn project_refusal(scope: &BridgeScope, read_only: bool) -> String {
 }
 
 /// Why a project-less token's general write is refused, with the way out.
-pub const GENERAL_WRITE_NEEDS_GRANT: &str = "writing a general resource (seen by every project) needs a human to grant this room « General · write » in its Scope settings";
+pub const GENERAL_WRITE_NEEDS_GRANT: &str = "writing a general resource (seen by every project) needs this room at Accès complet, or a « General · write » grant on a room without a project: a human sets either in the room's Détails › Accès, or attaches a project to create it there";
 
 /// The resources a token without a project may create and edit as general.
 const GENERAL_KINDS: &[Kind] = &[
@@ -967,6 +971,32 @@ pub fn general_created_kind(route: &BridgeRoute) -> Option<Kind> {
 
 /// Update routes whose handler resets or may drop the project when the body
 /// omits it: the token's project is sent explicitly.
+/// KT-2286 — the routes whose body may name any project, or none, at Accès
+/// complet: the creates and updates of the kinds it writes everywhere. A
+/// discussion's project or a learning's stays the token's: a room never moves
+/// itself, nor opens a room elsewhere, through its own grant.
+const FULL_ACCESS_PROJECT_ROUTES: &[&str] = &[
+    "/api/workflows",
+    "/api/workflows/import",
+    "/api/quick-prompts",
+    "/api/skills",
+    "/api/quick-apis",
+    "/api/quick-execs",
+    "/api/pages",
+    "/api/workflows/{id}",
+    "/api/quick-prompts/{id}",
+    "/api/skills/{id}",
+    "/api/quick-apis/{id}",
+    "/api/quick-execs/{id}",
+];
+
+/// Whether `route`'s body may name a project other than the token's: a
+/// planning write through a grant, or a Full room's write of the kinds above.
+fn names_other_projects(route: &BridgeRoute, reach: &Reach) -> bool {
+    route.pattern.starts_with("/api/planning/")
+        || (reach.granted.full && FULL_ACCESS_PROJECT_ROUTES.contains(&route.pattern))
+}
+
 const KEEPS_PROJECT_ON_UPDATE: &[&str] = &[
     "/api/workflows/{id}",
     "/api/quick-prompts/{id}",
@@ -974,6 +1004,46 @@ const KEEPS_PROJECT_ON_UPDATE: &[&str] = &[
     "/api/quick-apis/{id}",
     "/api/quick-execs/{id}",
 ];
+
+/// KT-2286 — the project the target of an update route that resets an omitted
+/// project lives in now (`Some(None)`: general), so an edit from a room at
+/// Accès complet keeps it where it is instead of pulling it into the room's
+/// project. `None`: another route, or no such target.
+pub fn own_project_on_update(
+    conn: &rusqlite::Connection,
+    route: &BridgeRoute,
+    path_params: &[(String, String)],
+) -> anyhow::Result<Option<Option<String>>> {
+    use rusqlite::OptionalExtension;
+    if route.method != "PUT" || !KEEPS_PROJECT_ON_UPDATE.contains(&route.pattern) {
+        return Ok(None);
+    }
+    let Some(id) = path_params
+        .iter()
+        .find(|(name, _)| name == "id")
+        .map(|(_, value)| value.as_str())
+    else {
+        return Ok(None);
+    };
+    let table = match route.pattern {
+        "/api/workflows/{id}" => "workflows",
+        "/api/quick-prompts/{id}" => "quick_prompts",
+        "/api/quick-apis/{id}" => "quick_apis",
+        "/api/quick-execs/{id}" => "quick_execs",
+        "/api/skills/{id}" => {
+            let base = crate::core::skill_versions::split_pin(id).map_or(id, |(base, _)| base);
+            return Ok(crate::core::skills::get_skill(base).map(|skill| skill.project_id));
+        }
+        _ => return Ok(None),
+    };
+    Ok(conn
+        .query_row(
+            &format!("SELECT project_id FROM {table} WHERE id = ?1"),
+            [id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?)
+}
 
 /// The JSON body the handler will receive: the token's project forced on
 /// creation, kept on update, added to a project-less run; a project removed,
@@ -1117,15 +1187,19 @@ pub fn prepare_body_in(
             }
         }
         // The resource's own project may be named only as the token's.
+        // At Accès complet a resource stays where it lives, or goes where the
+        // room names (KT-2286): every project and the general resources are its.
         match fields.get("project_id") {
-            Some(serde_json::Value::Null) => {
+            Some(serde_json::Value::Null)
+                if !(reach.granted.full && FULL_ACCESS_PROJECT_ROUTES.contains(&route.pattern)) =>
+            {
                 return Err(Refusal(
                     "a bridge token cannot move a resource out of its project".into(),
                 ))
             }
             Some(serde_json::Value::String(project))
                 if Some(project.as_str()) != bound
-                    && !(route.pattern.starts_with("/api/planning/") && reach.writes(project)) =>
+                    && !(names_other_projects(route, reach) && reach.writes(project)) =>
             {
                 return Err(Refusal(
                     "the project named is outside this bridge token's project".into(),
@@ -1741,6 +1815,10 @@ pub struct GrantedProjects {
     /// The general resources these rooms created, as `(kind, id)`: the only
     /// ones « General · write » lets their agents edit.
     pub general_own: HashSet<(String, String)>,
+    /// A room at Accès complet (KT-2286): every project's resources and the
+    /// general ones, read and write, with or without a project. Credentials,
+    /// effects and other rooms' discussions keep their own rules.
+    pub full: bool,
 }
 
 impl GrantedProjects {
@@ -1751,6 +1829,7 @@ impl GrantedProjects {
         self.code.extend(other.code);
         self.general |= other.general;
         self.general_own.extend(other.general_own);
+        self.full |= other.full;
         self.all = match (self.all, other.all) {
             (Some(a), Some(b)) => Some(a.stronger(b)),
             (a, b) => a.or(b),
@@ -1840,6 +1919,9 @@ impl Reach {
 
     /// Whether the token may read `project`'s resources.
     pub fn reads(&self, project: &str) -> bool {
+        if self.granted.full {
+            return true;
+        }
         match self.bound() {
             None => false,
             Some(bound) => {
@@ -1851,15 +1933,19 @@ impl Reach {
         }
     }
 
-    /// Whether a token without a project may write the general resources: a
-    /// human granted its room « General · write » (KT-1346).
+    /// Whether the token may write the general resources: its room is at
+    /// Accès complet (KT-2286), or, without a project, a human granted the room
+    /// « General · write » (KT-1346).
     pub fn writes_general(&self) -> bool {
-        self.bound().is_none() && self.granted.general
+        self.granted.full || (self.bound().is_none() && self.granted.general)
     }
 
     /// Whether the token may change `project`'s planning.
     pub fn writes(&self, project: &str) -> bool {
         use crate::models::discussion_scope::ScopeAccess;
+        if self.granted.full {
+            return true;
+        }
         match self.bound() {
             None => false,
             Some(bound) => {
@@ -1877,6 +1963,17 @@ impl Reach {
 fn grant_writable(kind: Kind) -> bool {
     kind == Kind::Task
 }
+
+/// What a room at Accès complet edits wherever it lives (KT-2286).
+const FULL_ACCESS_WRITABLE: &[Kind] = &[
+    Kind::Task,
+    Kind::Workflow,
+    Kind::QuickPrompt,
+    Kind::QuickApi,
+    Kind::QuickExec,
+    Kind::Page,
+    Kind::Skill,
+];
 
 fn owns(grant: &BridgeGrant, kind: Kind, id: &str) -> bool {
     match kind {
@@ -1900,7 +1997,8 @@ pub fn visible_for_read(
 }
 
 /// [`visible_for_read`] with the room grants: a granted project reads like
-/// the token's own, except its credentials, which stay its own project's.
+/// the token's own, except its credentials, which stay its own project's below
+/// Accès complet.
 pub fn visible_for_read_in(
     grant: &BridgeGrant,
     kind: Kind,
@@ -1915,18 +2013,22 @@ pub fn visible_for_read_in(
     let reads = |projects: &HashSet<String>| projects.iter().any(|p| reach.reads(p));
     match (kind, place) {
         (Kind::Project, _) => reach.reads(id),
-        (Kind::McpConfig, _) => mcp_config_visible(place, bound),
+        // Accès complet (KT-2286): every project's configs too.
+        (Kind::McpConfig, _) => reach.granted.full || mcp_config_visible(place, bound),
         // A discussion or a run without a project is private to its launch.
         (Kind::Discussion | Kind::Run, Residence::Projects(projects)) => reads(projects),
         (Kind::Discussion | Kind::Run, _) => false,
         (_, Residence::Projects(projects)) => reads(projects),
-        (_, Residence::ProjectsAndGeneral(projects)) => bound.is_none() || reads(projects),
-        (_, Residence::General) => bound.is_none(),
+        (_, Residence::ProjectsAndGeneral(projects)) => {
+            bound.is_none() || reach.granted.full || reads(projects)
+        }
+        (_, Residence::General) => bound.is_none() || reach.granted.full,
         (_, Residence::Global | Residence::AllProjects) => true,
     }
 }
 
-/// An MCP config is the token's own project's or shared: grants never widen it.
+/// An MCP config is the token's own project's or shared: grants never widen
+/// it, Accès complet alone does.
 fn mcp_config_visible(place: &Residence, bound: Option<&str>) -> bool {
     match place {
         Residence::Projects(_) => bound.is_some_and(|p| place.holds(p)),
@@ -1942,6 +2044,11 @@ fn writable(grant: &BridgeGrant, kind: Kind, id: &str, place: &Residence, reach:
         return false;
     }
     if owns(grant, kind, id) || reach.bound().is_some_and(|project| place.only(project)) {
+        return true;
+    }
+    // Accès complet (KT-2286): every project's and every general resource of
+    // these kinds; discussions, runs and credentials keep their own rules.
+    if reach.granted.full && FULL_ACCESS_WRITABLE.contains(&kind) {
         return true;
     }
     // Without a project, a human's « General · write » grant on the room lets
@@ -1970,14 +2077,20 @@ fn effect_allowed(
     kind: Kind,
     id: &str,
     place: &Residence,
-    bound: Option<&str>,
+    reach: &Reach,
 ) -> bool {
+    let bound = reach.bound();
     if owns(grant, kind, id) {
         return true;
     }
     if kind == Kind::Discussion {
         // Discussions are never shared resources: own, or the bound project's.
         return matches!(place, Residence::Projects(_)) && bound.is_some_and(|p| place.holds(p));
+    }
+    // Accès complet (KT-2286): a human chose to let this room act as they
+    // would, every project's credentials and effects included.
+    if reach.granted.full {
+        return true;
     }
     if let Some(project) = bound {
         if matches!(
@@ -2032,17 +2145,28 @@ pub fn authorize_in(
                 continue;
             }
             // Another project: read through a read grant; through a write
-            // grant, only named by a planning write (a task's `project_ids`),
-            // never as what a route changes; never an effect.
+            // grant, only named by a planning write (a task's `project_ids`)
+            // or a Full room's write of the kinds it writes everywhere, never
+            // as what a route changes; an effect only at Accès complet.
             let granted = match route.rule {
                 Rule::Read => reach.reads(id),
                 Rule::Write | Rule::Own => {
-                    route.pattern.starts_with("/api/planning/")
+                    names_other_projects(route, reach)
                         && named.role != Role::Target
                         && reach.writes(id)
                 }
-                Rule::Effect | Rule::Denied => false,
+                Rule::Effect => reach.granted.full,
+                Rule::Denied => false,
             };
+            if granted && route.rule != Rule::Read {
+                // A grant over every project still names a real one.
+                if residence(kind, id)?.is_none() {
+                    return Err(Refusal(format!(
+                        "a {kind:?} the request names does not exist"
+                    )));
+                }
+                continue;
+            }
             if granted {
                 continue;
             }
@@ -2069,7 +2193,7 @@ pub fn authorize_in(
             }
         };
         let allowed = match (route.rule, named.role) {
-            (Rule::Effect, _) => effect_allowed(grant, route, kind, id, &place, bound),
+            (Rule::Effect, _) => effect_allowed(grant, route, kind, id, &place, reach),
             (Rule::Write | Rule::Own, Role::Target | Role::Owned) => {
                 writable(grant, kind, id, &place, reach)
             }

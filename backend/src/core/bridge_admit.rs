@@ -34,17 +34,51 @@ fn denied(status: StatusCode, message: impl Into<String>) -> Denied {
     }
 }
 
-/// Whether every room of the token is at Accès complet (the lowest level wins),
-/// read on each call so a lowered level applies on the next one.
-fn rooms_at_full_access(conn: &rusqlite::Connection, rooms: &[String]) -> anyhow::Result<bool> {
+/// Whether this agent is at Accès complet in every room of the token (the
+/// lowest level wins; a human exception for the agent only lowers it, and the
+/// old switch's migrated rows, which decide confinement, never count), read on each call
+/// so a lowered level applies on the next one. A worker's room never is: the
+/// worker posts there without being its agent (KT-1270).
+fn rooms_at_full_access(
+    conn: &rusqlite::Connection,
+    rooms: &[String],
+    agent: Option<&crate::core::api_access::AgentIdentity>,
+) -> anyhow::Result<bool> {
     if rooms.is_empty() {
         return Ok(false);
+    }
+    for room in rooms {
+        if crate::db::orchestration::discussion_is_execution_room(conn, room)? {
+            return Ok(false);
+        }
     }
     let origin = crate::db::trust::TrustOrigin {
         discussion_ids: rooms.to_vec(),
         ..Default::default()
     };
-    Ok(crate::db::trust::effective(conn, &origin)?.level == crate::models::TrustLevel::Full)
+    let room = crate::db::trust::effective(conn, &origin)?.level;
+    let level = match agent {
+        Some(agent) => {
+            let key = crate::db::trust::agent_key(&agent.agent_type);
+            room.min(crate::db::trust::human_effective_for_agent(conn, &origin, &key)?.level)
+        }
+        None => room,
+    };
+    Ok(level == crate::models::TrustLevel::Full)
+}
+
+/// Whether a launch with `scope` is at Accès complet now, as `admit` decides
+/// it, for a tool executor that scopes a list or a credential itself
+/// (KT-2286). A failed read answers no.
+pub async fn scope_at_full_access(db: &Database, scope: &bridge_token::BridgeScope) -> bool {
+    if scope.workflow_run_id.is_some() || scope.room_grant_discussions.is_empty() {
+        return false;
+    }
+    let rooms = scope.room_grant_discussions.clone();
+    let agent = scope.agent.clone();
+    db.with_read_conn(move |conn| rooms_at_full_access(conn, &rooms, agent.as_ref()))
+        .await
+        .unwrap_or(false)
 }
 
 /// Decide one request: resolve and freeze the token's project, build its
@@ -98,10 +132,11 @@ pub async fn admit(
     }
     // The room grants (KT-1270), re-read on every call: a revoke applies to
     // the next request, and a failed read refuses rather than guessing.
-    // Without a project only the room's « General · write » grant applies.
+    // Without a project, the room's Accès complet or « General · write » applies.
     let reach = if project.is_some() || !grant.scope.room_grant_discussions.is_empty() {
         let owned = grant.scope.room_grant_discussions.clone();
         let run = grant.scope.workflow_run_id.clone();
+        let agent = grant.scope.agent.clone();
         let granted = db
             .with_read_conn(move |conn| {
                 // A room's own agents reach its grants; a run's steps reach their
@@ -111,11 +146,12 @@ pub async fn admit(
                     granted.merge(crate::db::discussion_scope::run_granted_projects(
                         conn, &run,
                     )?);
-                } else if rooms_at_full_access(conn, &owned)? {
-                    // Accès complet: planning in every project, the same reach a human's
-                    // « every project » grant gives; credentials and effects stay the bound project's.
+                } else if rooms_at_full_access(conn, &owned, agent.as_ref())? {
+                    // Accès complet (KT-2286): every project's resources and the general
+                    // ones, read and write, credentials and effects included.
                     granted.merge(bridge_token::GrantedProjects {
                         all: Some(crate::models::discussion_scope::ScopeAccess::Plan),
+                        full: true,
                         ..Default::default()
                     });
                 }
@@ -137,6 +173,27 @@ pub async fn admit(
         tracing::warn!(target: "kronn::bridge_token", token = %grant.id, method = route.method,
             route = route.pattern, reason = %refusal.0, "bridge token refused");
         denied(StatusCode::FORBIDDEN, refusal.0)
+    };
+    // At Accès complet an edited resource keeps its own project (KT-2286): an
+    // update that omits it would otherwise land in the room's project.
+    let body = match body {
+        Some(Value::Object(mut fields))
+            if reach.granted.full && !fields.contains_key("project_id") =>
+        {
+            let target = path_params.clone();
+            let own = db
+                .with_read_conn(move |conn| bridge_token::own_project_on_update(conn, route, &target))
+                .await
+                .map_err(|error| {
+                    tracing::warn!(target: "kronn::bridge_token", token = %grant.id, "project lookup failed: {error}");
+                    denied(StatusCode::SERVICE_UNAVAILABLE, "bridge scope check failed")
+                })?;
+            if let Some(own) = own {
+                fields.insert("project_id".into(), serde_json::json!(own));
+            }
+            Some(Value::Object(fields))
+        }
+        other => other,
     };
     let body = match bridge_token::prepare_body_in(route, &reach, body.as_ref()) {
         Ok(Some(prepared)) => Some(prepared),
@@ -195,6 +252,7 @@ pub async fn admit(
         room_agent_of: grant.scope.room_grant_discussions.clone(),
         own_execution: grant.scope.task_execution_id.clone(),
         own_sessions: grant.own_sessions(),
+        full_access: reach.granted.full,
     };
     Ok(Admitted {
         route,

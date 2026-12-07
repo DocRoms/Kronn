@@ -930,6 +930,132 @@ async fn a_room_without_a_project_writes_only_the_global_skills_it_created() {
     assert_eq!(status, 403, "{json}");
 }
 
+/// KT-2286 — a room without a project at Accès complet creates and edits the
+/// general resources, a human's included, and reaches every project's planning,
+/// with no « General · write » grant; below Accès complet nothing widens.
+#[tokio::test]
+async fn a_room_without_a_project_at_full_access_writes_the_general_resources() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_room_without_a_project_at_full_access_writes_the_general_resources",
+    ) {
+        return;
+    }
+    let data = tempfile::tempdir().unwrap();
+    kronn::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let (app, _repos, db) = fixture_with_db().await;
+    let human = custom_skill("Human general", None);
+    let guard = bridge_for("room-g");
+    let token = guard.value().to_owned();
+    let set_level = |level: kronn::models::TrustLevel| {
+        let db = db.clone();
+        async move {
+            db.with_conn(move |conn| {
+                kronn::db::trust::set_level(
+                    conn,
+                    kronn::models::TrustScope::Room,
+                    Some("room-g"),
+                    level,
+                    "test",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+    };
+    let draft = json!({
+        "name": "Full agent", "description": "d", "icon": "🔎",
+        "category": "Domain", "content": "body",
+    });
+    let mut edit = draft.clone();
+    edit["content"] = json!("edited");
+    let human_path = format!("/api/skills/{human}");
+
+    for level in [
+        kronn::models::TrustLevel::Standard,
+        kronn::models::TrustLevel::Trusted,
+    ] {
+        set_level(level).await;
+        let (status, json) = call(
+            &app,
+            "POST",
+            "/api/skills",
+            Some(&token),
+            Some(draft.clone()),
+        )
+        .await;
+        assert_eq!(status, 403, "{level:?}: {json}");
+        assert!(
+            json.to_string().contains("Accès complet"),
+            "the refusal names the control: {json}"
+        );
+        let (status, json) = call(&app, "PUT", &human_path, Some(&token), Some(edit.clone())).await;
+        assert_eq!(status, 403, "{level:?}: {json}");
+        let (status, json) = call(
+            &app,
+            "GET",
+            "/api/planning/tasks/task-b",
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(status, 403, "{level:?}: {json}");
+    }
+
+    set_level(kronn::models::TrustLevel::Full).await;
+    let (status, json) = call(
+        &app,
+        "POST",
+        "/api/skills",
+        Some(&token),
+        Some(draft.clone()),
+    )
+    .await;
+    assert_eq!(status, 200, "{json}");
+    assert!(json["data"]["project_id"].is_null(), "{json}");
+    let (status, json) = call(&app, "PUT", &human_path, Some(&token), Some(edit.clone())).await;
+    assert_eq!(status, 200, "a human's general skill too: {json}");
+    let (status, json) = call(
+        &app,
+        "GET",
+        "/api/planning/tasks/task-b",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{json}");
+    let (status, json) = call(
+        &app,
+        "PATCH",
+        "/api/planning/tasks/task-b",
+        Some(&token),
+        Some(json!({"title": "changed from a room without a project"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{json}");
+    // Another project's config is used as the owner would, in its own project.
+    let (status, json) = call(
+        &app,
+        "POST",
+        "/api/agent-api/call",
+        Some(&token),
+        Some(json!({
+            "api_plugin_slug": "synthetic-api",
+            "api_config_id": "cfg-b",
+            "endpoint_path": "/anything",
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "{json}");
+    assert!(json.to_string().contains("scope `p2`"), "{json}");
+
+    // Lowering applies on the next call.
+    set_level(kronn::models::TrustLevel::Standard).await;
+    let (status, json) = call(&app, "PUT", &human_path, Some(&token), Some(edit)).await;
+    assert_eq!(status, 403, "{json}");
+}
+
 /// A shared workflow triggered from a project-bound room runs for that
 /// project; one that does not serve it stays refused.
 #[tokio::test]
@@ -4040,10 +4166,10 @@ async fn a_write_grant_opens_planning_only_and_never_credentials() {
     assert_eq!(status, 403, "{body}");
 }
 
-/// KT-2103 — the room's access level opens Kronn's planning in every project at
-/// Accès complet only, never another project's credentials or effects.
+/// KT-2103, KT-2286 — at Accès complet only, the room reads, writes and uses
+/// every project as the owner would; other rooms' discussions stay their own.
 #[tokio::test]
-async fn a_room_at_full_access_plans_in_every_project_and_nothing_more() {
+async fn a_room_at_full_access_reads_writes_and_uses_every_project() {
     let (app, _repos, db) = fixture_with_db().await;
     let guard = bridge_for("room-a");
     let token = guard.value().to_owned();
@@ -4098,16 +4224,7 @@ async fn a_room_at_full_access_plans_in_every_project_and_nothing_more() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    // Planning only: another project's workflow, credentials and effects stay shut.
-    let (status, body) = call(
-        &app,
-        "PUT",
-        "/api/workflows/wf-b",
-        Some(&token),
-        Some(json!({"name": "taken"})),
-    )
-    .await;
-    assert_eq!(status, 403, "{body}");
+    // Its credentials and effects open too: the gate lets the call through.
     let (status, body) = call(
         &app,
         "POST",
@@ -4120,10 +4237,11 @@ async fn a_room_at_full_access_plans_in_every_project_and_nothing_more() {
         })),
     )
     .await;
-    assert_eq!(status, 403, "{body}");
+    assert_ne!(status, 403, "{body}");
+    assert!(!body.to_string().contains("McpConfig"), "{body}");
     let (status, view) = call(&app, "GET", "/api/mcps", Some(&token), None).await;
     assert_eq!(status, 200);
-    assert!(!view.to_string().contains("cfg-b"), "{view}");
+    assert!(view.to_string().contains("cfg-b"), "{view}");
     let (status, body) = call(
         &app,
         "POST",
@@ -4132,7 +4250,7 @@ async fn a_room_at_full_access_plans_in_every_project_and_nothing_more() {
         Some(json!({"workflow_id": "wf-b"})),
     )
     .await;
-    assert_eq!(status, 403, "{body}");
+    assert_eq!(status, 200, "{body}");
     // Another room's discussions stay its own, whatever the level.
     let (status, body) = call(
         &app,
@@ -4143,6 +4261,22 @@ async fn a_room_at_full_access_plans_in_every_project_and_nothing_more() {
     )
     .await;
     assert_ne!(status, 200, "{body}");
+    // Another project's workflow is edited too (KT-2286).
+    let (status, body) = call(
+        &app,
+        "PUT",
+        "/api/workflows/wf-b",
+        Some(&token),
+        Some(json!({"name": "edited at full access"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(&app, "GET", "/api/workflows/wf-b", None, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["data"]["project_id"], "p2",
+        "an edit never moves it: {body}"
+    );
     // Lowering applies on the next call, with nothing restarted.
     set_level(kronn::models::TrustLevel::Standard).await;
     let (status, body) = call(
@@ -4153,6 +4287,165 @@ async fn a_room_at_full_access_plans_in_every_project_and_nothing_more() {
         None,
     )
     .await;
+    assert_eq!(status, 403, "{body}");
+}
+
+/// KT-2286 review — Accès complet opens the resources, never the room itself:
+/// it neither moves its room nor opens one elsewhere, names only real projects,
+/// follows an exception set for its agent, and never reaches a worker's room.
+#[tokio::test]
+async fn full_access_keeps_its_room_and_follows_the_agent_s_own_level() {
+    let (app, _repos, db) = fixture_with_db().await;
+    let guard = mint(BridgeScope {
+        discussion_ids: vec!["room-a".into()],
+        room_grant_discussions: vec!["room-a".into()],
+        agent: Some(kronn::core::api_access::AgentIdentity {
+            agent_type: kronn::models::AgentType::Ollama,
+            model: None,
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let token = guard.value().to_owned();
+    let run = |sql: &'static str| {
+        let db = db.clone();
+        async move {
+            db.with_conn(move |conn| {
+                conn.execute(sql, [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+    };
+    db.with_conn(|conn| {
+        kronn::db::trust::set_level(
+            conn,
+            kronn::models::TrustScope::Room,
+            Some("room-a"),
+            kronn::models::TrustLevel::Full,
+            "test",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let edit_wf_b = || {
+        call(
+            &app,
+            "PUT",
+            "/api/workflows/wf-b",
+            Some(&token),
+            Some(json!({"name": "edited at full access"})),
+        )
+    };
+    let (status, body) = edit_wf_b().await;
+    assert_eq!(status, 200, "{body}");
+
+    for project in [json!("p2"), Value::Null] {
+        let (status, body) = call(
+            &app,
+            "PATCH",
+            "/api/discussions/room-a",
+            Some(&token),
+            Some(json!({"project_id": project})),
+        )
+        .await;
+        assert_eq!(
+            status, 403,
+            "the room never moves itself ({project}): {body}"
+        );
+    }
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/disc/create",
+        Some(&token),
+        Some(json!({"project_id": "p2", "title": "x"})),
+    )
+    .await;
+    assert_eq!(status, 403, "nor opens a room elsewhere: {body}");
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/quick-prompts",
+        Some(&token),
+        Some(json!({"name": "x", "prompt_template": "x", "project_id": "no-such-project"})),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    assert!(body.to_string().contains("does not exist"), "{body}");
+
+    // A human lowered this agent only: its own level decides.
+    db.with_conn(|conn| {
+        kronn::db::trust::set_agent_level(
+            conn,
+            kronn::models::TrustScope::Room,
+            Some("room-a"),
+            "Ollama",
+            kronn::models::TrustLevel::Standard,
+            kronn::db::trust::AgentLevelOrigin::Human,
+            "test",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (status, body) = edit_wf_b().await;
+    assert_eq!(status, 403, "an exception for the agent caps it: {body}");
+    run("DELETE FROM trust_agent_levels").await;
+    let (status, body) = edit_wf_b().await;
+    assert_eq!(status, 200, "{body}");
+
+    // The old switch's migrated Full rows decide confinement, never reach.
+    db.with_conn(|conn| {
+        kronn::db::trust::set_level(
+            conn,
+            kronn::models::TrustScope::Room,
+            Some("room-a"),
+            kronn::models::TrustLevel::Standard,
+            "test",
+        )?;
+        for (scope, id) in [
+            (kronn::models::TrustScope::Instance, None),
+            (kronn::models::TrustScope::Room, Some("room-a")),
+        ] {
+            kronn::db::trust::set_agent_level(
+                conn,
+                scope,
+                id,
+                &kronn::db::trust::agent_key(&kronn::models::AgentType::Ollama),
+                kronn::models::TrustLevel::Full,
+                kronn::db::trust::AgentLevelOrigin::Migration,
+                "test",
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (status, body) = edit_wf_b().await;
+    assert_eq!(
+        status, 403,
+        "a migrated row never opens Accès complet: {body}"
+    );
+    run("DELETE FROM trust_agent_levels").await;
+    db.with_conn(|conn| {
+        kronn::db::trust::set_level(
+            conn,
+            kronn::models::TrustScope::Room,
+            Some("room-a"),
+            kronn::models::TrustLevel::Full,
+            "test",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    // A worker's room is never at Accès complet for the token.
+    run("UPDATE task_executions SET sub_discussion_id = 'room-a' WHERE id = 'exec-a'").await;
+    let (status, body) = edit_wf_b().await;
     assert_eq!(status, 403, "{body}");
 }
 
@@ -4301,7 +4594,8 @@ async fn a_room_without_a_project_writes_the_general_resources_only_once_a_human
     )
     .await;
     assert_eq!(status, 403, "{body}");
-    assert!(body.to_string().contains("General · write"), "{body}");
+    // The refusal names the control the access panel has (KT-2286).
+    assert!(body.to_string().contains("Accès complet"), "{body}");
 
     let (_, scope) = call(&app, "GET", "/api/discussions/room-g/scope", None, None).await;
     let seen = scope["data"]["fingerprint"].as_str().unwrap().to_owned();
