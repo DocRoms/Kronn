@@ -686,7 +686,7 @@ Three rules:
   model has no shell, so it can neither build, run the tests nor commit. It is
   skipped and the next agent is tried: a mixed list gives its CLI agent. Only a
   prelocalised (`scoped`) worker continues on an HTTP model.
-  [src: file: backend/src/api/discussions/runtime.rs:1166#needs_shell]
+  [src: file: backend/src/api/discussions/runtime.rs:1176#needs_shell]
   The rule covers the moves Kronn makes on its own, and the reassignment
   itself refuses such a quota fallback, whichever step chose it. An explicit
   choice of an HTTP agent for a generic worker, by a person or by the

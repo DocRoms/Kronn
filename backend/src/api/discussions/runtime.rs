@@ -12,7 +12,17 @@ use super::streaming::{
 };
 use super::SseStream;
 
-const RUNTIME_UNAVAILABLE_RETRY_DELAY_SECONDS: i64 = 30;
+/// KT-2261 — the first retry of an unavailable runtime, doubled at each one up
+/// to [`RUNTIME_UNAVAILABLE_RETRY_MAX_DELAY_SECONDS`].
+const RUNTIME_UNAVAILABLE_RETRY_DELAY_SECONDS: i64 = 15;
+const RUNTIME_UNAVAILABLE_RETRY_MAX_DELAY_SECONDS: i64 = 120;
+
+/// The delay before the `deferral`-th retry (counted from 1).
+pub fn runtime_unavailable_retry_delay_seconds(deferral: u32) -> i64 {
+    let doublings = deferral.saturating_sub(1).min(16);
+    (RUNTIME_UNAVAILABLE_RETRY_DELAY_SECONDS << doublings)
+        .min(RUNTIME_UNAVAILABLE_RETRY_MAX_DELAY_SECONDS)
+}
 
 pub use crate::api::orchestration::RUNTIME_UNAVAILABLE_MAX_DEFERRALS;
 
@@ -924,8 +934,11 @@ pub async fn stream_claimed_dispatch_job(
                 defer_or_stop_runtime_unavailable_retrying(&state, &job, &reason).await;
                 return;
             }
-            AgentExecutionOutcome::PreflightFailed { diagnostic } => {
-                settle_preflight_failure(&state, &job, &diagnostic, None).await;
+            AgentExecutionOutcome::PreflightFailed {
+                diagnostic,
+                refused,
+            } => {
+                settle_preflight_failure(&state, &job, &diagnostic, refused, None).await;
                 return;
             }
         };
@@ -1006,15 +1019,17 @@ async fn settle_cancelled_worker(
 ///
 /// KT-1758 — a fallback worker refused for good as a task worker moves on to the
 /// next link instead of failing silently; any other refusal is the dispatch's
-/// failure, made visible where it is read. `available`: the installed agents,
-/// detected when `None`.
+/// failure, made visible where it is read. `refused`: the launch typed it a
+/// refusal (KT-2261), which a fallback worker moves on from too. `available`:
+/// the installed agents, detected when `None`.
 pub async fn settle_preflight_failure(
     state: &AppState,
     job: &crate::db::agent_dispatch::AgentDispatchJob,
     diagnostic: &str,
+    refused: bool,
     available: Option<Vec<crate::models::AgentType>>,
 ) {
-    if is_permanent_task_worker_refusal(diagnostic)
+    if (refused || is_permanent_task_worker_refusal(diagnostic))
         && settle_worker_launch_refusal_among(state, job, diagnostic, available).await
     {
         return;
@@ -1776,13 +1791,15 @@ async fn fail_dispatch_job_with_outcome(
     fail_dispatch_job_with_outcome_kind(state, job, error, child_outcome, None).await;
 }
 
+/// `None` when the failure could not be written (the dispatch is still claimed);
+/// `Some(false)` when the dispatch was already settled, e.g. cancelled.
 async fn fail_dispatch_job_with_outcome_kind(
     state: &AppState,
     job: &crate::db::agent_dispatch::AgentDispatchJob,
     error: &str,
     child_outcome: crate::db::workflows::BatchChildOutcome,
     failure_kind: Option<&str>,
-) {
+) -> Option<bool> {
     tracing::error!("Agent dispatch {} failed: {error}", job.id);
     let fail_id = job.id.clone();
     let fail_discussion_id = job.discussion_id.clone();
@@ -1815,11 +1832,11 @@ async fn fail_dispatch_job_with_outcome_kind(
         }
         Ok(DispatchSettlement { changed: false, .. }) => {
             settle_cancelled_dispatch(state, job).await;
-            return;
+            return Some(false);
         }
         Err(db_error) => {
             tracing::error!("Unable to persist failed dispatch {}: {db_error}", job.id);
-            return;
+            return None;
         }
     }
     if quota_exhausted {
@@ -1859,7 +1876,7 @@ async fn fail_dispatch_job_with_outcome_kind(
                 match super::agent_fallback::worker_after_quota(state, job, error).await {
                     Ok(true) => {
                         state.agent_dispatch_notify.notify_waiters();
-                        return;
+                        return Some(true);
                     }
                     Ok(false) => {}
                     Err(chain_error) => {
@@ -1928,6 +1945,7 @@ async fn fail_dispatch_job_with_outcome_kind(
         }
     }
     state.agent_dispatch_notify.notify_waiters();
+    Some(true)
 }
 
 /// KT-2012 — the agent, model and mode a refusal card credits to the turn: the
@@ -2193,7 +2211,7 @@ where
 }
 
 /// The reason of a launch held beside the session of `dispatch`. It names no
-/// pid: identical reasons are what the deferral counts.
+/// pid: the rooms quote it, the pids are read from the journal.
 pub(super) fn previous_session_alive_reason(dispatch: &str) -> String {
     format!("{PREVIOUS_WORKER_SESSION_ALIVE}: dispatch {dispatch}")
 }
@@ -2281,7 +2299,7 @@ where
         };
         let may_still_run = match streaming {
             // Its own stream ends on the cancel, then stops what it started: a
-            // few seconds for it to close save the launch a 30 s deferral.
+            // few seconds for it to close save the launch a deferral.
             Some(token) => {
                 token.cancel();
                 let closed = crate::api::orchestration::wait_for_cancelled_dispatches_to_settle(
@@ -2323,9 +2341,9 @@ pub fn is_permanent_task_worker_refusal(reason: &str) -> bool {
     reason.contains(crate::agents::runner::TASK_WORKER_REFUSED_PREFIX)
 }
 
-/// A binary that is not there. For an ordinary room it can appear between two
-/// tries (the established deferral); for a fallback worker it is a link that
-/// cannot run, and the next one is worth more than waiting.
+/// A binary that is not there. For an ordinary turn waiting does not install it
+/// (KT-2261); for a fallback worker it is a link that cannot run, and the next
+/// one is worth more than waiting.
 fn is_missing_binary(reason: &str) -> bool {
     reason.starts_with("Binary '") && reason.ends_with("not found")
 }
@@ -2410,7 +2428,7 @@ impl LaunchStop {
         match self {
             Self::Refused => format!("launch_refused: {reason}"),
             Self::Unavailable { times } => format!(
-                "launch_unavailable: unavailable {times} times in a row ({reason}), {RUNTIME_UNAVAILABLE_RETRY_DELAY_SECONDS} s apart"
+                "launch_unavailable: unavailable {times} times in a row ({reason}), retried with a growing delay"
             ),
         }
     }
@@ -2835,10 +2853,10 @@ async fn post_room_notice(state: &AppState, room: String, id: String, fr: String
 ///
 /// The cause is permanent for a fallback whose binary is missing: it moves on.
 /// Otherwise the deferral is counted (in the dispatch's own `last_error`, which
-/// the claim keeps for it); the same reason
-/// [`RUNTIME_UNAVAILABLE_MAX_DEFERRALS`] times in a row ends the retries and
-/// says why, in both rooms, with the reason as the runtime gave it. A dispatch
-/// that is not a task worker's keeps the durable deferral it always had.
+/// the claim keeps for it); [`RUNTIME_UNAVAILABLE_MAX_DEFERRALS`] deferrals in
+/// a row, whatever their reasons, end the retries and say why, in both rooms,
+/// with the reason as the runtime gave it. A dispatch that is not a task
+/// worker's is bounded the same way (KT-2261).
 ///
 /// `false` when neither the deferral nor the stop could be written: the
 /// dispatch is still claimed.
@@ -2877,7 +2895,8 @@ pub async fn defer_or_stop_runtime_unavailable_among(
         }
     };
     let Some(worker) = worker else {
-        return defer_runtime_unavailable(state, job, reason, 1).await;
+        return defer_or_end_turn_runtime_unavailable(state, job, reason, previous.as_deref())
+            .await;
     };
     if worker.is_fallback
         && is_missing_binary(reason)
@@ -2893,12 +2912,9 @@ pub async fn defer_or_stop_runtime_unavailable_among(
     {
         return true;
     }
-    let deferrals = previous
-        .as_deref()
-        .and_then(crate::db::agent_dispatch::parse_runtime_unavailable)
-        .filter(|(_, earlier)| *earlier == reason)
-        .map_or(0, |(count, _)| count)
-        + 1;
+    // KT-2261 — every consecutive deferral counts, as for an ordinary turn: a
+    // reason that alternates or carries a pid must not restart the bound.
+    let deferrals = consecutive_deferrals(previous.as_deref());
     if deferrals > RUNTIME_UNAVAILABLE_MAX_DEFERRALS {
         // Not a refusal: a cause that can change, which did not in all this
         // time. Said as that, and never as a reason to go to the failing agent.
@@ -2907,7 +2923,123 @@ pub async fn defer_or_stop_runtime_unavailable_among(
             return true;
         }
     }
-    defer_runtime_unavailable(state, job, reason, deferrals).await
+    defer_runtime_unavailable(state, job, reason, deferrals)
+        .await
+        .is_some()
+}
+
+/// The count of the deferral about to be written, from the dispatch's last one.
+fn consecutive_deferrals(previous: Option<&str>) -> u32 {
+    previous
+        .and_then(crate::db::agent_dispatch::parse_runtime_unavailable)
+        .map_or(0, |(count, _)| count)
+        + 1
+}
+
+/// KT-2261 — an ordinary turn whose runtime is unavailable: retried with a
+/// growing delay and said once in the discussion, then ended with its reason.
+/// A missing binary is not installed by waiting: the turn ends at once.
+async fn defer_or_end_turn_runtime_unavailable(
+    state: &AppState,
+    job: &crate::db::agent_dispatch::AgentDispatchJob,
+    reason: &str,
+    previous: Option<&str>,
+) -> bool {
+    if is_missing_binary(reason) {
+        return end_turn_runtime_unavailable(state, job, reason).await;
+    }
+    // Every consecutive deferral counts: a reason that varies (a pid, a path)
+    // must not restart the bound.
+    let deferrals = consecutive_deferrals(previous);
+    if deferrals > RUNTIME_UNAVAILABLE_MAX_DEFERRALS {
+        let error = format!("runtime unavailable {deferrals} times in a row: {reason}");
+        return end_turn_runtime_unavailable(state, job, &error).await;
+    }
+    let Some(deferred) = defer_runtime_unavailable(state, job, reason, deferrals).await else {
+        return false;
+    };
+    // Said once the retry is on record: a turn cancelled meanwhile is not retried.
+    if deferred && deferrals == 1 {
+        post_runtime_wait_notice(state, job, reason).await;
+    }
+    true
+}
+
+/// The turn's end: the dispatch fails and the reason is the turn's last word.
+/// `false` when the failure could not be written.
+async fn end_turn_runtime_unavailable(
+    state: &AppState,
+    job: &crate::db::agent_dispatch::AgentDispatchJob,
+    reason: &str,
+) -> bool {
+    let failed = fail_dispatch_job_with_outcome_kind(
+        state,
+        job,
+        reason,
+        crate::db::workflows::BatchChildOutcome::Failed,
+        None,
+    )
+    .await;
+    // A turn cancelled meanwhile ends with no card saying the runtime was missing.
+    if failed == Some(true) {
+        ensure_failure_visible(state, job, reason).await;
+    }
+    failed.is_some()
+}
+
+/// The message id of the line an ordinary turn shows while its runtime is retried.
+pub fn runtime_wait_notice_id(dispatch_id: &str) -> String {
+    format!(
+        "{}{dispatch_id}",
+        crate::db::agent_dispatch::RUNTIME_WAIT_NOTICE_PREFIX
+    )
+}
+
+/// One line in the discussion, once per dispatch, so a retried turn is not silent.
+async fn post_runtime_wait_notice(
+    state: &AppState,
+    job: &crate::db::agent_dispatch::AgentDispatchJob,
+    reason: &str,
+) {
+    let (room, trigger) = (job.discussion_id.clone(), job.trigger_message_id.clone());
+    let id = runtime_wait_notice_id(&job.id);
+    let reason: String = reason
+        .trim()
+        .chars()
+        .take(crate::api::orchestration::LAUNCH_REFUSAL_DETAIL_CHARS)
+        .collect();
+    let bound = RUNTIME_UNAVAILABLE_MAX_DEFERRALS;
+    let posted = state
+        .db
+        .with_conn(move |conn| {
+            let already: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
+                [&id],
+                |row| row.get(0),
+            )?;
+            if already {
+                return Ok(());
+            }
+            let content = crate::db::discussions::room_lang(conn, &room).pick(
+                &format!(
+                    "⏳ L'agent n'a pas pu démarrer : {reason}\n\nKronn réessaie avec un délai croissant, {bound} fois au plus, puis termine ce tour avec cette raison."
+                ),
+                &format!(
+                    "⏳ The agent could not start: {reason}\n\nKronn tries again with a growing delay, {bound} times at most, then ends this turn with this reason."
+                ),
+            ).to_string();
+            let mut message = crate::api::orchestration::orchestrator_message(id, content);
+            message.role = crate::models::MessageRole::System;
+            message.kind = Default::default();
+            message.author_pseudo = None;
+            message.reply_to_message_id = Some(trigger);
+            crate::db::discussions::insert_message(conn, &room, &message)?;
+            Ok(())
+        })
+        .await;
+    if let Err(error) = posted {
+        tracing::warn!(dispatch_job_id = %job.id, "runtime wait notice could not be persisted: {error}");
+    }
 }
 
 /// Tries of a deferral the completion observer could not write: it has no
@@ -2950,22 +3082,24 @@ where
     false
 }
 
-/// `false` when the deferral could not be written.
+/// `None` when the deferral could not be written; `Some(false)` when the
+/// dispatch was no longer running (cancelled meanwhile), so nothing is retried.
 async fn defer_runtime_unavailable(
     state: &AppState,
     job: &crate::db::agent_dispatch::AgentDispatchJob,
     reason: &str,
     deferrals: u32,
-) -> bool {
+) -> Option<bool> {
     let job_id = job.id.clone();
     let persisted_reason = crate::db::agent_dispatch::runtime_unavailable_marker(deferrals, reason);
+    let delay = runtime_unavailable_retry_delay_seconds(deferrals);
     let written = match state
         .db
         .with_conn(move |conn| {
             crate::db::agent_dispatch::defer_runtime_unavailable(
                 conn,
                 &job_id,
-                RUNTIME_UNAVAILABLE_RETRY_DELAY_SECONDS,
+                delay,
                 &persisted_reason,
             )
         })
@@ -2973,22 +3107,24 @@ async fn defer_runtime_unavailable(
     {
         Ok(true) => {
             tracing::warn!(
-                "Deferred dispatch {} for {}s because its runtime is unavailable: {}",
+                "Deferred dispatch {} for {}s (try {}/{}) because its runtime is unavailable: {}",
                 job.id,
-                RUNTIME_UNAVAILABLE_RETRY_DELAY_SECONDS,
+                delay,
+                deferrals,
+                RUNTIME_UNAVAILABLE_MAX_DEFERRALS,
                 reason
             );
-            true
+            Some(true)
         }
         // No longer running (cancelled meanwhile): nothing is left to start.
-        Ok(false) => true,
+        Ok(false) => Some(false),
         Err(error) => {
             tracing::error!(
                 "Unable to defer dispatch {} after unavailable runtime: {}",
                 job.id,
                 error
             );
-            false
+            None
         }
     };
     state.agent_dispatch_notify.notify_waiters();
@@ -5440,6 +5576,7 @@ mod chain_render_tests {
         super::super::streaming::finish_tracked_preflight(&mut Some(tx), &diagnostic);
         let super::AgentExecutionOutcome::PreflightFailed {
             diagnostic: settled,
+            ..
         } = rx.await.unwrap()
         else {
             panic!("a refused preflight settles as PreflightFailed");
