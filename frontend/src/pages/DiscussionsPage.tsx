@@ -23,6 +23,7 @@ import { submitImportantMessage } from '../lib/submitImportantMessage';
 import { refreshImportantMessages } from '../lib/importantMessages';
 import { supersededActivationCards } from '../lib/activationCard';
 import { pinScrollTarget } from '../lib/pinScrollTarget';
+import { QuestionRevealContext, questionCardSelector, type RevealQuestion } from '../lib/questionReveal';
 import { preparePublication } from '../lib/importantPublication';
 import { unseenBasis } from '../lib/discussionUiUtils';
 import { ToolCallsGroup } from '../components/ToolCallsGroup';
@@ -169,6 +170,8 @@ interface GlobalSearchTarget {
   messageId: string;
   /** An element inside the message to centre instead of the whole row. */
   anchorSelector?: string;
+  /** Once centred, the first enabled match inside that element takes the focus. */
+  focusSelectors?: readonly string[];
 }
 
 export interface DiscussionsPageProps {
@@ -1204,6 +1207,7 @@ export function DiscussionsPage({
       globalSearchTargetRef.current = null;
       setGlobalSearchTarget(null);
     };
+    let found: HTMLElement | null = null;
     const stop = pinScrollTarget(container, () => {
       const row = Array.from(container.querySelectorAll<HTMLElement>('[data-message-id]'))
         .find(message => message.dataset.messageId === globalSearchTarget.messageId);
@@ -1211,10 +1215,18 @@ export function DiscussionsPage({
       const anchor = globalSearchTarget.anchorSelector
         ? row.querySelector<HTMLElement>(globalSearchTarget.anchorSelector)
         : null;
-      return anchor ?? row;
+      found = anchor ?? row;
+      return found;
     }, {
       onStep: () => setStickToBottom(false),
-      onSettled: () => { clearTimer = window.setTimeout(clearTarget, 3_000); },
+      onSettled: () => {
+        // The keyboard follows the reader to the card it was sent to.
+        const focusTarget = (globalSearchTarget.focusSelectors ?? [])
+          .map(selector => found?.querySelector<HTMLElement>(`${selector}:not(:disabled)`) ?? null)
+          .find(element => element !== null);
+        focusTarget?.focus({ preventScroll: true });
+        clearTimer = window.setTimeout(clearTarget, 3_000);
+      },
       onMissing: clearTarget,
       onAbort: clearTarget,
     });
@@ -3358,6 +3370,18 @@ export function DiscussionsPage({
     setGlobalSearchTarget(target);
     setStickToBottom(false);
   }, [activeDiscussionId]);
+  const revealQuestion = useCallback<RevealQuestion>((question, focusSelectors) => {
+    if (!activeDiscussionId) return;
+    const target = {
+      discussionId: activeDiscussionId,
+      messageId: question.source_message_id,
+      anchorSelector: questionCardSelector(question.id),
+      focusSelectors,
+    };
+    globalSearchTargetRef.current = target;
+    setGlobalSearchTarget(target);
+    setStickToBottom(false);
+  }, [activeDiscussionId]);
 
   // Stable sidebar callbacks (avoid breaking SwipeableDiscItem memo)
   const handleDiscSelect = useCallback((discId: string, msgCount: number) => {
@@ -4548,6 +4572,7 @@ export function DiscussionsPage({
             >
               <MessageCompactContext.Provider value={compactMessageActions}>
               <MessageFoldContext.Provider value={messageFoldStore}>
+              <QuestionRevealContext.Provider value={revealQuestion}>
               {transcriptElements}
 
               {(activeDiscussion.active_workflow_steps ?? []).map(step => (
@@ -5125,6 +5150,7 @@ export function DiscussionsPage({
                 onRemove={removeQueuedMessage}
                 onClearAll={clearMessageQueue}
               />
+              </QuestionRevealContext.Provider>
               </MessageFoldContext.Provider>
               </MessageCompactContext.Provider>
 

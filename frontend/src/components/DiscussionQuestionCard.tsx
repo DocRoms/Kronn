@@ -5,8 +5,8 @@
 // had already scrolled past. This card stays until it is answered, says which
 // lot it blocks, and records the answer as a durable message so whoever picks
 // the work up later reads the decision rather than asking again.
-import { useEffect, useId, useRef, useState } from 'react';
-import { AlertOctagon, CheckCircle2, Loader2, MinusCircle } from 'lucide-react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { AlertOctagon, CheckCircle2, ChevronLeft, ChevronRight, Loader2, MinusCircle } from 'lucide-react';
 import { ThreadCard } from './ui/ThreadCard';
 import { discussions as discussionsApi } from '../lib/api';
 import {
@@ -16,6 +16,7 @@ import {
 } from '../lib/discussionQuestions';
 import { useT } from '../lib/I18nContext';
 import { findFenceProblem } from '../lib/questionFence';
+import { QuestionRevealContext } from '../lib/questionReveal';
 import { settingsSectionPath } from '../lib/routes';
 import { userError } from '../lib/userError';
 import type { DiscussionQuestion, DiscussionQuestionAnswer } from '../types/generated';
@@ -58,6 +59,7 @@ export function DiscussionQuestionCard({
       <QuestionBody
         discussionId={discussionId}
         question={question}
+        pending={questions.filter(candidate => candidate.state === 'pending')}
         onOpenSettingsSection={onOpenSettingsSection}
       />
     );
@@ -111,10 +113,13 @@ const isElevationCard = (question: DiscussionQuestion) => question.key.startsWit
 function QuestionBody({
   discussionId,
   question,
+  pending,
   onOpenSettingsSection,
 }: {
   discussionId: string;
   question: DiscussionQuestion;
+  /** The room's open cards, oldest first: where previous and next lead. */
+  pending: readonly DiscussionQuestion[];
   onOpenSettingsSection?: (sectionId: string) => void;
 }) {
   const { t } = useT();
@@ -276,10 +281,15 @@ function QuestionBody({
         // Refused without a message reads as a refusal: same title.
         : declined || cancelled ? 'disc.question.declinedTitle'
         : 'disc.question.pendingTitle')}
-      meta={question.task_ref && (
-        <span className="disc-question-task" data-testid="disc-question-task">
-          {t('disc.question.blocks', question.task_ref)}
-        </span>
+      meta={(question.task_ref || !settled) && (
+        <>
+          {question.task_ref && (
+            <span className="disc-question-task" data-testid="disc-question-task">
+              {t('disc.question.blocks', question.task_ref)}
+            </span>
+          )}
+          {!settled && <QuestionNav question={question} pending={pending} />}
+        </>
       )}
       summary={settled ? questionSummary(question, t) : undefined}
       footerNote={settled ? undefined : (
@@ -449,6 +459,49 @@ function QuestionBody({
         </>
       )}
     </ThreadCard>
+  );
+}
+
+const NAV_PREV = '[data-testid="disc-question-nav-prev"]';
+const NAV_NEXT = '[data-testid="disc-question-nav-next"]';
+
+/** KT-2287 — « 2 / 3 » between previous and next: the room's other open cards
+ *  are one click away, whatever lies between them in the thread. */
+function QuestionNav({ question, pending }: { question: DiscussionQuestion; pending: readonly DiscussionQuestion[] }) {
+  const { t } = useT();
+  const reveal = useContext(QuestionRevealContext);
+  const index = pending.findIndex(candidate => candidate.id === question.id);
+  if (!reveal || index < 0 || pending.length < 2) return null;
+  const previous = pending[index - 1];
+  const next = pending[index + 1];
+  return (
+    <span className="disc-question-nav" role="group" aria-label={t('disc.question.navLabel')} data-testid="disc-question-nav">
+      <button
+        type="button"
+        className="disc-question-nav-btn"
+        disabled={!previous}
+        onClick={() => previous && reveal(previous, [NAV_PREV, NAV_NEXT])}
+        aria-label={t('disc.question.navPrevious')}
+        title={t('disc.question.navPrevious')}
+        data-testid="disc-question-nav-prev"
+      >
+        <ChevronLeft size={14} aria-hidden="true" />
+      </button>
+      <span className="disc-question-nav-position" data-testid="disc-question-nav-position">
+        {t('disc.question.navPosition', index + 1, pending.length)}
+      </span>
+      <button
+        type="button"
+        className="disc-question-nav-btn"
+        disabled={!next}
+        onClick={() => next && reveal(next, [NAV_NEXT, NAV_PREV])}
+        aria-label={t('disc.question.navNext')}
+        title={t('disc.question.navNext')}
+        data-testid="disc-question-nav-next"
+      >
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </span>
   );
 }
 

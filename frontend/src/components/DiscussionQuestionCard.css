@@ -17,6 +17,49 @@
   font-weight: 500;
 }
 
+/* KT-2287 — the room's other open cards, one click away. */
+.disc-question-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--kr-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.disc-question-nav-position {
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+.disc-question-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--kr-border-light);
+  border-radius: var(--kr-r-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.disc-question-nav-btn:hover:not(:disabled) {
+  color: var(--kr-text-primary);
+  background-color: var(--kr-bg-hover);
+}
+
+.disc-question-nav-btn:focus-visible {
+  outline: 2px solid var(--kr-accent);
+  outline-offset: 1px;
+}
+
+.disc-question-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .disc-question-context {
   margin: 0;
   color: var(--kr-text-secondary);
