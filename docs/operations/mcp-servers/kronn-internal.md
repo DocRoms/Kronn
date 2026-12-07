@@ -643,23 +643,23 @@ The request waits about 3 s for an answer: a refusal comes back as usual,
 otherwise the outcome is `accepted: the resume goes on in the background`.
 Follow the resume with `task_exec_status`. A client timeout (the MCP bridge
 stops at 120 s) no longer drops the saga mid-validation.
-[src: file: backend/src/api/orchestration.rs:17447#resume_execution_answering_within]
+[src: file: backend/src/api/orchestration.rs:17528-17533#resume_execution_answering_within]
 A resume nobody waits for any more journals its outcome. When it fails or
 panics, the parent room gets one line with the error, `task_exec_status` shows
 it as `last_background_resume`, and the sweep's interruption records it as the
 cause (`background_resume_failed`). The error is redacted once, before it is
 journalled, so all four read the same redacted text (a git error can carry a
 remote URL with its token).
-[src: file: backend/src/api/orchestration.rs:2269#report_background_resume]
-[src: file: backend/src/api/orchestration.rs:2174#last_background_resume]
+[src: file: backend/src/api/orchestration.rs:2318-2321#report_background_resume]
+[src: file: backend/src/api/orchestration.rs:2224-2226#last_background_resume]
 Every integration saga registers as the driver of its execution while it runs.
 [src: file: backend/src/core/integration_drivers.rs:39#drive]
 An execution left in `Integrating`, `Validating` or `Applying` with no driver is
 stranded. A 60 s sweep, `task_exec_status` and the resume itself move it to
 `Interrupted` with a recovery decision from Git, so it becomes resumable without
 a restart. `next_action` never calls it « in progress ».
-[src: file: backend/src/api/orchestration.rs:2083#interrupt_undriven_integration]
-[src: file: backend/src/api/orchestration.rs:2128#start_undriven_integration_sweep]
+[src: file: backend/src/api/orchestration.rs:2131-2135#interrupt_undriven_integration]
+[src: file: backend/src/api/orchestration.rs:2430-2433#start_undriven_integration_sweep]
 
 An approved delivery the integration sends back (a red validation, a merge
 conflict) is not left in `ChangesRequested`. In the same checkpoint the worker
@@ -879,7 +879,7 @@ agent-type/alias matching or any other permissive resolution if either is missin
 `AwaitingReview` while the CLI is already in its principal room. The legacy
 terminal return remains only as compatibility for executions accepted by older
 bridges that physically moved a session into a child room.
-[src: file: backend/src/api/orchestration_tests_up.rs:14494-14620#every_terminal_state_keeps_execution_scoped_cli_in_its_origin]
+[src: file: backend/src/api/orchestration_tests_up.rs:15009-15135#every_terminal_state_keeps_execution_scoped_cli_in_its_origin]
 [src: file: backend/src/db/cli_worker_bindings.rs:75-188#return_to_origin]
 
 Collapsing the live and reload-stable identities, as an earlier revision did,

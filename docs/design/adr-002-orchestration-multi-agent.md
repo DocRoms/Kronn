@@ -422,7 +422,7 @@ workspace ownership and the real Git refs. A pending decision survives a second 
 only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs:329-429#reconcile_at_boot]`
 `[src: file: backend/src/db/orchestration.rs:8942-9013#set_execution_recovery]`. The runtime watchdog uses four independent clocks — total
 duration, activity, review wait and human wait — so an acknowledged human gate is never mistaken for a
-dead worker `[src: file: backend/src/api/orchestration.rs:1665-1836#start_resilience_watchdog]`.
+dead worker `[src: file: backend/src/api/orchestration.rs:1722-1893#start_resilience_watchdog]`.
 
 Cancellation and reassignment preserve the same lineage. Cancellation first cancels live processes and
 due dispatches, then applies the persisted cleanup policy; `remove_if_clean` removes only the proven
@@ -430,7 +430,7 @@ managed checkout and preserves its branch. Reassignment keeps the task, sub-disc
 manifests, findings and SHAs while recording the exact typed worker identity and assignment generation
 `[src: file: backend/src/api/orchestration.rs:17738-17892#cancel_execution]` `[src: file: backend/src/db/orchestration.rs:10084-10130#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs:18390-18579#reassign_execution]` `[src: file: backend/src/db/orchestration.rs:9741-10049#reassign_execution_worker]`. Boot also
 collects `managed` workspace rows orphaned by `ON DELETE SET NULL`; dirty or unverifiable worktrees are
-left visible for human action rather than silently deleted `[src: file: backend/src/api/orchestration.rs:388-485#list_orphaned_managed]`
+left visible for human action rather than silently deleted `[src: file: backend/src/api/orchestration.rs:440-542#list_orphaned_managed]`
 `[src: file: backend/src/db/discussion_workspaces.rs:439-464]`.
 
 ---
