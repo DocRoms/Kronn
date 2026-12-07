@@ -111,6 +111,7 @@ fn with_data<T: serde::Serialize, U: serde::Serialize>(
         data: response.data.as_ref().map(project),
         error: response.error,
         error_code: response.error_code,
+        error_params: response.error_params,
         notice: response.notice,
         readiness: response.readiness,
         connection_notes: response.connection_notes,

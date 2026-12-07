@@ -58,7 +58,7 @@ import { NewDiscussionForm } from '../components/NewDiscussionForm';
 import type { NewDiscConfig } from '../components/NewDiscussionForm';
 import { AgentQuestionForm } from '../components/AgentQuestionForm';
 import { parseAgentQuestions } from '../lib/agent-question-parse';
-import { refusalMessage, userError } from '../lib/userError';
+import { localizedRefusal, refusalMessage, userError } from '../lib/userError';
 import { archiveDiscussionWithUndo } from '../lib/archiveDiscussion';
 import { getDeployedVersion, setDeployedVersion } from '../lib/qp-improver-banner';
 import { sanitizeQpImproverPayload } from '../lib/qp-improver-sanitize';
@@ -111,9 +111,10 @@ import { inertAgentMentions, inertMentionsFor } from '../lib/agentDelegation';
 import { externalConnectionForDiscussion } from '../lib/externalAgentIdentity';
 import { safeGetItem, safeSetItem } from '../lib/safeStorage';
 import {
-  BATCH_CHILD_RUNNING, batchDeleteRefusal, batchDeleteToast, pruneLiveRuns, stopBatch, withRun,
-  withoutRun,
+  BATCH_CHILD_RUNNING, batchDeleteRefusal, batchDeleteToast, isBatchGone, pruneLiveRuns, stopBatch, withRun,
+  withoutRun, type BatchKeptDetails,
 } from '../lib/batchDelete';
+import { BatchKeptDialog } from '../components/BatchKeptDialog';
 import { ApiRequestError } from '../lib/apiRequestError';
 import { receiveRunFrame, receiveRunSnapshot, type AgentRunProgressFrame, type ReplyIds } from '../lib/agentRunProgress';
 
@@ -677,6 +678,8 @@ export function DiscussionsPage({
   const [openBatchRuns, setOpenBatchRuns] = useState<Set<string>>(() => new Set());
   // KT-2209 — batches whose delete was refused while a child's work ran.
   const [liveBatchRunIds, setLiveBatchRunIds] = useState<ReadonlySet<string>>(() => new Set());
+  // KT-2270 — what a batch delete kept, opened from its toast's « Details ».
+  const [batchKept, setBatchKept] = useState<{ details: BatchKeptDetails; restore: () => void } | null>(null);
   const [orchState, setOrchState] = useState<Record<string, {
     active: boolean;
     round: number | string;
@@ -4121,6 +4124,13 @@ export function DiscussionsPage({
   return (
     <div className="disc-root">
       {confirmDialog}
+      {batchKept && (
+        <BatchKeptDialog
+          details={batchKept.details}
+          titleOf={id => allDiscussions.find(disc => disc.id === id)?.title}
+          onClose={() => { batchKept.restore(); setBatchKept(null); }}
+        />
+      )}
       {/* Sidebar — collapsed mode shows a thin rail with expand button */}
       {!isMobile && (sidebarCollapsed || listFoldedByPanel) ? (
         <CollectionSidebarRail
@@ -4208,7 +4218,14 @@ export function DiscussionsPage({
             try {
               const res = await workflowsApi.deleteBatchRun(runId);
               const done = batchDeleteToast(res, t, tp);
-              toast(done.message, done.kind, { persistent: done.persistent });
+              const details = done.details;
+              toast(done.message, done.kind, {
+                persistent: done.persistent,
+                ...(details && {
+                  // KT-2270 — the toast steps aside for the dialog and comes back when it closes.
+                  action: { label: t('disc.batchKept.details'), onSelect: restore => setBatchKept({ details, restore }), keepOpen: true },
+                }),
+              });
               setOpenBatchRuns(prev => {
                 const next = new Set(prev);
                 next.delete(runId);
@@ -4218,13 +4235,21 @@ export function DiscussionsPage({
               refetchDiscussions();
               refetchBatchSummaries();
             } catch (e) {
-              // KT-2209 — the refusal names the child and why: shown whole,
-              // with « Stop the batch » named when a child's work still runs,
-              // and that action offered in the batch menu from now on.
+              // KT-2209 — why, in the person's language, the server's text behind « Details »
+              // (KT-2270); a running child also offers « Stop the batch », a gone batch leaves.
               const code = e instanceof ApiRequestError ? e.code : undefined;
-              toast(batchDeleteRefusal(refusalMessage(e), code, t), 'error');
+              const refused = batchDeleteRefusal(e, t, tp, locale);
+              const details = refused.details;
+              toast(refused.message, 'error', details ? {
+                persistent: true,
+                action: { label: t('disc.batchKept.details'), onSelect: restore => setBatchKept({ details, restore }), keepOpen: true },
+              } : undefined);
               if (code === BATCH_CHILD_RUNNING) {
                 setLiveBatchRunIds(prev => withRun(prev, runId));
+                refetchBatchSummaries();
+              }
+              if (isBatchGone(e)) {
+                refetchDiscussions();
                 refetchBatchSummaries();
               }
               // Touch `count` so the linter accepts it — useful for future
@@ -4274,8 +4299,8 @@ export function DiscussionsPage({
               refetchBatchSummaries();
               void qpId; // retained in the sidebar callback for compatibility.
             } catch (e) {
-              // KT-2209 — a refused retry (its base no longer resolves) is shown whole.
-              toast(t('disc.batchRetryError', refusalMessage(e)), 'error');
+              // KT-2209 — a refused retry (its base no longer resolves), worded when coded (KT-2270).
+              toast(t('disc.batchRetryError', localizedRefusal(e, t)), 'error');
             }
           }}
           onReviewBatch={openBatchReview}

@@ -213,9 +213,9 @@ a normal `no_agent` discussion at an explicit Generate click, then passes that
 room to the existing generation endpoint. A successfully created room is kept
 across a generation error, and the same idempotency key is retained for an
 explicit identical retry; the UI never automatically repeats an ambiguous
-billable request. `[src: file: frontend/src/components/NewDiscussionForm.tsx:422-441#createMediaDiscussion]`
+billable request. `[src: file: frontend/src/components/NewDiscussionForm.tsx:420-439#createMediaDiscussion]`
 `[src: file: frontend/src/components/MediaGenerateForm.tsx:479-536#submit]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:2446-2465#handleCreateMediaDiscussion]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:2466-2485#handleCreateMediaDiscussion]`
 
 ## What a model accepts, read rather than assumed
 
@@ -244,7 +244,7 @@ trimmed and case-insensitively, so a caller is never refused over `720P`.
 
 The same read serves both surfaces. `agent_list` sweeps every configured media
 slot concurrently, each under its own 8 s window, and attaches what came back
-[src: file: backend/src/api/orchestration.rs:19726-19779#bounded_media_capabilities]; the catalogue builder
+[src: file: backend/src/api/orchestration.rs:19851-19904#bounded_media_capabilities]; the catalogue builder
 itself stays pure and is handed the result, like the reachability and quota
 preflights beside it. An envelope is attached only when the model it was read
 for is still the configured one — a connection whose model changed between the
@@ -439,7 +439,7 @@ credential, no text tier), and every media path resolves it: generation and
 its preflights, `/api/media/models`, the estimate, the worker, the bridge
 guard and the `agent_list` catalogue.
 [src: file: backend/src/api/comfyui.rs:1283-1307#local_connection]
-[src: file: backend/src/api/orchestration.rs:19778-19784#with_local_media_source]
+[src: file: backend/src/api/orchestration.rs:19903-19909#with_local_media_source]
 
 ComfyUI runs a node graph, so a model is usable only when Kronn has a
 compatible integrated workflow for its family (FLUX.1 schnell, SDXL such as

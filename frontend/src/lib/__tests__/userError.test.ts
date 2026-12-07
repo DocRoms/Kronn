@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { userError } from '../userError';
+import { localizedRefusal, userError } from '../userError';
+import { ApiRequestError } from '../apiRequestError';
+import en from '../i18n/locales/en';
+import es from '../i18n/locales/es';
+import fr from '../i18n/locales/fr';
+import zh from '../i18n/locales/zh';
 
 describe('userError', () => {
   describe('passes backend ApiResponse strings through', () => {
@@ -140,5 +145,90 @@ describe('userError', () => {
         'Server error (HTTP 500) — internal DB error',
       );
     });
+  });
+});
+
+describe('localizedRefusal (KT-2270)', () => {
+  const dict = fr as Record<string, string>;
+  const t = (key: string, ...args: (string | number)[]) =>
+    args.reduce<string>((text, arg, index) => text.split(`{${index}}`).join(String(arg)), dict[key] ?? key);
+
+  it('words a coded refusal in the interface language, with the name the server gave', () => {
+    const running = new ApiRequestError(
+      '«Fiche mug» cannot be deleted: its agent or one of its commands is still running.',
+      'batch_child_running',
+      { error_params: { child: 'Fiche mug' } },
+    );
+    const noBase = new ApiRequestError(
+      'Isolated needs a commit to start each worktree from: HEAD names none', 'isolated_base_unresolved', {},
+    );
+    expect(localizedRefusal(running, t)).toBe(
+      'la discussion «\u00a0Fiche mug\u00a0» du batch a encore son agent ou une de ses commandes en cours.',
+    );
+    expect(localizedRefusal(noBase, t)).toBe(dict['refusal.isolatedBaseUnresolved']);
+    expect(localizedRefusal(noBase, t)).not.toMatch(/Isolated needs|HEAD/);
+  });
+
+  it('keeps the server sentence when the server sent no name for it (an older server)', () => {
+    const sentence = '«Fiche mug» cannot be deleted: its agent or one of its commands is still running.';
+    const older = new ApiRequestError(sentence, 'batch_child_running', {});
+    expect(localizedRefusal(older, t)).toBe(sentence);
+  });
+
+  // KT-2270 — every batch delete refusal the backend codes (ApiErrorCode), with its
+  // English text and the values it sends.
+  const child = { child: 'Fiche mug' };
+  const batchRefusals: [string, string, Record<string, string>][] = [
+    ['batch_child_running', 'its agent or one of its commands is still running.', child],
+    ['batch_changed', 'This batch changed while its delete was being checked: nothing was deleted. Retry.', {}],
+    ['batch_child_worktree_in_use', 'workflow run r-1 is still working in /repo/.kronn/worktrees/p--a-1a2b3c4d', child],
+    ['batch_child_unsaved_work', 'the worktree /repo/.kronn/worktrees/p--a-1a2b3c4d holds uncommitted work', child],
+    ['batch_child_worktree_unreadable', 'Kronn could not read the state of /repo/.kronn/worktrees/p--a-1a2b3c4d', child],
+    ['batch_child_orphan_checkout', 'an orphaned worker checkout still holds work: /repo/.kronn/worktrees/w-1', child],
+    ['batch_child_worktree_changed', 'its worktree changed since the check: /repo/.kronn/worktrees/p--a-1a2b3c4d', child],
+    ['batch_child_task_execution', 'this discussion is the room or sub-discussion of unfinished task execution(s) e-1',
+      { ...child, executions: '1' }],
+    ['batch_child_checkout_held', 'the checkout /repo/.kronn/worktrees/w-1 cannot be released yet', child],
+    ['batch_child_checkout_held', 'the checkout /repo/.kronn/worktrees/w-1 cannot be released yet; retry after 2026-12-06T12:34:00Z',
+      { ...child, retry_after: '2026-12-06T12:34:00Z' }],
+  ];
+
+  it.each(batchRefusals)('words %s in every language, with the child and no path', (code, english, params) => {
+    const error = new ApiRequestError(`«Fiche mug» cannot be deleted: ${english}`, code, { error_params: params });
+    for (const [name, locale] of Object.entries({ en, fr, es, zh }) as [string, Record<string, string>][]) {
+      const tl = (key: string, ...args: (string | number)[]) =>
+        args.reduce<string>((text, arg, index) => text.split(`{${index}}`).join(String(arg)), locale[key] ?? key);
+      const tpl = (key: string, count: number, ...args: (string | number)[]) =>
+        tl(`${key}.${count === 1 ? 'one' : 'other'}`, count, ...args);
+      const shown = localizedRefusal(error, tl, tpl, name);
+      expect(shown).not.toBe(error.message);
+      expect(shown).not.toMatch(/^refusal\./);
+      // No path; a date may hold slashes in some locales (12/6/26).
+      expect(shown).not.toMatch(/(^|[\s«("'])[/~]|[A-Za-z]:\\|\.kronn/);
+      expect(shown).not.toMatch(/\{\d\}/);
+      if (params.child) expect(shown).toContain('Fiche mug');
+    }
+  });
+
+  it('shows the time to retry after in the interface language, and counts what to cancel', () => {
+    const at = new Date();
+    at.setHours(9, 5, 0, 0);
+    const held = new ApiRequestError('…', 'batch_child_checkout_held', {
+      error_params: { child: 'Fiche mug', retry_after: at.toISOString() },
+    });
+    expect(localizedRefusal(held, t, undefined, 'fr'))
+      .toContain(`avant ${at.toLocaleTimeString('fr', { hour: '2-digit', minute: '2-digit' })}`);
+    const tp = (key: string, count: number, ...args: (string | number)[]) =>
+      t(`${key}.${count === 1 ? 'one' : 'other'}`, count, ...args);
+    const one = new ApiRequestError('…', 'batch_child_task_execution', {
+      error_params: { child: 'Fiche mug', executions: '1' },
+    });
+    expect(localizedRefusal(one, t, tp)).toContain('a 1 run de tâche pas encore terminé');
+  });
+
+  it('keeps the server sentence for a code it does not know', () => {
+    const other = new ApiRequestError('Batch run not found', 'not_found', {});
+    expect(localizedRefusal(other, t)).toBe('Batch run not found');
+    expect(localizedRefusal(new ApiRequestError('toString', 'toString', {}), t)).toBe('toString');
   });
 });

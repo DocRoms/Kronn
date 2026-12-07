@@ -1,0 +1,67 @@
+/* What a batch delete kept (KT-2270), inside `ui/Dialog`. A path or a branch
+ * breaks anywhere: it is one token to copy, never prose. */
+
+.batch-kept-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-3);
+}
+
+.batch-kept-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-1);
+  padding: var(--kr-sp-3);
+  border: 1px solid var(--kr-border-soft);
+  border-radius: var(--kr-r-md);
+}
+
+.batch-kept-kind {
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-secondary);
+}
+
+.batch-kept-name {
+  font-family: var(--kr-font-mono);
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.batch-kept-reason {
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-primary);
+}
+
+.batch-kept-sub {
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.batch-kept-quote {
+  font-family: var(--kr-font-mono);
+}
+
+.batch-kept-notes-title {
+  margin: var(--kr-sp-4) 0 var(--kr-sp-2);
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-secondary);
+}
+
+/* A refusal's text as the server sent it: line breaks kept, paths unbroken. */
+.batch-kept-refusal {
+  margin: 0;
+  padding: var(--kr-sp-3);
+  border: 1px solid var(--kr-border-soft);
+  border-radius: var(--kr-r-md);
+  font-family: var(--kr-font-mono);
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

@@ -60,6 +60,10 @@ export function useToast() {
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 
+  const setHidden = useCallback((id: number, hidden: boolean) => {
+    setToasts(prev => prev.map(t => (t.id === id ? { ...t, hidden } : t)));
+  }, []);
+
   const toast: ToastFn = useCallback((message, type = 'info', options) => {
     // A 5xx or an unreachable backend is a notification, not a stack of toasts
     // (4xx stay next to the action: they are not matched here).
@@ -106,8 +110,8 @@ export function useToast() {
   }, [dismiss, t]);
 
   const ToastContainer = useCallback(
-    () => <ToastStack toasts={toasts} onDismiss={dismiss} />,
-    [toasts, dismiss],
+    () => <ToastStack toasts={toasts} onDismiss={dismiss} onHide={setHidden} />,
+    [toasts, dismiss, setHidden],
   );
 
   return { toast, ToastContainer };

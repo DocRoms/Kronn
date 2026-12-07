@@ -488,6 +488,35 @@ fn branch_exists(repo: &std::path::Path, branch: &str) -> bool {
         .success()
 }
 
+/// KT-2270 — a batch delete refused with `code`, naming `child` (and no path)
+/// in the values its localized sentence shows.
+fn assert_refused_as(
+    refused: &ApiResponse<crate::api::workflows::DeletedBatchResponse>,
+    code: &str,
+    child: Option<&str>,
+) {
+    assert_eq!(
+        refused.error_code.as_deref(),
+        Some(code),
+        "{:?}",
+        refused.error
+    );
+    assert_eq!(
+        refused.error_params.get("child").map(String::as_str),
+        child,
+        "{:?}",
+        refused.error_params
+    );
+    assert!(
+        refused
+            .error_params
+            .values()
+            .all(|value| !value.contains('/')),
+        "{:?}",
+        refused.error_params
+    );
+}
+
 async fn delete_batch(
     state: &AppState,
     run_id: &str,
@@ -498,6 +527,110 @@ async fn delete_batch(
     )
     .await
     .0
+}
+
+/// KT-2270 — a finished execution that took a checkout once the releases ran
+/// leaves nothing to cancel: the transaction refuses it as a held checkout.
+#[tokio::test]
+async fn a_batch_child_whose_finished_execution_holds_a_checkout_only_refuses_as_held() {
+    use futures::FutureExt;
+    let (repo, _, _) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let children = isolated_batch(&state, &["Holder child"], None).await;
+    let run_id = stored(&state, &children[0])
+        .await
+        .workflow_run_id
+        .expect("a batch run");
+    let task = state
+        .db
+        .with_conn(|conn| {
+            let actor = PlanningActor {
+                kind: PlanningActorKind::Backend,
+                id: Some("test".into()),
+                session_id: None,
+                source_message_id: None,
+                token_declared: false,
+            };
+            Ok(crate::db::planning::create_task(
+                conn,
+                &CreatePlanningTaskRequest {
+                    title: "Hold a checkout".into(),
+                    discussion_id: None,
+                    idempotency_key: None,
+                    description: "A task.".into(),
+                    status: PlanningTaskStatus::Todo,
+                    priority: Default::default(),
+                    parent_id: None,
+                    project_ids: vec!["p-iso".into()],
+                    tags: vec![],
+                    definition_of_done: vec![CreatePlanningDodItem {
+                        id: None,
+                        sentence: "The checkout is held.".into(),
+                        completed: false,
+                        verification: None,
+                    }],
+                    links: vec![],
+                    actor,
+                },
+            )?
+            .summary
+            .reference)
+        })
+        .await
+        .unwrap();
+    let launched = Arc::new(std::sync::Mutex::new(None));
+    let (db, child, slot) = (state.db.clone(), children[0].clone(), launched.clone());
+    in_batch_delete(
+        &run_id,
+        super::crud::BatchDeletePhase::BeforeTransaction,
+        move || {
+            async move {
+                let execution = crate::api::orchestration::provision_single_task_execution(
+                    &db,
+                    crate::api::orchestration::ProvisionInput {
+                        task_reference: task,
+                        parent_discussion_id: child,
+                        worker: MessageTarget::agent(AgentType::ClaudeCode),
+                        base_rev: Some("main".into()),
+                        idempotency_key: Some("kt-2270-holder".into()),
+                    },
+                )
+                .await
+                .unwrap();
+                let id = execution.id.clone();
+                db.with_conn(move |conn| {
+                    conn.execute(
+                        "UPDATE task_executions SET status = 'Cancelled', finished_at = ?2 WHERE id = ?1",
+                        rusqlite::params![id, "2020-01-01T00:00:00+00:00"],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+                *slot.lock().unwrap() = Some(execution.id);
+            }
+            .boxed()
+        },
+    );
+
+    let refused = delete_batch(&state, &run_id).await;
+
+    assert!(!refused.success, "the delete must be refused");
+    assert_eq!(
+        refused.error_code.as_deref(),
+        Some("batch_child_checkout_held"),
+        "{:?}",
+        refused.error
+    );
+    assert_eq!(refused.error_params.get("executions"), None);
+    let error = refused.error.unwrap_or_default();
+    let holder = launched.lock().unwrap().clone().expect("the hook ran");
+    assert!(error.contains(&holder), "{error}");
+    assert!(!error.contains("cancel"), "{error}");
+    assert_eq!(
+        stored(&state, &children[0]).await.workflow_run_id,
+        Some(run_id)
+    );
 }
 
 /// KT-2209 — a batch delete applies the rule of the delete of one discussion:
@@ -527,7 +660,7 @@ async fn deleting_a_batch_whose_child_holds_unsaved_work_is_refused_before_anyth
 
     let refused = delete_batch(&state, &run_id).await;
     assert!(!refused.success, "the batch delete was not refused");
-    assert_eq!(refused.error_code.as_deref(), Some("conflict"));
+    assert_refused_as(&refused, "batch_child_unsaved_work", Some("Busy child"));
     let error = refused.error.unwrap_or_default();
     assert!(
         error.contains("«Busy child»"),
@@ -578,11 +711,31 @@ async fn deleting_a_batch_whose_child_agent_still_runs_is_refused() {
 
     let refused = delete_batch(&state, &run_id).await;
     assert!(!refused.success);
+    // KT-2270 — the code's sentence names the child too, in the person's language.
+    assert_refused_as(&refused, "batch_child_running", Some("Running child"));
     let error = refused.error.unwrap_or_default();
     assert!(
         error.contains("«Running child»") && error.contains("still running"),
         "{error}"
     );
+    // A child without a title is named by the start of its id.
+    let untitled = children[0].clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE discussions SET title = '' WHERE id = ?1",
+                [&untitled],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let short: String = children[0].chars().take(8).collect();
+    let refused = delete_batch(&state, &run_id).await;
+    assert_refused_as(&refused, "batch_child_running", Some(&short));
+    let error = refused.error.unwrap_or_default();
+    assert!(error.contains(&format!("«{short}»")), "{error}");
     assert!(!running.token.is_cancelled(), "nothing was cancelled");
     assert_eq!(discussion_count(&state).await, 2);
     for child in &children {
@@ -977,6 +1130,11 @@ async fn work_started_after_the_first_check_refuses_the_batch_delete() {
             Some("batch_child_running"),
             "{work:?}"
         );
+        assert_eq!(
+            refused.error_params.get("child").map(String::as_str),
+            Some("Late child"),
+            "{work:?}"
+        );
         let error = refused.error.unwrap_or_default();
         assert!(
             error.contains("«Late child»") && error.contains(super::crud::CHILD_AGENT_RUNNING),
@@ -1074,6 +1232,19 @@ async fn deleting_a_batch_keeps_a_childs_branch_with_unique_commits_and_says_so(
         "{:?}",
         deleted.kept_branches
     );
+    // KT-2270 — the same branch, its reason as a code with the commit.
+    let head = run_git(repo.path(), &["rev-parse", &branch]);
+    assert_eq!(deleted.kept.len(), 1, "{:?}", deleted.kept);
+    let kept = &deleted.kept[0];
+    assert_eq!(kept.kind, BatchDeleteKeptKind::Branch);
+    assert_eq!(kept.branch.as_deref(), Some(branch.as_str()));
+    assert_eq!(kept.detail, deleted.kept_branches[0]);
+    match &kept.reason {
+        BatchDeleteKeptReason::UnmergedCommit { commit } => {
+            assert!(head.starts_with(commit.as_str()), "{commit} is not {head}")
+        }
+        other => panic!("{other:?}"),
+    }
     assert!(!worktree.exists(), "{path} stays");
     assert!(branch_exists(repo.path(), &branch));
     assert_main_checkout_untouched(repo.path(), &feature);
@@ -1273,6 +1444,11 @@ async fn retrying_an_isolated_batch_whose_base_is_gone_is_refused() {
         crate::api::workflows::retry_batch_run(State(state.clone()), axum::extract::Path(run_id))
             .await;
     assert!(!response.0.success);
+    // KT-2270 — coded: the interface words it in its own language.
+    assert_eq!(
+        response.0.error_code.as_deref(),
+        Some("isolated_base_unresolved")
+    );
     let error = response.0.error.unwrap_or_default();
     assert!(error.contains("feature"), "{error}");
     assert_eq!(
@@ -1370,6 +1546,11 @@ async fn deleting_a_batch_whose_child_worktree_a_run_still_uses_is_refused() {
     )
     .await;
     assert!(!response.0.success, "the batch delete was not refused");
+    assert_eq!(
+        response.0.error_code.as_deref(),
+        Some("batch_child_worktree_in_use")
+    );
+    assert!(response.0.error_params.contains_key("child"));
     let error = response.0.error.unwrap_or_default();
     assert!(error.contains("run-busy"), "{error}");
     assert_eq!(discussion_count(&state).await, 2, "no child was deleted");
@@ -1718,7 +1899,11 @@ async fn a_batch_delete_refused_in_its_transaction_changes_nothing() {
     let refused = delete_batch(&state, &run_id).await;
 
     assert!(!refused.success);
-    assert_eq!(refused.error_code.as_deref(), Some("conflict"));
+    assert_refused_as(
+        &refused,
+        "batch_child_worktree_changed",
+        Some("Moved child"),
+    );
     let error = refused.error.unwrap_or_default();
     assert!(
         error.contains("«Moved child»") && error.contains("changed since"),
@@ -1809,6 +1994,7 @@ async fn a_worktree_attached_after_the_first_look_is_judged_before_the_delete() 
     let refused = delete_batch(&state, &run_id).await;
 
     assert!(!refused.success, "the dirty worktree was deleted");
+    assert_refused_as(&refused, "batch_child_unsaved_work", Some("Late worktree"));
     let error = refused.error.unwrap_or_default();
     assert!(error.contains("«Late worktree»"), "{error}");
     assert_eq!(discussion_count(&state).await, 1);
@@ -2406,6 +2592,416 @@ async fn two_children_sharing_one_worktree_have_it_removed_once() {
     assert!(!std::path::Path::new(&path).exists(), "the worktree stayed");
     assert!(!branch_exists(repo.path(), &branch), "the branch stayed");
     assert_no_worktree_left(repo.path());
+    assert_main_checkout_untouched(repo.path(), &feature);
+}
+
+/// Point `outside`'s row at `path`, as a same-slug reuse (KT-1811) or a
+/// re-attach records a worktree another discussion already has.
+async fn share_worktree(state: &AppState, outside: &str, path: &str) {
+    let (outside, path) = (outside.to_string(), path.to_string());
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE discussions SET workspace_path = ?2 WHERE id = ?1",
+                rusqlite::params![outside, path],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// What a batch delete says it kept of a worktree a discussion outside the
+/// batch shares: the sentence the delete of one discussion gives, and the
+/// same as a code naming that discussion. The worktree and its branch stay.
+fn assert_shared_worktree_kept(
+    deleted: &crate::api::workflows::DeletedBatchResponse,
+    path: &str,
+    branch: &str,
+    outside: &str,
+    repo: &std::path::Path,
+) {
+    assert_eq!(
+        deleted.kept_worktrees,
+        vec![format!(
+            "worktree kept at {path}: it is also the worktree of discussion(s) {outside}"
+        )]
+    );
+    assert!(
+        deleted.kept_branches.is_empty(),
+        "{:?}",
+        deleted.kept_branches
+    );
+    assert_eq!(
+        deleted.kept,
+        vec![BatchDeleteKept {
+            kind: BatchDeleteKeptKind::Worktree,
+            path: Some(path.to_string()),
+            branch: None,
+            reason: BatchDeleteKeptReason::SharedWorktree {
+                discussions: vec![outside.to_string()],
+            },
+            detail: deleted.kept_worktrees[0].clone(),
+        }]
+    );
+    assert!(
+        std::path::Path::new(path).exists(),
+        "the shared worktree went"
+    );
+    assert!(branch_exists(repo, branch), "its branch went");
+}
+
+/// KT-2270 — a child's worktree that a discussion outside the batch also
+/// names is kept, as the delete of one discussion keeps it, and the response
+/// says so with that discussion. It was kept silently.
+#[tokio::test]
+async fn deleting_a_batch_keeps_a_worktree_shared_outside_it_and_says_so() {
+    let (repo, _, feature) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let children = isolated_batch(&state, &["Shared child"], None).await;
+    let outside = isolated_batch(&state, &["Outside"], None).await.remove(0);
+    dispatch(&state, &children[0]).await;
+    let child = stored(&state, &children[0]).await;
+    let (path, branch) = (
+        child.workspace_path.expect("a worktree"),
+        child.worktree_branch.expect("a branch"),
+    );
+    share_worktree(&state, &outside, &path).await;
+    let run_id = run_of(&state, &children[0]).await;
+
+    let response = delete_batch(&state, &run_id).await;
+
+    let deleted = response
+        .data
+        .unwrap_or_else(|| panic!("{:?}", response.error));
+    assert_eq!(deleted.discussions_deleted, 1);
+    assert_shared_worktree_kept(&deleted, &path, &branch, &outside, repo.path());
+    assert_main_checkout_untouched(repo.path(), &feature);
+}
+
+/// KT-2270 — a discussion outside the batch that takes a child's worktree
+/// after the delete judged it keeps that worktree, and the response says so.
+#[tokio::test]
+async fn a_worktree_shared_during_a_batch_delete_is_kept_and_said() {
+    use futures::FutureExt;
+    let (repo, _, feature) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let children = isolated_batch(&state, &["Judged child"], None).await;
+    let outside = isolated_batch(&state, &["Late sharer"], None)
+        .await
+        .remove(0);
+    dispatch(&state, &children[0]).await;
+    let child = stored(&state, &children[0]).await;
+    let (path, branch) = (
+        child.workspace_path.expect("a worktree"),
+        child.worktree_branch.expect("a branch"),
+    );
+    let run_id = run_of(&state, &children[0]).await;
+    let (sharing, sharer, shared) = (state.clone(), outside.clone(), path.clone());
+    in_batch_delete(
+        &run_id,
+        super::crud::BatchDeletePhase::UnderStartLocks,
+        move || async move { share_worktree(&sharing, &sharer, &shared).await }.boxed(),
+    );
+
+    let response = delete_batch(&state, &run_id).await;
+
+    let deleted = response
+        .data
+        .unwrap_or_else(|| panic!("{:?}", response.error));
+    assert_eq!(deleted.discussions_deleted, 1);
+    assert_shared_worktree_kept(&deleted, &path, &branch, &outside, repo.path());
+    assert_main_checkout_untouched(repo.path(), &feature);
+}
+
+/// KT-2270 — a discussion that shared a child's worktree when the delete
+/// judged it, and left it before the removal, is not named: the worktree goes.
+#[tokio::test]
+async fn a_sharer_gone_before_the_removal_is_not_named_and_the_worktree_goes() {
+    use futures::FutureExt;
+    let (repo, _, feature) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let children = isolated_batch(&state, &["Left child"], None).await;
+    let outside = isolated_batch(&state, &["Leaving"], None).await.remove(0);
+    dispatch(&state, &children[0]).await;
+    let child = stored(&state, &children[0]).await;
+    let (path, branch) = (
+        child.workspace_path.expect("a worktree"),
+        child.worktree_branch.expect("a branch"),
+    );
+    share_worktree(&state, &outside, &path).await;
+    let run_id = run_of(&state, &children[0]).await;
+    let (leaving, sharer) = (state.clone(), outside.clone());
+    in_batch_delete(
+        &run_id,
+        super::crud::BatchDeletePhase::UnderStartLocks,
+        move || {
+            async move {
+                leaving
+                    .db
+                    .with_conn(move |conn| {
+                        conn.execute(
+                            "UPDATE discussions SET workspace_path = NULL WHERE id = ?1",
+                            [&sharer],
+                        )?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+            }
+            .boxed()
+        },
+    );
+
+    let response = delete_batch(&state, &run_id).await;
+
+    let deleted = response
+        .data
+        .unwrap_or_else(|| panic!("{:?}", response.error));
+    assert_eq!(deleted.discussions_deleted, 1);
+    assert!(deleted.kept.is_empty(), "{:?}", deleted.kept);
+    assert!(!std::path::Path::new(&path).exists(), "{path} stays");
+    assert!(!branch_exists(repo.path(), &branch), "{branch} stays");
+    assert_main_checkout_untouched(repo.path(), &feature);
+}
+
+/// KT-2270 — a child that leaves the batch between the delete's looks
+/// refuses it under the `batch_changed` code, which names no child.
+#[tokio::test]
+async fn a_batch_that_changes_during_its_delete_is_refused_as_changed() {
+    use futures::FutureExt;
+    let (repo, _, _) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let children = isolated_batch(&state, &["Staying", "Leaving the batch"], None).await;
+    let run_id = run_of(&state, &children[0]).await;
+    let (moving, child) = (state.clone(), children[1].clone());
+    in_batch_delete(
+        &run_id,
+        super::crud::BatchDeletePhase::BeforeStartLocks,
+        move || {
+            async move {
+                moving
+                    .db
+                    .with_conn(move |conn| {
+                        conn.execute(
+                            "UPDATE discussions SET workflow_run_id = NULL WHERE id = ?1",
+                            [&child],
+                        )?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+            }
+            .boxed()
+        },
+    );
+
+    let refused = delete_batch(&state, &run_id).await;
+
+    assert!(!refused.success);
+    assert_refused_as(&refused, "batch_changed", None);
+    assert_eq!(discussion_count(&state).await, 2);
+}
+
+/// KT-2270 — a child's worktree switched to another branch keeps that branch,
+/// under a code naming the discussion's own branch.
+#[tokio::test]
+async fn a_childs_worktree_on_another_branch_keeps_it_as_not_the_discussions() {
+    let (repo, _, feature) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let children = isolated_batch(&state, &["Switched child"], None).await;
+    dispatch(&state, &children[0]).await;
+    let child = stored(&state, &children[0]).await;
+    let (path, branch) = (
+        child.workspace_path.expect("a worktree"),
+        child.worktree_branch.expect("a branch"),
+    );
+    run_git(
+        std::path::Path::new(&path),
+        &["switch", "-q", "-c", "elsewhere"],
+    );
+    let run_id = run_of(&state, &children[0]).await;
+
+    let response = delete_batch(&state, &run_id).await;
+
+    let deleted = response
+        .data
+        .unwrap_or_else(|| panic!("{:?}", response.error));
+    assert_eq!(deleted.kept.len(), 1, "{:?}", deleted.kept);
+    let kept = &deleted.kept[0];
+    assert_eq!(kept.kind, BatchDeleteKeptKind::Branch);
+    assert_eq!(kept.branch.as_deref(), Some("elsewhere"));
+    assert_eq!(
+        kept.reason,
+        BatchDeleteKeptReason::NotTheDiscussionBranch {
+            expected: branch.clone()
+        }
+    );
+    assert!(!std::path::Path::new(&path).exists(), "{path} stays");
+    assert!(branch_exists(repo.path(), "elsewhere"));
+    assert_main_checkout_untouched(repo.path(), &feature);
+}
+
+/// KT-2270 — a child whose row names no branch keeps its worktree's branch,
+/// under the `no_own_branch` code.
+#[tokio::test]
+async fn a_child_naming_no_branch_keeps_its_worktrees_branch_as_not_its_own() {
+    let (repo, _, feature) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let children = isolated_batch(&state, &["Unnamed branch"], None).await;
+    dispatch(&state, &children[0]).await;
+    let child = stored(&state, &children[0]).await;
+    let (path, branch) = (
+        child.workspace_path.expect("a worktree"),
+        child.worktree_branch.expect("a branch"),
+    );
+    let id = children[0].clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE discussions SET worktree_branch = NULL WHERE id = ?1",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let run_id = run_of(&state, &children[0]).await;
+
+    let response = delete_batch(&state, &run_id).await;
+
+    let deleted = response
+        .data
+        .unwrap_or_else(|| panic!("{:?}", response.error));
+    assert_eq!(
+        deleted.kept,
+        vec![BatchDeleteKept {
+            kind: BatchDeleteKeptKind::Branch,
+            path: None,
+            branch: Some(branch.clone()),
+            reason: BatchDeleteKeptReason::NoOwnBranch,
+            detail: deleted.kept_branches[0].clone(),
+        }]
+    );
+    assert!(!std::path::Path::new(&path).exists(), "{path} stays");
+    assert!(branch_exists(repo.path(), &branch));
+    assert_main_checkout_untouched(repo.path(), &feature);
+}
+
+/// KT-2270 — a child's worktree written to after the delete judged it is
+/// kept with its work, under the `unsaved_work` code.
+#[tokio::test]
+async fn a_worktree_written_to_during_a_batch_delete_is_kept_as_unsaved_work() {
+    use futures::FutureExt;
+    let (repo, _, feature) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let children = isolated_batch(&state, &["Written child"], None).await;
+    dispatch(&state, &children[0]).await;
+    let child = stored(&state, &children[0]).await;
+    let (path, branch) = (
+        child.workspace_path.expect("a worktree"),
+        child.worktree_branch.expect("a branch"),
+    );
+    let run_id = run_of(&state, &children[0]).await;
+    let unsaved = std::path::Path::new(&path).join("unsaved.txt");
+    let written = unsaved.clone();
+    in_batch_delete(
+        &run_id,
+        super::crud::BatchDeletePhase::UnderStartLocks,
+        move || async move { std::fs::write(&written, "work").unwrap() }.boxed(),
+    );
+
+    let response = delete_batch(&state, &run_id).await;
+
+    let deleted = response
+        .data
+        .unwrap_or_else(|| panic!("{:?}", response.error));
+    assert_eq!(deleted.discussions_deleted, 1);
+    assert_eq!(
+        deleted.kept_worktrees.len(),
+        1,
+        "{:?}",
+        deleted.kept_worktrees
+    );
+    assert!(
+        deleted.kept_worktrees[0].starts_with(&format!("worktree kept at {path}: ")),
+        "{:?}",
+        deleted.kept_worktrees
+    );
+    assert_eq!(
+        deleted.kept,
+        vec![BatchDeleteKept {
+            kind: BatchDeleteKeptKind::Worktree,
+            path: Some(path.clone()),
+            branch: None,
+            reason: BatchDeleteKeptReason::UnsavedWork,
+            detail: deleted.kept_worktrees[0].clone(),
+        }]
+    );
+    assert!(unsaved.exists(), "the work went");
+    assert!(branch_exists(repo.path(), &branch), "its branch went");
+    assert_main_checkout_untouched(repo.path(), &feature);
+}
+
+/// KT-2270 — a child's branch another discussion names stays when its
+/// worktree goes, under the `branch_in_use` code.
+#[tokio::test]
+async fn deleting_a_batch_keeps_a_branch_another_discussion_names_as_in_use() {
+    let (repo, _, feature) = owner_checkout();
+    let state = state_with_project(repo.path()).await;
+    let children = isolated_batch(&state, &["Named child"], None).await;
+    let outside = isolated_batch(&state, &["Naming"], None).await.remove(0);
+    dispatch(&state, &children[0]).await;
+    let child = stored(&state, &children[0]).await;
+    let (path, branch) = (
+        child.workspace_path.expect("a worktree"),
+        child.worktree_branch.expect("a branch"),
+    );
+    let (naming, named) = (outside.clone(), branch.clone());
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE discussions SET worktree_branch = ?2 WHERE id = ?1",
+                rusqlite::params![naming, named],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let run_id = run_of(&state, &children[0]).await;
+
+    let response = delete_batch(&state, &run_id).await;
+
+    let deleted = response
+        .data
+        .unwrap_or_else(|| panic!("{:?}", response.error));
+    assert_eq!(deleted.discussions_deleted, 1);
+    assert!(
+        deleted.kept_worktrees.is_empty(),
+        "{:?}",
+        deleted.kept_worktrees
+    );
+    assert_eq!(
+        deleted.kept_branches,
+        vec![format!(
+            "branch kept: {branch} (the worktree of discussion {outside} names it)"
+        )]
+    );
+    assert_eq!(
+        deleted.kept,
+        vec![BatchDeleteKept {
+            kind: BatchDeleteKeptKind::Branch,
+            path: None,
+            branch: Some(branch.clone()),
+            reason: BatchDeleteKeptReason::BranchInUse,
+            detail: deleted.kept_branches[0].clone(),
+        }]
+    );
+    assert!(!std::path::Path::new(&path).exists(), "{path} stays");
+    assert!(branch_exists(repo.path(), &branch), "the named branch went");
     assert_main_checkout_untouched(repo.path(), &feature);
 }
 

@@ -16,7 +16,7 @@ import type { CollectionRowMarker, CollectionRowModel } from './CollectionRow';
 import type { CollectionSection, CollectionSectionTool } from './CollectionSection';
 import type { MenuItem } from './ui/Menu';
 import { useConfirm } from './ui/useConfirm';
-import type { Discussion, Project, Contact, BatchRunSummary, ExecutionDiscussionLink } from '../types/generated';
+import type { Discussion, Project, Contact, BatchRunSummary, ExecutionDiscussionLink, RunStatus } from '../types/generated';
 import type { MessageSearchHit } from '../types/generated';
 import { assistantConversations as assistantConversationsApi, projects as projectsApi } from '../lib/api';
 import { getProjectGroup, isBootstrapDisc, isBriefingDisc, isHiddenPath, isValidationDisc } from '../lib/constants';
@@ -162,6 +162,8 @@ const EMPTY_MODELS: Record<string, AgentIdentityModel> = {};
 const EMPTY_FLAGS: Record<string, boolean> = {};
 const EMPTY_LINKS: ExecutionDiscussionLink[] = [];
 const EMPTY_SUMMARIES: BatchRunSummary[] = [];
+/** KT-2270 — a batch run in one of these is not over, even with no child live this instant. */
+const RUN_NOT_OVER: ReadonlySet<RunStatus> = new Set<RunStatus>(['Pending', 'Running', 'WaitingApproval', 'WaitingQuota']);
 const NO_OP = () => {};
 
 const GLOBAL_GROUP = '__global__';
@@ -559,7 +561,7 @@ export function DiscussionSidebar({
       rowActions: disc => {
         const actions: MenuItem[] = [];
         if (isRunningDisc(disc) && onStopDiscussion && !disc.archived) {
-          actions.push({ id: 'stop', label: t('disc.stopAgent'), icon: <Square />, onSelect: () => onStopDiscussion(disc.id) });
+          actions.push({ id: 'stop', label: t('disc.stopAgent'), icon: <Square fill="currentColor" />, onSelect: () => onStopDiscussion(disc.id) });
         }
         actions.push({ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyId(disc.id) });
         if (onExport) actions.push({ id: 'export', label: t('disc.portability.export'), icon: <Download />, onSelect: () => onExport(disc.id) });
@@ -693,14 +695,30 @@ export function DiscussionSidebar({
           (summary?.batch_no_response ?? 0) > 0 ? `${summary?.batch_no_response}∅` : null,
         ].filter(Boolean).join(' · ');
         // While live, "running" and "queued" are told apart ("⏳ 3/23 · 5▶ · 15⏸").
-        const statusPill = isLive
+        // KT-2270 — a run not over yet stays "running"; one stopped before its end
+        // (by a person, a guard or a restart) is neither a success nor a failure.
+        const notOver = isLive || (terminalStatus !== undefined && RUN_NOT_OVER.has(terminalStatus));
+        const succeeded = terminalStatus === 'Success';
+        const stoppedAs = notOver ? null
+          : terminalStatus === 'Cancelled' ? t('disc.batchStopped')
+            : terminalStatus === 'StoppedByGuard' ? t('disc.batchGuardStopped')
+              : terminalStatus === 'Interrupted' ? t('disc.batchInterrupted') : null;
+        const statusPill = notOver
           ? `⏳ ${bg.done}/${bg.total}` + (bg.running > 0 ? ` · ${bg.running}▶` : '') + (bg.queued > 0 ? ` · ${bg.queued}⏸` : '')
-          : terminalStatus === 'Partial'
-            ? `⚠ ${summaryCompleted}/${summaryTotal}` + (terminalBreakdown ? ` · ${terminalBreakdown}` : '')
-            : terminalStatus === 'Failed'
-              ? `✕ 0/${summaryTotal}` + (terminalBreakdown ? ` · ${terminalBreakdown}` : '')
-              : bg.done === bg.total ? `✓ ${bg.total}/${bg.total}` : `${bg.done}/${bg.total}`;
-        const metaTone = isLive ? 'info' : terminalStatus === 'Partial' ? 'warning' : terminalStatus === 'Failed' ? 'danger' : 'success';
+          : stoppedAs
+            ? `■ ${summaryCompleted}/${summaryTotal} · ${stoppedAs}`
+            : terminalStatus === 'Partial'
+              ? `⚠ ${summaryCompleted}/${summaryTotal}` + (terminalBreakdown ? ` · ${terminalBreakdown}` : '')
+              : terminalStatus === 'Failed'
+                ? `✕ 0/${summaryTotal}` + (terminalBreakdown ? ` · ${terminalBreakdown}` : '')
+                : succeeded && bg.done === bg.total ? `✓ ${bg.total}/${bg.total}` : `${bg.done}/${bg.total}`;
+        // A guard's stop is amber, as in a run's detail; a person's or a restart's is grey,
+        // and so is a status not known yet (no summary, or one this page does not word).
+        const metaTone = notOver ? 'info'
+          : terminalStatus === 'StoppedByGuard' ? 'warning'
+            : stoppedAs ? 'neutral'
+              : terminalStatus === 'Partial' ? 'warning' : terminalStatus === 'Failed' ? 'danger'
+                : succeeded ? 'success' : 'neutral';
         const parentLabel = formatBatchParent(summary, t);
         const parentWorkflowId = summary?.parent_workflow_id ?? null;
         const discIds = bg.discs.map(d => d.id);
@@ -729,7 +747,8 @@ export function DiscussionSidebar({
         // refresh. A finished batch has nothing to stop.
         if (onStopBatch && (isLive || summary?.live_work === true || liveBatchRunIds.has(bg.runId))) {
           actions.push({
-            id: 'stop', label: t('disc.batchStopAction'), icon: <Square />,
+            // KT-2270 — the filled square the composer's Stop uses: an empty one reads as a checkbox.
+            id: 'stop', label: t('disc.batchStopAction'), icon: <Square fill="currentColor" />,
             onSelect: () => {
               void askConfirm({
                 title: t('disc.batchStopConfirmTitle', campaign.label),

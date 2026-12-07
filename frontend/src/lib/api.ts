@@ -152,6 +152,7 @@ import type {
   ExecScriptStatusRequest,
   WorkflowRun,
   BatchRunSummary,
+  BatchDeleteKept,
   BatchCompareDetails,
   CreateAdHocCompareRequest,
   CreateAdHocCompareResponse,
@@ -768,11 +769,13 @@ async function fetchAndParseSSE(
 
 // ─── Generic API wrapper ────────────────────────────────────────────────────
 
-interface ApiResponse<T> {
+export interface ApiResponse<T> {
   success: boolean;
   data: T | null;
   error: string | null;
   error_code?: string;
+  /** KT-2270 — the named values a coded error's sentence shows (a child's name, a time). */
+  error_params?: Record<string, string>;
   /** KT-2203 — what an import left to configure about connections. */
   connection_notes?: ConnectionImportNote[];
 }
@@ -3213,14 +3216,16 @@ export const workflows = {
    *  Returns the count of discussions actually deleted. */
   deleteBatchRun: (runId: string) =>
     // KT-2209 — `kept_worktrees` / `kept_branches` (absent when empty): each
-    // child worktree or branch left on disk, with why; `notes`: what releasing
-    // a child's finished task checkouts says otherwise.
+    // child worktree or branch left on disk, with why, in English; `kept`
+    // (KT-2270): the same items with their reason as a code; `notes`: what
+    // releasing a child's finished task checkouts says otherwise.
     api<{
       run_id: string;
       discussions_deleted: number;
       kept_worktrees?: string[];
       kept_branches?: string[];
       notes?: string[];
+      kept?: BatchDeleteKept[];
     }>('DELETE', `/workflow-runs/${runId}`),
   /** Re-run the durable agent+tier+connection matrix with today's model mapping. */
   retryBatchRun: (runId: string) =>

@@ -859,6 +859,7 @@ async fn a_release_that_keeps_a_branch_flags_its_note_as_branch_kept() {
     assert!(git(checkout, &["commit", "-m", "worker work"])
         .status
         .success());
+    let head = String::from_utf8(git(checkout, &["rev-parse", "HEAD"]).stdout).unwrap();
 
     let report =
         settle_discussion_executions_for_delete_notes(&fx.db, &fx.child, &Default::default())
@@ -868,7 +869,13 @@ async fn a_release_that_keeps_a_branch_flags_its_note_as_branch_kept() {
     assert_eq!(report.refusal, None);
     let notes = &report.notes;
     assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(notes[0].branch_kept, "{notes:?}");
+    // KT-2270 — the branch and its commit, for the batch delete's coded item.
+    let kept = notes[0].kept_branch.as_ref().expect("a kept branch");
+    assert_eq!(kept.branch, fx.branch);
+    assert!(
+        head.trim().starts_with(kept.commit.as_str()),
+        "{kept:?} vs {head}"
+    );
     assert!(notes[0].text.contains(&fx.branch), "{notes:?}");
     assert_eq!(
         report.released,
@@ -964,7 +971,12 @@ async fn a_batch_delete_refused_on_one_child_releases_no_other_childs_checkout()
     let refused = delete_batch(&fx.state, &run_id).await;
 
     assert!(!refused.success, "the delete must be refused");
-    assert_eq!(refused.error_code.as_deref(), Some("conflict"));
+    assert_batch_refused_as(&refused, "batch_child_task_execution");
+    // KT-2270 — how many executions to cancel, for the person's sentence.
+    assert_eq!(
+        refused.error_params.get("executions").map(String::as_str),
+        Some("1")
+    );
     let error = refused.error.unwrap_or_default();
     assert!(error.contains("cancel them first"), "{error}");
     assert!(!error.contains("were released"), "{error}");
@@ -972,6 +984,112 @@ async fn a_batch_delete_refused_on_one_child_releases_no_other_childs_checkout()
     assert_eq!(fx.workspace_row().await.0, "attached", "nothing released");
     assert!(discussion_exists(&fx.db, &fx.parent).await);
     assert!(discussion_exists(&fx.db, &room_b).await);
+}
+
+/// KT-2270 — a batch delete refused with `code`, naming its child with no path.
+fn assert_batch_refused_as(
+    refused: &crate::models::ApiResponse<crate::api::workflows::DeletedBatchResponse>,
+    code: &str,
+) {
+    assert_eq!(
+        refused.error_code.as_deref(),
+        Some(code),
+        "{:?}",
+        refused.error
+    );
+    let child = refused
+        .error_params
+        .get("child")
+        .expect("the child is named");
+    assert!(!child.contains('/'), "{child}");
+}
+
+/// KT-2270 — a finished task checkout too recent to release refuses the batch
+/// delete under `batch_child_checkout_held`.
+#[tokio::test]
+async fn a_batch_child_whose_task_checkout_cannot_be_released_yet_refuses_as_held() {
+    let fx = running_native_worker().await;
+    let eid = fx.exec_id.clone();
+    fx.db
+        .with_conn(move |conn| {
+            crate::db::orchestration::cancel_execution_tree(conn, &eid, "test", &backend_actor())
+        })
+        .await
+        .unwrap();
+    age_checkout(std::path::Path::new(&fx.path));
+    let run_id = batch_of(&fx.db, &[&fx.parent]).await;
+
+    let refused = delete_batch(&fx.state, &run_id).await;
+
+    assert!(!refused.success, "the delete must be refused");
+    assert_batch_refused_as(&refused, "batch_child_checkout_held");
+    // The time to delete again after, for the person's sentence.
+    let at = refused
+        .error_params
+        .get("retry_after")
+        .expect("a time to retry after");
+    let at = chrono::DateTime::parse_from_rfc3339(at).expect("an RFC 3339 time");
+    assert!(at > chrono::Utc::now(), "{at}");
+    assert!(discussion_exists(&fx.db, &fx.parent).await);
+    fx.assert_checkout_intact("README.md", "# t");
+}
+
+/// KT-2270 — an orphaned worker checkout holding work refuses the batch delete
+/// under `batch_child_orphan_checkout`.
+#[tokio::test]
+async fn a_batch_child_whose_orphaned_checkout_holds_work_refuses_as_orphan_checkout() {
+    let fx = running_native_worker().await;
+    fx.orphan_the_checkout().await;
+    fx.stop_orphan_runs().await;
+    std::fs::write(
+        std::path::Path::new(&fx.path).join("README.md"),
+        "# worker wip",
+    )
+    .unwrap();
+    let run_id = batch_of(&fx.db, &[&fx.child]).await;
+
+    let refused = delete_batch(&fx.state, &run_id).await;
+
+    assert!(!refused.success, "the delete must be refused");
+    assert_batch_refused_as(&refused, "batch_child_orphan_checkout");
+    assert!(discussion_exists(&fx.db, &fx.child).await);
+    fx.assert_checkout_intact("README.md", "# worker wip");
+}
+
+/// KT-2270 — a branch a child's release keeps comes back in the batch delete
+/// as a kept branch coded `unmerged_commit`, with the commit only it reaches.
+#[tokio::test]
+async fn a_branch_a_batch_childs_release_keeps_comes_back_as_an_unmerged_commit() {
+    let fx = running_native_worker().await;
+    fx.orphan_the_checkout().await;
+    fx.stop_orphan_runs().await;
+    let checkout = std::path::Path::new(&fx.path);
+    std::fs::write(checkout.join("work.txt"), "committed").unwrap();
+    assert!(git(checkout, &["add", "work.txt"]).status.success());
+    assert!(git(checkout, &["commit", "-m", "worker work"])
+        .status
+        .success());
+    let head = git_rev(checkout, "HEAD");
+    let run_id = batch_of(&fx.db, &[&fx.child]).await;
+
+    let response = delete_batch(&fx.state, &run_id).await;
+
+    let deleted = response
+        .data
+        .unwrap_or_else(|| panic!("{:?}", response.error));
+    let kept: Vec<_> = deleted
+        .kept
+        .iter()
+        .filter(|item| item.branch.as_deref() == Some(fx.branch.as_str()))
+        .collect();
+    assert_eq!(kept.len(), 1, "{:?}", deleted.kept);
+    assert_eq!(kept[0].kind, crate::models::BatchDeleteKeptKind::Branch);
+    let crate::models::BatchDeleteKeptReason::UnmergedCommit { commit } = &kept[0].reason else {
+        panic!("{:?}", kept[0].reason);
+    };
+    assert!(head.starts_with(commit.as_str()), "{commit} vs {head}");
+    assert!(deleted.notes.is_empty(), "{:?}", deleted.notes);
+    assert!(!checkout.exists(), "released");
 }
 
 /// KT-2209 — a refusal that comes once checkouts were released names each
@@ -1021,7 +1139,7 @@ async fn a_release_that_only_copies_ignored_files_is_no_kept_branch() {
 
     assert_eq!(report.refusal, None);
     assert_eq!(report.notes.len(), 1, "{:?}", report.notes);
-    assert!(!report.notes[0].branch_kept, "{:?}", report.notes);
+    assert!(report.notes[0].kept_branch.is_none(), "{:?}", report.notes);
     assert!(
         report.notes[0].text.contains("ignored files copied to"),
         "{:?}",

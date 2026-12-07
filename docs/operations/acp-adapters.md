@@ -50,7 +50,7 @@ the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs:5731-5759#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4130-4148#task_worker_route_policy]
 [src: file: backend/src/agents/runner.rs:5105#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:16040-16050#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:16103-16113#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:13643-13646#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:13706-13709#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:5885]
 [src: file: backend/src/agents/runner.rs:5989]
 [src: file: backend/src/api/discussions/streaming.rs:4851]
@@ -106,13 +106,13 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:14186-14237#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:14249-14300#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:11754-11764#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:11781-11791#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP

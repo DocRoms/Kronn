@@ -109,7 +109,7 @@ const mkBatchSummary = (over: Partial<BatchRunSummary> & { run_id: string }): Ba
   batch_completed: 1,
   batch_failed: 0,
   batch_no_response: 0,
-  status: 'Completed' as BatchRunSummary['status'],
+  status: 'Success',
   quick_prompt_id: null,
   quick_prompt_name: null,
   quick_prompt_icon: null,
@@ -930,6 +930,95 @@ describe('DiscussionSidebar — batch groups', () => {
     expect(runMeta()).toHaveTextContent('⏳');
   });
 
+  // KT-2270 — a batch that did not succeed never reads as a success. The
+  // capture: a batch of 3 stopped before any child answered read « 0/3 » in green.
+  const renderRunWith = async (status: BatchRunSummary['status']) => {
+    const summaries = [mkBatchSummary({
+      run_id: runId,
+      status,
+      batch_total: 3,
+      batch_completed: 0,
+      quick_prompt_name: 'Compare agents',
+    })];
+    render(
+      <DiscussionSidebar
+        {...baseProps}
+        projects={projects}
+        discussions={batchDiscs}
+        batchSummaries={summaries}
+      />
+    );
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+    return runMeta();
+  };
+
+  it.each([
+    ['Cancelled', 'neutral', '■ 0/3 · disc.batchStopped'],
+    ['StoppedByGuard', 'warning', '■ 0/3 · disc.batchGuardStopped'],
+    ['Interrupted', 'neutral', '■ 0/3 · disc.batchInterrupted'],
+  ] as const)('a batch %s says how it stopped, never a success tint (KT-2270)', async (status, tone, text) => {
+    const pill = await renderRunWith(status);
+    expect(pill).toHaveAttribute('data-tone', tone);
+    expect(pill).toHaveTextContent(text);
+    expect(pill.textContent).not.toContain('✓');
+  });
+
+  it.each(['Pending', 'Running', 'WaitingApproval', 'WaitingQuota'] as const)(
+    'a batch run still %s with no child live this instant reads as running, not done (KT-2270)',
+    async status => {
+      const pill = await renderRunWith(status);
+      expect(pill).toHaveAttribute('data-tone', 'info');
+      expect(pill).toHaveTextContent('⏳');
+      expect(pill.textContent).not.toContain('✓');
+    },
+  );
+
+  it('a failed batch keeps its failure pill (KT-2270)', async () => {
+    const pill = await renderRunWith('Failed');
+    expect(pill).toHaveAttribute('data-tone', 'danger');
+    expect(pill).toHaveTextContent('✕ 0/3');
+  });
+
+  // KT-2270 — every child answered (2/2), so only the run's status can tell a success.
+  it.each([
+    ['Interrupted', '■ 2/2 · disc.batchInterrupted', 'neutral'],
+    ['StoppedByGuard', '■ 2/2 · disc.batchGuardStopped', 'warning'],
+  ] as const)('a batch %s with every child answered is not green (KT-2270)', async (status, text, tone) => {
+    render(
+      <DiscussionSidebar
+        {...baseProps}
+        projects={projects}
+        discussions={batchDiscs}
+        batchSummaries={[mkBatchSummary({ run_id: runId, status, batch_total: 2, batch_completed: 2 })]}
+      />
+    );
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+    expect(runMeta()).toHaveAttribute('data-tone', tone);
+    expect(runMeta()).toHaveTextContent(text);
+    expect(runMeta().textContent).not.toContain('✓');
+  });
+
+  it('a batch whose status is not known yet is neither green nor ticked (KT-2270)', async () => {
+    render(
+      <DiscussionSidebar
+        {...baseProps}
+        projects={projects}
+        discussions={batchDiscs}
+        batchSummaries={[]}
+      />
+    );
+    await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
+    expect(runMeta()).toHaveAttribute('data-tone', 'neutral');
+    expect(runMeta()).toHaveTextContent('2/2');
+    expect(runMeta().textContent).not.toContain('✓');
+  });
+
+  it('a batch status this page does not word is neither green nor ticked (KT-2270)', async () => {
+    const pill = await renderRunWith('Archived' as unknown as BatchRunSummary['status']);
+    expect(pill).toHaveAttribute('data-tone', 'neutral');
+    expect(pill.textContent).not.toContain('✓');
+  });
+
   it('parent-workflow entry navigates via onNavigateWorkflow', async () => {
     const onNavigateWorkflow = vi.fn();
     const summaries = [mkBatchSummary({
@@ -1140,7 +1229,9 @@ describe('DiscussionSidebar — batch groups', () => {
     await waitFor(() => expect(projectsApi.discSources).toHaveBeenCalled());
 
     openBatchMenu();
-    expect(screen.getByRole('menuitem', { name: /disc\.batchStopAction/ })).toBeTruthy();
+    const stop = screen.getByRole('menuitem', { name: /disc\.batchStopAction/ });
+    // KT-2270 — the composer's filled stop square, not an empty box that reads as a checkbox.
+    expect(stop.querySelector('svg')).toHaveAttribute('fill', 'currentColor');
 
     const ended = [mkBatchSummary({ run_id: runId, quick_prompt_name: 'Compare agents' })];
     rerender(<DiscussionSidebar {...props} batchSummaries={ended} />);

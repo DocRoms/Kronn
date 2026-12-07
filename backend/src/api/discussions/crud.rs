@@ -1471,13 +1471,10 @@ async fn delete_discussion_and_worktree(
             if !crate::db::discussions::delete_discussion(conn, &did)? {
                 return Ok((DiscussionDelete::NotFound, None));
             }
-            let kept_worktree = own.as_ref().filter(|_| !sharers.is_empty()).map(|own| {
-                format!(
-                    "worktree kept at {}: it is also the worktree of discussion(s) {}",
-                    own.path,
-                    sharers.join(", ")
-                )
-            });
+            let kept_worktree = own
+                .as_ref()
+                .filter(|_| !sharers.is_empty())
+                .map(|own| BatchDeleteKept::shared_worktree_detail(&own.path, &sharers));
             let own = own
                 .filter(|_| sharers.is_empty())
                 .map(|own| (own, branch_users));
@@ -1509,13 +1506,6 @@ pub async fn delete_batch_run_and_worktrees(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
 ) -> Json<ApiResponse<crate::api::workflows::DeletedBatchResponse>> {
-    let conflict = |refusal| Json(ApiResponse::err_coded(ApiErrorCode::Conflict, refusal));
-    let running = |refusal| {
-        Json(ApiResponse::err_coded(
-            ApiErrorCode::BatchChildRunning,
-            refusal,
-        ))
-    };
     let internal = |error: String| Json(ApiResponse::err_coded(ApiErrorCode::Internal, error));
     if let Some((code, refusal)) = crate::api::workflows::batch_run_refusal(
         &state,
@@ -1536,7 +1526,7 @@ pub async fn delete_batch_run_and_worktrees(
         }
     };
     if let Some(refusal) = facts.live_agent(&state) {
-        return running(refusal);
+        return refusal.response(&[], &KeptAfterDelete::default());
     }
     #[cfg(test)]
     run_batch_delete_hook(&run_id, BatchDeletePhase::BeforeStartLocks).await;
@@ -1564,10 +1554,10 @@ pub async fn delete_batch_run_and_worktrees(
         }
     };
     if facts.children.iter().map(|child| &child.id).ne(ids.iter()) {
-        return conflict(BATCH_CHANGED.to_string());
+        return BatchRefusal::changed().response(&[], &KeptAfterDelete::default());
     }
     if let Some(refusal) = facts.live_agent(&state) {
-        return running(refusal);
+        return refusal.response(&[], &KeptAfterDelete::default());
     }
     let children: Vec<(String, String)> = facts
         .children
@@ -1577,7 +1567,7 @@ pub async fn delete_batch_run_and_worktrees(
     // The disk is judged off the connection and off the runtime, once.
     let judged = match tokio::task::spawn_blocking(move || facts.judge()).await {
         Ok(Ok(judged)) => judged,
-        Ok(Err(refusal)) => return conflict(refusal),
+        Ok(Err(refusal)) => return refusal.response(&[], &KeptAfterDelete::default()),
         Err(error) => return internal(format!("the worktree check failed: {error}")),
     };
     #[cfg(test)]
@@ -1588,7 +1578,14 @@ pub async fn delete_batch_run_and_worktrees(
         match crate::api::orchestration::delete_release_preview(&state.db, id).await {
             Ok(preview) => {
                 if let Some(refusal) = preview.refusal {
-                    return conflict(child_refusal(title, &refusal));
+                    return BatchRefusal::child(
+                        ApiErrorCode::BatchChildTaskExecution,
+                        id,
+                        title,
+                        &refusal,
+                    )
+                    .with("executions", preview.unfinished)
+                    .response(&[], &KeptAfterDelete::default());
                 }
                 if preview.releases {
                     releasing.push((id.clone(), title.clone()));
@@ -1631,18 +1628,27 @@ pub async fn delete_batch_run_and_worktrees(
                         .map(|checkout| format!("{checkout} («{short}»)")),
                 );
                 for note in report.notes {
-                    if note.branch_kept {
-                        kept.branches.push(note.text);
-                    } else {
-                        kept.notes.push(note.text);
+                    match note.kept_branch {
+                        Some(branch) => kept.keep(BatchDeleteKept::branch(
+                            Some(branch.branch),
+                            BatchDeleteKeptReason::UnmergedCommit {
+                                commit: branch.commit,
+                            },
+                            note.text,
+                        )),
+                        None => kept.notes.push(note.text),
                     }
                 }
                 if let Some(refusal) = report.refusal {
-                    return conflict(after_releases(
-                        child_refusal(title, &refusal),
-                        &released,
-                        &kept,
-                    ));
+                    let code = settle_refusal_code(&refusal);
+                    let mut refused = BatchRefusal::child(code, id, title, &refusal);
+                    if code == ApiErrorCode::BatchChildTaskExecution {
+                        refused = refused.with("executions", report.unfinished);
+                    }
+                    if let Some(at) = crate::api::orchestration::retry_after(&refusal) {
+                        refused = refused.with("retry_after", at);
+                    }
+                    return refused.response(&released, &kept);
                 }
             }
             Err(error) => {
@@ -1660,7 +1666,7 @@ pub async fn delete_batch_run_and_worktrees(
         .await
     {
         Ok(Ok(judged)) => judged,
-        Ok(Err(refusal)) => return conflict(after_releases(refusal, &released, &kept)),
+        Ok(Err(refusal)) => return refusal.response(&released, &kept),
         Err(error) => {
             return internal(after_releases(
                 format!("this batch cannot be checked before its delete: {error}"),
@@ -1669,6 +1675,8 @@ pub async fn delete_batch_run_and_worktrees(
             ))
         }
     };
+    #[cfg(test)]
+    run_batch_delete_hook(&run_id, BatchDeletePhase::BeforeTransaction).await;
     let deleted =
         crate::api::workflows::delete_batch_run_reading(&state, run_id, move |conn, ids| {
             WorktreesOfDeleted::read(conn, ids, &judged)
@@ -1677,24 +1685,25 @@ pub async fn delete_batch_run_and_worktrees(
     drop(start_locks);
     match deleted {
         Ok((summary, worktrees)) => {
-            let removed = worktrees.remove(&state.db).await;
-            kept.worktrees.extend(removed.worktrees);
-            kept.branches.extend(removed.branches);
+            for removed in worktrees.remove(&state.db).await.items {
+                kept.keep(removed);
+            }
             crate::api::workflows::deleted_batch_response(Ok(crate::api::workflows::DeletedBatch {
                 summary,
                 kept_worktrees: kept.worktrees,
                 kept_branches: kept.branches,
                 notes: kept.notes,
+                kept: kept.items,
             }))
         }
-        Err(error) if error.is::<BatchDeleteRefused>() => {
-            conflict(after_releases(error.to_string(), &released, &kept))
-        }
-        Err(error) => Json(ApiResponse::err(after_releases(
-            format!("Failed to delete batch: {error}"),
-            &released,
-            &kept,
-        ))),
+        Err(error) => match error.downcast::<BatchDeleteRefused>() {
+            Ok(BatchDeleteRefused(refusal)) => refusal.response(&released, &kept),
+            Err(error) => Json(ApiResponse::err(after_releases(
+                format!("Failed to delete batch: {error}"),
+                &released,
+                &kept,
+            ))),
+        },
     }
 }
 
@@ -1754,9 +1763,12 @@ fn discussion_cancel_keys(conn: &rusqlite::Connection, id: &str) -> anyhow::Resu
     Ok(keys)
 }
 
-/// The first child (title, its cancel keys) whose work is live: a token
+/// The first child (name, its cancel keys) whose work is live: a token
 /// registered under one of its keys, or an agent runtime registered under one.
-fn live_agent_refusal(state: &AppState, children: &[(String, Vec<String>)]) -> Option<String> {
+fn live_agent_refusal(
+    state: &AppState,
+    children: &[(String, Vec<String>)],
+) -> Option<BatchRefusal> {
     let tokens = state
         .cancel_registry
         .lock()
@@ -1771,7 +1783,9 @@ fn live_agent_refusal(state: &AppState, children: &[(String, Vec<String>)]) -> O
             keys.iter()
                 .any(|key| tokens.contains_key(key) || runtimes.contains(key))
         })
-        .map(|(title, _)| child_refusal(title, CHILD_AGENT_RUNNING))
+        .map(|(name, _)| {
+            BatchRefusal::named(ApiErrorCode::BatchChildRunning, name, CHILD_AGENT_RUNNING)
+        })
 }
 
 /// KT-2209 — where a test hook runs in a batch delete.
@@ -1783,6 +1797,8 @@ pub(crate) enum BatchDeletePhase {
     /// Under the start locks, after the last live and disk checks, before
     /// anything is released, cancelled or deleted.
     UnderStartLocks,
+    /// Once the checkouts are released, before the deleting transaction.
+    BeforeTransaction,
 }
 
 #[cfg(test)]
@@ -1806,11 +1822,11 @@ async fn run_batch_delete_hook(run_id: &str, phase: BatchDeletePhase) {
 /// KT-2209 — the deleting transaction refused: something changed in a child
 /// since the handler's checks. Nothing was deleted.
 #[derive(Debug)]
-struct BatchDeleteRefused(String);
+struct BatchDeleteRefused(BatchRefusal);
 
 impl std::fmt::Display for BatchDeleteRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.0.text)
     }
 }
 
@@ -1823,12 +1839,92 @@ fn child_refusal(title: &str, reason: &str) -> String {
     format!("«{title}» cannot be deleted: {reason}")
 }
 
+/// KT-2270 — how a refusal names a child: its title, or the start of its id
+/// when it has none.
+fn child_name(id: &str, title: &str) -> String {
+    match title.trim() {
+        "" => id.chars().take(8).collect(),
+        title => title.chars().take(60).collect(),
+    }
+}
+
+/// KT-2270 — a batch delete's refusal: a code the interface words, with the
+/// child it names, and the English sentence for agents.
+#[derive(Debug)]
+struct BatchRefusal {
+    code: ApiErrorCode,
+    child: Option<String>,
+    text: String,
+    /// The other values its sentence shows: a time to retry after, a count.
+    params: std::collections::BTreeMap<String, String>,
+}
+
+impl BatchRefusal {
+    fn named(code: ApiErrorCode, name: &str, reason: &str) -> Self {
+        Self {
+            code,
+            text: child_refusal(name, reason),
+            child: Some(name.to_string()),
+            params: Default::default(),
+        }
+    }
+
+    fn with(mut self, name: &str, value: impl ToString) -> Self {
+        self.params.insert(name.to_string(), value.to_string());
+        self
+    }
+
+    fn child(code: ApiErrorCode, id: &str, title: &str, reason: &str) -> Self {
+        Self::named(code, &child_name(id, title), reason)
+    }
+
+    fn changed() -> Self {
+        Self {
+            code: ApiErrorCode::BatchChanged,
+            child: None,
+            text: BATCH_CHANGED.to_string(),
+            params: Default::default(),
+        }
+    }
+
+    /// The response, with how many task checkouts went before it.
+    fn response<T: serde::Serialize>(
+        self,
+        released: &[String],
+        kept: &KeptAfterDelete,
+    ) -> Json<ApiResponse<T>> {
+        let mut params = self.params;
+        if let Some(child) = self.child {
+            params.insert("child".to_string(), child);
+        }
+        if !released.is_empty() {
+            params.insert("released".to_string(), released.len().to_string());
+        }
+        let text = after_releases(self.text, released, kept);
+        Json(ApiResponse::err_coded(self.code, text).with_error_params(params))
+    }
+}
+
+/// The code of a refusal the release of a child's task checkouts gave.
+fn settle_refusal_code(refusal: &str) -> ApiErrorCode {
+    use crate::api::orchestration::{ORPHAN_HOLDS_WORK, UNFINISHED_EXECUTIONS};
+    if refusal.starts_with(UNFINISHED_EXECUTIONS) {
+        ApiErrorCode::BatchChildTaskExecution
+    } else if refusal.starts_with(ORPHAN_HOLDS_WORK) {
+        ApiErrorCode::BatchChildOrphanCheckout
+    } else {
+        ApiErrorCode::BatchChildCheckoutHeld
+    }
+}
+
 /// KT-2209 — one child of a batch about to be deleted, as read from its row.
 struct BatchChild {
     id: String,
     title: String,
     /// Its own worktree, if it has one that is no task execution's checkout.
     own: Option<OwnWorktree>,
+    /// Its worktree when it is a task checkout instead.
+    task_checkout: Option<String>,
     /// The keys its live work would be registered under: an agent or a
     /// command found under one may write in `own`.
     cancel_keys: Vec<String>,
@@ -1861,6 +1957,7 @@ impl BatchDeleteFacts {
         for (id, title) in rows {
             children.push(BatchChild {
                 own: own_worktree_of(conn, &id)?,
+                task_checkout: task_checkout_of(conn, &id)?,
                 cancel_keys: discussion_cancel_keys(conn, &id)?,
                 id,
                 title,
@@ -1882,11 +1979,16 @@ impl BatchDeleteFacts {
     /// A child whose agent or command still runs: its worktree is never
     /// judged, nor removed, while a process may be writing in it. The person
     /// stops the batch, then deletes it.
-    fn live_agent(&self, state: &AppState) -> Option<String> {
+    fn live_agent(&self, state: &AppState) -> Option<BatchRefusal> {
         let children: Vec<(String, Vec<String>)> = self
             .children
             .iter()
-            .map(|child| (child.title.clone(), child.cancel_keys.clone()))
+            .map(|child| {
+                (
+                    child_name(&child.id, &child.title),
+                    child.cancel_keys.clone(),
+                )
+            })
             .collect();
         live_agent_refusal(state, &children)
     }
@@ -1895,17 +1997,12 @@ impl BatchDeleteFacts {
     /// workflow run still works in it, or it holds unsaved work. One worktree
     /// another discussion shares is kept whatever it holds; one two children
     /// share is judged and removed once. Runs git: blocking.
-    fn judge(self) -> Result<JudgedBatch, String> {
+    fn judge(self) -> Result<JudgedBatch, BatchRefusal> {
         let batch: std::collections::HashSet<String> =
             self.children.iter().map(|child| child.id.clone()).collect();
         let mut judged = JudgedBatch {
             children: Vec::new(),
             active_run_ids: self.active_runs.iter().map(|(id, _)| id.clone()).collect(),
-            worktree_row_ids: self
-                .worktree_rows
-                .iter()
-                .map(|(id, _)| id.clone())
-                .collect(),
         };
         let mut removed: Vec<String> = Vec::new();
         for child in self.children {
@@ -1913,6 +2010,7 @@ impl BatchDeleteFacts {
                 id: child.id.clone(),
                 own: None,
                 own_path: child.own.as_ref().map(|own| own.path.clone()),
+                task_checkout: child.task_checkout.clone(),
                 orphans: Vec::new(),
             };
             if let Some(own) = child.own {
@@ -1921,7 +2019,9 @@ impl BatchDeleteFacts {
                     .iter()
                     .find(|(_, path)| same_worktree(path, &own.path))
                 {
-                    return Err(child_refusal(
+                    return Err(BatchRefusal::child(
+                        ApiErrorCode::BatchChildWorktreeInUse,
+                        &child.id,
                         &child.title,
                         &format!(
                             "workflow run {run} is still working in its worktree. Retry once it has finished."
@@ -1934,9 +2034,24 @@ impl BatchDeleteFacts {
                         && same_worktree(path, &own.path)
                 });
                 let twin = removed.iter().any(|path| same_worktree(path, &own.path));
-                if !shared && !twin {
-                    if let Some(reason) = unsaved_work_refusal(&own) {
-                        return Err(child_refusal(&child.title, &reason));
+                if !twin {
+                    // Shared, it is kept whatever it holds, unless its sharers go before
+                    // the removal looks again (KT-2270).
+                    if !shared {
+                        if let Some(verdict) = unsaved_work_verdict(&own) {
+                            let code = match verdict {
+                                UnsavedVerdict::Work(_) => ApiErrorCode::BatchChildUnsavedWork,
+                                UnsavedVerdict::Unreadable(_) => {
+                                    ApiErrorCode::BatchChildWorktreeUnreadable
+                                }
+                            };
+                            return Err(BatchRefusal::child(
+                                code,
+                                &child.id,
+                                &child.title,
+                                verdict.text(),
+                            ));
+                        }
                     }
                     removed.push(own.path.clone());
                     verdict.own = Some(own);
@@ -1959,12 +2074,13 @@ const DISCUSSION_WORKTREES: &str = "SELECT id, workspace_path FROM discussions
 /// KT-2209 — one child as the batch delete judged it under the locks.
 struct JudgedChild {
     id: String,
-    /// Its worktree, to remove once its row is gone: `None` when it has none,
-    /// another discussion outside the batch shares it, or an earlier child of
-    /// the batch is removing the same one.
+    /// Its worktree, removed once its row is gone unless a discussion still names
+    /// it; `None` without one, or when an earlier child removes the same one.
     own: Option<OwnWorktree>,
     /// The worktree its row named when judged.
     own_path: Option<String>,
+    /// Its task checkout when judged: once released, its row still names it.
+    task_checkout: Option<String>,
     /// Its orphaned checkouts' paths once the release ran: none holds work.
     orphans: Vec<String>,
 }
@@ -1974,7 +2090,6 @@ struct JudgedChild {
 struct JudgedBatch {
     children: Vec<JudgedChild>,
     active_run_ids: std::collections::HashSet<String>,
-    worktree_row_ids: std::collections::HashSet<String>,
 }
 
 impl JudgedBatch {
@@ -1985,7 +2100,7 @@ impl JudgedBatch {
         mut self,
         db: &crate::db::Database,
         children: &[(String, String)],
-    ) -> anyhow::Result<Result<Self, String>> {
+    ) -> anyhow::Result<Result<Self, BatchRefusal>> {
         let lookup = children.to_vec();
         let orphans = db
             .with_conn(move |conn| {
@@ -2007,12 +2122,14 @@ impl JudgedBatch {
         let held = tokio::task::spawn_blocking({
             let orphans = orphans.clone();
             move || {
-                orphans.iter().find_map(|(_, title, paths)| {
+                orphans.iter().find_map(|(id, title, paths)| {
                     paths
                         .iter()
                         .find(|path| crate::core::scanner::resolve_host_path(path).exists())
                         .map(|path| {
-                            child_refusal(
+                            BatchRefusal::child(
+                                ApiErrorCode::BatchChildOrphanCheckout,
+                                id,
                                 title,
                                 &format!(
                                     "an orphaned worker checkout still holds work at {path}: retry once it is saved or released"
@@ -2023,7 +2140,14 @@ impl JudgedBatch {
             }
         })
         .await
-        .unwrap_or_else(|error| Some(format!("the orphaned checkout check failed: {error}")));
+        .unwrap_or_else(|error| {
+            Some(BatchRefusal {
+                code: ApiErrorCode::Internal,
+                child: None,
+                text: format!("the orphaned checkout check failed: {error}"),
+                params: Default::default(),
+            })
+        });
         if let Some(refusal) = held {
             return Ok(Err(refusal));
         }
@@ -2058,16 +2182,19 @@ impl WorktreesOfDeleted {
         ids: &[String],
         judged: &JudgedBatch,
     ) -> anyhow::Result<Self> {
-        let refuse = |id: &str, reason: &str| -> anyhow::Error {
+        let refusal = |code: ApiErrorCode, id: &str, reason: &str| -> BatchRefusal {
             let title: String = conn
                 .query_row("SELECT title FROM discussions WHERE id = ?1", [id], |row| {
                     row.get(0)
                 })
-                .unwrap_or_else(|_| id.to_string());
-            BatchDeleteRefused(child_refusal(&title, reason)).into()
+                .unwrap_or_default();
+            BatchRefusal::child(code, id, &title, reason)
+        };
+        let refuse = |code: ApiErrorCode, id: &str, reason: &str| -> anyhow::Error {
+            BatchDeleteRefused(refusal(code, id, reason)).into()
         };
         if judged.children.iter().map(|child| &child.id).ne(ids.iter()) {
-            return Err(BatchDeleteRefused(BATCH_CHANGED.to_string()).into());
+            return Err(BatchDeleteRefused(BatchRefusal::changed()).into());
         }
         // The folders of the batch's worktrees: a row naming one of them is
         // the same worktree, however it spells the path.
@@ -2078,10 +2205,16 @@ impl WorktreesOfDeleted {
             }
         }
         for child in &judged.children {
-            if let Some(reason) =
-                crate::db::orchestration::discussion_delete_blocker(conn, &child.id)?
+            if let Some((reason, unfinished)) =
+                crate::db::orchestration::discussion_delete_blockers(conn, &child.id)?
             {
-                return Err(refuse(&child.id, &reason));
+                // Finished executions that only hold a checkout leave nothing to cancel.
+                let refused = match unfinished {
+                    0 => refusal(ApiErrorCode::BatchChildCheckoutHeld, &child.id, &reason),
+                    count => refusal(ApiErrorCode::BatchChildTaskExecution, &child.id, &reason)
+                        .with("executions", count),
+                };
+                return Err(BatchDeleteRefused(refused).into());
             }
             for orphan in
                 crate::db::discussion_workspaces::orphaned_checkouts_of_discussion(conn, &child.id)?
@@ -2089,6 +2222,7 @@ impl WorktreesOfDeleted {
                 let path = orphan.canonical_path.unwrap_or_default();
                 if !child.orphans.contains(&path) {
                     return Err(refuse(
+                        ApiErrorCode::BatchChildOrphanCheckout,
                         &child.id,
                         &format!(
                             "an orphaned worker checkout appeared at {path} since the delete's check: retry"
@@ -2096,9 +2230,13 @@ impl WorktreesOfDeleted {
                     ));
                 }
             }
-            let own = own_worktree_of(conn, &child.id)?.map(|own| own.path);
+            // The release removed the rows that made its task checkout one.
+            let own = own_worktree_of(conn, &child.id)?
+                .map(|own| own.path)
+                .filter(|path| child.task_checkout.as_ref() != Some(path));
             if own != child.own_path {
                 return Err(refuse(
+                    ApiErrorCode::BatchChildWorktreeChanged,
                     &child.id,
                     "its worktree changed since the delete's check: retry",
                 ));
@@ -2124,6 +2262,7 @@ impl WorktreesOfDeleted {
             }
             if let Some(index) = in_folder(&path) {
                 return Err(refuse(
+                    ApiErrorCode::BatchChildWorktreeInUse,
                     &judged.children[index].id,
                     &format!(
                         "workflow run {run} started in its worktree since the delete's check. Retry once it has finished."
@@ -2131,24 +2270,13 @@ impl WorktreesOfDeleted {
                 ));
             }
         }
-        // A discussion outside the batch that took a batch worktree since the
-        // check shares it: that worktree is kept.
-        let mut shared = std::collections::HashSet::new();
-        for (id, path) in pairs(DISCUSSION_WORKTREES)? {
-            if judged.worktree_row_ids.contains(&id) || ids.contains(&id) {
-                continue;
-            }
-            if let Some(index) = in_folder(&path) {
-                shared.insert(index);
-            }
-        }
+        // A worktree a discussion outside the batch names is kept: the removal
+        // reads the rows again once the batch's are gone (KT-2270).
         Ok(Self(
             judged
                 .children
                 .iter()
-                .enumerate()
-                .filter(|(index, _)| !shared.contains(index))
-                .filter_map(|(_, child)| child.own.clone().map(|own| (child.id.clone(), own)))
+                .filter_map(|child| child.own.clone().map(|own| (child.id.clone(), own)))
                 .collect(),
         ))
     }
@@ -2179,13 +2307,21 @@ impl WorktreesOfDeleted {
                 Ok((rows, branch_users))
             })
             .await;
+        let kept_all =
+            |kept: &mut KeptAfterDelete, owned: Vec<(String, OwnWorktree)>, why: &str| {
+                for (_, own) in owned {
+                    let detail = format!("worktree kept at {}: {why}", own.path);
+                    kept.keep(BatchDeleteKept::worktree(
+                        own.path,
+                        BatchDeleteKeptReason::Other,
+                        detail,
+                    ));
+                }
+            };
         let (rows, branch_users) = match named {
             Ok(named) => named,
             Err(error) => {
-                for (_, own) in self.0 {
-                    kept.worktrees
-                        .push(format!("worktree kept at {}: {error}", own.path));
-                }
+                kept_all(&mut kept, self.0, &error.to_string());
                 return kept;
             }
         };
@@ -2204,22 +2340,26 @@ impl WorktreesOfDeleted {
                     .collect::<Vec<_>>()
             }
         })
-        .await
-        .unwrap_or_else(|_| vec![vec!["(the check failed)".to_string()]; owned.len()]);
+        .await;
+        let sharers = match sharers {
+            Ok(sharers) => sharers,
+            Err(error) => {
+                kept_all(
+                    &mut kept,
+                    owned,
+                    &format!("the check of the discussions sharing it failed: {error}"),
+                );
+                return kept;
+            }
+        };
         for (((id, own), sharers), branch_users) in owned.into_iter().zip(sharers).zip(branch_users)
         {
             if !sharers.is_empty() {
-                kept.worktrees.push(format!(
-                    "worktree kept at {}: it is also the worktree of discussion(s) {}",
-                    own.path,
-                    sharers.join(", ")
-                ));
+                kept.keep(BatchDeleteKept::shared_worktree(own.path, sharers));
                 continue;
             }
-            match remove_own_worktree(&id, own, branch_users).await {
-                Some(note) if note.starts_with(BRANCH_KEPT) => kept.branches.push(note),
-                Some(note) => kept.worktrees.push(note),
-                None => {}
+            if let Some(item) = remove_own_worktree_kept(&id, own, branch_users).await {
+                kept.keep(item);
             }
         }
         kept
@@ -2238,6 +2378,19 @@ pub struct KeptAfterDelete {
     /// What the release of a child's finished task checkouts says that keeps
     /// no branch.
     pub notes: Vec<String>,
+    /// KT-2270 — each worktree and branch above, its reason as a code.
+    pub items: Vec<BatchDeleteKept>,
+}
+
+impl KeptAfterDelete {
+    /// Keep `item`, its English sentence in `worktrees` or `branches`.
+    fn keep(&mut self, item: BatchDeleteKept) {
+        match item.kind {
+            BatchDeleteKeptKind::Worktree => self.worktrees.push(item.detail.clone()),
+            BatchDeleteKeptKind::Branch => self.branches.push(item.detail.clone()),
+        }
+        self.items.push(item);
+    }
 }
 
 /// How [`remove_own_worktree`] says a branch, not a worktree, stayed.
@@ -2260,6 +2413,18 @@ impl OwnWorktree {
     /// The project's repository on this host.
     fn repo(&self) -> std::path::PathBuf {
         crate::core::scanner::resolve_host_path(&self.project_path)
+    }
+}
+
+/// The worktree of `id` when it is a task execution's checkout (KT-2270).
+fn task_checkout_of(conn: &rusqlite::Connection, id: &str) -> anyhow::Result<Option<String>> {
+    let path =
+        crate::db::discussions::get_discussion(conn, id)?.and_then(|disc| disc.workspace_path);
+    match path {
+        Some(path) if crate::db::orchestration::is_task_checkout(conn, id, &path)? => {
+            Ok(Some(path))
+        }
+        _ => Ok(None),
     }
 }
 
@@ -2423,6 +2588,26 @@ async fn unsaved_work_off_the_lock(own: Option<OwnWorktree>) -> Option<String> {
 /// Why `own` cannot go: uncommitted or ignored work in it or in its submodules,
 /// commits on its detached HEAD, or a state that cannot be read. Runs git: blocking.
 fn unsaved_work_refusal(own: &OwnWorktree) -> Option<String> {
+    unsaved_work_verdict(own).map(|verdict| verdict.text().to_string())
+}
+
+/// KT-2270 — what [`unsaved_work_refusal`] found: work a removal would lose,
+/// or a worktree whose state cannot be read.
+enum UnsavedVerdict {
+    Work(String),
+    Unreadable(String),
+}
+
+impl UnsavedVerdict {
+    fn text(&self) -> &str {
+        match self {
+            Self::Work(text) | Self::Unreadable(text) => text,
+        }
+    }
+}
+
+/// [`unsaved_work_refusal`], told apart.
+fn unsaved_work_verdict(own: &OwnWorktree) -> Option<UnsavedVerdict> {
     if own.review {
         return None;
     }
@@ -2442,15 +2627,16 @@ fn unsaved_work_refusal(own: &OwnWorktree) -> Option<String> {
         return None;
     }
     let path = &own.path;
-    crate::core::worktree::unsaved_work(&own.repo(), &checkout, path).unwrap_or_else(|error| {
+    match crate::core::worktree::unsaved_work(&own.repo(), &checkout, path) {
+        Ok(work) => work.map(UnsavedVerdict::Work),
         // A reftable repository: retrying changes nothing, the reason says what to do.
-        if error.contains(crate::core::lane_git::snapshot::REFTABLE_FORMAT) {
-            return Some(error);
+        Err(error) if error.contains(crate::core::lane_git::snapshot::REFTABLE_FORMAT) => {
+            Some(UnsavedVerdict::Unreadable(error))
         }
-        Some(format!(
+        Err(error) => Some(UnsavedVerdict::Unreadable(format!(
             "the state of the worktree {path} cannot be read ({error}): check it, then retry"
-        ))
-    })
+        ))),
+    }
 }
 
 /// Remove `own` once its discussion is deleted; `Some` says where and why it, or its
@@ -2460,50 +2646,108 @@ async fn remove_own_worktree(
     own: OwnWorktree,
     branch_users: std::collections::BTreeMap<String, String>,
 ) -> Option<String> {
+    remove_own_worktree_kept(disc_id, own, branch_users)
+        .await
+        .map(|kept| kept.detail)
+}
+
+/// [`remove_own_worktree`], with what stays and its reason as a code (KT-2270).
+async fn remove_own_worktree_kept(
+    disc_id: &str,
+    own: OwnWorktree,
+    branch_users: std::collections::BTreeMap<String, String>,
+) -> Option<BatchDeleteKept> {
+    use crate::core::worktree::{UNMANAGED_WORKTREE, UNREGISTERED_WORKTREE};
+    use BatchDeleteKeptReason as Reason;
     let path = own.path.clone();
+    let users = branch_users.clone();
     let removed = tokio::task::spawn_blocking(move || {
         // Written to since the handler's check: the row is gone, the work stays.
-        if let Some(reason) = unsaved_work_refusal(&own) {
-            return Err(reason);
+        match unsaved_work_verdict(&own) {
+            Some(UnsavedVerdict::Work(reason)) => return Err((Reason::UnsavedWork, reason)),
+            Some(UnsavedVerdict::Unreadable(reason)) => {
+                return Err((Reason::UnreadableWorktree, reason))
+            }
+            None => {}
         }
         let checkout = crate::core::scanner::resolve_host_path(&own.path);
         if checkout.exists()
             && crate::core::worktree::is_unregistered_managed_worktree(&own.repo(), &checkout)
         {
-            return Err(crate::core::worktree::UNREGISTERED_WORKTREE.to_string());
+            return Err((
+                Reason::UnregisteredWorktree,
+                UNREGISTERED_WORKTREE.to_string(),
+            ));
         }
         if checkout.exists()
-            && !crate::core::worktree::is_managed_discussion_worktree(&own.repo(), &checkout)?
+            && !crate::core::worktree::is_managed_discussion_worktree(&own.repo(), &checkout)
+                .map_err(|reason| (Reason::Other, reason))?
         {
-            return Err(crate::core::worktree::UNMANAGED_WORKTREE.to_string());
+            return Err((Reason::UnmanagedWorktree, UNMANAGED_WORKTREE.to_string()));
         }
-        if own.review {
-            return crate::core::worktree::remove_discussion_worktree(&own.repo(), &own.path, None)
-                .map(|()| crate::core::worktree::DeletedDiscussionBranch::NoBranch);
-        }
-        crate::core::worktree::remove_deleted_discussion_worktree(
-            &own.repo(),
-            &own.path,
-            own.branch.as_deref(),
-            &branch_users,
-        )
+        let removed = if own.review {
+            crate::core::worktree::remove_discussion_worktree(&own.repo(), &own.path, None)
+                .map(|()| crate::core::worktree::DeletedDiscussionBranch::NoBranch)
+        } else {
+            crate::core::worktree::remove_deleted_discussion_worktree(
+                &own.repo(),
+                &own.path,
+                own.branch.as_deref(),
+                &branch_users,
+            )
+        };
+        removed.map_err(|reason| {
+            let code = if reason == UNMANAGED_WORKTREE {
+                Reason::UnmanagedWorktree
+            } else if crate::core::worktree::holds_nested_repository(&reason) {
+                Reason::NestedRepository
+            } else {
+                Reason::Other
+            };
+            (code, reason)
+        })
     })
     .await
-    .unwrap_or_else(|error| Err(format!("the removal task failed: {error}")));
+    .unwrap_or_else(|error| Err((Reason::Other, format!("the removal task failed: {error}"))));
     match removed {
         Ok(crate::core::worktree::DeletedDiscussionBranch::Kept { branch, reason }) => {
             tracing::warn!("discussion {disc_id} deleted, its branch {branch} kept: {reason}");
-            Some(format!("{BRANCH_KEPT}{branch} ({reason})"))
+            use crate::core::worktree::{
+                not_the_discussion_branch, unmerged_commit, NO_OWN_BRANCH,
+            };
+            let code = if let Some(commit) = unmerged_commit(&reason) {
+                Reason::UnmergedCommit {
+                    commit: commit.to_string(),
+                }
+            } else if let Some(expected) = not_the_discussion_branch(&reason) {
+                Reason::NotTheDiscussionBranch {
+                    expected: expected.to_string(),
+                }
+            } else if reason == NO_OWN_BRANCH {
+                Reason::NoOwnBranch
+            } else if users.get(&branch) == Some(&reason) {
+                Reason::BranchInUse
+            } else {
+                Reason::Other
+            };
+            let detail = format!("{BRANCH_KEPT}{branch} ({reason})");
+            Some(BatchDeleteKept::branch(Some(branch), code, detail))
         }
         Ok(_) => None,
         // Stopped midway: the reason says what of the worktree is left.
-        Err(reason) if reason.starts_with(crate::core::worktree::PARTLY_REMOVED) => {
+        Err((_, reason)) if reason.starts_with(crate::core::worktree::PARTLY_REMOVED) => {
             tracing::warn!("discussion {disc_id} deleted, its worktree {path} {reason}");
-            Some(format!("worktree {path} {reason}"))
+            let detail = format!("worktree {path} {reason}");
+            Some(BatchDeleteKept::worktree(
+                path,
+                Reason::PartlyRemoved,
+                detail,
+            ))
         }
-        Err(reason) => {
+        Err((code, reason)) => {
             tracing::warn!("discussion {disc_id} deleted, its worktree {path} kept: {reason}");
-            Some(format!("worktree kept at {path}: {reason}"))
+            let detail = format!("worktree kept at {path}: {reason}");
+            Some(BatchDeleteKept::worktree(path, code, detail))
         }
     }
 }

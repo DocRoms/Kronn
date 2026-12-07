@@ -57,7 +57,7 @@
       },
       "run": {
         "exécutions?": 76,
-        "lancements?": 50
+        "lancements?": 49
       },
       "settings": {
         "configs?": 56,
@@ -870,7 +870,6 @@
       "qeActivateAll.title": ["e7da2608","term:quick-action:Quick Execs?"],
       "qeActivation.hint": ["c4aebe4c","term:quick-action:Quick Execs?"],
       "qeActivation.missing": ["2a97101d","term:quick-action:Quick Execs?"],
-      "qp.batch.failed": ["20123c11","term:run:lancements?"],
       "qp.batch.worktreeNoProject": ["2a88572d","term:repository:repos?"],
       "qp.createWithAIHint": ["1a284bdf","term:plugin:MCPs?"],
       "qp.metrics.chipTooltip.one": ["e29048fb","term:run:lancements?"],

@@ -131,7 +131,7 @@ model (KT-1994).
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:356#customModel]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1914-1945#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3703-3704#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3708-3709#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -187,7 +187,7 @@ and an explicit error; typing within an open palette does not refetch.
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:125#lastChecked]
 [src: file: frontend/src/components/ChatInput.tsx:550#useModelCatalogSnapshot]
 [src: file: frontend/src/components/ChatInput.tsx:775-785#mentionTierResolution]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:208#useModelCatalogSnapshot]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:207#useModelCatalogSnapshot]
 
 Untouched principal insertion preserves its saved model override and does not
 write a tier preference. Explicit tier choices resolve their own configuration.
@@ -198,8 +198,8 @@ keep their exact session and stable ordinal, expose no model tier, and do not
 change native preferences. New-discussion submissions retain the immutable
 connection and explicitly selected tier.
 [src: file: frontend/src/lib/mentionTierSelection.ts:6-16#nextMentionTierIndex]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:524-530#applyMentionSuggestion]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:668-675#initialTargets]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:522-528#applyMentionSuggestion]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:665-672#initialTargets]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:192-200#untouched]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:176-187#persists]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:246-273#cli_ordinal]
@@ -336,8 +336,8 @@ Resending the same agent no longer clears an existing connection or invalidates
 the summary cache. A lightweight agent lookup avoids loading the transcript
 merely to compare targets.
 [src: file: backend/src/models/discussions.rs:615-624#connection_id]
-[src: file: backend/src/api/discussions/crud.rs:972-1002#validate_connection_target]
-[src: file: backend/src/api/discussions/crud.rs:1062-1086#invalidate_summary_cache]
+[src: file: backend/src/api/discussions/crud.rs:1053-1083#validate_connection_target]
+[src: file: backend/src/api/discussions/crud.rs:1143-1167#invalidate_summary_cache]
 [src: file: backend/src/db/discussions.rs:1110-1119#get_discussion_agent]
 
 Seven isolated Router/SQLite regressions cover changed and unchanged targets,

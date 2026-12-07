@@ -965,6 +965,31 @@ fn api_error_code_strings_are_stable_snake_case() {
     assert_eq!(Internal.as_str(), "internal");
 }
 
+/// KT-2270 — every batch refusal code has its sentence in the interface's table
+/// (`CODED_REFUSALS`): the code union is not exported to TypeScript.
+#[test]
+fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
+    // The table alone: a code named only in a comment has no sentence.
+    let table = include_str!("../../../frontend/src/lib/userError.ts")
+        .split_once("const CODED_REFUSALS")
+        .and_then(|(_, rest)| rest.split_once("\n};"))
+        .map(|(table, _)| table)
+        .expect("the CODED_REFUSALS table");
+    let codes: Vec<&str> = include_str!("mod.rs")
+        .split("=> \"")
+        .skip(1)
+        .filter_map(|arm| arm.split('"').next())
+        .filter(|code| code.starts_with("batch_"))
+        .collect();
+    assert!(codes.len() >= 9, "{codes:?}");
+    for code in codes {
+        assert!(
+            table.contains(&format!("\n  {code}: ")),
+            "{code} has no entry in CODED_REFUSALS"
+        );
+    }
+}
+
 #[test]
 fn api_response_err_coded_serializes_error_code_and_plain_err_omits_it() {
     use super::{ApiErrorCode, ApiResponse};
