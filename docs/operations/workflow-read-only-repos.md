@@ -302,9 +302,9 @@ async executor.
 [src: file: backend/src/workflows/run_artifacts.rs:166-195#open_root]
 [src: file: backend/src/workflows/run_artifacts.rs:247-257#open_run_dir]
 [src: file: backend/src/core/rooted_fd.rs:453-519#remove_child]
-[src: file: backend/src/workflows/run_artifacts.rs:350-391#migrate_from]
-[src: file: backend/src/workflows/run_artifacts.rs:416-434#move_into]
-[src: file: backend/src/workflows/run_artifacts.rs:441-473#sweep_root]
+[src: file: backend/src/workflows/run_artifacts.rs:356-397#migrate_from]
+[src: file: backend/src/workflows/run_artifacts.rs:422-440#move_into]
+[src: file: backend/src/workflows/run_artifacts.rs:447-479#sweep_root]
 
 Access across runs (KT-1587): run artifacts sit outside the data directory, so
 the vault protection does not hide them; a rule of their own does. An Agent step

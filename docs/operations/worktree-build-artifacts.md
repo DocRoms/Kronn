@@ -509,11 +509,11 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 (`first_build.outcome`, `duration_ms`) and check the lane target for
 `.kronn-warm.json`.
 
-[src: file: backend/src/core/task_worker_env.rs:1558-1600#drain_output]
+[src: file: backend/src/core/task_worker_env.rs:1602-1644#drain_output]
 [src: file: backend/src/core/task_worker_env.rs:72-84#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
 [src: file: backend/src/core/task_worker_env.rs:153-173#compiler_temp_env_for]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1385-1397#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2508-2520#first_build_args]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1470-1482#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2597-2609#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:644#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:332-383#seatbelt_profile_with]
 [src: file: backend/src/api/orchestration.rs:13822-13853#warm_failure_notice]
@@ -952,9 +952,9 @@ project, read each `lane_warm_start` (`seed.aligned`, `crates`,
 `.kronn-warm.json` in the lane target.
 
 [src: file: backend/src/core/task_worker_lane_warm.rs:62-66#DEFAULT_FIRST_BUILD_TIMEOUT]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1385-1397#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1185-1187#warm_units]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2529-2532#first_build_pending]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1470-1482#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1270-1272#warm_units]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2618-2621#first_build_pending]
 [src: file: backend/src/core/task_worker_root_marks.rs:68-68#root_key]
 [src: file: backend/src/core/task_worker_root_marks.rs:131-131#cached_failure]
 [src: file: backend/src/core/task_worker_seed_align.rs:284-287#align_seed]

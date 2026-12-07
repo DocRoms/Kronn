@@ -422,7 +422,7 @@ workspace ownership and the real Git refs. A pending decision survives a second 
 only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs:329-429#reconcile_at_boot]`
 `[src: file: backend/src/db/orchestration.rs:8942-9013#set_execution_recovery]`. The runtime watchdog uses four independent clocks — total
 duration, activity, review wait and human wait — so an acknowledged human gate is never mistaken for a
-dead worker `[src: file: backend/src/api/orchestration.rs:1722-1893#start_resilience_watchdog]`.
+dead worker `[src: file: backend/src/api/orchestration.rs:1756-1927#start_resilience_watchdog]`.
 
 Cancellation and reassignment preserve the same lineage. Cancellation first cancels live processes and
 due dispatches, then applies the persisted cleanup policy; `remove_if_clean` removes only the proven

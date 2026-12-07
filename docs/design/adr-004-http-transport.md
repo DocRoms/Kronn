@@ -129,7 +129,7 @@ synthesis: [src: file: backend/src/api/discussions/orchestration.rs:1008-1016#ch
 Workflow Agent steps: the connection resolver
 [src: file: backend/src/workflows/steps.rs:1312-1352#resolve_step_connection],
 the run-start check
-[src: file: backend/src/workflows/runner.rs:1737-1792#resolve_step_connection],
+[src: file: backend/src/workflows/runner.rs:1764-1819#resolve_step_connection],
 the check immediately before dispatch
 [src: file: backend/src/workflows/steps.rs:1472-1484#preflight_workflow_launch]
 and the preflight on the `http:<connection-id>` target and effective model
