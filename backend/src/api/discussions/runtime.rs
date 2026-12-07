@@ -1791,14 +1791,15 @@ async fn fail_dispatch_job_with_outcome(
     fail_dispatch_job_with_outcome_kind(state, job, error, child_outcome, None).await;
 }
 
-/// `false` when the failure could not be written: the dispatch is still claimed.
+/// `None` when the failure could not be written (the dispatch is still claimed);
+/// `Some(false)` when the dispatch was already settled, e.g. cancelled.
 async fn fail_dispatch_job_with_outcome_kind(
     state: &AppState,
     job: &crate::db::agent_dispatch::AgentDispatchJob,
     error: &str,
     child_outcome: crate::db::workflows::BatchChildOutcome,
     failure_kind: Option<&str>,
-) -> bool {
+) -> Option<bool> {
     tracing::error!("Agent dispatch {} failed: {error}", job.id);
     let fail_id = job.id.clone();
     let fail_discussion_id = job.discussion_id.clone();
@@ -1831,11 +1832,11 @@ async fn fail_dispatch_job_with_outcome_kind(
         }
         Ok(DispatchSettlement { changed: false, .. }) => {
             settle_cancelled_dispatch(state, job).await;
-            return true;
+            return Some(false);
         }
         Err(db_error) => {
             tracing::error!("Unable to persist failed dispatch {}: {db_error}", job.id);
-            return false;
+            return None;
         }
     }
     if quota_exhausted {
@@ -1875,7 +1876,7 @@ async fn fail_dispatch_job_with_outcome_kind(
                 match super::agent_fallback::worker_after_quota(state, job, error).await {
                     Ok(true) => {
                         state.agent_dispatch_notify.notify_waiters();
-                        return true;
+                        return Some(true);
                     }
                     Ok(false) => {}
                     Err(chain_error) => {
@@ -1944,7 +1945,7 @@ async fn fail_dispatch_job_with_outcome_kind(
         }
     }
     state.agent_dispatch_notify.notify_waiters();
-    true
+    Some(true)
 }
 
 /// KT-2012 — the agent, model and mode a refusal card credits to the turn: the
@@ -2979,10 +2980,11 @@ async fn end_turn_runtime_unavailable(
         None,
     )
     .await;
-    if failed {
+    // A turn cancelled meanwhile ends with no card saying the runtime was missing.
+    if failed == Some(true) {
         ensure_failure_visible(state, job, reason).await;
     }
-    failed
+    failed.is_some()
 }
 
 /// The message id of the line an ordinary turn shows while its runtime is retried.

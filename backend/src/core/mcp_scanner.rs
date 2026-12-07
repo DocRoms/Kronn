@@ -426,17 +426,17 @@ pub fn outside_agent_files_dir(project_path: &str) -> Option<PathBuf> {
 /// project had no other MCPs, so project-bound discussions lost kronn-internal
 /// entirely (reported 2026-06-26). Mirrors `write_general_mcp_json`.
 ///
-/// Returns `false` when the bridge path can't be resolved (host-CLI safety, cf.
+/// Returns `None` when the bridge path can't be resolved (host-CLI safety, cf.
 /// [`disc_introspection_mcp_path_for_shared_config`]); the caller then removes
-/// any stale files instead.
-pub fn write_kronn_internal_only(project_path: &str) -> Result<bool, String> {
+/// any stale files instead. `Some(written)`: whether a file changed (KT-2261).
+pub fn write_kronn_internal_only(project_path: &str) -> Result<Option<bool>, String> {
     let mut only_internal = McpJsonFile {
         mcp_servers: HashMap::new(),
     };
     if !inject_kronn_internal(&mut only_internal) {
-        return Ok(false);
+        return Ok(None);
     }
-    write_owned_mcp_json_to_subpath(project_path, ".mcp.json", &only_internal)?;
+    let mut written = write_owned_mcp_json_to_subpath(project_path, ".mcp.json", &only_internal)?;
     ensure_local_exclude(project_path, ".mcp.json");
     let merged = read_mcp_json(project_path).unwrap_or_else(|| only_internal.clone());
     sync_claude_enabled_servers(project_path, &merged.mcp_servers);
@@ -453,10 +453,10 @@ pub fn write_kronn_internal_only(project_path: &str) -> Result<bool, String> {
         if !crate::agents::installed_or_unknown(&agent) {
             continue;
         }
-        write_owned_mcp_json_to_subpath(project_path, subpath, &only_internal)?;
+        written |= write_owned_mcp_json_to_subpath(project_path, subpath, &only_internal)?;
         ensure_local_exclude(project_path, ignore);
     }
-    Ok(true)
+    Ok(Some(written))
 }
 
 fn backup_before_refusal(project_path: &str, file: &Path) -> Result<(), String> {
@@ -1470,11 +1470,13 @@ pub fn sync_project_mcps_to_disk(
         // `write_general_mcp_json` ("always write, even when only the injected
         // bridge is present"). Without this, a project with no other MCPs lost
         // kronn-internal entirely (the file was deleted) — reported 2026-06-26.
-        if write_kronn_internal_only(&target)? {
-            tracing::info!(
-                "Synced kronn-internal-only MCP configs for {} (no user MCPs)",
-                project.path
-            );
+        if let Some(written) = write_kronn_internal_only(&target)? {
+            if written {
+                tracing::info!(
+                    "Synced kronn-internal-only MCP configs for {} (no user MCPs)",
+                    project.path
+                );
+            }
         } else {
             // Bridge path unresolved: remove only entries whose ownership was
             // previously recorded by Kronn. User settings and manual MCPs stay.
@@ -1707,16 +1709,17 @@ fn ensure_redirectors(project_path: &str) {
 
 // ─── Vibe per-project sync ────────────────────────────────────────────────────
 
+/// The entries Kronn now owns in `file`, and whether the file was written.
 pub fn merge_vibe_config(
     project_path: &str,
     file: &Path,
     entries: &[VibeMcpEntry],
     previously_owned: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, String> {
+) -> Result<(BTreeSet<String>, bool), String> {
     refuse_project_symlink_chain(project_path, file, "Vibe config path")?;
     let existed = file.exists();
     if !existed && entries.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok((BTreeSet::new(), false));
     }
     let observed_content;
     let mut root = if existed {
@@ -1816,13 +1819,13 @@ pub fn merge_vibe_config(
     })?;
     let header =
         "# MCP section managed by Kronn; unrelated settings and manual MCPs are preserved.\n\n";
-    write_merged_config(
+    let written = write_merged_config(
         file,
         &format!("{header}{content}"),
         observed_content.as_deref(),
     )?;
     secure_file_0600(file)?;
-    Ok(now_owned)
+    Ok((now_owned, written))
 }
 
 /// Write .vibe/config.toml for a project with its MCP servers.
@@ -1930,7 +1933,7 @@ fn sync_vibe_project_config(
     refuse_project_symlink_chain(project_path, &vibe_config, "Vibe config path")?;
     std::fs::create_dir_all(&vibe_dir)
         .map_err(|e| format!("Failed to create .vibe dir at {}: {e}", vibe_dir.display()))?;
-    let now_owned = merge_vibe_config(project_path, &vibe_config, &entries, &previous)?;
+    let (now_owned, written) = merge_vibe_config(project_path, &vibe_config, &entries, &previous)?;
     if track_ownership {
         if now_owned.is_empty() {
             state.files.remove(".vibe/config.toml");
@@ -1942,8 +1945,10 @@ fn sync_vibe_project_config(
         save_mcp_ownership(project_path, &state)?;
     }
     ensure_local_exclude(project_path, ".vibe/");
-    tracing::info!("Safely merged .vibe/config.toml for {}", project_path);
-    warn_if_vibe_trust_blocks(&vibe_dir);
+    if written {
+        tracing::info!("Safely merged .vibe/config.toml for {}", project_path);
+        warn_if_vibe_trust_blocks(&vibe_dir);
+    }
     Ok(())
 }
 

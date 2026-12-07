@@ -1312,8 +1312,8 @@ pub fn recover_after_restart(conn: &Connection) -> Result<AgentDispatchRestartRe
     // posting through MCP is still inside its turn. A stamped post is covered by
     // the sibling rule; an unstamped one is recognised as the job's agent with
     // no joined-CLI author.
-    // KT-2261 — nor does the job's own runtime wait notice, known by its id (a
-    // stamp would make `ensure_failure_visible` skip the turn's end card).
+    // KT-2261 — nor does any runtime wait notice, known by its id: it answers
+    // nothing, and a sibling's is linked to no job the sibling rule can see.
     let own_agent = effective_agent("agent_dispatch_jobs");
     let superseded = tx.execute(
         &format!(
@@ -1328,7 +1328,8 @@ pub fn recover_after_restart(conn: &Connection) -> Result<AgentDispatchRestartRe
                        ON sibling.id = newer.agent_dispatch_job_id
                 WHERE newer.discussion_id = agent_dispatch_jobs.discussion_id
                   AND newer.sort_order > agent_dispatch_jobs.trigger_sort_order
-                  AND newer.id <> '{RUNTIME_WAIT_NOTICE_PREFIX}' || agent_dispatch_jobs.id
+                  AND substr(newer.id, 1, length('{RUNTIME_WAIT_NOTICE_PREFIX}'))
+                      <> '{RUNTIME_WAIT_NOTICE_PREFIX}'
                   AND (
                         sibling.id IS NULL
                      OR sibling.trigger_message_id
@@ -1590,7 +1591,7 @@ pub fn retry_after(conn: &Connection, id: &str, delay_seconds: i64, error: &str)
 pub const RUNTIME_UNAVAILABLE_PREFIX: &str = "runtime_unavailable";
 
 /// KT-2261 — the message id of a retried turn's wait notice, before its dispatch
-/// id: the restart recovery knows that line as the dispatch's own.
+/// id: the restart recovery never reads such a line as the room moving on.
 pub const RUNTIME_WAIT_NOTICE_PREFIX: &str = "runtime-unavailable:";
 
 /// KT-1758 — the `last_error` of the `count`-th consecutive deferral, `reason`
