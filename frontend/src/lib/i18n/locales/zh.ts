@@ -5664,6 +5664,7 @@ const zh: TranslationDict = {
   "orch.exec.duration": "耗时",
   "orch.exec.warming": "预热",
   "orch.exec.warming.worktree_creation": "创建工作树",
+  "orch.exec.warming.dependency_fetch": "获取依赖",
   "orch.exec.warming.lane_seeds": "Lane 种子文件",
   "orch.exec.warming.lane_provision": "Lane 准备",
   "orch.exec.warming.seed_clone": "克隆种子",

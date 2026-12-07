@@ -4591,6 +4591,16 @@ pub fn commit_provisioning_checkpoint(
     }
     let tx = conn.unchecked_transaction()?;
 
+    // KT-2226 — only a launch still `Provisioning` dispatches. The transition
+    // guard below also lets `Interrupted` (from `Provisioning`) resume into
+    // `Working`: a warm-up parked by the stall watchdog would be dispatched
+    // by its own late checkpoint, still holding its pending resume decision.
+    let provisioning = get_task_execution(&tx, input.exec_id)?
+        .is_some_and(|execution| execution.status == TaskExecutionStatus::Provisioning);
+    if !provisioning {
+        return Ok(CheckpointOutcome::ExecutionRaced);
+    }
+
     // (1) Brief + typed target + the single native dispatch — all inside THIS tx.
     let targets = [input.target.clone()];
     let dispatch_key = format!("orch-dispatch:{}:{}", input.exec_id, input.attempt_no);
@@ -8237,6 +8247,94 @@ pub fn lane_warming_started_at(conn: &Connection, exec_id: &str) -> Result<Optio
         )
         .optional()?;
     Ok(at.map(parse_dt))
+}
+
+/// KT-2226 — an execution whose lane is warming.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WarmingExecution {
+    pub id: String,
+    /// The latest `lane_warming` event ([`lane_warming_started_at`]).
+    pub since: DateTime<Utc>,
+    /// No warm-start record follows it yet ([`lane_warming_since`]): the
+    /// warm-up itself has not ended (the smoke check after it is still part of
+    /// the warming when the record exists).
+    pub warm_up_open: bool,
+}
+
+/// KT-2226 — the executions whose lane is warming: still `Provisioning`, no
+/// dispatch yet, and a deferred warm-up journalled.
+pub fn list_warming_executions(conn: &Connection) -> Result<Vec<WarmingExecution>> {
+    let ids = conn
+        .prepare(
+            "SELECT id FROM task_executions \
+             WHERE status = ?1 AND dispatch_job_id IS NULL",
+        )?
+        .query_map(params![TaskExecutionStatus::Provisioning.as_str()], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut warming = Vec::new();
+    for id in ids {
+        if let Some(since) = lane_warming_started_at(conn, &id)? {
+            let warm_up_open = lane_warming_since(conn, &id)?.is_some();
+            warming.push(WarmingExecution {
+                id,
+                since,
+                warm_up_open,
+            });
+        }
+    }
+    Ok(warming)
+}
+
+/// Action of the event that journals a warm-up given up on because one of its
+/// steps outlived its bound (KT-2226).
+pub const LANE_WARM_STALLED_ACTION: &str = "lane_warm_stalled";
+
+/// One stalled warm-up, as [`record_lane_warm_stalled`] journals it.
+#[derive(Debug, Clone, Copy)]
+pub struct LaneWarmStall<'a> {
+    /// The step stuck past its bound; `None` when no warm-up of the execution
+    /// runs in this process any more (none is known to be stuck).
+    pub step: Option<crate::models::WarmingStepKind>,
+    /// For a warm-up gone from the process: the last step it finished.
+    pub last_finished: Option<crate::models::WarmingStepKind>,
+    /// How long the step was stuck, or the warm-up had been warming.
+    pub stalled_ms: u64,
+    /// What was done about it (`cold_dispatch` or `parked`).
+    pub outcome: &'a str,
+}
+
+/// Journal that the warm-up of `exec_id` stalled. Returns how many stalls the
+/// execution has on record, this one included (its rank: a resume keeps the
+/// attempt, so a second park of one attempt is told apart by it).
+pub fn record_lane_warm_stalled(
+    conn: &Connection,
+    exec_id: &str,
+    stall: &LaneWarmStall<'_>,
+    actor: &OrchestrationActor,
+) -> Result<u64> {
+    record_execution_event(
+        conn,
+        exec_id,
+        LANE_WARM_STALLED_ACTION,
+        None,
+        None,
+        actor,
+        serde_json::json!({
+            "step": stall.step,
+            "last_finished_step": stall.last_finished,
+            "stalled_ms": stall.stalled_ms,
+            "outcome": stall.outcome,
+        }),
+    )?;
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM task_execution_events \
+         WHERE task_execution_id = ?1 AND action = ?2",
+        params![exec_id, LANE_WARM_STALLED_ACTION],
+        |row| row.get(0),
+    )?;
+    Ok(count.max(0) as u64)
 }
 
 /// Action of the event that times one sub-step of the warming phase (KT-1637).

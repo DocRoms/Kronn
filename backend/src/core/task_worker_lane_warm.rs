@@ -45,6 +45,7 @@ use crate::core::task_worker_seed_align::{self, AlignRequest, Assessment};
 use crate::core::task_worker_seed_portable::{self, PortabilityReport};
 use crate::core::task_worker_warm_plan::{self, PlannedBuild, WarmPlan};
 use crate::core::task_worker_warm_skip::{self, WarmDecision, WarmSkip};
+use crate::core::warm_beacon;
 use crate::models::WarmingStepKind;
 
 pub use crate::core::task_worker_lane_settings::{worker_build_jobs, BUILD_JOBS_OVERRIDE_ENV};
@@ -179,35 +180,92 @@ impl WarmStartSettings {
 
 /// A counting semaphore over the first builds of the task workers.
 pub struct BuildGate {
-    running: Mutex<usize>,
+    state: Mutex<GateState>,
     released: Condvar,
+}
+
+/// The slots of a [`BuildGate`].
+struct GateState {
+    running: usize,
+    /// KT-2226 — permits taken on a warm-up thread, with that thread's lease
+    /// (`warm_beacon::Lease`): a launch that gives the thread up frees them.
+    leased: Vec<(u64, u64)>,
+    /// Permits whose slot was freed by [`BuildGate::forfeit`] while their
+    /// thread still holds them: dropping one frees nothing more.
+    forfeited: Vec<u64>,
 }
 
 /// Held for the duration of one first build; dropping it frees the slot.
 pub struct BuildPermit<'a> {
     gate: &'a BuildGate,
+    id: u64,
 }
 
 impl BuildGate {
     pub const fn new() -> Self {
         Self {
-            running: Mutex::new(0),
+            state: Mutex::new(GateState {
+                running: 0,
+                leased: Vec::new(),
+                forfeited: Vec::new(),
+            }),
             released: Condvar::new(),
         }
     }
 
     /// Builds currently holding a permit.
     pub fn running(&self) -> usize {
-        *self.running.lock().unwrap_or_else(|e| e.into_inner())
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).running
+    }
+
+    /// One more slot taken, under `state`'s lock.
+    fn permit(&self, state: &mut GateState) -> BuildPermit<'_> {
+        static PERMITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = PERMITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        state.running += 1;
+        if let Some(lease) = warm_beacon::current_lease() {
+            state.leased.push((id, lease));
+        }
+        BuildPermit { gate: self, id }
+    }
+
+    /// KT-2226 — free the slots of the permits taken on the thread of `lease`,
+    /// which its launch gave up on: a thread that never returns would keep them
+    /// (and lower the cap of every lane) until the process exits. Returns how
+    /// many were freed.
+    pub fn forfeit(&self, lease: u64) -> usize {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (freed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut state.leased)
+            .into_iter()
+            .partition(|(_, held_by)| *held_by == lease);
+        state.leased = kept;
+        for (id, _) in &freed {
+            state.running = state.running.saturating_sub(1);
+            state.forfeited.push(*id);
+        }
+        if !freed.is_empty() {
+            self.released.notify_all();
+        }
+        freed.len()
+    }
+
+    /// How many slots the thread of `lease` holds now (freed ones excluded).
+    pub fn held_by(&self, lease: u64) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .leased
+            .iter()
+            .filter(|(_, held_by)| *held_by == lease)
+            .count()
     }
 
     pub fn try_acquire(&self, limit: usize) -> Option<BuildPermit<'_>> {
-        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        if *running >= limit.max(1) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.running >= limit.max(1) {
             return None;
         }
-        *running += 1;
-        Some(BuildPermit { gate: self })
+        Some(self.permit(&mut state))
     }
 
     /// Take a slot, waiting for one when `limit` builds are already running.
@@ -215,18 +273,14 @@ impl BuildGate {
     /// ahead — the caller says so in the worker's room.
     pub fn acquire(&self, limit: usize, on_wait: impl FnOnce(usize)) -> BuildPermit<'_> {
         let limit = limit.max(1);
-        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        if *running >= limit {
-            on_wait(*running);
-            while *running >= limit {
-                running = self
-                    .released
-                    .wait(running)
-                    .unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.running >= limit {
+            on_wait(state.running);
+            while state.running >= limit {
+                state = self.released.wait(state).unwrap_or_else(|e| e.into_inner());
             }
         }
-        *running += 1;
-        BuildPermit { gate: self }
+        self.permit(&mut state)
     }
 }
 
@@ -252,28 +306,27 @@ impl BuildGate {
     ) -> GateWait<'_> {
         let limit = limit.max(1);
         let deadline = Instant::now() + max_wait;
-        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if cancel.is_cancelled() {
             return GateWait::Cancelled;
         }
-        if *running >= limit {
-            on_wait(*running);
-            while *running >= limit {
+        if state.running >= limit {
+            on_wait(state.running);
+            while state.running >= limit {
                 if cancel.is_cancelled() {
                     return GateWait::Cancelled;
                 }
                 let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                     return GateWait::TimedOut;
                 };
-                running = self
+                state = self
                     .released
-                    .wait_timeout(running, remaining.min(GATE_POLL))
+                    .wait_timeout(state, remaining.min(GATE_POLL))
                     .unwrap_or_else(|e| e.into_inner())
                     .0;
             }
         }
-        *running += 1;
-        GateWait::Acquired(BuildPermit { gate: self })
+        GateWait::Acquired(self.permit(&mut state))
     }
 }
 
@@ -285,8 +338,14 @@ impl Default for BuildGate {
 
 impl Drop for BuildPermit<'_> {
     fn drop(&mut self) {
-        let mut running = self.gate.running.lock().unwrap_or_else(|e| e.into_inner());
-        *running = running.saturating_sub(1);
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        // Forfeited: its slot was freed when its thread was given up on.
+        if let Some(at) = state.forfeited.iter().position(|id| *id == self.id) {
+            state.forfeited.swap_remove(at);
+            return;
+        }
+        state.leased.retain(|(id, _)| *id != self.id);
+        state.running = state.running.saturating_sub(1);
         self.gate.released.notify_one();
     }
 }
@@ -375,6 +434,13 @@ pub enum FirstBuild {
     /// build output the lane does not have): not run, and the other roots warm.
     NotWarmable {
         reason: String,
+    },
+    /// KT-2226 — the warm-up was given up on because `step` made no progress
+    /// for `duration_ms`, past its bound. The step may come before any build
+    /// (a seed clone, the gate): this is no build's timeout.
+    Stalled {
+        step: WarmingStepKind,
+        duration_ms: u64,
     },
 }
 
@@ -511,7 +577,9 @@ impl WarmStartRecord {
             | FirstBuild::Failed { duration_ms, .. }
             | FirstBuild::TimedOut { duration_ms } => Some(*duration_ms),
             FirstBuild::Cancelled { duration_ms } => Some(*duration_ms).filter(|ms| *ms > 0),
-            FirstBuild::Skipped { .. } | FirstBuild::NotWarmable { .. } => None,
+            FirstBuild::Skipped { .. }
+            | FirstBuild::NotWarmable { .. }
+            | FirstBuild::Stalled { .. } => None,
         };
         // A build that was skipped after waiting for a slot (the queue did not
         // drain) still spent that wait.
@@ -542,6 +610,21 @@ impl WarmStartRecord {
             warm_plan: None,
             integration_seed: None,
             seed_portability: None,
+        }
+    }
+
+    /// KT-2226 — the record of a warm-up given up on because `step` outlived
+    /// its bound (no progress for `duration_ms`): the worker starts on the lane
+    /// as it is (cold).
+    pub fn abandoned(
+        reason: &str,
+        build_jobs: u32,
+        step: WarmingStepKind,
+        duration_ms: u64,
+    ) -> Self {
+        Self {
+            first_build: FirstBuild::Stalled { step, duration_ms },
+            ..Self::not_applicable(reason, build_jobs)
         }
     }
 
@@ -960,8 +1043,21 @@ fn private_staging(lane: &WorkerLane) -> Option<PathBuf> {
 /// Move the checked `staging` in as the lane's `debug/` by one rename relative to
 /// the lane target, opened without following a link: a lane target a process
 /// swapped for a link is never written through.
-#[cfg(unix)]
+///
+/// KT-2226 — refused on a warm-up thread that was given up on (the worker went
+/// on cold, or the execution was parked): a clone that returns that late leaves
+/// the lane alone, which the worker or a resumed warm-up may be using by now.
 fn commit_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
+    if warm_beacon::thread_given_up() {
+        return Err(io::Error::other(
+            "the warm-up was given up on while the seed was cloned",
+        ));
+    }
+    rename_into_lane(staging, lane_target)
+}
+
+#[cfg(unix)]
+fn rename_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::OpenOptionsExt;
@@ -984,7 +1080,7 @@ fn commit_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn commit_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
+fn rename_into_lane(staging: &Path, lane_target: &Path) -> io::Result<()> {
     std::fs::create_dir_all(lane_target)?;
     std::fs::rename(staging, lane_target.join(DEBUG_DIR))
 }
@@ -1085,6 +1181,9 @@ impl<'a, F: FnOnce(usize)> Slot<'a, F> {
         if let Some(failure) = self.failure {
             return Err(failure);
         }
+        // KT-2226 — the beacon says the warm-up queues; the caller marks what
+        // it runs once the slot is its own.
+        warm_beacon::mark(WarmingStepKind::GateWait);
         let queued = Instant::now();
         let mut waited = false;
         let on_wait = self.on_wait.take();
@@ -1518,6 +1617,7 @@ fn warm_lane_inner(
     };
 
     let seeding = Instant::now();
+    warm_beacon::mark(WarmingStepKind::SeedClone);
     let destination_present = lane.cargo_target_dir.join(DEBUG_DIR).exists();
     let mut states: Vec<CrateState> = Vec::new();
     let mut seed;
@@ -1593,6 +1693,7 @@ fn warm_lane_inner(
                     unresolved: None,
                     alignment: alignment.clone(),
                 }));
+                warm_beacon::mark(WarmingStepKind::SeedClone);
                 let (outcome, portability) =
                     clone_integration_seed(lane, &usable, clone, alignment, host.lock_wait, cancel);
                 seed = outcome;
@@ -1660,12 +1761,15 @@ fn warm_lane_inner(
                     state.alignment = match task_worker_seed_align::assess(&request) {
                         Assessment::Settled(alignment) => alignment,
                         Assessment::NeedsBuild(stale) => match slot.take() {
-                            Ok(()) => task_worker_seed_align::build_aligned(
-                                &request,
-                                &stale,
-                                host.seed_runner,
-                                cancel,
-                            ),
+                            Ok(()) => {
+                                warm_beacon::mark(WarmingStepKind::SeedClone);
+                                task_worker_seed_align::build_aligned(
+                                    &request,
+                                    &stale,
+                                    host.seed_runner,
+                                    cancel,
+                                )
+                            }
                             Err(SlotFailure::Cancelled) => {
                                 return record_of(
                                     lock_hash,
@@ -1704,6 +1808,7 @@ fn warm_lane_inner(
                         ),
                     }
                 } else {
+                    warm_beacon::mark(WarmingStepKind::SeedClone);
                     let (outcome, report) = seed_lane(lane, &home, &targets, clone);
                     if let (Some(report), Some(main)) = (report, &lane.main_checkout) {
                         extras.portability = Some(SeedPortability::of(main, report, None));
@@ -1962,6 +2067,7 @@ fn warm_lane_inner(
         };
     }
     let queued_ms = slot.queued_ms;
+    warm_beacon::mark(WarmingStepKind::FirstBuild);
     // A seed refresh run by this warm-up has its own bound: the first build's starts after it.
     let deadline = extras
         .refreshed_at
@@ -2115,7 +2221,9 @@ fn warm_lane_inner(
             | FirstBuild::Failed { duration_ms, .. }
             | FirstBuild::TimedOut { duration_ms }
             | FirstBuild::Cancelled { duration_ms } => *duration_ms,
-            FirstBuild::Skipped { .. } | FirstBuild::NotWarmable { .. } => 0,
+            FirstBuild::Skipped { .. }
+            | FirstBuild::NotWarmable { .. }
+            | FirstBuild::Stalled { .. } => 0,
         })
         .sum();
     let first_build = attempted
@@ -2230,7 +2338,7 @@ fn choose_integration_seed<F: FnOnce(usize)>(
         );
     }
     match slot.take() {
-        Ok(()) => {}
+        Ok(()) => warm_beacon::mark(WarmingStepKind::SeedClone),
         Err(SlotFailure::Cancelled) => {
             return IntegrationChoice::Cancelled(Some(not_used(why, None)))
         }
@@ -2471,7 +2579,9 @@ fn with_total(build: FirstBuild, total_ms: &mut u64) -> FirstBuild {
         FirstBuild::Cancelled { duration_ms } => FirstBuild::Cancelled {
             duration_ms: *total_ms + duration_ms,
         },
-        skipped @ (FirstBuild::Skipped { .. } | FirstBuild::NotWarmable { .. }) => skipped,
+        skipped @ (FirstBuild::Skipped { .. }
+        | FirstBuild::NotWarmable { .. }
+        | FirstBuild::Stalled { .. }) => skipped,
     }
 }
 
@@ -2562,6 +2672,7 @@ pub fn warm_worktree(
     on_wait: impl FnOnce(usize),
 ) -> WarmStartRecord {
     let provisioning = Instant::now();
+    warm_beacon::mark(WarmingStepKind::LaneProvision);
     match prepare_launch(work_dir) {
         Ok((lane, provisioned)) => {
             let provision_ms = provisioning.elapsed().as_millis() as u64;
