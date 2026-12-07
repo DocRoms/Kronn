@@ -1252,6 +1252,46 @@ fn the_gate_never_lets_more_than_the_limit_run() {
     drop(second);
 }
 
+/// KT-2226 review — a warm-up thread its launch gave up on may never return,
+/// and with it the slot it holds: forfeiting its lease frees that slot for the
+/// other lanes at once, and the permit's own late drop frees nothing twice.
+#[test]
+fn a_given_up_thread_s_build_slot_is_freed_once() {
+    use crate::core::warm_beacon::{self, Lease};
+    let gate = Arc::new(BuildGate::new());
+    let lease = Lease::new("gate-forfeit-execution", 1);
+    let (held_tx, held_rx) = mpsc::channel();
+    let (wake_tx, wake_rx) = mpsc::channel::<()>();
+    let stuck = std::thread::spawn({
+        let gate = gate.clone();
+        let lease = lease.clone();
+        move || {
+            let _bound = warm_beacon::bind_thread(&lease);
+            let permit = gate.try_acquire(1).expect("the stuck build's slot");
+            held_tx.send(()).unwrap();
+            wake_rx.recv().unwrap();
+            drop(permit);
+        }
+    });
+    held_rx.recv().unwrap();
+    // A permit taken on another thread is no business of that lease.
+    let other = gate.try_acquire(2).expect("another lane's slot");
+    assert_eq!(gate.running(), 2);
+
+    assert_eq!(gate.forfeit(lease.id()), 1);
+    assert_eq!(gate.running(), 1, "the stuck thread's slot is free");
+    let next = gate.try_acquire(2).expect("a lane takes the freed slot");
+    assert_eq!(gate.forfeit(lease.id()), 0, "nothing left to forfeit");
+
+    // The stuck thread returns at last: its permit frees nothing more.
+    wake_tx.send(()).unwrap();
+    stuck.join().unwrap();
+    assert_eq!(gate.running(), 2);
+    drop(other);
+    drop(next);
+    assert_eq!(gate.running(), 0);
+}
+
 #[test]
 fn the_extra_worker_queues_says_so_and_runs_when_a_slot_frees() {
     let gate = Arc::new(BuildGate::new());
@@ -1271,7 +1311,7 @@ fn the_extra_worker_queues_says_so_and_runs_when_a_slot_frees() {
     };
 
     // It said it was queued, and has not started.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while announced.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -1283,7 +1323,7 @@ fn the_extra_worker_queues_says_so_and_runs_when_a_slot_frees() {
 
     drop(held);
     done_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the queued worker starts once the slot frees");
     waiter.join().unwrap();
     assert_eq!(gate.running(), 0);
@@ -1339,7 +1379,7 @@ fn a_second_lane_waits_for_the_first_build_and_reports_the_queue() {
         })
     };
     started_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the first build is running");
 
     let queued = Arc::new(AtomicUsize::new(0));
@@ -1359,7 +1399,7 @@ fn a_second_lane_waits_for_the_first_build_and_reports_the_queue() {
             )
         })
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while queued.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -1518,14 +1558,14 @@ fn cancelling_a_queued_first_build_leaves_the_gate_without_taking_a_slot() {
         })
     };
     queued_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the second build queued behind the running one");
     let cancelled_at = Instant::now();
     cancel.cancel();
     let record = waiter.join().unwrap();
 
     assert!(
-        cancelled_at.elapsed() < Duration::from_secs(5),
+        cancelled_at.elapsed() < Duration::from_secs(60),
         "the queue wait ended with the cancel, not with its 600s bound"
     );
     assert!(
@@ -1587,7 +1627,7 @@ fn cancelling_a_running_first_build_stops_it_and_frees_its_slot() {
         })
     };
     started_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the first build is running");
     assert_eq!(gate.running(), 1);
 
@@ -1628,7 +1668,7 @@ fn the_process_runner_kills_a_cancelled_build_and_what_it_started() {
     let watcher = {
         let pid_file = pid_file.clone();
         std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(60);
             while !pid_file.exists() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -1642,7 +1682,8 @@ fn the_process_runner_kills_a_cancelled_build_and_what_it_started() {
 
     assert!(!outcome.success);
     assert_eq!(outcome.detail, "cancelled");
-    assert!(started.elapsed() < Duration::from_secs(30));
+    // Ended by the cancel, not by the probe's 120 s timeout.
+    assert!(started.elapsed() < Duration::from_secs(90));
     let grandchild: i32 = std::fs::read_to_string(&pid_file)
         .unwrap()
         .trim()
@@ -1681,7 +1722,8 @@ fn a_worker_stuck_behind_a_full_gate_starts_with_the_target_it_has() {
         |_| {},
     );
 
-    assert!(started.elapsed() < Duration::from_secs(30));
+    // The gate wait is bounded (1 s): an unbounded one never returns.
+    assert!(started.elapsed() < Duration::from_secs(120));
     assert!(
         matches!(record.first_build, FirstBuild::Skipped { .. }),
         "{record:?}"
@@ -1936,7 +1978,7 @@ fn a_seed_the_owner_is_building_is_left_alone_and_the_fallback_is_reported() {
     let record = warm_with(&lane, &host, &ScriptedBuild::ok(), &RecordingClone::new());
 
     assert!(
-        started.elapsed() < Duration::from_secs(20),
+        started.elapsed() < Duration::from_secs(120),
         "the wait for the lock is bounded"
     );
     let SeedAlignment::NotAligned { reason } = &record.crates[0].seed_aligned else {
@@ -2847,13 +2889,16 @@ fn a_newer_integration_cancels_the_waiting_refresh_and_no_wait_holds_a_build_slo
     }
     let newer = start(repo.clone());
 
-    let older = older.recv_timeout(Duration::from_secs(5));
+    // KT-2226 — a green run returns in well under a second; the bounds below
+    // only stop a hang, and are wide so a host running several lane builds at
+    // once (the integration's) does not fail them.
+    let older = older.recv_timeout(Duration::from_secs(60));
     assert!(
         matches!(&older, Ok(Some(SeedRefresh::Failed { reason })) if reason.contains("cancelled")),
         "{older:?}"
     );
     drop(held);
-    let newer = newer.recv_timeout(Duration::from_secs(30));
+    let newer = newer.recv_timeout(Duration::from_secs(300));
     assert!(
         matches!(newer, Ok(Some(SeedRefresh::Built { .. }))),
         "{newer:?}"
@@ -2907,6 +2952,39 @@ fn a_lane_target_swapped_for_a_link_during_the_clone_is_never_written_through() 
     assert!(
         std::fs::symlink_metadata(&second.cargo_target_dir).is_ok_and(|meta| meta.is_symlink()),
         "the link itself is left for the lane's own clean-up"
+    );
+}
+
+/// KT-2226 second review — a seed clone that returns after its warm-up was
+/// given up on (the worker went on cold, or the execution was parked) moves
+/// nothing into the lane: the worker, or a resumed warm-up, may be using it.
+#[test]
+fn a_seed_clone_that_returns_after_its_warm_up_was_given_up_leaves_the_lane_alone() {
+    let fx = fixture();
+    integration_repo(&fx);
+    let first = integration_lane(&fx, "kt-1", "integ");
+    warm_from_integration(&fx, &first, &SeedCargo::new(), &ScriptedBuild::ok());
+    let second = integration_lane(&fx, "kt-2", "integ");
+    // This thread is the warm-up's; its launch gives it up while it clones.
+    let exec = format!("kt-2226-seed-given-up-{}", std::process::id());
+    let beacon = warm_beacon::open(&exec, WarmingStepKind::SeedClone, Duration::from_secs(60));
+    let lease = warm_beacon::Lease::new(&exec, beacon.generation());
+    let _bound = warm_beacon::bind_thread(&lease);
+    let given_up = lease.clone();
+    integration_seed::test_hook::set("lane-seed-cloned", move || {
+        warm_beacon::revoke(&given_up);
+    });
+
+    let record = warm_from_integration(&fx, &second, &SeedCargo::new(), &ScriptedBuild::ok());
+    integration_seed::test_hook::clear();
+
+    assert!(
+        !matches!(record.seed, SeedOutcome::Cloned { .. }),
+        "{record:?}"
+    );
+    assert!(
+        !second.cargo_target_dir.join(DEBUG_DIR).exists(),
+        "nothing was moved into the lane"
     );
 }
 

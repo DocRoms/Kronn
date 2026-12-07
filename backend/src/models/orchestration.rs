@@ -1726,6 +1726,16 @@ pub struct TaskExecutionProgress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub warming_total_ms: Option<u64>,
+    /// KT-2226 — while the lane warms, the step the warm-up is on now (the
+    /// unfinished one `warming_steps` cannot list yet). Absent once the worker is
+    /// dispatched, and when this backend process runs no warm-up for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub warming_step: Option<WarmingStepKind>,
+    /// KT-2226 — when `warming_step` started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub warming_step_since: Option<DateTime<Utc>>,
 }
 
 /// A sub-step of the warming phase (KT-1637), in the order they run.
@@ -1735,6 +1745,10 @@ pub struct TaskExecutionProgress {
 pub enum WarmingStepKind {
     /// `git worktree add` of the task's checkout (and its submodules).
     WorktreeCreation,
+    /// KT-2226 — fetching what the lock files reference and the host caches
+    /// lack (KT-1649). Journalled as its own event, not as a timed step: only
+    /// the step under way (`warming_step`) names it.
+    DependencyFetch,
     /// Provisioning the worker lane (Cargo home, shared caches).
     LaneProvision,
     /// Cloning the warm `target/debug` into the lane target.
