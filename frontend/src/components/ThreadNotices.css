@@ -27,3 +27,10 @@
   background: var(--kr-bg-scrim);
   font-family: var(--kr-font-mono);
 }
+
+/* KT-2288 — the cards « Tout refuser » could not close, and why. */
+.thread-notice-error {
+  display: block;
+  margin-top: 2px;
+  color: var(--kr-error);
+}

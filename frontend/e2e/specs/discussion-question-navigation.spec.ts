@@ -1,7 +1,8 @@
 /**
- * Browser E2E — a room's pending decision cards lead to one another (KT-2287).
+ * Browser E2E — a room's pending decision cards lead to one another (KT-2287),
+ * and its banner refuses them all at once (KT-2288).
  *
- * Hermetic: the room and its questions are stubbed.
+ * Hermetic: the room, its questions and the decline endpoint are stubbed.
  */
 import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures/kronn-fixture';
@@ -124,5 +125,25 @@ test.describe('Discussion — pending decision cards', () => {
     await expect(third).toBeInViewport();
     // Next is disabled on the last card: the keyboard lands on previous.
     await expect(third.getByTestId('disc-question-nav-prev')).toBeFocused();
+  });
+
+  test('the banner refuses every pending card after counting them', async ({ page }) => {
+    const declined: string[] = [];
+    // No detected agent, so no « agent disabled » notice ranks above the banner.
+    await page.route('**/api/agents', route =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: envelope([]) }));
+    await openRoom(page, new Set(), declined);
+    const banner = page.getByTestId('disc-question-banner');
+    await banner.getByTestId('disc-question-decline-all').click();
+
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('Refuser les 3 arbitrages en attente ?');
+    await dialog.getByRole('button', { name: 'Refuser les 3' }).click();
+
+    await expect(banner).toHaveCount(0);
+    expect(declined).toEqual(QUESTIONS.map((_, index) => questionId(index)));
+    for (const index of QUESTIONS.keys()) {
+      await expect(page.getByTestId(`disc-question-${questionId(index)}`)).toHaveAttribute('data-detail', 'cancelled');
+    }
   });
 });
