@@ -1026,7 +1026,12 @@ pub fn summarise(
             let mut pending: Option<String> = None;
             for line in stderr.lines() {
                 let trimmed = line.trim_start();
-                if trimmed.starts_with("warning: ") || trimmed.starts_with("error: ") {
+                // KT-2239: a coded compile error (`error[E0432]: …`) is a
+                // diagnostic too, not lost once another one was captured.
+                if trimmed.starts_with("warning: ")
+                    || trimmed.starts_with("error: ")
+                    || trimmed.starts_with("error[")
+                {
                     pending = Some(trimmed.to_string());
                 } else if let Some(location) = trimmed.strip_prefix("--> ") {
                     if let Some(message) = pending.take() {
@@ -1248,8 +1253,11 @@ fn first_error_lines(stdout: &str, stderr: &str, tail: &[String]) -> Vec<String>
         .filter(|line| {
             let lower = line.to_ascii_lowercase();
             let location = after_error && line.starts_with("--> ");
-            after_error =
-                MARKERS.iter().any(|marker| lower.contains(marker)) && !is_benign_count(&lower);
+            // KT-2239: jest / vitest's `FAIL path` names a failed file without
+            // any marker word; a run cut by its limit is read from these lines.
+            after_error = (MARKERS.iter().any(|marker| lower.contains(marker))
+                && !is_benign_count(&lower))
+                || line.starts_with("FAIL ");
             after_error || location
         })
         .filter(|line| !tail.iter().any(|shown| shown == line))
@@ -1661,12 +1669,22 @@ fn push_capped<T>(target: &mut Vec<T>, value: T, cap: usize) {
     }
 }
 
-/// `path:line:col` → path and line.
+/// `path:line:col` → path and line, read from the right: KT-2239, a path may hold
+/// `:` (`C:\src\lib.rs:3:5`).
 fn split_location(location: &str) -> (Option<String>, Option<i64>) {
-    let mut parts = location.split(':');
-    let path = parts.next().map(|p| p.trim().to_string());
-    let line = parts.next().and_then(|l| l.trim().parse().ok());
-    (path, line)
+    let location = location.trim();
+    let number = |part: &str| part.trim().parse::<i64>().ok();
+    let mut parts = location.rsplitn(3, ':');
+    let (col, line, path) = (parts.next(), parts.next(), parts.next());
+    if let (Some(path), Some(line), Some(_)) = (path, line.and_then(number), col.and_then(number)) {
+        return (Some(path.trim().to_string()), Some(line));
+    }
+    match location.rsplit_once(':') {
+        Some((path, line)) if number(line).is_some() => {
+            (Some(path.trim().to_string()), number(line))
+        }
+        _ => (Some(location.to_string()), None),
+    }
 }
 
 /// `path(line,col` → path and line, as tsc writes it.

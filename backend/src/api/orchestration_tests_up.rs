@@ -40600,8 +40600,10 @@ fn first_error_line_skips_a_status_banner_before_the_diagnostic() {
     assert_eq!(first_error_line("Failed\n"), "Failed");
 }
 
-/// KT-2129 — a validation the limit stopped says so: seconds, ceiling, setting,
-/// and `task_exec_resume`, instead of the bare "process did not complete".
+/// KT-2129 — a validation the limit stopped says so: seconds, ceiling and
+/// setting, instead of the bare "process did not complete". KT-2239: the
+/// evidence states what happened only; it advises no `task_exec_resume`, as it
+/// reaches a send-back only once the principal chose to send the work back.
 #[test]
 fn a_timed_out_validation_is_worded_as_a_timeout_not_a_fault_of_the_delivery() {
     let marker = timeout_marker(1_800, 1_800);
@@ -40616,14 +40618,26 @@ fn a_timed_out_validation_is_worded_as_a_timeout_not_a_fault_of_the_delivery() {
     assert!(fr.contains("après 1800 s"), "{fr}");
     assert!(fr.contains("plafond 1800 s"), "{fr}");
     assert!(fr.contains("Paramètres > Workers"), "{fr}");
-    assert!(fr.contains("`task_exec_resume`"), "{fr}");
+    assert!(!fr.contains("task_exec_resume"), "{fr}");
     assert!(!fr.contains("n'a pas abouti"), "{fr}");
     let en = rework_evidence(&report, RoomLang::En);
     assert!(
         en.contains("after 1800s") && en.contains("ceiling 1800s"),
         "{en}"
     );
-    assert!(en.contains("`task_exec_resume`"), "{en}");
+    assert!(!en.contains("task_exec_resume"), "{en}");
+    // KT-2239 — the same failure holds the integration, with a reason naming it.
+    let reason = validation_timeout_reason(&ValidationFailure {
+        command: "pnpm test:e2e".into(),
+        exit_code: None,
+        output: format!("{marker}\npartial output"),
+    })
+    .expect("a timeout");
+    assert!(
+        reason.starts_with("validation_timeout: `pnpm test:e2e`"),
+        "{reason}"
+    );
+    assert!(reason.contains("after 1800s"), "{reason}");
     // Without the marker the old wording stays.
     let plain = ReworkReport::validation(ValidationFailure {
         command: "x".into(),
@@ -41237,4 +41251,1987 @@ async fn a_surviving_worker_process_holds_a_recovered_apply() {
         "{resumed:?}"
     );
     assert_eq!(git_rev(repo.path(), "review-target"), sha);
+}
+
+// ── KT-2239 — a validation stopped by its time limit waits for the principal ──
+
+/// The limit of a kt2239 run that hangs, the only run a test expects cut. A loaded host can
+/// start python under background QoS (`taskpolicy -b`) seconds late: it must print first.
+const KT2239_CUT_SECS: u32 = 20;
+
+/// The limit of every kt2239 run meant to finish, so a loaded host never cuts one.
+const KT2239_PASS_SECS: u32 = 300;
+
+/// A validation that prints `first_run` lines then hangs until its limit cuts it, until
+/// the test lets it pass ([`kt2239_let_the_gate_pass`]): only that file decides a cut.
+fn kt2239_cut_once_validation(control: &Path, first_run: &[&str]) -> ValidationSpec {
+    let pass = format!("{:?}", control.join("pass").to_str().unwrap());
+    let mut lines = vec![
+        "import os, sys, time".to_string(),
+        format!("if os.path.exists({pass}):"),
+        "    print('test result: ok')".to_string(),
+        "    sys.exit(0)".to_string(),
+    ];
+    for line in first_run {
+        lines.push(format!("print({line:?}, flush=True)"));
+    }
+    lines.push("time.sleep(120)".to_string());
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut spec = scripted_validation(control, &lines);
+    spec.timeout_secs = Some(KT2239_CUT_SECS);
+    spec
+}
+
+/// `spec` limited as a run meant to finish.
+fn kt2239_finishing(mut spec: ValidationSpec) -> ValidationSpec {
+    spec.timeout_secs = Some(KT2239_PASS_SECS);
+    spec
+}
+
+/// From its next run on, every validation of `exec_id` is limited to `secs`.
+async fn kt2239_limit_gates(db: &Database, exec_id: &str, secs: u32) {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| {
+        let run_id: String = conn.query_row(
+            "SELECT orchestration_run_id FROM task_executions WHERE id = ?1",
+            [&id],
+            |row| row.get(0),
+        )?;
+        let json: String = conn.query_row(
+            "SELECT validation_json FROM orchestration_runs WHERE id = ?1",
+            [&run_id],
+            |row| row.get(0),
+        )?;
+        let mut specs: Vec<ValidationSpec> = serde_json::from_str(&json)?;
+        for spec in &mut specs {
+            spec.timeout_secs = Some(secs);
+        }
+        conn.execute(
+            "UPDATE orchestration_runs SET validation_json = ?2 WHERE id = ?1",
+            rusqlite::params![run_id, serde_json::to_string(&specs)?],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// From now on, the gate of [`kt2239_cut_once_validation`] passes at once, under the
+/// limit of a run meant to finish.
+async fn kt2239_let_the_gate_pass(db: &Database, exec_id: &str, control: &Path) {
+    std::fs::write(control.join("pass"), "").unwrap();
+    kt2239_limit_gates(db, exec_id, KT2239_PASS_SECS).await;
+}
+
+/// From now on, the gate of [`kt2239_cut_once_validation`] hangs again until its cut.
+async fn kt2239_hang_the_gate_again(db: &Database, exec_id: &str, control: &Path) {
+    std::fs::remove_file(control.join("pass")).unwrap();
+    kt2239_limit_gates(db, exec_id, KT2239_CUT_SECS).await;
+}
+
+/// The gate of the KT-2206 incident: still compiling when its limit hit.
+fn kt2239_timed_out_once_validation(control: &Path) -> ValidationSpec {
+    kt2239_cut_once_validation(control, &["Compiling kronn (lib test)"])
+}
+
+/// A delivered CLI worker gated on `validations`, approved by the pinned
+/// principal (session `sess-b`), not yet integrated.
+async fn kt2239_approved(
+    db: &Database,
+    repo: &Path,
+    validations: Vec<ValidationSpec>,
+) -> (String, String, String) {
+    let (parent, child, exec_id, _head, _path) = delivered_awaiting_review(db, repo).await;
+    let run_id = exec_of(db, &exec_id).await.orchestration_run_id;
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE orchestration_runs SET validation_json = ?2 WHERE id = ?1",
+            rusqlite::params![run_id, serde_json::to_string(&validations)?],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    pin_cli_principal(db, &exec_id, "ClaudeCode", "sess-b").await;
+    decide_review(
+        db,
+        &exec_id,
+        &review_approve(db, &exec_id).await,
+        "ClaudeCode",
+        "sess-b",
+    )
+    .await
+    .unwrap();
+    (parent, child, exec_id)
+}
+
+/// [`kt2239_approved`], then integrated once: the outcome of that run.
+async fn kt2239_approved_and_integrated(
+    db: &Database,
+    repo: &Path,
+    validations: Vec<ValidationSpec>,
+) -> (String, String, String, IntegrationOutcome) {
+    let (parent, child, exec_id) = kt2239_approved(db, repo, validations).await;
+    let outcome = run_integration(db, &exec_id).await.unwrap();
+    (parent, child, exec_id, outcome)
+}
+
+async fn kt2239_live_offers(db: &Database, exec_id: &str) -> usize {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| crate::db::worker_offers::list_offers_for_execution(conn, &id))
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|offer| offer.status.is_live())
+        .count()
+}
+
+async fn kt2239_recovery(db: &Database, exec_id: &str) -> crate::models::TaskExecutionRecovery {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| crate::db::orchestration::get_execution_recovery(conn, &id))
+        .await
+        .unwrap()
+        .expect("a recovery decision")
+}
+
+async fn kt2239_runs(
+    db: &Database,
+    exec_id: &str,
+) -> Vec<crate::models::TaskExecutionValidationRun> {
+    let id = exec_id.to_string();
+    db.with_conn(move |conn| crate::db::orchestration::list_validation_runs(conn, &id))
+        .await
+        .unwrap()
+}
+
+async fn kt2239_cards(
+    db: &Database,
+    parent: &str,
+) -> Vec<crate::db::discussion_important::ImportantMessage> {
+    let parent = parent.to_string();
+    db.with_conn(move |conn| crate::db::discussion_important::list(conn, &parent, None))
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|card| card.message_id.starts_with("orch-integration-refused:"))
+        .collect()
+}
+
+/// DoD-1/3 — a gate that only hit its time limit holds the integration for the
+/// principal: `Interrupted` from `Validating`, the same attempt, no worker
+/// re-offered or dispatched, no rework message; the room names only the two
+/// choices Kronn has not taken, shows the output's last lines, and does not
+/// claim the delivery is not at fault.
+#[tokio::test]
+async fn kt2239_a_timed_out_gate_waits_for_the_principal_without_a_worker_dispatch() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (parent, child, exec_id, outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out.clone()]).await;
+    let IntegrationOutcome::Refused { reason } = outcome else {
+        panic!("a timed-out gate is held, never sent back: {outcome:?}");
+    };
+    assert!(reason.starts_with("validation_timeout"), "{reason}");
+    assert!(reason.contains(&timed_out.command), "{reason}");
+
+    let held = exec_of(&db, &exec_id).await;
+    assert_eq!(held.status, TaskExecutionStatus::Interrupted);
+    assert_eq!(
+        held.interrupted_from_status,
+        Some(TaskExecutionStatus::Validating)
+    );
+    assert_eq!(held.attempt_no, 0, "no new worker attempt was opened");
+    assert_eq!(
+        kt2239_live_offers(&db, &exec_id).await,
+        0,
+        "no worker re-offer"
+    );
+    assert_eq!(event_count(&db, &exec_id, "integration_reworked").await, 0);
+    assert!(
+        messages_with_prefix(&db, &child, "orch-integration-rework")
+            .await
+            .is_empty(),
+        "the worker was told nothing to redo"
+    );
+    assert!(
+        messages_with_prefix(&db, &parent, "orch-integration-reworked")
+            .await
+            .is_empty(),
+        "no send-back notice"
+    );
+    let recovery = kt2239_recovery(&db, &exec_id).await;
+    assert!(recovery.pending);
+    assert_eq!(
+        recovery.recovery_action,
+        ExecutionRecoveryAction::RunValidations
+    );
+    assert!(
+        recovery.recovery_reason.starts_with("validation_timeout: "),
+        "the decision carries the hold's gate: {}",
+        recovery.recovery_reason
+    );
+
+    let notices = refusal_notices(&db, &parent).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let notice = &notices[0];
+    assert!(notice.contains(&timed_out.command), "{notice}");
+    assert!(notice.contains("`task_exec_resume`"), "{notice}");
+    assert!(notice.contains("`request_changes`"), "{notice}");
+    assert!(notice.contains("Kronn n'a pas renvoyé"), "{notice}");
+    assert!(
+        notice.contains("Kronn n'a rien intégré à la branche cible"),
+        "{notice}"
+    );
+    assert!(notice.contains("même candidat"), "{notice}");
+    assert!(notice.contains("Dernières lignes de la sortie"), "{notice}");
+    assert!(notice.contains("```text\n"), "{notice}");
+    assert!(notice.contains("Compiling kronn (lib test)"), "{notice}");
+    assert!(
+        !notice.contains("validation_timeout:"),
+        "no English machine reason in a French room: {notice}"
+    );
+    for taken in [
+        "pas un échec de la livraison",
+        "est relancé",
+        "re-livraison",
+        "Correctif :",
+    ] {
+        assert!(!notice.contains(taken), "`{taken}` in {notice}");
+    }
+    let cards = kt2239_cards(&db, &parent).await;
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let card = &cards[0];
+    assert!(
+        card.action_required
+            .action
+            .as_deref()
+            .is_some_and(|action| action.starts_with("Relancez les validations")),
+        "{card:?}"
+    );
+    assert_eq!(card.action_required.owner.as_deref(), Some("Humain"));
+    assert!(!card.impact.contains("la cause"), "{card:?}");
+}
+
+/// DoD-3 — the same hold in an English room: message and steering card are
+/// English, with no French fix and no claim about the delivery.
+#[tokio::test]
+async fn kt2239_the_hold_speaks_the_language_of_an_english_room() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (parent, _child, exec_id) = kt2239_approved(&db, repo.path(), vec![timed_out]).await;
+    let room = parent.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE discussions SET language = 'en' WHERE id = ?1",
+            [&room],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let outcome = run_integration(&db, &exec_id).await.unwrap();
+    assert!(
+        matches!(outcome, IntegrationOutcome::Refused { .. }),
+        "{outcome:?}"
+    );
+
+    let notices = refusal_notices(&db, &parent).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let notice = &notices[0];
+    assert!(
+        notice.contains("Validation stopped by its time limit"),
+        "{notice}"
+    );
+    assert!(
+        notice.contains(
+            "Kronn has not sent the work back to the worker and has relaunched no worker"
+        ),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("rerun the validations on this same candidate"),
+        "{notice}"
+    );
+    assert!(notice.contains("`request_changes`"), "{notice}");
+    assert!(notice.contains("Last lines of the output"), "{notice}");
+    assert!(notice.contains("Compiling kronn"), "{notice}");
+    assert!(
+        notice.contains("Kronn has integrated nothing into the target branch"),
+        "{notice}"
+    );
+    for foreign in [
+        "Relancez",
+        "Correctif",
+        "not a fault of the delivery",
+        "validation_timeout:",
+    ] {
+        assert!(!notice.contains(foreign), "`{foreign}` in {notice}");
+    }
+    let cards = kt2239_cards(&db, &parent).await;
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let card = &cards[0];
+    assert!(
+        card.action_required
+            .action
+            .as_deref()
+            .is_some_and(|action| action.starts_with("Rerun the validations")),
+        "{card:?}"
+    );
+    assert_eq!(card.action_required.owner.as_deref(), Some("Human"));
+    assert!(
+        card.impact
+            .contains("rerun the validations or send the work back"),
+        "{card:?}"
+    );
+    assert!(card.title.contains("time limit"), "{card:?}");
+}
+
+/// B1 — a backend restart leaves the hold to its principal: the row stays
+/// `Interrupted` with its gated decision, nothing is deferred or applied, and
+/// no validation runs. The principal's resume still lands it afterwards.
+#[tokio::test]
+async fn kt2239_a_restart_neither_reruns_nor_escalates_a_timed_out_gate() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (_parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out]).await;
+    assert_eq!(
+        exec_of(&db, &exec_id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+    let runs_before = kt2239_runs(&db, &exec_id).await.len();
+
+    let state = recovery_test_state(&db);
+    let report = reconcile_at_boot_with_agents(&state, &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(
+        !report.deferred_resumes.contains(&exec_id),
+        "a held gate is not deferred: {:?}",
+        report.deferred_resumes
+    );
+    // Even handed to the deferred apply, it is skipped.
+    let deferred = resume_deferred_at_boot(
+        state.clone(),
+        vec![exec_id.clone()],
+        vec![AgentType::ClaudeCode],
+    )
+    .await;
+    assert!(deferred.errors.is_empty(), "{:?}", deferred.errors);
+    assert_eq!(deferred.resumed_or_parked, 0, "skipped, not applied");
+
+    let after = exec_of(&db, &exec_id).await;
+    assert_eq!(after.status, TaskExecutionStatus::Interrupted);
+    assert_eq!(
+        after.interrupted_from_status,
+        Some(TaskExecutionStatus::Validating)
+    );
+    assert_eq!(
+        kt2239_runs(&db, &exec_id).await.len(),
+        runs_before,
+        "no validation reran"
+    );
+    let recovery = kt2239_recovery(&db, &exec_id).await;
+    assert!(recovery.pending, "the decision is still the principal's");
+    assert!(
+        recovery.recovery_reason.starts_with("validation_timeout: "),
+        "{}",
+        recovery.recovery_reason
+    );
+    assert_eq!(
+        recovery.recovery_action,
+        ExecutionRecoveryAction::RunValidations
+    );
+
+    kt2239_let_the_gate_pass(&db, &exec_id, control.path()).await;
+    let Json(resumed) = resume_execution(State(state), Path(exec_id.clone())).await;
+    assert!(resumed.success, "resume failed: {:?}", resumed.error);
+    assert_eq!(
+        exec_of(&db, &exec_id).await.status,
+        TaskExecutionStatus::Done
+    );
+}
+
+/// DoD-2 — `task_exec_resume` from that hold reruns the same validations on the
+/// same candidate: the gate that passed is not replayed, the one cut by its
+/// limit runs again, and the same candidate lands with no new delivery.
+#[tokio::test]
+async fn kt2239_resume_reruns_the_timed_out_gate_on_the_same_candidate() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let steady_dir = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let steady = kt2239_finishing(scripted_validation(
+        steady_dir.path(),
+        &["print('steady gate')"],
+    ));
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (_parent, _child, exec_id, outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![steady.clone(), timed_out.clone()])
+            .await;
+    assert!(
+        matches!(outcome, IntegrationOutcome::Refused { .. }),
+        "{outcome:?}"
+    );
+    let held = exec_of(&db, &exec_id).await;
+    let candidate = held.candidate_merge_sha.clone().expect("candidate");
+    let id = exec_id.clone();
+    let delivered_before = db
+        .with_conn(move |conn| crate::db::worker_deliveries::list_deliveries(conn, &id))
+        .await
+        .unwrap()
+        .len();
+
+    kt2239_let_the_gate_pass(&db, &exec_id, control.path()).await;
+    let Json(resumed) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert!(resumed.success, "resume failed: {:?}", resumed.error);
+
+    let done = exec_of(&db, &exec_id).await;
+    assert_eq!(done.status, TaskExecutionStatus::Done);
+    assert_eq!(done.attempt_no, held.attempt_no);
+    assert_eq!(done.integrated_sha.as_deref(), Some(candidate.as_str()));
+    assert_eq!(git_rev(repo.path(), "main"), candidate);
+    let id = exec_id.clone();
+    let delivered_after = db
+        .with_conn(move |conn| crate::db::worker_deliveries::list_deliveries(conn, &id))
+        .await
+        .unwrap()
+        .len();
+    let runs = kt2239_runs(&db, &exec_id).await;
+    assert_eq!(delivered_after, delivered_before, "no new delivery");
+    assert!(
+        runs.iter()
+            .all(|run| run.candidate_merge_sha.as_deref() == Some(candidate.as_str())),
+        "{runs:?}"
+    );
+    let of = |command: &str| {
+        runs.iter()
+            .filter(|run| run.command == command)
+            .map(|run| run.passed())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        of(&steady.command),
+        vec![true],
+        "the passed gate is not replayed"
+    );
+    assert_eq!(of(&timed_out.command), vec![false, true]);
+    assert_eq!(event_count(&db, &exec_id, "integration_reworked").await, 0);
+}
+
+/// S3 — the target moved after the hold: the resume decides again from the
+/// refs as they are and rebuilds the candidate once, instead of rerunning the
+/// long gate on the stale candidate first.
+#[tokio::test]
+async fn kt2239_a_resume_after_the_target_moved_rebuilds_instead_of_rerunning_the_stale_candidate()
+{
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (_parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out.clone()]).await;
+    let stale = exec_of(&db, &exec_id)
+        .await
+        .candidate_merge_sha
+        .expect("candidate");
+    assert_eq!(
+        kt2239_recovery(&db, &exec_id).await.recovery_action,
+        ExecutionRecoveryAction::RunValidations
+    );
+    let moved = git(
+        repo.path(),
+        &["commit", "--allow-empty", "-m", "landed meanwhile"],
+    );
+    assert!(moved.status.success(), "{moved:?}");
+
+    kt2239_let_the_gate_pass(&db, &exec_id, control.path()).await;
+    let Json(resumed) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert!(resumed.success, "resume failed: {:?}", resumed.error);
+
+    let done = exec_of(&db, &exec_id).await;
+    assert_eq!(done.status, TaskExecutionStatus::Done);
+    let runs = kt2239_runs(&db, &exec_id).await;
+    let on_stale: Vec<bool> = runs
+        .iter()
+        .filter(|run| run.candidate_merge_sha.as_deref() == Some(stale.as_str()))
+        .map(|run| run.passed())
+        .collect();
+    assert_eq!(
+        on_stale,
+        vec![false],
+        "the stale candidate is not validated again: {runs:?}"
+    );
+    assert_eq!(runs.len(), 2, "one run on the rebuilt candidate: {runs:?}");
+    assert_ne!(done.integrated_sha.as_deref(), Some(stale.as_str()));
+}
+
+/// S3 — a target that moved during the gate: the hold's decision is a rebuild,
+/// and the room words the rerun choice from that decision.
+#[tokio::test]
+async fn kt2239_a_hold_whose_target_moved_offers_the_rebuild_it_will_do() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out.clone()]).await;
+    // Replay the same cut with the target moved while the gate ran: back to
+    // Validating, a commit lands on `main`, then the timeout is held.
+    let id = exec_id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET status = 'Validating' WHERE id = ?1",
+            [&id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let moved = git(
+        repo.path(),
+        &["commit", "--allow-empty", "-m", "landed during the gate"],
+    );
+    assert!(moved.status.success(), "{moved:?}");
+    let failure = ValidationFailure {
+        command: timed_out.command.clone(),
+        exit_code: None,
+        output: format!("{}\nCompiling kronn (lib test)", timeout_marker(1, 3_600)),
+    };
+    let reason = validation_timeout_reason(&failure).expect("a timeout");
+    let outcome = hold_timed_out_validation(&db, &exec_id, &failure, reason)
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, IntegrationOutcome::Refused { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        kt2239_recovery(&db, &exec_id).await.recovery_action,
+        ExecutionRecoveryAction::RebuildCandidate
+    );
+    let notices = refusal_notices(&db, &parent).await;
+    assert_eq!(notices.len(), 2, "{notices:?}");
+    let notice = &notices[1];
+    assert!(
+        notice.contains("la branche cible a avancé pendant la validation"),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("reconstruit le candidat sur sa pointe et rejoue toutes les validations"),
+        "{notice}"
+    );
+    assert!(!notice.contains("même candidat"), "{notice}");
+    // The body and the rerun line agree: the target moved, Kronn integrated
+    // nothing into it.
+    assert!(
+        notice.contains("Kronn n'a rien intégré à la branche cible"),
+        "{notice}"
+    );
+    assert!(!notice.contains("n'a pas bougé"), "{notice}");
+    let cards = kt2239_cards(&db, &parent).await;
+    assert!(
+        cards.iter().any(|card| card
+            .action_required
+            .action
+            .as_deref()
+            .is_some_and(|action| action.starts_with("Reconstruisez le candidat"))),
+        "{cards:?}"
+    );
+}
+
+/// S1 — a gate that hung on its environment (Docker unreachable) and then hit
+/// its limit gets the environment's hold and fix, not a rerun that would hang
+/// again.
+#[tokio::test]
+async fn kt2239_a_timed_out_gate_that_hung_on_its_environment_gets_the_environment_hold() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let hung = kt2239_cut_once_validation(
+        control.path(),
+        &["Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"],
+    );
+    let (parent, _child, exec_id, outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![hung]).await;
+    let IntegrationOutcome::Refused { reason } = outcome else {
+        panic!("an environment cause is held: {outcome:?}");
+    };
+    assert!(
+        reason.starts_with("validation environment:"),
+        "the environment wins over the timeout: {reason}"
+    );
+    assert!(
+        !kt2239_recovery(&db, &exec_id)
+            .await
+            .recovery_reason
+            .starts_with("validation_timeout"),
+        "not a timeout hold"
+    );
+    let notices = refusal_notices(&db, &parent).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("Docker"), "{}", notices[0]);
+    assert!(
+        !notices[0].contains("Validation arrêtée par sa limite de temps"),
+        "{}",
+        notices[0]
+    );
+}
+
+/// S2 — a gate whose output already shows a failing test before the limit cut
+/// it is a red validation: the work goes back to the worker, it is not held
+/// as a timeout.
+#[tokio::test]
+async fn kt2239_a_gate_that_failed_a_test_before_its_limit_is_sent_back() {
+    let marker = timeout_marker(3_600, 3_600);
+    for failed in [
+        "        FAIL [   2.104s] kronn api::orchestration::tests::export_report",
+        "test api::export::export_report ... FAILED",
+        "FAIL src/export.test.ts",
+    ] {
+        let output = format!("{marker}\n{failed}\n    Running more tests");
+        assert_eq!(
+            validation_timeout_reason(&ValidationFailure {
+                command: "cargo test".into(),
+                exit_code: None,
+                output: output.clone(),
+            }),
+            None,
+            "{output}"
+        );
+    }
+
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let deadlocked = kt2239_cut_once_validation(
+        control.path(),
+        &["        FAIL [   2.104s] kronn api::export::tests::export_report"],
+    );
+    let (parent, _child, exec_id, outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![deadlocked]).await;
+    assert!(
+        matches!(outcome, IntegrationOutcome::SentBack { .. }),
+        "a failing test is the delivery's: {outcome:?}"
+    );
+    assert_eq!(exec_of(&db, &exec_id).await.attempt_no, 1);
+    assert!(refusal_notices(&db, &parent).await.is_empty());
+}
+
+/// DoD-3 — the other choice: the principal sends the held work back with a
+/// reason. The worker gets the command, its output and that reason, and the
+/// evidence no longer advises a resume the principal just declined.
+#[tokio::test]
+async fn kt2239_the_principal_sends_a_timed_out_gate_back_with_a_reason() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (_parent, child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out.clone()]).await;
+    assert_eq!(
+        exec_of(&db, &exec_id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+    let decision = serde_json::json!({
+        "version": "1", "task_ref": "KT-2239", "decision": "request_changes",
+        "comment": "the gate hangs in export_report: make it finish",
+    })
+    .to_string();
+
+    let outcome = decide_review(&db, &exec_id, &decision, "ClaudeCode", "sess-b")
+        .await
+        .unwrap();
+    let ReviewOutcome::Reviewed { verdict, execution } = outcome else {
+        panic!("the principal's send-back is applied: {outcome:?}");
+    };
+    assert_eq!(verdict, ReviewVerdict::RequestChanges);
+    assert_eq!(execution.attempt_no, 1, "the worker works the next attempt");
+    assert_eq!(
+        kt2239_live_offers(&db, &exec_id).await,
+        1,
+        "the worker is re-offered"
+    );
+    let reworks = messages_with_prefix(&db, &child, "orch-integration-rework:").await;
+    assert_eq!(reworks.len(), 1, "{reworks:?}");
+    let rework = &reworks[0];
+    assert!(rework.contains("export_report: make it finish"), "{rework}");
+    assert!(rework.contains(&timed_out.command), "{rework}");
+    assert!(rework.contains("Compiling kronn"), "{rework}");
+    assert!(!rework.contains("task_exec_resume"), "{rework}");
+    assert!(
+        !kt2239_recovery(&db, &exec_id).await.pending,
+        "the hold's decision is answered"
+    );
+}
+
+/// The send-back of a held gate is the principal's: a worker allowed to review
+/// its own delivery cannot send the hold back to itself.
+#[tokio::test]
+async fn kt2239_only_the_principal_sends_a_timed_out_gate_back() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (_parent, child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out]).await;
+    let run_id = exec_of(&db, &exec_id).await.orchestration_run_id;
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE orchestration_runs SET allow_self_review = 1 WHERE id = ?1",
+            [&run_id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let decision = serde_json::json!({
+        "version": "1", "task_ref": "KT-2239", "decision": "request_changes",
+        "comment": "send it back to me",
+    })
+    .to_string();
+
+    let outcome = decide_review(&db, &exec_id, &decision, "ClaudeCode", "sess-a")
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            outcome,
+            ReviewOutcome::NotReviewable {
+                status: TaskExecutionStatus::Interrupted
+            }
+        ),
+        "{outcome:?}"
+    );
+    let held = exec_of(&db, &exec_id).await;
+    assert_eq!(held.status, TaskExecutionStatus::Interrupted);
+    assert_eq!(held.attempt_no, 0);
+    assert_eq!(kt2239_live_offers(&db, &exec_id).await, 0);
+    assert!(messages_with_prefix(&db, &child, "orch-integration-rework")
+        .await
+        .is_empty());
+    assert!(kt2239_recovery(&db, &exec_id).await.pending);
+}
+
+/// The approve of `exec_id`'s current attempt, its one DoD item verified with
+/// `evidence`.
+async fn kt2239_approve_with(db: &Database, exec_id: &str, evidence: &str) -> String {
+    let mut decision: serde_json::Value =
+        serde_json::from_str(&review_approve(db, exec_id).await).unwrap();
+    decision["dod_verifications"][0]["evidence"] = evidence.into();
+    decision.to_string()
+}
+
+/// DoD-4 — a revalidation after an integration send-back reads the DoD evidence
+/// of the approved attempt (1), not of the attempt the send-back opened (2) nor
+/// of the earlier approve (0): the approve verified every item, so the
+/// integration is not refused, and the landed delivery's report is published.
+#[tokio::test]
+async fn kt2239_a_revalidation_reads_the_dod_evidence_of_the_approved_attempt() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let counter = format!("{:?}", control.path().join("runs").to_str().unwrap());
+    // Red on its first two runs, green from the third.
+    let red_twice = kt2239_finishing(scripted_validation(
+        control.path(),
+        &[
+            "import os, sys",
+            &format!("counter = {counter}"),
+            "runs = int(open(counter).read()) if os.path.exists(counter) else 0",
+            "open(counter, 'w').write(str(runs + 1))",
+            "if runs < 2:",
+            "    print('FAILED kt2239: recv_timeout elapsed')",
+            "    sys.exit(3)",
+        ],
+    ));
+    let (_parent, _child, exec_id, _head, _path) =
+        delivered_awaiting_review(&db, repo.path()).await;
+    unticked_dod(&db, &exec_id).await;
+    let run_id = exec_of(&db, &exec_id).await.orchestration_run_id;
+    let validations = vec![red_twice];
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE orchestration_runs SET validation_json = ?2 WHERE id = ?1",
+            rusqlite::params![run_id, serde_json::to_string(&validations)?],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
+    // Attempt 0 approved, sent back by the first red run: attempt 1.
+    decide_review(
+        &db,
+        &exec_id,
+        &kt2239_approve_with(&db, &exec_id, "evidence of the approve of attempt 0").await,
+        "ClaudeCode",
+        "sess-b",
+    )
+    .await
+    .unwrap();
+    let first = run_integration(&db, &exec_id).await.unwrap();
+    assert!(
+        matches!(first, IntegrationOutcome::SentBack { .. }),
+        "{first:?}"
+    );
+    // The worker redelivers attempt 1; the principal approves it with every
+    // DoD item verified; the second red run sends it back: attempt 2.
+    let offer = live_offer(&db, &exec_id).await;
+    accept_worker_offer_and_attach(&db, &offer.id, "ClaudeCode", "sess-a", "sess-a")
+        .await
+        .unwrap();
+    let manifest = clean_manifest_for_execution(&db, &exec_id).await;
+    let redelivered = deliver_worker_manifest(&db, &exec_id, "ClaudeCode", "sess-a", &manifest)
+        .await
+        .unwrap();
+    assert!(
+        matches!(redelivered, DeliverOutcome::Delivered { .. }),
+        "{redelivered:?}"
+    );
+    let approved = decide_review(
+        &db,
+        &exec_id,
+        &kt2239_approve_with(&db, &exec_id, "evidence of the approve of attempt 1").await,
+        "ClaudeCode",
+        "sess-b",
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(approved, ReviewOutcome::Reviewed { .. }),
+        "{approved:?}"
+    );
+    assert_eq!(exec_of(&db, &exec_id).await.attempt_no, 1);
+    let second = run_integration(&db, &exec_id).await.unwrap();
+    assert!(
+        matches!(second, IntegrationOutcome::SentBack { .. }),
+        "{second:?}"
+    );
+    assert_eq!(exec_of(&db, &exec_id).await.attempt_no, 2);
+    let task_id = exec_of(&db, &exec_id).await.task_id;
+    let id = exec_id.clone();
+    let unverified = db
+        .with_conn(move |conn| crate::db::orchestration::unverified_worker_dod(conn, &id))
+        .await
+        .unwrap();
+    assert!(
+        unverified.is_empty(),
+        "the approve of attempt 1 verified every item: {unverified:?}"
+    );
+
+    let Json(resumed) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert!(resumed.success, "revalidation failed: {:?}", resumed.error);
+
+    let done = exec_of(&db, &exec_id).await;
+    assert_eq!(
+        done.status,
+        TaskExecutionStatus::Done,
+        "held instead: {:?}",
+        done.blocked_reason
+    );
+    let id = exec_id.clone();
+    let revalidation: serde_json::Value = db
+        .with_conn(move |conn| {
+            let json: String = conn.query_row(
+                "SELECT changes_json FROM task_execution_events \
+                 WHERE task_execution_id = ?1 AND action = 'integration_revalidation'",
+                [&id],
+                |row| row.get(0),
+            )?;
+            Ok(serde_json::from_str(&json)?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(revalidation["approved_attempt"], 1, "{revalidation}");
+    assert_eq!(revalidation["attempt"], 2, "{revalidation}");
+    let task = db
+        .with_conn(move |conn| Ok(crate::db::planning::get_task(conn, &task_id)?.expect("task")))
+        .await
+        .unwrap();
+    assert!(
+        task.definition_of_done.iter().all(|item| item.completed),
+        "the approve's evidence ticked the DoD: {:?}",
+        task.definition_of_done
+    );
+    assert!(
+        task.definition_of_done.iter().all(|item| item
+            .evidence
+            .as_deref()
+            .is_some_and(|evidence| evidence.contains("approve of attempt 1"))),
+        "the evidence is the approved attempt's, not attempt 0's: {:?}",
+        task.definition_of_done
+    );
+    // S4 — the landed delivery's report is published, for the approved attempt.
+    let id = exec_id.clone();
+    let (approved_report, current_report) = db
+        .with_conn(move |conn| {
+            Ok((
+                crate::db::delivery_summaries::get(conn, &id, 1)?,
+                crate::db::delivery_summaries::get(conn, &id, 2)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(
+        approved_report.is_some(),
+        "the accepted delivery of attempt 1 is reported"
+    );
+    assert!(current_report.is_none(), "attempt 2 delivered nothing");
+}
+
+/// The output a validation its limit stopped is stored with: Kronn's marker,
+/// then the summary Quick Exec's `summariser` writes of the raw streams.
+fn kt2239_stored_timeout_output(
+    summariser: crate::core::quick_exec::Summariser,
+    stdout: &str,
+    stderr: &str,
+) -> String {
+    let summary = crate::core::quick_exec::summarise(
+        summariser,
+        stdout,
+        stderr,
+        crate::models::QuickExecStatus::TimedOut,
+        true,
+    )
+    .summary;
+    format!("{}\n{summary}", timeout_marker(3_600, 3_600))
+}
+
+/// S2 — a gate that already failed before its limit cut it is a red
+/// validation, read from the summary Kronn stores (not the raw log): cargo
+/// test's `TimedOut — 1 failing` and bare test name, a compile error, nextest's
+/// signal, a panic, and a vitest `FAIL path` far above the kept tail. A gate
+/// still compiling or running green is a timeout.
+#[test]
+fn kt2239_a_gate_that_failed_before_its_cut_is_red_in_the_stored_summary() {
+    use crate::core::quick_exec::Summariser;
+    let noise: String = (0..60)
+        .map(|n| format!(" ✓ src/ok_{n}.test.ts\n"))
+        .collect();
+    let red = [
+        (
+            Summariser::CargoTest,
+            "test a::b ... FAILED\n".to_string(),
+            String::new(),
+        ),
+        (
+            Summariser::CargoTest,
+            String::new(),
+            "   Compiling kronn v0.15.4\nerror[E0308]: mismatched types\n".to_string(),
+        ),
+        (
+            Summariser::CargoTest,
+            String::new(),
+            "error: could not compile `kronn` (lib test) due to 1 previous error\n".to_string(),
+        ),
+        (
+            Summariser::CargoNextest,
+            "     SIGSEGV [   0.512s] kronn api::export::tests::export_report\n".to_string(),
+            String::new(),
+        ),
+        (
+            Summariser::Generic,
+            format!("thread 'main' panicked at src/export.rs:12:5:\nboom\n{noise}"),
+            String::new(),
+        ),
+        (
+            Summariser::Generic,
+            format!("FAIL src/export.test.ts\n{noise}"),
+            String::new(),
+        ),
+        // `cargo clippy -- -D warnings`: a lint is an error, cargo goes on
+        // checking the other targets until the cut.
+        (
+            Summariser::Clippy,
+            String::new(),
+            "    Checking kronn v0.15.4\nerror: unused import: `std::fmt`\n --> src/a.rs:3:5\n  |\n"
+                .to_string(),
+        ),
+        // A coded compile error after a warning the summariser already kept.
+        (
+            Summariser::Clippy,
+            String::new(),
+            "warning: unused variable: `x`\n --> src/a.rs:1:5\nerror[E0432]: unresolved import `foo`\n --> src/b.rs:2:5\n"
+                .to_string(),
+        ),
+        // Every tsc diagnostic is an error.
+        (
+            Summariser::Tsc,
+            "src/a.ts(3,5): error TS2345: Argument of type 'string' is not assignable.\n"
+                .to_string(),
+            String::new(),
+        ),
+        // A path may hold a space: the error is read from its `error` word.
+        (
+            Summariser::Tsc,
+            "src/my file.ts(3,5): error TS2345: Argument of type 'string' is not assignable.\n"
+                .to_string(),
+            String::new(),
+        ),
+        // A Windows path holds a `:` before its line.
+        (
+            Summariser::Clippy,
+            String::new(),
+            "error[E0425]: cannot find value `x` in this scope\n --> C:\\work\\src\\lib.rs:3:5\n"
+                .to_string(),
+        ),
+        // A path with a `warning` word: the message starts at the level prefix after it.
+        (
+            Summariser::Clippy,
+            String::new(),
+            "error: e\n --> src/x:12 warning/lib.rs:3:5\n".to_string(),
+        ),
+    ];
+    for (summariser, stdout, stderr) in red {
+        let output = kt2239_stored_timeout_output(summariser, &stdout, &stderr);
+        assert_eq!(
+            validation_timeout_reason(&ValidationFailure {
+                command: "cargo test --workspace --lib export_report".into(),
+                exit_code: None,
+                output: output.clone(),
+            }),
+            None,
+            "{summariser:?} failed before the cut: {output}"
+        );
+    }
+    let still_running = [
+        (
+            Summariser::CargoTest,
+            "   Compiling kronn v0.15.4 (lib test)\n",
+            "",
+        ),
+        (
+            Summariser::CargoTest,
+            "test a::b ... ok\ntest a::c ... ok\n",
+            "",
+        ),
+        (
+            Summariser::CargoNextest,
+            "        PASS [   0.512s] kronn a::b\n",
+            "",
+        ),
+        (Summariser::Generic, "Compiling kronn (lib test)\n", ""),
+        // A Clippy run that only warned so far (no `-D warnings`) is still a cut.
+        (
+            Summariser::Clippy,
+            "",
+            "    Checking kronn v0.15.4\nwarning: unused variable: `x`\n --> src/a.rs:1:5\n",
+        ),
+        // A warning quoting `: error:` (a deprecation note) is still a warning.
+        (
+            Summariser::Clippy,
+            "",
+            "    Checking kronn v0.15.4\nwarning: use of deprecated function `f`: error: use g\n --> src/a.rs:3:5\n",
+        ),
+    ];
+    for (summariser, stdout, stderr) in still_running {
+        let output = kt2239_stored_timeout_output(summariser, stdout, stderr);
+        assert!(
+            validation_timeout_reason(&ValidationFailure {
+                command: "cargo test".into(),
+                exit_code: None,
+                output: output.clone(),
+            })
+            .is_some(),
+            "{summariser:?} only hit its limit: {output}"
+        );
+    }
+}
+
+/// SF1 — an error whose line the summariser could not read is printed with an
+/// empty line number (`C: error…`): still an error, so the gate is red.
+#[test]
+fn kt2239_an_error_with_an_unread_line_is_red_in_the_stored_summary() {
+    let unlocated = format!(
+        "{}\nTimedOut — 1 diagnostics\nC: error[E0425]: cannot find value `x` in this scope\n",
+        timeout_marker(3_600, 3_600)
+    );
+    assert_eq!(
+        validation_timeout_reason(&ValidationFailure {
+            command: "cargo clippy -- -D warnings".into(),
+            exit_code: None,
+            output: unlocated.clone(),
+        }),
+        None,
+        "failed before the cut: {unlocated}"
+    );
+}
+
+/// A rerun its limit stopped again is held again: the background resume is
+/// journalled as completed, the room gets the hold message a second time and
+/// no « resume failed » notice with the raw machine reason.
+#[tokio::test]
+async fn kt2239_a_rerun_that_times_out_again_is_held_again_without_a_failure_notice() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out.clone()]).await;
+    assert_eq!(
+        exec_of(&db, &exec_id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+
+    // The request answers « accepted » at once; the rerun is cut again behind it.
+    let state = recovery_test_state(&db);
+    let Json(accepted) =
+        resume_execution_answering_within(state.clone(), exec_id.clone(), Duration::from_millis(1))
+            .await;
+    assert!(accepted.success, "{:?}", accepted.error);
+    let last = kt2239_background_resume(&state, &exec_id).await;
+    assert_eq!(last["result"], "completed", "{last}");
+
+    let held = exec_of(&db, &exec_id).await;
+    assert_eq!(held.status, TaskExecutionStatus::Interrupted);
+    assert_eq!(held.attempt_no, 0, "still no worker attempt");
+    let runs = kt2239_runs(&db, &exec_id).await;
+    assert_eq!(
+        runs.iter().map(|run| run.passed()).collect::<Vec<_>>(),
+        vec![false, false],
+        "{runs:?}"
+    );
+    let recovery = kt2239_recovery(&db, &exec_id).await;
+    assert!(
+        crate::db::orchestration::is_validation_timeout_hold(&recovery),
+        "held again: {recovery:?}"
+    );
+    assert!(
+        messages_with_prefix(&db, &parent, "orch-background-resume-failed")
+            .await
+            .is_empty(),
+        "no « resume failed » notice for the designed outcome"
+    );
+    let notices = refusal_notices(&db, &parent).await;
+    assert_eq!(notices.len(), 2, "one hold message per cut: {notices:?}");
+    assert!(
+        notices
+            .iter()
+            .all(|notice| !notice.contains("validation_timeout:")),
+        "{notices:?}"
+    );
+}
+
+/// A resume's decision is refreshed (`refresh_integration_recovery`) before it
+/// acts, and again when a saga that took the row dies. The refreshed decision
+/// is still the hold's gate: a resume that fails before it lands leaves nothing
+/// a restart would defer and apply on its own, and the principal can still
+/// send the work back. Here the resume took the row (`Validating`) and its saga
+/// died; the stranded-integration sweep interrupts it and refreshes the decision
+/// from the target, which moved meanwhile.
+#[tokio::test]
+async fn kt2239_a_refreshed_hold_is_still_a_hold() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (_parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out]).await;
+    let moved = git(
+        repo.path(),
+        &["commit", "--allow-empty", "-m", "landed after the hold"],
+    );
+    assert!(moved.status.success(), "{moved:?}");
+    let id = exec_id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET status = 'Validating' WHERE id = ?1",
+            [&id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    assert!(
+        interrupt_undriven_integration(&db, &exec_id).await.unwrap(),
+        "the stranded rerun is interrupted"
+    );
+    let refreshed = kt2239_recovery(&db, &exec_id).await;
+    assert_eq!(
+        refreshed.recovery_action,
+        ExecutionRecoveryAction::RebuildCandidate,
+        "decided again from the moved target"
+    );
+    assert!(
+        crate::db::orchestration::is_validation_timeout_hold(&refreshed),
+        "the refresh kept the gate: {refreshed:?}"
+    );
+
+    let state = recovery_test_state(&db);
+    let report = reconcile_at_boot_with_agents(&state, &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(
+        !report.deferred_resumes.contains(&exec_id),
+        "{:?}",
+        report.deferred_resumes
+    );
+    assert_eq!(
+        exec_of(&db, &exec_id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+    let decision = serde_json::json!({
+        "version": "1", "task_ref": "KT-2239", "decision": "request_changes",
+        "comment": "make export_report finish",
+    })
+    .to_string();
+    let outcome = decide_review(&db, &exec_id, &decision, "ClaudeCode", "sess-b")
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, ReviewOutcome::Reviewed { .. }),
+        "the send-back the room offers is still accepted: {outcome:?}"
+    );
+}
+
+/// The principal's send-back (`send_back_timed_out_validation`) reads the hold,
+/// then moves the row in the rework's own transaction, which requires
+/// `Interrupted`: a resume that took the row in between (back in `Validating`,
+/// its timeout hold still pending until it lands) is never sent back
+/// mid-validation. The send-back is refused and nothing reaches the worker.
+#[tokio::test]
+async fn kt2239_a_send_back_never_moves_a_hold_a_resume_already_took() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (_parent, child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out]).await;
+    // The snapshot the principal's review read: the row was still held.
+    let stale = exec_of(&db, &exec_id).await;
+    assert_eq!(stale.status, TaskExecutionStatus::Interrupted);
+    // A resume took the row after the send-back read the hold.
+    let id = exec_id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET status = 'Validating' WHERE id = ?1",
+            [&id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    assert!(
+        crate::db::orchestration::is_validation_timeout_hold(&kt2239_recovery(&db, &exec_id).await),
+        "the resume has not landed: its hold is still pending"
+    );
+
+    let outcome = send_back_timed_out_validation(&db, stale, "make export_report finish").await;
+    assert!(
+        matches!(outcome, Err(ProvisionError::CheckpointRefused(_))),
+        "a row a resume took is never sent back: {outcome:?}"
+    );
+    let after = exec_of(&db, &exec_id).await;
+    assert_eq!(after.status, TaskExecutionStatus::Validating);
+    assert_eq!(after.attempt_no, 0);
+    assert_eq!(kt2239_live_offers(&db, &exec_id).await, 0);
+    assert_eq!(event_count(&db, &exec_id, "integration_reworked").await, 0);
+    assert!(messages_with_prefix(&db, &child, "orch-integration-rework")
+        .await
+        .is_empty());
+}
+
+/// A rerun of a held gate that is refused for another cause (here its
+/// environment: Docker unreachable, exit 1) is parked with that cause, which
+/// replaces the timeout hold: the stored recovery decision is no longer a
+/// timeout hold, and a restart defers its resume as before KT-2239.
+#[tokio::test]
+async fn kt2239_a_rerun_refused_for_another_cause_replaces_the_timeout_hold() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let environment = format!("{:?}", control.path().join("environment").to_str().unwrap());
+    let switch = format!("if os.path.exists({environment}):");
+    let mut gate = scripted_validation(
+        control.path(),
+        &[
+            "import os, sys, time",
+            switch.as_str(),
+            "    print('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?', flush=True)",
+            "    sys.exit(1)",
+            "print('Compiling kronn (lib test)', flush=True)",
+            "time.sleep(120)",
+        ],
+    );
+    gate.timeout_secs = Some(KT2239_CUT_SECS);
+    let (parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![gate]).await;
+    assert!(
+        crate::db::orchestration::is_validation_timeout_hold(&kt2239_recovery(&db, &exec_id).await),
+        "the cut gate is held first"
+    );
+
+    std::fs::write(control.path().join("environment"), "").unwrap();
+    kt2239_limit_gates(&db, &exec_id, KT2239_PASS_SECS).await;
+    let state = recovery_test_state(&db);
+    let Json(_resumed) = resume_execution(State(state.clone()), Path(exec_id.clone())).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    loop {
+        let parked = exec_of(&db, &exec_id).await.status == TaskExecutionStatus::Interrupted;
+        if parked && kt2239_runs(&db, &exec_id).await.len() == 2 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the rerun was never parked"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let notices = refusal_notices(&db, &parent).await;
+    assert!(
+        notices
+            .last()
+            .is_some_and(|notice| notice.contains("Docker")),
+        "parked with the environment's own fix: {notices:?}"
+    );
+    let recovery = kt2239_recovery(&db, &exec_id).await;
+    assert!(recovery.pending, "{recovery:?}");
+    assert!(
+        !crate::db::orchestration::is_validation_timeout_hold(&recovery),
+        "the new cause replaced the timeout hold: {recovery:?}"
+    );
+
+    let report = reconcile_at_boot_with_agents(&state, &[AgentType::ClaudeCode]).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(
+        report.deferred_resumes.contains(&exec_id),
+        "a restart resumes it as before KT-2239: {:?}",
+        report.deferred_resumes
+    );
+}
+
+/// A run named `run-kt2239-busy` is using the checkout that holds the target
+/// branch of `repo`.
+async fn kt2239_busy_target(db: &Database, repo: &Path) {
+    let checkout = repo.canonicalize().unwrap().to_string_lossy().to_string();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT INTO workflows (id, name, project_id, trigger_json, steps_json, \
+                 actions_json, safety_json, workspace_config_json, concurrency_limit, \
+                 enabled, created_at, updated_at) VALUES ('w-kt2239', 'autoCode', NULL, '{}', \
+                 '[]', '[]', '{}', NULL, NULL, 1, 'now', 'now')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO workflow_runs (id, workflow_id, workspace_path, started_at, status) \
+                 VALUES ('run-kt2239-busy', 'w-kt2239', ?1, 'now', 'Running')",
+            [checkout],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// A rerun of a held gate that validates green, then is refused in the apply
+/// phase (the target's checkout is in use by a run): the row is parked
+/// `Blocked` with that cause's own fix, and the timeout hold the resume left
+/// pending is released: the stored recovery decision is no timeout hold any
+/// more. A restart replays that apply hold (deferred resume) as it would
+/// before KT-2239.
+#[tokio::test]
+async fn kt2239_a_rerun_refused_at_apply_releases_the_timeout_hold() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out]).await;
+    assert!(
+        crate::db::orchestration::is_validation_timeout_hold(&kt2239_recovery(&db, &exec_id).await),
+        "the cut gate is held first"
+    );
+    kt2239_busy_target(&db, repo.path()).await;
+
+    kt2239_let_the_gate_pass(&db, &exec_id, control.path()).await;
+    let state = recovery_test_state(&db);
+    let Json(_resumed) = resume_execution(State(state.clone()), Path(exec_id.clone())).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    loop {
+        let blocked = exec_of(&db, &exec_id).await.status == TaskExecutionStatus::Blocked;
+        if blocked && kt2239_runs(&db, &exec_id).await.len() == 2 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the rerun was never parked at apply"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let parked = exec_of(&db, &exec_id).await;
+    assert_eq!(
+        parked.blocked_from_status,
+        Some(TaskExecutionStatus::Applying)
+    );
+    assert!(
+        kt2239_runs(&db, &exec_id).await[1].passed(),
+        "the rerun validated green"
+    );
+    let notices = refusal_notices(&db, &parent).await;
+    assert!(
+        notices
+            .last()
+            .is_some_and(|notice| notice.contains("run-kt2239-busy")),
+        "parked with the busy target's own cause: {notices:?}"
+    );
+    let recovery = kt2239_recovery(&db, &exec_id).await;
+    assert!(
+        !crate::db::orchestration::is_validation_timeout_hold(&recovery),
+        "the busy target replaced the timeout hold: {recovery:?}"
+    );
+
+    let report = reconcile_at_boot_with_agents(&state, &[AgentType::ClaudeCode]).await;
+    assert!(
+        !report.errors.iter().any(|error| error.contains(&exec_id)),
+        "{:?}",
+        report.errors
+    );
+    assert!(
+        report.deferred_resumes.contains(&exec_id),
+        "a restart replays the apply hold as before KT-2239: {:?}",
+        report.deferred_resumes
+    );
+    assert!(
+        !crate::db::orchestration::is_validation_timeout_hold(
+            &kt2239_recovery(&db, &exec_id).await
+        ),
+        "the restart did not bring the timeout hold back"
+    );
+}
+
+/// The resume refreshes a hold's decision before it acts and keeps it a hold
+/// (`keep_timeout_hold`): a resume refused before it leaves `Interrupted` (here
+/// a worker dispatch still pending) leaves the gate in place, and a restart
+/// neither defers nor applies it.
+#[tokio::test]
+async fn kt2239_a_resume_refused_before_it_acts_keeps_the_timeout_hold() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (_parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out]).await;
+    kt2239_let_the_gate_pass(&db, &exec_id, control.path()).await;
+    let dispatch = ghost_dispatch("kt2239-kept");
+    pending_worker_dispatch(&db, &exec_id, &dispatch).await;
+
+    let state = recovery_test_state(&db);
+    let Json(refused) =
+        resume_execution_answering_within(state.clone(), exec_id.clone(), Duration::from_secs(120))
+            .await;
+    assert!(!refused.success, "the pending dispatch refuses the resume");
+    let error = format!("{:?}", refused.error);
+    assert!(
+        error.contains(WORKER_PROCESS_UNVERIFIED),
+        "refused by the worker-process gate, after the refresh: {error}"
+    );
+    let held = exec_of(&db, &exec_id).await;
+    assert_eq!(held.status, TaskExecutionStatus::Interrupted);
+    assert_eq!(kt2239_runs(&db, &exec_id).await.len(), 1, "nothing reran");
+    let recovery = kt2239_recovery(&db, &exec_id).await;
+    assert!(
+        crate::db::orchestration::is_validation_timeout_hold(&recovery),
+        "the refreshed decision is still the hold: {recovery:?}"
+    );
+
+    let report = reconcile_at_boot_with_agents(&state, &[AgentType::ClaudeCode]).await;
+    assert!(
+        !report.errors.iter().any(|error| error.contains(&exec_id)),
+        "{:?}",
+        report.errors
+    );
+    assert!(
+        !report.deferred_resumes.contains(&exec_id),
+        "{:?}",
+        report.deferred_resumes
+    );
+    assert_eq!(
+        exec_of(&db, &exec_id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+    assert_eq!(kt2239_runs(&db, &exec_id).await.len(), 1);
+}
+
+/// A rerun whose saga died in the apply phase (`Applying`, its hold still
+/// pending) has validated already: the stranded sweep's refresh does not label
+/// it a validation timeout hold, as the boot classification does not.
+#[tokio::test]
+async fn kt2239_a_rerun_stranded_in_applying_is_no_timeout_hold() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (_parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out]).await;
+    let id = exec_id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET status = 'Applying' WHERE id = ?1",
+            [&id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(
+        crate::db::orchestration::is_validation_timeout_hold(&kt2239_recovery(&db, &exec_id).await),
+        "the resume has not landed: its hold is still pending"
+    );
+
+    assert!(
+        interrupt_undriven_integration(&db, &exec_id).await.unwrap(),
+        "the stranded apply is interrupted"
+    );
+    let held = exec_of(&db, &exec_id).await;
+    assert_eq!(
+        held.interrupted_from_status,
+        Some(TaskExecutionStatus::Applying)
+    );
+    let refreshed = kt2239_recovery(&db, &exec_id).await;
+    assert!(
+        !crate::db::orchestration::is_validation_timeout_hold(&refreshed),
+        "an Applying origin is no validation timeout hold: {refreshed:?}"
+    );
+}
+
+/// The outcome journalled for the resume of `exec_id` left in the background, read
+/// once its task released the resume slot: after `report_background_resume` ended.
+async fn kt2239_background_resume(state: &AppState, exec_id: &str) -> serde_json::Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    while state.execution_resumes.lock().unwrap().contains(exec_id) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the background resume never ended"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let id = exec_id.to_string();
+    state
+        .db
+        .with_read_conn(move |conn| last_background_resume(conn, &id))
+        .await
+        .unwrap()
+        .expect("the background resume outcome is journalled")
+}
+
+/// A background resume whose gate its limit cut completed, held the gate with its
+/// own message, and posted no « resume failed » notice beside it.
+async fn kt2239_held_after_background_resume(state: &AppState, parent: &str, exec_id: &str) {
+    let db = &state.db;
+    let last = kt2239_background_resume(state, exec_id).await;
+    assert_eq!(last["result"], "completed", "{last}");
+    assert!(
+        last["outcome"]
+            .as_str()
+            .is_some_and(|outcome| outcome.contains("validation_timeout: ")),
+        "{last}"
+    );
+    let held = exec_of(db, exec_id).await;
+    assert_eq!(held.status, TaskExecutionStatus::Interrupted);
+    assert_eq!(
+        held.interrupted_from_status,
+        Some(TaskExecutionStatus::Validating)
+    );
+    let recovery = kt2239_recovery(db, exec_id).await;
+    assert!(
+        crate::db::orchestration::is_validation_timeout_hold(&recovery),
+        "{recovery:?}"
+    );
+    let notices = refusal_notices(db, parent).await;
+    assert!(
+        notices
+            .last()
+            .is_some_and(|notice| notice.contains("Validation arrêtée par sa limite de temps")),
+        "the hold message is posted: {notices:?}"
+    );
+    assert!(
+        messages_with_prefix(db, parent, "orch-background-resume-failed")
+            .await
+            .is_empty(),
+        "no « resume failed » notice beside the hold"
+    );
+}
+
+/// S1 — a held approval (refused before its anchor) whose gate is cut on a
+/// background resume: the `Approved` path answers the hold, not a failed resume.
+#[tokio::test]
+async fn kt2239_a_held_approval_cut_on_resume_is_held_without_a_failure_notice() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (parent, _child, exec_id) = kt2239_approved(&db, repo.path(), vec![timed_out]).await;
+    let id = exec_id.clone();
+    let parked = db
+        .with_conn(move |conn| {
+            crate::db::orchestration::hold_refused_integration(
+                conn,
+                &id,
+                BlockedReasonCode::IntegrationTargetNotCheckedOut,
+                "integration target `main` is checked out in several worktrees",
+                "Gardez `main` extraite dans un seul worktree.",
+                &backend_actor(),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(parked, Some(TaskExecutionStatus::Approved));
+    assert!(exec_of(&db, &exec_id).await.blocked_reason_code.is_some());
+
+    let state = recovery_test_state(&db);
+    let Json(accepted) =
+        resume_execution_answering_within(state.clone(), exec_id.clone(), Duration::from_millis(1))
+            .await;
+    assert!(accepted.success, "{:?}", accepted.error);
+    kt2239_held_after_background_resume(&state, &parent, &exec_id).await;
+}
+
+/// S1 — a send-back the principal takes back (KT-862) whose revalidation is cut
+/// on a background resume: held, not a failed resume.
+#[tokio::test]
+async fn kt2239_a_revalidation_cut_by_its_limit_is_held_without_a_failure_notice() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let counter = format!("{:?}", control.path().join("runs").to_str().unwrap());
+    // Red on its first run, then cut by its limit.
+    let red_then_cut = scripted_validation(
+        control.path(),
+        &[
+            "import os, sys, time",
+            &format!("counter = {counter}"),
+            "runs = int(open(counter).read()) if os.path.exists(counter) else 0",
+            "open(counter, 'w').write(str(runs + 1))",
+            "if runs == 0:",
+            "    print('FAILED kt2239: recv_timeout elapsed')",
+            "    sys.exit(3)",
+            "print('Compiling kronn (lib test)', flush=True)",
+            "time.sleep(120)",
+        ],
+    );
+    let (parent, _child, exec_id, outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![kt2239_finishing(red_then_cut)])
+            .await;
+    assert!(
+        matches!(outcome, IntegrationOutcome::SentBack { .. }),
+        "{outcome:?}"
+    );
+    kt2239_limit_gates(&db, &exec_id, KT2239_CUT_SECS).await;
+
+    let state = recovery_test_state(&db);
+    let Json(accepted) =
+        resume_execution_answering_within(state.clone(), exec_id.clone(), Duration::from_millis(1))
+            .await;
+    assert!(accepted.success, "{:?}", accepted.error);
+    kt2239_held_after_background_resume(&state, &parent, &exec_id).await;
+    assert_eq!(
+        event_count(&db, &exec_id, "integration_revalidation").await,
+        1,
+        "the KT-862 path took it"
+    );
+}
+
+/// S1 — `resume_blocked_apply`: an apply block resumed in the background once the
+/// target moved and freed, its rebuilt candidate's gate cut: held, not failed.
+#[tokio::test]
+async fn kt2239_an_apply_block_whose_rebuilt_gate_is_cut_is_held_without_a_failure_notice() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let timed_out = kt2239_timed_out_once_validation(control.path());
+    let (parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![timed_out]).await;
+    kt2239_busy_target(&db, repo.path()).await;
+    kt2239_let_the_gate_pass(&db, &exec_id, control.path()).await;
+    let state = recovery_test_state(&db);
+    let Json(_refused) = resume_execution(State(state.clone()), Path(exec_id.clone())).await;
+    let parked = exec_of(&db, &exec_id).await;
+    assert_eq!(parked.status, TaskExecutionStatus::Blocked);
+    assert_eq!(
+        parked.blocked_from_status,
+        Some(TaskExecutionStatus::Applying)
+    );
+
+    // The run ends, the target moves, and the gate hangs again.
+    db.with_conn(|conn| {
+        conn.execute("DELETE FROM workflow_runs WHERE id = 'run-kt2239-busy'", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let moved = git(
+        repo.path(),
+        &["commit", "--allow-empty", "-m", "landed meanwhile"],
+    );
+    assert!(moved.status.success(), "{moved:?}");
+    kt2239_hang_the_gate_again(&db, &exec_id, control.path()).await;
+
+    let Json(accepted) =
+        resume_execution_answering_within(state.clone(), exec_id.clone(), Duration::from_millis(1))
+            .await;
+    assert!(accepted.success, "{:?}", accepted.error);
+    kt2239_held_after_background_resume(&state, &parent, &exec_id).await;
+    let runs = kt2239_runs(&db, &exec_id).await;
+    assert_eq!(
+        runs.iter().map(|run| run.passed()).collect::<Vec<_>>(),
+        vec![false, true, false],
+        "{runs:?}"
+    );
+    assert_ne!(
+        runs[2].candidate_merge_sha, runs[1].candidate_merge_sha,
+        "the cut run is on the rebuilt candidate"
+    );
+}
+
+/// A held resume's journalled outcome names its gate command: it is redacted, as
+/// the error is, since that command can carry a credential.
+#[tokio::test]
+async fn kt2239_a_held_background_resume_journals_its_outcome_redacted() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    // Built at run time so no token shape sits in the source.
+    let token = format!("ghp_{}", "Zq7".repeat(12));
+    let mut gate = kt2239_timed_out_once_validation(control.path());
+    gate.command = format!("{} --token {token}", gate.command);
+    let (parent, _child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![gate]).await;
+
+    let state = recovery_test_state(&db);
+    let Json(accepted) =
+        resume_execution_answering_within(state.clone(), exec_id.clone(), Duration::from_millis(1))
+            .await;
+    assert!(accepted.success, "{:?}", accepted.error);
+    kt2239_held_after_background_resume(&state, &parent, &exec_id).await;
+    let last = kt2239_background_resume(&state, &exec_id).await;
+    let outcome = last["outcome"].as_str().unwrap_or_default();
+    assert!(outcome.contains("--token"), "{last}");
+    assert!(!outcome.contains(&token), "the outcome is redacted: {last}");
+}
+
+/// A native principal's `task_exec_review` approve (→ `continue_approved_review`)
+/// whose gate is cut answers the held execution, not a refused integration.
+#[tokio::test]
+async fn kt2239_a_native_principal_approve_whose_gate_is_cut_answers_the_hold() {
+    use crate::agents::tools::ToolCall;
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let turn = ghost_native_delivery_with_a_live_turn(&db, repo.path()).await;
+    let validations = vec![kt2239_timed_out_once_validation(control.path())];
+    let exec_id = turn.exec_id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE orchestration_runs SET validation_json = ?2 \
+             WHERE id = (SELECT orchestration_run_id FROM task_executions WHERE id = ?1)",
+            rusqlite::params![exec_id, serde_json::to_string(&validations)?],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let decision: serde_json::Value =
+        serde_json::from_str(&review_approve(&db, &turn.exec_id).await).unwrap();
+    let principal = crate::api::agent_tools::KronnToolExecutor::arc(
+        turn.state.clone(),
+        Some(turn.parent.clone()),
+        AgentType::ClaudeCode,
+        None,
+        None,
+    );
+
+    let outcome = principal
+        .execute(&ToolCall {
+            id: "principal-review".into(),
+            name: "task_exec_review".into(),
+            arguments: serde_json::json!({
+                "task_execution_id": turn.exec_id,
+                "decision": decision,
+            }),
+        })
+        .await;
+
+    assert!(
+        outcome.ok,
+        "the approve answers the hold: {:?}",
+        outcome.content
+    );
+    let answer = outcome.content.to_string();
+    assert!(!answer.contains("refused"), "{answer}");
+    let held = exec_of(&db, &turn.exec_id).await;
+    assert_eq!(held.status, TaskExecutionStatus::Interrupted);
+    assert_eq!(
+        held.interrupted_from_status,
+        Some(TaskExecutionStatus::Validating)
+    );
+    let recovery = kt2239_recovery(&db, &turn.exec_id).await;
+    assert!(
+        crate::db::orchestration::is_validation_timeout_hold(&recovery),
+        "{recovery:?}"
+    );
+    let notices = refusal_notices(&db, &turn.parent).await;
+    assert!(
+        notices.last().is_some_and(|notice| notice
+            .contains("Validation arrêtée par sa limite de temps")
+            || notice.contains("Validation stopped by its time limit")),
+        "the hold message is posted: {notices:?}"
+    );
+}
+
+/// The cards of `room` whose dedup key starts with `prefix`, each as its debug text.
+async fn kt2239_card_texts(db: &Database, room: &str, prefix: &str) -> Vec<String> {
+    let room = room.to_string();
+    db.with_conn(move |conn| crate::db::discussion_important::list(conn, &room, None))
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|card| card.dedup_key.starts_with(prefix))
+        .map(|card| format!("{card:?}"))
+        .collect()
+}
+
+/// The hold and send-back messages and cards quote the gate command and its output, and
+/// a room transcript is kept and sent to models: a credential in either is redacted.
+#[tokio::test]
+async fn kt2239_the_hold_and_send_back_messages_redact_a_credential_of_the_gate() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    // Built at run time so no token shape sits in the source.
+    let token = format!("ghp_{}", "Zq7".repeat(12));
+    let printed = format!("fetching with {token}");
+    let mut gate = kt2239_cut_once_validation(control.path(), &[printed.as_str()]);
+    gate.command = format!("{} --token {token}", gate.command);
+    let (parent, child, exec_id, _outcome) =
+        kt2239_approved_and_integrated(&db, repo.path(), vec![gate]).await;
+    let hold = refusal_notices(&db, &parent)
+        .await
+        .pop()
+        .expect("the hold message");
+    assert!(
+        hold.contains("Validation arrêtée par sa limite de temps"),
+        "{hold}"
+    );
+    let decision = serde_json::json!({
+        "version": "1", "task_ref": "KT-2239", "decision": "request_changes",
+        "comment": "the gate hangs: make it finish",
+    })
+    .to_string();
+    let outcome = decide_review(&db, &exec_id, &decision, "ClaudeCode", "sess-b")
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, ReviewOutcome::Reviewed { .. }),
+        "{outcome:?}"
+    );
+    let rework = messages_with_prefix(&db, &child, "orch-integration-rework:")
+        .await
+        .pop()
+        .expect("the worker's send-back message");
+    let notice = messages_with_prefix(&db, &parent, "orch-integration-reworked:")
+        .await
+        .pop()
+        .expect("the principal's send-back notice");
+    let hold_card = kt2239_card_texts(&db, &parent, "orch.integration.refused.")
+        .await
+        .pop()
+        .expect("the hold card");
+    let worker_card = kt2239_card_texts(&db, &child, "orch.integration.rework.")
+        .await
+        .pop()
+        .expect("the worker's send-back card");
+    let principal_card = kt2239_card_texts(&db, &parent, "orch.integration.reworked.")
+        .await
+        .pop()
+        .expect("the principal's send-back card");
+
+    let stored = [
+        ("hold message", &hold),
+        ("worker's send-back message", &rework),
+        ("principal's send-back notice", &notice),
+        ("hold card", &hold_card),
+        ("worker's send-back card", &worker_card),
+        ("principal's send-back card", &principal_card),
+    ];
+    let leaks: Vec<&str> = stored
+        .iter()
+        .filter(|(_, text)| text.contains(&token))
+        .map(|(name, _)| *name)
+        .collect();
+    assert!(leaks.is_empty(), "the token is stored in: {leaks:?}");
+    for (name, text) in &stored[..3] {
+        assert!(text.contains("--token"), "{name} shows the command: {text}");
+        assert!(
+            text.contains("fetching with"),
+            "{name} shows the output: {text}"
+        );
+    }
+    // The hold card names no command; the send-back cards quote the reason.
+    for (name, text) in &stored[4..] {
+        assert!(text.contains("--token"), "{name} shows the command: {text}");
+    }
+}
+
+/// A held approval's notice and card quote its reason and fix, which can quote a validation
+/// command (`validation environment: `<command>` …`): a credential in either is redacted.
+#[tokio::test]
+async fn kt2239_the_held_approval_notice_redacts_a_credential_of_its_reason() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let token = format!("ghp_{}", "Zq7".repeat(12));
+    let gate = kt2239_timed_out_once_validation(control.path());
+    let (parent, _child, exec_id) = kt2239_approved(&db, repo.path(), vec![gate]).await;
+    let reason = format!(
+        "validation environment: `python3 gate.py --token {token}` could not run (Cannot \
+         connect to the Docker daemon)"
+    );
+    let fix = format!("Démarrez Docker, puis relancez `python3 gate.py --token {token}`.");
+    let id = exec_id.clone();
+    let parked = db
+        .with_conn(move |conn| {
+            crate::db::orchestration::hold_refused_integration(
+                conn,
+                &id,
+                BlockedReasonCode::IntegrationRefused,
+                &reason,
+                &fix,
+                &backend_actor(),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(parked, Some(TaskExecutionStatus::Approved));
+
+    let notice = refusal_notices(&db, &parent)
+        .await
+        .pop()
+        .expect("the held approval's notice");
+    assert!(notice.contains("Intégration bloquée"), "{notice}");
+    let card = kt2239_card_texts(&db, &parent, "orch.integration.refused.")
+        .await
+        .pop()
+        .expect("the held approval's card");
+    for (name, text) in [("notice", &notice), ("card", &card)] {
+        assert!(
+            text.contains("--token"),
+            "the {name} shows the command: {text}"
+        );
+        assert!(
+            !text.contains(&token),
+            "the token is stored in the {name}: {text}"
+        );
+    }
 }

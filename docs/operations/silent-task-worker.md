@@ -85,11 +85,46 @@ when lower).
   (else the global one) is refused when the workflow is saved. Import and
   definition checks that carry no project use the highest ceiling.
 - A validation stopped at its limit starts its output with
-  `[kronn: validation timed out after Ns, ceiling Ms]`. The integration notice
-  then reads "stopped by the time limit" instead of "the process did not
-  complete", names the ceiling and the setting, and tells the principal that
-  `task_exec_resume` reruns the same validation on the same candidate. The
-  delivery is still sent back to the worker as before.
+  `[kronn: validation timed out after Ns, ceiling Ms]`. A rework notice that
+  carries it reads "stopped by the time limit" instead of "the process did not
+  complete" and names the ceiling and the setting. It advises nothing.
+- KT-2239: an integration gate stopped at its limit is not sent back to the
+  worker. This holds only when the output shows no environment cause (that case
+  gets the environment hold) and no failure before the cut (that case is a red
+  validation, sent back as usual). The check reads the summary Kronn stores, not
+  the raw log: a `TimedOut — N failing` verdict, a compile error (`error[`,
+  `error: could not compile`), a panic or a runner's failure line make the run
+  red, and so does an error diagnostic of a Clippy or Tsc summary
+  (`<path>:<line> error…` under a `— N diagnostics` verdict).
+  `hold_timed_out_validation` (`api/orchestration.rs`)
+  parks the execution `Interrupted` from `Validating`. The same transaction
+  (`hold_validation_timeout`, `db/orchestration.rs`) stores its recovery decision
+  from the real target (`run_validations`, or `rebuild_candidate` if the target
+  moved), with a reason that starts with `validation_timeout`. No worker is
+  dispatched.
+  - The room message and its steering card (FR/EN) show the output's last
+    lines. They name only the two choices left: `task_exec_resume`, worded from
+    the stored decision, or `task_exec_review` with `request_changes` and a
+    reason in `comment` (principal only), which sends the work back.
+  - A restart neither defers nor applies that pending decision: it is kept for
+    the principal. A hold that cannot be read is skipped too.
+  - A resume decides again from the target, so a target that moved after the
+    hold rebuilds the candidate once instead of rerunning the stale one. The
+    refreshed decision keeps the `validation_timeout` reason; only a resume that
+    succeeds consumes it, so a resume that fails first leaves the gate in place.
+    A rerun parked for another cause gets that cause's own decision instead: it
+    is no longer a timeout hold. Parked `Interrupted` (its environment), the
+    decision is derived again; parked `Blocked` in the apply phase (a busy
+    target, a fast-forward race), the pending hold is released
+    (`release_validation_timeout_hold`, `db/orchestration.rs`). A row that
+    reached `Applying` has validated: a refresh never labels it a timeout hold.
+  - A gate cut by its limit during any resume (of this hold, of a held
+    approval, of an integration send-back taken back, of an apply block) or
+    during a native principal's approve is held, with the same message: the
+    resume or approve counts as completed, with no « resume failed » notice
+    and no refusal.
+  - The send-back moves the row only while it is still `Interrupted`, so a
+    resume that started in between is never sent back mid-validation.
 - A workflow Exec step is also held to the ceiling when it runs (the project of
   its tree, else the global one): a step stored higher is cut at the ceiling and
   its output starts with a `clamped to` line naming the ceiling and the setting.

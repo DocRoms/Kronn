@@ -463,9 +463,13 @@ pub async fn reconcile_at_boot_with_agents(
                         && recovery
                             .recovery_reason
                             .starts_with(crate::db::orchestration::WORKER_NETWORK_OUTAGE_REASON);
+                    // KT-2239 — a validation timeout hold waits for its principal:
+                    // a restart neither reruns its validations nor rebuilds it.
+                    let human_held =
+                        crate::db::orchestration::is_validation_timeout_hold(&recovery);
                     Ok((
                         boot_resume_is_deferred(&execution, recovery.recovery_action),
-                        outage_parked,
+                        outage_parked || human_held,
                     ))
                 })
                 .await
@@ -709,6 +713,36 @@ pub async fn resume_deferred_at_boot(
             tracing::warn!("{message}");
             report.errors.push(message);
             continue;
+        }
+        // KT-2239 — a validation timeout hold is its principal's to resume.
+        let human_held =
+            {
+                let id = id.clone();
+                state
+                    .db
+                    .with_conn(move |conn| {
+                        Ok(crate::db::orchestration::get_execution_recovery(conn, &id)?
+                            .is_some_and(|recovery| {
+                                crate::db::orchestration::is_validation_timeout_hold(&recovery)
+                            }))
+                    })
+                    .await
+            };
+        // A hold that cannot be read is not known to be released: the long gate
+        // is never rerun on a read error.
+        match human_held {
+            Ok(false) => {}
+            Ok(true) => {
+                report.skipped += 1;
+                tracing::info!(execution_id = %id, "deferred boot resume skipped: a validation timeout hold waits for its principal");
+                continue;
+            }
+            Err(error) => {
+                let message = format!("execution {id} validation timeout hold read: {error}");
+                tracing::warn!("{message}");
+                report.errors.push(message);
+                continue;
+            }
         }
         let started = std::time::Instant::now();
         let response = resume_claimed_execution(state.clone(), id.clone()).await.0;
@@ -2022,12 +2056,16 @@ pub fn resumable_recovery(
 /// Re-derive the integration recovery decision of an interrupted execution from
 /// its current origin and the real Git target, and persist it as pending. A
 /// decision taken before a later interruption otherwise names a refused resume.
+///
+/// `keep_timeout_hold` (KT-2239): false when a new cause parked the row
+/// ([`hold_integration`], `interrupt_recovered_apply`): it replaces the hold.
 async fn refresh_integration_recovery(
     db: &Database,
     exec_id: &str,
+    keep_timeout_hold: bool,
 ) -> Result<crate::models::TaskExecutionRecovery> {
     let id = exec_id.to_string();
-    let (execution, run, project_path) = db
+    let (execution, run, project_path, timeout_held) = db
         .with_conn(move |conn| {
             let execution = crate::db::orchestration::get_task_execution(conn, &id)?
                 .context("interrupted execution vanished")?;
@@ -2043,7 +2081,11 @@ async fn refresh_integration_recovery(
                 .transpose()?
                 .flatten()
                 .map(|project| project.path);
-            Ok((execution, run, project_path))
+            let timeout_held = keep_timeout_hold
+                && crate::db::orchestration::get_execution_recovery(conn, &id)?.is_some_and(
+                    |recovery| crate::db::orchestration::is_validation_timeout_hold(&recovery),
+                );
+            Ok((execution, run, project_path, timeout_held))
         })
         .await?;
     let origin = execution
@@ -2065,6 +2107,21 @@ async fn refresh_integration_recovery(
         run.target_branch.as_deref(),
     );
     let (action, reason) = resumable_recovery(origin, action, reason);
+    // KT-2239 — a hold stays one through the refresh, or the next boot would apply
+    // it; an `Applying` origin has validated already, so it is no hold (as at boot).
+    let timeout_held = timeout_held
+        && matches!(
+            origin,
+            TaskExecutionStatus::Integrating | TaskExecutionStatus::Validating
+        );
+    let reason = if timeout_held {
+        format!(
+            "{}: {reason}",
+            crate::db::orchestration::VALIDATION_TIMEOUT_REASON
+        )
+    } else {
+        reason
+    };
     db.with_conn(move |conn| {
         crate::db::orchestration::set_execution_recovery(conn, &execution, &run, action, &reason)
     })
@@ -2102,7 +2159,7 @@ async fn rearm_stranded_interruption(state: &AppState, exec_id: &str) -> Result<
             | TaskExecutionStatus::Validating
             | TaskExecutionStatus::Applying
     ) {
-        refresh_integration_recovery(db, exec_id).await?;
+        refresh_integration_recovery(db, exec_id, true).await?;
     } else {
         let available_agents = available_agent_types_for_state(state).await;
         classify_interrupted_execution(db, exec_id, &available_agents).await?;
@@ -2193,7 +2250,7 @@ pub async fn interrupt_undriven_integration(db: &Database, exec_id: &str) -> Res
     );
     // The row is Interrupted already: a decision that could not be derived now is
     // derived again by the next resume. Journal it rather than lose it.
-    if let Err(error) = refresh_integration_recovery(db, exec_id).await {
+    if let Err(error) = refresh_integration_recovery(db, exec_id, true).await {
         tracing::warn!(execution_id = exec_id, %error, "stranded integration has no fresh recovery decision");
         let (id, detail) = (exec_id.to_string(), error.to_string());
         if let Err(error) = db
@@ -2334,7 +2391,12 @@ async fn report_background_resume(
     } else {
         "failed"
     };
-    let outcome = response.data.as_ref().and_then(|view| view.outcome.clone());
+    // KT-2239 — a hold's outcome names its gate command, which can carry a credential.
+    let outcome = response
+        .data
+        .as_ref()
+        .and_then(|view| view.outcome.as_deref())
+        .map(crate::core::redact::redact_stored_text);
     // Redacted once, whole, before anything stores or clips it: the journal, the
     // room line, `last_background_resume` and the sweep's reason all read this
     // value, and a git or gate error can carry a credential (a remote URL).
@@ -2636,6 +2698,16 @@ pub async fn classify_interrupted_execution(
                         &recovery.recovery_reason,
                     ))
         });
+    // KT-2239 — a timeout hold keeps its reason through the re-read, so the boot
+    // neither defers nor applies it (an AwaitHuman would escalate the row).
+    let validation_timeout_gate = prior_recovery
+        .as_ref()
+        .is_some_and(crate::db::orchestration::is_validation_timeout_hold)
+        && matches!(
+            origin,
+            TaskExecutionStatus::Integrating | TaskExecutionStatus::Validating
+        );
+    let mut keep_validation_timeout_gate = false;
 
     let (action, reason) = if !parent_active {
         (
@@ -2689,6 +2761,7 @@ pub async fn classify_interrupted_execution(
             | TaskExecutionStatus::Validating
             | TaskExecutionStatus::Applying
     ) {
+        keep_validation_timeout_gate = validation_timeout_gate;
         integration_recovery_decision(
             &execution,
             origin,
@@ -2735,6 +2808,14 @@ pub async fn classify_interrupted_execution(
         }
     };
     let (action, reason) = resumable_recovery(interrupted_origin, action, reason);
+    let reason = if keep_validation_timeout_gate {
+        format!(
+            "{}: {reason}",
+            crate::db::orchestration::VALIDATION_TIMEOUT_REASON
+        )
+    } else {
+        reason
+    };
     db.with_conn(move |conn| {
         crate::db::orchestration::set_execution_recovery(conn, &execution, &run, action, &reason)?;
         Ok(())
@@ -5051,7 +5132,9 @@ pub async fn hold_integration(
     match parked {
         None => Err(ProvisionError::CheckpointRefused(reason)),
         Some(TaskExecutionStatus::Interrupted) => {
-            if let Err(error) = refresh_integration_recovery(db, exec_id).await {
+            // A new cause parked the row: its own decision replaces a timeout
+            // hold a resume left pending (KT-2239).
+            if let Err(error) = refresh_integration_recovery(db, exec_id, false).await {
                 tracing::warn!(execution_id = %exec_id, %error, "refused integration has no recovery decision");
             }
             Ok(IntegrationOutcome::Refused { reason })
@@ -5683,8 +5766,8 @@ async fn validate_and_apply(
         )
         .await?
         {
-            // The command never reached the worker's code: the worker cannot fix
-            // it, so the delivery stays approved and a human gets the fix.
+            // Never reached the worker's code: a human gets the fix. Checked before the
+            // timeout, so a gate hung on its environment is not rerun to hang again.
             if let Some(cause) = reach.environment_cause(&failure) {
                 let reason = validation_environment_hold_reason(&failure);
                 let outcome = hold_integration(db, exec_id, generic, reason, &cause.fix).await;
@@ -5692,6 +5775,11 @@ async fn validate_and_apply(
                     post_docker_elevation(db, exec_id).await;
                 }
                 return outcome;
+            }
+            // KT-2239 — a gate cut by its limit before any failure waits for the
+            // principal: rerunning it is not the worker's job.
+            if let Some(reason) = validation_timeout_reason(&failure) {
+                return hold_timed_out_validation(db, exec_id, &failure, reason).await;
             }
             let report = ReworkReport::validation(failure);
             send_back(db, exec_id, &report).await?;
@@ -6584,8 +6672,9 @@ async fn interrupt_recovered_apply(
     })
     .await
     .map_err(|error| ProvisionError::Internal(error.to_string()))?;
-    // The pending decision predates this interruption; re-read it from Git.
-    if let Err(error) = refresh_integration_recovery(db, exec_id).await {
+    // The pending decision predates this interruption; re-read it from Git. This
+    // interruption is its own cause: it replaces a timeout hold (KT-2239).
+    if let Err(error) = refresh_integration_recovery(db, exec_id, false).await {
         tracing::warn!(execution_id = %exec_id, %error, "recovery decision not refreshed");
     }
     Ok(())
@@ -8802,11 +8891,180 @@ pub fn fenced_output(output: &str, lang: RoomLang) -> String {
     format!("{fence}text\n{}\n{fence}", shown.trim_end())
 }
 
+/// KT-2239 — the hold reason of a run Kronn's own limit stopped; `None` once it
+/// failed before the cut (a deadlock in the delivered code is the worker's to fix).
+pub fn validation_timeout_reason(failure: &ValidationFailure) -> Option<String> {
+    if failure.exit_code.is_some() {
+        return None;
+    }
+    let (limit, ceiling) = parse_timeout_marker(&failure.output)?;
+    if timed_out_run_already_failed(&failure.output) {
+        return None;
+    }
+    Some(format!(
+        "{}: `{}` was stopped by its time limit after {limit}s (ceiling {ceiling}s)",
+        crate::db::orchestration::VALIDATION_TIMEOUT_REASON,
+        failure.command
+    ))
+}
+
+/// KT-2239 — whether an integration refusal is a validation timeout hold, the
+/// reason [`hold_timed_out_validation`] returns only once the row is held.
+pub(crate) fn is_validation_timeout_reason(reason: &str) -> bool {
+    reason
+        .strip_prefix(crate::db::orchestration::VALIDATION_TIMEOUT_REASON)
+        .is_some_and(|rest| rest.starts_with(": "))
+}
+
+/// KT-2239 — what a resume or an approve answers for its integration: a validation
+/// timeout hold is Ok (the row is held, the room told), never a failure or refusal.
+fn resume_answer(outcome: IntegrationOutcome) -> Result<IntegrationOutcome, String> {
+    match outcome {
+        IntegrationOutcome::Refused { reason } if !is_validation_timeout_reason(&reason) => {
+            Err(reason)
+        }
+        outcome => Ok(outcome),
+    }
+}
+
+/// KT-2239 — did a run its limit stopped already fail before the cut? Read from
+/// the summary Kronn stores ([`crate::core::quick_exec::summarise`]), not the raw log.
+fn timed_out_run_already_failed(output: &str) -> bool {
+    let verdict_count = |suffix: &str| {
+        output.lines().any(|line| {
+            line.trim().strip_prefix("TimedOut").is_some_and(|verdict| {
+                verdict.split(" — ").any(|part| {
+                    part.trim()
+                        .strip_suffix(suffix)
+                        .and_then(|count| count.trim().parse::<usize>().ok())
+                        .is_some_and(|count| count > 0)
+                })
+            })
+        })
+    };
+    let counted_failing = verdict_count(" failing");
+    let error_diagnostic = verdict_count(" diagnostics")
+        && output
+            .lines()
+            .any(|line| is_error_diagnostic_line(line.trim()));
+    let red_line = output.lines().any(|line| {
+        let line = line.trim();
+        // libtest prints `test <name> ... FAILED` as each test ends, long
+        // before its `failures:` summary, which a cut run never reaches.
+        (line.starts_with("test ") && line.ends_with(" ... FAILED"))
+            || line.starts_with("error[")
+            || line.starts_with("error: could not compile")
+            || line.contains("panicked at")
+    });
+    counted_failing
+        || error_diagnostic
+        || red_line
+        || test_runner_failed(output, &output.to_lowercase())
+}
+
+/// KT-2239 — a summary line `<path>:<line> <message>` whose message is an error. Its first
+/// level prefix after `:<digits>*` starts it: a path may hold spaces, `:` or a `warning` word.
+fn is_error_diagnostic_line(line: &str) -> bool {
+    const LEVELS: [&str; 5] = ["warning:", "warning[", "error:", "error[", "error TS"];
+    let located = |location: &str| {
+        location.rsplit_once(':').is_some_and(|(path, line_no)| {
+            !path.is_empty() && line_no.chars().all(|c| c.is_ascii_digit())
+        })
+    };
+    line.match_indices(' ')
+        .map(|(index, _)| (&line[..index], &line[index + 1..]))
+        .find(|(location, message)| {
+            LEVELS.iter().any(|level| message.starts_with(level)) && located(location)
+        })
+        .is_some_and(|(_, message)| message.starts_with("error"))
+}
+
+/// KT-2239 — the recovery decision of an integration from `origin`, read from
+/// the real Git target as it is now (see [`integration_recovery_decision`]).
+async fn integration_decision_now(
+    db: &Database,
+    exec_id: &str,
+    origin: TaskExecutionStatus,
+) -> Result<(ExecutionRecoveryAction, String)> {
+    let id = exec_id.to_string();
+    let (execution, target_branch, project_path) = db
+        .with_conn(move |conn| {
+            let execution = crate::db::orchestration::get_task_execution(conn, &id)?
+                .context("execution vanished")?;
+            let run = crate::db::orchestration::get_orchestration_run(
+                conn,
+                &execution.orchestration_run_id,
+            )?
+            .context("orchestration run vanished")?;
+            let project_path = run
+                .project_id
+                .as_deref()
+                .map(|project_id| crate::db::projects::get_project(conn, project_id))
+                .transpose()?
+                .flatten()
+                .map(|project| project.path);
+            Ok((execution, run.target_branch, project_path))
+        })
+        .await?;
+    let (action, reason) = integration_recovery_decision(
+        &execution,
+        origin,
+        project_path.as_deref(),
+        target_branch.as_deref(),
+    );
+    Ok(resumable_recovery(origin, action, reason))
+}
+
+/// KT-2239 — hold an integration whose validation hit its time limit for the
+/// principal: a rerun or a send-back is theirs to choose, not a worker's to redo.
+pub async fn hold_timed_out_validation(
+    db: &Database,
+    exec_id: &str,
+    failure: &ValidationFailure,
+    reason: String,
+) -> Result<IntegrationOutcome, ProvisionError> {
+    let internal = |e: anyhow::Error| ProvisionError::Internal(e.to_string());
+    let (limit_secs, ceiling_secs) = parse_timeout_marker(&failure.output).unwrap_or_default();
+    let (action, decision) = integration_decision_now(db, exec_id, TaskExecutionStatus::Validating)
+        .await
+        .map_err(internal)?;
+    let (id, failure, durable_reason) = (exec_id.to_string(), failure.clone(), reason.clone());
+    let held = db
+        .with_conn(move |conn| {
+            crate::db::orchestration::hold_validation_timeout(
+                conn,
+                &id,
+                &crate::db::orchestration::ValidationTimeoutHold {
+                    reason: &durable_reason,
+                    command: &failure.command,
+                    limit_secs,
+                    ceiling_secs,
+                    output: &failure.output,
+                },
+                action,
+                &decision,
+                &backend_actor(),
+            )
+        })
+        .await
+        .map_err(internal)?;
+    if held {
+        Ok(IntegrationOutcome::Refused { reason })
+    } else {
+        Err(ProvisionError::CheckpointRefused(reason))
+    }
+}
+
 /// The evidence block both messages carry: the command, how it ended and what it
 /// printed, or the bare cause when no validation is involved (a merge conflict).
 pub fn rework_evidence(report: &ReworkReport, lang: RoomLang) -> String {
+    use crate::core::redact::redact_stored_text;
     let Some(failure) = &report.failure else {
-        return format!("**{}** {}", lang.pick("Cause :", "Cause:"), report.reason);
+        return format!(
+            "**{}** {}",
+            lang.pick("Cause :", "Cause:"),
+            redact_stored_text(&report.reason)
+        );
     };
     let timeout = failure
         .exit_code
@@ -8817,18 +9075,16 @@ pub fn rework_evidence(report: &ReworkReport, lang: RoomLang) -> String {
         .exit_code
         .map(|code| code.to_string())
         .unwrap_or_else(|| match timeout {
+            // KT-2239 — no advice: a timeout is sent back only by the principal's
+            // choice, and the hold names the choices itself.
             Some((limit, ceiling)) => match lang {
                 RoomLang::Fr => format!(
                     "aucun : arrêtée par la limite de temps après {limit} s (plafond \
-                     {ceiling} s, réglage : Paramètres > Workers ou les réglages du projet). \
-                     Ce n'est pas un échec de la livraison : `task_exec_resume` relance la \
-                     même validation sur le même candidat."
+                     {ceiling} s, réglage : Paramètres > Workers ou les réglages du projet)."
                 ),
                 RoomLang::En => format!(
                     "none: stopped by the time limit after {limit}s (ceiling {ceiling}s, \
-                     setting: Settings > Workers or the project's settings). This is not a \
-                     fault of the delivery: `task_exec_resume` reruns the same validation on \
-                     the same candidate."
+                     setting: Settings > Workers or the project's settings)."
                 ),
             },
             None => lang
@@ -8847,15 +9103,15 @@ pub fn rework_evidence(report: &ReworkReport, lang: RoomLang) -> String {
     } else {
         fenced_output(&failure.output, lang)
     };
+    // KT-2239 — a room transcript is kept and sent to models: a command can carry a credential.
+    let command = redact_stored_text(&failure.command);
     match lang {
         RoomLang::Fr => format!(
-            "**Commande :** `{}`\n**Code de sortie :** {code}\n\n**Sortie :**\n{output}",
-            failure.command
+            "**Commande :** `{command}`\n**Code de sortie :** {code}\n\n**Sortie :**\n{output}"
         ),
-        RoomLang::En => format!(
-            "**Command:** `{}`\n**Exit code:** {code}\n\n**Output:**\n{output}",
-            failure.command
-        ),
+        RoomLang::En => {
+            format!("**Command:** `{command}`\n**Exit code:** {code}\n\n**Output:**\n{output}")
+        }
     }
 }
 
@@ -8871,7 +9127,8 @@ fn build_integration_rework_message(
     report: &ReworkReport,
     lang: RoomLang,
 ) -> DiscussionMessage {
-    let reason = &report.reason;
+    // KT-2239 — the reason quotes the command (`validation failed: <command>`).
+    let reason = crate::core::redact::redact_stored_text(&report.reason);
     let evidence = rework_evidence(report, lang);
     let content = match lang {
         RoomLang::Fr => {
@@ -8931,7 +9188,8 @@ fn build_integration_rework_notice(
     report: &ReworkReport,
     lang: RoomLang,
 ) -> DiscussionMessage {
-    let reason = &report.reason;
+    // KT-2239 — the reason quotes the command (`validation failed: <command>`).
+    let reason = crate::core::redact::redact_stored_text(&report.reason);
     let evidence = rework_evidence(report, lang);
     let content = match lang {
         RoomLang::Fr => format!(
@@ -8978,6 +9236,17 @@ async fn send_back(
     db: &Database,
     exec_id: &str,
     report: &ReworkReport,
+) -> Result<(), ProvisionError> {
+    send_back_from(db, exec_id, report, None).await
+}
+
+/// [`send_back`], moving the row only while it is still in `from_status`
+/// (checked in the rework's own transaction) when one is given (KT-2239).
+async fn send_back_from(
+    db: &Database,
+    exec_id: &str,
+    report: &ReworkReport,
+    from_status: Option<TaskExecutionStatus>,
 ) -> Result<(), ProvisionError> {
     let internal = |e: String| ProvisionError::Internal(e);
     let (execution, task, target_branch, head_sha) = {
@@ -9082,6 +9351,7 @@ async fn send_back(
                 &crate::db::orchestration::IntegrationRework {
                     exec_id: &execution.id,
                     from_attempt: execution.attempt_no,
+                    from_status,
                     reason: &reason,
                     head_sha: head_sha.as_deref(),
                     child_discussion_id: &child,
@@ -9104,6 +9374,77 @@ async fn send_back(
             ))
         }
     }
+}
+
+/// KT-2239 — the principal sends back a timeout hold as a red validation's send-back;
+/// refused unless that hold is still pending (any other `Interrupted` row resumes).
+pub async fn send_back_timed_out_validation(
+    db: &Database,
+    exec: TaskExecution,
+    comment: &str,
+) -> Result<ReviewOutcome, ProvisionError> {
+    let internal = |e: String| ProvisionError::Internal(e);
+    let (id, candidate) = (exec.id.clone(), exec.candidate_merge_sha.clone());
+    let last_run = db
+        .with_conn(move |conn| {
+            let held = crate::db::orchestration::get_execution_recovery(conn, &id)?.is_some_and(
+                |recovery| crate::db::orchestration::is_validation_timeout_hold(&recovery),
+            );
+            if !held {
+                return Ok(None);
+            }
+            Ok(crate::db::orchestration::list_validation_runs(conn, &id)?
+                .into_iter()
+                .rev()
+                .find(|run| candidate.is_some() && run.candidate_merge_sha == candidate))
+        })
+        .await
+        .map_err(|e| internal(e.to_string()))?;
+    let failure = last_run.map(|run| ValidationFailure {
+        command: run.command,
+        exit_code: run.exit_code,
+        output: run.output.unwrap_or_default(),
+    });
+    let Some(failure) = failure.filter(|failure| validation_timeout_reason(failure).is_some())
+    else {
+        return Ok(ReviewOutcome::NotReviewable {
+            status: exec.status,
+        });
+    };
+    let report = ReworkReport {
+        reason: format!(
+            "the principal sent it back after `{}` hit its time limit: {comment}",
+            failure.command
+        ),
+        failure: Some(failure),
+    };
+    // Moved only while still held: a resume that started since the read above
+    // is never sent back mid-validation.
+    send_back_from(
+        db,
+        &exec.id,
+        &report,
+        Some(TaskExecutionStatus::Interrupted),
+    )
+    .await?;
+    let id = exec.id.clone();
+    let execution = db
+        .with_conn(move |conn| {
+            // The hold's pending decision (rerun the validations) is answered.
+            crate::db::orchestration::clear_execution_recovery(
+                conn,
+                &id,
+                "validation_timeout_sent_back",
+            )?;
+            crate::db::orchestration::get_task_execution(conn, &id)?
+                .context("execution vanished after its send-back")
+        })
+        .await
+        .map_err(|e| internal(e.to_string()))?;
+    Ok(ReviewOutcome::Reviewed {
+        verdict: ReviewVerdict::RequestChanges,
+        execution,
+    })
 }
 
 /// How far one run's validations reach beyond the lane sandbox (KT-1433): the
@@ -9574,7 +9915,7 @@ pub fn validation_environment_hold_reason(failure: &ValidationFailure) -> String
 
 /// The validation that went red on a candidate, as the worker and the principal
 /// need it: the command, how it ended and what it printed.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationFailure {
     pub command: String,
     pub exit_code: Option<i32>,
@@ -12370,6 +12711,21 @@ async fn decide_authorized_review(
         Err(error) => return Ok(ReviewOutcome::InvalidDecision(error.to_string())),
     };
 
+    // KT-2239 — an integration held because a validation hit its time limit:
+    // the principal's request_changes is the send-back Kronn did not do itself.
+    if exec.status == TaskExecutionStatus::Interrupted
+        && exec.interrupted_from_status == Some(TaskExecutionStatus::Validating)
+        && decision.decision == ReviewVerdict::RequestChanges
+    {
+        if !reviewer_is_principal {
+            return Ok(ReviewOutcome::NotReviewable {
+                status: exec.status,
+            });
+        }
+        let comment = decision.comment.clone().unwrap_or_default();
+        return send_back_timed_out_validation(db, exec, comment.trim()).await;
+    }
+
     // Approval and integration are two durable checkpoints. If Git refused
     // after the review row was committed (for example because the parent
     // checkout was dirty), a client retry must consume the existing approval
@@ -12726,8 +13082,8 @@ async fn decide_authorized_review(
 /// every transport that can review: joined CLIs, native HTTP agents and humans.
 ///
 /// Returning the refreshed execution matters: callers must see `Done`, a
-/// validation send-back, or an explicit integration refusal — never a silent
-/// `Approved` row that no public tool can advance.
+/// validation send-back or timeout hold, or an explicit integration refusal —
+/// never a silent `Approved` row that no public tool can advance.
 pub async fn continue_approved_review(
     db: &Database,
     outcome: ReviewOutcome,
@@ -12741,7 +13097,7 @@ pub async fn continue_approved_review(
     };
 
     let execution_id = execution.id.clone();
-    if let IntegrationOutcome::Refused { reason } = run_integration(db, &execution_id).await? {
+    if let Err(reason) = resume_answer(run_integration(db, &execution_id).await?) {
         return Err(ProvisionError::NotLaunchable(format!(
             "review approved, but protected integration was refused: {reason}"
         )));
@@ -12783,6 +13139,9 @@ fn enqueue_approved_integration(state: &AppState, outcome: ReviewOutcome) -> Rev
         // KT-1986 — the worker's turn ends before the integration takes the lane.
         end_worker_turn_of_approved_execution(&state, &approved).await;
         match run_integration(&db, &execution_id).await {
+            Ok(IntegrationOutcome::Refused { reason }) if is_validation_timeout_reason(&reason) => {
+                tracing::info!(execution_id, %reason, "protected integration held after approval: a validation hit its time limit")
+            }
             Ok(IntegrationOutcome::Refused { reason }) => {
                 tracing::warn!(execution_id, %reason, "protected integration was refused after approval")
             }
@@ -18333,10 +18692,7 @@ pub async fn resume_blocked_apply(
         }
     }
     let outcome = resume_recovered_integration(db, exec_id, action).await?;
-    if let IntegrationOutcome::Refused { reason } = &outcome {
-        return Err(ProvisionError::CheckpointRefused(reason.clone()));
-    }
-    Ok(outcome)
+    resume_answer(outcome).map_err(ProvisionError::CheckpointRefused)
 }
 
 /// Is `exec_id` an integration send-back the principal can take back (KT-862)?
@@ -18692,11 +19048,14 @@ pub async fn resume_claimed_execution(
         };
     }
     if snapshot.execution.status == TaskExecutionStatus::Approved {
-        let outcome = match run_integration(&state.db, &exec_id).await {
-            Ok(IntegrationOutcome::Refused { reason }) => {
+        let outcome = match run_integration(&state.db, &exec_id)
+            .await
+            .map(resume_answer)
+        {
+            Ok(Err(reason)) => {
                 return Json(ApiResponse::err_coded(ApiErrorCode::Conflict, reason));
             }
-            Ok(outcome) => format!("{outcome:?}"),
+            Ok(Ok(outcome)) => format!("{outcome:?}"),
             Err(error) => {
                 let (code, message) = provision_error_parts(&error);
                 return Json(ApiResponse::err_coded(code, message));
@@ -18724,11 +19083,14 @@ pub async fn resume_claimed_execution(
     // same candidate, without a new delivery (KT-862). Any other worker-owned state
     // falls through to the ordinary refusals below.
     if matches!(restorable_rework(&state.db, &exec_id).await, Ok(Some(_))) {
-        let outcome = match revalidate_sent_back_execution(&state, &exec_id).await {
-            Ok(IntegrationOutcome::Refused { reason }) => {
+        let outcome = match revalidate_sent_back_execution(&state, &exec_id)
+            .await
+            .map(resume_answer)
+        {
+            Ok(Err(reason)) => {
                 return Json(ApiResponse::err_coded(ApiErrorCode::Conflict, reason));
             }
-            Ok(outcome) => format!("{outcome:?}"),
+            Ok(Ok(outcome)) => format!("{outcome:?}"),
             Err(error) => {
                 let (code, message) = provision_error_parts(&error);
                 return Json(ApiResponse::err_coded(code, message));
@@ -18809,10 +19171,25 @@ pub async fn resume_claimed_execution(
         .execution
         .interrupted_from_status
         .unwrap_or(TaskExecutionStatus::Interrupted);
+    // KT-2239 — the hold's decision dates from the hold: decide again from the refs,
+    // so a moved target rebuilds once instead of rerunning the long gate first.
+    let recovery = if crate::db::orchestration::is_validation_timeout_hold(&recovery) {
+        match refresh_integration_recovery(&state.db, &exec_id, true).await {
+            Ok(refreshed) => refreshed,
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::Conflict,
+                    format!("the validation timeout hold has no recovery decision: {error}"),
+                ));
+            }
+        }
+    } else {
+        recovery
+    };
     let recovery = if recovery.recovery_action.resumable_from(origin) {
         recovery
     } else {
-        match refresh_integration_recovery(&state.db, &exec_id).await {
+        match refresh_integration_recovery(&state.db, &exec_id, true).await {
             Ok(refreshed) => refreshed,
             Err(error) => {
                 return Json(ApiResponse::err_coded(
@@ -18928,12 +19305,13 @@ pub async fn resume_claimed_execution(
             // Only BlockDirtyTarget parks by design; any other refusal leaves the
             // decision pending so the next resume can apply it.
             match resume_recovered_integration(&state.db, &exec_id, action).await {
-                Ok(IntegrationOutcome::Refused { reason })
-                    if action != ExecutionRecoveryAction::BlockDirtyTarget =>
-                {
-                    Err(ProvisionError::CheckpointRefused(reason))
+                Ok(outcome) if action == ExecutionRecoveryAction::BlockDirtyTarget => {
+                    Ok(format!("{outcome:?}"))
                 }
-                other => other.map(|outcome| format!("{outcome:?}")),
+                Ok(outcome) => resume_answer(outcome)
+                    .map(|outcome| format!("{outcome:?}"))
+                    .map_err(ProvisionError::CheckpointRefused),
+                Err(error) => Err(error),
             }
         }
         ExecutionRecoveryAction::BlockMissingWorkspace
