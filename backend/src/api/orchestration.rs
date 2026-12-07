@@ -109,6 +109,10 @@ pub enum ProvisionError {
     /// the orphan sweep. The execution is left `Blocked` (resumable once space
     /// is freed) and the principal room was told.
     DiskPressure(String),
+    /// KT-2260 — the lane's wait for the integration seed or a build slot ran
+    /// out: nothing was built or dispatched, and the execution is parked
+    /// `Blocked` (`lane_wait_exceeded`) for `task_exec_resume`.
+    LaneWaitExceeded(String),
 }
 
 /// Validate principal-authored mechanical gates before they are persisted.
@@ -4093,6 +4097,9 @@ async fn provision_task_execution_inner(
     launch.warm_cancel = claim.cancel.clone();
     let finished = finish_native_provisioning(db, launch).await;
     drop(claim);
+    if let Err(ProvisionError::LaneWaitExceeded(reason)) = &finished {
+        park_lane_wait_exceeded(db, &exec_id, reason.clone()).await;
+    }
     finished
 }
 
@@ -4253,10 +4260,7 @@ pub fn test_warm_up_state_polls(
     POLLS.get_or_init(Default::default)
 }
 
-/// KT-2226 — what a warm-up step may take past the warm-up's own bound before
-/// it counts as stalled: what follows a bounded wait (killing a build, cloning
-/// a seed target, dating the lane's sources) is not bounded by it.
-pub const WARM_STALL_GRACE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+pub use crate::core::warm_beacon::WARM_STALL_GRACE;
 
 /// How often a warm-up's supervisor reads its beacon, at most.
 const WARM_STALL_POLL: std::time::Duration = std::time::Duration::from_secs(1);
@@ -4412,7 +4416,7 @@ async fn defer_native_provisioning(
     let id = exec_id.clone();
     let state_poll = warm_up_state_poll(&launch.prepared.repo_path);
     tokio::spawn(async move {
-        let _claim = claim;
+        let claim = claim;
         let _beacon = beacon;
         // Any cancel path (the execution's own, its run's, a reassignment)
         // ends with the execution no longer `Provisioning`: stop the build
@@ -4452,11 +4456,17 @@ async fn defer_native_provisioning(
         });
         let outcome = work.await;
         watcher.abort();
+        // The warm-up is over: a resume of the parked execution may warm again.
+        drop(claim);
         let failure = match outcome {
             Ok(Ok(_)) => None,
             // Settled where it happened: the checkpoint refusal parked the
             // execution, a raced cancel/interrupt owns its own state.
             Ok(Err(ProvisionError::CheckpointRefused(_))) => None,
+            Ok(Err(ProvisionError::LaneWaitExceeded(reason))) => {
+                park_lane_wait_exceeded(&task_db, &id, reason).await;
+                None
+            }
             Ok(Err(error)) => Some(provision_error_parts(&error).1),
             Err(join) => Some(format!("the warm-up task did not complete: {join}")),
         };
@@ -4588,6 +4598,17 @@ async fn finish_native_provisioning(
         });
         if given_up.is_cancelled() && !cancelled {
             return Err(refused_as_given_up());
+        }
+        // KT-2260 — a lane whose wait for the integration seed or a build slot
+        // ran out is not built: its launch fails with that reason, never cold.
+        if let Some(crate::core::task_worker_lane_warm::FirstBuild::WaitExceeded {
+            detail, ..
+        }) = warm.as_ref().map(|record| &record.first_build)
+        {
+            return Err(ProvisionError::LaneWaitExceeded(format!(
+                "{detail}, and its worker was not started. Resume it with task_exec_resume \
+                 once a build slot is free: it warms again in its worktree."
+            )));
         }
         // KT-1736 — a first build that failed or timed out hands the worker a cold
         // lane (tens of minutes before its first test): say so in its room, with
@@ -13956,6 +13977,23 @@ pub fn advance_to_provisioning(
     }
 }
 
+/// KT-2260 — park a launch whose lane wait ran out, under its own code: the
+/// resume that `next_action` names warms it again.
+async fn park_lane_wait_exceeded(db: &Database, exec_id: &str, reason: String) {
+    let exec_id = exec_id.to_string();
+    let _ = db
+        .with_conn(move |conn| {
+            crate::db::orchestration::block_execution(
+                conn,
+                &exec_id,
+                &backend_actor(),
+                &reason,
+                Some(BlockedReasonCode::LaneWaitExceeded),
+            )
+        })
+        .await;
+}
+
 async fn mark_blocked(db: &Database, exec_id: &str, reason: String) {
     let exec_id = exec_id.to_string();
     let _ = db
@@ -15464,9 +15502,11 @@ pub fn warm_failure_notice(
                     )
                 })
             }
+            // KT-2260 — the launch fails instead: no worker to tell.
             FirstBuild::Succeeded { .. }
             | FirstBuild::Cancelled { .. }
-            | FirstBuild::Skipped { .. } => None,
+            | FirstBuild::Skipped { .. }
+            | FirstBuild::WaitExceeded { .. } => None,
         }
     };
     if matches!(record.first_build, FirstBuild::Cancelled { .. }) {
@@ -19047,6 +19087,74 @@ pub async fn resume_claimed_execution(
             )),
         };
     }
+    // KT-2260 — a lane whose wait for a build slot ran out was parked before
+    // anything ran: its provisioning runs again, warm-up first, in its worktree.
+    if snapshot.execution.status == TaskExecutionStatus::Blocked
+        && snapshot.execution.blocked_reason_code == Some(BlockedReasonCode::LaneWaitExceeded)
+    {
+        let target = match worker_target_from_execution(&snapshot.execution) {
+            Ok(target) => target,
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::Conflict,
+                    error.to_string(),
+                ))
+            }
+        };
+        let task_id = snapshot.execution.task_id.clone();
+        let task_reference = match state
+            .db
+            .with_conn(move |conn| {
+                crate::db::planning::get_task(conn, &task_id)?
+                    .map(|task| task.summary.reference)
+                    .context("planning task vanished")
+            })
+            .await
+        {
+            Ok(reference) => reference,
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::Internal,
+                    error.to_string(),
+                ))
+            }
+        };
+        let resumed = resume_provisioning_execution(
+            &state.db,
+            ProvisionInput {
+                task_reference,
+                parent_discussion_id: snapshot.execution.parent_discussion_id.clone(),
+                worker: target,
+                base_rev: snapshot.execution.base_sha.clone(),
+                idempotency_key: snapshot.execution.idempotency_key.clone(),
+            },
+            &exec_id,
+        )
+        .await;
+        let outcome = match resumed {
+            Ok(execution) => format!("provisioning resumed as {}", execution.status.as_str()),
+            Err(error) => {
+                let (code, message) = provision_error_parts(&error);
+                return Json(ApiResponse::err_coded(code, message));
+            }
+        };
+        let id = exec_id.clone();
+        return match state
+            .db
+            .with_conn(move |conn| {
+                let mut view = recovery_view(conn, &id)?;
+                view.outcome = Some(outcome);
+                Ok(view)
+            })
+            .await
+        {
+            Ok(view) => Json(ApiResponse::ok(view)),
+            Err(error) => Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                error.to_string(),
+            )),
+        };
+    }
     if snapshot.execution.status == TaskExecutionStatus::Approved {
         let outcome = match run_integration(&state.db, &exec_id)
             .await
@@ -22318,6 +22426,15 @@ pub fn compact_next_action(
                 "the worker has not accepted its offer yet; wait_for Working",
             )
         }
+        Blocked
+            if execution.blocked_reason_code
+                == Some(crate::models::BlockedReasonCode::LaneWaitExceeded) =>
+        {
+            (
+                Some("task_exec_resume"),
+                "the lane's wait for a build slot ran out before anything started: resume it once a slot is free",
+            )
+        }
         Blocked | Interrupted => (
             None,
             "decide: read last_error and view full, then reassign or cancel",
@@ -23460,6 +23577,7 @@ pub fn provision_error_parts(error: &ProvisionError) -> (ApiErrorCode, String) {
             ApiErrorCode::Conflict,
             format!("launch refused, disk pressure (resumable): {reason}"),
         ),
+        ProvisionError::LaneWaitExceeded(reason) => (ApiErrorCode::Conflict, reason.clone()),
     }
 }
 

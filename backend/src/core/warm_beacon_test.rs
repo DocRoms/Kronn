@@ -161,3 +161,21 @@ fn a_thread_knows_when_it_was_given_up_on() {
     revoke(&lease);
     assert!(thread_given_up());
 }
+
+/// KT-2260 — a step bounded on its own (a wait for a build slot behind a seed
+/// build) stalls only past that bound; the next step is back on the warm-up's.
+#[test]
+fn a_step_with_a_longer_bound_of_its_own_stalls_only_past_it() {
+    let id = unique("beacon-beyond");
+    let guard = open(&id, WarmingStepKind::LaneProvision, Duration::from_secs(60));
+    let generation = guard.generation();
+    let _bound = bind_thread(&Lease::new(&id, generation));
+    mark_beyond(WarmingStepKind::GateWait, Duration::from_secs(90 * 60));
+    let now = Instant::now();
+    assert!(stalled(&id, generation, now + Duration::from_secs(61)).is_none());
+    assert!(stalled(&id, generation, now + Duration::from_secs(90 * 60 + 61)).is_some());
+    mark(WarmingStepKind::FirstBuild);
+    assert!(stalled(&id, generation, Instant::now() + Duration::from_secs(61)).is_some());
+    enter(&id, generation, WarmingStepKind::SmokeCheck);
+    assert_eq!(current(&id).unwrap().stall_after, Duration::from_secs(60));
+}

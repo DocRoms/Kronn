@@ -61,6 +61,12 @@ const REMOVING_SUFFIX: &str = ".removing";
 /// The shortest wait for the seed's lock: a process another thread forks holds
 /// a copy of the lock's descriptor until it execs.
 pub const BRIEF_LOCK_WAIT: Duration = Duration::from_secs(2);
+/// KT-2260 — the seed's own measure, beside its state: the longest build it took.
+const MEASURE_FILE: &str = "measure.json";
+/// KT-2260 — a seed build's bound before the seed has a measure.
+pub const DEFAULT_BUILD_BOUND: Duration = Duration::from_secs(90 * 60);
+/// KT-2260 — the most a seed build may take, whatever it measured.
+pub const MAX_BUILD_BOUND: Duration = Duration::from_secs(3 * 60 * 60);
 
 /// Where one integration branch's seed lives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,6 +246,13 @@ struct SeedFailure {
     reason: String,
 }
 
+/// KT-2260 — the longest build the seed measured: one that ended built, or that
+/// ran out of its bound (it took at least that long).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct SeedMeasure {
+    longest_build_ms: u64,
+}
+
 /// A seed a lane may clone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsableSeed {
@@ -386,6 +399,7 @@ pub struct RefreshRequest<'a> {
     /// The builds and their environment, read from the checkout at the tip;
     /// `None` when that tree has nothing to seed.
     pub inputs: &'a dyn Fn(&Path) -> Option<SeedInputs>,
+    /// The builds' bound: the seed's own ([`build_bound`]), not a lane's.
     pub timeout: Duration,
     /// How long to wait for a refresh in progress (a lane does not wait).
     pub lock_wait: Duration,
@@ -563,6 +577,12 @@ pub fn refresh(
         }
     }
     test_hook::reach("seed-builds-ended");
+    // A build cut at its bound took at least that long: the next one is sized on it.
+    if ended.as_ref().is_err_and(|reason| reason != "cancelled")
+        && started.elapsed() >= request.timeout
+    {
+        record_measure(&layout, started.elapsed());
+    }
     let frozen = match freeze(&layout, &work) {
         Ok(frozen) => frozen,
         Err(reason) => return give_up(reason),
@@ -634,6 +654,7 @@ pub fn refresh(
         return failed(format!("the seed state cannot be written: {error}"));
     }
     let _ = std::fs::remove_file(layout.failed_path());
+    record_measure(&layout, Duration::from_millis(build_ms));
     drop(lock);
     SeedRefresh::Built {
         commit,
@@ -760,6 +781,37 @@ fn record_failure(layout: &SeedLayout, commit: &str, key: &str, reason: &str) {
     };
     if let Err(error) = write_json(layout, &layout.failed_path(), &failure) {
         tracing::warn!(seed = %layout.root.display(), "seed failure not recorded: {error}");
+    }
+}
+
+/// KT-2260 — how long a refresh of the seed at `layout` may build: half again
+/// the longest build it measured, at most [`MAX_BUILD_BOUND`]; before any
+/// measure, [`DEFAULT_BUILD_BOUND`].
+pub fn build_bound(layout: &SeedLayout) -> Duration {
+    bound_for(read_json::<SeedMeasure>(&layout.root.join(MEASURE_FILE)).map(|m| m.longest_build_ms))
+}
+
+/// [`build_bound`] of a seed whose longest build took `measured_ms`.
+pub fn bound_for(measured_ms: Option<u64>) -> Duration {
+    match measured_ms.filter(|ms| *ms > 0) {
+        Some(ms) => Duration::from_millis(ms.saturating_mul(3) / 2).min(MAX_BUILD_BOUND),
+        None => DEFAULT_BUILD_BOUND,
+    }
+}
+
+/// The longest, not the last: an integration that changes no compiled file
+/// rebuilds in seconds, and the next real rebuild must not be cut at 1.5× that.
+pub(crate) fn record_measure(layout: &SeedLayout, build: Duration) {
+    let path = layout.root.join(MEASURE_FILE);
+    let ms = u64::try_from(build.as_millis()).unwrap_or(u64::MAX);
+    if read_json::<SeedMeasure>(&path).is_some_and(|measure| measure.longest_build_ms >= ms) {
+        return;
+    }
+    let measure = SeedMeasure {
+        longest_build_ms: ms,
+    };
+    if let Err(error) = write_json(layout, &path, &measure) {
+        tracing::warn!(seed = %layout.root.display(), "seed build time not recorded: {error}");
     }
 }
 

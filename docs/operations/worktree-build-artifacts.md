@@ -926,9 +926,10 @@ killed `rustc` leaves no artifact), so the worker would pay it again.
 `DEFAULT_FIRST_BUILD_TIMEOUT` (`backend/src/core/task_worker_lane_warm.rs`) is
 therefore 3600 s: the measured 32 min 56 s plus a margin of about 27 min for a
 slower or busier host; the per-project and global `first_build_timeout_min` override
-it, and `KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS` replaces it only when neither is set. The same bound limits
-the gate (queue) wait. Not done here, its own ticket: lower the gate's concurrency
-under load.
+it, and `KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS` replaces it only when neither is set. Since
+KT-2260 it bounds the first build alone: the gate (queue) wait and a seed build have
+bounds of their own (see below). Not done here, its own ticket: lower the gate's
+concurrency under load.
 
 **The lib is compiled once (KT-1744).** The package is no longer its own
 dev-dependency and the `test-support` feature is gone: the `it` integration binary
@@ -1261,6 +1262,88 @@ fresh needs the lane to build at the seed's own path (a stable lane path per
 slot, with a per-slot seed): a later slice. The 24/11 trap of a target cloned
 from another checkout keeping its binary (a test absent from the run) is what
 the drop closes, for the main-checkout seed too.
+
+## A lane's wait and a seed build have bounds of their own (KT-2260)
+
+**What happened.** On 2026-12-05 a seed refresh of an integration branch took
+about 51 min (`build_ms: 3062077`) on a lightly loaded host. Later that day two
+seed builds held both build slots (`DEFAULT_MAX_CONCURRENT_BUILDS = 2`) under
+load and were stopped at 3599 s, the first-build bound they were given. Four
+lanes queued behind them were never built and stayed `Provisioning`
+(`lane_first_build`), holding worker slots, until the principal cancelled them.
+A seed build and a lane's queue for a build slot were both bounded by
+`first_build_timeout`, the bound of one lane's first build.
+
+**A seed build's bound (owner's decision, 2026-12-07).** Each seed keeps its own
+measure in `measure.json`, beside `seed.json` in its root, so the measure lives
+and goes with the seed (no migration). A refresh may build for half again the
+longest build the seed measured, at most 3 h (`MAX_BUILD_BOUND`); 90 min before
+any measure (`DEFAULT_BUILD_BOUND`). The longest, not the last: an integration
+that changes no compiled file rebuilds in seconds, and 1.5× that would cut the
+next real rebuild. A build that ends built is measured. One cut at its bound
+took at least that long and is measured too, so the next refresh gets half again
+more, up to the cap. Both refreshes use this bound: the one after an integration
+and the one a lane at the tip runs in its own slot. A lane's first-build setting
+no longer bounds a seed.
+[src: file: backend/src/core/integration_seed.rs:790-792#build_bound]
+[src: file: backend/src/core/integration_seed.rs:795-800#bound_for]
+[src: file: backend/src/core/integration_seed.rs:804-816#record_measure]
+[src: file: backend/src/core/integration_seed.rs:584#record_measure]
+
+**A lane's wait for a build slot.** A lane may queue for a slot for its seed's
+bound, plus one first-build bound, plus `WARM_STALL_GRACE` (10 min): at worst the
+slot is held by a seed build, then by another lane's first build, and its holder
+also works outside both bounds (the seed's checkout and freeze, a target clone).
+No new setting: the bound follows the seed's measure and `first_build_timeout_min`
+(a lane with no integration seed counts 90 min for the seed part). The refresh
+after an integration waits for the seed and a slot within the same bound. When
+the wait runs out the lane fails with that reason, in minutes (`the wait for the
+integration seed or a build slot was exceeded after 100 min (its bound: 100
+min): the lane was not built`): no clone, no build, and its worker is not
+started cold. Its record's `first_build` outcome is `wait_exceeded`. The launch
+parks the execution `Blocked` with its own code, `lane_wait_exceeded` (not the
+code-less `Blocked` of a refused checkpoint), and a reason that ends with the way
+out: `task_exec_resume`, once a build slot is free. Its status's `next_action`
+names that call, and the resume runs the provisioning again in the kept
+worktree, warm-up first: no original idempotency key is needed. Not
+`task_exec_reassign`: it hands the work to a worker at once, with no warm-up and
+no brief, which would be the cold start this rule forbids. The lane's
+first-build bound starts once it holds its slot (or once the seed refresh it ran
+in that slot ends), so the queue never spends it. The warm-up beacon (KT-2226,
+see `docs/gotchas/lane-warm-up-stall.md`) allows the `gate_wait` step and a
+lane's own seed refresh their own bound plus the grace: its supervisor no longer
+gives such a wait up at the first-build bound and dispatches it cold.
+[src: file: backend/src/core/task_worker_lane_warm.rs:1253-1257#slot_wait]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1233-1242#exceeded]
+[src: file: backend/src/api/orchestration.rs:13857-13870#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:18966-18968#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:22306#LaneWaitExceeded]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2337-2457#choose_integration_seed]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2872-2972#refresh_newest]
+[src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
+[src: file: backend/src/api/orchestration.rs:4604#WaitExceeded]
+
+**A seed that fails or times out.** Its slot frees and the lanes queued behind
+it take a slot in turn. A lane at the tip finds the failure recorded for that
+commit and key (`the seed build already failed at …`, with the seed's reason, in
+its `integration_seed` record) and seeds from the main checkout's target, as
+before; any other lane goes straight to that fallback. Each builds on its own,
+and none stays `Provisioning` with nothing running.
+
+Tests: `kt2260_a_lane_queued_past_its_first_build_bound_still_builds_with_the_whole_bound`,
+`kt2260_a_seed_refresh_after_an_integration_is_bounded_by_the_seed_not_by_a_first_build`,
+`kt2260_a_seed_refresh_is_sized_from_the_seed_s_measured_build` and
+`kt2260_lanes_queued_behind_a_seed_refresh_that_fails_build_on_their_own`
+(`task_worker_lane_warm_seed_wait_test.rs`);
+`kt2260_the_warm_up_beacon_allows_the_wait_and_the_lane_s_seed_refresh_their_own_bounds`
+(`task_worker_lane_warm_seed_wait_test.rs`);
+`a_worker_stuck_behind_a_full_gate_fails_at_the_wait_s_own_bound_unbuilt`
+(`task_worker_lane_warm_test.rs`);
+`kt2260_a_lane_whose_wait_runs_out_is_parked_unstarted_and_a_resume_warms_it_again`
+(`orchestration_tests_up.rs`);
+`kt2260_a_seed_build_is_bounded_by_its_longest_build_and_a_half_capped_at_three_hours`
+(`integration_seed_test.rs`); `a_step_with_a_longer_bound_of_its_own_stalls_only_past_it`
+(`warm_beacon_test.rs`).
 
 ## Maintenance command
 

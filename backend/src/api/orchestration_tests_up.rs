@@ -13976,6 +13976,81 @@ async fn a_warming_execution_reports_its_current_step_and_since_when() {
     assert_eq!(compact_execution_status(&detail, None).warming, None);
 }
 
+/// KT-2260 — a lane whose wait for a build slot runs out is parked under its own
+/// code, never dispatched cold, and the resume its status names warms it again.
+#[tokio::test]
+async fn kt2260_a_lane_whose_wait_runs_out_is_parked_unstarted_and_a_resume_warms_it_again() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let runner = HeldFirstBuild::succeeding();
+    let _release = ReleaseOnDrop(runner.clone());
+    // Every build slot of the host is taken, and a lane may wait 300 ms for one.
+    let gate = crate::core::task_worker_lane_warm::host_build_gate();
+    let limit =
+        crate::core::task_worker_lane_warm::WarmStartSettings::from_host().max_concurrent_builds;
+    // Takes what is free: under plain `cargo test` another test may hold a slot.
+    let held: Vec<_> = std::iter::from_fn(|| gate.try_acquire(limit)).collect();
+    crate::core::task_worker_lane_warm::test_slot_waits()
+        .lock()
+        .unwrap()
+        .insert(
+            repo.path().canonicalize().unwrap(),
+            Duration::from_millis(300),
+        );
+
+    let launched = launch_with_cargo_crate(&db, repo.path(), runner.clone(), "kt2260-wait").await;
+    wait_for_status(&db, &launched.id, TaskExecutionStatus::Blocked).await;
+    let parked = exec_of(&db, &launched.id).await;
+    assert_eq!(
+        parked.blocked_reason_code,
+        Some(BlockedReasonCode::LaneWaitExceeded)
+    );
+    let reason = parked.blocked_reason.clone().unwrap_or_default();
+    assert!(
+        reason.starts_with(crate::core::task_worker_lane_warm::WAIT_EXCEEDED)
+            && reason.contains("task_exec_resume"),
+        "{reason}"
+    );
+    assert!(parked.dispatch_job_id.is_none());
+    let sub = launched.sub_discussion_id.clone().expect("child room");
+    assert_eq!(dispatch_rows(&db, &sub).await, 0, "never dispatched cold");
+    let brief = format!("orch-brief:{}:%", launched.id);
+    let briefs: i64 = db
+        .with_conn(move |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE id LIKE ?1",
+                [brief],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(briefs, 0, "no brief");
+    assert_eq!(runner.started(), 0, "nothing was built");
+    let id = launched.id.clone();
+    let detail = db
+        .with_conn(move |conn| execution_detail(conn, &id))
+        .await
+        .unwrap();
+    let next = compact_execution_status(&detail, None)
+        .next_action
+        .expect("a next action");
+    assert_eq!(next.tool, Some("task_exec_resume"), "{}", next.reason);
+
+    // The slots free: the resume warms the lane again in its worktree.
+    drop(held);
+    let Json(resumed) =
+        resume_execution(State(recovery_test_state(&db)), Path(launched.id.clone())).await;
+    assert!(resumed.success, "resume failed: {:?}", resumed.error);
+    let resumed = exec_of(&db, &launched.id).await;
+    assert_eq!(resumed.status, TaskExecutionStatus::Provisioning);
+    assert_eq!(resumed.blocked_reason_code, None);
+    wait_until("the first build starts", || runner.started() == 1).await;
+    runner.release();
+    wait_for_status(&db, &launched.id, TaskExecutionStatus::Working).await;
+    assert_eq!(dispatch_rows(&db, &sub).await, 1, "dispatched once, warm");
+}
+
 /// A launch whose smoke check never returns, parked by the stall watchdog.
 async fn park_a_hung_smoke_check(
     db: &Database,
