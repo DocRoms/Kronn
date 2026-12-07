@@ -174,10 +174,10 @@ real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:9038-9095#validation_build_path]
-[src: file: backend/src/api/orchestration.rs:9097-9193#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:9007-9024#run_one_validation_with]
-[src: file: backend/src/api/orchestration.rs:9407-9469#run_one_validation_checked_with_runner]
+[src: file: backend/src/api/orchestration.rs:10091-10148#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:10150-10246#validation_metadata_command]
+[src: file: backend/src/api/orchestration.rs:10060-10077#run_one_validation_with]
+[src: file: backend/src/api/orchestration.rs:10460-10522#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
 target or unknown qualification caches. The only automatic reclamation remains
@@ -315,7 +315,7 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/cmd.rs:395-404#sync_cmd_with]
 [src: file: backend/src/core/task_worker_env.rs:849]
 [src: file: backend/src/core/task_worker_lane_warm.rs:843]
-[src: file: backend/src/agents/runner.rs:15629-15638#agent_launch_priority]
+[src: file: backend/src/agents/runner.rs:15726-15735#agent_launch_priority]
 [src: file: backend/src/core/quick_exec.rs:665-689#build_command]
 [src: file: backend/src/workflows/steps.rs:1411]
 [src: file: backend/src/workflows/exec_step.rs:74-90#EXEC_STEP_PRIORITY]
@@ -512,11 +512,11 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_env.rs:1602-1644#drain_output]
 [src: file: backend/src/core/task_worker_env.rs:72-84#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
 [src: file: backend/src/core/task_worker_env.rs:153-173#compiler_temp_env_for]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1470-1482#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2597-2609#first_build_args]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1526-1538#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2690-2702#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:644#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:332-383#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:13822-13853#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:15465-15514#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -953,9 +953,9 @@ project, read each `lane_warm_start` (`seed.aligned`, `crates`,
 `.kronn-warm.json` in the lane target.
 
 [src: file: backend/src/core/task_worker_lane_warm.rs:62-66#DEFAULT_FIRST_BUILD_TIMEOUT]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1470-1482#warm_lane_cancellable]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1270-1272#warm_units]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2618-2621#first_build_pending]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1526-1538#warm_lane_cancellable]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1326-1328#warm_units]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2711-2714#first_build_pending]
 [src: file: backend/src/core/task_worker_root_marks.rs:68-68#root_key]
 [src: file: backend/src/core/task_worker_root_marks.rs:131-131#cached_failure]
 [src: file: backend/src/core/task_worker_seed_align.rs:284-287#align_seed]
@@ -1034,8 +1034,8 @@ load, not a performance guarantee.
 
 [src: file: backend/src/models/setup.rs:145-159#bash_max_timeout_min]
 [src: file: backend/src/models/setup.rs:364-371#effective_bash_timeouts_ms]
-[src: file: backend/src/core/task_worker_env.rs:1114-1124#apply_bash_timeouts]
-[src: file: backend/src/agents/runner.rs:16143-16145#apply_bash_timeouts]
+[src: file: backend/src/core/task_worker_env.rs:1117-1127#apply_bash_timeouts]
+[src: file: backend/src/agents/runner.rs:16240-16242#apply_bash_timeouts]
 [src: file: backend/src/core/worktree.rs:5963-5964#set_bash_timeouts]
 [src: file: backend/src/core/child_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11346-11356]
@@ -1092,11 +1092,11 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:149#warm_reason]
 [src: file: backend/src/core/task_worker_warm_skip.rs:33#NON_BUILDING_BINARIES]
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2547-2555#warm_worktree]
-[src: file: backend/src/core/task_worker_lane_warm.rs:548-550#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:13698-13702#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:13986-13989#record_toolchain_smoke_check_on]
-[src: file: backend/src/db/orchestration.rs:8435#refusal_for]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2750-2758#warm_worktree]
+[src: file: backend/src/core/task_worker_lane_warm.rs:641-643#skipped_by_validations]
+[src: file: backend/src/api/orchestration.rs:14793-14798#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:15647-15650#record_toolchain_smoke_check_on]
+[src: file: backend/src/db/orchestration.rs:8943#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
 
@@ -1315,11 +1315,11 @@ lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1253-1257#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1233-1242#exceeded]
-[src: file: backend/src/api/orchestration.rs:13857-13870#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:18966-18968#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:22306#LaneWaitExceeded]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2337-2457#choose_integration_seed]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2872-2972#refresh_newest]
+[src: file: backend/src/api/orchestration.rs:13980-13993#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:19091-19093#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:22431#LaneWaitExceeded]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2899-2999#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
 [src: file: backend/src/api/orchestration.rs:4604#WaitExceeded]
 

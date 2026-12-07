@@ -35,9 +35,9 @@ tools are unchanged.
 [src: file: frontend/src/components/AgentInstructionSheets.tsx:257-257#DirectiveSheet]
 [src: file: frontend/src/lib/agentInstructions.ts:20-20#instructionsPath]
 [src: file: frontend/src/lib/agentInstructions.ts:33-33#INSTRUCTION_FAVORITES_STORAGE_KEYS]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2017#toggleSkillAttached]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2025#setProjectDefaultProfile]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1970-1971#handleSaveProfile]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2019#toggleSkillAttached]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2027#setProjectDefaultProfile]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1972-1973#handleSaveProfile]
 [src: file: frontend/src/lib/automationFilters.ts:100-100#UNSCOPED_AUTOMATION_KINDS]
 
 ## What links there

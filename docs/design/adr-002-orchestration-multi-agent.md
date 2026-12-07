@@ -79,7 +79,7 @@ composition and one genuinely new capability (protected merge), not reinvention.
    discussion row: `Discussion` carries only the batch `workflow_run_id`
    `[src: file: backend/src/models/discussions.rs:280-284#workflow_run_id]` and its task links sit in
    `planning_task_discussions` (§2). The edge is carried by the execution row
-   (`parent_discussion_id`, `sub_discussion_id`) `[src: file: backend/src/models/orchestration.rs:811-820#TaskExecution]`.
+   (`parent_discussion_id`, `sub_discussion_id`) `[src: file: backend/src/models/orchestration.rs:816-825#TaskExecution]`.
 3. **Cross-discussion wake** — deliver a child worker's result into the parent discussion and wake
    the parent agent. `notify_one` is process-global, not parent-scoped
    `[src: file: backend/src/api/discussions/runtime.rs:358]`; the only cross-object completion path today
@@ -419,8 +419,8 @@ The implemented recovery layer makes that decision durable rather than recomputi
 restart. Boot first quiesces due dispatches and moves non-terminal executions to `Interrupted` in the
 same SQLite boundary, then classifies the checkpoint against discussions, worker availability,
 workspace ownership and the real Git refs. A pending decision survives a second crash and is consumed
-only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs:329-429#reconcile_at_boot]`
-`[src: file: backend/src/db/orchestration.rs:8942-9013#set_execution_recovery]`. The runtime watchdog uses four independent clocks — total
+only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs:385-489#reconcile_at_boot]`
+`[src: file: backend/src/db/orchestration.rs:9450-9521#set_execution_recovery]`. The runtime watchdog uses four independent clocks — total
 duration, activity, review wait and human wait — so an acknowledged human gate is never mistaken for a
 dead worker `[src: file: backend/src/api/orchestration.rs:1756-1927#start_resilience_watchdog]`.
 
@@ -428,7 +428,7 @@ Cancellation and reassignment preserve the same lineage. Cancellation first canc
 due dispatches, then applies the persisted cleanup policy; `remove_if_clean` removes only the proven
 managed checkout and preserves its branch. Reassignment keeps the task, sub-discussion, worktree,
 manifests, findings and SHAs while recording the exact typed worker identity and assignment generation
-`[src: file: backend/src/api/orchestration.rs:17738-17892#cancel_execution]` `[src: file: backend/src/db/orchestration.rs:10084-10130#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs:18390-18579#reassign_execution]` `[src: file: backend/src/db/orchestration.rs:9741-10049#reassign_execution_worker]`. Boot also
+`[src: file: backend/src/api/orchestration.rs:19621-19775#cancel_execution]` `[src: file: backend/src/db/orchestration.rs:10592-10638#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs:20273-20462#reassign_execution]` `[src: file: backend/src/db/orchestration.rs:10249-10557#reassign_execution_worker]`. Boot also
 collects `managed` workspace rows orphaned by `ON DELETE SET NULL`; dirty or unverifiable worktrees are
 left visible for human action rather than silently deleted `[src: file: backend/src/api/orchestration.rs:440-542#list_orphaned_managed]`
 `[src: file: backend/src/db/discussion_workspaces.rs:439-464]`.
@@ -519,7 +519,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   with guidance (→ `Working`) `[src: file: backend/src/models/orchestration.rs:309-309#Escalated]`, or abandons
   (→ `Cancelled`, reachable from any non-terminal state) `[src: file: backend/src/models/orchestration.rs:274-283#can_transition_to]`.
   An optional `escalation_notify_url` is stored on the run
-  `[src: file: backend/src/models/orchestration.rs:737#escalation_notify_url]`; nothing fires it yet.
+  `[src: file: backend/src/models/orchestration.rs:742#escalation_notify_url]`; nothing fires it yet.
   The gate webhook it was meant to reuse is `fire_gate_webhook`
   `[src: file: backend/src/workflows/runner.rs:1102-1123#fire_gate_webhook]`.
 
@@ -559,10 +559,10 @@ Explicitly deferred, to keep V1 = *one task → one worker → one sub-discussio
 - **Coordinator / ready-task selection / policies** (`OrchestrationRun`) → **KT-321**.
 - **Reconcile of the TaskExecution tree at boot (incl. the §4bis integration-saga reconciliation),
   explicit resume/cancel/reassign, independent timeout clocks and orphan-managed-workspace collection**
-  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs:324-424#reconcile_at_boot]`
-  `[src: file: backend/src/api/orchestration.rs:1663-1834#start_resilience_watchdog]`
-  `[src: file: backend/src/api/orchestration.rs:17738-17892#cancel_execution]`
-  `[src: file: backend/src/api/orchestration.rs:18390-18579#reassign_execution]`.
+  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs:380-484#reconcile_at_boot]`
+  `[src: file: backend/src/api/orchestration.rs:1758-1933#start_resilience_watchdog]`
+  `[src: file: backend/src/api/orchestration.rs:19621-19775#cancel_execution]`
+  `[src: file: backend/src/api/orchestration.rs:20273-20462#reassign_execution]`.
 - **Actor-kind schema change** (`backend`/`system`) is a shared prerequisite, surfaced in KT-317.
 - The ADR began as a decision record; KT-317–KT-322 now implement its durable aggregate,
   provisioning, review, protected integration, coordination and recovery boundaries.

@@ -1075,11 +1075,11 @@ tokens. Recheck the selected target with execution preflight before launching,
 preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
-[src: file: backend/src/models/orchestration.rs:1230-1253#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:18390-18579#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:19806-19848#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:20043-20085#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:20084-20154#task_exec_prepare]
+[src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
+[src: file: backend/src/api/orchestration.rs:20273-20462#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:21689-21731#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:21926-21968#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:21967-22037#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
