@@ -684,6 +684,7 @@ mod audit_status_tests {
                         room_agent_of: Vec::new(),
                         own_execution: None,
                         own_sessions: Vec::new(),
+                        full_access: false,
                     })
                 });
                 audit_status(State(state), Path("p1".into()), caller, None)

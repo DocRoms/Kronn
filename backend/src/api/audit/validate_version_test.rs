@@ -917,6 +917,7 @@ async fn a_bridge_caller_is_refused_the_validation_of_a_version() {
         room_agent_of: Vec::new(),
         own_execution: None,
         own_sessions: Vec::new(),
+        full_access: false,
     };
     let Json(response) = validate_current_docs(
         State(state),

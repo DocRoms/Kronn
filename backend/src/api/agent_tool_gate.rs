@@ -179,6 +179,12 @@ pub(super) const UNGATED_TOOLS: &[(&str, &str)] = &[
 const GATE_OWNED_FIELDS: &[&str] = &["project_id", "project_ids"];
 
 impl KronnToolExecutor {
+    /// KT-2286 — this room is at Accès complet for its agent: the tools that
+    /// scope a list, a credential or a run themselves let it act as the owner.
+    pub(crate) async fn full_access(&self) -> bool {
+        crate::core::bridge_admit::scope_at_full_access(&self.state.db, &self.bridge_scope()).await
+    }
+
     /// The scope a CLI launch in the same place would get (see
     /// `mint_launch_bridge_token`): a step or a worker posts in a room without
     /// being its agent, so the room's grants never reach it.

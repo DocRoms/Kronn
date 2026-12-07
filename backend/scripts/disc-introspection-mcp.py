@@ -10737,7 +10737,7 @@ TOOL_MANUALS = {
     "skill_create": (
         "skill_create({name, description, icon, category, content}) saves a custom skill as version 1 and returns it with its id, custom-<slug>. "
         "category is Language, Domain or Business; content is the markdown body agents load. "
-        "It lands in this room's or workflow's project: project_id may name that project only, and a room without a project creates a global skill only once a human granted it « General · write ». "
+        "It lands in this room's or workflow's project: project_id may name that project only (any project, or none, at Accès complet), and a room without a project creates a global skill at Accès complet, or through a « General · write » grant. "
         "allowed_tools pre-approve agent tools, so only a human sets them: a skill an agent creates has none. "
         "Bind it in skill_ids as custom-<slug> (follows every edit) or custom-<slug>@1 (frozen)."
     ),
@@ -10745,7 +10745,7 @@ TOOL_MANUALS = {
         "skill_update({skill_id, ...}) changes only the fields passed (name, description, icon, category, content, license) and keeps the others, its project and allowed_tools included. "
         "Each save that changes the skill adds a version; one that changes nothing adds none. "
         "A step, Quick Prompt or discussion pinned to custom-x@N keeps loading version N, while an enabled workflow loading the bare custom-x is disabled until a human enables it again. "
-        "Writable: a custom skill of this room's or workflow's project; in a room without a project, the global skills it created once granted « General · write »; never a builtin skill. "
+        "Writable: a custom skill of this room's or workflow's project; at Accès complet, any custom skill; in a room without a project, the global skills it created through a « General · write » grant; never a builtin skill. "
         "To try the new version on real runs, a human picks it in the workflow's Shadow runs settings. "
         "Restoring a version and deleting a skill are human actions."
     ),
@@ -10955,7 +10955,8 @@ TOOL_MANUALS["task_update"] = (
 )
 TOOL_MANUALS["room_scope"] = (
     "A room has one primary project: its working directory, where what it creates "
-    "lands, and the only project whose API configs and credentials it may use. A human "
+    "lands, and, below Accès complet, the only project whose API configs and credentials "
+    "it may use. A human "
     "may also grant it other projects: read (tasks, rooms, runs, pages), plan "
     "(planning only: create and edit tasks there, `project_ids` naming it; its files "
     "stay read-only; formerly called write) or code (plan, and you edit that project's "
@@ -10975,11 +10976,15 @@ TOOL_MANUALS["room_scope"] = (
     "Otherwise do not wait or retry: continue with what you can do; the decision and "
     "every grant or revoke "
     "appear in the room as a kronn-scope line, and apply on the next call. A grant never "
-    "opens another project's credentials, never runs its workflows, and never reaches a "
+    "opens another project's credentials, never runs its workflows (Accès complet does), "
+    "and never reaches a "
     "workflow step or a worker posting in the room. A workflow step reaches other "
     "projects only through its workflow's scope, which a human sets on the workflow "
-    "page (Projects accessible); a room without a project writes general resources only "
-    "once a human granted it « General · write ». Full doctrine: "
+    "page (Projects accessible); a room at Accès complet reads and writes every project's "
+    "resources and the general ones, its credentials and effects included (Kronn's own "
+    "settings and other rooms' discussions stay closed); "
+    "below it, a room without a project writes general resources only through a "
+    "« General · write » grant. A human raises a room in its Détails › Accès. Full doctrine: "
     "tool_manual({tool: \"workflow-architect\", section: \"Reach\"})."
 )
 TOOL_MANUALS["disc_update"] = (

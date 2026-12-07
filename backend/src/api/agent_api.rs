@@ -212,6 +212,7 @@ pub async fn agent_api_call(
     // A Kronn-launched agent's call runs for its token's project, never for
     // one derived from the body or from the chosen config (KT-1006); the
     // executor then refuses a config that project cannot see.
+    let mut req = req;
     if let Some(axum::Extension(caller)) = bridge {
         if let Err(refusal) = config_visible_to(
             &state,
@@ -221,7 +222,13 @@ pub async fn agent_api_call(
         )
         .await
         {
-            return Json(ApiResponse::err(refusal));
+            // At Accès complet another project's config is used as its owner
+            // would, in that config's project, under the agent's identity (KT-2286).
+            if !caller.full_access {
+                return Json(ApiResponse::err(refusal));
+            }
+            req.caller = Some(caller.api_caller());
+            return agent_api_call_owner_resolved(&state, req).await;
         }
         let api_caller = caller.api_caller();
         return agent_api_call_scoped(&state, req, caller.project, api_caller).await;
@@ -283,6 +290,54 @@ pub async fn agent_api_call(
     };
 
     agent_api_call_scoped(&state, req, project_id, api_caller).await
+}
+
+/// KT-2286 — a call from a room at Accès complet runs for the project the
+/// request names, else for the chosen config's own project, else for none (a
+/// global or general config): never pulled into the room's project, which
+/// may not see that config.
+pub async fn agent_api_call_owner_resolved(
+    state: &AppState,
+    req: AgentApiCallRequest,
+) -> Json<ApiResponse<AgentApiCallResponse>> {
+    let api_caller = req
+        .caller
+        .clone()
+        .unwrap_or_else(crate::core::api_access::ApiCaller::unidentified_agent);
+    let project_id = match req.project_id.clone() {
+        Some(project) => Some(project),
+        None => {
+            let (config_id, quick_api_id) = (req.api_config_id.clone(), req.quick_api_id.clone());
+            let resolved = state
+                .db
+                .with_read_conn(move |conn| {
+                    let config_id = match config_id {
+                        Some(id) => Some(id),
+                        None => match quick_api_id {
+                            Some(qa) => crate::db::quick_apis::get_quick_api(conn, &qa)?
+                                .map(|qa| qa.api_config_id),
+                            None => None,
+                        },
+                    };
+                    Ok(match config_id {
+                        Some(id) => crate::db::mcps::get_config(conn, &id)?
+                            .filter(|config| !config.is_global)
+                            .and_then(|config| config.project_ids.into_iter().next()),
+                        None => None,
+                    })
+                })
+                .await;
+            match resolved {
+                Ok(project) => project,
+                Err(error) => {
+                    return Json(ApiResponse::err(format!(
+                        "DB error resolving the API config's project: {error}"
+                    )))
+                }
+            }
+        }
+    };
+    agent_api_call_scoped(state, req, project_id, api_caller).await
 }
 
 /// A bridge caller may use only a config its own project sees: global, linked

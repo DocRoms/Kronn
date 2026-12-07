@@ -64,6 +64,7 @@ fn draft_patch(
     arguments: &Value,
     project_id: Option<&str>,
     creating: bool,
+    full: bool,
 ) -> Result<Value, String> {
     let fields = AUTHORED_FIELDS;
     let mut patch = Value::Object(
@@ -85,7 +86,7 @@ fn draft_patch(
         if !project.is_null() && !project.is_string() {
             return Err("project_id must be a string or null".into());
         }
-        if !project_is_in_scope(project.as_str(), project_id) {
+        if !project_is_in_scope(project.as_str(), project_id, full) {
             return Err("Workflow project is outside this discussion's scope".into());
         }
         patch["project_id"] = project;
@@ -130,6 +131,7 @@ impl KronnToolExecutor {
             );
         }
         let project_id = self.effective_project_id().await;
+        let full = self.full_access().await;
         match call.name.as_str() {
             "workflow_step_schema" => match schema_section(&call.arguments) {
                 Ok(schema) => ok(call, schema),
@@ -147,7 +149,7 @@ impl KronnToolExecutor {
                 match (response.success, response.data) {
                     (true, Some(items)) => ok(
                         call,
-                        json!({"workflows":items.into_iter().filter(|w|project_is_in_scope(w.project_id.as_deref(),project_id.as_deref())).collect::<Vec<_>>()}),
+                        json!({"workflows":items.into_iter().filter(|w|project_is_in_scope(w.project_id.as_deref(),project_id.as_deref(),full)).collect::<Vec<_>>()}),
                     ),
                     _ => fail(
                         call,
@@ -158,7 +160,7 @@ impl KronnToolExecutor {
                 }
             }
             "workflow_create_draft" => {
-                let patch = match draft_patch(&call.arguments, project_id.as_deref(), true) {
+                let patch = match draft_patch(&call.arguments, project_id.as_deref(), true, full) {
                     Ok(p) => p,
                     Err(e) => return fail(call, e),
                 };
@@ -196,7 +198,11 @@ impl KronnToolExecutor {
                 let readiness = response.readiness;
                 let saved = match (response.success, response.data) {
                     (true, Some(w))
-                        if project_is_in_scope(w.project_id.as_deref(), project_id.as_deref()) =>
+                        if project_is_in_scope(
+                            w.project_id.as_deref(),
+                            project_id.as_deref(),
+                            full,
+                        ) =>
                     {
                         w
                     }
@@ -213,7 +219,7 @@ impl KronnToolExecutor {
                 if saved.enabled {
                     return fail(call,"This workflow is enabled. Disable it in the Workflows UI before editing, or create a new disabled draft with workflow_create_draft.");
                 }
-                let patch = match draft_patch(&call.arguments, project_id.as_deref(), false) {
+                let patch = match draft_patch(&call.arguments, project_id.as_deref(), false, full) {
                     Ok(p) => p,
                     Err(e) => return fail(call, e),
                 };

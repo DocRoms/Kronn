@@ -811,6 +811,7 @@ async fn trust_confirm_gate(
             room_agent_of: grant.scope.room_grant_discussions.clone(),
             own_execution: grant.scope.task_execution_id.clone(),
             own_sessions: grant.own_sessions(),
+            full_access: false,
         });
     next.run(axum::extract::Request::from_parts(
         parts,
@@ -860,6 +861,7 @@ async fn strong_code_gate(
             room_agent_of: grant.scope.room_grant_discussions.clone(),
             own_execution: grant.scope.task_execution_id.clone(),
             own_sessions: grant.own_sessions(),
+            full_access: false,
         });
     parts
         .extensions

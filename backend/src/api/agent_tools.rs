@@ -1945,15 +1945,16 @@ impl ToolExecutor for KronnToolExecutor {
                 // Computed within the caller's project, so that no security
                 // finding names another project's server, and without payloads.
                 let project_id = self.effective_project_id().await;
+                let full = self.full_access().await;
                 let overview =
                     crate::api::mcps::overview_for(
                         &self.state,
-                        Some(project_id.clone()),
+                        (!full).then(|| project_id.clone()),
                         crate::api::mcps::ScanReader::Agent,
                     )
                         .await;
                 match overview.map(serde_json::to_value) {
-                    Ok(Ok(v)) => ok(call, compact_plugin_list(&v, project_id.as_deref())),
+                    Ok(Ok(v)) => ok(call, compact_plugin_list(&v, project_id.as_deref(), full)),
                     Ok(Err(e)) => fail(call, format!("could not serialise result: {e}")),
                     Err(e) => fail(call, format!("DB error: {e}")),
                 }
@@ -1972,8 +1973,9 @@ impl ToolExecutor for KronnToolExecutor {
                 match lists {
                     Ok(d) => {
                         let project_id = self.effective_project_id().await;
+                        let full = self.full_access().await;
                         match serde_json::to_value(d).ok().and_then(|v| {
-                            let listed = compact_plugin_list(&v, project_id.as_deref());
+                            let listed = compact_plugin_list(&v, project_id.as_deref(), full);
                             listed["plugins"]
                                 .as_array()
                                 .is_some_and(|plugins| plugins.iter().any(|p| p["slug"] == slug))
@@ -1996,7 +1998,8 @@ impl ToolExecutor for KronnToolExecutor {
                     (true, Some(d)) => match serde_json::to_value(d) {
                         Ok(v) => {
                             let project_id = self.effective_project_id().await;
-                            ok(call, compact_quick_apis(&v, project_id.as_deref()))
+                            let full = self.full_access().await;
+                            ok(call, compact_quick_apis(&v, project_id.as_deref(), full))
                         }
                         Err(e) => fail(call, format!("could not serialise result: {e}")),
                     },
@@ -2031,17 +2034,20 @@ impl ToolExecutor for KronnToolExecutor {
                 match (res.success, res.data) {
                     (true, Some(items)) => {
                         let project_id = self.effective_project_id().await;
-                        ok(call, compact_quick_prompts(&items, project_id.as_deref()))
+                        let full = self.full_access().await;
+                        ok(call, compact_quick_prompts(&items, project_id.as_deref(), full))
                     }
                     _ => fail(call, res.error.unwrap_or_else(|| "call failed".into())),
                 }
             }
             "qp_create_draft" => {
                 let project_id = self.effective_project_id().await;
+                let full = self.full_access().await;
                 let request = match quick_prompt_write_request(
                     None,
                     &call.arguments,
                     project_id.as_deref(),
+                    full,
                 ) {
                     Ok(request) => request,
                     Err(error) => return fail(call, error),
@@ -2071,8 +2077,9 @@ impl ToolExecutor for KronnToolExecutor {
                     Err(error) => return fail(call, format!("DB error: {error}")),
                 };
                 let project_id = self.effective_project_id().await;
+                let full = self.full_access().await;
                 let Some(saved) = saved.filter(|qp| {
-                    project_is_in_scope(qp.project_id.as_deref(), project_id.as_deref())
+                    project_is_in_scope(qp.project_id.as_deref(), project_id.as_deref(), full)
                 }) else {
                     return fail(call, "Quick Prompt is not available in this discussion's scope — call qp_list again");
                 };
@@ -2081,6 +2088,7 @@ impl ToolExecutor for KronnToolExecutor {
                         Some(&saved),
                         &call.arguments,
                         project_id.as_deref(),
+                        full,
                     ) {
                         Ok(request) => request,
                         Err(error) => return fail(call, error),
@@ -2142,7 +2150,8 @@ impl ToolExecutor for KronnToolExecutor {
                     .await
                     .ok()
                     .flatten();
-                let Some(saved) = saved.filter(|saved| match project_id.as_deref() {
+                let full = self.full_access().await;
+                let Some(saved) = saved.filter(|saved| full || match project_id.as_deref() {
                     Some(project_id) => saved
                         .project_id
                         .as_deref()
@@ -2203,8 +2212,9 @@ impl ToolExecutor for KronnToolExecutor {
                     .ok()
                     .flatten();
                 let project_id = self.effective_project_id().await;
+                let full = self.full_access().await;
                 let Some(existing) =
-                    existing.filter(|qa| quick_api_is_in_scope(qa, project_id.as_deref()))
+                    existing.filter(|qa| quick_api_is_in_scope(qa, project_id.as_deref(), full))
                 else {
                     return fail(
                         call,
@@ -2262,7 +2272,8 @@ impl ToolExecutor for KronnToolExecutor {
                     .ok()
                     .flatten();
                 let project_id = self.effective_project_id().await;
-                let Some(existing) = existing.filter(|saved| match project_id.as_deref() {
+                let full = self.full_access().await;
+                let Some(existing) = existing.filter(|saved| full || match project_id.as_deref() {
                     Some(project_id) => saved
                         .project_id
                         .as_deref()
@@ -2301,7 +2312,8 @@ impl ToolExecutor for KronnToolExecutor {
                 match (res.success, res.data) {
                     (true, Some(items)) => {
                         let project_id = self.effective_project_id().await;
-                        ok(call, compact_quick_execs(&items, project_id.as_deref()))
+                        let full = self.full_access().await;
+                        ok(call, compact_quick_execs(&items, project_id.as_deref(), full))
                     }
                     _ => fail(call, res.error.unwrap_or_else(|| "call failed".into())),
                 }
@@ -2319,7 +2331,8 @@ impl ToolExecutor for KronnToolExecutor {
                     .await
                     .ok()
                     .flatten();
-                let Some(qa) = qa.filter(|qa| quick_api_is_in_scope(qa, project_id.as_deref()))
+                let full = self.full_access().await;
+                let Some(qa) = qa.filter(|qa| quick_api_is_in_scope(qa, project_id.as_deref(), full))
                 else {
                     return fail(call, "Quick API is not available in this workflow/discussion scope — call qa_list again");
                 };
@@ -2358,9 +2371,10 @@ impl ToolExecutor for KronnToolExecutor {
                 // Resend's config id (2026-08-09). Kronn owns that mapping, so
                 // resolve it here and treat an explicit value as a
                 // disambiguation hint, not a requirement.
+                let full = self.full_access().await;
                 let config_id = match call.arguments["api_config_id"].as_str() {
                     Some(explicit) if !explicit.trim().is_empty() => self
-                        .config_id_in_scope(&slug, explicit)
+                        .config_id_in_scope(&slug, explicit, full)
                         .await
                         .then(|| explicit.to_string()),
                     _ => self.resolve_config_id(&slug).await,
@@ -2377,12 +2391,18 @@ impl ToolExecutor for KronnToolExecutor {
                 req.workflow_run_id = self.workflow_run_id.clone();
                 req.agent = Some(self.actor_id.clone());
                 req.caller = Some(self.api_caller().await);
-                let Json(res) = crate::api::agent_api::agent_api_call(
-                    State(self.state.clone()),
-                    None,
-                    Json(req),
-                )
-                .await;
+                // At Accès complet another project's config runs in that project (KT-2286).
+                let own = match req.api_config_id.as_deref() {
+                    Some(id) => self.config_id_in_scope(&slug, id, false).await,
+                    None => true,
+                };
+                let Json(res) = if full && !own {
+                    req.project_id = None;
+                    crate::api::agent_api::agent_api_call_owner_resolved(&self.state, req).await
+                } else {
+                    crate::api::agent_api::agent_api_call(State(self.state.clone()), None, Json(req))
+                        .await
+                };
                 cap_api_call_outcome(
                     unwrap_api(call, res.success, res.data, res.error),
                     API_CALL_RESULT_MAX_BYTES,
@@ -4248,14 +4268,20 @@ impl KronnToolExecutor {
                 .ok()?;
         let v = serde_json::to_value(lists).ok()?;
         let project_id = self.effective_project_id().await;
-        v["configs"]
-            .as_array()?
-            .iter()
-            .find(|c| c["server_id"] == slug && config_is_in_scope(c, project_id.as_deref()))
+        let full = self.full_access().await;
+        let configs = v["configs"].as_array()?;
+        let matching = |full: bool| {
+            configs.iter().find(|c| {
+                c["server_id"] == slug && config_is_in_scope(c, project_id.as_deref(), full)
+            })
+        };
+        // The room's own config first; another project's only at Accès complet.
+        matching(false)
+            .or_else(|| full.then(|| matching(true)).flatten())
             .and_then(|c| c["id"].as_str().map(str::to_string))
     }
 
-    async fn config_id_in_scope(&self, slug: &str, config_id: &str) -> bool {
+    async fn config_id_in_scope(&self, slug: &str, config_id: &str, full: bool) -> bool {
         let lists =
             crate::api::mcps::overview_for(&self.state, None, crate::api::mcps::ScanReader::Nobody)
                 .await
@@ -4268,7 +4294,7 @@ impl KronnToolExecutor {
             configs.iter().any(|config| {
                 config["id"] == config_id
                     && config["server_id"] == slug
-                    && config_is_in_scope(config, project_id.as_deref())
+                    && config_is_in_scope(config, project_id.as_deref(), full)
             })
         })
     }
@@ -4496,8 +4522,9 @@ fn brief(v: &Value, max: usize) -> String {
 /// specs — the raw overview is ~52 KB (~13k tokens), which would swallow a
 /// local model's whole context window on the first tool call. Specs are
 /// fetched one plugin at a time via `api_endpoints`.
-fn config_is_in_scope(config: &Value, project_id: Option<&str>) -> bool {
-    if config["is_global"].as_bool().unwrap_or(false) {
+/// `full`: the room is at Accès complet (KT-2286), every config is its own.
+fn config_is_in_scope(config: &Value, project_id: Option<&str>, full: bool) -> bool {
+    if full || config["is_global"].as_bool().unwrap_or(false) {
         return true;
     }
     match project_id {
@@ -4508,17 +4535,22 @@ fn config_is_in_scope(config: &Value, project_id: Option<&str>) -> bool {
     }
 }
 
-fn compact_plugin_list(overview: &Value, project_id: Option<&str>) -> Value {
+fn compact_plugin_list(overview: &Value, project_id: Option<&str>, full: bool) -> Value {
     let configs = overview["configs"].as_array();
     // `api_call` needs the CONFIG id, not just the plugin slug — a plugin can
     // be wired more than once (different accounts/projects) and the broker
     // resolves credentials per config. Omitting it made every api_call fail
     // with "Either (api_plugin_slug + api_config_id) OR quick_api_id is
     // required" and left the model with no way to discover it.
+    // The room's own config first; another project's only at Accès complet.
     let config_for = |slug: &Value| -> Option<Value> {
-        configs?
-            .iter()
-            .find(|c| c["server_id"] == *slug && config_is_in_scope(c, project_id))
+        let matching = |full: bool| {
+            configs?
+                .iter()
+                .find(|c| c["server_id"] == *slug && config_is_in_scope(c, project_id, full))
+        };
+        matching(false)
+            .or_else(|| full.then(|| matching(true)).flatten())
             .map(|c| c["id"].clone())
     };
     let plugins: Vec<Value> = overview["servers"]
@@ -4552,7 +4584,7 @@ fn compact_plugin_list(overview: &Value, project_id: Option<&str>) -> Value {
         configs.is_some_and(|configs| {
             configs
                 .iter()
-                .any(|c| c["id"] == *config_id && config_is_in_scope(c, project_id))
+                .any(|c| c["id"] == *config_id && config_is_in_scope(c, project_id, full))
         })
     };
     let security: Vec<Value> = overview["security"]
@@ -4679,15 +4711,15 @@ fn merged_definition<T: serde::Serialize, R: serde::de::DeserializeOwned>(
 const ROOM_SCOPE_NOT_HERE: &str = "room_scope is for a room's own agent. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a worker reaches its task's project only.";
 
 /// Both reaches, as an agent needs them (KT-1341).
-pub const ROOM_SCOPE_MANUAL: &str = "A room has one primary project: its working directory, where what it creates lands, and the only project whose API configs and credentials it may use. A human may also grant the room other projects: read (tasks, rooms, runs, pages), plan (planning only: create and edit tasks there, `project_ids` naming it; its files stay read-only; formerly called write) or code (plan, and you edit that project's checkout like your own: one project, never every project, and never its secrets (`.env*`, keys, `.mcp.json`, MCP configs), its Git config and hooks or its agent settings; Claude Code edits it, and so does Codex running with full access; any other launch is told in its room context what stops it and never works on a copy instead), or every project in read or plan. room_scope() returns the grants, the pending requests, the journal and `requestable`: the names of the registered projects not granted that you may ask for (the prompt never names them). In the journal, a revoked grant with a null `project_id` and a source of `link` or `request` names a project this room no longer reaches. When a call is refused as outside this room's project, ask with room_scope({project, access, reason}): it files a request the human approves, narrows or declines in the room, and grants nothing by itself, unless the human set this room, its workflow or the instance to Trusted or Full access: then a request on a registered project comes back `granted_by_trust` and is journalled. Otherwise do not wait or retry, continue with what you can do. A grant never opens another project's credentials, never runs its workflows, and never reaches a workflow step or a worker posting in the room. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a room without a project writes general resources only once a human granted it « General · write ». Full doctrine: tool_manual({tool: \"workflow-architect\", section: \"Reach\"}).";
+pub const ROOM_SCOPE_MANUAL: &str = "A room has one primary project: its working directory, where what it creates lands, and, below Accès complet, the only project whose API configs and credentials it may use. A human may also grant the room other projects: read (tasks, rooms, runs, pages), plan (planning only: create and edit tasks there, `project_ids` naming it; its files stay read-only; formerly called write) or code (plan, and you edit that project's checkout like your own: one project, never every project, and never its secrets (`.env*`, keys, `.mcp.json`, MCP configs), its Git config and hooks or its agent settings; Claude Code edits it, and so does Codex running with full access; any other launch is told in its room context what stops it and never works on a copy instead), or every project in read or plan. room_scope() returns the grants, the pending requests, the journal and `requestable`: the names of the registered projects not granted that you may ask for (the prompt never names them). In the journal, a revoked grant with a null `project_id` and a source of `link` or `request` names a project this room no longer reaches. When a call is refused as outside this room's project, ask with room_scope({project, access, reason}): it files a request the human approves, narrows or declines in the room, and grants nothing by itself, unless the human set this room, its workflow or the instance to Trusted or Full access: then a request on a registered project comes back `granted_by_trust` and is journalled. Otherwise do not wait or retry, continue with what you can do. A grant never opens another project's credentials, never runs its workflows (Accès complet does), and never reaches a workflow step or a worker posting in the room. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a room at Accès complet reads and writes every project's resources and the general ones, its credentials and effects included (Kronn's own settings and other rooms' discussions stay closed); below it, a room without a project writes general resources only through a « General · write » grant. A human raises a room in its Détails › Accès. Full doctrine: tool_manual({tool: \"workflow-architect\", section: \"Reach\"}).";
 
 /// Version reading, shared word for word with the bridge's manuals (KT-1341).
 pub const SKILL_GET_MANUAL: &str = "skill_get({skill_id}) returns the skill whole; a custom skill adds `versions`: version_index, created_at and current, newest first, without bodies. skill_get({skill_id: `custom-x@N`}) returns version N whole. Builtin skills have no versions. `security` is the deterministic scan of what was returned: `report.state` is blocked, flagged, no_signal or unscanned (no_signal is not a guarantee, and no state means safe), `report.findings` give the rule, the place and the depth, never the decoded content (`payload_withheld`: a person reads it on the skill page), and `hash` identifies the version scanned. `custom-x@N` in the skill_ids of a step, a Quick Prompt or a discussion loads that version, frozen; the bare id follows every edit, and saving refuses a version that does not exist. A project's skill and its versions are read only where that project is in reach. Restoring a version is a human action, in the skill's version history. Pinning and shadow runs: tool_manual({tool: \"workflow-architect\", section: \"Versions and shadow runs\"}).";
 
 /// Skill writes, shared word for word with the bridge's manuals.
-pub const SKILL_CREATE_MANUAL: &str = "skill_create({name, description, icon, category, content}) saves a custom skill as version 1 and returns it with its id, custom-<slug>. category is Language, Domain or Business; content is the markdown body agents load. It lands in this room's or workflow's project: project_id may name that project only, and a room without a project creates a global skill only once a human granted it « General · write ». allowed_tools pre-approve agent tools, so only a human sets them: a skill an agent creates has none. Bind it in skill_ids as custom-<slug> (follows every edit) or custom-<slug>@1 (frozen).";
+pub const SKILL_CREATE_MANUAL: &str = "skill_create({name, description, icon, category, content}) saves a custom skill as version 1 and returns it with its id, custom-<slug>. category is Language, Domain or Business; content is the markdown body agents load. It lands in this room's or workflow's project: project_id may name that project only (any project, or none, at Accès complet), and a room without a project creates a global skill at Accès complet, or through a « General · write » grant. allowed_tools pre-approve agent tools, so only a human sets them: a skill an agent creates has none. Bind it in skill_ids as custom-<slug> (follows every edit) or custom-<slug>@1 (frozen).";
 
-pub const SKILL_UPDATE_MANUAL: &str = "skill_update({skill_id, ...}) changes only the fields passed (name, description, icon, category, content, license) and keeps the others, its project and allowed_tools included. Each save that changes the skill adds a version; one that changes nothing adds none. A step, Quick Prompt or discussion pinned to custom-x@N keeps loading version N, while an enabled workflow loading the bare custom-x is disabled until a human enables it again. Writable: a custom skill of this room's or workflow's project; in a room without a project, the global skills it created once granted « General · write »; never a builtin skill. To try the new version on real runs, a human picks it in the workflow's Shadow runs settings. Restoring a version and deleting a skill are human actions.";
+pub const SKILL_UPDATE_MANUAL: &str = "skill_update({skill_id, ...}) changes only the fields passed (name, description, icon, category, content, license) and keeps the others, its project and allowed_tools included. Each save that changes the skill adds a version; one that changes nothing adds none. A step, Quick Prompt or discussion pinned to custom-x@N keeps loading version N, while an enabled workflow loading the bare custom-x is disabled until a human enables it again. Writable: a custom skill of this room's or workflow's project; at Accès complet, any custom skill; in a room without a project, the global skills it created through a « General · write » grant; never a builtin skill. To try the new version on real runs, a human picks it in the workflow's Shadow runs settings. Restoring a version and deleting a skill are human actions.";
 
 pub const QP_GET_MANUAL: &str = "qp_get({qp_id}) returns the Quick Prompt whole with its `versions`: version_index, created_at and current, newest first, without bodies; each save adds one, v1 is its creation. qp_get({qp_id, version: N}) returns version N whole: its template, variables and bindings as saved then. A step cannot pin a Quick Prompt version; only a shadow of a step loads another one (its quick_prompt_versions, set by a human). A project's Quick Prompt and its versions are read only where that project is in reach. Deleting a version is a human action. Shadow runs: tool_manual({tool: \"workflow-architect\", section: \"Versions and shadow runs\"}).";
 
@@ -4930,7 +4962,14 @@ fn tool_manual(name: Option<&str>, section: Option<&str>) -> Value {
     }
 }
 
-fn quick_api_is_in_scope(quick_api: &crate::models::QuickApi, project_id: Option<&str>) -> bool {
+fn quick_api_is_in_scope(
+    quick_api: &crate::models::QuickApi,
+    project_id: Option<&str>,
+    full: bool,
+) -> bool {
+    if full {
+        return true;
+    }
     match project_id {
         Some(project_id) => quick_api
             .project_id
@@ -4940,14 +4979,20 @@ fn quick_api_is_in_scope(quick_api: &crate::models::QuickApi, project_id: Option
     }
 }
 
-fn project_is_in_scope(target: Option<&str>, project_id: Option<&str>) -> bool {
-    target.is_none() || target == project_id
+/// `full`: the room is at Accès complet (KT-2286), every project is its own.
+pub(crate) fn project_is_in_scope(
+    target: Option<&str>,
+    project_id: Option<&str>,
+    full: bool,
+) -> bool {
+    full || target.is_none() || target == project_id
 }
 
 fn quick_prompt_write_request(
     existing: Option<&crate::models::QuickPrompt>,
     arguments: &Value,
     project_id: Option<&str>,
+    full: bool,
 ) -> Result<crate::models::CreateQuickPromptRequest, String> {
     let Some(fields) = arguments.as_object() else {
         return Err("invalid Quick Prompt: definition is not an object".into());
@@ -4980,15 +5025,19 @@ fn quick_prompt_write_request(
         None => serde_json::from_value(filtered)
             .map_err(|error| format!("invalid Quick Prompt: {error}"))?,
     };
-    if !project_is_in_scope(request.project_id.as_deref(), project_id) {
+    if !project_is_in_scope(request.project_id.as_deref(), project_id, full) {
         return Err("Quick Prompt project is outside this discussion's scope".into());
     }
     Ok(request)
 }
 
-fn compact_quick_prompts(items: &[crate::models::QuickPrompt], project_id: Option<&str>) -> Value {
+fn compact_quick_prompts(
+    items: &[crate::models::QuickPrompt],
+    project_id: Option<&str>,
+    full: bool,
+) -> Value {
     json!({"quick_prompts": items.iter()
-        .filter(|qp| project_is_in_scope(qp.project_id.as_deref(), project_id))
+        .filter(|qp| project_is_in_scope(qp.project_id.as_deref(), project_id, full))
         .map(|qp| json!({
             "id": qp.id,
             "name": qp.name,
@@ -5005,15 +5054,21 @@ fn compact_quick_prompts(items: &[crate::models::QuickPrompt], project_id: Optio
 /// here and refused there would be worse than not listing it. The command is
 /// carried because a Quick Exec is often saved without a description, and its
 /// name alone does not say what running it would do.
-fn compact_quick_execs(items: &[crate::models::QuickExec], project_id: Option<&str>) -> Value {
+fn compact_quick_execs(
+    items: &[crate::models::QuickExec],
+    project_id: Option<&str>,
+    full: bool,
+) -> Value {
     let list: Vec<Value> = items
         .iter()
-        .filter(|quick| match project_id {
-            Some(project_id) => quick
-                .project_id
-                .as_deref()
-                .is_none_or(|id| id == project_id),
-            None => quick.project_id.is_none(),
+        .filter(|quick| {
+            full || match project_id {
+                Some(project_id) => quick
+                    .project_id
+                    .as_deref()
+                    .is_none_or(|id| id == project_id),
+                None => quick.project_id.is_none(),
+            }
         })
         .map(|quick| {
             json!({
@@ -5033,14 +5088,18 @@ fn compact_quick_execs(items: &[crate::models::QuickExec], project_id: Option<&s
     json!({ "quick_execs": list })
 }
 
-fn compact_quick_apis(items: &Value, project_id: Option<&str>) -> Value {
+fn compact_quick_apis(items: &Value, project_id: Option<&str>, full: bool) -> Value {
     let list: Vec<Value> = items
         .as_array()
         .map(|qs| {
             qs.iter()
-                .filter(|q| match project_id {
-                    Some(project_id) => q["project_id"].is_null() || q["project_id"] == project_id,
-                    None => q["project_id"].is_null(),
+                .filter(|q| {
+                    full || match project_id {
+                        Some(project_id) => {
+                            q["project_id"].is_null() || q["project_id"] == project_id
+                        }
+                        None => q["project_id"].is_null(),
+                    }
                 })
                 .map(|q| {
                     json!({
@@ -6236,7 +6295,7 @@ mod tests {
             ],
             "configs": [{ "id": "cfg-1", "server_id": "mcp-resend", "label": "Resend", "include_general": true, "is_global": false, "project_ids": [] }],
         });
-        let out = compact_plugin_list(&overview, None);
+        let out = compact_plugin_list(&overview, None, false);
         let plugins = out["plugins"].as_array().unwrap();
         assert_eq!(
             plugins.len(),
@@ -6270,9 +6329,9 @@ mod tests {
                   "include_general": true, "project_ids": ["project-b"] }
             ]
         });
-        let project = compact_plugin_list(&overview, Some("project-a"));
+        let project = compact_plugin_list(&overview, Some("project-a"), false);
         assert_eq!(project["plugins"][0]["api_config_id"], "cfg-a");
-        let general = compact_plugin_list(&overview, None);
+        let general = compact_plugin_list(&overview, None, false);
         assert_eq!(general["plugins"][0]["api_config_id"], "cfg-b");
 
         let quick_apis = json!([
@@ -6280,7 +6339,7 @@ mod tests {
             { "id": "a", "name": "A", "description": "", "project_id": "project-a", "variables": [] },
             { "id": "b", "name": "B", "description": "", "project_id": "project-b", "variables": [] }
         ]);
-        let scoped = compact_quick_apis(&quick_apis, Some("project-a"));
+        let scoped = compact_quick_apis(&quick_apis, Some("project-a"), false);
         let ids: Vec<&str> = scoped["quick_apis"]
             .as_array()
             .unwrap()
@@ -6288,7 +6347,7 @@ mod tests {
             .filter_map(|qa| qa["id"].as_str())
             .collect();
         assert_eq!(ids, vec!["global", "a"]);
-        let general = compact_quick_apis(&quick_apis, None);
+        let general = compact_quick_apis(&quick_apis, None, false);
         let general_ids: Vec<&str> = general["quick_apis"]
             .as_array()
             .unwrap()
@@ -6331,7 +6390,7 @@ mod tests {
             saved_exec("a", Some("project-a")),
             saved_exec("b", Some("project-b")),
         ];
-        let scoped = compact_quick_execs(&saved, Some("project-a"));
+        let scoped = compact_quick_execs(&saved, Some("project-a"), false);
         let ids: Vec<&str> = scoped["quick_execs"]
             .as_array()
             .unwrap()
@@ -6340,7 +6399,7 @@ mod tests {
             .collect();
         assert_eq!(ids, vec!["global", "a"]);
 
-        let general = compact_quick_execs(&saved, None);
+        let general = compact_quick_execs(&saved, None, false);
         let general_ids: Vec<&str> = general["quick_execs"]
             .as_array()
             .unwrap()
@@ -6626,7 +6685,7 @@ mod tests {
                 },
             }],
         });
-        let list = compact_plugin_list(&overview, None);
+        let list = compact_plugin_list(&overview, None, false);
         assert_eq!(list["plugins"][0]["access"], "local models only");
         let out = compact_endpoints(&overview, "custom-notion").expect("known slug");
         assert_eq!(out["access"], "local models only");
@@ -6655,7 +6714,7 @@ mod tests {
                 { "name": "format", "required": false },
             ],
         }]);
-        let out = compact_quick_apis(&items, None);
+        let out = compact_quick_apis(&items, None, false);
         let qa = &out["quick_apis"][0];
         assert_eq!(qa["id"], "qa-1");
         assert_eq!(

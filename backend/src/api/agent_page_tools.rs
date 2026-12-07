@@ -88,6 +88,7 @@ impl KronnToolExecutor {
         scope: Option<String>,
     ) -> Result<String, String> {
         use rusqlite::OptionalExtension;
+        let full = self.full_access().await;
         let found = self
             .state
             .db
@@ -108,7 +109,9 @@ impl KronnToolExecutor {
             .await
             .map_err(|error| format!("Unable to load Artifact: {error}"))?;
         match found {
-            Some((id, project)) if project_is_in_scope(project.as_deref(), scope.as_deref()) => {
+            Some((id, project))
+                if project_is_in_scope(project.as_deref(), scope.as_deref(), full) =>
+            {
                 Ok(id)
             }
             _ => Err(OUT_OF_SCOPE.into()),
@@ -117,6 +120,7 @@ impl KronnToolExecutor {
 
     /// Workflow and discussion links of other projects stay hidden.
     async fn scoped_links(&self, detail: &mut Value, scope: Option<String>) {
+        let full = self.full_access().await;
         let workflows: Vec<String> = detail["workflows"]
             .as_array()
             .into_iter()
@@ -141,7 +145,7 @@ impl KronnToolExecutor {
                 for id in workflows {
                     let project = project_of("SELECT project_id FROM workflows WHERE id = ?1", &id)
                         .unwrap_or(Some(String::new()));
-                    if project_is_in_scope(project.as_deref(), scope.as_deref()) {
+                    if project_is_in_scope(project.as_deref(), scope.as_deref(), full) {
                         keep.insert(id);
                     }
                 }
@@ -171,12 +175,13 @@ impl KronnToolExecutor {
     pub(super) async fn execute_page_tool(&self, call: &ToolCall) -> ToolOutcome {
         let state = State(self.state.clone());
         let scope = self.effective_project_id().await;
+        let full = self.full_access().await;
         match call.name.as_str() {
             "page_list" => {
                 let Json(response) =
                     live_pages::list(state, Query(live_pages::ListLivePagesQuery::default())).await;
                 let in_scope = |page: &crate::models::LivePage| {
-                    project_is_in_scope(page.project_id.as_deref(), scope.as_deref())
+                    project_is_in_scope(page.project_id.as_deref(), scope.as_deref(), full)
                 };
                 let data = response.data.map(|pages| pages.into_iter().filter(in_scope).map(|page| json!({
                     "id":page.id,"title":page.title,"slug":page.slug,"project_id":page.project_id,
@@ -217,7 +222,7 @@ impl KronnToolExecutor {
                     Some(Value::Null) => {}
                     Some(project) => {
                         if !project.as_str().is_some_and(|project| {
-                            project_is_in_scope(Some(project), scope.as_deref())
+                            project_is_in_scope(Some(project), scope.as_deref(), full)
                         }) {
                             return fail(call, "page_create: project_id is outside this scope");
                         }

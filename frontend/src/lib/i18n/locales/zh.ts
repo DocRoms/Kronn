@@ -8925,7 +8925,7 @@ const zh: TranslationDict = {
   "qp.panel.versions": "版本",
   "access.projects.title": "向此讨论开放的项目",
   "access.projects.hint": "讨论在自己的项目中工作。您可以向它开放其他项目，用于读取或修改；这些项目的凭据和 API 设置保持关闭。",
-  "access.projects.needsProject": "没有项目的讨论不会开放其他项目：它读取通用资源。",
+  "access.projects.needsProject": "没有项目的讨论读取通用资源，不会开放其他项目。在完全访问下，它可以读取和修改所有项目及通用资源，并使用它们的 API 访问、快捷操作 和工作流。",
   "access.projects.none": "未开放其他项目。",
   "access.projects.read": "读取",
   "access.projects.write": "修改",

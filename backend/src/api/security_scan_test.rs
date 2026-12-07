@@ -741,6 +741,7 @@ async fn an_agent_reads_a_skill_scan_without_its_decoded_payload() {
         room_agent_of: Vec::new(),
         own_execution: None,
         own_sessions: Vec::new(),
+        full_access: false,
     }));
     let read = |bridge, marker| {
         skill_security(

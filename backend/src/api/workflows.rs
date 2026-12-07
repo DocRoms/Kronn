@@ -7325,6 +7325,8 @@ pub fn run_visibility(
 ) -> Option<crate::db::workflows::RunVisibility> {
     bridge
         .as_ref()
+        // At Accès complet the room sees every run, as its owner does (KT-2286).
+        .filter(|caller| !caller.0.full_access)
         .map(|caller| crate::db::workflows::RunVisibility {
             project: caller.0.project.clone(),
             own_run: caller.0.own_run.clone(),
@@ -10780,6 +10782,7 @@ mod tests {
             room_agent_of: Vec::new(),
             own_execution: None,
             own_sessions: Vec::new(),
+            full_access: false,
         }));
         let Json(by_bridge) = create(State(state.clone()), bridge, None, Json(request())).await;
         let Json(by_tools) = create_as(state.clone(), request(), WorkflowWriter::Agent).await;
@@ -10863,6 +10866,7 @@ mod tests {
             room_agent_of: Vec::new(),
             own_execution: None,
             own_sessions: Vec::new(),
+            full_access: false,
         }));
         let Json(by_bridge) = create(State(state.clone()), bridge, None, Json(request())).await;
         let Json(by_tools) = create_as(state.clone(), request(), WorkflowWriter::Agent).await;
@@ -10908,6 +10912,7 @@ mod tests {
             room_agent_of: Vec::new(),
             own_execution: None,
             own_sessions: Vec::new(),
+            full_access: false,
         }));
         let Json(by_bridge) = create(
             State(state.clone()),
@@ -12446,6 +12451,7 @@ mod tests {
             room_agent_of: Vec::new(),
             own_execution: None,
             own_sessions: Vec::new(),
+            full_access: false,
         }));
         let Json(refused) = reenable(
             State(state.clone()),
@@ -13757,6 +13763,7 @@ mod tests {
                         room_agent_of: Vec::new(),
                         own_execution: None,
                         own_sessions: Vec::new(),
+                        full_access: false,
                     })
                 });
                 import_workflow(
@@ -13889,6 +13896,7 @@ mod tests {
                         room_agent_of: Vec::new(),
                         own_execution: None,
                         own_sessions: Vec::new(),
+                        full_access: false,
                     })
                 });
                 import_workflow(

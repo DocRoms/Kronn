@@ -18,6 +18,7 @@ fn agent() -> Caller {
         room_agent_of: Vec::new(),
         own_execution: None,
         own_sessions: Vec::new(),
+        full_access: false,
     }))
 }
 

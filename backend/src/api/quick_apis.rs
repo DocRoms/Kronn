@@ -464,8 +464,9 @@ pub async fn run_qa(
     let mut launch = req.launch.clone().unwrap_or_default();
     let api_caller = broker_caller(&bridge, &marker, req.caller.as_ref());
     // A Kronn-launched agent runs a shared Quick API for its own project only,
-    // with a config that project can see (never the config's own project).
-    if let Some(axum::Extension(caller)) = &bridge {
+    // with a config that project can see (never the config's own project);
+    // at Accès complet, as its owner would (KT-2286).
+    if let Some(axum::Extension(caller)) = bridge.as_ref().filter(|caller| !caller.0.full_access) {
         launch.project_id = caller.project.clone();
         if let Err(refusal) = crate::api::agent_api::config_visible_to(
             &state,

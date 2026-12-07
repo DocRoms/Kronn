@@ -759,6 +759,7 @@ async fn launch_route_fresh(h: &Harness, bridge: bool, fresh: Option<bool>) -> S
             room_agent_of: Vec::new(),
             own_execution: None,
             own_sessions: Vec::new(),
+            full_access: false,
         })
     });
     let response = crate::api::audit::briefing_cards::full_audit_route(
