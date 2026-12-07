@@ -260,7 +260,7 @@ is still cut, by its own (wider) bound, with a reason naming the tool instead
 of accusing the model of a silence it never had.
 [src: file: backend/src/agents/idle_watchdog.rs:45-58#TOOL_TIMEOUT_MULTIPLIER] [src: file: backend/src/agents/idle_watchdog.rs:131-170#begin_tool]
 [src: file: backend/src/agents/idle_watchdog.rs:290-303#tool_stall_reason]
-[src: file: backend/src/agents/runner.rs:6546-6554#IdleWatchdog] [src: file: backend/src/agents/runner.rs:6652-6667#begin_tool]
+[src: file: backend/src/agents/runner.rs:6570-6578#IdleWatchdog] [src: file: backend/src/agents/runner.rs:6676-6691#begin_tool]
 [src: file: backend/src/agents/runner_idle_test.rs:1823-1946#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
 [src: file: backend/src/acp.rs:1650-1664#ToolCallEnded] [src: file: backend/src/acp.rs:524-529#Activity]
 

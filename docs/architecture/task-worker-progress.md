@@ -8,4 +8,4 @@ Process liveness is attached by both execution-status surfaces only when the run
 
 Native Claude stream tool boundaries update durable progress: tool start records `tool_activity`, and tool completion returns the phase to `upstream_wait`. [src: file: backend/src/api/discussions/streaming.rs:5389-5474#mark_progress]
 
-The dispatcher persists provider launch and later progress boundaries in `agent_dispatch_jobs.last_progress_at`. [src: file: backend/src/db/agent_dispatch.rs:1408-1461#mark_agent_started]
+The dispatcher persists provider launch and later progress boundaries in `agent_dispatch_jobs.last_progress_at`. [src: file: backend/src/db/agent_dispatch.rs:1412-1465#mark_agent_started]
