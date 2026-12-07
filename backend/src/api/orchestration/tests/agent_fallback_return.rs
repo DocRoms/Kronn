@@ -8,7 +8,9 @@ use crate::api::discussions::agent_fallback::worker_after_quota_among;
 use crate::core::agent_fallback as fallback;
 use crate::models::AgentFallback;
 
-const CLAUDE_LIMIT: &str = "You've hit your limit · resets 11:59pm (UTC)";
+/// A hard quota whose reset is never within the hour: a wall-clock reset such as
+/// "resets 11:59pm" reads as a rate limit for the hour before it (KT-2117).
+const CLAUDE_LIMIT: &str = "You've hit your limit. Try again in 3 hours.";
 
 fn link(agent: AgentType) -> AgentFallback {
     AgentFallback {

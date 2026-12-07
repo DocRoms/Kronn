@@ -160,7 +160,8 @@ fn rerun(next: Next) -> (WorkflowStep, String) {
 async fn each_provider_side_trigger_reruns_the_step_on_the_fallback_with_the_same_tier() {
     let triggers = [
         (
-            "Provider quota or session limit: You've hit your limit · resets 11:59pm (UTC)",
+            // Never within the hour: a near wall-clock reset reads as a rate limit (KT-2117).
+            "Provider quota or session limit: You've hit your limit. Try again in 3 hours.",
             "quota exhausted",
         ),
         (
@@ -639,10 +640,7 @@ async fn a_step_that_drives_the_owners_browser_is_never_moved_off_claude_code() 
     let (state, agents) = state_with(Some(link(AgentType::Codex)));
     let mut browser = step();
     browser.agent_settings.as_mut().unwrap().owner_browser = Some(true);
-    let failed = outcome(
-        RunStatus::Failed,
-        "Provider quota or session limit: You've hit your limit · resets 11:59pm (UTC)",
-    );
+    let failed = outcome(RunStatus::Failed, QUOTA);
     let next = continue_after_among(
         &state,
         &agents,
@@ -856,7 +854,8 @@ fn with_nvidia() -> Vec<AgentType> {
     usable
 }
 
-const QUOTA: &str = "Provider quota or session limit: You've hit your limit · resets 11:59pm (UTC)";
+/// A reset hours away, so the refusal is a quota at any time of day (KT-2218).
+const QUOTA: &str = "Provider quota or session limit: You've hit your limit. Try again in 3 hours.";
 
 #[tokio::test]
 async fn a_fallback_link_without_its_provider_key_is_skipped_like_one_that_cannot_launch() {

@@ -3,6 +3,7 @@ import type { TaskExecutionDetail, TaskExecutionUsage, WarmingStepKind } from '.
 import { allowedActions } from '../lib/orch-actions';
 import { isUnlimitedRounds, roundsLimitLabel } from '../lib/reviewRounds';
 import { parseTaskWorkerQueue } from '../lib/taskWorkers';
+import { formatRateLimitRestart, parseRateLimitWait } from '../lib/rateLimitWait';
 import { formatWarmingStepDuration } from '../lib/warmingStepDuration';
 
 /** Tokens the CLI never reported are unknown, not zero. Rendering a total over
@@ -66,6 +67,10 @@ export function TaskExecutionCard({
   // it stands, instead of looking like a worker that never starts.
   const queue = detail.progress?.phase === 'queued'
     ? parseTaskWorkerQueue(detail.progress.reason)
+    : null;
+  // KT-2117 — a worker waiting on its own agent for the reset its provider announced.
+  const rateLimitWait = detail.progress?.phase === 'queued'
+    ? parseRateLimitWait(detail.progress.reason)
     : null;
 
   return (
@@ -202,6 +207,16 @@ export function TaskExecutionCard({
           {t('orch.exec.queued', queue.running, queue.cap)}
           {detail.progress.queue_position != null && (
             <> {t('orch.exec.queuedPosition', detail.progress.queue_position)}</>
+          )}
+        </p>
+      )}
+
+      {rateLimitWait && (
+        <p className="orch-exec-queued" data-testid="orch-exec-rate-limit-wait">
+          {t(
+            'orch.exec.rateLimitWait',
+            // The viewer's own time zone and locale, as the Agents pill shows it.
+            rateLimitWait.at ? formatRateLimitRestart(rateLimitWait.at, locale) : rateLimitWait.restart,
           )}
         </p>
       )}
