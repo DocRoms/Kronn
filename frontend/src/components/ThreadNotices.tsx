@@ -1,15 +1,23 @@
 // KT-1904 — every notice about the open room, in the one slot above its thread.
 // The page says which conditions hold; the order lives in THREAD_NOTICES.
 import { GitBranch, MessageSquare, Play } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AgentReadiness, AgentType, Discussion } from '../types/generated';
 import { useT } from '../lib/I18nContext';
-import { refreshDiscussionQuestions, useDiscussionQuestions } from '../lib/discussionQuestions';
+import { discussions as discussionsApi } from '../lib/api';
+import {
+  applyAnsweredQuestion,
+  refreshDiscussionQuestions,
+  useDiscussionQuestions,
+} from '../lib/discussionQuestions';
+import { questionCardSelector } from '../lib/questionReveal';
+import { userError } from '../lib/userError';
 import { THREAD_NOTICES, type SlotNotice } from '../lib/noticeSlot';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import { PAGE_PATHS, projectPath } from '../lib/routes';
 import { AgentReadinessSummary } from './AgentReadinessPanel';
 import { NoticeSlot } from './NoticeSlot';
+import { useConfirm } from './ui/useConfirm';
 import './ThreadNotices.css';
 
 const KIRO_TOOL_LOGS_ISSUE = 'https://github.com/kirodotdev/Kiro/issues/5006';
@@ -41,6 +49,7 @@ export function ThreadNotices({
   useEffect(() => {
     if (discussionId) refreshDiscussionQuestions(discussionId);
   }, [discussionId, messageRevision]);
+  const declineAll = useDeclineAll(discussionId, pendingCount);
 
   const notices: SlotNotice[] = [];
   if (loadError) {
@@ -65,17 +74,36 @@ export function ThreadNotices({
   }
   if (discussionId && pendingCount > 0) {
     // The question itself, not just a count: often it can be answered without going anywhere.
-    const first = questions.find(question => question.state === 'pending');
+    const pending = questions.filter(question => question.state === 'pending');
+    const first = pending[0];
     notices.push({
       id: 'pendingQuestions',
       testId: 'disc-question-banner',
       title: tp('disc.question.bannerPending', pendingCount),
-      content: first ? <span className="thread-notice-question">{first.question}</span> : null,
-      action: first && onRevealMessage ? {
-        label: t('disc.question.bannerGo'),
-        testId: 'disc-question-banner-go',
-        onClick: () => onRevealMessage(first.source_message_id, `[data-testid="disc-question-${first.id}"]`),
-      } : undefined,
+      content: (first || declineAll.error) ? (
+        <>
+          {first && <span className="thread-notice-question">{first.question}</span>}
+          {declineAll.error && (
+            <span className="thread-notice-error" role="alert" data-testid="disc-question-decline-all-error">
+              {declineAll.error}
+            </span>
+          )}
+        </>
+      ) : null,
+      action: [
+        ...(first && onRevealMessage ? [{
+          label: t('disc.question.bannerGo'),
+          testId: 'disc-question-banner-go',
+          onClick: () => onRevealMessage(first.source_message_id, questionCardSelector(first.id)),
+        }] : []),
+        // KT-2288 — every open card refused without a message, as « Refuser » does one by one.
+        ...(pending.length > 0 ? [{
+          label: declineAll.busy ? t('disc.question.declineAllBusy') : t('disc.question.declineAll'),
+          testId: 'disc-question-decline-all',
+          onClick: () => void declineAll.run(pending),
+          buttonProps: { disabled: declineAll.busy, title: t('disc.question.declineAllHint') },
+        }] : []),
+      ],
     });
   }
   if (testMode) {
@@ -140,11 +168,68 @@ export function ThreadNotices({
   }
 
   return (
-    <NoticeSlot
-      notices={notices}
-      sources={THREAD_NOTICES}
-      className={className ? `thread-notices ${className}` : 'thread-notices'}
-      testId="thread-notices"
-    />
+    <>
+      <NoticeSlot
+        notices={notices}
+        sources={THREAD_NOTICES}
+        className={className ? `thread-notices ${className}` : 'thread-notices'}
+        testId="thread-notices"
+      />
+      {declineAll.dialog}
+    </>
   );
+}
+
+/** KT-2288 — refuses every open card of the room after one confirmation that
+ *  counts them. Each is closed as « Refuser » without a message closes it
+ *  (KT-1955): no agent is told, nothing is launched. */
+function useDeclineAll(discussionId: string | null, pendingCount: number) {
+  const { t, tp } = useT();
+  const { confirm, dialog } = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const inFlight = useRef(false);
+  // Another room's failure is not this room's, nor a failure since settled.
+  useEffect(() => { setError(''); }, [discussionId]);
+  useEffect(() => { if (pendingCount === 0) setError(''); }, [pendingCount]);
+
+  const run = async (pending: readonly { id: string }[]) => {
+    if (!discussionId || inFlight.current || pending.length === 0) return;
+    inFlight.current = true;
+    try {
+      const confirmed = await confirm({
+        title: tp('disc.question.declineAllTitle', pending.length),
+        message: t('disc.question.declineAllMessage'),
+        confirmLabel: tp('disc.question.declineAllConfirm', pending.length),
+        tone: 'danger',
+      });
+      if (!confirmed) return;
+      setBusy(true);
+      setError('');
+      let failed = 0;
+      let firstError = '';
+      for (const question of pending) {
+        try {
+          const updated = await discussionsApi.declineQuestion(discussionId, question.id, {
+            reason: null,
+            idempotency_key: crypto.randomUUID(),
+          });
+          applyAnsweredQuestion(discussionId, updated);
+        } catch (cause) {
+          failed += 1;
+          firstError ||= userError(cause);
+        }
+      }
+      if (failed > 0) {
+        setError(tp('disc.question.declineAllFailed', failed, firstError));
+        // A card settled elsewhere meanwhile: the durable rows are the truth.
+        refreshDiscussionQuestions(discussionId);
+      }
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+
+  return { run, busy, error, dialog };
 }
