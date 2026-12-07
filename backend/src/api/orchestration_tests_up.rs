@@ -3235,7 +3235,7 @@ async fn prepare_and_launch_refuse_a_validation_quick_exec_can_never_run() {
     // The forms the refusal recommends are accepted by the same preflight.
     let runnable = serde_json::json!([
         {"command": "pnpm --dir frontend exec tsc -b --pretty false"},
-        {"command": "cargo test --manifest-path backend/Cargo.toml --target-dir /tmp/kronn-target"},
+        {"command": "cargo test --manifest-path backend/Cargo.toml"},
     ]);
     let prepared = exec.execute(&call("task_exec_prepare", runnable)).await;
     assert!(prepared.ok);
@@ -3636,7 +3636,7 @@ async fn cli_principal_preflight_refuses_unrunnable_validations_over_http() {
         State(state),
         None,
         Json(request(serde_json::json!([
-            {"command": "cargo test --manifest-path backend/Cargo.toml --target-dir /tmp/t"}
+            {"command": "cargo test --manifest-path backend/Cargo.toml"}
         ]))),
     )
     .await;
@@ -38924,6 +38924,95 @@ fn validation_specs_above_the_ceiling_are_refused_naming_the_setting() {
     assert!(refusal.contains("Settings > Workers"), "{refusal}");
     assert!(refusal.contains("project"), "{refusal}");
     assert!(validate_new_validation_specs_under(&spec(Some(0)), 1_800).is_err());
+}
+
+#[test]
+fn escaping_cargo_target_overrides_are_refused_with_the_lane_target_fix() {
+    for (command, path) in [
+        (
+            "cargo test --target-dir /Users/build/target/gate-portability",
+            "/Users/build/target/gate-portability",
+        ),
+        (
+            "rtk cargo clippy --target-dir=/tmp/gate-target",
+            "/tmp/gate-target",
+        ),
+        (
+            "CARGO_TARGET_DIR=/tmp/gate-target cargo test",
+            "/tmp/gate-target",
+        ),
+        (
+            "cargo clippy --target-dir ../../target/gate",
+            "../../target/gate",
+        ),
+        ("cargo clippy --target-dir=../x", "../x"),
+    ] {
+        let refusal = validations_refusal(&[ValidationSpec {
+            command: command.into(),
+            quick_exec_id: None,
+            timeout_secs: None,
+        }])
+        .expect("a target override outside the lane must be rejected");
+        assert!(refusal.detail.contains(&format!("`{path}`")), "{refusal:?}");
+        assert!(
+            refusal.detail.contains("outside the lane's write roots"),
+            "{refusal:?}"
+        );
+        assert!(
+            refusal
+                .detail
+                .contains("already builds in the lane's target"),
+            "{refusal:?}"
+        );
+        assert!(refusal.detail.contains("drop"), "{refusal:?}");
+        if command.starts_with("CARGO_TARGET_DIR=") {
+            // The KT-828 refusal stays first: it gives the form that runs.
+            let kt_828 = refusal
+                .detail
+                .find("can never run")
+                .expect("the KT-828 refusal");
+            let escape = refusal.detail.find("outside the lane's").unwrap();
+            assert!(kt_828 < escape, "{refusal:?}");
+        }
+    }
+    assert!(validations_refusal(&[ValidationSpec {
+        command: "cargo test --target-dir target/custom".into(),
+        quick_exec_id: None,
+        timeout_secs: None,
+    }])
+    .is_none());
+    assert!(validations_refusal(&[ValidationSpec {
+        command: "cargo test --target-dir backend/target/x".into(),
+        quick_exec_id: None,
+        timeout_secs: None,
+    }])
+    .is_none());
+}
+
+#[test]
+fn environment_hold_uses_diagnostic_and_names_dropping_cargo_target_dir() {
+    let output = "Failed\nerror: failed to open: /repo/target/gate-portability/debug/.cargo-build-lock\nCaused by: Operation not permitted (os error 1)";
+    let failed = failure(Some(101), output);
+    let cause = environment_cause(crate::models::ValidationsAccess::Sandbox, None, &failed)
+        .expect("sandbox denial is an environment hold");
+    assert!(
+        cause.fix.contains("Retirez `--target-dir`"),
+        "{}",
+        cause.fix
+    );
+    let reason = validation_environment_hold_reason(&failed);
+    assert!(
+        reason.contains("could not run (error: failed to open:"),
+        "{reason}"
+    );
+    assert!(!reason.contains("(Failed)"), "{reason}");
+}
+
+#[test]
+fn first_error_line_skips_a_status_banner_before_the_diagnostic() {
+    let output = "Failed\nerror: failed to open: /repo/target/debug/.cargo-build-lock\nCaused by: Operation not permitted (os error 1)";
+    assert!(first_error_line(output).starts_with("error: failed to open:"));
+    assert_eq!(first_error_line("Failed\n"), "Failed");
 }
 
 /// KT-2129 — a validation the limit stopped says so: seconds, ceiling, setting,

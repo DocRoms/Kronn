@@ -162,16 +162,68 @@ pub fn validate_new_validation_specs_under(
     // against the project it runs in (that check is the authoritative one).
     let listed = crate::core::task_worker_lane_settings::all_validation_executables();
     for spec in validations {
-        if let Err(rejection) =
-            crate::core::quick_exec::check_command_line_with(&spec.command, &listed)
-        {
-            return Err(format!(
-                "validation `{}` can never run: {rejection}",
-                spec.command
-            ));
+        // KT-2224: the KT-828 refusal comes first — it gives the form that runs —
+        // and the escaping target is added to it, so following one reason never
+        // leads into the other.
+        let escape = cargo_target_dir_override(&spec.command)
+            .filter(|path| cargo_target_dir_escapes_lane(path))
+            .map(|path| {
+                format!(
+                    "it selects Cargo target directory `{path}` outside the lane's write roots; the gate already builds in the lane's target, so drop `--target-dir` or the `CARGO_TARGET_DIR=` override"
+                )
+            });
+        match (
+            crate::core::quick_exec::check_command_line_with(&spec.command, &listed),
+            escape,
+        ) {
+            (Ok(()), None) => {}
+            (Err(rejection), None) => {
+                return Err(format!(
+                    "validation `{}` can never run: {rejection}",
+                    spec.command
+                ));
+            }
+            (Err(rejection), Some(escape)) => {
+                return Err(format!(
+                    "validation `{}` can never run: {rejection}. Also, {escape}",
+                    spec.command
+                ));
+            }
+            (Ok(()), Some(escape)) => {
+                return Err(format!("validation `{}`: {escape}", spec.command));
+            }
         }
     }
     Ok(())
+}
+
+/// KT-2224 — a Cargo target the lane sandbox can never open: an absolute path,
+/// or a relative one that climbs out of the lane through `..`.
+fn cargo_target_dir_escapes_lane(path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    path.is_absolute()
+        || path
+            .components()
+            .any(|component| component == std::path::Component::ParentDir)
+}
+
+/// Extract an explicit Cargo target directory from the literal command form
+/// accepted by validation runners. An override that escapes the lane cannot be
+/// assumed to be inside the private target of the lane being launched.
+fn cargo_target_dir_override(command: &str) -> Option<&str> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    for (index, word) in words.iter().enumerate() {
+        if let Some(value) = word.strip_prefix("CARGO_TARGET_DIR=") {
+            return Some(value);
+        }
+        if *word == "--target-dir" {
+            return words.get(index + 1).copied();
+        }
+        if let Some(value) = word.strip_prefix("--target-dir=") {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// A backend/system actor — every provisioning write is attributed to it.
@@ -5404,11 +5456,7 @@ async fn validate_and_apply(
             // The command never reached the worker's code: the worker cannot fix
             // it, so the delivery stays approved and a human gets the fix.
             if let Some(cause) = reach.environment_cause(&failure) {
-                let reason = format!(
-                    "validation environment: `{}` could not run ({})",
-                    failure.command,
-                    first_line(&failure.output)
-                );
+                let reason = validation_environment_hold_reason(&failure);
                 let outcome = hold_integration(db, exec_id, generic, reason, &cause.fix).await;
                 if cause.docker_elevation && outcome.is_ok() {
                     post_docker_elevation(db, exec_id).await;
@@ -9218,7 +9266,12 @@ fn lane_environment_cause(
         || tail
             .iter()
             .any(|line| shell_reported_not_found(line) || make_reported_127(line));
-    let fix = if missing_tool {
+    let cargo_target_refusal = tail
+        .iter()
+        .any(|line| line.contains("failed to open:") && line.contains(".cargo-build-lock"));
+    let fix = if cargo_target_refusal {
+        "Cargo a voulu écrire son dossier de build hors des racines d'écriture de la lane. Retirez `--target-dir` (ou `CARGO_TARGET_DIR=`) : la validation compile déjà dans le dossier de build de la lane, puis reprenez l'intégration."
+    } else if missing_tool {
         "La commande de la validation (code 127) n'existe pas sur cette machine ou dans le PATH de la lane : installez l'outil (ou donnez-le à la lane), puis reprenez l'intégration."
     } else if any(SANDBOX_REFUSALS) {
         "Le bac à sable de la lane a refusé une opération (écriture hors de ses racines, par exemple). Ce n'est pas une erreur du code livré : ouvrez ce chemin au profil du projet ou lancez la validation sur l'hôte, puis reprenez l'intégration."
@@ -9260,6 +9313,33 @@ fn first_line(text: &str) -> String {
         .find(|line| !line.is_empty())
         .unwrap_or("");
     line.chars().take(240).collect()
+}
+
+/// KT-2224 — the first line that says why, bounded: a runner that prefixes
+/// the captured output with a one-word status (`Failed`) does not hide the
+/// diagnostic behind it. An output made of the banner alone keeps the banner.
+pub fn first_error_line(text: &str) -> String {
+    let diagnostic = text.lines().map(str::trim).find(|line| {
+        !line.is_empty()
+            && !matches!(
+                line.to_ascii_lowercase().as_str(),
+                "failed" | "passed" | "success"
+            )
+    });
+    match diagnostic {
+        Some(line) => line.chars().take(240).collect(),
+        None => first_line(text),
+    }
+}
+
+/// KT-2224 — the hold reason of a validation that never reached the worker's
+/// code: the command and the first line of its output that says why.
+pub fn validation_environment_hold_reason(failure: &ValidationFailure) -> String {
+    format!(
+        "validation environment: `{}` could not run ({})",
+        failure.command,
+        first_error_line(&failure.output)
+    )
 }
 
 /// The validation that went red on a candidate, as the worker and the principal
