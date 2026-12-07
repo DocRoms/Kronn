@@ -3,6 +3,7 @@
  * offers per execution, which executions a mosaic shows, and what a delete
  * confirmation says about the library Artifacts that go with the runs.
  */
+import { labelNamesAnotherModel } from './shadowNaming';
 import type { TranslatePlural } from './i18n/plural';
 import type {
   ExecutionHtml,
@@ -86,8 +87,11 @@ export function offersMosaic(step: StepShadowComparison): boolean {
 
 /** What the library row of an Artifact shows: its execution, and the model that answered. */
 export function artifactRowLabel(link: StepArtifactLink, mainLabel: string): string {
-  const name = link.shadow_id === '' ? mainLabel : (link.label || link.shadow_id);
-  return link.model ? `${name} · ${link.model}` : name;
+  if (link.shadow_id === '') return link.model ? `${mainLabel} · ${link.model}` : mainLabel;
+  // A shadow is named by the model that answered; its label is a note, unless it names another (KT-2289).
+  if (!link.model) return link.label || link.shadow_id;
+  const label = link.label && !labelNamesAnotherModel(link.label, { agent: '', model: link.model }) ? link.label : link.shadow_id;
+  return `${link.model} (${label})`;
 }
 
 /**

@@ -54,6 +54,7 @@
 .wf-shadow-subrow-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
 /* KT-2196 — the shadow's own label, after its agent and model. */
 .wf-shadow-subrow-label { flex-basis: 100%; min-width: 0; color: var(--kr-text-muted); font-size: var(--kr-fs-2xs); overflow-wrap: anywhere; }
+.wf-shadow-subrow-label[data-misleads="true"] { color: var(--kr-warning); text-decoration: line-through; display: inline-flex; align-items: center; gap: 3px; }
 .wf-shadow-static { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--kr-text-primary); }
 
 .wf-shadow-subrow-toggles {

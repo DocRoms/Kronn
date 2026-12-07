@@ -132,7 +132,7 @@ describe('StandaloneLivePageMosaic', () => {
     }] as unknown as Awaited<ReturnType<typeof pagesApi.runFolders>>);
     render(<StandaloneLivePageMosaic pageIds={['page-1', 'page-2', 'page-3']} layout="three-left" />);
     await waitFor(() => expect(screen.getAllByTestId('standalone-live-page-mosaic-caption').map(caption => caption.textContent))
-      .toEqual(['wf.shadow.compare.main · sonnet', 'Qwen 3.8 27B (local) · qwen3.8:27b-mlx', 'Report 3']));
+      .toEqual(['wf.shadow.compare.main · sonnet', 'qwen3.8:27b-mlx (Qwen 3.8 27B (local))', 'Report 3']));
     // The full title stays on hover, and the frame keeps its opaque sandbox.
     expect(screen.getAllByTestId('standalone-live-page-mosaic-caption').map(caption => caption.getAttribute('title')))
       .toEqual(['Report 1', 'Report 2', 'Report 3']);

@@ -13,13 +13,15 @@ import type { ShadowAgent, ShadowMerge, StepShadow } from '../../types/generated
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
-export function StepMergeEditor({ shadows, merge, onChange, agentFields, testId, t }: {
+export function StepMergeEditor({ shadows, merge, onChange, agentFields, nameOf, testId, t }: {
   shadows: readonly StepShadow[];
   merge: ShadowMerge | undefined;
   /** `null` turns the merge off. */
   onChange: (next: ShadowMerge | null) => void;
   /** The agent picker the shadows use, for the condense pass's agent. */
   agentFields: (value: ShadowAgent | undefined, onChange: (next: ShadowAgent | undefined) => void, testId: string) => ReactNode;
+  /** `Agent · model` a shadow runs on (KT-2289): its name, the label a note. */
+  nameOf?: (shadow: StepShadow) => string;
   testId: string;
   t: Translate;
 }) {
@@ -73,9 +75,10 @@ export function StepMergeEditor({ shadows, merge, onChange, agentFields, testId,
                   data-selected={on}
                   aria-pressed={on}
                   data-testid={`${testId}-merge-shadow-${shadow.id}`}
+                  title={shadow.label || undefined}
                   onClick={() => toggle(shadow.id)}
                 >
-                  {shadow.label || shadow.id}
+                  {nameOf?.(shadow) ?? (shadow.label || shadow.id)}
                 </button>
               );
             })}

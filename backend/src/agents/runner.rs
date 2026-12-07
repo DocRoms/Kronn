@@ -7197,9 +7197,16 @@ const PROSE_TENTHS_PER_TOKEN: u64 = 45;
 const TOOLS_TENTHS_PER_TOKEN: u64 = 35;
 /// What a reply needs on top of the prompt.
 pub const REPLY_HEADROOM_TOKENS: u64 = 2048;
-/// What a tool-free reply needs: the answer itself, e.g. one whole HTML page
-/// (6-12k output tokens). Sized to the output ceiling, not to a prompt.
+/// What the runner reports when a reply stopped at its output budget
+/// (`finish_reason: length`): the answer is cut (KT-2123, KT-2289).
+pub const OUTPUT_BUDGET_CUT: &str = "reached its output budget (finish_reason: length)";
+/// The least a tool-free reply reserves: the answer itself, e.g. one whole
+/// HTML page (6-12k output tokens).
 pub const LONG_ANSWER_REPLY_TOKENS: u64 = 8_192;
+/// The most a tool-free reply reserves by default: a whole single-document
+/// answer such as a complete game (KT-2289), still a bound on a runaway turn.
+/// The window and the machine ceiling lower it; a step's `max_tokens` replaces it.
+pub const LONG_ANSWER_REPLY_MAX_TOKENS: u64 = 32_768;
 
 /// Tokens of the messages and declared catalogue, without any reply room.
 fn prompt_tokens_without_reply(messages_bytes: usize, tools_bytes: usize) -> u64 {
@@ -7930,19 +7937,27 @@ pub fn reachable_tools_bytes(body: &serde_json::Value) -> usize {
 /// Size once for messages and all reachable tool declarations. Omitting tools
 /// risks silent prompt truncation; changing num_ctx mid-run reloads the model.
 pub fn fit_ollama_num_ctx(body: &mut serde_json::Value, ctx_cap: u64) {
+    fit_ollama_num_ctx_for(body, ctx_cap, None);
+}
+
+/// [`fit_ollama_num_ctx`] for a reply of `requested` tokens (a step's or a
+/// shadow's `max_tokens`): a tool-free request then sizes both the window and
+/// `num_predict` on it, so the answer it asks for fits (KT-2289).
+pub fn fit_ollama_num_ctx_for(body: &mut serde_json::Value, ctx_cap: u64, requested: Option<u64>) {
     let messages = super::vision::messages_wire_len(body);
     let tools = reachable_tools_bytes(body);
     let prompt = prompt_tokens_without_reply(messages, tools);
+    let ceiling = ctx_cap.max(OLLAMA_NUM_CTX_FLOOR);
     // A request without tools is the answer itself: it reserves room for a long
-    // one. With tools, the reply is a short call or a summary, so the old headroom stays.
+    // one, from what the window leaves. With tools, the reply is a short call or
+    // a summary, so the old headroom stays.
     let tool_free = body["tools"].as_array().is_none_or(Vec::is_empty);
-    let reply = if tool_free {
-        LONG_ANSWER_REPLY_TOKENS
-    } else {
-        REPLY_HEADROOM_TOKENS
+    let reply = match (tool_free, requested) {
+        (true, Some(requested)) => requested,
+        (true, None) => tool_free_reply_reserve(ceiling, prompt),
+        (false, _) => REPLY_HEADROOM_TOKENS,
     };
     let est = prompt + reply;
-    let ceiling = ctx_cap.max(OLLAMA_NUM_CTX_FLOOR);
     if est > ceiling {
         tracing::warn!(
             target: "kronn::agent::context",
@@ -7952,10 +7967,12 @@ pub fn fit_ollama_num_ctx(body: &mut serde_json::Value, ctx_cap: u64) {
     }
     let num_ctx = est.clamp(OLLAMA_NUM_CTX_FLOOR, ceiling);
     body["options"]["num_ctx"] = serde_json::json!(num_ctx);
-    let num_predict = if tool_free {
-        ollama_reply_predict(num_ctx, num_ctx.saturating_sub(prompt))
-    } else {
-        ollama_num_predict(num_ctx)
+    let room = num_ctx.saturating_sub(prompt);
+    let num_predict = match (tool_free, requested) {
+        // The asked budget, within what the window holds after the prompt.
+        (true, Some(requested)) => Some(requested.min(room.max(1)) as i64),
+        (true, None) => ollama_reply_predict(num_ctx, room),
+        (false, _) => ollama_num_predict(num_ctx),
     };
     if let Some(num_predict) = num_predict {
         body["options"]["num_predict"] = serde_json::json!(num_predict);
@@ -7995,12 +8012,21 @@ pub fn ollama_num_predict(num_ctx: u64) -> Option<i64> {
     )
 }
 
+/// What a tool-free reply reserves when no budget is asked: what the window
+/// leaves after the prompt, between [`LONG_ANSWER_REPLY_TOKENS`] and
+/// [`LONG_ANSWER_REPLY_MAX_TOKENS`].
+fn tool_free_reply_reserve(ceiling: u64, prompt: u64) -> u64 {
+    ceiling
+        .saturating_sub(prompt)
+        .clamp(LONG_ANSWER_REPLY_TOKENS, LONG_ANSWER_REPLY_MAX_TOKENS)
+}
+
 /// Output budget of a tool-free reply: what the window leaves after the prompt
-/// (`room`), bounded to [FLOOR, CEIL] and kept below the window. The operator's
-/// KRONN_OLLAMA_NUM_PREDICT still wins when set.
+/// (`room`), bounded to [FLOOR, LONG_ANSWER_REPLY_MAX_TOKENS] and kept below the
+/// window. The operator's KRONN_OLLAMA_NUM_PREDICT still wins when set.
 pub fn ollama_reply_predict(num_ctx: u64, room: u64) -> Option<i64> {
     let budget = room
-        .clamp(OLLAMA_NUM_PREDICT_FLOOR, OLLAMA_NUM_PREDICT_CEIL)
+        .clamp(OLLAMA_NUM_PREDICT_FLOOR, LONG_ANSWER_REPLY_MAX_TOKENS)
         .min(num_ctx.saturating_sub(1)) as i64;
     num_predict_or(
         crate::core::child_env::var("KRONN_OLLAMA_NUM_PREDICT").ok(),
@@ -8930,6 +8956,31 @@ pub fn ollama_disables_thinking(model: &str) -> bool {
     model.starts_with("qwen3")
 }
 
+/// Whether to turn reasoning off for `model`: from the `thinking` capability
+/// `/api/show` declares (a qwen4 model reasons at `high` by default, KT-2289),
+/// else from the name rule when the server lists no capabilities.
+pub fn ollama_disables_thinking_for(model: &str, capabilities: Option<&[String]>) -> bool {
+    match capabilities {
+        Some(words) => words.iter().any(|word| word == "thinking"),
+        None => ollama_disables_thinking(model),
+    }
+}
+
+/// Sends `think: false` to a model that reasons, and no `think` (nor the
+/// `/no_think` token) to one that does not, which Ollama would refuse.
+pub fn apply_ollama_thinking(body: &mut serde_json::Value, disables: bool) {
+    if disables {
+        body["think"] = serde_json::Value::Bool(false);
+        return;
+    }
+    if let Some(fields) = body.as_object_mut() {
+        fields.remove("think");
+    }
+    if let Some(messages) = body["messages"].as_array_mut() {
+        messages.retain(|m| !(m["role"] == "system" && m["content"] == "/no_think"));
+    }
+}
+
 /// Optional `keep_alive` for the Ollama request — how long the model stays
 /// resident after the call. Ollama's own default is 5 min; set
 /// `KRONN_OLLAMA_KEEP_ALIVE` to keep a model warm across a workflow's steps and
@@ -9803,7 +9854,7 @@ pub async fn forward_chat_line(
         if reason == "length" {
             if let Ok(mut stderr) = stderr.lock() {
                 stderr.push(format!(
-                    "{backend} reached its output budget (finish_reason: length) — the answer is cut, not complete"
+                    "{backend} {OUTPUT_BUDGET_CUT} — the answer is cut, not complete"
                 ));
             }
             *got_error = true;
@@ -10495,6 +10546,10 @@ pub async fn start_ollama_http_with_idle(
                 ctx_cap,
                 ollama_server_version(&base).await,
             );
+            let capabilities = model_profile
+                .as_ref()
+                .and_then(|profile| profile.capabilities());
+            apply_ollama_thinking(&mut body, ollama_disables_thinking_for(model, capabilities));
             super::vision::attach_to_chat_body(&mut body, false, &prepared_images.sent);
             (
                 base,
@@ -10608,8 +10663,10 @@ pub async fn start_ollama_http_with_idle(
         constrain_prelocalized_read_tool(&mut body, &worker_original_catalogue_seed, scope);
         tools_declared = body["tools"].as_array().map(Vec::len).unwrap_or(0);
     }
+    // A tool-free Ollama request sizes its window on the asked budget itself.
+    let sized_by_window = !is_openai_wire && tools_declared == 0;
     if !is_openai_wire {
-        fit_ollama_num_ctx(&mut body, ctx_cap);
+        fit_ollama_num_ctx_for(&mut body, ctx_cap, max_tokens.filter(|_| sized_by_window));
     }
     // Read discussion grants once; bounded workers cannot request them.
     let ceiling_allowance = match executor.as_ref() {
@@ -10676,7 +10733,13 @@ pub async fn start_ollama_http_with_idle(
             );
         }
     }
-    super::generation_settings::apply_http(&mut body, agent_type, reasoning_effort, max_tokens)?;
+    super::generation_settings::validate(agent_type, reasoning_effort, max_tokens)?;
+    super::generation_settings::apply_http(
+        &mut body,
+        agent_type,
+        reasoning_effort,
+        max_tokens.filter(|_| !sized_by_window),
+    )?;
     tracing::info!(
         target: "kronn::agent::tools",
         backend, model = %model, tools_declared,
@@ -10703,7 +10766,7 @@ pub async fn start_ollama_http_with_idle(
             model_storage_format = ?model_storage_format,
             ctx_cap_origin = ?ctx_cap_origin,
             tools_declared,
-            no_think = ollama_disables_thinking(model),
+            no_think = body["think"] == serde_json::Value::Bool(false),
             constrained_format = format.is_some(),
             stream = body["stream"].as_bool().unwrap_or(true),
             "ollama run starting"
@@ -16771,6 +16834,10 @@ mod vault_probe_test;
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "runner_vision_test.rs"]
 mod runner_vision_test;
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "runner_ollama_budget_test.rs"]
+mod runner_ollama_budget_test;
 
 pub fn get_api_key(env_key: &str, tokens: &TokensConfig) -> Option<String> {
     let provider = match env_key {

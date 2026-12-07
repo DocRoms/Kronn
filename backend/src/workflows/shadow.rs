@@ -739,6 +739,13 @@ pub(super) fn spent(result: &StepResult) -> (u64, Option<f64>, Option<String>) {
     )
 }
 
+/// Why a shadow's answer is partial: the step stopped it at its output budget.
+fn answer_cut(output: &str) -> Option<String> {
+    output
+        .contains(super::steps::ANSWER_CUT_NOTE)
+        .then(|| "Cut at the model's output budget: the answer is partial".to_string())
+}
+
 fn cut(output: String) -> String {
     if output.len() <= MAX_STORED_OUTPUT_BYTES {
         return output;
@@ -886,6 +893,10 @@ async fn run_one(
             } else {
                 ShadowStatus::Failed
             };
+            // Cut at its output budget: the partial answer and its tokens stay (KT-2289).
+            if let Some(reason) = answer_cut(&outcome.result.output) {
+                row.stopped = Some(reason);
+            }
             if let Some(reason) = budget_exceeded(shadow, tokens, cost) {
                 row.status = ShadowStatus::OverBudget;
                 row.stopped = Some(reason);
@@ -1444,3 +1455,18 @@ pub fn comparisons(
 }
 
 pub use crate::db::legacy_shadow::{legacy_shadow_to_steps, migrate_workflow_shadows};
+
+#[cfg(test)]
+mod answer_cut_tests {
+    use super::*;
+
+    #[test]
+    fn a_shadow_cut_at_its_output_budget_says_its_answer_is_partial() {
+        let partial = format!(
+            "<html><canvas>\n\n{}\nreached its output budget",
+            super::super::steps::ANSWER_CUT_NOTE
+        );
+        assert!(answer_cut(&partial).unwrap().contains("partial"));
+        assert_eq!(answer_cut("<html></html>"), None);
+    }
+}

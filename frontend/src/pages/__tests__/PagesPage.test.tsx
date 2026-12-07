@@ -2690,7 +2690,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       const rows = within(folderNode).getAllByRole('button', { name: /^pages\.open:Jeux/ });
       // The main execution reads the localised « main » label.
       expect(rows.map(row => row.querySelector('.collection-row-title-text')?.textContent))
-        .toEqual(['wf.shadow.compare.main · opus', 'Qwen · qwen3']);
+        .toEqual(['wf.shadow.compare.main · opus', 'qwen3 (Qwen)']);
     });
 
     it('deleting one Artifact of the folder deletes it and the folder no longer lists it', async () => {
@@ -2705,7 +2705,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       const dialog = await screen.findByRole('alertdialog', { name: 'pages.bulk.deleteTitle:1' });
       fireEvent.click(within(dialog).getByRole('button', { name: 'pages.bulk.deleteAction:1' }));
       await waitFor(() => expect(pagesApi.delete).toHaveBeenCalledWith('render-qwen'));
-      await waitFor(() => expect(within(runFolder() as HTMLElement).queryByText('Qwen · qwen3')).toBeNull());
+      await waitFor(() => expect(within(runFolder() as HTMLElement).queryByText('qwen3 (Qwen)')).toBeNull());
       expect(within(runFolder() as HTMLElement).getByText('wf.shadow.compare.main · opus')).toBeInTheDocument();
     });
 
@@ -2797,11 +2797,11 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
     it('opens the run folders while the search holds a query, and closes them again after', async () => {
       render(<PagesPage />);
       const folderNode = await findRunFolder();
-      expect(within(folderNode).queryByText('Qwen · qwen3')).toBeNull();
+      expect(within(folderNode).queryByText('qwen3 (Qwen)')).toBeNull();
       fireEvent.change(screen.getByLabelText('pages.search'), { target: { value: 'Qwen' } });
-      await waitFor(() => expect(within(runFolder() as HTMLElement).getByText('Qwen · qwen3')).toBeInTheDocument());
+      await waitFor(() => expect(within(runFolder() as HTMLElement).getByText('qwen3 (Qwen)')).toBeInTheDocument());
       fireEvent.change(screen.getByLabelText('pages.search'), { target: { value: '' } });
-      await waitFor(() => expect(within(runFolder() as HTMLElement).queryByText('Qwen · qwen3')).toBeNull());
+      await waitFor(() => expect(within(runFolder() as HTMLElement).queryByText('qwen3 (Qwen)')).toBeNull());
     });
 
     // KT-1999 — the library read that follows the delete reports its own failure.

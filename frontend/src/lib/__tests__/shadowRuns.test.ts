@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { comparableOutput, fieldValue, mergeTally, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
+import { ANSWER_CUT_NOTE, comparableOutput, hasOutput, isCutAnswer, fieldValue, mergeTally, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
 import type { ShadowExecution, ShadowMergeReport, StepResult, StepShadowComparison } from '../../types/generated';
 
 describe('shadow outputs compared field by field (key order ignored)', () => {
@@ -54,12 +54,31 @@ describe('an execution is named with the agent and model that answered', () => {
 
   it('adds the agent and the model after the name', () => {
     expect(shadowLabel(execution(null, '', 'ClaudeCode', 'claude-fable-5-2'), 'Main')).toBe('Main (Claude Code · claude-fable-5-2)');
-    expect(shadowLabel(execution('shadow-2', '', 'LiteLlm', 'glm-5.2'), 'Main')).toBe('shadow-2 (LiteLLM · glm-5.2)');
-    expect(shadowLabel(execution('shadow', 'Local qwen', 'Ollama'), 'Main')).toBe('Local qwen (Ollama)');
+    // KT-2289 — a shadow is named by what ran it; its label, else its id, is the note.
+    expect(shadowLabel(execution('shadow-2', '', 'LiteLlm', 'glm-5.2'), 'Main')).toBe('LiteLLM · glm-5.2 (shadow-2)');
+    expect(shadowLabel(execution('shadow', 'Local qwen', 'Ollama'), 'Main')).toBe('Ollama (Local qwen)');
   });
 
-  it('keeps a short name for sentences that already say who', () => {
-    expect(shadowName(execution('shadow', 'Local qwen', 'Ollama', 'qwen3.8'), 'Main')).toBe('Local qwen');
+  it('names a shadow by its agent and model, its label never standing for them (KT-2289)', () => {
+    expect(shadowName(execution('shadow', 'Local qwen', 'Ollama', 'qwen3.8'), 'Main')).toBe('Ollama · qwen3.8');
+    // The label of the old model: kept out of the name, flagged in the note.
+    const stale = execution('s1', 'qwen3.8:27b-mlx', 'Ollama', 'qwen4:35b-a3b-nvfp4');
+    expect(shadowLabel(stale, 'Main')).toBe('Ollama · qwen4:35b-a3b-nvfp4 (s1)');
+    expect(shadowLabel(stale, 'Main', (key, ...args) => `${key}:${args.join(',')}`))
+      .toBe('Ollama · qwen4:35b-a3b-nvfp4 (s1, wf.shadow.labelOtherModel:qwen3.8:27b-mlx)');
+    // A label that agrees with the model stays the note.
+    expect(shadowLabel(execution('s2', 'Qwen 4 fast', 'Ollama', 'qwen4:35b-a3b-nvfp4'), 'Main')).toBe('Ollama · qwen4:35b-a3b-nvfp4 (Qwen 4 fast)');
+  });
+});
+
+describe('an answer cut at its output budget (KT-2289)', () => {
+  it('counts as an output, partial, while another failure does not', () => {
+    const cut = { shadow_id: 's1', label: '', identity: { agent: 'Ollama', model: 'qwen4:35b' }, status: 'failed', output: `<html><canvas>\n\n${ANSWER_CUT_NOTE}\nreached its output budget` } as unknown as ShadowExecution;
+    expect(isCutAnswer(cut)).toBe(true);
+    expect(hasOutput(cut)).toBe(true);
+    const crashed = { ...cut, output: 'Failed after 1 attempts. Last error: exit code 1' };
+    expect(isCutAnswer(crashed)).toBe(false);
+    expect(hasOutput(crashed)).toBe(false);
   });
 });
 

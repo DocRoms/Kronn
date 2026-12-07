@@ -209,6 +209,31 @@ describe('StepShadowsEditor (KT-1459)', () => {
     expect(screen.getByTestId('wf-shadow-twin-kind')).toHaveTextContent('wf.shadow.changesHint');
   });
 
+  it('a label Kronn generated follows a model change in the editor; a written one stays (KT-2289)', () => {
+    const lite = { agent: 'LiteLlm' as const, model: 'kimi-k3' };
+    const onChange = renderEditor(step({ shadows: [shadow('gen', { label: 'kimi-k3', agent: lite }), shadow('own', { label: 'Revue rapide', agent: lite })] }));
+    const pickOllama = (id: string) => {
+      fireEvent.click(screen.getByTestId(`wf-shadow-${id}-agent`));
+      fireEvent.click(within(within(screen.getByTestId(`wf-shadow-${id}-agent-menu`)).getByRole('group', { name: 'Ollama' })).getAllByRole('menuitem')[0]);
+    };
+    pickOllama('gen');
+    // The generated label named the old model: with no model chosen it gives way to `Agent · model`.
+    expect(onChange.mock.lastCall?.[0][0]).toEqual(shadow('gen', { label: '', agent: { agent: 'Ollama' } }));
+    pickOllama('own');
+    expect(onChange.mock.lastCall?.[0][1]).toEqual(shadow('own', { label: 'Revue rapide', agent: { agent: 'Ollama' } }));
+  });
+
+  it('flags a label that names another model than the one the shadow runs (KT-2289)', () => {
+    renderEditor(step({ shadows: [
+      shadow('stale', { label: 'qwen4 rapide', agent: { agent: 'Ollama', model: 'llama4:8b' } }),
+      shadow('fine', { label: 'Llama 4 local', agent: { agent: 'Ollama', model: 'llama4:8b' } }),
+    ] }));
+    expect(screen.getByTestId('wf-shadow-stale-label-misleads')).toHaveTextContent('wf.shadow.labelMisleads');
+    expect(screen.getByTestId('wf-shadow-stale-label')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByTestId('wf-shadow-fine-label-misleads')).toBeNull();
+    expect(screen.getByTestId('wf-shadow-fine-label')).toHaveAttribute('aria-invalid', 'false');
+  });
+
   it('edits the label, agent, model, prompt, sampling and budget of a shadow', () => {
     const onChange = renderEditor(step({ shadows: [shadow('qwen-local')] }));
     const set = (testId: string, value: string) => fireEvent.change(screen.getByTestId(testId), { target: { value } });
@@ -450,6 +475,20 @@ describe('StepShadowCompare (KT-1459)', () => {
     const diff = await screen.findByTestId('wf-shadow-pair-diff-review');
     expect(diff.textContent).toContain('qwen verdict');
     expect(diff.textContent).toContain('another verdict');
+  });
+
+  it('names each shadow by the agent and model that ran it, in headers and pick lists (KT-2289)', async () => {
+    // Saved as qwen3.8, run on qwen4: the label must not pass for the model.
+    const stale = ollama('stale', { label: 'qwen3.8:27b-mlx', identity: { agent: 'Ollama', model: 'qwen4:35b-a3b-nvfp4', prompt: 'qp-review@13', skills: ['rust'] }, model: 'qwen4:35b-a3b-nvfp4', output: 'qwen4 verdict' });
+    vi.mocked(workflowsApi.stepShadows).mockResolvedValue([comparison(main, again, stale)]);
+    renderCompare();
+    const header = await screen.findByTestId('wf-shadow-exec-review-stale');
+    const flagged = 'Ollama · qwen4:35b-a3b-nvfp4 (stale, libellé « qwen3.8:27b-mlx » : un autre modèle)';
+    expect(header.querySelector('.wf-shadow-exec-name')?.textContent).toBe(flagged);
+    const options = within(screen.getByTestId('wf-shadow-pick-left-review')).getAllByRole('option').map(option => option.textContent);
+    expect(options).toContain(flagged);
+    expect(options).toContain('Claude Code · opus (again)');
+    expect(options.some(text => text?.startsWith('qwen3.8'))).toBe(false);
   });
 
   it('reports a shadow that was stopped and keeps the rest of the comparison', async () => {

@@ -3,6 +3,7 @@
  * (Principal row + shadows), and the `Agent · model` a row names.
  */
 import { AGENT_LABELS } from '../../lib/constants';
+import { labelNamesAnotherModel, relabelForAgent } from '../../lib/shadowNaming';
 import type { AgentSwitchTarget, MainAgent } from '../AgentSwitchPicker';
 import { stepCanCarryShadows } from './shadowEditorModel';
 import { resolveCatalogTier } from '../../lib/modelCatalogSelection';
@@ -52,6 +53,36 @@ export function agentModelLabel(
   const known = choices.find(target => target.agent === resolved.agent && (target.connectionId ?? null) === connectionId);
   const agent = known?.label ?? AGENT_LABELS[resolved.agent] ?? resolved.agent;
   return `${agent} · ${resolveAgentModel(resolved, choices, familyTiers) || t('wf.shadow.rows.defaultModel')}`;
+}
+
+/** What runs a shadow, resolved: its own agent and model, else the principal's. */
+function shadowRuns(shadow: StepShadow, main: MainAgent, choices: readonly AgentSwitchTarget[], familyTiers?: ModelTiersConfig | null) {
+  const resolved: MainAgent = shadow.agent ? { agent: shadow.agent.agent, connectionId: shadow.agent.connection_id, model: shadow.agent.model } : main;
+  return { agent: resolved.agent, model: resolveAgentModel(resolved, choices, familyTiers) };
+}
+
+/** KT-2289 — the shadow after a picker chose another agent or model: a label Kronn
+ *  generated follows the new choice; a label the human wrote stays. */
+export function withShadowAgent(
+  shadow: StepShadow,
+  agent: ShadowAgent | undefined,
+  main: MainAgent,
+  choices: readonly AgentSwitchTarget[],
+  t: Translate,
+  familyTiers?: ModelTiersConfig | null,
+): StepShadow {
+  const nameOf = (value: ShadowAgent | undefined) => agentModelLabel(value, main, choices, t, familyTiers);
+  return { ...shadow, agent, label: relabelForAgent(shadow.label, shadow.agent, agent, nameOf) };
+}
+
+/** KT-2289 — whether a shadow's label names a model or provider other than the one it runs on. */
+export function shadowLabelMisleads(
+  shadow: StepShadow,
+  main: MainAgent,
+  choices: readonly AgentSwitchTarget[],
+  familyTiers?: ModelTiersConfig | null,
+): boolean {
+  return labelNamesAnotherModel(shadow.label, shadowRuns(shadow, main, choices, familyTiers));
 }
 
 /** The names a row needs to say what it loads; an id stands for a name that is not loaded yet. */

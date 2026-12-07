@@ -58,9 +58,13 @@ describe('step execution Artifacts', () => {
 
   it('labels a library row by execution and model', () => {
     const link = { page_id: 'p', run_id: 'r', result_index: 0, step_name: 'jeu', shadow_id: 'qwen', label: 'Qwen local', model: 'qwen3:30b', created_at: '' };
-    expect(artifactRowLabel(link, 'main')).toBe('Qwen local · qwen3:30b');
+    // KT-2289 — a shadow's row is named by the model that answered; the label is a note.
+    expect(artifactRowLabel(link, 'main')).toBe('qwen3:30b (Qwen local)');
     expect(artifactRowLabel({ ...link, shadow_id: '', label: 'main', model: undefined }, 'principale')).toBe('principale');
-    expect(artifactRowLabel({ ...link, label: '' }, 'main')).toBe('qwen · qwen3:30b');
+    expect(artifactRowLabel({ ...link, shadow_id: '', label: 'main' }, 'principale')).toBe('principale · qwen3:30b');
+    expect(artifactRowLabel({ ...link, label: '' }, 'main')).toBe('qwen3:30b (qwen)');
+    // A label naming another model gives way to the id.
+    expect(artifactRowLabel({ ...link, label: 'Qwen 3.8 27B' }, 'main')).toBe('qwen3:30b (qwen)');
   });
 });
 

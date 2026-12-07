@@ -95,6 +95,36 @@ impl std::fmt::Display for OwnerBrowserRefused {
 
 impl std::error::Error for OwnerBrowserRefused {}
 
+/// A reply stopped at its output budget: what was generated and what it spent
+/// are kept, and the step fails at once, since the same budget cuts the same
+/// answer again (KT-2289).
+#[derive(Debug)]
+struct AnswerCut {
+    reason: String,
+    partial: String,
+    tokens_used: Option<u64>,
+}
+
+impl std::fmt::Display for AnswerCut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for AnswerCut {}
+
+/// The line that ends a cut answer's kept output.
+pub const ANSWER_CUT_NOTE: &str = "[answer cut: the model reached its output budget]";
+
+fn answer_cut_outcome(step: &WorkflowStep, cut: &AnswerCut) -> StepOutcome {
+    let mut outcome = refusal_outcome(
+        step,
+        format!("{}\n\n{ANSWER_CUT_NOTE}\n{}", cut.partial, cut.reason),
+    );
+    outcome.result.tokens_used = cut.tokens_used;
+    outcome
+}
+
 /// Optional sender for streaming partial agent output during step execution.
 pub type ProgressSender = tokio::sync::mpsc::Sender<String>;
 
@@ -1086,6 +1116,13 @@ pub async fn execute_step(
                     outcome.result.agent_provenance = Some(Box::new(provenance));
                     return outcome;
                 }
+                if let Some(cut) = e.downcast_ref::<AnswerCut>() {
+                    provenance.selected_attempt = None;
+                    let mut outcome = answer_cut_outcome(step, cut);
+                    outcome.result.duration_ms = start.elapsed().as_millis() as u64;
+                    outcome.result.agent_provenance = Some(Box::new(provenance));
+                    return outcome;
+                }
                 last_error = format!("{}", e);
                 tracing::warn!(
                     "Step '{}' attempt {} failed: {}",
@@ -2023,6 +2060,17 @@ pub async fn drive_agent_to_output(
             .map(|s| s.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        if let Some(reason) = stderr_lines
+            .iter()
+            .find(|line| line.contains(runner::OUTPUT_BUDGET_CUT))
+        {
+            return Err(AnswerCut {
+                reason: reason.clone(),
+                partial: output.clone(),
+                tokens_used: process.reported_token_usage().filter(|tokens| *tokens > 0),
+            }
+            .into());
+        }
         if !stderr_tail.is_empty() {
             anyhow::bail!("Agent exited with {}:\n{}", exit_desc, stderr_tail);
         }

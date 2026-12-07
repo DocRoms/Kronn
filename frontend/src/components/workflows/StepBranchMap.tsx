@@ -139,7 +139,7 @@ export function StepBranchMap({
                 data-testid={`wf-bm-shadow-${i}-${shadow.id}`}
               >
                 ⑂ {shownName}
-                <title>{shownName !== fullName ? `${fullName} — ${shadow.label || shadow.id}` : shadow.label || shadow.id}</title>
+                <title>{shadow.label ? `${fullName} — ${shadow.label}` : fullName}</title>
               </text>
               );
             })}

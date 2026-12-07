@@ -3,6 +3,7 @@
  * the same input. This reads what a run recorded about them: what differs
  * between the executions of a step, what each spent, whether the outputs agree.
  */
+import { labelNamesAnotherModel } from './shadowNaming';
 import { AGENT_LABELS } from './constants';
 import type {
   ExecutionIdentity, MergeStatus, RunStatus, ShadowExecution, ShadowMerge, ShadowMergeReport, ShadowStatus, StepShadow, StepShadowComparison,
@@ -173,8 +174,16 @@ export function comparableOutput(output: string): string {
 }
 
 /** Whether an execution produced an output worth comparing. */
+/** The note the engine appends to an answer stopped at its output budget (`steps::ANSWER_CUT_NOTE`). */
+export const ANSWER_CUT_NOTE = '[answer cut: the model reached its output budget]';
+
+/** KT-2289 — an answer the model's output budget cut: failed, but its partial text is kept. */
+export const isCutAnswer = (execution: ShadowExecution): boolean =>
+  execution.status === 'failed' && execution.output.includes(ANSWER_CUT_NOTE);
+
 export function hasOutput(execution: ShadowExecution): boolean {
-  return (execution.status === 'success' || execution.status === 'over_budget') && execution.output.trim() !== '';
+  return (execution.status === 'success' || execution.status === 'over_budget' || isCutAnswer(execution))
+    && execution.output.trim() !== '';
 }
 
 export interface Determinism {
@@ -199,12 +208,33 @@ export function determinism(step: StepShadowComparison): Determinism | null {
   };
 }
 
-/** The label of an execution: `main`'s is the caller's, a shadow's its label, else its id. */
-export function shadowName(execution: ShadowExecution, mainLabel: string): string {
-  return execution.shadow_id == null ? mainLabel : execution.label || execution.shadow_id;
+type Translate = (key: string, ...args: (string | number)[]) => string;
+
+/** `Agent · model` of what answered: the model the run resolved, else the one asked for (a tier). */
+function whoRan(execution: ShadowExecution, t?: Translate): string {
+  return [agentName(execution.identity.agent), readableModel(execution.model || execution.identity.model || '', t)].filter(Boolean).join(' · ');
 }
 
-type Translate = (key: string, ...args: (string | number)[]) => string;
+/**
+ * The name of an execution: `main`'s is the caller's; a shadow's is the agent and
+ * model that ran it (KT-2289), its label being only a note. The label or id stands
+ * in only when the execution records no agent.
+ */
+export function shadowName(execution: ShadowExecution, mainLabel: string, t?: Translate): string {
+  if (execution.shadow_id == null) return mainLabel;
+  return whoRan(execution, t) || execution.label || execution.shadow_id;
+}
+
+/** The note beside a shadow's name: its label, or its id when the label is empty or
+ *  names another model (« label X names another model » with a translator). */
+export function shadowNote(execution: ShadowExecution, t?: Translate): string {
+  const id = execution.shadow_id ?? '';
+  const label = execution.label?.trim();
+  if (!label) return id;
+  const ran = { agent: execution.identity.agent, model: execution.model || execution.identity.model };
+  if (!labelNamesAnotherModel(label, ran)) return label;
+  return t ? `${id}, ${t('wf.shadow.labelOtherModel', label)}` : id;
+}
 
 /** The agent as a person names it (« Claude Code »), never the enum (« ClaudeCode »). */
 export const agentName = (agent: string): string => AGENT_LABELS[agent] ?? agent;
@@ -217,13 +247,16 @@ export function readableModel(model: string, t?: Translate): string {
   return t ? t(`wf.shadow.compare.tier.${tier.toLowerCase()}`) : '';
 }
 
-/** `shadowName` followed by the agent and the model that answered. */
+/** What a pick list or a header shows: main as `main (Agent · model)`; a shadow as
+ *  `Agent · model (note)`, the note telling twin shadows apart. */
 export function shadowLabel(execution: ShadowExecution, mainLabel: string, t?: Translate): string {
-  const name = shadowName(execution, mainLabel);
-  // Which agent and model answered: « shadow-2 » alone says nothing in a pick list.
-  // The model that answered when the run resolved one; else the one asked for (a tier).
-  const who = [agentName(execution.identity.agent), readableModel(execution.model || execution.identity.model || '', t)].filter(Boolean).join(' · ');
-  return who ? `${name} (${who})` : name;
+  if (execution.shadow_id == null) {
+    const who = whoRan(execution, t);
+    return who ? `${mainLabel} (${who})` : mainLabel;
+  }
+  const name = shadowName(execution, mainLabel, t);
+  const note = shadowNote(execution, t);
+  return note && note !== name ? `${name} (${note})` : name;
 }
 
 /** A stable key for an execution inside its step. */

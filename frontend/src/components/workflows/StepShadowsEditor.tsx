@@ -16,7 +16,7 @@ import { shadowTally } from '../../lib/shadowMerge';
 import { isIdenticalShadow, pruneMerge, shadowTestedCount } from '../../lib/shadowRuns';
 import { StepMergeEditor } from './StepShadowMergeEditor';
 import { stepCanCarryShadows, useVersions, type Versions } from './shadowEditorModel';
-import { shadowSkillIds, stepMainAgent } from './shadowRowModel';
+import { agentModelLabel, shadowLabelMisleads, shadowSkillIds, stepMainAgent, withShadowAgent } from './shadowRowModel';
 import type {
   ModelTiersConfig, Project, QuickPrompt, ShadowAgent, ShadowBudget, ShadowMerge, ShadowPrompt, Skill, StepShadow, WorkflowStep,
 } from '../../types/generated';
@@ -218,6 +218,10 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
   const prompt = shadow.prompt;
   const promptKind = prompt?.type ?? 'none';
   const testId = `wf-shadow-${shadow.id}`;
+  // KT-2289 — the shadow is named by what runs it; a label naming another model is flagged.
+  const choices = agentContext.choices ?? [];
+  const shadowName = agentModelLabel(shadow.agent, agentContext.main, choices, t, agentContext.modelTiers);
+  const misleads = shadowLabelMisleads(shadow, agentContext.main, choices, agentContext.modelTiers);
   const setPrompt = (next: ShadowPrompt | undefined) => onChange({ ...shadow, prompt: next });
   const stepQp = step.quick_prompt_id ? quickPrompts.find(qp => qp.id === step.quick_prompt_id) : undefined;
   // KT-1946 — the skills this shadow loads: another Quick Prompt brings its own.
@@ -245,7 +249,8 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
             className="wf-shadow-input"
             data-testid={`${testId}-label`}
             value={shadow.label}
-            placeholder={shadow.id}
+            placeholder={shadowName}
+            aria-invalid={misleads}
             onChange={e => onChange({ ...shadow, label: e.target.value })}
           />
         </label>
@@ -258,18 +263,23 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
           />
           <span>{t('wf.shadow.enabled')}</span>
         </label>
-        <button type="button" className="wf-small-btn wf-shadow-item-remove" data-testid={`${testId}-remove`} aria-label={t('wf.shadow.remove', shadow.label || shadow.id)} onClick={onRemove}>
+        <button type="button" className="wf-small-btn wf-shadow-item-remove" data-testid={`${testId}-remove`} aria-label={t('wf.shadow.remove', shadowName)} onClick={onRemove}>
           <Trash2 size={11} aria-hidden /> {t('wf.shadow.removeShort')}
         </button>
       </div>
       {(idTaken || idInvalid) && <p className="wf-shadow-warning" role="alert"><AlertTriangle size={12} /> {t(idTaken ? 'wf.shadow.idTaken' : 'wf.shadow.idInvalid')}</p>}
+      {misleads && (
+        <p className="wf-shadow-warning" role="alert" data-testid={`${testId}-label-misleads`}>
+          <AlertTriangle size={12} /> {t('wf.shadow.labelMisleads', shadow.label, shadowName)}
+        </p>
+      )}
       <p className="text-muted wf-retention-help" data-testid={`${testId}-kind`}>
         <Info size={11} /> {t(isIdenticalShadow(shadow) ? 'wf.shadow.identicalHint' : 'wf.shadow.changesHint')}
       </p>
 
       <p className="wf-shadow-subtitle">{t('wf.shadow.agentTitle')}</p>
       <div className="wf-shadow-item-row">
-        <AgentFields value={shadow.agent} onChange={agent => onChange({ ...shadow, agent })} testId={testId} context={agentContext} t={t} />
+        <AgentFields value={shadow.agent} onChange={agent => onChange(withShadowAgent(shadow, agent, agentContext.main, agentContext.choices ?? [], t, agentContext.modelTiers))} testId={testId} context={agentContext} t={t} />
       </div>
 
       <p className="wf-shadow-subtitle">{t('wf.shadow.promptTitle')}</p>
@@ -490,6 +500,7 @@ export function StepShadowsEditor({ step, onChange, projects, skills, quickPromp
               merge={step.shadow_merge}
               onChange={merge => onChange(shadows, merge)}
               agentFields={(value, onValue, id) => <AgentFields value={value} onChange={onValue} testId={id} context={agentContext} t={t} />}
+              nameOf={shadow => agentModelLabel(shadow.agent, agentContext.main, agentContext.choices ?? [], t, agentContext.modelTiers)}
               testId={testId}
               t={t}
             />
