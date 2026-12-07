@@ -6837,11 +6837,16 @@
 @media (prefers-reduced-motion: reduce) {
   .qp-card.qp-card-flash { animation: none; outline: 2px solid var(--kr-accent); outline-offset: 2px; }
 }
+/* KT-2281 — the name has the room first: short of it, the controls wrap under
+   the identity, then the agent chip under the star and the id, as in the
+   detail header. */
 .qp-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--kr-sp-5);
+  row-gap: var(--kr-sp-3);
 }
 
 .qp-card-identity,
@@ -6856,7 +6861,8 @@
 }
 
 .qp-card-identity {
-  min-width: 0;
+  flex: 1 1 auto;
+  min-width: min(16rem, 100%);
   gap: var(--kr-sp-4);
 }
 
@@ -6886,7 +6892,9 @@
 }
 
 .qp-card-head-controls {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: var(--kr-sp-3);
 }
 
