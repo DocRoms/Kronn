@@ -413,7 +413,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   CLI's own sandbox and permission rules
   ([Workflow Agent read-only repositories](../operations/workflow-read-only-repos.md)).
 - Steps can use `mode: debate` for multi-agent discussion at any point.
-- Context flows between steps via Kronn's purpose-built `{{variable}}` syntax: `{{issue.title}}`, `{{issue.body}}`, `{{issue.number}}`, `{{issue.url}}`, `{{issue.labels}}`, `{{previous_step.output}}`, `{{steps.<name>.output}}`, `{{run.id}}`. It is not Liquid; its only filters are the run-anchored `time.now` grammar and `|sh`, which renders a value as one POSIX single-quoted shell word. Runtime rendering rejects unknown variables, filters and unclosed placeholders before executing the step, while preview rendering keeps them visible. `{{path ?? "text"}}` (or `'text'`) is the one explicit fallback: it renders the literal when the path is absent or JSON null, such as a step a `Goto` skipped, or when it names an optional launch variable left blank (omitted, or submitted `""` by a launch form or action card); a present empty value from anything else stays empty. An `Exec` step's `---STATE:` and `---ARTIFACT:` markers are read from its raw stdout, where a `STATE` value may span lines. `[src: file: backend/src/workflows/template.rs:439-457#render] [src: file: backend/src/workflows/runner.rs:2213#set_launch_variables]`
+- Context flows between steps via Kronn's purpose-built `{{variable}}` syntax: `{{issue.title}}`, `{{issue.body}}`, `{{issue.number}}`, `{{issue.url}}`, `{{issue.labels}}`, `{{previous_step.output}}`, `{{steps.<name>.output}}`, `{{run.id}}`. It is not Liquid; its only filters are the run-anchored `time.now` grammar and `|sh`, which renders a value as one POSIX single-quoted shell word. Runtime rendering rejects unknown variables, filters and unclosed placeholders before executing the step, while preview rendering keeps them visible. `{{path ?? "text"}}` (or `'text'`) is the one explicit fallback: it renders the literal when the path is absent or JSON null, such as a step a `Goto` skipped, or when it names an optional launch variable left blank (omitted, or submitted `""` by a launch form or action card); a present empty value from anything else stays empty. An `Exec` step's `---STATE:` and `---ARTIFACT:` markers are read from its raw stdout, where a `STATE` value may span lines. `[src: file: backend/src/workflows/template.rs:439-457#render] [src: file: backend/src/workflows/runner.rs:2240#set_launch_variables]`
 - Deterministic Artifact pipelines can fan out over saved Quick APIs and
   shell-free, allowlisted CLI collectors with `CollectApiData`, reshape typed JSON with a bounded JSONPath recipe in
   `TransformData`, then atomically publish datasets with `PublishPageData`.
@@ -443,8 +443,8 @@ pass (a frequent schedule adds no fire during the repeated hour).
   Neither worktree nor lock: `main_tree_read_only: true` without
   `require_isolation`, hooks or `base_ref`, for workflows that never write the
   checkout (KT-787); no separate mode exists for it.
-  [src: file: backend/src/workflows/runner.rs:469-478#workflow_requests_workspace]
-  [src: file: backend/src/workflows/runner.rs:1998-2007#writes_main_tree]
+  [src: file: backend/src/workflows/runner.rs:496-505#workflow_requests_workspace]
+  [src: file: backend/src/workflows/runner.rs:2025-2034#writes_main_tree]
 - **Starting point (`workspace_config.base_ref`, KT-798).** Without it a
   worktree starts from the main checkout's HEAD, which may lag its remote.
   With it (`origin/main`, a tag, a SHA), a value naming a configured remote's
@@ -589,11 +589,11 @@ pass (a frequent schedule adds no fire during the repeated hour).
   [src: file: backend/src/workflows/quota_wait.rs:306-340#park]
   [src: file: backend/src/workflows/quota_wait.rs:183-223#wake_due_runs]
   [src: file: backend/src/workflows/quota_wait.rs:197-240#wake_one]
-  [src: file: backend/src/workflows/runner.rs:5256-5306#check_resume_preconditions]
-  [src: file: backend/src/workflows/runner.rs:377-422#WorkflowTimeoutClock]
-  [src: file: backend/src/workflows/runner.rs:428-444#checkpoint]
+  [src: file: backend/src/workflows/runner.rs:5245-5295#check_resume_preconditions]
+  [src: file: backend/src/workflows/runner.rs:404-449#WorkflowTimeoutClock]
+  [src: file: backend/src/workflows/runner.rs:455-471#checkpoint]
   [src: file: backend/src/workflows/quota_wait.rs:233-276#reschedule_after_deadline]
-  [src: file: backend/src/workflows/runner.rs:3585-3610#plan_wait]
+  [src: file: backend/src/workflows/runner.rs:3612-3637#plan_wait]
 - **A quota-paused run is visible, re-checked and movable (KT-1657).**
   `WaitingQuota` counts toward a workflow's concurrency limit, so a paused run
   can refuse a launch: the refusal names the blocking runs (workflow, state,
@@ -662,7 +662,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   parent's).
   [src: file: backend/src/workflows/interrupted_worktrees.rs:24-169#reclaim_stale_interrupted_worktrees]
   [src: file: backend/src/workflows/workspace.rs:391-446#remove_inspected_checkout]
-  [src: file: backend/src/db/workflows.rs:1350-1391#terminal_workspace_cleanup_candidates]
+  [src: file: backend/src/db/workflows.rs:1352-1393#terminal_workspace_cleanup_candidates]
 - **The hooks belong to the project (KT-687).** `Project.workspace.hooks` is
   inherited by every workflow of the project that asks for isolation, and a
   workflow overrides it field by field — what it declares wins, what it leaves
@@ -691,7 +691,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
 
   Isolation itself stays the workflow's decision: inheriting a recipe never
   turns a read-only fan-out into an isolated run.
-  [src: file: backend/src/workflows/runner.rs:454-478#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:5913-5925#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
+  [src: file: backend/src/workflows/runner.rs:481-505#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:5902-5914#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
 
 **MCP injection:**
 - `read_all_mcp_contexts()` reads `.mcp.json` and per-project MCP context files (`docs/operations/mcp-servers/*.md`).
@@ -1020,7 +1020,7 @@ approval check, so a Gate approval or an interrupted resume — which reload the
 definition from the database — keep it, and the step provenance names the agent
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
-`[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:216-273#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1350-1370#apply_from_run]`
+`[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:216-273#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1377-1397#apply_from_run]`
 `[src: file: backend/src/api/workflows.rs:6614-6616#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:6614-6670#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:6524#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
@@ -1041,5 +1041,5 @@ resumed run, a key removed while a Gate waits, shadows and the shadow-merge
 condenser, `on_failure` steps, fallback links (a link the rule refuses is
 skipped like one that cannot launch). The refusal names the step and, for a
 child, the sub-workflow it lives in.
-`[src: file: backend/src/workflows/run_preflight.rs:79-201#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1634#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
+`[src: file: backend/src/workflows/run_preflight.rs:79-201#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1661#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
 `[src: file: backend/src/workflows/steps.rs:1443-1452#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1458-1470#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:333-346#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:915-921#select_refusing]`

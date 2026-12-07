@@ -426,7 +426,7 @@ that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
 [src: file: backend/src/workflows/shadow.rs:1446#legacy_shadow_to_steps]
 [src: file: backend/src/workflows/shadow.rs:1446#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:3037-3040#split_shadows]
+[src: file: backend/src/db/workflows.rs:3039-3042#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

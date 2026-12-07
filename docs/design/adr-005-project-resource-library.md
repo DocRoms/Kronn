@@ -211,7 +211,7 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
 [src: file: backend/src/api/workflows.rs:1770-1842#pin_exec_script_files]
-[src: file: backend/src/workflows/runner.rs:1546-1583#carrying_repository]
+[src: file: backend/src/workflows/runner.rs:1573-1610#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:143-189#approved_script_child].
 
 **Implementation note (KT-920, 0.15.0).** Templated step fields read the

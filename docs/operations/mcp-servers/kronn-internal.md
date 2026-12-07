@@ -1188,7 +1188,7 @@ atomic save.
 Reads are bounded on the server: `workflow_runs` returns at most 500 lean
 summaries, and `workflow_run_get` truncates step outputs. `task_list`,
 `disc_list` and `disc_search` take `limit` (and `cursor` where offered).
-[src: file: backend/src/db/workflows.rs:1299-1306#MAX_RUNS_UNPAGINATED]
+[src: file: backend/src/db/workflows.rs:1301-1308#MAX_RUNS_UNPAGINATED]
 [src: file: backend/scripts/disc-introspection-mcp.py:8653-8687#call_workflow_runs]
 [src: file: backend/scripts/disc-introspection-mcp.py:4854-4867#call_task_list]
 
