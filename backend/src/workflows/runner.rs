@@ -2993,6 +2993,10 @@ async fn execute_run_body(
                                     ctx: ctx.clone(),
                                     run_state: run.state.clone(),
                                     cancel: cancel_token.clone(),
+                                    hooks: resolved_workspace_hooks(
+                                        project_hooks.as_ref(),
+                                        workflow.workspace_config.as_ref(),
+                                    ),
                                 });
                         if let (Some(shadow_run), Some(input)) = (&shadow_snapshot, &shadow_input) {
                             super::shadow::start_for_step(
