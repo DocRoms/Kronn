@@ -1252,6 +1252,7 @@ const EXPLAINED_GIT_ALLOWED: &[(&str, usize)] = &[
     ("core/repository_bundles.rs", 2),
     ("core/worktree.rs", 3),
     ("workflows/gate_checkpoint.rs", 1),
+    ("workflows/shadow.rs", 1),
     ("workflows/workspace.rs", 1),
 ];
 
@@ -1698,6 +1699,7 @@ const PLAIN_GIT_ALLOWED: &[(&str, usize)] = &[
     ("core/upstream_mirror.rs", 5),
     ("core/worktree.rs", 21),
     ("workflows/batch_step.rs", 1),
+    ("workflows/shadow.rs", 1),
     ("workflows/workspace.rs", 2),
 ];
 

@@ -323,6 +323,36 @@ async fn an_identical_shadow_reruns_only_its_step_on_the_main_steps_exact_input(
 }
 
 #[tokio::test]
+async fn a_shadow_without_its_own_checkout_fails_and_never_runs_in_the_main_tree() {
+    let fx = fixture("proj-shadow-no-checkout", scripted("the review")).await;
+    // HEAD names a branch with no commit: no checkout can start from it.
+    let unborn = std::process::Command::new("git")
+        .args(["symbolic-ref", "HEAD", "refs/heads/unborn"])
+        .current_dir(fx._repo.path())
+        .status()
+        .unwrap();
+    assert!(unborn.success());
+    let wf = fx.workflow(vec![shadow_of("again")]);
+    let run = fx.run(&wf, "run-no-checkout").await;
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    let rows = fx.settled("run-no-checkout", 1).await;
+
+    let shadow = &rows[0];
+    assert_eq!(shadow.status, ShadowStatus::Failed, "{shadow:?}");
+    let stopped = shadow.stopped.as_deref().unwrap_or_default();
+    assert!(
+        stopped.starts_with("No isolated checkout for the shadow, so it did not run:"),
+        "{stopped}"
+    );
+    assert!(shadow.output.is_empty(), "{shadow:?}");
+    let reviews = prompts_of(&fx.main_prompts)
+        .into_iter()
+        .filter(|p| p.contains("Review PR-42"))
+        .count();
+    assert_eq!(reviews, 1, "only the main step reviewed");
+}
+
+#[tokio::test]
 async fn only_the_main_output_continues_the_workflow() {
     let mut fx = fixture("proj-shadow-main-only", scripted("main answer")).await;
     let other = fx.model_for(AgentType::Codex, scripted("shadow answer"));

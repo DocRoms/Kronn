@@ -2163,6 +2163,12 @@ async fn execute_run_body(
         None
     };
 
+    // A shadow's checkout runs the recipe hooks only when the main execution
+    // has a worktree of its own: in the main checkout the main step ran none,
+    // and a shadow's `after_create` could start a second stack, its
+    // `before_remove` stop the one in use.
+    let main_runs_in_worktree = workspace.is_some();
+
     // Determine working directory
     let work_dir = workspace
         .as_ref()
@@ -3009,6 +3015,14 @@ async fn execute_run_body(
                                     ctx: ctx.clone(),
                                     run_state: run.state.clone(),
                                     cancel: cancel_token.clone(),
+                                    hooks: if main_runs_in_worktree {
+                                        resolved_workspace_hooks(
+                                            project_hooks.as_ref(),
+                                            workflow.workspace_config.as_ref(),
+                                        )
+                                    } else {
+                                        None
+                                    },
                                 });
                         if let (Some(shadow_run), Some(input)) = (&shadow_snapshot, &shadow_input) {
                             super::shadow::start_for_step(
