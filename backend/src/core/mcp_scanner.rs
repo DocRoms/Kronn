@@ -1346,6 +1346,13 @@ pub fn sync_project_mcps_to_disk(
         .find(|p| p.id == project_id)
         .ok_or_else(|| format!("Project {} not found", project_id))?;
 
+    // A project whose folder is gone (a removed worktree) is not recreated: writing its
+    // agent files would rebuild a folder with no repository in it, which then looks like a
+    // live checkout to every caller that only checks the path exists.
+    if !Path::new(&resolve_host_path(&project.path)).is_dir() {
+        return Err(format!("Project folder not found: {}", project.path));
+    }
+
     // KT-971 — with `outside`, every agent file goes to a Kronn-owned stand-in
     // directory and the repository is not touched.
     let policy = db::projects::agent_files_policy(conn, project_id).map_err(|e| e.to_string())?;
