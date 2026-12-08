@@ -41,18 +41,41 @@ pub struct MemoStats {
 struct Entry<T> {
     value: Arc<T>,
     weight: usize,
+    /// The stamp of its latest use; older stamps of its key in `order` are stale.
+    used_at: u64,
 }
 
 struct State<T> {
     entries: HashMap<String, Entry<T>>,
-    /// Insertion order, oldest first: the next entries to evict.
-    order: VecDeque<String>,
+    /// Uses, least recent first: the next entries to evict.
+    order: VecDeque<(u64, String)>,
     used: usize,
+    clock: u64,
+}
+
+impl<T> State<T> {
+    /// Marks the held `key` as just used. The entry takes its new stamp before
+    /// the trim, so the trim never drops the only valid stamp of a live entry.
+    fn touch(&mut self, key: &str) {
+        self.clock += 1;
+        let at = self.clock;
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.used_at = at;
+        }
+        self.order.push_back((at, key.to_string()));
+        // Each hit queues a stamp: drop the stale ones before they outgrow the entries.
+        if self.order.len() > 2 * self.entries.len() + 64 {
+            let entries = &self.entries;
+            self.order
+                .retain(|(at, key)| entries.get(key).is_some_and(|e| e.used_at == *at));
+        }
+    }
 }
 
 /// A bounded memo. `budget` caps the summed weight of the entries (bytes, as
-/// far as the caller's weigher is honest): the oldest entries leave first, and
-/// a value heavier than the whole budget is computed but never kept.
+/// far as the caller's weigher is honest): the least recently used entries
+/// leave first, and a value heavier than the whole budget is computed but
+/// never kept.
 pub struct ContentMemo<T> {
     budget: usize,
     state: Mutex<State<T>>,
@@ -68,6 +91,7 @@ impl<T> ContentMemo<T> {
                 entries: HashMap::new(),
                 order: VecDeque::new(),
                 used: 0,
+                clock: 0,
             }),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
@@ -113,9 +137,13 @@ impl<T> ContentMemo<T> {
         weigh: impl FnOnce(&T) -> usize,
         compute: impl FnOnce() -> Result<T, E>,
     ) -> Result<Arc<T>, E> {
-        if let Some(entry) = self.lock().entries.get(key) {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Ok(Arc::clone(&entry.value));
+        {
+            let mut state = self.lock();
+            if let Some(value) = state.entries.get(key).map(|e| Arc::clone(&e.value)) {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                state.touch(key);
+                return Ok(value);
+            }
         }
         self.misses.fetch_add(1, Ordering::Relaxed);
         let value = Arc::new(compute()?);
@@ -124,22 +152,25 @@ impl<T> ContentMemo<T> {
             let mut state = self.lock();
             if !state.entries.contains_key(key) {
                 while state.used + weight > self.budget {
-                    let Some(oldest) = state.order.pop_front() else {
+                    let Some((at, oldest)) = state.order.pop_front() else {
                         break;
                     };
-                    if let Some(evicted) = state.entries.remove(&oldest) {
-                        state.used -= evicted.weight;
+                    if state.entries.get(&oldest).is_some_and(|e| e.used_at == at) {
+                        if let Some(evicted) = state.entries.remove(&oldest) {
+                            state.used -= evicted.weight;
+                        }
                     }
                 }
                 state.used += weight;
-                state.order.push_back(key.to_string());
                 state.entries.insert(
                     key.to_string(),
                     Entry {
                         value: Arc::clone(&value),
                         weight,
+                        used_at: 0,
                     },
                 );
+                state.touch(key);
             }
         }
         Ok(value)
@@ -200,6 +231,82 @@ mod tests {
         memo.get_or_try_insert::<()>("a", text_weight, || Ok("xxxx".to_string()))
             .unwrap();
         assert_eq!(memo.stats().misses, before.misses + 1, "the oldest is gone");
+    }
+
+    /// KT-2285 — a polled entry is not evicted by newer ones used once.
+    #[test]
+    fn an_entry_read_again_outlives_newer_ones() {
+        let memo = ContentMemo::new(10);
+        for key in ["a", "b", "a"] {
+            memo.get_or_try_insert::<()>(key, text_weight, || Ok("xxxx".to_string()))
+                .unwrap();
+        }
+        memo.get_or_try_insert::<()>("c", text_weight, || Ok("xxxx".to_string()))
+            .unwrap();
+        assert!(memo.contains("a") && !memo.contains("b") && memo.contains("c"));
+        // Hits queue stamps; the stale ones are dropped, never evicting a live entry.
+        for _ in 0..500 {
+            memo.get_or_try_insert::<()>("a", text_weight, || Ok("xxxx".to_string()))
+                .unwrap();
+        }
+        assert!(memo.lock().order.len() <= 2 * 2 + 64 + 1);
+        assert_eq!(memo.used(), 8);
+    }
+
+    fn assert_one_valid_stamp_each(memo: &ContentMemo<String>, step: &str) {
+        let state = memo.lock();
+        for (key, entry) in &state.entries {
+            let valid = state
+                .order
+                .iter()
+                .filter(|(at, k)| k == key && *at == entry.used_at)
+                .count();
+            assert_eq!(valid, 1, "{step}: {key} must keep one valid stamp");
+        }
+        assert!(
+            state.used <= memo.budget,
+            "{step}: {} over budget",
+            state.used
+        );
+    }
+
+    fn read(memo: &ContentMemo<String>, key: &str) {
+        memo.get_or_try_insert::<()>(key, text_weight, || Ok("xxxx".to_string()))
+            .unwrap();
+    }
+
+    /// KT-2285 — the stale-stamp trim never orphans the entry it stamps, on a hit or an insert.
+    #[test]
+    fn every_entry_keeps_one_valid_stamp_under_polling_and_one_off_inserts() {
+        // Polls trim the queue on hits; one-off inserts then evict.
+        let memo = ContentMemo::new(40);
+        for round in 0..20 {
+            for poll in 0..100 {
+                read(&memo, "hot");
+                assert_one_valid_stamp_each(&memo, &format!("round {round} poll {poll}"));
+            }
+            read(&memo, &format!("once-{round}"));
+            assert_one_valid_stamp_each(&memo, &format!("round {round} insert"));
+        }
+        let before = memo.stats().hits;
+        read(&memo, "hot");
+        assert_eq!(
+            memo.stats().hits,
+            before + 1,
+            "the polled entry is still cached"
+        );
+
+        // An insert that lands with the queue exactly at the trim threshold.
+        let memo = ContentMemo::new(1024);
+        read(&memo, "hot");
+        while {
+            let state = memo.lock();
+            state.order.len() < 2 * state.entries.len() + 64
+        } {
+            read(&memo, "hot");
+        }
+        read(&memo, "new");
+        assert_one_valid_stamp_each(&memo, "insert at the threshold");
     }
 
     #[test]

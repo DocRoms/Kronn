@@ -215,7 +215,8 @@ async fn broker_fetches_a_jira_thumbnail_as_binary_without_exposing_the_credenti
                 .map_err(|error| anyhow::anyhow!(error))
         })
         .await
-        .unwrap();
+        .unwrap()
+        .mask();
     assert_eq!(logs.len(), 1);
     assert_no_credential(&format!("{:?}", logs[0]));
 }

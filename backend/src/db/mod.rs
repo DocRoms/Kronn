@@ -445,6 +445,8 @@ impl Database {
             // Catch panics BEFORE they unwind through the guard: the mutex
             // never poisons, and the panic message reaches the API error.
             let _lent = assistant_conversations::lend_guard(assistant_guard);
+            #[cfg(any(test, feature = "test-support"))]
+            let _inside = InsideAClosure::enter();
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&guard))) {
                 Ok(r) => r,
                 Err(payload) => {
@@ -460,6 +462,37 @@ impl Database {
         })
         .await
         .map_err(|e| anyhow::anyhow!("spawn_blocking failed: {e}"))?
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static CLOSURE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether this thread runs a closure holding a database connection: lets a
+/// test prove that slow work stays outside them (KT-2285).
+#[cfg(any(test, feature = "test-support"))]
+pub fn inside_a_connection_closure() -> bool {
+    CLOSURE_DEPTH.with(|depth| depth.get() > 0)
+}
+
+/// Marks the thread as inside a connection closure until dropped.
+#[cfg(any(test, feature = "test-support"))]
+struct InsideAClosure;
+
+#[cfg(any(test, feature = "test-support"))]
+impl InsideAClosure {
+    fn enter() -> Self {
+        CLOSURE_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for InsideAClosure {
+    fn drop(&mut self) {
+        CLOSURE_DEPTH.with(|depth| depth.set(depth.get() - 1));
     }
 }
 

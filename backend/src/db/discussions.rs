@@ -23,9 +23,59 @@ pub fn count_discussions(conn: &Connection) -> Result<u32> {
 /// `discussions.partial_response` until the turn completes or boot recovery turns
 /// it into a message, so it is masked like a stored message
 /// ([`mask_agent_output`]), not only when it becomes one.
+///
+/// KT-2285 — a caller that masked the text ahead ([`checkpoint_partial_response`])
+/// leaves only a lookup here.
 fn mask_partial_response(conn: &Connection, disc_id: &str, text: &str) -> Result<String> {
     let masked = crate::db::assistant_conversations::mask_for_discussion(conn, disc_id, text)?;
-    Ok(crate::core::redact::redact_agent_output(&masked))
+    Ok(agent_output_masked(masked))
+}
+
+/// The agent pass of a text: the one masked ahead for exactly this text
+/// ([`crate::core::stored_redaction::AgentOutputAhead`]), else masked here.
+fn agent_output_masked(text: String) -> String {
+    match crate::core::stored_redaction::redact_agent_output_ahead(&text) {
+        std::borrow::Cow::Owned(masked) => masked,
+        std::borrow::Cow::Borrowed(_) => text,
+    }
+}
+
+/// The exact durable dispatch a streaming checkpoint belongs to.
+pub struct CheckpointDispatch {
+    pub dispatch_id: String,
+    pub trigger_message_id: String,
+    pub connection_id: Option<String>,
+}
+
+/// A streaming checkpoint, masked on a blocking thread before the closure that
+/// stores it (KT-2285): a long turn re-masks its whole partial reply each time.
+pub async fn checkpoint_partial_response(
+    db: &crate::db::Database,
+    disc_id: String,
+    partial: String,
+    provenance: (AgentType, Option<String>),
+    dispatch: Option<CheckpointDispatch>,
+) -> Result<()> {
+    let ahead = crate::core::stored_redaction::AgentOutputAhead::mask(vec![partial.clone()]).await;
+    db.with_conn(move |conn| {
+        ahead.scope(|| {
+            let (agent, model) = (&provenance.0, provenance.1.as_deref());
+            match &dispatch {
+                Some(dispatch) => set_partial_response_for_dispatch(
+                    conn,
+                    &disc_id,
+                    &partial,
+                    (agent, model),
+                    &dispatch.dispatch_id,
+                    &dispatch.trigger_message_id,
+                    dispatch.connection_id.as_deref(),
+                )
+                .map(|_| ()),
+                None => set_partial_response(conn, &disc_id, Some(&partial), Some((agent, model))),
+            }
+        })
+    })
+    .await
 }
 
 /// Checkpoint the in-flight agent response. Called periodically from
@@ -2907,10 +2957,11 @@ pub fn insert_message(
 /// assignments and JSON keys whose value is a credential, not code or a
 /// placeholder (`redact::redact_agent_output`: its false-positive rate was
 /// measured, `db::insert_redaction_measure`). Only the agent's own role: what a
-/// human typed is theirs.
+/// human typed is theirs. A caller that masked it ahead (KT-2285,
+/// [`crate::core::stored_redaction::AgentOutputAhead`]) leaves only a lookup here.
 pub fn mask_agent_output(role: &crate::models::MessageRole, content: String) -> String {
     if matches!(role, crate::models::MessageRole::Agent) {
-        crate::core::redact::redact_agent_output(&content)
+        agent_output_masked(content)
     } else {
         content
     }

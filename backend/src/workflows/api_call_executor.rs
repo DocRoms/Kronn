@@ -3036,18 +3036,16 @@ async fn record_api_call_log(
     };
     let http_status = extract_http_status_from_output(&outcome.result.output);
     let request_excerpt = step.api_body.as_ref().map(serde_json::Value::to_string);
-    let response_excerpt = outcome.result.output.clone();
+    // Masked before the closure: the database stays free meanwhile (KT-2285).
+    let excerpts =
+        api_call_logs::Excerpts::of_call(request_excerpt, outcome.result.output.clone(), !success)
+            .await;
     let duration_ms = outcome.result.duration_ms;
     let project_id_for_log = project_id.map(|s| s.to_string());
     let source = log_ctx.to_db_source();
     let run_id = log_ctx.run_id.clone();
     let disc_id = log_ctx.disc_id.clone();
     let agent = log_ctx.agent.clone();
-    let error_message = if success {
-        None
-    } else {
-        Some(outcome.result.output.clone())
-    };
 
     let record_result = state
         .db
@@ -3067,9 +3065,7 @@ async fn record_api_call_log(
                     http_status,
                     status,
                     duration_ms,
-                    request_excerpt: request_excerpt.as_deref(),
-                    response_excerpt: Some(&response_excerpt),
-                    error_message: error_message.as_deref(),
+                    excerpts,
                 },
             )
             .map_err(|e| anyhow::anyhow!("api_call_logs::record: {e}"))
@@ -6202,8 +6198,40 @@ mod tests {
                     .map_err(|e| anyhow::anyhow!("list: {e}"))
             })
             .await
-            .unwrap();
+            .unwrap()
+            .mask();
         rows[0].error_message.clone().expect("error row")
+    }
+
+    /// KT-2285 — the call log masks a call's output, and a row read back,
+    /// outside every closure holding a database connection: a megabyte
+    /// response masked there kept every other request waiting on the lock.
+    #[tokio::test]
+    async fn the_call_log_masks_no_text_while_a_connection_is_held() {
+        use crate::core::stored_redaction::redactions_of;
+        let state = test_app_state();
+        let step = invalid_step();
+        let marker = uuid::Uuid::new_v4();
+        let outcome = StepOutcome {
+            result: serde_json::from_value(serde_json::json!({
+                "step_name": step.name,
+                "status": "Failed",
+                "output": format!("HTTP 401 for {marker}: token=rawTokenValue42"),
+                "duration_ms": 1
+            }))
+            .unwrap(),
+            condition_action: None,
+        };
+        redactions_of(&marker.to_string());
+        let stored = logged_error(&state, &step, &outcome).await;
+        let seen = redactions_of(&marker.to_string());
+        assert_eq!(
+            seen.inside_a_closure, 0,
+            "masked while a connection was held"
+        );
+        assert!(seen.total > 0, "{seen:?}");
+        assert!(stored.contains(&marker.to_string()), "{stored}");
+        assert!(!stored.contains("rawTokenValue42"), "{stored}");
     }
 
     #[tokio::test]
@@ -7865,7 +7893,8 @@ mod tests {
                     .map_err(|e| anyhow::anyhow!("list: {e}"))
             })
             .await
-            .unwrap();
+            .unwrap()
+            .mask();
         assert_eq!(rows.len(), 1, "expected exactly 1 audit row");
         assert_eq!(rows[0].source, "workflow");
         assert_eq!(rows[0].run_id.as_deref(), Some("run-001"));
@@ -7893,7 +7922,8 @@ mod tests {
                     .map_err(|e| anyhow::anyhow!("list: {e}"))
             })
             .await
-            .unwrap();
+            .unwrap()
+            .mask();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].source, "manual_test");
         // run_id stays None for manual_test path.
@@ -7922,7 +7952,8 @@ mod tests {
                     .map_err(|e| anyhow::anyhow!("list: {e}"))
             })
             .await
-            .unwrap();
+            .unwrap()
+            .mask();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].source, "workflow");
         assert!(rows[0].run_id.is_none());
