@@ -502,7 +502,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   out of V1 scope.)
 - **Budget** — as built, the run carries an optional `token_budget` (`NULL` = no ceiling) instead of
   reusing `SharedBudget`, the workflow engine's tree-wide LLM-call quota
-  `[src: file: backend/src/workflows/runner.rs:550-568#SharedBudget]`. Once the tokens used by the run's
+  `[src: file: backend/src/workflows/runner.rs:577-595#SharedBudget]`. Once the tokens used by the run's
   sub-discussions reach it, the campaign stops offering new tasks (`token_budget` candidate reason)
   `[src: file: backend/src/db/orchestration.rs:1916-1921#token_exhausted]`; it does not escalate an
   execution already running.
@@ -521,7 +521,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   An optional `escalation_notify_url` is stored on the run
   `[src: file: backend/src/models/orchestration.rs:737#escalation_notify_url]`; nothing fires it yet.
   The gate webhook it was meant to reuse is `fire_gate_webhook`
-  `[src: file: backend/src/workflows/runner.rs:1070-1091#fire_gate_webhook]`.
+  `[src: file: backend/src/workflows/runner.rs:1097-1118#fire_gate_webhook]`.
 
 ---
 

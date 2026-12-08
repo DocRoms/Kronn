@@ -6,7 +6,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <title>Kronn · Many agents. Zero chaos.</title>
-  <meta name="description" content="Le control plane local-first pour tes CLI IA. Tu apportes Claude Code, Codex, Gemini, Ollama. Kronn apporte la mémoire, l'orchestration et la continuité.">
+  <meta name="description" content="La plate-forme d’ingénierie agentique auto-hébergée : des workflows déterministes font le mécanique, tes agents IA (Claude Code, Codex, Gemini, Ollama) le reste. Tu décides.">
 
   <!-- 0.8.6 phase 4 — Open Graph + Twitter card. The card shows the same
        multi-step workflow as the README's opening image: a shared link should
@@ -15,7 +15,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Kronn">
   <meta property="og:title" content="Kronn · Many agents. Zero chaos.">
-  <meta property="og:description" content="Local-first control plane for your AI CLIs. You bring Claude Code, Codex, Gemini, Ollama. Kronn brings memory, orchestration & continuity — token-cost zero on mechanical steps.">
+  <meta property="og:description" content="Self-hosted agentic engineering platform: deterministic workflows run the mechanical steps at zero token cost, your AI agents (Claude Code, Codex, Gemini, Ollama) handle the rest. You decide.">
   <meta property="og:url" content="https://docroms.github.io/Kronn/">
   <meta property="og:image" content="https://docroms.github.io/Kronn/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -30,7 +30,7 @@
        @site/@creator handles yet — add when an official account exists. -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Kronn · Many agents. Zero chaos.">
-  <meta name="twitter:description" content="Local-first control plane for your AI CLIs. Memory, orchestration & continuity across Claude Code, Codex, Gemini, Ollama.">
+  <meta name="twitter:description" content="Self-hosted agentic engineering platform: deterministic workflows run the mechanical steps, your AI agents handle the rest. You decide.">
   <meta name="twitter:image" content="https://docroms.github.io/Kronn/og-image.png">
   <meta name="twitter:image:alt" content="Kronn's Automation page showing a multi-step pull-request review workflow with deterministic, agent, gate and notification steps.">
 
@@ -1454,10 +1454,10 @@
       <a class="btn btn-pink" href="#level-1">▼ How to play</a>
       <a class="btn btn-electric" href="https://github.com/DocRoms/Kronn" target="_blank" rel="noopener">↓ Install</a>
     </div>
-    <div class="ea-disclaimer">v0.15.3 · <span class="ea-tag">early access</span> · l'API et les step types peuvent encore bouger avant la v1.0</div>
-    <div class="release-note" aria-label="Nouveautés de Kronn 0.15.3">
-      <strong>0.15.3</strong>
-      <span>Une étape Decide avec son modèle de décision · des shadows par étape, avec un résultat fusionné optionnel · une chaîne « Modèles et replis » par mode sur chaque carte d'agent · des lanes de workers qui suivent les outils du projet (Cargo, Node, Composer, Xcode, Make) · un worker arrêté par la limite de temps garde son travail · une intégration ne touche jamais à votre checkout · git sur le worktree d'un worker n'exécute rien de ce que le worker a écrit · un export dit ce qu'il nomme sans le contenir · une seule cloche pour tout ce qui tourne</span>
+    <div class="ea-disclaimer">v0.15.4 · <span class="ea-tag">early access</span> · l'API et les step types peuvent encore bouger avant la v1.0</div>
+    <div class="release-note" aria-label="Nouveautés de Kronn 0.15.4">
+      <strong>0.15.4</strong>
+      <span>Une seule compilation préparée par branche d'intégration · un worker mis en attente puis relancé quand son fournisseur ne répond plus · une courte limite de débit attendue sur le même agent · une intégration retenue, pas forcée, tant qu'un processus du worker peut tourner · des validations au-delà de 30 min, jusqu'au plafond que vous fixez · des sorties d'exécution bornées et des sauvegardes dans un budget disque · des Réglages en cinq pages avec une recherche · un seul sélecteur d'agent avec des modèles exacts · les rendus HTML d'une étape côte à côte comme Artifacts · une interface qui vous vouvoie · une analyse de sécurité des serveurs MCP et des skills, en lecture seule · l'accès des agents renforcé sur tous les chemins · un seul réglage d’accès, ajustable par room et par workflow · toute l’interface dans sa langue : dates, nombres et pluriels</span>
       <a href="https://github.com/DocRoms/Kronn/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Notes de version →</a>
     </div>
   </section>
@@ -2344,7 +2344,7 @@
       <div class="sec-panel warn">
         <div class="sec-title">Ce qu'on n'a pas</div>
         <ul class="sec-list warn">
-          <li><strong>Pas encore en v1.0 stable.</strong> Version actuelle v0.15.3, early access. L'API, les step types et les schémas peuvent évoluer entre versions.</li>
+          <li><strong>Pas encore en v1.0 stable.</strong> Version actuelle v0.15.4, early access. L'API, les step types et les schémas peuvent évoluer entre versions.</li>
           <li>Pas de certification SOC2 ni GDPR à ce jour</li>
           <li>Mono-utilisateur : le partage P2P avec des contacts est optionnel et désactivé par défaut ; pas de RBAC ni de gestion d'équipe</li>
           <li>Si tu utilises Anthropic / OpenAI / Google, tes prompts vont chez eux : leur responsabilité, pas la nôtre</li>
@@ -2360,7 +2360,7 @@
   <footer>
     <div class="game-over">· Continue ? ·</div>
     <a href="https://github.com/DocRoms/Kronn" target="_blank" rel="noopener">github.com/DocRoms/Kronn</a>
-    <span class="credits">kronn v0.15.3 · agpl-3.0 · rust × typescript · made by <a href="https://fr.docroms.com/" target="_blank" rel="noopener">d.r.</a></span>
+    <span class="credits">kronn v0.15.4 · agpl-3.0 · rust × typescript · made by <a href="https://fr.docroms.com/" target="_blank" rel="noopener">d.r.</a></span>
   </footer>
 
 </div>

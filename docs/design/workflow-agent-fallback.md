@@ -190,7 +190,7 @@ refuses to replay an uncertain external effect without explicit confirmation;
 the fallback router should reuse the same principle. Agent and Batch Quick
 Prompt steps are currently outside that uncertain-effect journal, so they need
 an equivalent durable attempt intent before automatic fallback can be
-restart-safe. [src: file: backend/src/workflows/runner.rs:500-522#uncertain_side_effect_type]
+restart-safe. [src: file: backend/src/workflows/runner.rs:527-549#uncertain_side_effect_type]
 [src: file: backend/src/workflows/runner.rs:5231-5240#retry_uncertain_effect]
 
 Additional workflow invariants:
@@ -282,7 +282,7 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
 Run Detail renders them. [src: file: backend/src/models/discussions.rs:324-372#DiscussionMessage]
 [src: file: backend/src/models/workflows.rs:2668-2681#step_agent]
-[src: file: frontend/src/components/workflows/RunDetail.tsx:1188-1195#StepModelBadge]
+[src: file: frontend/src/components/workflows/RunDetail.tsx:1197-1204#StepModelBadge]
 
 Workflow Agent steps also keep a per-attempt trail (`StepResult.agent_provenance`:
 every retry, repair, escalation and review/author turn, with the requested and
@@ -290,7 +290,7 @@ resolved model, success, duration and `cost_usd`), and `step_agent`/`step_model`
 are stamped from the selected attempt, else the last one. That trail has no
 fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
-[src: file: backend/src/models/workflows.rs:2420-2499#WorkflowAgentProvenance]
+[src: file: backend/src/models/workflows.rs:2426-2505#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:1708-1732#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/runner.rs:5502-5524#selected_attempt]
 
@@ -328,11 +328,11 @@ Required UI:
 Workflow runs persist token totals (`WorkflowRun.tokens_used`) and each Agent
 attempt carries its own `cost_usd`, but there is no run-level cost total. Exact
 cross-provider cost display therefore needs additive persistence of that total,
-not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2217-2226#tokens_used] [src: file: backend/src/models/workflows.rs:2531-2536#cost_usd]
+not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2217-2226#tokens_used] [src: file: backend/src/models/workflows.rs:2537-2542#cost_usd]
 
 The current workflow budget also increments once per logical Agent step, even
 though retry, repair, escalation, or debate can perform more model invocations.
-Fallback must fix this accounting at the physical-attempt boundary. [src: file: backend/src/workflows/runner.rs:616-631#add_llm_calls]
+Fallback must fix this accounting at the physical-attempt boundary. [src: file: backend/src/workflows/runner.rs:643-658#add_llm_calls]
 
 Do not reuse the existing `native_fallback` name: that field describes the
 separate discussion-routing case where an untargeted user turn goes to the
