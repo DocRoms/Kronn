@@ -775,9 +775,10 @@ impl ShadowCheckout {
 async fn head_of(work_dir: &str) -> anyhow::Result<String> {
     let dir = std::path::PathBuf::from(work_dir);
     let output = tokio::task::spawn_blocking(move || {
-        let mut cmd = crate::core::cmd::project_git_cmd();
+        // `work_dir` may be the run's worktree, which an agent writes.
+        let mut cmd = crate::core::lane_git::git(&dir).map_err(std::io::Error::other)?;
         cmd.args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
-            .current_dir(dir);
+            .current_dir(&dir);
         cmd.output()
     })
     .await??;
@@ -1062,6 +1063,16 @@ inventory::submit! { crate::db::BootStep { order: 110, run: boot_remove_checkout
 /// and the next boot removes it.
 pub(super) async fn close_checkout(checkout: ShadowCheckout) -> bool {
     let ShadowCheckout { workspace, repo } = checkout;
+    // As for a run worktree: what after_create started is stopped, and a failing
+    // or hung teardown hook never keeps the checkout.
+    if workspace.path.is_dir() {
+        if let Err(error) = workspace.before_remove().await {
+            tracing::warn!(
+                path = %workspace.path.display(),
+                "shadow before_remove hook failed, removing the checkout anyway: {error:#}"
+            );
+        }
+    }
     let record = CheckoutRecord {
         repo,
         name: String::new(),
@@ -2003,9 +2014,14 @@ mod checkout_tests {
         std::fs::write(main.path().join("new/dir/b.php"), "b").unwrap();
         std::fs::write(main.path().join(".gitignore"), "ignored.log\n").unwrap();
         std::fs::write(main.path().join("ignored.log"), "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.php", main.path().join("link.php")).unwrap();
+        let teardown = tempfile::tempdir().unwrap();
+        let down = teardown.path().join("down.txt");
         let mut input = input_on(main.path());
         input.hooks = Some(crate::models::WorkspaceHooks {
             after_create: Some("echo ready > hook.txt".to_string()),
+            before_remove: Some(format!("echo down > '{}'", down.display())),
             ..Default::default()
         });
 
@@ -2019,7 +2035,27 @@ mod checkout_tests {
         assert_eq!(read(".gitignore"), "ignored.log\n");
         assert!(!path.join("ignored.log").exists(), "an ignored file stays");
         assert_eq!(read("hook.txt").trim(), "ready", "after_create ran in it");
+        #[cfg(unix)]
+        {
+            let link = path.join("link.php");
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "an untracked link is carried as a link"
+            );
+            assert_eq!(
+                std::fs::read_link(&link).unwrap(),
+                std::path::Path::new("a.php")
+            );
+        }
         assert!(close_checkout(checkout).await);
+        assert_eq!(
+            std::fs::read_to_string(&down).unwrap().trim(),
+            "down",
+            "before_remove ran when the checkout closed"
+        );
     }
 
     #[tokio::test]
