@@ -3,7 +3,7 @@
 //! keeps its output and metrics in the run's own step result.
 
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::workflows::shadow::{ExecutionIdentity, ShadowStatus};
 
@@ -165,6 +165,101 @@ pub fn interrupt_running(conn: &Connection) -> Result<usize> {
     )?)
 }
 
+/// Records where a shadow's throwaway checkout lives (`Some`), or that it is
+/// gone (`None`). A row that still names one at boot was left behind.
+pub fn set_checkout(
+    conn: &Connection,
+    run_id: &str,
+    result_index: u32,
+    shadow_id: &str,
+    checkout_json: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE step_shadow_runs SET checkout_json = ?4
+          WHERE run_id = ?1 AND result_index = ?2 AND shadow_id = ?3",
+        params![run_id, result_index, shadow_id, checkout_json],
+    )?;
+    Ok(())
+}
+
+/// The checkouts a row names, as JSON records: a list (one per live attempt), or
+/// the single record an older row held.
+pub fn checkout_records(json: &str) -> Vec<serde_json::Value> {
+    match serde_json::from_str::<serde_json::Value>(json) {
+        Ok(serde_json::Value::Array(records)) => records,
+        Ok(record @ serde_json::Value::Object(_)) => vec![record],
+        _ => Vec::new(),
+    }
+}
+
+fn write_checkouts(
+    conn: &Connection,
+    run_id: &str,
+    result_index: u32,
+    shadow_id: &str,
+    records: &[serde_json::Value],
+) -> Result<()> {
+    let json = (!records.is_empty()).then(|| serde_json::Value::from(records.to_vec()).to_string());
+    set_checkout(conn, run_id, result_index, shadow_id, json.as_deref())
+}
+
+fn current_checkouts(
+    conn: &Connection,
+    run_id: &str,
+    result_index: u32,
+    shadow_id: &str,
+) -> Result<Vec<serde_json::Value>> {
+    let json: Option<String> = conn
+        .query_row(
+            "SELECT checkout_json FROM step_shadow_runs
+              WHERE run_id = ?1 AND result_index = ?2 AND shadow_id = ?3",
+            params![run_id, result_index, shadow_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(json.as_deref().map(checkout_records).unwrap_or_default())
+}
+
+/// Adds the checkout of one attempt to the row's list. A replay reuses the row of
+/// the attempt it follows, which may still be running: both stay named.
+pub fn add_checkout(
+    conn: &Connection,
+    run_id: &str,
+    result_index: u32,
+    shadow_id: &str,
+    record: serde_json::Value,
+) -> Result<()> {
+    let mut records = current_checkouts(conn, run_id, result_index, shadow_id)?;
+    records.push(record);
+    write_checkouts(conn, run_id, result_index, shadow_id, &records)
+}
+
+/// Removes from the row's list the checkout made at `path`, and only it.
+pub fn drop_checkout(
+    conn: &Connection,
+    run_id: &str,
+    result_index: u32,
+    shadow_id: &str,
+    path: &str,
+) -> Result<()> {
+    let mut records = current_checkouts(conn, run_id, result_index, shadow_id)?;
+    records.retain(|record| record.get("path").and_then(|p| p.as_str()) != Some(path));
+    write_checkouts(conn, run_id, result_index, shadow_id, &records)
+}
+
+/// The checkouts rows still name: `(run_id, result_index, shadow_id, json)`.
+pub fn recorded_checkouts(conn: &Connection) -> Result<Vec<(String, u32, String, String)>> {
+    let mut statement = conn.prepare(
+        "SELECT run_id, result_index, shadow_id, checkout_json FROM step_shadow_runs
+          WHERE checkout_json IS NOT NULL",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 fn boot_interrupt(conn: &Connection, _: &mut super::BootReport) -> Result<()> {
     match interrupt_running(conn) {
         Ok(0) => {}
@@ -266,5 +361,27 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((run.tokens_used, run.shadow_tokens_used), (100, 40));
+    }
+
+    /// Review of #856 — a Gate replay reuses the row of the attempt it follows,
+    /// which may still run: releasing the first attempt's checkout never clears
+    /// the second's, so a restart still finds it.
+    #[test]
+    fn releasing_one_attempts_checkout_keeps_the_overlapping_one_named() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        insert(&conn, &shadow("a", None)).unwrap();
+        let record = |path: &str| serde_json::json!({ "path": path });
+        add_checkout(&conn, "run-1", 0, "a", record("/wt/first")).unwrap();
+        add_checkout(&conn, "run-1", 0, "a", record("/wt/second")).unwrap();
+
+        drop_checkout(&conn, "run-1", 0, "a", "/wt/first").unwrap();
+        let named = recorded_checkouts(&conn).unwrap();
+        assert_eq!(named.len(), 1);
+        assert_eq!(checkout_records(&named[0].3), vec![record("/wt/second")]);
+
+        drop_checkout(&conn, "run-1", 0, "a", "/wt/second").unwrap();
+        assert!(recorded_checkouts(&conn).unwrap().is_empty());
     }
 }

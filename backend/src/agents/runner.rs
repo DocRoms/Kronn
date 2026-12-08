@@ -6481,6 +6481,10 @@ pub mod test_acp_routes {
     static ROUTES: LazyLock<Mutex<HashMap<PathBuf, Transport>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
 
+    /// Every directory a routed launch asked for its transport, in order: a
+    /// test reads where an agent ran (a shadow, in its own checkout).
+    pub static LAUNCHES: LazyLock<Mutex<Vec<PathBuf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
     /// Removes the route when dropped.
     pub struct RouteGuard(PathBuf);
 
@@ -6500,11 +6504,13 @@ pub mod test_acp_routes {
     }
 
     pub fn is_routed(work_dir: &Path) -> bool {
-        ROUTES.lock().unwrap().contains_key(work_dir)
+        transport_at(work_dir).is_some()
     }
 
     pub fn transport_at(work_dir: &Path) -> Option<Transport> {
-        ROUTES.lock().unwrap().get(work_dir).cloned()
+        routed_dirs(work_dir)
+            .iter()
+            .find_map(|dir| ROUTES.lock().unwrap().get(dir).cloned())
     }
 
     /// Routes per agent, for tests that run several agents at once in one
@@ -6533,21 +6539,48 @@ pub mod test_acp_routes {
         AgentRouteGuard(key.0, key.1)
     }
 
+    /// The directories a launch in `work_dir` is routed by: itself, then, for a
+    /// shadow's checkout (`<repo>/.kronn/worktrees/shadow-…`), the repository the
+    /// test routed, since a shadow never runs in the main execution's directory.
+    fn routed_dirs(work_dir: &Path) -> Vec<PathBuf> {
+        let mut dirs = vec![work_dir.to_path_buf()];
+        let in_shadow_checkout = work_dir
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("shadow-"))
+            && work_dir
+                .parent()
+                .is_some_and(|p| p.ends_with(".kronn/worktrees"));
+        if let Some(repo) = work_dir.ancestors().nth(3).filter(|_| in_shadow_checkout) {
+            dirs.push(repo.to_path_buf());
+            if let Ok(canonical) = repo.canonicalize() {
+                dirs.push(canonical);
+            }
+        }
+        dirs
+    }
+
     pub(super) fn transport_for(
         config: &AgentStartConfig<'_>,
         work_dir: &Path,
     ) -> Option<Transport> {
-        config
-            .test_acp_transport
-            .clone()
-            .or_else(|| {
+        if let Some(transport) = config.test_acp_transport.clone() {
+            return Some(transport);
+        }
+        LAUNCHES.lock().unwrap().push(work_dir.to_path_buf());
+        let agent = format!("{:?}", config.agent_type);
+        let dirs = routed_dirs(work_dir);
+        dirs.iter()
+            .find_map(|dir| {
                 AGENT_ROUTES
                     .lock()
                     .unwrap()
-                    .get(&(work_dir.to_path_buf(), format!("{:?}", config.agent_type)))
+                    .get(&(dir.clone(), agent.clone()))
                     .cloned()
             })
-            .or_else(|| ROUTES.lock().unwrap().get(work_dir).cloned())
+            .or_else(|| {
+                dirs.iter()
+                    .find_map(|dir| ROUTES.lock().unwrap().get(dir).cloned())
+            })
     }
 }
 

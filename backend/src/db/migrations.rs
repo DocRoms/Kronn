@@ -1230,6 +1230,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "331_shared_run_stopped_by_guard",
         include_str!("sql/331_shared_run_stopped_by_guard.sql"),
     ),
+    (
+        "332_step_shadow_checkout",
+        include_str!("sql/332_step_shadow_checkout.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

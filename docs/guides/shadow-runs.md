@@ -110,9 +110,11 @@ no publication happens because of a shadow.
 
 Two cautions:
 
-- a shadow runs in the main run's working directory, with no room and no Kronn
-  tool: put shadows on steps that analyse or review, not on steps that edit
-  files;
+- a shadow runs in its own throwaway worktree of the project, made from the
+  step's input (the commit, plus the tracked and untracked changes taken before
+  the main step starts) and removed when the shadow ends. It has no room and
+  no Kronn tool: put shadows on steps that analyse or review, not on steps that
+  edit files;
 - a shadow of an Agent step that writes elsewhere through a tool would write
   too: keep that work in a step marked **Acts outside Kronn**, after the step
   that carries the shadows.
@@ -449,6 +451,19 @@ ignores.
 - **Tokens and cost** are checked when a shadow ends, not while it runs: a single
   long shadow can spend more than its budget before it is marked.
 - A step carries at most eight shadows.
+- **Each shadow is a full worktree**: a checkout of the project on disk, plus
+  what the project's `after_create` hook starts there when the main step runs
+  in a worktree too. Nothing caps the checkouts across runs: eight shadows on a
+  step of a large repository take eight checkouts at once.
+- **Ignored files are not carried**: `.env`, `vendor/`, `node_modules/` and the
+  other files git ignores are absent from a shadow's worktree unless its
+  `after_create` hook makes them. The project's agent configs (`.mcp.json` and
+  the like) are the exception: when the step's input has none of its own, the
+  project's copy is put there. An untracked nested repository is not carried
+  either, and in a `work_dir` without a commit every shadow fails.
+- **An `on_result` Guard** stops the run as a plain Stop does: the shadows in
+  flight finish and are read. An engine guard (timeout, LLM-call budget, loop
+  detection) stops them with the run.
 - Only Agent steps carry shadows.
 - **An Artifact of an execution is made by a person**, one execution or one
   step at a time: no option publishes every execution of a step on its own.

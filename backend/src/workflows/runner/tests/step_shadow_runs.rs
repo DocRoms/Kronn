@@ -348,6 +348,110 @@ async fn an_identical_shadow_reruns_only_its_step_on_the_main_steps_exact_input(
     );
 }
 
+/// A shadow runs in its own checkout under `.kronn/worktrees/shadow-`, never in
+/// the main tree, and leaves neither worktree, branch nor recorded checkout.
+#[tokio::test]
+async fn a_shadow_runs_in_its_own_checkout_and_leaves_nothing_behind() {
+    let fx = fixture("proj-shadow-own-checkout", scripted("the review")).await;
+    let wf = fx.workflow(vec![shadow_of("apart")]);
+    let run = fx.run(&wf, "run-own-checkout").await;
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    let rows = fx.settled("run-own-checkout", 1).await;
+    assert_eq!(rows[0].status, ShadowStatus::Success, "{:?}", rows[0]);
+
+    let worktrees = fx.work_dir.join(".kronn/worktrees");
+    let launches: Vec<std::path::PathBuf> = crate::agents::runner::test_acp_routes::LAUNCHES
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|dir| dir.starts_with(&fx.work_dir))
+        .cloned()
+        .collect();
+    let in_checkout: Vec<_> = launches
+        .iter()
+        .filter(|dir| {
+            dir.parent() == Some(worktrees.as_path())
+                && dir
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("shadow-"))
+        })
+        .collect();
+    assert_eq!(in_checkout.len(), 1, "the shadow ran apart: {launches:?}");
+    assert_eq!(
+        launches.iter().filter(|dir| **dir == fx.work_dir).count(),
+        2,
+        "only the main review and summary ran in the main tree: {launches:?}"
+    );
+
+    // Closing and releasing the checkout follows the shadow's row.
+    let left = tokio::time::timeout(STEP_BUDGET, async {
+        loop {
+            let listed = std::process::Command::new("git")
+                .args(["worktree", "list", "--porcelain"])
+                .current_dir(&fx.work_dir)
+                .output()
+                .unwrap();
+            let branches = std::process::Command::new("git")
+                .args(["branch", "--list", "*shadow-*"])
+                .current_dir(&fx.work_dir)
+                .output()
+                .unwrap();
+            let recorded = fx
+                .state
+                .db
+                .with_read_conn(step_shadows::recorded_checkouts)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|(id, _, _, json)| id == "run-own-checkout" && json.trim() != "[]")
+                .count();
+            let worktree_count = String::from_utf8_lossy(&listed.stdout)
+                .matches("worktree ")
+                .count();
+            if worktree_count == 1 && branches.stdout.is_empty() && recorded == 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await;
+    assert!(
+        left.is_ok(),
+        "a worktree, branch or recorded checkout remains"
+    );
+    assert!(!in_checkout[0].exists(), "the checkout is removed");
+}
+
+#[tokio::test]
+async fn a_shadow_without_its_own_checkout_fails_and_never_runs_in_the_main_tree() {
+    let fx = fixture("proj-shadow-no-checkout", scripted("the review")).await;
+    // HEAD names a branch with no commit: no checkout can start from it.
+    let unborn = std::process::Command::new("git")
+        .args(["symbolic-ref", "HEAD", "refs/heads/unborn"])
+        .current_dir(fx._repo.path())
+        .status()
+        .unwrap();
+    assert!(unborn.success());
+    let wf = fx.workflow(vec![shadow_of("again")]);
+    let run = fx.run(&wf, "run-no-checkout").await;
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    let rows = fx.settled("run-no-checkout", 1).await;
+
+    let shadow = &rows[0];
+    assert_eq!(shadow.status, ShadowStatus::Failed, "{shadow:?}");
+    let stopped = shadow.stopped.as_deref().unwrap_or_default();
+    assert!(
+        stopped.starts_with("No isolated checkout for the shadow, so it did not run:"),
+        "{stopped}"
+    );
+    assert!(shadow.output.is_empty(), "{shadow:?}");
+    let reviews = prompts_of(&fx.main_prompts)
+        .into_iter()
+        .filter(|p| p.contains("Review PR-42"))
+        .count();
+    assert_eq!(reviews, 1, "only the main step reviewed");
+}
+
 #[tokio::test]
 async fn only_the_main_output_continues_the_workflow() {
     let mut fx = fixture("proj-shadow-main-only", scripted("main answer")).await;
