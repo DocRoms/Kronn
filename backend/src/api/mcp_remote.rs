@@ -277,15 +277,15 @@ pub struct McpRunStatusResponse {
 const OUTPUT_EXCERPT_MAX_CHARS: usize = 200;
 
 fn excerpt(s: &str) -> String {
-    // Stored output may predate value-based scrubbing.
-    let s = crate::core::redact::redact_stored_text(s);
-    if s.chars().count() <= OUTPUT_EXCERPT_MAX_CHARS {
-        return s;
-    }
+    // Stored output may predate value-based scrubbing. Masked whole, before the
+    // cut, and memoized: a client polls this route (KT-2285).
+    let s = crate::core::stored_redaction::redact_memoized(s);
     // Char-boundary-safe truncation (matches the `feedback_rust_str_slicing` memory).
-    let mut out: String = s.chars().take(OUTPUT_EXCERPT_MAX_CHARS).collect();
-    out.push('…');
-    out
+    // Cut before copying: a memo hit shares the whole masked text.
+    match s.char_indices().nth(OUTPUT_EXCERPT_MAX_CHARS) {
+        None => s.to_string(),
+        Some((cut, _)) => format!("{}…", &s[..cut]),
+    }
 }
 
 fn step_tokens_measurement(step: &StepResult) -> (Option<u64>, Option<String>) {
@@ -327,7 +327,7 @@ pub async fn workflow_run_status(
 ) -> Json<ApiResponse<McpRunStatusResponse>> {
     let visibility = crate::api::workflows::run_visibility(&bridge);
     let run_id_lookup = run_id.clone();
-    let run = match state
+    let mut run = match state
         .db
         .with_conn(move |conn| crate::db::workflows::get_run(conn, &run_id_lookup))
         .await
@@ -381,10 +381,20 @@ pub async fn workflow_run_status(
     let current_step = in_flight.map(|s| s.step_name.clone());
     let current_activity = in_flight.and_then(|s| s.last_activity.clone());
 
-    let steps: Vec<StepResultSummary> = run
-        .step_results
+    // Masked off the runtime thread: a first read of a 5 MB run takes seconds.
+    let step_results = std::mem::take(&mut run.step_results);
+    let Ok((step_results, excerpts)) = tokio::task::spawn_blocking(move || {
+        let excerpts: Vec<String> = step_results.iter().map(|s| excerpt(&s.output)).collect();
+        (step_results, excerpts)
+    })
+    .await
+    .inspect_err(|error| tracing::error!("masking the step outputs of a run failed: {error}")) else {
+        return Json(ApiResponse::err("Failed to mask the run's step outputs"));
+    };
+    let steps: Vec<StepResultSummary> = step_results
         .iter()
-        .map(|s| {
+        .zip(excerpts)
+        .map(|(s, output_excerpt)| {
             let (tokens_used, tokens_status) = step_tokens_measurement(s);
             StepResultSummary {
                 step_name: s.step_name.clone(),
@@ -393,7 +403,7 @@ pub async fn workflow_run_status(
                 duration_ms: s.duration_ms,
                 tokens_used,
                 tokens_status,
-                output_excerpt: excerpt(&s.output),
+                output_excerpt,
                 step_type: s.step_kind.clone(),
             }
         })

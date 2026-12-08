@@ -8468,11 +8468,25 @@ pub async fn get_run(
     {
         Ok(Some(mut run)) => {
             // Stored output may predate value-based scrubbing; the MCP
-            // `workflow_run_get` reads this route too.
-            for step in &mut run.step_results {
-                step.output = crate::core::redact::redact_stored_text(&step.output);
+            // `workflow_run_get` reads this route too, polling it (KT-2285).
+            // A first read of a 5 MB run masks for seconds: off the runtime.
+            let masked = tokio::task::spawn_blocking(move || {
+                for step in &mut run.step_results {
+                    let masked = crate::core::stored_redaction::redact_memoized(&step.output);
+                    if let crate::core::stored_redaction::Masked::Changed(masked) = masked {
+                        step.output = masked.to_string();
+                    }
+                }
+                run
+            })
+            .await;
+            match masked {
+                Ok(run) => Json(ApiResponse::ok(run)),
+                Err(error) => {
+                    tracing::error!("masking the step outputs of a run failed: {error}");
+                    Json(ApiResponse::err("Failed to mask the run's step outputs"))
+                }
             }
-            Json(ApiResponse::ok(run))
         }
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
@@ -12247,6 +12261,280 @@ mod tests {
         assert_eq!(parsed["webhook"], "https://hooks.example.com/cb");
         assert!(!output.contains("Qk7SecretValue9"), "{output}");
         assert!(!output.contains("s3cr3t"), "{output}");
+    }
+
+    /// A stored run of one step per output, as a client polling it finds it.
+    async fn polled_run(state: &AppState, outputs: &[String]) -> (String, WorkflowRun) {
+        let mut wf = mk_workflow_for_export("polled");
+        wf.project_id = None;
+        let insert = wf.clone();
+        state
+            .db
+            .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &insert))
+            .await
+            .unwrap();
+        let (_, mut run) = create_manual_run(
+            state,
+            &wf.id,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        run.step_results = outputs
+            .iter()
+            .enumerate()
+            .map(|(index, output)| {
+                serde_json::from_value(serde_json::json!({
+                    "step_name": format!("step-{index}"),
+                    "status": "Success",
+                    "output": output,
+                    "duration_ms": 1
+                }))
+                .unwrap()
+            })
+            .collect();
+        store_run(state, &run).await;
+        (wf.id, run)
+    }
+
+    async fn store_run(state: &AppState, run: &WorkflowRun) {
+        let stored = run.clone();
+        state
+            .db
+            .with_conn(move |conn| crate::db::workflows::update_run(conn, &stored))
+            .await
+            .unwrap();
+    }
+
+    async fn served_outputs(state: &AppState, workflow_id: &str, run_id: &str) -> Vec<String> {
+        let path = Path((workflow_id.to_string(), run_id.to_string()));
+        let Json(served) = get_run(State(state.clone()), path).await;
+        let steps = served.data.expect("the run").step_results;
+        steps.into_iter().map(|step| step.output).collect()
+    }
+
+    /// One output per step, none of them masked by another test before, and
+    /// the marker they share.
+    fn polled_outputs() -> (String, Vec<String>) {
+        let marker = uuid::Uuid::new_v4().to_string();
+        let outputs = (0..3)
+            .map(|index| format!("step {index} of {marker}: HTTP 401, token=rawTokenValue4{index}"))
+            .collect();
+        (marker, outputs)
+    }
+
+    /// KT-2285 — polling a run (the run detail, MCP `workflow_run_get` and
+    /// `workflow_run_status`) masks each unchanged step output once.
+    #[tokio::test]
+    async fn a_polled_run_masks_each_unchanged_output_once() {
+        use crate::core::stored_redaction::redactions_of;
+        let state = agent_state();
+        let (marker, outputs) = polled_outputs();
+        let (workflow_id, run) = polled_run(&state, &outputs).await;
+
+        redactions_of(&marker);
+        let first = served_outputs(&state, &workflow_id, &run.id).await;
+        assert_eq!(redactions_of(&marker).total, 3, "first read");
+        let second = served_outputs(&state, &workflow_id, &run.id).await;
+        let Json(status) = crate::api::mcp_remote::workflow_run_status(
+            State(state.clone()),
+            None,
+            Path(run.id.clone()),
+        )
+        .await;
+        assert_eq!(
+            redactions_of(&marker).total,
+            3,
+            "read again unchanged, by either route"
+        );
+
+        assert_eq!(first, second);
+        let excerpts = status.data.expect("the status").steps;
+        for ((served, excerpt), raw) in first.iter().zip(&excerpts).zip(&outputs) {
+            assert_eq!(served, &crate::core::redact::redact_stored_text(raw));
+            assert_eq!(
+                &excerpt.output_excerpt, served,
+                "an output under 200 characters"
+            );
+            assert!(!served.contains("rawTokenValue4"), "{served}");
+        }
+    }
+
+    /// KT-2285 — an output that changed between two reads (a running step)
+    /// is masked again, and only that one.
+    #[tokio::test]
+    async fn a_changed_step_output_is_masked_again_and_only_it() {
+        use crate::core::stored_redaction::redactions_of;
+        let state = agent_state();
+        let (marker, outputs) = polled_outputs();
+        let (workflow_id, mut run) = polled_run(&state, &outputs).await;
+        redactions_of(&marker);
+        served_outputs(&state, &workflow_id, &run.id).await;
+
+        let grown = format!("{}\npassword=hunter2Secret", outputs[1]);
+        run.step_results[1].output = grown.clone();
+        store_run(&state, &run).await;
+        let before = redactions_of(&marker).total;
+        let served = served_outputs(&state, &workflow_id, &run.id).await;
+
+        assert_eq!(
+            redactions_of(&marker).total - before,
+            1,
+            "the changed output"
+        );
+        assert_eq!(served[1], crate::core::redact::redact_stored_text(&grown));
+        assert!(!served[1].contains("hunter2Secret"), "{}", served[1]);
+    }
+
+    /// KT-2285 — the run detail masks a run read for the first time on a
+    /// blocking thread: seconds of CPU there would hold a runtime worker.
+    #[tokio::test]
+    async fn a_polled_run_is_masked_off_the_runtime_thread() {
+        use crate::core::stored_redaction::{redactions_of, redactions_on_this_thread};
+        let state = agent_state();
+        let (marker, outputs) = polled_outputs();
+        let (workflow_id, run) = polled_run(&state, &outputs).await;
+
+        redactions_of(&marker);
+        let before = redactions_on_this_thread();
+        let served = served_outputs(&state, &workflow_id, &run.id).await;
+        assert_eq!(
+            redactions_on_this_thread(),
+            before,
+            "masked on the runtime thread"
+        );
+        assert_eq!(redactions_of(&marker).total, 3);
+        assert!(
+            served.iter().all(|out| !out.contains("rawTokenValue4")),
+            "{served:?}"
+        );
+    }
+
+    /// KT-2285 — the MCP run status masks its excerpts on a blocking thread too.
+    #[tokio::test]
+    async fn the_run_status_masks_its_excerpts_off_the_runtime_thread() {
+        use crate::core::stored_redaction::{redactions_of, redactions_on_this_thread};
+        let state = agent_state();
+        let (marker, outputs) = polled_outputs();
+        let (_, run) = polled_run(&state, &outputs).await;
+
+        redactions_of(&marker);
+        let before = redactions_on_this_thread();
+        let Json(status) = crate::api::mcp_remote::workflow_run_status(
+            State(state.clone()),
+            None,
+            Path(run.id.clone()),
+        )
+        .await;
+        assert_eq!(
+            redactions_on_this_thread(),
+            before,
+            "masked on the runtime thread"
+        );
+        assert_eq!(redactions_of(&marker).total, 3);
+        let steps = status.data.expect("the status").steps;
+        assert!(steps
+            .iter()
+            .all(|step| !step.output_excerpt.contains("rawTokenValue4")));
+    }
+
+    /// KT-2285 — making a step's Artifact masks its HTML before the transaction
+    /// that writes the page; the transaction only looks the result up.
+    #[tokio::test]
+    async fn a_step_artifact_is_masked_before_its_transaction() {
+        use crate::api::step_artifacts::{make_route, MakeStepArtifactRequest};
+        use crate::core::stored_redaction::redactions_of;
+        use crate::db::step_shadows::{self, StepShadowRow};
+        let state = agent_state();
+        let marker = uuid::Uuid::new_v4().to_string();
+        let page = format!(
+            "<!doctype html><html><head><title>{marker}</title></head>\
+             <body><p>token=rawTokenValue42</p></body></html>"
+        );
+        let output = format!("The page:\n\n```html\n{page}\n```\n");
+        let (workflow_id, run) = polled_run(&state, std::slice::from_ref(&output)).await;
+        let row = StepShadowRow {
+            run_id: run.id.clone(),
+            result_index: 0,
+            step_name: "step-0".into(),
+            shadow_id: step_shadows::MAIN.into(),
+            label: String::new(),
+            status: crate::workflows::shadow::ShadowStatus::Success,
+            identity: Default::default(),
+            output,
+            tokens_used: None,
+            duration_ms: None,
+            cost_usd: None,
+            model: None,
+            stopped: None,
+            started_at: "2026-12-07T00:00:00Z".into(),
+            finished_at: Some("2026-12-07T00:01:00Z".into()),
+        };
+        state
+            .db
+            .with_conn(move |conn| step_shadows::insert(conn, &row))
+            .await
+            .unwrap();
+
+        redactions_of(&marker);
+        let Json(made) = make_route(
+            State(state.clone()),
+            None,
+            None,
+            Path((workflow_id, run.id.clone())),
+            Json(MakeStepArtifactRequest {
+                result_index: 0,
+                shadow_id: None,
+            }),
+        )
+        .await;
+        assert!(made.data.is_some(), "{:?}", made.error);
+        let seen = redactions_of(&marker);
+        assert_eq!(
+            seen.inside_a_closure, 0,
+            "masked while a connection was held"
+        );
+        assert_eq!(seen.total, 1, "{seen:?}");
+    }
+
+    /// KT-2285 — read once or again, the run detail serves the bytes of the
+    /// uncached redaction, a secret only the baseline reader masks included.
+    #[tokio::test]
+    async fn a_polled_run_serves_the_bytes_of_the_uncached_redaction() {
+        let state = agent_state();
+        let marker = uuid::Uuid::new_v4();
+        let outputs = vec![
+            // The baseline reader masks this password, the structural one keeps it.
+            format!("{marker}\n'a=1&password='\nhunter2Secret"),
+            serde_json::json!({
+                "marker": marker,
+                "issues": [{"description": "curl -H \"X-Api-Token: Qk7SecretValue9\" https://x.example"}],
+                "next": "https://u:pw0rdValue@api.example.com/v1/items?api_key=Qk7SecretValue9",
+            })
+            .to_string(),
+            format!("{marker}: nothing to mask, été 日本 🎉"),
+            // As long as the mask that replaces it: the masked text keeps its length.
+            format!("{marker} token=Qk7SecretVal99"),
+        ];
+        let (workflow_id, run) = polled_run(&state, &outputs).await;
+        let uncached: Vec<String> = outputs
+            .iter()
+            .map(|raw| crate::core::redact::redact_stored_text(raw))
+            .collect();
+        assert!(
+            !crate::core::baseline::redact::redact_stored_text(&outputs[0])
+                .contains("hunter2Secret")
+        );
+
+        for _ in 0..2 {
+            let served = served_outputs(&state, &workflow_id, &run.id).await;
+            assert_eq!(served, uncached);
+            assert!(!served[0].contains("hunter2Secret"), "{}", served[0]);
+            assert_eq!(served[2], outputs[2]);
+            assert!(!served[3].contains("Qk7SecretVal99"), "{}", served[3]);
+        }
     }
 
     async fn auto_disabled(state: &AppState) -> Vec<AutoDisabledWorkflow> {

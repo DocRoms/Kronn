@@ -5615,31 +5615,23 @@ pub(super) async fn make_agent_stream_inner(
                     let trigger_message_id = checkpoint_trigger_message_id.clone();
                     let connection_id = checkpoint_connection_id.clone();
                     async move {
-                        if let Err(e) = db
-                            .with_conn(move |conn| {
-                                if let (Some(dispatch_id), Some(trigger_message_id)) =
-                                    (dispatch_id.as_deref(), trigger_message_id.as_deref())
-                                {
-                                    crate::db::discussions::set_partial_response_for_dispatch(
-                                        conn,
-                                        &did,
-                                        &partial,
-                                        (&agent, model.as_deref()),
-                                        dispatch_id,
-                                        trigger_message_id,
-                                        connection_id.as_deref(),
-                                    )
-                                    .map(|_| ())
-                                } else {
-                                    crate::db::discussions::set_partial_response(
-                                        conn,
-                                        &did,
-                                        Some(&partial),
-                                        Some((&agent, model.as_deref())),
-                                    )
+                        let dispatch = dispatch_id.zip(trigger_message_id).map(
+                            |(dispatch_id, trigger_message_id)| {
+                                crate::db::discussions::CheckpointDispatch {
+                                    dispatch_id,
+                                    trigger_message_id,
+                                    connection_id,
                                 }
-                            })
-                            .await
+                            },
+                        );
+                        if let Err(e) = crate::db::discussions::checkpoint_partial_response(
+                            &db,
+                            did,
+                            partial,
+                            (agent, model),
+                            dispatch,
+                        )
+                        .await
                         {
                             tracing::warn!("partial_response checkpoint failed: {}", e);
                         }
@@ -6744,6 +6736,11 @@ pub(super) async fn make_agent_stream_inner(
                     counters: priced.counters,
                     cost_unknown: priced.cost_unknown,
                 };
+                // Masked before the closure: the connection stays free meanwhile (KT-2285).
+                let ahead = crate::core::stored_redaction::AgentOutputAhead::mask(vec![agent_msg
+                    .content
+                    .clone()])
+                .await;
                 match state
                     .db
                     .with_conn(move |conn| {
@@ -6758,7 +6755,7 @@ pub(super) async fn make_agent_stream_inner(
                                 ceilings,
                             )?;
                         }
-                        let outcome =
+                        let outcome = ahead.scope(|| {
                             crate::db::discussions::insert_native_agent_message_with_audit_documents(
                                 conn,
                                 &did,
@@ -6771,7 +6768,8 @@ pub(super) async fn make_agent_stream_inner(
                                 handoff_paid_limit,
                                 checkpoint.as_ref(),
                                 validation_documents.as_deref(),
-                            )?;
+                            )
+                        })?;
                         // Best effort: the breakdown enriches the totals, and its
                         // absence only means "not reported" — it must never cost
                         // the reply it describes.

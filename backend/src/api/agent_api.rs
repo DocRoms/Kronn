@@ -578,7 +578,9 @@ async fn agent_api_call_scoped(
         let endpoint = req.endpoint_path.clone();
         let method = req.method.clone().unwrap_or_else(|| "GET".to_string());
         let body_excerpt = req.body.as_ref().map(|v| v.to_string());
-        let outcome_output = raw_output_for_log;
+        // Masked before the closure: the database stays free meanwhile (KT-2285).
+        let excerpts =
+            api_call_logs::Excerpts::of_call(body_excerpt, raw_output_for_log, !success).await;
         let outcome_status = if success {
             ApiCallStatus::Ok
         } else {
@@ -604,9 +606,7 @@ async fn agent_api_call_scoped(
                         http_status,
                         status: outcome_status,
                         duration_ms,
-                        request_excerpt: body_excerpt.as_deref(),
-                        response_excerpt: Some(&outcome_output),
-                        error_message: if success { None } else { Some(&outcome_output) },
+                        excerpts,
                     },
                 )
                 .map_err(|e| anyhow::anyhow!("api_call_logs::record failed: {e}"))

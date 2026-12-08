@@ -956,6 +956,25 @@ query/userinfo stripping and the heuristics of `core/redact.rs` only;
 value-based scrubbing of legacy rows is impossible because their credential
 context is gone.
 
+That read-time pass runs once per text while its result is held (KT-2285).
+The run detail and the MCP run status keep it in memory under the SHA-256 of
+the stored text, at most 32 MiB in all, the least recently read leaving first,
+so a client polling a run masks a step output again only when it changed or
+was evicted; the result is the same bytes as an uncached pass, computed on a
+blocking thread rather than the runtime's. The call log masks a row's texts on
+a blocking thread before the database closure that writes it, and the rows it
+reads after the closure that read them. An agent's reply, a streaming
+checkpoint and a step's Artifact page are masked on a blocking thread too, and
+handed to their closure beside the exact text each came from, never through
+the shared memory: the closure uses a result only for that same text. A text
+no caller masked ahead (other agent messages), or one the discussion's value
+scrub changes inside the closure (a lent value, an assistant conversation's
+credentials), is still masked there.
+[src: file: backend/src/core/stored_redaction.rs:51-68#redact_memoized]
+[src: file: backend/src/core/stored_redaction.rs:89-145#AgentOutputAhead]
+[src: file: backend/src/db/api_call_logs.rs:117-131#of_call]
+[src: file: backend/src/db/api_call_logs.rs:135-149#Unmasked]
+
 A config value is public only under one of two rules; everything else stays
 masked, and no name heuristic ever makes a URL public (a path can hold the
 secret: Slack, Discord, Teams, Telegram webhook URLs):

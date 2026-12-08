@@ -75,6 +75,12 @@ pub struct DriftQuery {
     pub min_failures: Option<u32>,
 }
 
+/// A panicked mask serves an error, never the rows as stored.
+fn masking_failed<T: serde::Serialize>(error: tokio::task::JoinError) -> Json<ApiResponse<T>> {
+    tracing::error!("masking API call log rows failed: {error}");
+    Json(ApiResponse::err("Failed to mask the API call log"))
+}
+
 pub async fn list_api_call_logs(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
@@ -101,7 +107,13 @@ pub async fn list_api_call_logs(
         })
         .await
     {
-        Ok(rows) => Json(ApiResponse::ok(rows)),
+        Ok(rows) => {
+            // Masked once the closure has returned: the database stays free (KT-2285).
+            match tokio::task::spawn_blocking(move || rows.mask()).await {
+                Ok(rows) => Json(ApiResponse::ok(rows)),
+                Err(error) => masking_failed(error),
+            }
+        }
         Err(e) => Json(ApiResponse::err(format!("{e}"))),
     }
 }
@@ -117,7 +129,10 @@ pub async fn get_api_call_log(
         })
         .await
     {
-        Ok(row) => Json(ApiResponse::ok(row)),
+        Ok(row) => match tokio::task::spawn_blocking(move || row.mask()).await {
+            Ok(row) => Json(ApiResponse::ok(row)),
+            Err(error) => masking_failed(error),
+        },
         Err(e) => Json(ApiResponse::err(format!("{e}"))),
     }
 }
@@ -148,6 +163,74 @@ pub async fn purge_api_call_logs(
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// KT-2285 — the log's list and detail mask a row once the database
+    /// closure that read it has returned, never while it holds the connection.
+    #[tokio::test]
+    async fn the_log_pages_mask_a_row_outside_the_database_closure() {
+        use crate::core::stored_redaction::redactions_of;
+        use crate::db::api_call_logs::{Excerpts, NewApiCallLog};
+        let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let config = std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::core::config::default_config(),
+        ));
+        let state = AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS);
+        let marker = uuid::Uuid::new_v4().to_string();
+        let raw = format!("HTTP 401 for {marker}: token=rawTokenValue42");
+        // A row written raw, as before the write-time masking.
+        let id = state
+            .db
+            .with_conn(move |conn| {
+                let id = api_call_logs::record(
+                    conn,
+                    NewApiCallLog {
+                        source: ApiCallSource::Workflow,
+                        project_id: None,
+                        run_id: None,
+                        disc_id: None,
+                        agent: None,
+                        plugin_slug: "api-test",
+                        config_id: None,
+                        endpoint_path: "/items",
+                        method: "GET",
+                        http_status: Some(401),
+                        status: ApiCallStatus::Error,
+                        duration_ms: 1,
+                        excerpts: Excerpts::default(),
+                    },
+                )?;
+                conn.execute(
+                    "UPDATE api_call_logs SET error_message = ?1 WHERE id = ?2",
+                    rusqlite::params![raw, id],
+                )?;
+                Ok(id)
+            })
+            .await
+            .unwrap();
+
+        redactions_of(&marker);
+        let query = ListQuery {
+            source: None,
+            project_id: None,
+            plugin_slug: None,
+            status: None,
+            limit: None,
+        };
+        let Json(listed) = list_api_call_logs(State(state.clone()), Query(query)).await;
+        let Json(fetched) = get_api_call_log(State(state.clone()), Path(id)).await;
+        let seen = redactions_of(&marker);
+        assert_eq!(
+            seen.inside_a_closure, 0,
+            "masked while a connection was held"
+        );
+        assert!(seen.total > 0, "{seen:?}");
+        let listed = listed.data.unwrap().remove(0).error_message.unwrap();
+        let fetched = fetched.data.unwrap().unwrap().error_message.unwrap();
+        for text in [listed, fetched] {
+            assert!(text.contains(&marker), "{text}");
+            assert!(!text.contains("rawTokenValue42"), "{text}");
+        }
+    }
 
     #[test]
     fn parse_source_recognises_all_known_kinds() {

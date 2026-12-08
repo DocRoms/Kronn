@@ -2,9 +2,10 @@
 //!
 //! Sources: `workflow` (ApiCall step), `agent_broker` (agent via the
 //! kronn-internal MCP `api_call` tool), `manual_test` (SetupWizard).
-//! Inserts go through `record(...)` which truncates excerpts and
-//! best-effort redacts secrets before they hit the database.
+//! Inserts go through `record(...)`, whose excerpts are masked and cut
+//! beforehand ([`Excerpts::mask`]); reads mask again ([`Unmasked::mask`]).
 
+use crate::core::stored_redaction::{redact_memoized, redact_once, Masked};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -80,9 +81,71 @@ pub struct NewApiCallLog<'a> {
     pub http_status: Option<u16>,
     pub status: ApiCallStatus,
     pub duration_ms: u64,
-    pub request_excerpt: Option<&'a str>,
-    pub response_excerpt: Option<&'a str>,
-    pub error_message: Option<&'a str>,
+    pub excerpts: Excerpts,
+}
+
+/// The texts of a row, masked and cut. Built before the database closure: a
+/// response can be megabytes, and no redaction runs while the connection is
+/// held (KT-2285).
+#[derive(Debug, Clone, Default)]
+pub struct Excerpts {
+    request: Option<String>,
+    response: Option<String>,
+    error: Option<String>,
+}
+
+impl Excerpts {
+    pub fn mask(request: Option<&str>, response: Option<&str>, error: Option<&str>) -> Self {
+        // Masked whole, then cut: a credential split by the cut would escape the patterns.
+        let mask =
+            |text: Option<&str>| text.and_then(|text| truncate_excerpt(Some(&redact_once(text))));
+        let masked_response = mask(response);
+        // A failed call logs its output as both: masked once.
+        let error = match error {
+            Some(_) if error == response => masked_response.clone(),
+            _ => mask(error),
+        };
+        Self {
+            request: mask(request),
+            response: masked_response,
+            error,
+        }
+    }
+
+    /// The excerpts of a call's body and output (its error too when it failed),
+    /// masked on a blocking thread: neither the runtime nor the database waits.
+    pub async fn of_call(body: Option<String>, output: String, failed: bool) -> Self {
+        tokio::task::spawn_blocking(move || {
+            Self::mask(
+                body.as_deref(),
+                Some(&output),
+                failed.then_some(output.as_str()),
+            )
+        })
+        .await
+        // A panicked mask stores the row without its texts, never unmasked.
+        .unwrap_or_else(|error| {
+            tracing::error!("masking an API call's excerpts failed: {error}");
+            Self::default()
+        })
+    }
+}
+
+/// Rows as stored; [`Unmasked::mask`] masks their texts once the database
+/// closure that read them has returned (KT-2285).
+#[must_use]
+pub struct Unmasked<T>(T);
+
+impl Unmasked<Vec<ApiCallLog>> {
+    pub fn mask(self) -> Vec<ApiCallLog> {
+        self.0.into_iter().map(ApiCallLog::masked).collect()
+    }
+}
+
+impl Unmasked<Option<ApiCallLog>> {
+    pub fn mask(self) -> Option<ApiCallLog> {
+        self.0.map(ApiCallLog::masked)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -133,26 +196,33 @@ pub fn truncate_excerpt(s: Option<&str>) -> Option<String> {
 /// module so `learning_candidates` (0.10.0) can reuse it.
 pub use crate::core::redact::redact_secrets;
 
-/// Text stored or served from the log: URL query strings and userinfo
-/// dropped, then the name and vendor heuristics. Value-based scrubbing
-/// happened at the source; rows older than it only get this.
-fn redact_stored(text: &str) -> String {
-    crate::core::redact::redact_stored_text(text)
+impl ApiCallLog {
+    /// Text served from the log: URL query strings and userinfo dropped, then
+    /// the name and vendor heuristics. Value-based scrubbing happened at the
+    /// source; rows older than it only get this.
+    fn masked(mut self) -> Self {
+        let texts = [
+            &mut self.request_excerpt,
+            &mut self.response_excerpt,
+            &mut self.error_message,
+        ];
+        for text in texts.into_iter().flatten() {
+            if let Masked::Changed(masked) = redact_memoized(text) {
+                *text = masked.to_string();
+            }
+        }
+        self
+    }
 }
 
-/// Insert one row. Never panics — on DB errors we log and swallow so an
-/// audit-trail failure cannot abort a successful API call.
+/// Insert one row, its excerpts masked beforehand ([`Excerpts::mask`]).
 pub fn record(conn: &Connection, log: NewApiCallLog<'_>) -> rusqlite::Result<String> {
     let id = Uuid::new_v4().to_string();
-    let request_excerpt = log
-        .request_excerpt
-        .and_then(|s| truncate_excerpt(Some(&redact_stored(s))));
-    let response_excerpt = log
-        .response_excerpt
-        .and_then(|s| truncate_excerpt(Some(&redact_stored(s))));
-    let error_message = log
-        .error_message
-        .and_then(|s| truncate_excerpt(Some(&redact_stored(s))));
+    let Excerpts {
+        request: request_excerpt,
+        response: response_excerpt,
+        error: error_message,
+    } = log.excerpts;
     conn.execute(
         "INSERT INTO api_call_logs (
             id, source, project_id, run_id, disc_id, agent,
@@ -192,7 +262,10 @@ pub struct ListFilter<'a> {
 }
 
 /// List logs ordered by most recent first, capped at limit (default 100).
-pub fn list(conn: &Connection, filter: ListFilter<'_>) -> rusqlite::Result<Vec<ApiCallLog>> {
+pub fn list(
+    conn: &Connection,
+    filter: ListFilter<'_>,
+) -> rusqlite::Result<Unmasked<Vec<ApiCallLog>>> {
     let mut sql = String::from(
         "SELECT id, source, project_id, run_id, disc_id, agent,
                 plugin_slug, config_id, endpoint_path, method,
@@ -240,14 +313,14 @@ pub fn list(conn: &Connection, filter: ListFilter<'_>) -> rusqlite::Result<Vec<A
                     .as_db_str()
                     .to_string(),
                 duration_ms: row.get(12)?,
-                request_excerpt: row.get::<_, Option<String>>(13)?.map(|s| redact_stored(&s)),
-                response_excerpt: row.get::<_, Option<String>>(14)?.map(|s| redact_stored(&s)),
-                error_message: row.get::<_, Option<String>>(15)?.map(|s| redact_stored(&s)),
+                request_excerpt: row.get(13)?,
+                response_excerpt: row.get(14)?,
+                error_message: row.get(15)?,
                 called_at: row.get(16)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+    Ok(Unmasked(rows))
 }
 
 /// One endpoint that keeps failing the same way, for the plugin's spec health.
@@ -327,7 +400,7 @@ pub fn purge_older_than(conn: &Connection, days: u32) -> rusqlite::Result<usize>
 }
 
 /// Fetch one log by id. Used by the detail drawer in the UI.
-pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<ApiCallLog>> {
+pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Unmasked<Option<ApiCallLog>>> {
     conn.query_row(
         "SELECT id, source, project_id, run_id, disc_id, agent,
                 plugin_slug, config_id, endpoint_path, method,
@@ -350,14 +423,15 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<ApiCallLog>> 
                 http_status: row.get(10)?,
                 status: row.get(11)?,
                 duration_ms: row.get(12)?,
-                request_excerpt: row.get::<_, Option<String>>(13)?.map(|s| redact_stored(&s)),
-                response_excerpt: row.get::<_, Option<String>>(14)?.map(|s| redact_stored(&s)),
-                error_message: row.get::<_, Option<String>>(15)?.map(|s| redact_stored(&s)),
+                request_excerpt: row.get(13)?,
+                response_excerpt: row.get(14)?,
+                error_message: row.get(15)?,
                 called_at: row.get(16)?,
             })
         },
     )
     .optional()
+    .map(Unmasked)
 }
 
 // A quarter of audit trail is kept; older rows are purged at boot.
@@ -396,9 +470,7 @@ mod tests {
             http_status: Some(200),
             status: ApiCallStatus::Ok,
             duration_ms: 124,
-            request_excerpt: Some("body=1"),
-            response_excerpt: Some(r#"{"ok": true}"#),
-            error_message: None,
+            excerpts: Excerpts::mask(Some("body=1"), Some(r#"{"ok": true}"#), None),
         }
     }
 
@@ -461,7 +533,7 @@ mod tests {
     fn record_then_list_returns_row() {
         let conn = mkconn();
         let id = record(&conn, sample("api-test")).unwrap();
-        let rows = list(&conn, ListFilter::default()).unwrap();
+        let rows = list(&conn, ListFilter::default()).unwrap().mask();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, id);
         assert_eq!(rows[0].plugin_slug, "api-test");
@@ -480,7 +552,8 @@ mod tests {
                 ..Default::default()
             },
         )
-        .unwrap();
+        .unwrap()
+        .mask();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].plugin_slug, "api-alpha");
     }
@@ -491,7 +564,7 @@ mod tests {
         record(&conn, sample("api-alpha")).unwrap();
         let mut bad = sample("api-alpha");
         bad.status = ApiCallStatus::Error;
-        bad.error_message = Some("boom");
+        bad.excerpts = Excerpts::mask(None, None, Some("boom"));
         record(&conn, bad).unwrap();
         let rows = list(
             &conn,
@@ -500,7 +573,8 @@ mod tests {
                 ..Default::default()
             },
         )
-        .unwrap();
+        .unwrap()
+        .mask();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].error_message.as_deref(), Some("boom"));
     }
@@ -518,7 +592,8 @@ mod tests {
                 ..Default::default()
             },
         )
-        .unwrap();
+        .unwrap()
+        .mask();
         assert_eq!(rows.len(), 2);
     }
 
@@ -574,14 +649,14 @@ mod tests {
             http_status: Some(200),
             status: ApiCallStatus::Ok,
             duration_ms: 50,
-            request_excerpt: Some(
-                "Authorization: Bearer sk-real-1234567890abcdefghijklmnopqrstuvw",
+            excerpts: Excerpts::mask(
+                Some("Authorization: Bearer sk-real-1234567890abcdefghijklmnopqrstuvw"),
+                Some("ok"),
+                None,
             ),
-            response_excerpt: Some("ok"),
-            error_message: None,
         };
         record(&conn, leak).unwrap();
-        let rows = list(&conn, ListFilter::default()).unwrap();
+        let rows = list(&conn, ListFilter::default()).unwrap().mask();
         let stored = rows[0].request_excerpt.as_deref().unwrap();
         assert!(stored.contains("REDACTED"));
         assert!(!stored.contains("1234567890abcdef"));
@@ -592,13 +667,17 @@ mod tests {
         let conn = mkconn();
         let mut bad = sample("api-test");
         bad.status = ApiCallStatus::Error;
-        bad.error_message = Some(
-            "HTTP request failed: error sending request for url \
-             (https://user:pw@api.example.com/v1/items?apikey=Qk7SecretValue9&lang=fr) — \
-             {\"access_token\":\"tok-abcdefghijklmnop\"} token=rawTokenValue42",
+        bad.excerpts = Excerpts::mask(
+            None,
+            None,
+            Some(
+                "HTTP request failed: error sending request for url \
+                 (https://user:pw@api.example.com/v1/items?apikey=Qk7SecretValue9&lang=fr) — \
+                 {\"access_token\":\"tok-abcdefghijklmnop\"} token=rawTokenValue42",
+            ),
         );
         record(&conn, bad).unwrap();
-        let rows = list(&conn, ListFilter::default()).unwrap();
+        let rows = list(&conn, ListFilter::default()).unwrap().mask();
         let stored = rows[0].error_message.as_deref().unwrap();
         for secret in [
             "Qk7SecretValue9",
@@ -612,7 +691,7 @@ mod tests {
             stored.contains("https://api.example.com/v1/items"),
             "{stored}"
         );
-        let by_id = get(&conn, &rows[0].id).unwrap().unwrap();
+        let by_id = get(&conn, &rows[0].id).unwrap().mask().unwrap();
         assert_eq!(by_id.error_message.as_deref(), Some(stored));
     }
 
@@ -622,7 +701,7 @@ mod tests {
         let body = r#"{"next":"https://api.example.com/v1/items?api_key=Qk7SecretValue9","webhook":"https://user:s3cr3t@hooks.example.com/cb"}"#;
         let conn = mkconn();
         let mut log = sample("api-test");
-        log.response_excerpt = Some(body);
+        log.excerpts = Excerpts::mask(None, Some(body), None);
         let id = record(&conn, log).unwrap();
         let check = |stored: &str| {
             let parsed: serde_json::Value = serde_json::from_str(stored).expect(stored);
@@ -631,14 +710,21 @@ mod tests {
             assert!(!stored.contains("Qk7SecretValue9"), "{stored}");
             assert!(!stored.contains("s3cr3t"), "{stored}");
         };
-        check(&get(&conn, &id).unwrap().unwrap().response_excerpt.unwrap());
+        check(
+            &get(&conn, &id)
+                .unwrap()
+                .mask()
+                .unwrap()
+                .response_excerpt
+                .unwrap(),
+        );
         conn.execute(
             "UPDATE api_call_logs SET response_excerpt = ?1 WHERE id = ?2",
             params![body, id],
         )
         .unwrap();
         check(
-            &list(&conn, ListFilter::default()).unwrap()[0]
+            &list(&conn, ListFilter::default()).unwrap().mask()[0]
                 .response_excerpt
                 .clone()
                 .unwrap(),
@@ -651,9 +737,9 @@ mod tests {
         let body = r#"{"issues":[{"description":"curl -H \"X-Api-Token: Qk7SecretValue9\" https://x.example"}],"total":1}"#;
         let conn = mkconn();
         let mut log = sample("api-test");
-        log.response_excerpt = Some(body);
+        log.excerpts = Excerpts::mask(None, Some(body), None);
         let id = record(&conn, log).unwrap();
-        let written = get(&conn, &id).unwrap().unwrap();
+        let written = get(&conn, &id).unwrap().mask().unwrap();
         let stored = written.response_excerpt.unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&stored).expect(&stored);
         assert_eq!(parsed["total"], 1);
@@ -666,7 +752,7 @@ mod tests {
             params![body, id],
         )
         .unwrap();
-        let read = list(&conn, ListFilter::default()).unwrap()[0]
+        let read = list(&conn, ListFilter::default()).unwrap().mask()[0]
             .response_excerpt
             .clone()
             .unwrap();
@@ -689,8 +775,8 @@ mod tests {
             ],
         )
         .unwrap();
-        let listed = list(&conn, ListFilter::default()).unwrap();
-        let fetched = get(&conn, &id).unwrap().unwrap();
+        let listed = list(&conn, ListFilter::default()).unwrap().mask();
+        let fetched = get(&conn, &id).unwrap().mask().unwrap();
         for row in [&listed[0], &fetched] {
             for field in [
                 row.error_message.as_deref(),
@@ -716,7 +802,7 @@ mod tests {
         .unwrap();
         let deleted = purge_older_than(&conn, 30).unwrap();
         assert_eq!(deleted, 1);
-        let rows = list(&conn, ListFilter::default()).unwrap();
+        let rows = list(&conn, ListFilter::default()).unwrap().mask();
         assert!(rows.is_empty());
     }
 
@@ -724,7 +810,7 @@ mod tests {
     fn get_returns_inserted_row() {
         let conn = mkconn();
         let id = record(&conn, sample("api-test")).unwrap();
-        let row = get(&conn, &id).unwrap().unwrap();
+        let row = get(&conn, &id).unwrap().mask().unwrap();
         assert_eq!(row.id, id);
         assert_eq!(row.plugin_slug, "api-test");
     }
@@ -732,6 +818,6 @@ mod tests {
     #[test]
     fn get_returns_none_for_missing_id() {
         let conn = mkconn();
-        assert!(get(&conn, "does-not-exist").unwrap().is_none());
+        assert!(get(&conn, "does-not-exist").unwrap().mask().is_none());
     }
 }

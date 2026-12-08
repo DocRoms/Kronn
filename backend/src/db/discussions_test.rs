@@ -4583,4 +4583,82 @@ mod tests {
             serde_json::to_value(messages.iter().find(|m| m.id == "sys-failure").unwrap()).unwrap();
         assert_eq!(json["kind"], "failure");
     }
+
+    /// An agent's text quoting a credential file, marked for the redaction count.
+    fn quoting_a_credential(marker: &str) -> String {
+        let file = r#"{"mcpServers": {"github": {"env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "t0kenNotShapedLikeAVendor01"}}}}"#;
+        format!("{marker} shows:\n```json\n{file}\n```")
+    }
+
+    /// KT-2285 — a streaming checkpoint (`make_agent_stream` calls this) is
+    /// masked before the closure that stores it, which only looks it up.
+    #[tokio::test]
+    async fn a_checkpoint_is_masked_before_the_connection_is_held() {
+        use crate::core::stored_redaction::redactions_of;
+        let db = crate::db::Database::open_in_memory().unwrap();
+        db.with_conn(|conn| insert_discussion(conn, &make_discussion("d-partial")))
+            .await
+            .unwrap();
+        let marker = uuid::Uuid::new_v4().to_string();
+        let partial = quoting_a_credential(&marker);
+
+        redactions_of(&marker);
+        let provenance = (AgentType::ClaudeCode, Some("sonnet-test".to_string()));
+        checkpoint_partial_response(&db, "d-partial".into(), partial, provenance, None)
+            .await
+            .unwrap();
+        let stored: String = db
+            .with_conn(move |conn| {
+                Ok(conn.query_row(
+                    "SELECT partial_response FROM discussions WHERE id = 'd-partial'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let seen = redactions_of(&marker);
+        assert_eq!(
+            seen.inside_a_closure, 0,
+            "masked while a connection was held"
+        );
+        assert_eq!(seen.total, 1, "{seen:?}");
+        assert!(stored.contains(&marker), "{stored}");
+        assert!(!stored.contains("t0kenNotShapedLikeAVendor01"), "{stored}");
+    }
+
+    /// KT-2285 — an agent's reply is masked before the closure that inserts it.
+    #[tokio::test]
+    async fn an_agent_reply_is_masked_before_the_connection_is_held() {
+        use crate::core::stored_redaction::{redactions_of, AgentOutputAhead};
+        let db = crate::db::Database::open_in_memory().unwrap();
+        db.with_conn(|conn| insert_discussion(conn, &make_discussion("d-reply")))
+            .await
+            .unwrap();
+        let marker = uuid::Uuid::new_v4().to_string();
+        let mut reply = make_message("m-reply", MessageRole::Agent, Some(AgentType::ClaudeCode));
+        reply.content = quoting_a_credential(&marker);
+
+        redactions_of(&marker);
+        let ahead = AgentOutputAhead::mask(vec![reply.content.clone()]).await;
+        let stored: String = db
+            .with_conn(move |conn| {
+                ahead.scope(|| insert_message(conn, "d-reply", &reply))?;
+                Ok(conn.query_row(
+                    "SELECT content FROM messages WHERE id = 'm-reply'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let seen = redactions_of(&marker);
+        assert_eq!(
+            seen.inside_a_closure, 0,
+            "masked while a connection was held"
+        );
+        assert_eq!(seen.total, 1, "{seen:?}");
+        assert!(stored.contains(&marker), "{stored}");
+        assert!(!stored.contains("t0kenNotShapedLikeAVendor01"), "{stored}");
+    }
 }

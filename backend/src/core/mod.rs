@@ -114,6 +114,7 @@ pub mod seed_prune;
 pub mod session_budget;
 pub mod sse_limits;
 pub mod stack_consistency;
+pub mod stored_redaction;
 pub mod strong_confirm;
 pub mod tailscale;
 pub mod task_worker_root_marks;

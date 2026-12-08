@@ -271,6 +271,13 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workflows: a polled run (the run page, MCP `workflow_run_get` and
+  `workflow_run_status`) keeps each masked step output in a bounded memory
+  cache, off the runtime thread, instead of masking it on every read; a changed
+  output is masked again. The API call log, an agent's reply, a streaming
+  checkpoint and a step's Artifact page are masked before the database closure
+  that writes them. A running run of 5 MB kept the backend at 100-300 % CPU and
+  made other requests wait on the database (KT-2285).
 - Discussions: a row's meta line ends with « … » when it is too long, also when
   the row shows a status (« En file »). Before, the agent's name was cut
   mid-letter. Automation: on a narrow screen a Quick Prompt card shows its name

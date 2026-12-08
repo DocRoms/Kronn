@@ -5709,6 +5709,18 @@ pub fn toml_error_summary(text: &str, error: &toml::de::Error) -> String {
 mod tests {
     use super::*;
 
+    /// KT-2285 — the baseline-only value the stored-text memo tests rely on:
+    /// the structural reader keeps it, the baseline reader masks it.
+    #[test]
+    fn a_form_password_on_the_next_line_is_masked_by_the_baseline_reader_only() {
+        let text = "'a=1&password='\nhunter2Secret";
+        let structural = redact_documents(text, &stored_text, false, &|_, _, _| true).0;
+        assert!(structural.contains("hunter2Secret"), "{structural}");
+        let baseline = crate::core::baseline::redact::redact_stored_text(text);
+        assert!(!baseline.contains("hunter2Secret"), "{baseline}");
+        assert!(!redact_stored_text(text).contains("hunter2Secret"));
+    }
+
     #[test]
     fn a_url_in_escaped_json_keeps_its_closing_quote() {
         let nested = r#"{\"avatar_url\": \"https://avatars.example.com/u/1\", \"next\": \"https://api.example.com/x?token=s3cr3t\"}"#;

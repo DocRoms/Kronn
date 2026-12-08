@@ -18,6 +18,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::core::stored_redaction::{redact_agent_output_ahead, AgentOutputAhead};
 use crate::db::step_artifacts::{self, RunScope, StepArtifactFolder, StepArtifactLink};
 use crate::models::{ApiErrorCode, ApiResponse, LivePage, LivePageRevision, Workflow, WorkflowRun};
 use crate::workflows::shadow::{ShadowExecution, StepShadowComparison};
@@ -201,7 +202,8 @@ pub fn ensure(
         // (`db/discussions.rs`), not the audit pass: that one masks game code
         // naming a secret word (`ball.spin = 0.4`) and drops every URL query,
         // breaking a page the model wrote correctly.
-        Found::Complete(document) => crate::core::redact::redact_agent_output(document),
+        // Masked by the route before this transaction (KT-2285).
+        Found::Complete(document) => redact_agent_output_ahead(document).into_owned(),
         Found::None => return Err(no_artifact(ExecutionHtml::None)),
         Found::Cut(why) => return Err(no_artifact(why)),
     };
@@ -322,6 +324,40 @@ pub fn mosaic(
     Ok(out)
 }
 
+/// Masks the documents of a step's executions that have no Artifact yet (one
+/// shadow's, `""` the main one, or all) before the transaction that makes the
+/// pages (KT-2285). A failed read leaves that transaction to report it.
+async fn mask_ahead(
+    state: &AppState,
+    workflow_id: &str,
+    run_id: &str,
+    result_index: u32,
+    wanted: Option<String>,
+) -> AgentOutputAhead {
+    let (workflow_id, run_id) = (workflow_id.to_string(), run_id.to_string());
+    let documents = state
+        .db
+        .with_read_conn(move |conn| {
+            let (_, _, step) = load(conn, &workflow_id, &run_id, result_index)?;
+            let mut documents = Vec::new();
+            for execution in std::iter::once(&step.main).chain(step.shadows.iter()) {
+                let shadow_id = execution.shadow_id.as_deref().unwrap_or_default();
+                if wanted.as_deref().is_some_and(|id| id != shadow_id) {
+                    continue;
+                }
+                let made = step_artifacts::for_execution(conn, &run_id, result_index, shadow_id)?;
+                if let (None, Found::Complete(document)) =
+                    (made, shadow_artifact::find(&execution.output))
+                {
+                    documents.push(document.to_string());
+                }
+            }
+            Ok(documents)
+        })
+        .await;
+    AgentOutputAhead::mask(documents.unwrap_or_default()).await
+}
+
 /// POST /api/workflows/{id}/runs/{run_id}/step-artifacts — « Make an Artifact »
 /// from one execution, or open the one it already has. Human only.
 pub async fn make_route(
@@ -334,9 +370,11 @@ pub async fn make_route(
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
         return Json(ApiResponse::err_coded(ApiErrorCode::Validation, HUMAN_ONLY));
     }
+    let wanted = Some(request.shadow_id.clone().unwrap_or_default());
+    let ahead = mask_ahead(&state, &id, &run_id, request.result_index, wanted).await;
     let result = state
         .db
-        .with_conn(move |conn| make(conn, &id, &run_id, &request))
+        .with_conn(move |conn| ahead.scope(|| make(conn, &id, &run_id, &request)))
         .await;
     answer(result, "make the Artifact")
 }
@@ -354,9 +392,10 @@ pub async fn mosaic_route(
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
         return Json(ApiResponse::err_coded(ApiErrorCode::Validation, HUMAN_ONLY));
     }
+    let ahead = mask_ahead(&state, &id, &run_id, request.result_index, None).await;
     let result = state
         .db
-        .with_conn(move |conn| mosaic(conn, &id, &run_id, request.result_index))
+        .with_conn(move |conn| ahead.scope(|| mosaic(conn, &id, &run_id, request.result_index)))
         .await;
     answer(result, "open the renders in a mosaic")
 }
