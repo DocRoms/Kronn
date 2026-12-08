@@ -1314,6 +1314,29 @@ impl Workspace {
         hooks: Option<WorkspaceHooks>,
         base_ref: Option<&str>,
     ) -> Result<Self> {
+        Self::create_checkout(repo_path, workflow_name, run_id, hooks, base_ref, true).await
+    }
+
+    /// [`Self::create_before_hooks`] without the project's agent configs: the
+    /// caller writes its own changes first, then copies the configs they lack.
+    pub async fn create_before_hooks_without_configs(
+        repo_path: &Path,
+        workflow_name: &str,
+        run_id: &str,
+        hooks: Option<WorkspaceHooks>,
+        base_ref: Option<&str>,
+    ) -> Result<Self> {
+        Self::create_checkout(repo_path, workflow_name, run_id, hooks, base_ref, false).await
+    }
+
+    async fn create_checkout(
+        repo_path: &Path,
+        workflow_name: &str,
+        run_id: &str,
+        hooks: Option<WorkspaceHooks>,
+        base_ref: Option<&str>,
+        agent_configs: bool,
+    ) -> Result<Self> {
         let _sanitized_name = sanitize_name(workflow_name);
 
         let branch = build_branch_name(workflow_name, run_id);
@@ -1407,7 +1430,9 @@ impl Workspace {
 
         // Same agent configs as a discussion worktree, so an Agent step keeps
         // the project's MCP servers and its strict MCP config.
-        crate::core::worktree::copy_agent_configs(repo_path, &worktree_path);
+        if agent_configs {
+            crate::core::worktree::copy_agent_configs(repo_path, &worktree_path);
+        }
 
         Ok(Self {
             path: worktree_path,
@@ -1420,6 +1445,11 @@ impl Workspace {
     /// Run the after_create hook.
     pub async fn after_create(&self) -> Result<()> {
         self.run_hook("after_create").await
+    }
+
+    /// Runs the `before_remove` hook, for a checkout removed outside `cleanup`.
+    pub async fn before_remove(&self) -> Result<()> {
+        self.run_hook("before_remove").await
     }
 
     /// 0.7.0 Phase 4 — attach to a previously-created worktree. Used on

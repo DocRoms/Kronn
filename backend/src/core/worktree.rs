@@ -3315,6 +3315,22 @@ pub fn copy_agent_configs(repo_path: &Path, worktree_path: &Path) {
     }
 }
 
+/// [`copy_agent_configs`] for the configs `worktree_path` does not hold yet: a
+/// file, or a link, already at a config's path is the checkout's own and stays.
+pub fn copy_missing_agent_configs(repo_path: &Path, worktree_path: &Path) {
+    for parts in AGENT_CONFIG_FILES {
+        let relative: PathBuf = parts.iter().collect();
+        let source = repo_path.join(&relative);
+        if !source.is_file() || std::fs::symlink_metadata(worktree_path.join(&relative)).is_ok() {
+            continue;
+        }
+        match copy_agent_config(&source, worktree_path, &relative) {
+            Ok(()) => tracing::info!("Copied {} to worktree", relative.display()),
+            Err(e) => tracing::warn!("Failed to copy {} to worktree: {}", relative.display(), e),
+        }
+    }
+}
+
 /// KT-2131 — the worktree's checkout may hold a tracked link at a config path
 /// (a reviewed head, an integration branch): the copy is a fresh file renamed in
 /// place, below directories reached without following a link, never through one.
