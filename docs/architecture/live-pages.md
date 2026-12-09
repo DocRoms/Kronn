@@ -172,7 +172,7 @@ keep calling the originals.
 [src: file: backend/scripts/disc-introspection-mcp.py:8779-8794#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:741-743#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1093-1095#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:77-80#setApprovedExecIds]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:87-90#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -218,7 +218,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1236-1257#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:1588-1590#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1606-1608#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -358,7 +358,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:8929-8955#delete_run]
+[src: file: backend/src/api/workflows.rs:8991-9017#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -901,7 +901,7 @@ stored as the JSON value; if it does not parse, the step fails the same way.
 Other text is published as a string. The Exec output is scrubbed of the
 project's GitHub token before it reaches the run record or an Artifact.
 `[src: file: backend/src/workflows/exec_step.rs:61-63#MAX_PUBLISH_OUTPUT_BYTES]`
-`[src: file: backend/src/workflows/exec_step.rs:863-868#secrets]`
+`[src: file: backend/src/workflows/exec_step.rs:926-931#secrets]`
 `[src: file: backend/src/workflows/publish_page_step.rs:158-171#from_exec]`
 `[src: file: backend/src/workflows/publish_page_step.rs:186-232#exec_value]`
 
@@ -1076,10 +1076,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:20369-20558#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:21785-21827#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:22022-22064#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:21967-22037#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:20438-20627#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:21851-21893#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:22088-22130#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:22132-22202#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1158,7 +1158,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:6610-6612#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:6662-6664#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1206,7 +1206,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:6828-7024#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:6890-7086#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
@@ -1417,11 +1417,11 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:208#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:220#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1622-1627#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:1650-1655#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
-[src: file: backend/src/api/artifact_portability/import.rs:1645-1649#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:1673-1677#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by
@@ -1480,7 +1480,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:674-695#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs:1145-1188#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1238-1248#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1303-1313#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

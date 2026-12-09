@@ -15,7 +15,7 @@ only suggests enrolling (Settings › Security). Agents keep everything else.
 ## What is protected
 
 `core::strong_confirm::protection` decides, from the method and the matched route
-pattern. [src: file: backend/src/core/strong_confirm.rs:139-172#protection]
+pattern. [src: file: backend/src/core/strong_confirm.rs:159-192#protection]
 
 | Class | Routes |
 | --- | --- |
@@ -45,7 +45,7 @@ Worktrees (`server.lane_seeds_*` in `config.toml`) govern it:
 Changing any of the three is a `POST /api/config/server`, which is `ALWAYS`: it
 asks for the code whatever the setting says, so releasing the lane-seeds route
 needs the code once. A reset keeps the owner's three values.
-[src: file: backend/src/core/strong_confirm.rs:88-97#LANE_SEEDS_ROUTE]
+[src: file: backend/src/core/strong_confirm.rs:97-106#LANE_SEEDS_ROUTE]
 
 The handler's own secret check stays on top of the code. `PUT /api/projects/{id}/lane-seeds` saves nothing for a newly declared path that is, or holds (bounded walk of its tree), a secret-looking file (`.env`, a key) until the request names that seed in `confirm_secret_paths`, and refuses the save when the tree cannot be checked. The confirmation is stored per file (`lane_seeds_confirmed_json`): provisioning scans the seed again (cached by the source fingerprint) and does not copy a seed holding a secret-looking file nobody confirmed, naming it in the seeding record, until the human confirms it in the settings. The `[lane_seeds]` table of `kronn/project.toml` is only proposed (`profile_seeds`): it never seeds on its own, and adopting it is this same save.
 
@@ -66,7 +66,7 @@ code: a message, a discussion, a task link, a workflow and its runs, a page, a
 Quick Prompt, a Quick API, a Quick Exec, a skill, a profile, a directive, a
 contact. They stay behind the destructive gate of `auth_allows` (local or token),
 which is unchanged. A new `DELETE` route is open until it is added to the list on
-purpose. [src: file: backend/src/core/strong_confirm.rs:104-111#SENSITIVE_DELETES]
+purpose. [src: file: backend/src/core/strong_confirm.rs:107-114#SENSITIVE_DELETES]
 
 Checked safe and left alone: `GET /api/config/tokens` (masked),
 `GET /api/config/server`, host discovery (env names), the custom export file
@@ -76,7 +76,7 @@ Checked safe and left alone: `GET /api/config/tokens` (masked),
 `POST /api/projects/{id}/remap-path` refuse a path inside the Kronn data
 directory, equal to it, or containing it (symlinks resolved), because a project's
 commands (`projects/git.rs`, `disc_git.rs`) would otherwise read the vault from
-there. [src: file: backend/src/core/strong_confirm.rs:296-299#overlaps_data_dir]
+there. [src: file: backend/src/core/strong_confirm.rs:314-317#overlaps_data_dir]
 
 Out of scope on purpose: plugin sync writes decrypted MCP env into
 `<project>/.mcp.json`. Agents need those values to run their MCP servers; a
@@ -95,7 +95,7 @@ A protected request carries one of:
    typed, and what a download that cannot carry a code header needs. A grant
    expires after two minutes, lives in memory only (a restart ends it) and is
    burnt by the first attempt that names it, even on another call.
-   [src: file: backend/src/core/strong_confirm.rs:223-263#mint]
+   [src: file: backend/src/core/strong_confirm.rs:243-283#mint]
 3. A **bridge token** carrying either: accepted for that one action. This is the
    only exception to "refused to agents" on these routes
    (`lib.rs`, `strong_code_gate`), and only when a strong confirmation is

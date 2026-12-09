@@ -210,9 +210,9 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:127-134#validate_files]
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
-[src: file: backend/src/api/workflows.rs:1790-1862#pin_exec_script_files]
+[src: file: backend/src/api/workflows.rs:1825-1897#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1573-1610#carrying_repository]
-[src: file: backend/src/workflows/exec_step.rs:195-241#approved_script_child].
+[src: file: backend/src/workflows/exec_step.rs:254-300#approved_script_child].
 
 **Implementation note (KT-920, 0.15.0).** Templated step fields read the
 target project's profile as `{{project.<path>}}` (`project.*` is reserved).
@@ -331,7 +331,7 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:5606-5633#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs:5641-5668#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
   already does [src: file: backend/src/api/artifact_portability/import.rs:408-447#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,
@@ -464,7 +464,7 @@ Branch `archive/feat-0.13.0-portable-prototype-20260830`.
   repository/Kronn provenance. Automation groups workflows, Quick Prompts, QE
   and QA by type; Artifacts lists the project's pages. Existing portability
   levels, repository alignment states, selection and `kronn/` preview remain
-  visible [src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx:387-427#tabs]
+  visible [src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx:419-459#tabs]
   [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts:6-15#readProjectRepositoryResourcesTab]
   [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts:17-23#rememberProjectRepositoryResourcesTab].
 - The Overview shows the linked MCP count and companion repositories, and owns

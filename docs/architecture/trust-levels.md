@@ -58,7 +58,7 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   agents its steps launch (the run is on the bridge token). A room that merely
   edits a workflow never takes that workflow's level: an agent in a room with no
   level, editing a Full workflow, gets no approval from it.
-  [src: file: backend/src/api/workflows.rs:2767-2782#approve_exec_steps_by_trust]
+  [src: file: backend/src/api/workflows.rs:2802-2817#approve_exec_steps_by_trust]
 - **Storage**: `trust_settings` (one row per scope, no row = inherit), the journal
   `trust_audit_log` (migrations 278 to 282, 306 and 312), and two marks on the objects a
   level approved: `quick_execs.approved_by_trust` and the step field
@@ -218,7 +218,7 @@ reaches the route and is refused for want of a code (see below).
   a symlinked alias (a linked `$HOME`, a `KRONN_DATA_DIR` through a link) would
   leave the real directory readable. Landlock was not used: it cannot hide one
   directory and keep the rest.
-  [src: file: backend/src/core/trust_sandbox.rs:92-96#seatbelt_profile]
+  [src: file: backend/src/core/trust_sandbox.rs:97-101#seatbelt_profile]
 - What is confined: an Exec step or a Quick Exec a level approved (the
   `approved_by_trust` mark, `workflows::exec_step::confined_for_level`), a
   validation a level opened to the host (`ValidationReachLaunch::TrustHost`, the
@@ -229,7 +229,7 @@ reaches the route and is refused for want of a code (see below).
   directory or a parent as a volume is refused, `argv_reaches_protected`; every
   source is compared as written **and** with its symlinks resolved, so a worktree
   link to the data directory is caught).
-  [src: file: backend/src/api/orchestration.rs:10117-10140#launch_for_reach]
+  [src: file: backend/src/api/orchestration.rs:10135-10158#launch_for_reach]
 - A human's approval is not marked and runs as before. A mark survives only on the
   very lines a level approved: an edit of the line, or a request that forges the
   mark, drops it (`mark_line_writers`, `update_as_in`).
@@ -269,7 +269,7 @@ panel repeats it, and a raise while the vault is unprotected needs its own
 acknowledgement: the PUT answers 400 unless `acknowledged_vault_unprotected` is
 true, and the panel adds a checkbox for it. The raise still needs the TOTP proof
 when an authenticator is enrolled.
-[src: file: backend/src/core/trust_sandbox.rs:658-665#vault_protection]
+[src: file: backend/src/core/trust_sandbox.rs:998-1005#vault_protection]
 
 ## Raising a level needs a proof an agent cannot produce
 

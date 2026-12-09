@@ -262,14 +262,14 @@ cover it.
 - Kronn's Seatbelt profile denies writes to the pointer and, by a case-insensitive
   regular expression per directory, to the `.git` of the worktree and of each
   nested repository found at launch
-  ([src: file: backend/src/core/task_worker_sandbox.rs:526-527#seatbelt_profile_read_only]);
+  ([src: file: backend/src/core/task_worker_sandbox.rs:658-659#seatbelt_profile_read_only]);
   bubblewrap binds the pointer and every nested `.git` that exists at launch
   read-only
   ([src: file: backend/src/core/task_worker_sandbox.rs:607-610#bubblewrap_args_read_only]);
 - Claude's task-worker settings carry `sandbox.filesystem.denyWrite` for the
   pointer and for each existing nested `.git` (and its content), and
   `Edit/Write/MultiEdit/NotebookEdit` permission denies
-  ([src: file: backend/src/agents/runner.rs:14069-14079#claude_task_worker_settings]);
+  ([src: file: backend/src/agents/runner.rs:14098-14108#claude_task_worker_settings]);
 - the HTTP agents' write tools refuse any path with a `.git` component
   (compared without regard to case, explicitly) and a symlink to one
   ([src: file: backend/src/api/agent_workspace_tools.rs:598-603#resolve_writable_in_workspace]);

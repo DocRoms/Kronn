@@ -29,8 +29,8 @@
      kept; when the key stores cannot be read, it is moved unchanged (`0600`) and
      encrypted at the next start. Its credentials join the boot, and the notice tells the operator to
      delete the file once checked; Kronn does not delete it.
-     [src: file: backend/src/core/config.rs:580-635#set_aside_unreadable_config]
-     [src: file: backend/src/core/config.rs:1348-1360#set_aside_unreadable_config]
+     [src: file: backend/src/core/config.rs:1362-1417#set_aside_unreadable_config]
+     [src: file: backend/src/core/config.rs:1362-1374#set_aside_unreadable_config]
 - **Why we can't fix now (constraint)**: All three are deliberate KT-1007
   trade-offs against losing the key or a credential: dropping the file copy
   of the key without two durable copies, rewriting `config.toml` under a
