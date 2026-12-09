@@ -14,6 +14,7 @@ vi.mock('../../lib/api', async () => {
     quickExecs: {
       list: vi.fn().mockResolvedValue([{
         id: 'qe-1', name: 'Purge CDN', command: 'fastly', args: ['purge', '--key', 'k'],
+        variables: [], project_id: null, timeout_secs: 60, output_format: 'text',
       }]),
       pendingApprovals: vi.fn().mockResolvedValue([{ id: 'qe-1', program: 'fastly', message: '', refused: false }]),
       activate: vi.fn().mockResolvedValue({}),

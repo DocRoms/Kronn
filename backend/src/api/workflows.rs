@@ -287,15 +287,35 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
         if entry.contains("..") {
             return Err(format!("Exec allowlist « {} » : « .. » interdit.", entry));
         }
+        // KT-2212 round 13: `~` and `:` too. On Windows an 8.3 short name
+        // (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names another
+        // program than the binary Kronn compares.
         const FORBIDDEN: &[char] = &[
             ' ', '\t', '\n', '\r', ';', '|', '&', '$', '`', '>', '<', '*', '?', '(', ')', '{', '}',
-            '[', ']', '\'', '"', '\\',
+            '[', ']', '\'', '"', '\\', '~', ':',
         ];
         if entry.chars().any(|c| FORBIDDEN.contains(&c)) {
             return Err(format!(
                 "Exec allowlist « {} » : caractères spéciaux interdits. Utilisez un nom de binaire simple (ex. `npm`, `cargo`, `make`).",
                 entry
             ));
+        }
+        // KT-2212 (round 8): ASCII only. A case-insensitive disk folds some
+        // other letters to ASCII (`baſh` runs `bash` on APFS), so a name
+        // spelled with them is another program than the one it names.
+        if !entry.is_ascii() || entry.chars().any(|c| c.is_ascii_control()) {
+            return Err(format!(
+                "Exec allowlist « {} » : un nom de binaire s'écrit en caractères ASCII uniquement.",
+                entry
+            ));
+        }
+        // KT-2212 (owner decision, 5 December 2026): a wrapper or a launcher
+        // (`nice`, `timeout`, `env`, `arch`…) is never a command, for an
+        // agent or a human: it runs another program than the one it names.
+        // Every Exec command, setup command and inline source command is
+        // checked here too.
+        if let Some(refusal) = crate::api::quick_execs::wrapper_command_refusal(entry) {
+            return Err(format!("Exec allowlist « {entry} » : {refusal}."));
         }
     }
     Ok(())
@@ -1523,10 +1543,10 @@ fn validate_exec_steps_under(
                             s.name, source.alias, error
                         ));
                     }
-                    let normalized = cmd.to_ascii_lowercase();
-                    if crate::core::quick_exec::DENIED_BINARIES.contains(&normalized.as_str()) {
+                    if let Some(refusal) = crate::api::quick_execs::quick_exec_command_refusal(cmd)
+                    {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : `{}` ne peut pas être utilisé comme Quick Exec ; sélectionnez directement le binaire CLI.",
+                            "CollectApiData step « {} », source « {} »: `{}` cannot be a Quick Exec command ({refusal}); name the CLI binary itself.",
                             s.name, source.alias, cmd
                         ));
                     }
@@ -1907,6 +1927,16 @@ pub async fn exec_line_check(
         ..WorkflowStep::default()
     };
     let issues = crate::core::inline_code::classify_step(&step, false);
+    // KT-2212 — a Quick Exec line an agent wrote waits for an activation even
+    // with no run value: the form offers it, as the run asks for it.
+    if req.quick_exec && req.agent_written && issues.is_empty() {
+        if let Some(command) = step.exec_command.filter(|command| !command.is_empty()) {
+            return Json(ApiResponse::ok(ExecLineCheck {
+                unmodelled_program: Some(command.clone()),
+                covered: vec![format!("main: {command}")],
+            }));
+        }
+    }
     let covered: Vec<String> = if issues
         .iter()
         .all(|issue| issue.reason == "unmodelled_program")
@@ -2241,6 +2271,9 @@ pub async fn list_with_visibility(
                     .to_string();
                     let watch = matches!(wf.trigger, WorkflowTrigger::Watch(_))
                         .then(|| watch_statuses.remove(&wf.id).unwrap_or_default());
+                    // KT-2212 round 14 (N3): the list's count, stale phases
+                    // left out as `GET /unsafe-steps` does.
+                    let unsafe_step_count = unsafe_steps_of(&wf).len() as u32;
 
                     WorkflowSummary {
                         id: wf.id,
@@ -2251,11 +2284,7 @@ pub async fn list_with_visibility(
                         step_count: wf.steps.len() as u32,
                         misconfigured_step_count: count_misconfigured_steps(&wf.steps)
                             + count_misconfigured_steps(&wf.on_failure),
-                        unsafe_step_count: crate::core::inline_code::classify_workflow(
-                            &wf.steps,
-                            &wf.on_failure,
-                        )
-                        .len() as u32,
+                        unsafe_step_count,
                         blocker_count: Some(blocker_count),
                         human_approval_count: Some(human_approval_count),
                         enabled: wf.enabled,
@@ -2341,6 +2370,38 @@ pub async fn workflow_readiness(state: &AppState, wf: &Workflow) -> WorkflowRead
     }
 }
 
+/// The findings of [`unsafe_steps`] (`inline_code::classify_workflow`),
+/// without those of a phase whose stored command its save rules now refuse
+/// (`exec_step::stale_phases`, KT-2212 round 13): approving such a phase
+/// changes nothing, the run refuses it all the same; only an edit helps, and
+/// readiness flags it as stale (`readiness.rs`, the same filter).
+pub fn unsafe_steps_of(wf: &crate::models::Workflow) -> Vec<UnsafeExecStep> {
+    let mut findings = crate::core::inline_code::classify_workflow(&wf.steps, &wf.on_failure);
+    findings.retain(|finding| {
+        let steps = if finding.on_failure {
+            &wf.on_failure
+        } else {
+            &wf.steps
+        };
+        let Some(step) = steps.iter().find(|step| step.name == finding.step_name) else {
+            return true;
+        };
+        // The stdin a main command reads is that command's.
+        let phase = if finding.phase == "stdin" {
+            "main"
+        } else {
+            finding.phase.as_str()
+        };
+        !crate::workflows::exec_step::stale_phases(step)
+            .iter()
+            .any(|stale| {
+                stale.phase == phase
+                    && stale.source_alias.as_deref() == finding.source_alias.as_deref()
+            })
+    });
+    findings
+}
+
 /// GET /api/workflows/{id}/unsafe-steps — Exec command lines that interpolate
 /// a value into inline code, each with a suggested rewrite or the reason a
 /// manual fix is required. Read-only: nothing is applied here.
@@ -2353,9 +2414,7 @@ pub async fn unsafe_steps(
         .with_conn(move |conn| crate::db::workflows::get_workflow(conn, &id))
         .await
     {
-        Ok(Some(wf)) => Json(ApiResponse::ok(
-            crate::core::inline_code::classify_workflow(&wf.steps, &wf.on_failure),
-        )),
+        Ok(Some(wf)) => Json(ApiResponse::ok(unsafe_steps_of(&wf))),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
             "Workflow not found",
@@ -2588,6 +2647,22 @@ fn keep_only_live_trust_marks(steps: &mut [WorkflowStep], current: &[WorkflowSte
     }
 }
 
+/// At the write of a save that proved nothing, a level's mark follows the step
+/// as stored then, as `mark_line_writers_among` does at the read: an approval a
+/// level gave meanwhile stays the level's, never a human's (sandboxed, and
+/// withdrawn with the level).
+fn keep_level_marks_as_stored(steps: &mut [WorkflowStep], current: &[WorkflowStep]) {
+    for step in steps {
+        step.exec_approved_by_trust = current
+            .iter()
+            .find(|known| {
+                known.name == step.name && line_identities(known) == line_identities(step)
+            })
+            .and_then(|known| known.exec_approved_by_trust)
+            .filter(|_| step.exec_unmodelled_args_approved == Some(true));
+    }
+}
+
 /// Who last wrote each command line (KT-1017): an unchanged line keeps its
 /// writer, a changed or new one takes this save's, so a human edit
 /// re-attributes only the line it changed. Never read from the request. Only
@@ -2597,15 +2672,35 @@ pub fn mark_line_writers(
     stored: &[WorkflowStep],
     writer: WorkflowWriter,
 ) {
+    mark_line_writers_among(steps, stored, &[], writer);
+}
+
+/// [`mark_line_writers`], where `other` is the workflow's other stored list:
+/// a step a human moves from one list to the other keeps the agent's lines
+/// the agent's (KT-2212 round 17).
+pub fn mark_line_writers_among(
+    steps: &mut [WorkflowStep],
+    stored: &[WorkflowStep],
+    other: &[WorkflowStep],
+    writer: WorkflowWriter,
+) {
     for step in steps.iter_mut() {
         let known = stored.iter().find(|known| known.name == step.name);
         let known_lines = known.map(line_identities).unwrap_or_default();
+        // KT-2212 round 14 (N4): a human's explicit approval of a step a level
+        // approved (the request says `exec_approved_by_trust: false`, which a
+        // read never returns) replaces the level's mark, as `/activate` does
+        // for a Quick Exec: the step is then the human's, and a later revoke
+        // leaves it alone. A save that echoes or omits the mark keeps it.
+        let human_replaces = writer == WorkflowWriter::Human
+            && step.exec_approved_by_trust == Some(false)
+            && step.exec_unmodelled_args_approved == Some(true);
         // KT-1492: the "approved by a trust level" mark is the server's, never
         // the request's: it survives only on the very lines a level approved.
         step.exec_approved_by_trust = known
             .filter(|known| line_identities(known) == line_identities(step))
             .and_then(|known| known.exec_approved_by_trust)
-            .filter(|_| step.exec_unmodelled_args_approved == Some(true));
+            .filter(|_| step.exec_unmodelled_args_approved == Some(true) && !human_replaces);
         let mut probe = step.clone();
         probe.exec_unmodelled_args_approved = None;
         probe.exec_agent_lines = line_identities(step)
@@ -2628,8 +2723,13 @@ pub fn mark_line_writers(
             });
             let agent = if unchanged {
                 known.is_some_and(|known| crate::core::inline_code::agent_wrote_line(known, &key))
+            } else if writer == WorkflowWriter::Human {
+                // KT-2212 round 16 (B3): a line the human did not change stays
+                // the agent's when the step was renamed or copied: matched by
+                // its identity in any stored step, not only by the step name.
+                agent_line_in(stored, &key, &identity) || agent_line_in(other, &key, &identity)
             } else {
-                writer == WorkflowWriter::Agent && waiting.contains(&key)
+                waiting.contains(&key)
             };
             if agent {
                 agent_lines.push(key);
@@ -2659,8 +2759,8 @@ pub fn awaiting_approval_notice(wf: &Workflow) -> Option<String> {
         format!(
             "Étapes Exec écrites par un agent, enregistrées mais inactives : elles passent des \
              valeurs du run à un programme que Kronn ne vérifie pas seul et ne tournent pas \
-             tant qu'un humain ne les a pas activées (bouton « Activer » dans le panneau « À \
-             valider » de la page du workflow) : {}. Continuez votre travail et dites à \
+             tant qu'un humain ne les a pas activées (bouton « Activer » dans le panneau « En \
+             attente d'activation » de la page du workflow) : {}. Continuez votre travail et dites à \
              l'utilisateur qu'elles attendent son activation ; un agent ne peut pas les activer.",
             names.join(", ")
         )
@@ -2747,8 +2847,28 @@ pub async fn approve_exec_steps_by_trust(
             let tx = conn.unchecked_transaction()?;
             let mut changed = false;
             let (workflow_name, project_id) = (stored.name.clone(), stored.project_id.clone());
+            // KT-2212 (round 10): a workflow with no project is never a level's
+            // to approve, as a global Quick Exec line is not (round 6): its
+            // steps wait for a human.
+            if project_id.as_deref().is_none_or(str::is_empty) {
+                return Ok(None);
+            }
             for step in stored.steps.iter_mut().chain(stored.on_failure.iter_mut()) {
                 if !waiting(step) {
+                    continue;
+                }
+                // KT-2212 (rounds 8 and 10): a binary a human blocked from
+                // agents in the workflow's project is never a level's to
+                // approve, whatever carries it: the Exec command, its setup or
+                // an inline CollectApiData source. The step waits.
+                if crate::db::quick_execs::step_block(&tx, project_id.as_deref(), step)?.is_some() {
+                    continue;
+                }
+                // KT-2212 round 12: a step whose line names a program to run
+                // in an argument (`npm exec curl`, `find -exec x`) is never a
+                // level's: the program a level-approved step runs is always a
+                // command, the one a block names. The step waits.
+                if crate::workflows::exec_step::step_runs_an_argument_program(step) {
                     continue;
                 }
                 let subject = format!(
@@ -2814,12 +2934,49 @@ pub async fn create(
     State(state): State<AppState>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     marker: crate::core::bridge_token::AgentMark,
+    strong: crate::api::strong_confirm::Strong,
     Json(req): Json<CreateWorkflowRequest>,
-) -> Json<ApiResponse<Workflow>> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let label = agent_label(&state, &bridge, &marker).await;
     let writer = WorkflowWriter::from_caller(&bridge, &marker);
+    // KT-2212 round 17 (B3): a human's new workflow that approves a step gives
+    // that approval, as a Quick Exec's create does (KT-1496).
+    if writer == WorkflowWriter::Human && creates_an_approval(&req.steps, &req.on_failure) {
+        if let Err(refused) = strong.require(&state).await {
+            return refused;
+        }
+    }
+    create_from(state, bridge, label, writer, req)
+        .await
+        .into_response()
+}
+
+/// The body of `POST /api/workflows` once its proof, if any, is given.
+pub async fn create_from(
+    state: AppState,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    label: Option<String>,
+    writer: WorkflowWriter,
+    req: CreateWorkflowRequest,
+) -> Json<ApiResponse<Workflow>> {
     let Json(response) = create_as_labeled(state.clone(), req, writer, label).await;
     Json(finish_agent_save(&state, response, &bridge).await)
+}
+
+/// Whether a new workflow's steps carry a human's approval
+/// ([`approval_needs_proof`] over nothing stored).
+pub fn creates_an_approval(steps: &[WorkflowStep], on_failure: &[WorkflowStep]) -> bool {
+    approval_needs_proof(&[], &as_written(steps))
+        || approval_needs_proof(&[], &as_written(on_failure))
+}
+
+/// `sent` as a save writes it, its foreign fields dropped, so a route decides
+/// on the steps the write then checks again (KT-2212 round 17).
+pub fn as_written(sent: &[WorkflowStep]) -> Vec<WorkflowStep> {
+    let mut steps = sent.to_vec();
+    drop_foreign_fields(&mut steps);
+    steps
 }
 
 /// The response of a bridge-token save with the Exec steps its trust level
@@ -3683,6 +3840,7 @@ pub async fn install_autocode_issue(
             error_params: refusal.error_params,
             notice: refusal.notice,
             readiness: None,
+            error_subject: refusal.error_subject,
             connection_notes: refusal.connection_notes,
         })
     }
@@ -3714,12 +3872,135 @@ pub async fn update(
     Path(id): Path<String>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     marker: crate::core::bridge_token::AgentMark,
+    strong: crate::api::strong_confirm::Strong,
     Json(req): Json<UpdateWorkflowRequest>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let writer = WorkflowWriter::from_caller(&bridge, &marker);
+    // KT-2212 round 15 (N4), round 16 (B3): a human's save that newly approves
+    // a step holding agent lines, or replaces a trust level's mark on one, is
+    // the approval `/activate` gives a Quick Exec, so it asks for the same
+    // proof. The save is then bound to the workflow as read here: a step
+    // changed in between refuses it rather than going through unproved.
+    let mut base = None;
+    if writer == WorkflowWriter::Human && (req.steps.is_some() || req.on_failure.is_some()) {
+        let wf_id = id.clone();
+        let read = state
+            .db
+            .with_conn(move |conn| {
+                let wf = crate::db::workflows::get_workflow(conn, &wf_id)?;
+                let revision = crate::db::workflows::written_revision(conn, &wf_id)?;
+                Ok(wf.zip(revision))
+            })
+            .await;
+        match read {
+            Ok(Some((existing, revision))) => {
+                let approves =
+                    req.steps.as_deref().is_some_and(|steps| {
+                        approval_needs_proof(&existing.steps, &as_written(steps))
+                    }) || req.on_failure.as_deref().is_some_and(|steps| {
+                        approval_needs_proof(&existing.on_failure, &as_written(steps))
+                    });
+                if approves {
+                    if let Err(refused) = strong.require(&state).await {
+                        return refused;
+                    }
+                    base = Some(revision);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                return Json(ApiResponse::<Workflow>::err(format!("DB error: {e}"))).into_response()
+            }
+        }
+    }
+    let Json(response) = update_from(state, id, bridge, marker, req, base).await;
+    as_proof_refusal(response)
+}
+
+/// The body of `PUT /api/workflows/{id}` once its proof, if any, is given.
+pub async fn update_from(
+    state: AppState,
+    id: String,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
+    req: UpdateWorkflowRequest,
+    base: Option<Vec<rusqlite::types::Value>>,
 ) -> Json<ApiResponse<Workflow>> {
     let label = agent_label(&state, &bridge, &marker).await;
     let writer = WorkflowWriter::from_caller(&bridge, &marker);
-    let Json(response) = update_as_labeled(state.clone(), id, req, writer, label).await;
+    let proven = base.is_some();
+    let Json(response) = update_written(state.clone(), id, req, writer, label, base, proven).await;
+    let response = with_awaiting_notice(&state, response).await;
     Json(finish_agent_save(&state, response, &bridge).await)
+}
+
+/// The refusal of a human's approval of a step that came without the strong
+/// proof (KT-2212 round 15 N4, round 16 B3, round 17).
+pub const APPROVAL_NEEDS_PROOF: &str = "Approving an Exec step is an activation: it needs the strong confirmation. Save it from the workflow page, which asks for the code.";
+
+/// Whether a human's save of `sent` over the `stored` steps of the same list
+/// gives an approval, which needs the strong proof as any human approval of a
+/// Quick Exec does (KT-1496; KT-2212 round 17, B3): a step whose box is ticked
+/// that is not, unchanged, an approval already stored in that list (same
+/// name, same lines, approved, and not a level's mark this save replaces:
+/// [`replaces_a_level_mark`]). Whoever wrote the lines: a token-less caller on
+/// this machine counts as a human. A new step, a rename, a move to the other
+/// list, a changed line and a revoke then a re-approve all give one; an echo
+/// save gives none.
+pub fn approval_needs_proof(stored: &[WorkflowStep], sent: &[WorkflowStep]) -> bool {
+    sent.iter().any(|step| {
+        step.exec_unmodelled_args_approved == Some(true)
+            && !stored.iter().any(|known| {
+                known.name == step.name
+                    && line_identities(known) == line_identities(step)
+                    && known.exec_unmodelled_args_approved == Some(true)
+                    && !(known.exec_approved_by_trust == Some(true)
+                        && step.exec_approved_by_trust == Some(false))
+            })
+    })
+}
+
+/// Whether a stored step holds line `key` with exactly `identity`, written by
+/// an agent.
+fn agent_line_in(stored: &[WorkflowStep], key: &str, identity: &serde_json::Value) -> bool {
+    stored.iter().any(|known| {
+        crate::core::inline_code::agent_wrote_line(known, key)
+            && line_identities(known)
+                .iter()
+                .any(|(known_key, known_identity)| known_key == key && known_identity == identity)
+    })
+}
+
+/// A save's refusal for want of the strong proof, answered as
+/// `Strong::require` answers it: a 403, so the page asks for the code
+/// (KT-2212 round 16, B3).
+fn as_proof_refusal(response: ApiResponse<Workflow>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let status = if response.error_code.as_deref()
+        == Some(ApiErrorCode::StrongConfirmationRequired.as_str())
+    {
+        axum::http::StatusCode::FORBIDDEN
+    } else {
+        axum::http::StatusCode::OK
+    };
+    (status, Json(response)).into_response()
+}
+
+/// Whether `sent` replaces a trust level's mark on a stored step: the human's
+/// explicit approval (`exec_approved_by_trust: false` with the approval ticked,
+/// which a read never returns) of an unchanged step a level approved
+/// (KT-2212 round 15, N4). [`mark_line_writers`] then drops the level's mark.
+pub fn replaces_a_level_mark(stored: &[WorkflowStep], sent: &[WorkflowStep]) -> bool {
+    sent.iter().any(|step| {
+        step.exec_approved_by_trust == Some(false)
+            && step.exec_unmodelled_args_approved == Some(true)
+            && stored.iter().any(|known| {
+                known.name == step.name
+                    && known.exec_approved_by_trust == Some(true)
+                    && line_identities(known) == line_identities(step)
+            })
+    })
 }
 
 pub async fn update_as(
@@ -3732,6 +4013,28 @@ pub async fn update_as(
     update_as_labeled(state, id, req, writer, label).await
 }
 
+/// A human's save as the routes make it once `Strong::require` passed: its
+/// approvals count as proved (KT-2212 rounds 16-17, B3). Tests
+/// only; no production path saves a human's approval without the route.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn update_as_proven(
+    state: AppState,
+    id: String,
+    req: UpdateWorkflowRequest,
+) -> Json<ApiResponse<Workflow>> {
+    let Json(response) = update_written(
+        state.clone(),
+        id,
+        req,
+        WorkflowWriter::Human,
+        None,
+        None,
+        true,
+    )
+    .await;
+    Json(with_awaiting_notice(&state, response).await)
+}
+
 /// [`update_as`] naming the agent for the record of a disable it caused.
 pub async fn update_as_labeled(
     state: AppState,
@@ -3740,7 +4043,7 @@ pub async fn update_as_labeled(
     writer: WorkflowWriter,
     label: Option<String>,
 ) -> Json<ApiResponse<Workflow>> {
-    let Json(response) = update_written(state.clone(), id, req, writer, label, None).await;
+    let Json(response) = update_written(state.clone(), id, req, writer, label, None, false).await;
     Json(with_awaiting_notice(&state, response).await)
 }
 
@@ -3842,8 +4145,27 @@ pub async fn update_step(
     Path(id): Path<String>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     marker: crate::core::bridge_token::AgentMark,
+    strong: crate::api::strong_confirm::Strong,
     Json(req): Json<UpdateWorkflowStepRequest>,
-) -> Json<ApiResponse<Workflow>> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match update_step_as(state, id, bridge, marker, req, Some(&strong)).await {
+        Ok(Json(saved)) => as_proof_refusal(saved),
+        Err(refused) => *refused,
+    }
+}
+
+/// The body of `PATCH /api/workflows/:id/step`. With no `strong` (an
+/// in-process caller), a human's replacement of a level's mark is refused
+/// (KT-2212 round 15, N4); `Err` is the route's refusal for want of the proof.
+pub async fn update_step_as(
+    state: AppState,
+    id: String,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
+    req: UpdateWorkflowStepRequest,
+    strong: Option<&crate::api::strong_confirm::Strong>,
+) -> Result<Json<ApiResponse<Workflow>>, Box<axum::response::Response>> {
     let wf_id = id.clone();
     // The definition and the raw revision of every written column, read
     // together: the write is refused if any of those columns changed since.
@@ -3858,12 +4180,12 @@ pub async fn update_step(
     {
         Ok(Some(read)) => read,
         Ok(None) => {
-            return Json(ApiResponse::err_coded(
+            return Ok(Json(ApiResponse::err_coded(
                 ApiErrorCode::NotFound,
                 "Workflow not found",
-            ))
+            )))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {}", e)))),
     };
     #[cfg(any(test, feature = "test-support"))]
     before_write_hook::pause(&format!("{id}#step-read")).await;
@@ -3872,19 +4194,31 @@ pub async fn update_step(
     } else {
         (existing.steps, "steps")
     };
+    let stored = list.clone();
     let steps = match patch_step(list, &req) {
         Ok(steps) => steps,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Ok(Json(ApiResponse::err(e))),
     };
+    let writer = WorkflowWriter::from_caller(&bridge, &marker);
+    // KT-2212 rounds 15-17: a human's new approval of a step asks for the
+    // proof here too; the save is already
+    // bound to `base`, the workflow as read above.
+    let mut proven = false;
+    if writer == WorkflowWriter::Human && approval_needs_proof(&stored, &as_written(&steps)) {
+        if let Some(strong) = strong {
+            strong.require(&state).await.map_err(Box::new)?;
+            proven = true;
+        }
+    }
     let update: UpdateWorkflowRequest =
         match serde_json::from_value(serde_json::json!({ key: steps })) {
             Ok(update) => update,
-            Err(e) => return Json(ApiResponse::err(format!("Invalid step: {e}"))),
+            Err(e) => return Ok(Json(ApiResponse::err(format!("Invalid step: {e}")))),
         };
     let label = agent_label(&state, &bridge, &marker).await;
-    let writer = WorkflowWriter::from_caller(&bridge, &marker);
-    let Json(response) = update_written(state.clone(), id, update, writer, label, Some(base)).await;
-    Json(with_awaiting_notice(&state, response).await)
+    let Json(response) =
+        update_written(state.clone(), id, update, writer, label, Some(base), proven).await;
+    Ok(Json(with_awaiting_notice(&state, response).await))
 }
 
 #[cfg(all(test, feature = "full-tests"))]
@@ -3911,6 +4245,10 @@ async fn update_written(
     label: Option<String>,
     // A step PATCH's base: the save is refused if any written column changed.
     expected_revision: Option<Vec<rusqlite::types::Value>>,
+    // KT-2212 round 15 (N4): the route asked for and got the strong proof for
+    // a human's replacement of a trust level's mark. Without it such a save is
+    // refused, so no in-process caller replaces a mark unproved.
+    replacement_proven: bool,
 ) -> Json<ApiResponse<Workflow>> {
     let wf_id = id.clone();
     let existing = match state
@@ -3993,12 +4331,32 @@ async fn update_written(
             crate::workflows::shadow::keep_stored_shadows(on_failure, &existing.on_failure);
         }
     }
+    // KT-2212 rounds 15-17: a human's new approval of a step (or of a level's
+    // mark) is the approval `/activate` gives, so it needs the strong proof the
+    // route asked for; decided on this
+    // read, the one the write goes through. The routes answer it as a 403.
+    if writer == WorkflowWriter::Human && !replacement_proven {
+        let approves = req
+            .steps
+            .as_deref()
+            .is_some_and(|steps| approval_needs_proof(&existing.steps, steps))
+            || req
+                .on_failure
+                .as_deref()
+                .is_some_and(|steps| approval_needs_proof(&existing.on_failure, steps));
+        if approves {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::StrongConfirmationRequired,
+                APPROVAL_NEEDS_PROOF,
+            ));
+        }
+    }
     if let Some(steps) = req.steps.as_mut() {
-        mark_line_writers(steps, &existing.steps, writer);
+        mark_line_writers_among(steps, &existing.steps, &existing.on_failure, writer);
         clear_stale_approvals(steps);
     }
     if let Some(on_failure) = req.on_failure.as_mut() {
-        mark_line_writers(on_failure, &existing.on_failure, writer);
+        mark_line_writers_among(on_failure, &existing.on_failure, &existing.steps, writer);
         clear_stale_approvals(on_failure);
     }
 
@@ -4205,6 +4563,8 @@ async fn update_written(
         }
     }
 
+    // A human save that proved nothing may only write approvals still stored.
+    let unproved_human = writer == WorkflowWriter::Human && !replacement_proven;
     let refs_changed = req.refs.is_some() || req.project_id.is_some();
     let mut updated = Workflow {
         refs: req.refs.unwrap_or(existing.refs),
@@ -4343,6 +4703,25 @@ async fn update_written(
             if let Some(current) = crate::db::workflows::get_workflow(conn, &w.id)? {
                 keep_only_live_trust_marks(&mut w.steps, &current.steps);
                 keep_only_live_trust_marks(&mut w.on_failure, &current.on_failure);
+                // KT-2212 round 17: an approval withdrawn since the read (a
+                // revoke) is not written back, and one a level gave since stays
+                // the level's. An agent's save keeps only the human approvals
+                // stored now; a human's unproved save that still sends a
+                // withdrawn one is refused as a change since its read.
+                if by_agent {
+                    keep_human_approvals(&mut w.steps, &current.steps);
+                    keep_human_approvals(&mut w.on_failure, &current.on_failure);
+                }
+                if by_agent || unproved_human {
+                    keep_level_marks_as_stored(&mut w.steps, &current.steps);
+                    keep_level_marks_as_stored(&mut w.on_failure, &current.on_failure);
+                }
+                if unproved_human
+                    && (approval_needs_proof(&current.steps, &w.steps)
+                        || approval_needs_proof(&current.on_failure, &w.on_failure))
+                {
+                    return Ok((None, w));
+                }
             }
             let saved = if by_agent {
                 crate::db::workflows::update_workflow_as_agent(conn, &w)?
@@ -5919,8 +6298,18 @@ async fn import_workflow_written(
     let mut qes_to_insert: Vec<QuickExec> =
         Vec::with_capacity(envelope.referenced_quick_execs.len());
     for mut qe in envelope.referenced_quick_execs {
+        // KT-2212 — every approval is this instance's, never the file's, and a
+        // bundled Quick Exec passes the checks of a create (no shell).
         qe.unmodelled_args_approved = None;
-        qe.agent_written = by_agent.then_some(true);
+        qe.approved_by_trust = None;
+        qe.agent_written = crate::api::quick_execs::imported_mark(by_agent, qe.agent_written);
+        qe.command = qe.command.trim().to_string();
+        if let Err(error) = crate::api::quick_execs::validate_saved(&qe) {
+            return Json(ApiResponse::err(format!(
+                "Quick Exec `{}`: {error}",
+                qe.name
+            )));
+        }
         if let Some(error) = crate::core::inline_code::quick_exec_validation_error(
             &qe.name,
             &qe.command,
@@ -6221,6 +6610,7 @@ async fn import_workflow_written(
     let qps = qps_to_insert;
     let qas = qas_to_insert;
     let qes = qes_to_insert;
+    let announced = qes.clone();
     let imported_pages = pages_to_insert;
     let rebind_project = req.project_id.clone();
     let root_id_for_return = root_new_id;
@@ -6322,6 +6712,18 @@ async fn import_workflow_written(
             }
             for qe in &qes {
                 crate::db::quick_execs::insert_quick_exec(conn, qe)?;
+                crate::core::resource_refs::disable_workflows_naming(
+                    conn,
+                    "qe",
+                    &qe.id,
+                    &[crate::core::repository_resources::ascii_slug(&qe.name)],
+                    AutoDisableReason::Imported,
+                    "import",
+                    &format!(
+                        "Quick Exec « {} » created by import (shadows a shared reference)",
+                        qe.name
+                    ),
+                )?;
             }
             let mut root_out: Option<Workflow> = None;
             let bundle_name = prepared
@@ -6379,6 +6781,18 @@ async fn import_workflow_written(
         .await
     {
         Ok((w, connection_notes)) => {
+            // KT-2212 — each bundled Quick Exec an agent imported waits for a
+            // human: its activation card goes to the agent's room, as for a
+            // Quick Exec the agent saves itself.
+            for qe in &announced {
+                crate::api::quick_execs::announce_to_caller(
+                    &state,
+                    bridge.as_ref(),
+                    marker.as_ref(),
+                    qe,
+                )
+                .await;
+            }
             let notice = missing_notice
                 .into_iter()
                 .chain(connection_notes.iter().map(|note| note.message.clone()))
@@ -10862,11 +11276,11 @@ mod tests {
         // Approved by a human, then an agent touches one other line each time.
         let mut approved = vec![step.clone()];
         approved[0].exec_unmodelled_args_approved = Some(true);
-        let Json(ok) = update_as(
+        // KT-2212 round 16 (B3): the route's proved save.
+        let Json(ok) = update_as_proven(
             state.clone(),
             saved.id.clone(),
             serde_json::from_value(serde_json::json!({"steps": approved})).unwrap(),
-            WorkflowWriter::Human,
         )
         .await;
         let approved_step = ok.data.unwrap().steps[0].clone();
@@ -11037,6 +11451,7 @@ mod tests {
             setup_args: vec![],
             agent_written: false,
             declared_scripts: declared,
+            quick_exec: false,
         };
         let pinned = exec_line_check(Json(check(vec!["tool.py".into()])))
             .await
@@ -11046,6 +11461,252 @@ mod tests {
         assert!(pinned.covered.is_empty());
         let unpinned = exec_line_check(Json(check(vec![]))).await.0.data.unwrap();
         assert_eq!(unpinned.covered, vec!["main: python3"]);
+    }
+
+    /// KT-2212 round 17 — a revoke that lands between a human's unproved echo
+    /// save's read and its write is not undone by that save: it is refused as
+    /// a change since its read, and the step stays revoked.
+    #[tokio::test]
+    async fn a_revoke_during_an_echo_save_is_not_written_back() {
+        let state = agent_state();
+        let request: CreateWorkflowRequest = serde_json::from_value(serde_json::json!({
+            "name": "echo", "project_id": null, "trigger": {"type": "Manual"},
+            "exec_allowlist": ["aws"],
+            "steps": [{"name": "plan", "step_type": {"type": "Exec"},
+                       "exec_command": "aws",
+                       "exec_args": ["s3", "ls", "{{x}}"],
+                       "exec_unmodelled_args_approved": true}]
+        }))
+        .unwrap();
+        // An agent's line, which a human approved with the proof: a revoke
+        // leaves it waiting.
+        let Json(created) = create_as(state.clone(), request, WorkflowWriter::Agent).await;
+        let saved = created.data.expect("saved");
+        let mut approved = saved.steps.clone();
+        approved[0].exec_unmodelled_args_approved = Some(true);
+        let Json(by_human) = update_as_proven(
+            state.clone(),
+            saved.id.clone(),
+            serde_json::from_value(serde_json::json!({ "steps": approved })).unwrap(),
+        )
+        .await;
+        let wf = by_human.data.expect("approved");
+        assert_eq!(wf.steps[0].exec_unmodelled_args_approved, Some(true));
+        let steps = |approved: Option<bool>| -> UpdateWorkflowRequest {
+            let mut steps = wf.steps.clone();
+            steps[0].exec_unmodelled_args_approved = approved;
+            serde_json::from_value(serde_json::json!({ "steps": steps })).unwrap()
+        };
+        let (reached, resume) = before_write_hook::arm(&wf.id);
+        let echo = tokio::spawn(update_as(
+            state.clone(),
+            wf.id.clone(),
+            steps(Some(true)),
+            WorkflowWriter::Human,
+        ));
+        reached.notified().await;
+        let Json(revoke) = update_as(
+            state.clone(),
+            wf.id.clone(),
+            steps(Some(false)),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert!(revoke.success, "{:?}", revoke.error);
+        resume.notify_one();
+        let Json(echo) = echo.await.unwrap();
+        assert!(!echo.success, "the echo save wrote the approval back");
+        assert_eq!(
+            echo.error_code.as_deref(),
+            Some(ApiErrorCode::Conflict.as_str())
+        );
+        let id = wf.id.clone();
+        let stored = state
+            .db
+            .with_conn(move |conn| crate::db::workflows::get_workflow(conn, &id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(stored.steps[0].exec_unmodelled_args_approved, Some(true));
+    }
+
+    /// A human-approved agent line, for the write-time race tests.
+    async fn approved_agent_line(state: &AppState) -> Workflow {
+        let request: CreateWorkflowRequest = serde_json::from_value(serde_json::json!({
+            "name": "race", "project_id": null, "trigger": {"type": "Manual"},
+            "exec_allowlist": ["aws"],
+            "steps": [{"name": "plan", "step_type": {"type": "Exec"},
+                       "exec_command": "aws",
+                       "exec_args": ["s3", "ls", "{{x}}"]}]
+        }))
+        .unwrap();
+        let Json(created) = create_as(state.clone(), request, WorkflowWriter::Agent).await;
+        let saved = created.data.expect("saved");
+        let mut approved = saved.steps.clone();
+        approved[0].exec_unmodelled_args_approved = Some(true);
+        let Json(by_human) = update_as_proven(
+            state.clone(),
+            saved.id.clone(),
+            serde_json::from_value(serde_json::json!({ "steps": approved })).unwrap(),
+        )
+        .await;
+        let wf = by_human.data.expect("approved");
+        assert_eq!(wf.steps[0].exec_unmodelled_args_approved, Some(true));
+        wf
+    }
+
+    fn steps_request(steps: &[WorkflowStep]) -> UpdateWorkflowRequest {
+        serde_json::from_value(serde_json::json!({ "steps": steps })).unwrap()
+    }
+
+    async fn stored_workflow(state: &AppState, id: &str) -> Workflow {
+        let id = id.to_string();
+        state
+            .db
+            .with_conn(move |conn| crate::db::workflows::get_workflow(conn, &id))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn write_steps(state: &AppState, mut wf: Workflow, steps: Vec<WorkflowStep>) {
+        wf.steps = steps;
+        state
+            .db
+            .with_conn(move |conn| crate::db::workflows::update_workflow(conn, &wf))
+            .await
+            .unwrap();
+    }
+
+    /// A human save that sends no withdrawn approval (it revokes too) is
+    /// written, whatever was withdrawn since its read.
+    #[tokio::test]
+    async fn a_save_sending_no_withdrawn_approval_is_written() {
+        let state = agent_state();
+        let wf = approved_agent_line(&state).await;
+        let mut revoked = wf.steps.clone();
+        revoked[0].exec_unmodelled_args_approved = Some(false);
+        let (reached, resume) = before_write_hook::arm(&wf.id);
+        let first = tokio::spawn(update_as(
+            state.clone(),
+            wf.id.clone(),
+            steps_request(&revoked),
+            WorkflowWriter::Human,
+        ));
+        reached.notified().await;
+        let Json(other) = update_as(
+            state.clone(),
+            wf.id.clone(),
+            steps_request(&revoked),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert!(other.success, "{:?}", other.error);
+        resume.notify_one();
+        let Json(first) = first.await.unwrap();
+        assert!(first.success, "{:?}", first.error);
+    }
+
+    /// A level's mark withdrawn during a human's echo save is stripped from
+    /// that save, as before, not refused.
+    #[tokio::test]
+    async fn a_level_mark_withdrawn_during_an_echo_save_is_stripped() {
+        let state = agent_state();
+        let wf = approved_agent_line(&state).await;
+        let mut by_level = wf.steps.clone();
+        by_level[0].exec_approved_by_trust = Some(true);
+        write_steps(&state, wf.clone(), by_level.clone()).await;
+        let (reached, resume) = before_write_hook::arm(&wf.id);
+        let echo = tokio::spawn(update_as(
+            state.clone(),
+            wf.id.clone(),
+            steps_request(&by_level),
+            WorkflowWriter::Human,
+        ));
+        reached.notified().await;
+        let mut withdrawn = by_level.clone();
+        withdrawn[0].exec_approved_by_trust = None;
+        withdrawn[0].exec_unmodelled_args_approved = None;
+        write_steps(&state, stored_workflow(&state, &wf.id).await, withdrawn).await;
+        resume.notify_one();
+        let Json(echo) = echo.await.unwrap();
+        assert!(echo.success, "{:?}", echo.error);
+        let stored = stored_workflow(&state, &wf.id).await;
+        assert_ne!(stored.steps[0].exec_approved_by_trust, Some(true));
+        assert_ne!(stored.steps[0].exec_unmodelled_args_approved, Some(true));
+    }
+
+    /// A human's revoke that lands during an agent's save is not written back
+    /// by it: the agent's save keeps only the approvals stored at its write.
+    #[tokio::test]
+    async fn a_revoke_during_an_agent_save_is_not_written_back() {
+        let state = agent_state();
+        let wf = approved_agent_line(&state).await;
+        let (reached, resume) = before_write_hook::arm(&wf.id);
+        let by_agent = tokio::spawn(update_as(
+            state.clone(),
+            wf.id.clone(),
+            steps_request(&wf.steps),
+            WorkflowWriter::Agent,
+        ));
+        reached.notified().await;
+        let mut revoked = wf.steps.clone();
+        revoked[0].exec_unmodelled_args_approved = Some(false);
+        let Json(revoke) = update_as(
+            state.clone(),
+            wf.id.clone(),
+            steps_request(&revoked),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert!(revoke.success, "{:?}", revoke.error);
+        resume.notify_one();
+        let Json(by_agent) = by_agent.await.unwrap();
+        assert!(by_agent.success, "{:?}", by_agent.error);
+        let stored = stored_workflow(&state, &wf.id).await;
+        assert_ne!(stored.steps[0].exec_unmodelled_args_approved, Some(true));
+    }
+
+    /// A level's approval that lands during an agent's save (or a human's
+    /// echo save) stays the level's: never written back as a human approval.
+    #[tokio::test]
+    async fn a_level_approval_during_a_save_stays_the_levels() {
+        for writer in [WorkflowWriter::Agent, WorkflowWriter::Human] {
+            let state = agent_state();
+            let wf = approved_agent_line(&state).await;
+            let mut read = wf.steps.clone();
+            if writer == WorkflowWriter::Agent {
+                // The agent saves the line while it still waits.
+                read[0].exec_unmodelled_args_approved = None;
+                write_steps(&state, wf.clone(), read.clone()).await;
+            }
+            let (reached, resume) = before_write_hook::arm(&wf.id);
+            let save = tokio::spawn(update_as(
+                state.clone(),
+                wf.id.clone(),
+                steps_request(&read),
+                writer,
+            ));
+            reached.notified().await;
+            let mut by_level = read.clone();
+            by_level[0].exec_unmodelled_args_approved = Some(true);
+            by_level[0].exec_approved_by_trust = Some(true);
+            write_steps(&state, stored_workflow(&state, &wf.id).await, by_level).await;
+            resume.notify_one();
+            let Json(save) = save.await.unwrap();
+            assert!(save.success, "{writer:?}: {:?}", save.error);
+            let stored = stored_workflow(&state, &wf.id).await;
+            assert_eq!(
+                stored.steps[0].exec_unmodelled_args_approved,
+                Some(true),
+                "{writer:?}: the level's approval was lost"
+            );
+            assert_eq!(
+                stored.steps[0].exec_approved_by_trust,
+                Some(true),
+                "{writer:?}: the level's approval became a human's"
+            );
+        }
     }
 
     /// An agent's Exec line with run values is saved, marked and named in the
@@ -11075,7 +11736,14 @@ mod tests {
             own_sessions: Vec::new(),
             full_access: false,
         }));
-        let Json(by_bridge) = create(State(state.clone()), bridge, None, Json(request())).await;
+        let Json(by_bridge) = create_from(
+            state.clone(),
+            bridge,
+            Some(AN_AGENT.into()),
+            WorkflowWriter::Agent,
+            request(),
+        )
+        .await;
         let Json(by_tools) = create_as(state.clone(), request(), WorkflowWriter::Agent).await;
         for response in [by_bridge, by_tools] {
             assert!(response.success, "{:?}", response.error);
@@ -11099,11 +11767,20 @@ mod tests {
 
             let mut approved = saved.steps.clone();
             approved[0].exec_unmodelled_args_approved = Some(true);
-            let Json(by_human) = update_as(
+            // KT-2212 round 16 (B3): unproved, a human's approval of the
+            // agent's line is refused; the route's proved save takes it.
+            let Json(unproved) = update_as(
+                state.clone(),
+                saved.id.clone(),
+                serde_json::from_value(serde_json::json!({"steps": approved.clone()})).unwrap(),
+                WorkflowWriter::Human,
+            )
+            .await;
+            assert_eq!(unproved.error.as_deref(), Some(APPROVAL_NEEDS_PROOF));
+            let Json(by_human) = update_as_proven(
                 state.clone(),
                 saved.id.clone(),
                 serde_json::from_value(serde_json::json!({"steps": approved})).unwrap(),
-                WorkflowWriter::Human,
             )
             .await;
             assert!(by_human.success, "{:?}", by_human.error);
@@ -11159,7 +11836,14 @@ mod tests {
             own_sessions: Vec::new(),
             full_access: false,
         }));
-        let Json(by_bridge) = create(State(state.clone()), bridge, None, Json(request())).await;
+        let Json(by_bridge) = create_from(
+            state.clone(),
+            bridge,
+            Some(AN_AGENT.into()),
+            WorkflowWriter::Agent,
+            request(),
+        )
+        .await;
         let Json(by_tools) = create_as(state.clone(), request(), WorkflowWriter::Agent).await;
         for response in [by_bridge, by_tools] {
             assert!(response.success, "{:?}", response.error);
@@ -11205,11 +11889,12 @@ mod tests {
             own_sessions: Vec::new(),
             full_access: false,
         }));
-        let Json(by_bridge) = create(
-            State(state.clone()),
+        let Json(by_bridge) = create_from(
+            state.clone(),
             bridge.clone(),
-            None,
-            Json(request(vec!["plan", "{{x}}"])),
+            Some(AN_AGENT.into()),
+            WorkflowWriter::Agent,
+            request(vec!["plan", "{{x}}"]),
         )
         .await;
         let pending = |response: &ApiResponse<Workflow>| {
@@ -11234,11 +11919,12 @@ mod tests {
             pending(&by_tools),
             "the agent tools cannot approve: it waits"
         );
-        let Json(by_human) = create(
-            State(state.clone()),
+        let Json(by_human) = create_from(
+            state.clone(),
             None,
             None,
-            Json(request(vec!["plan", "{{x}}"])),
+            WorkflowWriter::Human,
+            request(vec!["plan", "{{x}}"]),
         )
         .await;
         assert!(by_human.success, "{:?}", by_human.error);
@@ -11264,12 +11950,13 @@ mod tests {
             kept.data.unwrap().steps[0].exec_unmodelled_args_approved,
             Some(true)
         );
-        let Json(changed) = crate::api::workflows::update(
-            State(state.clone()),
-            Path(id),
+        let Json(changed) = crate::api::workflows::update_from(
+            state.clone(),
+            id,
             bridge,
             None,
-            Json(update(vec!["apply", "{{x}}"], "renamed")),
+            update(vec!["apply", "{{x}}"], "renamed"),
+            None,
         )
         .await;
         assert!(
@@ -11295,14 +11982,15 @@ mod tests {
         };
         let source = |variables: serde_json::Value| serde_json::json!([{"alias": "news", "quick_api_id": "qa-news", "variables": variables}]);
         for name in ["time.now", "run.id", "now"] {
-            let Json(declared) = create(
-                State(state.clone()),
+            let Json(declared) = create_from(
+                state.clone(),
                 None,
                 None,
-                Json(request(
+                WorkflowWriter::Human,
+                request(
                     serde_json::json!([{"name": name, "label": "x", "placeholder": ""}]),
                     source(serde_json::json!({})),
-                )),
+                ),
             )
             .await;
             assert!(!declared.success, "{name}");
@@ -11310,14 +11998,15 @@ mod tests {
                 declared.error.unwrap_or_default().contains("réservé"),
                 "{name}"
             );
-            let Json(sourced) = create(
-                State(state.clone()),
+            let Json(sourced) = create_from(
+                state.clone(),
                 None,
                 None,
-                Json(request(
+                WorkflowWriter::Human,
+                request(
                     serde_json::json!([]),
                     source(serde_json::json!({name: "x"})),
-                )),
+                ),
             )
             .await;
             assert!(!sourced.success, "source variable {name}");
@@ -11390,6 +12079,7 @@ mod tests {
                     .unwrap_or_default(),
                 agent_written: agent,
                 declared_scripts: vec![],
+                quick_exec: false,
             };
             async move { exec_line_check(Json(req)).await.0.data.unwrap().covered }
         };
@@ -11411,6 +12101,7 @@ mod tests {
             setup_args: vec![],
             agent_written: false,
             declared_scripts: vec![],
+            quick_exec: false,
         };
         assert!(exec_line_check(Json(human_shape))
             .await
@@ -11432,6 +12123,7 @@ mod tests {
             setup_args: vec![],
             agent_written: true,
             declared_scripts: vec![],
+            quick_exec: false,
         };
         assert_eq!(
             exec_line_check(Json(agent_shape))
@@ -11442,6 +12134,33 @@ mod tests {
                 .covered,
             vec!["main: bash"]
         );
+    }
+
+    /// KT-2212: the Quick Exec form offers the activation of a static line an
+    /// agent wrote; a workflow step's static agent line needs none (enabling
+    /// the workflow is its human gate), nor does a human's Quick Exec line.
+    #[tokio::test]
+    async fn the_quick_exec_form_offers_the_activation_of_an_agent_s_static_line() {
+        let check = |agent_written: bool, quick_exec: bool| async move {
+            exec_line_check(Json(ExecLineCheckRequest {
+                command: "python3".into(),
+                args: vec!["-c".into(), "print(1)".into()],
+                stdin: None,
+                setup_command: None,
+                setup_args: vec![],
+                agent_written,
+                declared_scripts: vec![],
+                quick_exec,
+            }))
+            .await
+            .0
+            .data
+            .unwrap()
+            .covered
+        };
+        assert_eq!(check(true, true).await, vec!["main: python3"]);
+        assert!(check(true, false).await.is_empty());
+        assert!(check(false, true).await.is_empty());
     }
 
     /// The editor offers the approval for a stdin-only line too.
@@ -11456,6 +12175,7 @@ mod tests {
                 setup_args: vec![],
                 agent_written: false,
                 declared_scripts: vec![],
+                quick_exec: false,
             };
             async move {
                 exec_line_check(Json(req))
@@ -11607,6 +12327,18 @@ mod tests {
         assert!(err.contains("vide"), "got: {}", err);
     }
 
+    /// KT-2212 (round 8 review) — an Exec command and an allowlist entry are
+    /// ASCII: `baſh` (APFS folds `ſ` to `s`, so it runs `bash`) is refused.
+    #[test]
+    fn validate_exec_step_rejects_a_command_outside_ascii() {
+        assert!(validate_exec_allowlist(&["ba\u{17f}h".into()]).is_err());
+        assert!(validate_exec_allowlist(&["\u{212a}ubectl".into()]).is_err());
+        assert!(validate_exec_allowlist(&["npm".into(), "g++-13".into()]).is_ok());
+        let chain = vec![mk_exec_step("run", Some("ba\u{17f}h"), vec!["x"], None)];
+        let err = validate_exec_steps(&chain, &["ba\u{17f}h".into()]).unwrap_err();
+        assert!(err.contains("ASCII"), "got: {err}");
+    }
+
     #[test]
     fn validate_exec_step_rejects_command_not_in_allowlist() {
         let chain = vec![mk_exec_step("run", Some("rm"), vec!["-rf", "/"], None)];
@@ -11673,7 +12405,10 @@ mod tests {
             .command = "bash".into();
         let error = validate_exec_steps(&[shell], &["bash".into()])
             .expect_err("shell binaries must fail at save time");
-        assert!(error.contains("ne peut pas être utilisé"), "got: {error}");
+        assert!(
+            error.contains("cannot be a Quick Exec command"),
+            "got: {error}"
+        );
         let error = validate_exec_steps(&[collect], &[]).expect_err("missing allowlist must fail");
         assert!(
             error.contains("aws") && error.contains("allowlist"),

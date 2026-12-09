@@ -53,6 +53,51 @@ describe('UnmodelledApproval', () => {
     expect(screen.getByText('exec.unmodelledCovers:main: aws · setup: terraform')).toBeDefined();
   });
 
+  it('asks the check for a Quick Exec line, so an agent\'s static line can be activated (KT-2212)', async () => {
+    execLineCheck.mockResolvedValue({ unmodelled_program: 'python3', covered: ['main: python3'] });
+    render(
+      <UnmodelledApproval
+        command="python3" args={['-c', 'print(1)']} agentWritten quickExec
+        approved={false} onChange={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(execLineCheck).toHaveBeenCalledWith({
+      command: 'python3', args: ['-c', 'print(1)'], agent_written: true, quick_exec: true,
+    }));
+    expect(await screen.findByRole('checkbox')).toBeDefined();
+    // The decision is about running this code, not about run values (C3).
+    expect(screen.getByText('exec.approvalNeededCode:python3')).toBeDefined();
+    expect(screen.getByText('exec.codeApprove:python3')).toBeDefined();
+    expect(screen.queryByText('exec.unmodelledApprove:python3')).toBeNull();
+  });
+
+  // KT-2212 (S-1) — a run value in an agent's line changes nothing: it is the
+  // agent's code all the same, a dummy `{{x}}` beside it included.
+  it('keeps the code wording for an agent Quick Exec line that takes run values', async () => {
+    execLineCheck.mockResolvedValue({ unmodelled_program: 'python3', covered: ['main: python3'] });
+    render(
+      <UnmodelledApproval
+        command="python3" args={['-c', 'print(1)', '{{x}}']} agentWritten quickExec
+        approved onChange={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('exec.approvalGivenCode:python3')).toBeDefined();
+    expect(screen.getByText('exec.codeApprove:python3')).toBeDefined();
+    expect(screen.queryByText('exec.approvalGiven:python3')).toBeNull();
+  });
+
+  it('keeps the run-values wording for a human\'s Quick Exec line that takes run values', async () => {
+    execLineCheck.mockResolvedValue({ unmodelled_program: 'aws', covered: ['main: aws'] });
+    render(
+      <UnmodelledApproval
+        command="aws" args={['logs', '{{query_id}}']} quickExec
+        approved onChange={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('exec.approvalGiven:aws')).toBeDefined();
+    expect(screen.queryByText('exec.codeApprove:aws')).toBeNull();
+  });
+
   it('drops a stored approval once no line needs it', async () => {
     execLineCheck.mockResolvedValue({ unmodelled_program: null, covered: [] });
     const onChange = vi.fn();

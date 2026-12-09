@@ -758,6 +758,44 @@ pub const DENIED_BINARIES: &[&str] = &[
     "ruby",
 ];
 
+/// The suffixes Windows runs a program by without naming them (PATHEXT's
+/// defaults), lower case. One list for [`program_binary`] and the classifier's
+/// `argv_roles::normalize_command` (KT-2212 round 13: `npm.cmd` is `npm`).
+pub const WINDOWS_PROGRAM_EXTENSIONS: [&str; 4] = [".exe", ".cmd", ".bat", ".com"];
+
+/// The binary a command runs, as Kronn compares programs (KT-2212): trimmed,
+/// ASCII-lowercased, without a trailing `.exe`, `.cmd`, `.bat` or `.com`.
+/// `Bash`, `BASH.exe` and `bash` are one binary. No directory is stripped and
+/// no link on PATH is resolved (`python3` and `python3.12` are two binaries).
+/// Trailing dots and spaces go first (KT-2212 round 12): Win32 drops them, so
+/// `bash.exe.` runs `bash.exe`.
+pub fn program_binary(command: &str) -> String {
+    let lower = command
+        .trim()
+        .trim_end_matches(['.', ' '])
+        .to_ascii_lowercase();
+    if lower.is_empty() {
+        return command.trim().to_ascii_lowercase();
+    }
+    for extension in WINDOWS_PROGRAM_EXTENSIONS {
+        if let Some(stem) = lower.strip_suffix(extension) {
+            if !stem.is_empty() {
+                return stem.to_owned();
+            }
+        }
+    }
+    lower
+}
+
+/// Whether `command` names a program of [`DENIED_BINARIES`], compared as
+/// binaries ([`program_binary`]: `Bash.EXE` and `PWSH.exe` are denied too).
+pub fn is_denied_program(command: &str) -> bool {
+    let binary = program_binary(command);
+    DENIED_BINARIES
+        .iter()
+        .any(|denied| program_binary(denied) == binary)
+}
+
 /// KT-1751 — one entry of `validation_executables`: a bare program name or a
 /// path inside the repository, in plain characters (a validation is a literal
 /// argv, so nothing a shell would read), and never a program that runs a command
@@ -793,7 +831,8 @@ fn validate_validation_executable(entry: &str) -> Result<(), String> {
     if entry.starts_with('-') {
         return refused("is an option, not a program");
     }
-    if DENIED_BINARIES.contains(&entry) {
+    // Compared as binaries (KT-2212): `Bash` and `bash.exe` are `bash`.
+    if is_denied_program(entry) {
         return refused("runs a command line of its own, which a validation never does");
     }
     Ok(())

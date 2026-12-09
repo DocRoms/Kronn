@@ -12,7 +12,7 @@
       },
       "quick-action": {
         "Quick APIs?": 48,
-        "Quick Execs?": 42
+        "Quick Execs?": 41
       },
       "repository": {
         "repos?": 30
@@ -50,7 +50,7 @@
       },
       "quick-action": {
         "Quick APIs?": 48,
-        "Quick Execs?": 42
+        "Quick Execs?": 41
       },
       "repository": {
         "repos?": 10
@@ -90,7 +90,7 @@
       },
       "quick-action": {
         "Quick APIs?": 48,
-        "Quick Execs?": 42
+        "Quick Execs?": 41
       },
       "repository": {
         "repos?": 19
@@ -137,7 +137,7 @@
       },
       "quick-action": {
         "Quick APIs?": 24,
-        "Quick Execs?": 36
+        "Quick Execs?": 35
       },
       "settings": {
         "配置": 191
@@ -441,7 +441,6 @@
       "tour.navigation.desc": ["fdec4746","term:task:planning","term:workflow:automations?"],
       "tour.sidebar.title": ["299d3e72","term:discussion:conversations?"],
       "tour.welcome.desc": ["49b4844b","term:workflow:automations?"],
-      "trust.effect.quick_exec_line": ["7536d193","term:quick-action:Quick Execs?"],
       "trust.effect.room_scope_plan": ["e1bdf799","term:discussion:rooms?"],
       "trust.effect.room_scope_read": ["cc058615","term:discussion:rooms?"],
       "trust.never.credentials": ["17b22ef5","term:settings:configurations?"],
@@ -932,7 +931,6 @@
       "tour.navigation.desc": ["9555ac41","term:workflow:automatisations?"],
       "tour.sidebar.title": ["b6fdc8c3","term:discussion:conversations?"],
       "tour.welcome.desc": ["7f8302a5","term:workflow:automatisations?"],
-      "trust.effect.quick_exec_line": ["09c23e7f","term:quick-action:Quick Execs?"],
       "trust.effect.room_scope_plan": ["a5230a61","term:discussion:rooms?"],
       "trust.effect.room_scope_read": ["b9bd1dfb","term:discussion:rooms?"],
       "trust.never.credentials": ["d8104289","term:settings:configurations?"],
@@ -1565,7 +1563,6 @@
       "tour.sidebar.title": ["80a560cd","term:discussion:conversaci(?:ón|ones)"],
       "tour.taskOrchestration.desc": ["80bd3d91","term:discussion:conversaci(?:ón|ones)"],
       "tour.welcome.desc": ["44d2f976","term:workflow:automatizaci(?:ón|ones)"],
-      "trust.effect.quick_exec_line": ["9a74b75a","term:quick-action:Quick Execs?"],
       "trust.effect.room_scope_plan": ["8ffe4e90","term:discussion:salas?"],
       "trust.effect.room_scope_read": ["a0fa1744","term:discussion:salas?"],
       "trust.never.credentials": ["d145bd3c","term:settings:configuraci(?:ón|ones)"],
@@ -2284,7 +2281,6 @@
       "tour.sidebar.desc": ["388a21d2","term:discussion:对话"],
       "tour.sidebar.title": ["c15b0117","term:discussion:对话"],
       "tour.taskOrchestration.desc": ["467f8279","term:worktree:worktrees?"],
-      "trust.effect.quick_exec_line": ["92f59e9e","term:quick-action:Quick Execs?"],
       "trust.effect.room_scope_plan": ["d4d56c16","term:discussion:房间","term:task:规划"],
       "trust.effect.room_scope_read": ["b4e7a2e0","term:discussion:房间"],
       "trust.never.credentials": ["077f6974","term:settings:配置"],

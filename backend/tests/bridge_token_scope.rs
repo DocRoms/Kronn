@@ -6152,10 +6152,24 @@ async fn a_room_a_held_agent_creates_is_held_to_its_level() {
         }
     };
     let held = create_from("room-a").await;
+    assert_eq!(
+        level_of(&db, Some(&held), None).await,
+        TrustLevel::Standard,
+        "held to the room that opened it"
+    );
     assert!(!write_from(held).await, "held to the room that opened it");
     let free = create_from("room-a2").await;
-    assert!(
+    assert_eq!(
+        level_of(&db, Some(&free), None).await,
+        TrustLevel::Full,
+        "a room no held agent opened keeps the instance level"
+    );
+    // KT-2212 — the level approves an agent's Quick Exec line only while the
+    // vault sandbox can confine it (an integration binary has none, unless
+    // KRONN_TEST_REAL_SANDBOX=1 on a host that applies one).
+    assert_eq!(
         write_from(free).await,
+        kronn::core::trust_sandbox::confinement().is_some(),
         "a room no held agent opened keeps the instance level"
     );
 }

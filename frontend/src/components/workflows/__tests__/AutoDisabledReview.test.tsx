@@ -191,12 +191,54 @@ describe('AutoDisabledReview', () => {
       expect(onApprove.mock.calls[0][1]).toEqual(['wf-review', 'wf-other']);
     });
 
-    it('keeps the simple re-enable for a workflow with no pending line, and says what only the editor can approve', () => {
+    it('keeps the simple re-enable for a workflow with no pending line, and sends the activations left to the workflow page', () => {
       const scripted = { ...manual, id: 'wf-script', name: 'Scripted', unlisted_approvals: 2 };
-      setup([scripted]);
-      expect(screen.getByTestId('pending-unlisted')).toHaveTextContent('wf.autoDisabled.unlisted|2');
+      const { onOpen, onEdit } = setup([scripted]);
+      // KT-2212 — named by the panel that gives them, not by the editor, which cannot activate a Quick Exec.
+      expect(screen.getByTestId('pending-unlisted')).toHaveTextContent('wf.autoDisabled.unlisted|2|wf.approvalPanelName');
       expect(screen.getByText('wf.autoDisabled.reenable')).toBeInTheDocument();
-      fireEvent.click(screen.getByText('wf.autoDisabled.openEditor'));
+      expect(screen.queryByText('wf.autoDisabled.openEditor')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByText('wf.autoDisabled.openWorkflow'));
+      expect(onOpen).toHaveBeenCalledWith('wf-script');
+      expect(onEdit).not.toHaveBeenCalled();
+    });
+
+    // KT-2212 — an enabled workflow whose Quick Execs wait: nothing is listed
+    // or disabled, and the banner still says what waits and where.
+    const waitingQuickExecs: AutoDisabledWorkflow = {
+      ...manual, id: 'wf-qe', name: 'Collect', reason: 'pending_approval', enabled: true,
+      disabled_by: '', summary: '', unlisted_approvals: 2,
+    };
+
+    it('says what waits when only activations outside the list remain', () => {
+      render(<AutoDisabledReview items={[waitingQuickExecs]} onReenable={vi.fn()} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
+      const banner = screen.getByTestId('auto-disabled-banner');
+      expect(screen.getByTestId('auto-disabled-banner-unlisted')).toHaveTextContent('wf.autoDisabled.bannerUnlisted|2|wf.approvalPanelName');
+      expect(banner.textContent).not.toContain('wf.autoDisabled.banner|');
+      expect(banner.textContent).not.toContain(' · ');
+    });
+
+    it('counts the activations of a sub-workflow once, on its root', () => {
+      const root = { ...waitingQuickExecs, sub_workflow_ids: ['wf-sub'] };
+      const child = { ...waitingQuickExecs, id: 'wf-sub', name: 'Sub', unlisted_approvals: 1 };
+      render(<AutoDisabledReview items={[root, child]} onReenable={vi.fn()} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
+      expect(screen.getByTestId('auto-disabled-banner-unlisted')).toHaveTextContent('wf.autoDisabled.bannerUnlisted|2|');
+    });
+
+    it('adds the activations after the disabled workflows and the lines', () => {
+      render(<AutoDisabledReview items={[manual, waitingQuickExecs]} onReenable={vi.fn()} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
+      expect(screen.getByTestId('auto-disabled-banner')).toHaveTextContent(
+        'wf.autoDisabled.banner|1 · wf.autoDisabled.bannerUnlisted|2|wf.approvalPanelName',
+      );
+    });
+
+    it('renders nothing once nothing waits any more', () => {
+      const { container, rerender } = render(
+        <AutoDisabledReview items={[waitingQuickExecs]} onReenable={vi.fn()} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />,
+      );
+      expect(screen.getByTestId('auto-disabled-banner')).toBeInTheDocument();
+      rerender(<AutoDisabledReview items={[{ ...waitingQuickExecs, unlisted_approvals: 0 }]} onReenable={vi.fn()} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
+      expect(container).toBeEmptyDOMElement();
     });
 
     it('shows a sub-workflow once, inside its root, and re-enables it with the root', async () => {

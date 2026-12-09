@@ -11,7 +11,9 @@ import { quickExecs as quickExecsApi, workflows as workflowsApi } from '../../li
 import { useT } from '../../lib/I18nContext';
 import { commandLine } from '../../lib/commandLine';
 import { groupQuickExecBlockers } from '../../lib/pendingQuickExecs';
-import { ActivateAllQuickExecs, type PendingActivation } from '../QuickExecActivation';
+import { ActivateAllQuickExecs, ReadVariables, type PendingActivation } from '../QuickExecActivation';
+import { activationRequest, isAgentCode } from '../../lib/quickExecActivation';
+import { blockerReasonKey } from '../../lib/blockerReason';
 import '../QuickExecActivation.css';
 import type { QuickExec, UnsafeExecStep, Workflow, WorkflowBlocker, WorkflowReadiness } from '../../types/generated';
 
@@ -19,8 +21,13 @@ interface UnsafeStepsPanelProps {
   workflow: Workflow;
   onApply: (issue: UnsafeExecStep) => Promise<void>;
   /** KT-1017 — a human approves a step whose line needs it. */
-  onApprove?: (issue: UnsafeExecStep) => Promise<void>;
+  onApprove?: (issue: ApprovedStep) => Promise<void>;
+  /** A Quick Exec was activated here: the page re-reads what still waits. */
+  onActivated?: () => void;
 }
+
+/** The step a human approves: its name and chain are all the approval reads. */
+export type ApprovedStep = Pick<UnsafeExecStep, 'step_name' | 'on_failure'>;
 
 const issueKey = (issue: UnsafeExecStep) =>
   `${issue.on_failure ? 'rollback' : 'main'}:${issue.step_name}:${issue.phase}:${issue.source_alias ?? ''}`;
@@ -31,6 +38,9 @@ const quickExecLine = (execs: QuickExec[], id: string) => {
   return exec ? commandLine(exec.command, exec.args) : '';
 };
 
+/** KT-2212 — a stored command the save rules now refuse (`STALE_COMMAND_REASON`). */
+const isStale = (blocker: WorkflowBlocker) => blocker.reason === 'stale_command';
+
 const phaseLabel = (issue: UnsafeExecStep, t: (key: string, ...args: (string | number)[]) => string) => {
   if (issue.phase === 'setup') return ` (${t('wf.unsafeSetup')})`;
   if (issue.phase === 'stdin') return ' (stdin)';
@@ -38,9 +48,9 @@ const phaseLabel = (issue: UnsafeExecStep, t: (key: string, ...args: (string | n
   return '';
 };
 
-export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPanelProps) {
+export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated }: UnsafeStepsPanelProps) {
   const { t, tp } = useT();
-  const [issues, setIssues] = useState<UnsafeExecStep[]>([]);
+  const [found, setFound] = useState<UnsafeExecStep[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [applying, setApplying] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -55,8 +65,8 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
     let cancelled = false;
     Promise.resolve()
       .then(() => workflowsApi.unsafeSteps(workflow.id))
-      .then(found => { if (!cancelled) setIssues(found); })
-      .catch(() => { if (!cancelled) setIssues([]); });
+      .then(lines => { if (!cancelled) setFound(lines); })
+      .catch(() => { if (!cancelled) setFound([]); });
     Promise.resolve()
       .then(() => workflowsApi.readiness(workflow.id))
       .then(async found => {
@@ -70,6 +80,23 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
     return () => { cancelled = true; };
   }, [workflow, reload]);
 
+  // KT-2212 round 13 — a step with a stored command the save rules now refuse
+  // never runs, whatever is approved on it: its lines are not approvals to
+  // give. The step shows its stale blocker (« edit the step ») instead; the
+  // server leaves these lines out too (`unsafe_steps_of`).
+  // Round 14 (N3): matched per step, rollback side, phase (the stdin a main
+  // command reads is that command's) and inline source alias, as the server
+  // does, so a live phase of a step with a stale one keeps its line.
+  const staleSteps = (readiness?.blockers ?? []).filter(
+    blocker => blocker.workflow_id === workflow.id && isStale(blocker) && blocker.step,
+  );
+  const issuePhase = (issue: UnsafeExecStep) => (issue.phase === 'stdin' ? 'main' : issue.phase);
+  const issues = found.filter(issue => !staleSteps.some(blocker =>
+    blocker.step === issue.step_name
+    && blocker.on_failure === issue.on_failure
+    && blocker.phase === issuePhase(issue)
+    && (blocker.source_alias ?? null) === (issue.source_alias ?? null)));
+
   // KT-1398 — a saved Quick Exec a collection runs is activated here, on the
   // Quick Exec itself: the run reads the approval from its row. KT-1490: the
   // line shown is the line sent, and the server refuses it if it changed since;
@@ -82,8 +109,9 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
     try {
       const exec = blockedExecs.find(item => item.id === target.id);
       if (!exec) throw new Error(t('wf.qeApproveMissing', target.name));
-      await quickExecsApi.activate(exec.id, { command: exec.command, args: exec.args });
+      await quickExecsApi.activate(exec.id, activationRequest(exec));
       setReload(value => value + 1);
+      onActivated?.();
     } catch (error) {
       setApproveError(error instanceof Error ? error.message : String(error));
       setReload(value => value + 1);
@@ -118,6 +146,12 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
   // KT-1695 — a Quick Exec several steps use is listed once, with its steps.
   const quickExecGroups = groupQuickExecBlockers(local);
   const stepsOf = new Map(quickExecGroups.map(group => [group.quickExec.id, group.steps]));
+  // KT-2212 round 12 — a Quick Exec whose stored command the save rules now
+  // refuse is not an activation to give (the server refuses it, and would fail
+  // the whole batch): it is shown with « edit the line », never activated.
+  const staleQuickExecs = new Set(
+    local.filter(isStale).flatMap(blocker => (blocker.quick_exec ? [blocker.quick_exec.id] : [])),
+  );
   const firstOfQuickExec = new Set<WorkflowBlocker>();
   const seenQuickExecs = new Set<string>();
   for (const blocker of local) {
@@ -126,6 +160,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
     firstOfQuickExec.add(blocker);
   }
   const activatable: PendingActivation[] = quickExecGroups.flatMap(group => {
+    if (staleQuickExecs.has(group.quickExec.id)) return [];
     const exec = blockedExecs.find(item => item.id === group.quickExec.id);
     return exec ? [{
       id: exec.id,
@@ -133,6 +168,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
       program: group.quickExec.program,
       command: exec.command,
       args: exec.args,
+      exec,
       steps: group.steps,
     }] : [];
   });
@@ -140,14 +176,16 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
   const codeIssues = issues.filter(issue => issue.reason !== 'unmodelled_program');
   const approvalIssues = issues.filter(issue => issue.reason === 'unmodelled_program');
   const needsHuman = approvalIssues.length > 0 || local.some(blocker => blocker.human_only);
-  const title = codeIssues.length > 0
-    ? t('wf.unsafeTitle')
-    : needsHuman ? t('wf.approvalTitle') : t('wf.readinessTitle');
+  // The banner, the room card and the messages point to this name: unsafe code beside it never hides it.
+  const panelName = t('wf.approvalPanelName');
+  const title = needsHuman
+    ? codeIssues.length > 0 ? t('wf.unsafeAndApprovalTitle', panelName) : t('wf.approvalTitle', panelName)
+    : codeIssues.length > 0 ? t('wf.unsafeTitle') : t('wf.readinessTitle');
 
   // Nothing failed when the only thing left is a human's activation: the panel
   // is neutral then, and keeps the error frame for code that is unsafe.
   const waitingOnly = codeIssues.length === 0 && needsHuman
-    && local.every(blocker => blocker.human_only || !!blocker.quick_exec);
+    && local.every(blocker => blocker.human_only || (!!blocker.quick_exec && !isStale(blocker)));
 
   // A line that needs a human's approval is not an agent's to work around.
   const manualIssues = issues.filter(
@@ -204,7 +242,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
       <ActivateAllQuickExecs
         items={activatable}
         disabled={applying !== null}
-        onActivated={() => setReload(value => value + 1)}
+        onActivated={() => { setReload(value => value + 1); onActivated?.(); }}
         onRefresh={() => setReload(value => value + 1)}
         heading={(
           <h4 className="wf-unsafe-title">
@@ -223,6 +261,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
             // The later steps of a Quick Exec already listed add nothing.
             if (blocker.quick_exec && !firstOfQuickExec.has(blocker)) return null;
             const steps = blocker.quick_exec ? stepsOf.get(blocker.quick_exec.id) ?? [] : [];
+            const reason = t(blockerReasonKey(blocker.reason, blocker.kind));
             return (
             <li
               key={`${blocker.on_failure ? 'rollback' : 'main'}:${blocker.step ?? ''}:${blocker.phase ?? ''}:${blocker.kind}:${index}`}
@@ -235,24 +274,74 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
                   {blocker.phase && !blocker.quick_exec ? ` (${blocker.phase})` : ''}
                   {blocker.on_failure && !blocker.quick_exec ? ` — ${t('wf.readinessRollback')}` : ''}
                   {' — '}
-                  <code>{blocker.reason ?? blocker.kind}</code>
+                  <span data-testid="blocker-reason" title={blocker.reason ?? blocker.kind}>{reason}</span>
                   {blocker.human_only ? ` — ${t('wf.readinessHumanOnly')}` : ''}
                   {steps.length > 0 ? ` — ${t('qeActivation.usedBy', steps.join(', '))}` : ''}
                 </span>
               </div>
-              <p className="wf-unsafe-manual-reason">{blocker.message}</p>
-              {blocker.quick_exec ? (
+              {/* A Quick Exec's message is written for an agent (French, and it points to this very
+                  panel): the human reads a sentence built here instead. */}
+              {!blocker.quick_exec ? (
+                <p className="wf-unsafe-manual-reason">{blocker.message}</p>
+              ) : !staleQuickExecs.has(blocker.quick_exec.id) && (
+                <p className="wf-unsafe-manual-reason" data-testid="quick-exec-waiting">
+                  {blocker.quick_exec.program
+                    ? t('wf.qeWaitingExplain', reason, blocker.quick_exec.program)
+                    : t('wf.qeWaitingExplainNoProgram', reason)}
+                </p>
+              )}
+              {blocker.quick_exec && staleQuickExecs.has(blocker.quick_exec.id) ? (
+                <div className="wf-unsafe-fix" data-testid="readiness-quick-exec-stale" data-stale="true">
+                  <pre className="qe-command">{quickExecLine(blockedExecs, blocker.quick_exec.id)}</pre>
+                  <p className="wf-unsafe-manual" title={blocker.message}>
+                    <strong>{t('qeActivation.staleTitle', blocker.quick_exec.name)}</strong>
+                  </p>
+                  <p className="wf-unsafe-manual">{t('qeActivation.staleHint', blocker.quick_exec.name)}</p>
+                </div>
+              ) : blocker.quick_exec ? (
                 <div className="wf-unsafe-fix" data-testid="readiness-quick-exec">
                   <pre className="qe-command">{quickExecLine(blockedExecs, blocker.quick_exec.id)}</pre>
+                  {(() => {
+                    const target = blocker.quick_exec;
+                    const exec = blockedExecs.find(item => item.id === target.id);
+                    // KT-2212 — code an agent wrote is read and accepted as
+                    // code; its variables and their sources are shown.
+                    return (
+                      <>
+                        {exec && <ReadVariables variables={exec.variables} program={target.program} projectId={exec.project_id} />}
+                        <button
+                          type="button"
+                          className="wf-btn-secondary wf-unsafe-apply"
+                          disabled={applying !== null}
+                          onClick={() => { void approveQuickExec(blocker); }}
+                        >
+                          {exec && isAgentCode(exec)
+                            ? t('wf.qeApproveCode', target.name, target.program)
+                            : t('wf.qeApprove', target.name, target.program)}
+                        </button>
+                      </>
+                    );
+                  })()}
+                  {approveError && <p className="wf-unsafe-manual-reason" role="alert">{approveError}</p>}
+                </div>
+              ) : blocker.reason === 'level_never_approves' && blocker.step && onApprove ? (
+                // KT-2212 round 14 (N4) — a step a level approved before the
+                // rule: a human's approval replaces the level's.
+                <div className="wf-unsafe-fix" data-testid="readiness-level-step">
+                  <p className="wf-unsafe-manual">{blocker.action}</p>
                   <button
                     type="button"
                     className="wf-btn-secondary wf-unsafe-apply"
                     disabled={applying !== null}
-                    onClick={() => { void approveQuickExec(blocker); }}
+                    onClick={() => {
+                      const step = blocker.step ?? '';
+                      setApplying(`level:${step}`);
+                      void Promise.resolve(onApprove({ step_name: step, on_failure: blocker.on_failure }))
+                        .finally(() => { setApplying(null); setReload(value => value + 1); });
+                    }}
                   >
-                    {t('wf.qeApprove', blocker.quick_exec.name, blocker.quick_exec.program)}
+                    {t('wf.unsafeApprove')}
                   </button>
-                  {approveError && <p className="wf-unsafe-manual-reason" role="alert">{approveError}</p>}
                 </div>
               ) : (
                 <p className="wf-unsafe-manual">{blocker.action}</p>
@@ -280,14 +369,21 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove }: UnsafeStepsPa
           // KT-1490 — a line waiting for activation shows what it runs and its
           // activate button at once: the human is here to activate it.
           const waiting = issue.reason === 'unmodelled_program' && !!onApprove;
+          // A waiting line says so after its name: its reason would repeat it.
+          const what = issue.placeholder
+            ? <code>{issue.placeholder}</code>
+            : issue.reason === 'unmodelled_program' ? null : (
+              <span data-testid="issue-reason" title={issue.reason}>
+                {t(blockerReasonKey(issue.reason, 'unsafe_interpolation'))}
+              </span>
+            );
           return (
             <li key={key} className="wf-unsafe-item">
               <div className="wf-unsafe-item-head">
                 <span>
                   <strong>{issue.step_name}</strong>
                   {phaseLabel(issue, t)}
-                  {' — '}
-                  <code>{issue.placeholder || issue.reason}</code>
+                  {what && <>{' — '}{what}</>}
                   {issue.reason === 'unmodelled_program'
                     ? ` — ${issue.agent_written ? t('wf.unsafeAgentWritten') : t('wf.unsafeUnmodelled', issue.command)}`
                     : ''}

@@ -16,6 +16,24 @@ const HUMAN_APPROVAL_ACTION: &str = "Ask a human to review and approve this line
 const QUICK_EXEC_APPROVAL_ACTION: &str = "Ask a human to approve this saved Quick Exec, from \
      the workflow page or the Quick Exec's own form. An agent cannot approve it: never rewrite \
      the line to dodge the approval.";
+/// KT-2212 round 11: a stored command (a saved Quick Exec, an Exec step, its
+/// setup or an inline source) the save rules now refuse.
+pub const STALE_COMMAND_REASON: &str = "stale_command";
+/// KT-2212 round 13: a step a level approved before the rule that a level
+/// never approves (an argument names a program, a runtime client).
+pub const LEVEL_NEVER_APPROVES_REASON: &str = "level_never_approves";
+/// KT-2212 round 14 (N4): the action a human takes on such a step.
+const LEVEL_STEP_APPROVAL_ACTION: &str = "Ask a human to approve the step with « Approuver » on \
+     the workflow page: their approval replaces the trust level's. An agent cannot approve it: \
+     never rewrite the line to dodge the approval.";
+const STALE_QUICK_EXEC_ACTION: &str = "Edit the Quick Exec line to run the program directly \
+     (for a time limit, use its timeout field instead of `timeout`). No activation runs the \
+     line as stored.";
+const STALE_SOURCE_ACTION: &str = "Edit the step's inline source to run the program directly \
+     (for a time limit, use its timeout field instead of `timeout`). No approval runs it as \
+     stored.";
+const STALE_STEP_ACTION: &str = "Edit the Exec step to run the program directly (its \
+     `exec_timeout_secs` replaces `timeout`). No approval runs it as stored.";
 const SCRIPT_APPROVAL_ACTION: &str = "Ask a human to open the step in the workflow editor and \
      save it, which approves the script's current content. An agent cannot pin a script hash.";
 
@@ -260,6 +278,7 @@ pub fn collection_failure(root: &Workflow, error: &str) -> WorkflowReadiness {
         on_failure: false,
         kind: WorkflowBlockerKind::CollectionError,
         phase: None,
+        source_alias: None,
         reason: None,
         message: format!("The readiness check could not run: {error}"),
         action: RETRY_CHECK_ACTION.into(),
@@ -324,6 +343,7 @@ impl Walk<'_, '_> {
             on_failure: false,
             kind,
             phase: None,
+            source_alias: None,
             reason: human_only.then(|| "repository_approval_required".into()),
             message,
             action,
@@ -365,6 +385,7 @@ impl Walk<'_, '_> {
                 on_failure,
                 kind: WorkflowBlockerKind::MisconfiguredStep,
                 phase: None,
+                source_alias: None,
                 reason: Some(crate::agents::runner::NATIVE_FULL_ACCESS_REQUIRED.into()),
                 message: crate::agents::runner::native_full_access_refusal_in(agent, "en"),
                 action: format!(
@@ -392,6 +413,7 @@ impl Walk<'_, '_> {
                 on_failure,
                 kind: WorkflowBlockerKind::MisconfiguredStep,
                 phase: None,
+                source_alias: None,
                 reason: Some(reason.into()),
                 message,
                 action,
@@ -452,6 +474,7 @@ impl Walk<'_, '_> {
             on_failure,
             kind: WorkflowBlockerKind::MisconfiguredStep,
             phase: None,
+            source_alias: None,
             reason: Some("decision_model_missing".into()),
             message: "This Decide step needs a decision model, and none is configured.".into(),
             action:
@@ -480,13 +503,34 @@ impl Walk<'_, '_> {
             let Some(exec) = self.quick_execs.get(id) else {
                 continue;
             };
-            let Some((program, message)) = crate::core::inline_code::quick_exec_approval_needed(
-                &exec.name,
-                &exec.command,
-                &exec.args,
-                exec.unmodelled_args_approved == Some(true),
-                exec.agent_written == Some(true),
-            ) else {
+            // KT-2212 round 11: a stored command the save rules now refuse is
+            // not an approval to give: no activation runs it, only an edit of
+            // the line does. Flagged distinctly, so the page never offers
+            // « Activer » for it.
+            if let Some(refusal) = crate::api::quick_execs::stale_quick_exec_refusal(exec) {
+                self.blockers.push(WorkflowBlocker {
+                    workflow_id: wf.id.clone(),
+                    workflow_name: wf.name.clone(),
+                    step: Some(step.name.clone()),
+                    on_failure,
+                    kind: WorkflowBlockerKind::ValidationError,
+                    phase: Some("source".into()),
+                    source_alias: Some(source.alias.clone()),
+                    reason: Some(STALE_COMMAND_REASON.into()),
+                    message: refusal,
+                    action: STALE_QUICK_EXEC_ACTION.into(),
+                    human_only: false,
+                    quick_exec: Some(BlockedQuickExec {
+                        id: exec.id.clone(),
+                        name: exec.name.clone(),
+                        source_alias: source.alias.clone(),
+                        program: exec.command.trim().to_string(),
+                    }),
+                });
+                continue;
+            }
+            let Some((program, message)) = crate::core::inline_code::saved_quick_exec_waiting(exec)
+            else {
                 continue;
             };
             self.blockers.push(WorkflowBlocker {
@@ -496,6 +540,7 @@ impl Walk<'_, '_> {
                 on_failure,
                 kind: WorkflowBlockerKind::HumanApproval,
                 phase: Some("source".into()),
+                source_alias: Some(source.alias.clone()),
                 reason: Some("unmodelled_program".into()),
                 message,
                 action: QUICK_EXEC_APPROVAL_ACTION.into(),
@@ -539,6 +584,7 @@ impl Walk<'_, '_> {
                 on_failure,
                 kind: WorkflowBlockerKind::MisconfiguredStep,
                 phase: None,
+                source_alias: None,
                 reason: Some(
                     if refusal.expected.is_some() {
                         "connection_agent_mismatch"
@@ -611,6 +657,7 @@ impl Walk<'_, '_> {
             on_failure,
             kind,
             phase: None,
+            source_alias: None,
             reason: None,
             message,
             action: action.to_string(),
@@ -669,6 +716,7 @@ fn step_blockers(wf: &Workflow, step: &WorkflowStep, on_failure: bool) -> Vec<Wo
         on_failure,
         kind,
         phase: None,
+        source_alias: None,
         reason: None,
         message,
         action,
@@ -684,10 +732,45 @@ fn step_blockers(wf: &Workflow, step: &WorkflowStep, on_failure: bool) -> Vec<Wo
             false,
         ));
     }
+    // KT-2212 rounds 11-12: a stored command the save rules now refuse (an
+    // Exec command, its setup or an inline source) never runs; only an edit
+    // helps, so each is flagged as stale, never as an approval to give, and
+    // the approval findings of its phase are left out below.
+    let stale = crate::workflows::exec_step::stale_phases(step);
+    for phase in &stale {
+        let mut blocker = base(
+            WorkflowBlockerKind::ValidationError,
+            phase.refusal.clone(),
+            if phase.phase == "source" {
+                STALE_SOURCE_ACTION.into()
+            } else {
+                STALE_STEP_ACTION.into()
+            },
+            false,
+        );
+        blocker.phase = Some(phase.phase.into());
+        blocker.source_alias = phase.source_alias.clone();
+        blocker.reason = Some(STALE_COMMAND_REASON.into());
+        found.push(blocker);
+    }
+    let stale_phase = |phase: &str, alias: Option<&str>| {
+        // The stdin a main command reads is that command's.
+        let phase = if phase == "stdin" { "main" } else { phase };
+        stale
+            .iter()
+            .any(|stale| stale.phase == phase && stale.source_alias.as_deref() == alias)
+    };
     if step.step_type == StepType::Exec {
         for (phase, message) in
             crate::workflows::exec_step::static_refusals(step, &wf.exec_allowlist)
         {
+            // Already flagged as stale, with its own action.
+            if stale
+                .iter()
+                .any(|stale| stale.phase == phase && stale.refusal == message)
+            {
+                continue;
+            }
             let mut refused = base(
                 WorkflowBlockerKind::ValidationError,
                 message,
@@ -714,7 +797,32 @@ fn step_blockers(wf: &Workflow, step: &WorkflowStep, on_failure: bool) -> Vec<Wo
             found.push(pending);
         }
     }
-    for line in crate::core::inline_code::classify_step(step, on_failure) {
+    // KT-2212 round 13: a step only a level approved, before the rule, that a
+    // level never approves (an argument names a program to run, or a
+    // container or VM runtime client) never runs on that approval: its next
+    // run withdraws it (`exec_step::hold_stale_step`). Flagged now, for a
+    // human.
+    if stale.is_empty() && step.exec_approved_by_trust == Some(true) {
+        if let Some(reason) = crate::workflows::exec_step::step_level_refusal_reason(step) {
+            let mut held = base(
+                WorkflowBlockerKind::HumanApproval,
+                format!(
+                    "Exec step `{}`: a trust level approved it before the rule, but {reason}. A \
+                     human must activate it: « Approuver » on the workflow page replaces the \
+                     level's approval with the human's (its next run otherwise withdraws it).",
+                    step.name
+                ),
+                LEVEL_STEP_APPROVAL_ACTION.into(),
+                true,
+            );
+            held.reason = Some(LEVEL_NEVER_APPROVES_REASON.into());
+            found.push(held);
+        }
+    }
+    for line in crate::core::inline_code::classify_step(step, on_failure)
+        .into_iter()
+        .filter(|line| !stale_phase(&line.phase, line.source_alias.as_deref()))
+    {
         let approval = line.reason == "unmodelled_program";
         let action = if approval {
             HUMAN_APPROVAL_ACTION.to_string()

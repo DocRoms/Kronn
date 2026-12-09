@@ -23320,6 +23320,7 @@ pub async fn task_exec_reassign_as(
                 error_params: response.error_params,
                 notice: None,
                 readiness: None,
+                error_subject: response.error_subject,
                 connection_notes: Vec::new(),
             })
         }

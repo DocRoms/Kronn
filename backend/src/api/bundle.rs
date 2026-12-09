@@ -43,12 +43,27 @@ pub async fn create_bundle(
 }
 
 /// `POST /api/workflows/bundle/human` — the wizard's own decomposed preset,
-/// saved by the human who filled it: its approvals stand.
+/// saved by the human who filled it: its approvals stand, given with the
+/// strong proof as any human approval is (KT-2212 round 17, B3).
 pub async fn create_human_bundle(
     State(state): State<AppState>,
+    strong: crate::api::strong_confirm::Strong,
     Json(req): Json<BundleRequest>,
-) -> Json<ApiResponse<BundleResponse>> {
-    create_bundle_as(state, req, crate::api::workflows::WorkflowWriter::Human).await
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let approves = std::iter::once(&req.workflow)
+        .chain(req.child_workflows.iter().map(|child| &child.request))
+        .any(|workflow| {
+            crate::api::workflows::creates_an_approval(&workflow.steps, &workflow.on_failure)
+        });
+    if approves {
+        if let Err(refused) = strong.require(&state).await {
+            return refused;
+        }
+    }
+    create_bundle_as(state, req, crate::api::workflows::WorkflowWriter::Human)
+        .await
+        .into_response()
 }
 
 async fn create_bundle_as(
@@ -913,9 +928,10 @@ mod tests {
             .all(|item| item.reason == crate::models::AutoDisableReason::CreatedByAgent));
 
         let human = bundle_state();
-        let Json(created) = create_human_bundle(
-            State(human.clone()),
-            Json(bundle_with("aws", json!(["s3", "ls"]))),
+        let Json(created) = create_bundle_as(
+            human.clone(),
+            bundle_with("aws", json!(["s3", "ls"])),
+            crate::api::workflows::WorkflowWriter::Human,
         )
         .await;
         assert!(created.success, "{:?}", created.error);
@@ -1011,9 +1027,10 @@ mod tests {
     #[tokio::test]
     async fn the_wizard_bundle_keeps_its_human_approval() {
         let state = bundle_state();
-        let Json(created) = create_human_bundle(
-            State(state.clone()),
-            Json(bundle_with("aws", json!(["s3", "ls", "{{b}}"]))),
+        let Json(created) = create_bundle_as(
+            state.clone(),
+            bundle_with("aws", json!(["s3", "ls", "{{b}}"])),
+            crate::api::workflows::WorkflowWriter::Human,
         )
         .await;
         assert!(created.success, "{:?}", created.error);
@@ -1225,7 +1242,12 @@ mod tests {
         undo["shadows"] = json!([{"id": "argon", "agent": {
             "agent": "Custom", "model": "gemini-4-argon", "connection_id": LEGACY_NVIDIA_ID}}]);
         request.workflow.on_failure = serde_json::from_value(json!([undo])).unwrap();
-        let Json(refused) = create_human_bundle(State(state.clone()), Json(request)).await;
+        let Json(refused) = create_bundle_as(
+            state.clone(),
+            request,
+            crate::api::workflows::WorkflowWriter::Human,
+        )
+        .await;
         assert!(!refused.success, "bundle saved");
         let error = refused.error.unwrap_or_default();
         assert!(error.contains("Bundle workflow:"), "{error}");

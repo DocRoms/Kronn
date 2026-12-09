@@ -822,6 +822,9 @@ pub const TRUST_CONFIRM_ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/trust/rooms/{id}/agents/{agent}"),
     ("DELETE", "/api/trust/rooms/{id}/agents/{agent}"),
     ("POST", "/api/trust/proof/disable"),
+    // Lifting a Quick Exec block (KT-2212): listed as a trust write, and the
+    // handler still refuses any agent, code or not (only a human lifts one).
+    ("POST", "/api/trust/quick-exec-blocks/lift"),
     // The old per-agent switch writes the same level rows (KT-2103).
     ("POST", "/api/config/agent-access"),
 ];

@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { workflows as workflowsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
+import { isAgentCode } from '../../lib/quickExecActivation';
 
 interface UnmodelledApprovalProps {
   command: string;
@@ -18,6 +19,9 @@ interface UnmodelledApprovalProps {
   agentWritten?: boolean;
   /** The step's pinned scripts: a script shape on one needs no approval. */
   declaredScripts?: string[];
+  /** A saved Quick Exec's line (KT-2212): one an agent wrote needs the
+   *  activation whatever its arguments. */
+  quickExec?: boolean;
   /** Drop a stored approval this line does not need. Off when the step's
    *  approval also covers other lines (CollectApiData sources). */
   clearStale?: boolean;
@@ -26,12 +30,12 @@ interface UnmodelledApprovalProps {
 }
 
 export function UnmodelledApproval({
-  command, args, stdin, setupCommand, setupArgs, agentWritten, declaredScripts, clearStale = true, approved, onChange,
+  command, args, stdin, setupCommand, setupArgs, agentWritten, declaredScripts, quickExec, clearStale = true, approved, onChange,
 }: UnmodelledApprovalProps) {
   const { t } = useT();
   const [covered, setCovered] = useState<string[]>([]);
   const key = JSON.stringify([
-    command, args, stdin ?? null, setupCommand ?? null, setupArgs ?? [], !!agentWritten, declaredScripts ?? [],
+    command, args, stdin ?? null, setupCommand ?? null, setupArgs ?? [], !!agentWritten, declaredScripts ?? [], !!quickExec,
   ]);
 
   useEffect(() => {
@@ -49,6 +53,7 @@ export function UnmodelledApproval({
           ...(setupCommand ? { setup_command: setupCommand, setup_args: setupArgs ?? [] } : {}),
           ...(agentWritten ? { agent_written: true } : {}),
           ...(declaredScripts && declaredScripts.length > 0 ? { declared_scripts: declaredScripts } : {}),
+          ...(quickExec ? { quick_exec: true } : {}),
         }))
         .then(check => {
           if (cancelled) return;
@@ -66,12 +71,22 @@ export function UnmodelledApproval({
 
   if (covered.length === 0) return null;
   const programs = [...new Set(covered.map(line => line.split(': ').slice(1).join(': ')))].join(', ');
+  // KT-2212 — a saved Quick Exec line an agent wrote that hands no run value
+  // to its program: what the human decides is whether to run this code at all.
+  const agentCode = !!quickExec && isAgentCode({ agent_written: agentWritten, args });
   // KT-1398 — say what is asked and why before the box: a bare checkbox under
   // the arguments was read as optional, and the run then failed.
   return (
-    <div className="wf-unmodelled-block" data-approved={approved} data-testid="unmodelled-approval">
+    <div
+      className="wf-unmodelled-block"
+      data-approved={approved}
+      data-agent-code={agentCode ? 'true' : undefined}
+      data-testid="unmodelled-approval"
+    >
       <p className="wf-unmodelled-title" role={approved ? undefined : 'alert'}>
-        {approved ? t('exec.approvalGiven', programs) : t('exec.approvalNeeded', programs)}
+        {agentCode
+          ? (approved ? t('exec.approvalGivenCode', programs) : t('exec.approvalNeededCode', programs))
+          : (approved ? t('exec.approvalGiven', programs) : t('exec.approvalNeeded', programs))}
       </p>
       <label className="wf-unmodelled-approval">
         <input
@@ -80,8 +95,9 @@ export function UnmodelledApproval({
           onChange={event => onChange(event.target.checked)}
         />
         <span>
-          {agentWritten ? `${t('exec.agentWrittenApprove')} ` : ''}
-          {t('exec.unmodelledApprove', programs)}
+          {agentCode
+            ? t('exec.codeApprove', programs)
+            : <>{agentWritten ? `${t('exec.agentWrittenApprove')} ` : ''}{t('exec.unmodelledApprove', programs)}</>}
         </span>
         <small>{t('exec.unmodelledCovers', covered.join(' · '))}</small>
       </label>

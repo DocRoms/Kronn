@@ -1,4 +1,4 @@
-import type { AcceptAuditStepResponse, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, QuickExecPendingApproval } from '../types/generated';
+import type { AcceptAuditStepResponse, ActivateQuickExecBatchLine, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, LiftQuickExecBinaryBlockRequest, QuickExecBinaryBlock, QuickExecPendingApproval } from '../types/generated';
 import type { BriefingDetectedDoc, BriefingDocsAnswers, BriefingProjectAnswers, BriefingProjectRules, CrossAuditEstimate, LinkedRepoDocStatus, SavedBriefing } from '../types/generated';
 import type { ActivityOverview, WorkerConnectivity, WorkersConfig } from '../types/generated';
 import type { BackupInventory, BackupPurgeItem, CompactNowResult, DatabaseDiskReport, RetentionProgress } from '../types/generated';
@@ -3546,6 +3546,10 @@ export const quickExecs = {
   /** KT-1490 — a human activates a Quick Exec that waits; the line read must still be the stored one. */
   activate: (id: string, line: ActivateQuickExecRequest) =>
     api<QuickExec>('POST', `/quick-execs/${id}/activate`, line),
+  /** KT-2212 — « Tout activer »: every line the human read, one strong proof,
+   * all activated or none (a line changed since refuses the whole list). */
+  activateBatch: (lines: ActivateQuickExecBatchLine[]) =>
+    api<QuickExec[]>('POST', '/quick-execs/activate-batch', { lines }),
   /** KT-1490 — a human declines the line read; recorded server-side, the Quick Exec stays inactive. */
   refuseActivation: (id: string, line: ActivateQuickExecRequest) =>
     api<boolean>('POST', `/quick-execs/${id}/refuse-activation`, line),
@@ -4624,6 +4628,17 @@ export const trust = {
   /** Disable the enrolment with a proof of it; a pending one (no first code yet) is cancelled with the admin secret. */
   disableProof: (proof?: string, adminSecret?: string) =>
     api<TrustProofView>('POST', '/trust/proof/disable', { proof, admin_secret: adminSecret }),
+  /** KT-2212 — the binaries a human refused from an agent, per project: the
+   *  level approves no agent line of that project running one of them. */
+  quickExecBlocks: (projectId?: string) =>
+    api<QuickExecBinaryBlock[]>(
+      'GET',
+      `/trust/quick-exec-blocks${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
+    ),
+  /** KT-2212 — a human lifts one block: the dialog's confirmation, and the
+   *  authenticator code when one is enrolled (as raising a level asks). */
+  liftQuickExecBlock: (request: LiftQuickExecBinaryBlockRequest) =>
+    api<boolean>('POST', '/trust/quick-exec-blocks/lift', request),
 };
 
 // ─── KT-2103 per-agent access ───────────────────────────────────────────────

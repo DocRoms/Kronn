@@ -327,11 +327,16 @@ pub fn unmodelled_message(subject: &str, program: &str, path: &str) -> String {
     )
 }
 
-/// A saved Quick Exec whose line hands a run value to a program Kronn does not
-/// check alone, and has no human approval (KT-1398): the program and what to
-/// tell the human, naming the Quick Exec and where to approve it. `None` when
-/// the line needs no approval (or is refused for another reason, which the
-/// run reports through [`runtime_refusal`]).
+/// A saved Quick Exec that waits for a human's activation: the program and what
+/// to tell the human, naming the Quick Exec and where to activate it. `None`
+/// when the line may run (or is refused for another reason, which the run
+/// reports through [`runtime_refusal`]). A line waits when:
+/// - it hands a run value to a program Kronn does not check alone, and has no
+///   human approval (KT-1398);
+/// - an agent wrote it and nothing approved it since, **whatever its
+///   arguments** (KT-2212): a static `python3 -c "<code>"` or `curl` to the
+///   loopback API is code the agent chose, and its output goes back to a model.
+///   A human's activation, or a trust level the human set, approves it.
 pub fn quick_exec_approval_needed(
     name: &str,
     command: &str,
@@ -344,15 +349,29 @@ pub fn quick_exec_approval_needed(
         agent_written,
         declared_scripts: Vec::new(),
     };
-    match first_unsafe_placeholder_with(command.trim(), args, trust)? {
+    let finding = first_unsafe_placeholder_with(command.trim(), args, trust);
+    // A hard refusal (value in program text…) is no activation's to lift: the
+    // run reports it through `runtime_refusal`.
+    if agent_written && !approved && finding.is_none() {
+        let program = command.trim().to_string();
+        let message = format!(
+            "Quick Exec « {name} » en attente d'activation : ligne écrite par un agent, elle lance \
+             `{program}` avec des arguments qu'aucun humain n'a relus. Rien ne tourne avant qu'un \
+             humain l'active : bouton « Activer » de la carte dans la room où elle a été créée, \
+             panneau « En attente d'activation » de la page du workflow, ou Automatisations → \
+             Quick Execs → « {name} » (case d'activation). Un agent ne peut pas l'activer."
+        );
+        return Some((program, message));
+    }
+    match finding? {
         InlineFinding::UnmodelledProgram(program, path) => {
             let message = format!(
                 "Quick Exec « {name} » en attente d'activation : `{{{{{path}}}}}` est passé à \
                  `{program}`, que Kronn ne vérifie pas seul{}. Rien ne tourne avant qu'un humain \
                  l'active : bouton « Activer » de la carte dans la room où elle a été créée, \
-                 panneau « À valider » de la page du workflow, ou Automatisations → Quick Execs → \
-                 « {name} » (case « {program} reçoit des valeurs du run ; je confirme qu'il traite \
-                 ses arguments comme de simples données »).",
+                 panneau « En attente d'activation » de la page du workflow, ou \
+                 Automatisations → Quick Execs → « {name} » (case « {program} reçoit des valeurs \
+                 du run ; je confirme qu'il traite ses arguments comme de simples données »).",
                 if agent_written {
                     " (ligne écrite par un agent)"
                 } else {
@@ -363,6 +382,78 @@ pub fn quick_exec_approval_needed(
         }
         _ => None,
     }
+}
+
+/// The one check of a **saved** Quick Exec before it starts, on every path that
+/// runs one (`/run`, `qe_run`, CollectApiData, page and discussion actions,
+/// background jobs, readiness and the pending list): the line waits when
+/// [`quick_exec_approval_needed`] says so, and also when only a trust level
+/// approved it while no vault sandbox is active (KT-2212). A level approves an
+/// agent's line only because the line runs under that sandbox; with the setting
+/// off, or no `sandbox-exec`/`bwrap` on the host, the line waits for a human's
+/// activation instead, exactly like under Standard.
+pub fn saved_quick_exec_waiting(item: &crate::models::QuickExec) -> Option<(String, String)> {
+    // A stored command the save rules now refuse (round 10: a wrapper, a
+    // denied program, a non-ASCII name) needs a human whatever approved it:
+    // the message names why and that only an edit of the line unblocks it.
+    if let Some(refusal) = crate::api::quick_execs::stale_quick_exec_refusal(item) {
+        return Some((item.command.trim().to_string(), refusal));
+    }
+    if let Some(waiting) = quick_exec_approval_needed(
+        &item.name,
+        &item.command,
+        &item.args,
+        item.unmodelled_args_approved == Some(true),
+        item.agent_written == Some(true),
+    ) {
+        return Some(waiting);
+    }
+    if item.approved_by_trust != Some(true) {
+        return None;
+    }
+    let name = &item.name;
+    let program = item.command.trim().to_string();
+    // KT-2212 round 13: a line a level approved before the rule that a level
+    // never approves (an argument names a program to run, or a container or
+    // VM runtime client) waits for a human: the run withdraws the approval
+    // (`api::quick_execs::refuse_saved_line_at_run`), and it is listed now.
+    if crate::core::argv_roles::level_never_approves(&item.command, &item.args) {
+        // One language per message: the reason in French.
+        let reason = if crate::core::argv_roles::is_runtime_client(&item.command) {
+            "elle pilote un runtime de conteneurs ou de VM, dont le démon tourne hors du sandbox \
+             du coffre"
+        } else {
+            "un argument nomme un programme à lancer"
+        };
+        return Some((
+            program.clone(),
+            format!(
+                "Quick Exec « {name} » en attente d'activation : un niveau de confiance l'a \
+                 approuvée avant la règle, mais un niveau ne l'approuve pas ({reason}). Ligne \
+                 écrite par un agent, elle lance `{program}` : rien ne tourne avant qu'un humain \
+                 l'active (bouton « Activer » de la carte dans la room où elle a été créée, \
+                 panneau « En attente d'activation » de la page du workflow, ou \
+                 Automatisations → Quick Execs → « {name} »). Un agent ne peut pas l'activer."
+            ),
+        ));
+    }
+    if crate::core::trust_sandbox::confinement().is_some() {
+        return None;
+    }
+    let missing = crate::core::trust_sandbox::vault_protection()
+        .missing()
+        .unwrap_or_else(|| "no vault sandbox is active".to_string());
+    Some((
+        program.clone(),
+        format!(
+            "Quick Exec « {name} » en attente d'activation : un niveau de confiance l'a approuvée \
+             pour qu'elle tourne sous le sandbox du coffre, et aucun n'est actif ({missing}). \
+             Ligne écrite par un agent, elle lance `{program}` : rien ne tourne avant qu'un humain \
+             l'active (bouton « Activer » de la carte dans la room où elle a été créée, panneau \
+             « En attente d'activation » de la page du workflow, ou Automatisations → Quick Execs \
+             → « {name} »). Un agent ne peut pas l'activer."
+        ),
+    ))
 }
 
 /// The script of a line in a trusted script shape (`python3 tool.py …`).

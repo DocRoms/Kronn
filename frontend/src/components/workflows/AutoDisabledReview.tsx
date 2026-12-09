@@ -75,6 +75,9 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
     return map;
   }, [items]);
   const visibleItems = items.filter(item => !rootOf.has(item.id));
+  // A root's count already holds its sub-workflows': each is counted once, on its root.
+  const unlistedCount = visibleItems.reduce((sum, item) => sum + item.unlisted_approvals, 0);
+  const panelName = t('wf.approvalPanelName');
   const coveredBy = (item: AutoDisabledWorkflow) =>
     items.filter(other => other.id !== item.id && item.sub_workflow_ids.includes(other.id) && rootOf.get(other.id) === item);
   const idsToEnable = (item: AutoDisabledWorkflow) =>
@@ -113,7 +116,7 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
     reveal(allLines.map(line => line.approval_hash));
   };
 
-  if (items.length === 0) return null;
+  if (disabledCount === 0 && allLines.length === 0 && unlistedCount === 0) return null;
 
   const renderLines = (item: AutoDisabledWorkflow) => {
     const groups = new Map<string, PendingApprovalLine[]>();
@@ -157,12 +160,12 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
         <div className="wf-pending-footer">
           {item.unlisted_approvals > 0 && (
             <span className="wf-pending-hint" data-testid="pending-unlisted">
-              {tp('wf.autoDisabled.unlisted', item.unlisted_approvals)}
+              {tp('wf.autoDisabled.unlisted', item.unlisted_approvals, panelName)}
             </span>
           )}
           {item.unlisted_approvals > 0 && (
-            <button type="button" className="wf-small-btn" onClick={() => onEdit(item.id)}>
-              {t('wf.autoDisabled.openEditor')}
+            <button type="button" className="wf-small-btn" onClick={() => onOpen(item.id)}>
+              {t('wf.autoDisabled.openWorkflow')}
             </button>
           )}
           {alsoNote(item) && <span className="wf-pending-hint">{alsoNote(item)}</span>}
@@ -180,7 +183,7 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
         <span className="wf-pending-hint" data-testid="pending-hint">
           {[
             remaining > 0 ? tp('wf.autoDisabled.remaining', remaining, lines.length) : '',
-            remaining === 0 && item.unlisted_approvals > 0 ? tp('wf.autoDisabled.unlisted', item.unlisted_approvals) : '',
+            remaining === 0 && item.unlisted_approvals > 0 ? tp('wf.autoDisabled.unlisted', item.unlisted_approvals, panelName) : '',
             alsoNote(item),
             remaining === 0 && !item.enabled && isScheduled(item) ? t('wf.autoDisabled.scheduledNote') : '',
           ].filter(Boolean).join(' · ')}
@@ -210,6 +213,14 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
             <>
               {disabledCount > 0 && ' · '}
               <strong data-testid="auto-disabled-banner-lines">{tp('wf.autoDisabled.bannerLines', allLines.length)}</strong>
+            </>
+          )}
+          {unlistedCount > 0 && (
+            <>
+              {(disabledCount > 0 || allLines.length > 0) && ' · '}
+              <span data-testid="auto-disabled-banner-unlisted">
+                {tp('wf.autoDisabled.bannerUnlisted', unlistedCount, panelName)}
+              </span>
             </>
           )}
         </span>

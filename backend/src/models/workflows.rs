@@ -3064,6 +3064,11 @@ pub struct WorkflowBlocker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub phase: Option<String>,
+    /// The alias of the inline CollectApiData source a `source` phase names
+    /// (KT-2212 round 14), so a page matches a stale source to its findings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_alias: Option<String>,
     /// The runtime validator's own reason code, e.g. `unmodelled_program`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -3600,6 +3605,10 @@ pub struct ExecLineCheckRequest {
     /// on one of them needs no approval.
     #[serde(default)]
     pub declared_scripts: Vec<String>,
+    /// A saved Quick Exec's line (KT-2212): one an agent wrote waits for an
+    /// activation whatever its arguments, so the form offers it.
+    #[serde(default)]
+    pub quick_exec: bool,
 }
 
 /// What the editors need to know about one command line.

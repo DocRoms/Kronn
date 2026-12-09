@@ -81,6 +81,8 @@ fn the_routes_that_decide_in_the_handler_are_conditional() {
         ("PUT", "/api/external-api/connections/{id}"),
         ("POST", "/api/quick-execs"),
         ("PUT", "/api/quick-execs/{id}"),
+        ("PUT", "/api/workflows/{id}"),
+        ("PATCH", "/api/workflows/{id}/step"),
         ("POST", "/api/human-credentials/rotate"),
     ] {
         assert_eq!(
@@ -393,6 +395,8 @@ fn a_maintenance_route_is_open_and_an_instance_operation_asks() {
         ("PUT", "/api/projects/{id}/lane-seeds"),
         ("POST", "/api/agents/uninstall"),
         ("POST", "/api/pages/import"),
+        // KT-2212: a human's activation of an agent's Quick Exec line.
+        ("POST", "/api/quick-execs/{id}/activate"),
     ] {
         assert_eq!(protection(method, pattern), Protection::Always, "{pattern}");
     }

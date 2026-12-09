@@ -9,6 +9,7 @@ import { usePersistentSidebarOpen } from '../hooks/usePersistentSidebarOpen';
 import { useT } from '../lib/I18nContext';
 import { isWorkflowRunning } from '../lib/runFilters';
 import { workflows as workflowsApi, discussions as discussionsApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, skills as skillsApi, projects as projectsApi, profiles as profilesApi, directives as directivesApi, externalApi as externalApiConnections, autoTriggersApi } from '../lib/api';
+import { isAgentCode, sameQuickExecVersion } from '../lib/quickExecActivation';
 import type { ExternalApiConnectionView } from '../lib/api';
 import { localizedRefusal, userError } from '../lib/userError';
 import { useApi } from '../hooks/useApi';
@@ -761,6 +762,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const [batchQAResult, setBatchQAResult] = useState<{ status: string; items: Array<{ input: unknown; status: string; response?: unknown; error?: string; http_status?: number }>; total: number; succeeded: number; failed: number } | null>(null);
   const [showCreateQE, setShowCreateQE] = useState(false);
   const [editingQE, setEditingQE] = useState<QuickExec | null>(null);
+  // KT-2212 — the open form follows the line as reloaded: after a « changed
+  // meanwhile » refusal, it shows (and saves against) the row as it is now.
+  const freshEditingQE = editingQE
+    ? quickExecList?.find(item => item.id === editingQE.id) : undefined;
+  if (editingQE && freshEditingQE && !sameQuickExecVersion(freshEditingQE, editingQE)) {
+    setEditingQE(freshEditingQE);
+  }
   const [showAutomationActions, setShowAutomationActions] = useState(false);
   const automationActionsRef = useRef<HTMLDivElement>(null);
   const automationActionsTriggerRef = useRef<HTMLButtonElement>(null);
@@ -1453,11 +1461,20 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
 
   // KT-1017 — the step's one approval covers every line that needs it; a
   // human's save sets it (an agent's never does).
-  const approveUnsafeStep = async (issue: UnsafeExecStep) => {
+  const approveUnsafeStep = async (issue: Pick<UnsafeExecStep, 'step_name' | 'on_failure'>) => {
     const workflow = detailWorkflow;
     if (!workflow) return;
+    // KT-2212 round 14 (N4) — on a step a trust level approved, the human's
+    // approval replaces the level's: `exec_approved_by_trust: false` says so
+    // explicitly (a read never returns it), so an ordinary save keeps the mark.
     const approve = (chain: WorkflowStep[]) => chain.map(step => (
-      step.name === issue.step_name ? { ...step, exec_unmodelled_args_approved: true } : step
+      step.name === issue.step_name
+        ? {
+            ...step,
+            exec_unmodelled_args_approved: true,
+            ...(step.exec_approved_by_trust ? { exec_approved_by_trust: false } : {}),
+          }
+        : step
     ));
     try {
       const updated = await workflowsApi.update(
@@ -2103,6 +2120,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     setEditingQE(null);
     if (saved?.id) setSelectedQuickExecId(saved.id);
     refetchQE();
+    // The form activates a line too: the review and the cards read what still waits.
+    refetch();
   };
 
   const handleRunQE = async (quickExec: QuickExec) => {
@@ -3538,6 +3557,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 onChangeStepShadows={changeStepShadows}
                 onApplyUnsafeFix={applyUnsafeFix}
                 onApproveUnsafeStep={approveUnsafeStep}
+                onQuickExecActivated={() => { refetch(); refetchQE(); }}
                 agentChoices={compareAgentChoices}
                 totalRuns={detailRunTotal}
                 noOpRunsHidden={detailNoOpHidden}
@@ -4683,6 +4703,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
               editExec={editingQE ?? undefined}
               projects={projects}
               onSave={handleSaveQE}
+              onStale={refetchQE}
               onCancel={() => { setShowCreateQE(false); setEditingQE(null); }}
             />
           )}
@@ -4794,8 +4815,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                         )}
                       </div>
                       {pendingByQE.has(quickExec.id) && (
-                        <p className="qe-pending" role="status" data-testid="qe-pending">
-                          <strong>{t('qe.pendingBadge')}</strong> {t('qe.pendingHint', pendingByQE.get(quickExec.id)?.program ?? '')}
+                        <p className="qe-pending" role="status" data-testid="qe-pending" data-stale={pendingByQE.get(quickExec.id)?.stale ? 'true' : undefined}>
+                          <strong>{t(pendingByQE.get(quickExec.id)?.stale ? 'qe.staleBadge' : 'qe.pendingBadge')}</strong> {pendingByQE.get(quickExec.id)?.stale
+                            ? t('qe.staleHint')
+                            : t(isAgentCode(quickExec) ? 'qe.pendingHintCode' : 'qe.pendingHint', pendingByQE.get(quickExec.id)?.program ?? '')}
                         </p>
                       )}
                       {!isDetail && <div className="qp-card-meta">{meta}</div>}
@@ -4879,6 +4902,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                           editExec={quickExec}
                           projects={projects}
                           onSave={handleSaveQE}
+                          onStale={refetchQE}
                           onCancel={() => setSelectedQuickExecId(null)}
                         />
                       </div>

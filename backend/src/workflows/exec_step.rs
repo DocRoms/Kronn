@@ -127,7 +127,10 @@ fn isolated_exec_child(
 /// Kronn's data directory to it (the network and the API port stay open). When
 /// the host has no sandbox, or the owner turned "Protect the Kronn vault from
 /// agents" off, it runs as it would for a human: a level refuses nothing for
-/// that. Any other step is unchanged.
+/// that. A saved Quick Exec line is the exception (KT-2212): with no sandbox a
+/// level does not approve it, and one it approved earlier is refused before it
+/// gets here (`inline_code::saved_quick_exec_waiting`). Any other step is
+/// unchanged.
 pub fn confined_for_level(
     step: &WorkflowStep,
     program: &str,
@@ -139,6 +142,54 @@ pub fn confined_for_level(
         }
     }
     (program.to_string(), args.to_vec())
+}
+
+/// [`confined_for_level`] for a saved Quick Exec line (KT-2212): a level
+/// approved it only to run under the vault sandbox, so a line a level approved
+/// that finds none at the spawn itself is refused, never started unconfined.
+/// The sandbox is read once, here, for both the decision and the wrap. The
+/// earlier check (`inline_code::saved_quick_exec_waiting`) refuses it first on
+/// every path; this one closes the window between that check and the spawn.
+pub fn confined_quick_exec_line(
+    step: &WorkflowStep,
+    program: &str,
+    args: &[String],
+) -> Result<(String, Vec<String>), String> {
+    if step.exec_approved_by_trust != Some(true) {
+        return Ok((program.to_string(), args.to_vec()));
+    }
+    match crate::core::trust_sandbox::confinement() {
+        Some(confinement) => Ok(confinement.wrap(program, args)),
+        None => {
+            let missing = crate::core::trust_sandbox::vault_protection()
+                .missing()
+                .unwrap_or_else(|| "no vault sandbox is active".to_string());
+            // The same refusal for a saved Quick Exec line and an inline
+            // CollectApiData source: it names neither, only what both are.
+            Err(format!(
+                "`{}`: refused `{program}` — a trust level approved this command line to run \
+                 under the vault sandbox, and none is active at launch ({missing}). Nothing was \
+                 started; a human's approval of the line makes it usable again.",
+                step.name
+            ))
+        }
+    }
+}
+
+/// The launch of `program`: a saved Quick Exec line fails closed without a
+/// sandbox ([`confined_quick_exec_line`]); any other step keeps KT-1492's
+/// [`confined_for_level`].
+fn launch_for(
+    step: &WorkflowStep,
+    program: &str,
+    args: &[String],
+    quick_exec_line: bool,
+) -> Result<(String, Vec<String>), String> {
+    if quick_exec_line {
+        confined_quick_exec_line(step, program, args)
+    } else {
+        Ok(confined_for_level(step, program, args))
+    }
 }
 
 /// The main command of a step running approved repository scripts (KT-918):
@@ -223,6 +274,30 @@ pub async fn execute_exec_step_with_output_limit(
         work_dir,
         ctx,
         OutputPolicy::plain(output_limit_bytes),
+        &github_env,
+        None,
+    )
+    .await
+}
+
+/// [`execute_exec_step_with_output_limit`] for a saved Quick Exec line (the
+/// `/run` route and a CollectApiData source): a line a level approved is
+/// refused at the spawn when no vault sandbox is active (KT-2212).
+pub async fn execute_quick_exec_line(
+    step: &WorkflowStep,
+    workflow_allowlist: &[String],
+    work_dir: &str,
+    ctx: &TemplateContext,
+    output_limit_bytes: usize,
+    project_id: Option<&str>,
+) -> StepOutcome {
+    let github_env = crate::core::github_connection::env_for_launch(project_id).await;
+    execute_exec_step_inner(
+        step,
+        workflow_allowlist,
+        work_dir,
+        ctx,
+        OutputPolicy::quick_exec_line(output_limit_bytes),
         &github_env,
         None,
     )
@@ -355,7 +430,293 @@ pub fn exec_config_refusal(step: &WorkflowStep, workflow_allowlist: &[String]) -
             step.name, raw_command
         ));
     }
-    None
+    stale_command_refusal(&step.name, raw_command, false)
+}
+
+/// A stored command the save rules now refuse (KT-2212, round 10): a name
+/// outside plain ASCII, or a wrapper or a launcher, saved before the rule or by
+/// a path that skipped it. Refused at run, naming why and the way out.
+fn stale_command_refusal(step: &str, command: &str, setup: bool) -> Option<String> {
+    let what = if setup { "setup command" } else { "command" };
+    // The save rule of an Exec command (`api::workflows::validate_exec_allowlist`).
+    if !command.is_ascii() || command.chars().any(|c| c.is_ascii_control()) {
+        return Some(format!(
+            "Exec step `{step}`: refused — its stored {what} `{command}` is not an ASCII program \
+             name (a case-insensitive disk could run another program). Nothing was started: edit \
+             the step to name the program in ASCII."
+        ));
+    }
+    // KT-2212 round 14 (N2): the allowlist's `~` and `:` rule, for a step
+    // stored before it. On Windows an 8.3 short name (`POWERS~1.EXE`) or a
+    // stream suffix (`x.exe::$DATA`) names another program than the binary
+    // Kronn compares.
+    if command.contains(['~', ':']) {
+        return Some(format!(
+            "Exec step `{step}`: refused — its stored {what} `{command}` contains `~` or `:` (on \
+             Windows a short name or a stream names another program). Nothing was started: edit \
+             the step to name the program plainly."
+        ));
+    }
+    crate::api::quick_execs::wrapper_command_refusal(command).map(|refusal| {
+        format!(
+            "Exec step `{step}`: refused — its stored {what} {refusal}. Nothing was started: edit \
+             the step to run the program directly (its `exec_timeout_secs` replaces `timeout`)."
+        )
+    })
+}
+
+/// A step that never started, with `refusal` as its error.
+pub fn refused_outcome(step: &WorkflowStep, refusal: String) -> StepOutcome {
+    fail(step, Instant::now(), refusal)
+}
+
+/// At run time (KT-2212, round 10): an Exec step only a level approved does
+/// not run while a human's block holds the binary of its command, its setup or
+/// an inline source in the workflow's project, even if its grant won a race
+/// with the block. A step a human approved runs.
+pub fn level_block_refusal(
+    conn: &rusqlite::Connection,
+    step: &WorkflowStep,
+    project_id: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    if step.exec_approved_by_trust != Some(true) {
+        return Ok(None);
+    }
+    Ok(
+        crate::db::quick_execs::step_block(conn, project_id, step)?.map(|block| {
+            format!(
+                "Exec step `{}`: refused — a human blocked `{}` from agents in this project \
+                 (refusal of « {} »). The trust level no longer approves it; a human must approve \
+                 the step or lift the block.",
+                step.name, block.binary, block.quick_exec_name
+            )
+        }),
+    )
+}
+
+/// One stored command of a step its save rules now refuse (KT-2212, rounds
+/// 11-12): the phase it sits in (`main`, `setup` or `source`), the inline
+/// source's alias for a `source`, and the refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StalePhase {
+    pub phase: &'static str,
+    pub source_alias: Option<String>,
+    pub refusal: String,
+}
+
+/// Every stored command of `step` its save rules now refuse: its Exec command
+/// or setup command ([`stale_command_refusal`]), and the command of each
+/// inline CollectApiData source (`api::quick_execs::quick_exec_command_refusal`).
+pub fn stale_phases(step: &WorkflowStep) -> Vec<StalePhase> {
+    let trimmed = |command: Option<&str>| {
+        command
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(str::to_owned)
+    };
+    let mut found = Vec::new();
+    if step.step_type == crate::models::StepType::Exec {
+        let phases = [
+            ("main", trimmed(step.exec_command.as_deref()), false),
+            ("setup", trimmed(step.exec_setup_command.as_deref()), true),
+        ];
+        for (phase, command, setup) in phases {
+            let Some(command) = command else {
+                continue;
+            };
+            if let Some(refusal) = stale_command_refusal(&step.name, &command, setup) {
+                found.push(StalePhase {
+                    phase,
+                    source_alias: None,
+                    refusal,
+                });
+            }
+        }
+    }
+    if let Some(config) = step.collect_api_data.as_ref() {
+        for source in &config.sources {
+            let Some(inline) = source.quick_exec.as_ref() else {
+                continue;
+            };
+            let Some(refusal) =
+                crate::api::quick_execs::quick_exec_command_refusal(&inline.command)
+            else {
+                continue;
+            };
+            found.push(StalePhase {
+                phase: "source",
+                source_alias: Some(source.alias.clone()),
+                refusal: format!(
+                    "Step `{}`: inline source `{}` refused — {refusal}. Nothing was started: edit \
+                     the source to run the program directly (its timeout field replaces \
+                     `timeout`).",
+                    step.name, source.alias
+                ),
+            });
+        }
+    }
+    found
+}
+
+/// Every stale command of `step` ([`stale_phases`]) named in one refusal;
+/// `None` when all pass.
+pub fn stale_step_refusal(step: &WorkflowStep) -> Option<String> {
+    let refusals: Vec<String> = stale_phases(step)
+        .into_iter()
+        .map(|stale| stale.refusal)
+        .collect();
+    (!refusals.is_empty()).then(|| refusals.join(" "))
+}
+
+/// Every command line of `step` a level's `ExecStepLine` grant covers, with its
+/// arguments: the Exec command, its setup command, and each inline
+/// CollectApiData source (`db::quick_execs::step_commands` lists the commands).
+pub fn step_lines(step: &WorkflowStep) -> Vec<(String, Vec<String>)> {
+    let mut lines = Vec::new();
+    if let Some(command) = step
+        .exec_command
+        .as_deref()
+        .filter(|c| !c.trim().is_empty())
+    {
+        lines.push((command.to_owned(), step.exec_args.clone()));
+    }
+    if let Some(setup) = step
+        .exec_setup_command
+        .as_deref()
+        .filter(|c| !c.trim().is_empty())
+    {
+        lines.push((setup.to_owned(), step.exec_setup_args.clone()));
+    }
+    if let Some(config) = &step.collect_api_data {
+        lines.extend(
+            config
+                .sources
+                .iter()
+                .filter_map(|source| source.quick_exec.as_ref())
+                .map(|exec| (exec.command.clone(), exec.args.clone())),
+        );
+    }
+    lines
+}
+
+/// Why a trust level never approves `step` (`argv_roles::level_refusal_reason`
+/// of a line of [`step_lines`]: an argument names a program to run, or the
+/// command is a container or VM runtime client); `None` when a level may
+/// (KT-2212, rounds 12-13).
+pub fn step_level_refusal_reason(step: &WorkflowStep) -> Option<&'static str> {
+    step_lines(step)
+        .iter()
+        .find_map(|(command, args)| crate::core::argv_roles::level_refusal_reason(command, args))
+}
+
+/// Whether a trust level must leave `step` to a human
+/// ([`step_level_refusal_reason`]).
+pub fn step_runs_an_argument_program(step: &WorkflowStep) -> bool {
+    step_level_refusal_reason(step).is_some()
+}
+
+/// A step only a level approved that a level never approves (approved before
+/// rounds 12-13: an argument names a program to run, or a runtime client):
+/// refused, since the program it would run is not the command a block names,
+/// or runs outside the vault sandbox. Returns the refusal and its reason.
+fn level_argument_program_refusal(step: &WorkflowStep) -> Option<(String, &'static str)> {
+    if step.exec_approved_by_trust != Some(true) {
+        return None;
+    }
+    let reason = step_level_refusal_reason(step)?;
+    Some((
+        format!(
+            "Exec step `{}`: refused — {reason}. Nothing was started: a human must approve the \
+             step.",
+            step.name
+        ),
+        reason,
+    ))
+}
+
+/// At run time (KT-2212, rounds 11-13): a step whose stored command its save
+/// rules now refuse ([`stale_step_refusal`]) never runs, nor does a step only a
+/// level approved that a level never approves
+/// ([`level_argument_program_refusal`]). When only a level approved it, that
+/// approval is withdrawn and journaled (`db::trust::withdraw_object`), so the
+/// step shows again among those a human must look at, and the refusal is
+/// returned. `None` when the step may run. A withdrawal that fails is logged
+/// only: the step is refused all the same (the run fails closed), and the
+/// next run tries the withdrawal again.
+pub async fn hold_stale_step(
+    db: &crate::db::Database,
+    workflow_id: &str,
+    step: &WorkflowStep,
+) -> Option<String> {
+    let (refusal, why) = match stale_step_refusal(step) {
+        Some(refusal) => (
+            refusal,
+            "its stored command no longer passes the save rules",
+        ),
+        None => level_argument_program_refusal(step)?,
+    };
+    if step.exec_approved_by_trust == Some(true) {
+        let object = crate::db::trust::TrustObject::workflow_step(workflow_id, &step.name);
+        let withdrawn = db
+            .with_conn(move |conn| {
+                let tx = conn.unchecked_transaction()?;
+                crate::db::trust::withdraw_object(&tx, &object, why)?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await;
+        if let Err(error) = withdrawn {
+            tracing::warn!("KT-2212: could not withdraw a held step's level approval: {error}");
+        }
+    }
+    Some(refusal)
+}
+
+/// A workflow Exec step as the runner starts it (KT-2212, rounds 10-11):
+/// refused first when a stored command no longer passes the save rules
+/// ([`hold_stale_step`], which withdraws a level's approval), then when a
+/// human's block holds a level-approved step ([`level_block_refusal`]), else
+/// [`execute_exec_step_for_project`].
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_workflow_exec_step(
+    db: &crate::db::Database,
+    workflow_id: &str,
+    step: &WorkflowStep,
+    workflow_allowlist: &[String],
+    work_dir: &str,
+    ctx: &TemplateContext,
+    project_id: Option<&str>,
+    carrying_repository: Option<&str>,
+    output_limit_bytes: usize,
+) -> StepOutcome {
+    if let Some(refusal) = hold_stale_step(db, workflow_id, step).await {
+        return refused_outcome(step, refusal);
+    }
+    if step.exec_approved_by_trust == Some(true) {
+        let (held, project) = (step.clone(), project_id.map(str::to_owned));
+        let refusal = db
+            .with_read_conn(move |conn| level_block_refusal(conn, &held, project.as_deref()))
+            .await
+            .unwrap_or_else(|error| {
+                Some(format!(
+                    "Exec step `{}`: refused — the blocks could not be read ({error}).",
+                    step.name
+                ))
+            });
+        if let Some(refusal) = refusal {
+            return refused_outcome(step, refusal);
+        }
+    }
+    execute_exec_step_for_project(
+        step,
+        workflow_allowlist,
+        work_dir,
+        ctx,
+        project_id,
+        carrying_repository,
+        output_limit_bytes,
+    )
+    .await
 }
 
 /// The setup line's allowlist and path rules, the same as the main command's.
@@ -371,7 +732,7 @@ pub fn setup_config_refusal(step: &str, setup_cmd: &str, allowlist: &[String]) -
             "Exec step `{step}`: setup binary `{setup_cmd}` contains path separator (rejected)."
         ));
     }
-    None
+    stale_command_refusal(step, setup_cmd, true)
 }
 
 /// The refusal of an irreversible invocation, on the rendered arguments.
@@ -681,7 +1042,11 @@ async fn execute_exec_step_under(
             setup_argc = setup_args.len(),
             "executing setup phase"
         );
-        let (setup_program, setup_launch_args) = confined_for_level(step, setup_cmd, &setup_args);
+        let (setup_program, setup_launch_args) =
+            match launch_for(step, setup_cmd, &setup_args, output.quick_exec_line) {
+                Ok(launch) => launch,
+                Err(refusal) => return fail(step, start, refusal),
+            };
         let mut sc = exec_child(&setup_program, github_env, &ctx.refs_env());
         sc.args(&setup_launch_args)
             .current_dir(work_dir)
@@ -811,7 +1176,11 @@ async fn execute_exec_step_under(
             );
         }
     }
-    let (program, launch_args) = confined_for_level(step, raw_command, &rendered_args);
+    let (program, launch_args) =
+        match launch_for(step, raw_command, &rendered_args, output.quick_exec_line) {
+            Ok(launch) => launch,
+            Err(refusal) => return fail(step, start, refusal),
+        };
     let mut cmd = match approved_copy.as_deref() {
         Some(copy) => approved_script_child(&program, github_env, &ctx.refs_env(), work_dir, copy),
         None => exec_child(&program, github_env, &ctx.refs_env()),
@@ -1135,6 +1504,9 @@ struct CapturedText {
 struct OutputPolicy {
     limit: usize,
     template_facing: bool,
+    /// A saved Quick Exec line: a level's approval without a sandbox at the
+    /// spawn refuses it ([`confined_quick_exec_line`], KT-2212).
+    quick_exec_line: bool,
 }
 
 impl OutputPolicy {
@@ -1143,14 +1515,25 @@ impl OutputPolicy {
         Self {
             limit,
             template_facing: true,
+            quick_exec_line: false,
         }
     }
 
-    /// Collectors and Quick Exec runs: the historical suffix, nothing on disk.
+    /// Collectors and inline lines: the historical suffix, nothing on disk.
     fn plain(limit: usize) -> Self {
         Self {
             limit,
             template_facing: false,
+            quick_exec_line: false,
+        }
+    }
+
+    /// A saved Quick Exec line: [`Self::plain`], failing closed without a
+    /// vault sandbox when a level approved it.
+    fn quick_exec_line(limit: usize) -> Self {
+        Self {
+            quick_exec_line: true,
+            ..Self::plain(limit)
         }
     }
 }

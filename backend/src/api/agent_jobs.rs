@@ -424,6 +424,31 @@ pub(crate) fn settle_and_dispatch(
 /// The KT-1017 checks a Quick Exec run gets anywhere else: the saved line
 /// (with its approval and writer), then the rendered argv.
 fn quick_exec_job_refusal(quick: &crate::models::QuickExec, argv: &[String]) -> Option<String> {
+    // KT-2212 round 13 — a stored command the save rules now refuse (a
+    // wrapper or launcher such as `rtk`, a non-ASCII or denied name, saved
+    // before the rule) never runs, here as on every other path; no
+    // activation unblocks it. Round 14: `saved_quick_exec_waiting` below
+    // already reports a stale line as waiting, so this check is defence in
+    // depth, kept so the refusal names why (the stale command) first and
+    // stays if that rule ever changes.
+    if let Some(refusal) = crate::api::quick_execs::stale_quick_exec_refusal(quick) {
+        return Some(refusal);
+    }
+    // KT-2212 — a line an agent saved waits for a human's activation whatever
+    // its arguments, exactly as `qe_run` refuses it.
+    if let Some((_, message)) = crate::core::inline_code::saved_quick_exec_waiting(quick) {
+        return Some(message);
+    }
+    // A line only a trust level approved runs under the vault sandbox, which
+    // the background runner does not apply: it runs in the foreground only.
+    if quick.approved_by_trust == Some(true) {
+        return Some(format!(
+            "Quick Exec « {} » : approuvée par un niveau de confiance, elle tourne sous le \
+             sandbox du coffre, au premier plan seulement (`qe_run`), pas en tâche de fond. \
+             Une activation humaine la rend utilisable en tâche de fond.",
+            quick.name
+        ));
+    }
     let step = crate::models::WorkflowStep {
         name: quick.name.clone(),
         step_type: crate::models::StepType::Exec,
@@ -715,6 +740,34 @@ mod tests {
         assert!(quick_exec_job_refusal(&agent, &argv(&["-c", "c", "a"])).is_none());
         agent.agent_written = Some(true);
         assert!(quick_exec_job_refusal(&agent, &argv(&["-c", "c", "a"])).is_some());
+
+        // KT-2212: an agent's static line waits for a human too, and a line
+        // only a trust level approved never runs outside the vault sandbox.
+        let mut static_line = quick("python3", &["-c", "print(1)"], false);
+        static_line.agent_written = Some(true);
+        let refusal = quick_exec_job_refusal(&static_line, &argv(&["-c", "print(1)"]));
+        assert!(
+            refusal
+                .as_deref()
+                .is_some_and(|refusal| refusal.contains("en attente d'activation")),
+            "{refusal:?}"
+        );
+        static_line.unmodelled_args_approved = Some(true);
+        assert!(quick_exec_job_refusal(&static_line, &argv(&["-c", "print(1)"])).is_none());
+        static_line.approved_by_trust = Some(true);
+        assert!(quick_exec_job_refusal(&static_line, &argv(&["-c", "print(1)"])).is_some());
+
+        // KT-2212 round 13: a human's line stored before round 11 with a
+        // launcher as its command (`rtk proxy …`) is stale: refused, even
+        // activated, with the way out.
+        let stale = quick("rtk", &["proxy", "git", "status"], true);
+        let refusal = quick_exec_job_refusal(&stale, &argv(&["proxy", "git", "status"]));
+        assert!(
+            refusal
+                .as_deref()
+                .is_some_and(|refusal| refusal.contains("is no longer accepted")),
+            "{refusal:?}"
+        );
     }
 
     #[test]

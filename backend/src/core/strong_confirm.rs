@@ -83,6 +83,15 @@ pub const ALWAYS: &[(&str, &str)] = &[
     // seed puts files of the main checkout where a worker reads them. The owner
     // may waive the code for this route alone (`WAIVABLE_BY_SETTING`).
     ("PUT", "/api/projects/{id}/lane-seeds"),
+    // A human activates a Quick Exec line an agent wrote (KT-2212): it is the
+    // approval the form's ticked box gives, which asks for the proof too.
+    ("POST", "/api/quick-execs/{id}/activate"),
+    // The same act for several lines the human read at once: one proof for the
+    // whole list (KT-2212, round 6).
+    ("POST", "/api/quick-execs/activate-batch"),
+    // The panel Approve is the gate a repository-held Quick Exec (or workflow,
+    // skill, …) passes before Kronn runs it: the same act as an activation.
+    ("POST", "/api/projects/{id}/repository-resources/approve"),
 ];
 
 /// The route the owner may release from the strong confirmation with
@@ -119,6 +128,15 @@ pub const CONDITIONAL: &[(&str, &str)] = &[
     ("PUT", "/api/external-api/connections/{id}"),
     ("POST", "/api/quick-execs"),
     ("PUT", "/api/quick-execs/{id}"),
+    // A human's save that gives a step its approval (a new one, or one that
+    // replaces a trust level's mark) is the approval `/activate` gives a Quick
+    // Exec (KT-2212 rounds 15-17); any other workflow save asks nothing.
+    ("PUT", "/api/workflows/{id}"),
+    ("PATCH", "/api/workflows/{id}/step"),
+    // So does a human's new workflow, or wizard bundle, with an approved step
+    // (KT-2212 round 17).
+    ("POST", "/api/workflows"),
+    ("POST", "/api/workflows/bundle/human"),
     // A holder renewing its own grant asks nothing; an administering rotation
     // hands back another grant's secret, which is a mint (KT-1534).
     ("POST", "/api/human-credentials/rotate"),

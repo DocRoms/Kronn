@@ -8,6 +8,7 @@ const unsafeSteps = vi.fn();
 const readiness = vi.fn();
 const listQuickExecs = vi.fn();
 const activateQuickExec = vi.fn();
+const activateQuickExecs = vi.fn();
 vi.mock('../../../lib/api', () => ({
   workflows: {
     unsafeSteps: (...args: unknown[]) => unsafeSteps(...args),
@@ -16,11 +17,20 @@ vi.mock('../../../lib/api', () => ({
   quickExecs: {
     list: (...args: unknown[]) => listQuickExecs(...args),
     activate: (...args: unknown[]) => activateQuickExec(...args),
+    activateBatch: (...args: unknown[]) => activateQuickExecs(...args),
   },
 }));
-vi.mock('../../../lib/I18nContext', () => ({
-  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t: (key: string, ...args: unknown[]) => [key, ...args].join('|') }),
-}));
+// The specs read the keys; one renders with a real locale to read what a human reads.
+const i18n = vi.hoisted(() => ({ dict: null as Record<string, string> | null }));
+vi.mock('../../../lib/I18nContext', () => {
+  const t = (key: string, ...args: unknown[]) => {
+    const text = i18n.dict?.[key];
+    return text === undefined ? [key, ...args].join('|') : text.replace(/\{(\d+)\}/g, (_, at: string) => String(args[Number(at)]));
+  };
+  const tp = (key: string, count: number, ...args: (string | number)[]) =>
+    t(i18n.dict ? `${key}.${count === 1 ? 'one' : 'other'}` : key, count, ...args);
+  return { useT: () => ({ t, tp }) };
+});
 
 import { UnsafeStepsPanel } from '../UnsafeStepsPanel';
 
@@ -222,12 +232,14 @@ describe('UnsafeStepsPanel', () => {
     });
     const { unmount } = render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
     const alert = await screen.findByRole('alert');
-    expect(alert.getAttribute('aria-label')).toBe('wf.approvalTitle');
+    expect(alert.getAttribute('aria-label')).toBe('wf.approvalTitle|wf.approvalPanelName');
     const local = screen.getByTestId('readiness-local');
     expect(local.textContent).toContain('run_tool');
     expect(local.textContent).toContain('(script)');
     expect(local.textContent).toContain(script.message);
     expect(local.textContent).toContain(script.action);
+    // No reason code: the kind, read by a human.
+    expect(screen.getByTestId('blocker-reason')).toHaveTextContent('wf.blockerKind.human_approval');
     // A step with no Quick Exec to activate: its action line is the one the
     // neutral tone recolours, inside the neutral frame.
     expect(alert.getAttribute('data-tone')).toBe('neutral');
@@ -277,9 +289,9 @@ describe('UnsafeStepsPanel', () => {
     expect(activateQuickExec).not.toHaveBeenCalled();
     fireEvent.click(approve);
     // KT-1490 — the human's activation names the line they read.
-    await waitFor(() => expect(activateQuickExec).toHaveBeenCalledWith('qe-cw', {
-      command: 'aws', args: ['logs', '{{from}}'],
-    }));
+    await waitFor(() => expect(activateQuickExec).toHaveBeenCalledWith('qe-cw', expect.objectContaining({
+      command: 'aws', args: ['logs', '{{from}}'], variables: [],
+    })));
     await waitFor(() => expect(readiness).toHaveBeenCalledTimes(2));
   });
 
@@ -309,12 +321,150 @@ describe('UnsafeStepsPanel', () => {
     // The agent rewrites the line after the panel rendered.
     listQuickExecs.mockResolvedValue(saved(['iam', 'delete-user', '{{from}}']));
     fireEvent.click(approve);
-    await waitFor(() => expect(activateQuickExec).toHaveBeenCalledWith('qe-cw', {
-      command: 'aws', args: ['logs', '{{from}}'],
-    }));
+    await waitFor(() => expect(activateQuickExec).toHaveBeenCalledWith('qe-cw', expect.objectContaining({
+      command: 'aws', args: ['logs', '{{from}}'], variables: [],
+    })));
     await waitFor(() => expect(screen.getByTestId('readiness-quick-exec').textContent).toContain('a changé'));
     expect(await screen.findByText('aws iam delete-user {{from}}')).toBeDefined();
     expect(activateQuickExec).toHaveBeenCalledTimes(1);
+  });
+
+  // KT-2212 round 12 — a saved Quick Exec whose stored command the save rules
+  // now refuse is shown with « edit the line »: no approve button, and it is
+  // left out of « Tout activer », which counts only the activatable lines.
+  it('never offers a stale Quick Exec for activation, alone or in « Tout activer »', async () => {
+    unsafeSteps.mockResolvedValue([]);
+    const stale: WorkflowBlocker = {
+      workflow_id: 'wf-1', workflow_name: 'PR review', step: 'collect', on_failure: false,
+      kind: 'validation_error', phase: 'source', reason: 'stale_command',
+      message: 'Quick Exec « Wrapped » refused: its stored command `nice` is no longer accepted',
+      action: 'Edit the Quick Exec line', human_only: false,
+      quick_exec: { id: 'qe-stale', name: 'Wrapped', source_alias: 'w', program: 'nice' },
+    };
+    const waiting: WorkflowBlocker = {
+      workflow_id: 'wf-1', workflow_name: 'PR review', step: 'cw-start', on_failure: false,
+      kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
+      message: 'Quick Exec « CloudWatch »', action: '', human_only: true,
+      quick_exec: { id: 'qe-cw', name: 'CloudWatch', source_alias: 'q', program: 'aws' },
+    };
+    const second: WorkflowBlocker = {
+      ...waiting, step: 'cw-end',
+      quick_exec: { id: 'qe-cw2', name: 'CloudWatch end', source_alias: 'q', program: 'aws' },
+    };
+    readiness.mockResolvedValue({ workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false, blockers: [stale, waiting, second], human_approval_count: 2, checked_workflow_ids: ['wf-1'], summary: '' } as WorkflowReadiness);
+    const line = (id: string, name: string, command: string, args: string[]) => ({
+      id, name, icon: '🔎', description: '', project_id: 'p1', command,
+      args, timeout_secs: 30, output_format: 'json', variables: [], pinned: false,
+      created_at: 'now', updated_at: 'now',
+    });
+    listQuickExecs.mockReset();
+    listQuickExecs.mockResolvedValue([
+      line('qe-stale', 'Wrapped', 'nice', ['curl', 'https://x.test']),
+      line('qe-cw', 'CloudWatch', 'aws', ['logs', '{{from}}']),
+      line('qe-cw2', 'CloudWatch end', 'aws', ['logs', '{{to}}']),
+    ]);
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+
+    const staleItem = await screen.findByTestId('readiness-quick-exec-stale');
+    expect(staleItem.textContent).toContain('qeActivation.staleTitle|Wrapped');
+    expect(staleItem.textContent).toContain('qeActivation.staleHint|Wrapped');
+    expect(staleItem.textContent).toContain('nice curl https://x.test');
+    expect(staleItem.querySelector('button')).toBeNull();
+    // The refusal is written for an agent: a tooltip at most, never the text read.
+    expect(screen.queryByText(/refused: its stored command/)).toBeNull();
+    expect(screen.getByTitle(/refused: its stored command/)).toBeDefined();
+    expect(screen.queryAllByTestId('quick-exec-waiting')).toHaveLength(2);
+    // Only the two activatable lines get an approve button and the batch.
+    expect(screen.getAllByTestId('readiness-quick-exec')).toHaveLength(2);
+    expect(screen.queryByText(/wf\.qeApprove.*Wrapped/)).toBeNull();
+    expect(screen.getByText('qeActivateAll.button|2')).toBeDefined();
+  });
+
+  // KT-2212 round 13 — a stale Exec step (its stored command the save rules
+  // now refuse) never runs, so its line is no approval to give: the step shows
+  // its stale blocker, with no « Approuver ».
+  it('offers no approval for a line of a stale Exec step, only its stale blocker', async () => {
+    const pending: UnsafeExecStep = {
+      ...fixable,
+      step_name: 'touch',
+      args: ['touch', '{{x}}'],
+      command: 'nice',
+      placeholder: '{{x}}',
+      reason: 'unmodelled_program',
+      suggested_args: null,
+      manual_fix: null,
+      agent_written: true,
+    };
+    unsafeSteps.mockResolvedValue([pending]);
+    const stale: WorkflowBlocker = {
+      workflow_id: 'wf-1', workflow_name: 'PR review', step: 'touch', on_failure: false,
+      kind: 'validation_error', phase: 'main', reason: 'stale_command',
+      message: 'Exec step `touch`: refused — its stored command `nice` is a command wrapper',
+      action: 'Edit the step', human_only: false,
+    };
+    readiness.mockResolvedValue({ workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false, blockers: [stale], human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '' } as WorkflowReadiness);
+    const onApprove = vi.fn().mockResolvedValue(undefined);
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onApprove={onApprove} />);
+
+    expect(await screen.findByText(/its stored command `nice`/)).toBeDefined();
+    expect(screen.getByText('Edit the step')).toBeDefined();
+    expect(screen.queryByText('wf.unsafeApprove')).toBeNull();
+    expect(screen.queryByText(/wf\.unsafeAgentWritten/)).toBeNull();
+    expect(onApprove).not.toHaveBeenCalled();
+  });
+
+  // KT-2212 round 14 (N3) — a stale blocker hides only the lines of its own
+  // phase and inline source: a stale setup hides the setup line, not the
+  // step's main one; a stale source `a` hides `a`'s line, not `b`'s.
+  it('hides only the lines of the stale phase and source, as the server does', async () => {
+    const line = (phase: string, source_alias: string | undefined, placeholder: string): UnsafeExecStep => ({
+      ...fixable,
+      step_name: 'touch',
+      phase,
+      source_alias,
+      args: ['touch', placeholder],
+      command: 'kronn-test-tool',
+      placeholder,
+      reason: 'unmodelled_program',
+      suggested_args: null,
+      manual_fix: null,
+      agent_written: true,
+    });
+    unsafeSteps.mockResolvedValue([
+      line('main', undefined, '{{main}}'),
+      line('setup', undefined, '{{setup}}'),
+      line('source', 'a', '{{a}}'),
+      line('source', 'b', '{{b}}'),
+    ]);
+    const staleOf = (phase: string, source_alias?: string): WorkflowBlocker => ({
+      workflow_id: 'wf-1', workflow_name: 'PR review', step: 'touch', on_failure: false,
+      kind: 'validation_error', phase, source_alias, reason: 'stale_command',
+      message: `stale ${phase} ${source_alias ?? ''}`, action: 'Edit the step', human_only: false,
+    });
+    readiness.mockResolvedValue({ workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false, blockers: [staleOf('setup'), staleOf('source', 'a')], human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '' } as WorkflowReadiness);
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onApprove={vi.fn()} />);
+
+    expect(await screen.findByText(/stale setup/)).toBeDefined();
+    expect(screen.getAllByText('wf.unsafeApprove')).toHaveLength(2);
+  });
+
+  // KT-2212 round 14 (N4) — a step a level approved before the rule gets an
+  // « Approuver »: the human's approval replaces the level's.
+  it('offers an approval for a legacy level-approved step', async () => {
+    unsafeSteps.mockResolvedValue([]);
+    const held: WorkflowBlocker = {
+      workflow_id: 'wf-1', workflow_name: 'PR review', step: 'npm', on_failure: true,
+      kind: 'human_approval', reason: 'level_never_approves',
+      message: 'Exec step `npm`: a trust level approved it before the rule',
+      action: 'Ask a human to approve the step', human_only: true,
+    };
+    readiness.mockResolvedValue({ workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false, blockers: [held], human_approval_count: 1, checked_workflow_ids: ['wf-1'], summary: '' } as WorkflowReadiness);
+    const onApprove = vi.fn().mockResolvedValue(undefined);
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onApprove={onApprove} />);
+
+    const button = await screen.findByText('wf.unsafeApprove');
+    fireEvent.click(button);
+    expect(onApprove).toHaveBeenCalledWith({ step_name: 'npm', on_failure: true });
   });
 
   // KT-1695 — the owner's CloudWatch case: six steps, four Quick Execs.
@@ -390,7 +540,9 @@ describe('UnsafeStepsPanel', () => {
       expect(confirmation.compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    it('opens one confirmation for the four, then activates each through the single activation', async () => {
+    it('opens one confirmation for the four, then activates them in one request', async () => {
+      activateQuickExecs.mockReset();
+      activateQuickExecs.mockResolvedValue([]);
       await renderPanel();
       fireEvent.click(screen.getByText('qeActivateAll.button|4'));
       const confirmation = screen.getByTestId('qe-activate-all-confirm');
@@ -400,27 +552,170 @@ describe('UnsafeStepsPanel', () => {
       expect(screen.getByText('exec.unmodelledApprove|aws')).toBeDefined();
       const confirm = screen.getByText('qeActivateAll.confirm|4') as HTMLButtonElement;
       expect(confirm.disabled).toBe(true);
-      expect(activateQuickExec).not.toHaveBeenCalled();
+      expect(activateQuickExecs).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('checkbox'));
       fireEvent.click(confirm);
-      await waitFor(() => expect(activateQuickExec).toHaveBeenCalledTimes(4));
-      expect(activateQuickExec).toHaveBeenCalledWith('qe-top', {
-        command: 'aws', args: ['logs', 'get-query-results', '{{query_id}}'],
-      });
-      expect(activateQuickExec).toHaveBeenCalledWith('qe-start', {
-        command: 'aws', args: ['logs', 'start-query', '{{from}}', '{{to}}'],
-      });
+      // KT-2212 — one request (one strong proof) for the four lines.
+      await waitFor(() => expect(activateQuickExecs).toHaveBeenCalledTimes(1));
+      expect(activateQuickExec).not.toHaveBeenCalled();
+      const lines = activateQuickExecs.mock.calls[0][0] as { id: string; execution: unknown }[];
+      expect(lines).toHaveLength(4);
+      expect(lines).toContainEqual({ id: 'qe-top', execution: expect.objectContaining({
+        command: 'aws', args: ['logs', 'get-query-results', '{{query_id}}'], variables: [],
+      }) });
+      expect(lines).toContainEqual({ id: 'qe-start', execution: expect.objectContaining({
+        command: 'aws', args: ['logs', 'start-query', '{{from}}', '{{to}}'], variables: [],
+      }) });
       await waitFor(() => expect(readiness).toHaveBeenCalledTimes(2));
     });
 
     it('keeps the per-card activation', async () => {
       await renderPanel();
       fireEvent.click(screen.getByText('wf.qeApprove|Stop query|aws'));
-      await waitFor(() => expect(activateQuickExec).toHaveBeenCalledWith('qe-stop', {
-        command: 'aws', args: ['logs', 'stop-query', '--query-id', '{{query_id}}'],
-      }));
+      await waitFor(() => expect(activateQuickExec).toHaveBeenCalledWith('qe-stop', expect.objectContaining({
+        command: 'aws', args: ['logs', 'stop-query', '--query-id', '{{query_id}}'], variables: [],
+      })));
       expect(activateQuickExec).toHaveBeenCalledTimes(1);
     });
+  });
+
+  describe('what a pending line says (KT-2212)', () => {
+    const qeBlocker = (over: Partial<WorkflowBlocker> = {}): WorkflowBlocker => ({
+      workflow_id: 'wf-1', workflow_name: 'PR review', step: 'collect', on_failure: false,
+      kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
+      message: 'Quick Exec « Compter » en attente d’activation', action: '', human_only: true,
+      quick_exec: { id: 'qe-count', name: 'Compter', source_alias: 'a', program: 'wc' },
+      ...over,
+    });
+    const waiting = (blockers: WorkflowBlocker[]) => ({
+      workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false,
+      blockers, human_approval_count: blockers.length, checked_workflow_ids: ['wf-1'], summary: '',
+    } as WorkflowReadiness);
+    const exec = (id: string, name: string) => ({
+      id, name, icon: '⌘', description: '', project_id: null, command: 'wc', args: ['-l', '/etc/hosts'],
+      timeout_secs: 30, output_format: 'text', variables: [], pinned: false, agent_written: true,
+      created_at: 'now', updated_at: 'now',
+    });
+
+    it('gives a readable reason, the code only in its tooltip', async () => {
+      unsafeSteps.mockResolvedValue([]);
+      readiness.mockResolvedValue(waiting([
+        qeBlocker(),
+        qeBlocker({ step: 'later', reason: 'a_reason_this_build_does_not_know', kind: 'validation_error', quick_exec: undefined }),
+      ]));
+      listQuickExecs.mockResolvedValue([exec('qe-count', 'Compter')]);
+      const { container } = render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      const [known, unknown] = await screen.findAllByTestId('blocker-reason');
+      expect(known).toHaveTextContent('wf.blockerReason.unmodelled_program');
+      expect(known.getAttribute('title')).toBe('unmodelled_program');
+      expect(unknown).toHaveTextContent('wf.blockerKind.validation_error');
+      expect(container.querySelector('.wf-unsafe-item-head code')).toBeNull();
+      expect(container.textContent).not.toContain('a_reason_this_build_does_not_know');
+    });
+
+    it('names a step line by its reason when it has no placeholder, and adds nothing to a waiting one', async () => {
+      unsafeSteps.mockResolvedValue([
+        { ...fixable, step_name: 'pipe', placeholder: '', reason: 'stdin_program', suggested_args: null, manual_fix: 'x' },
+        { ...fixable, step_name: 'agent', placeholder: '', reason: 'unmodelled_program', suggested_args: null, manual_fix: 'y', agent_written: true },
+      ]);
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onApprove={vi.fn()} />);
+      expect(await screen.findByTestId('issue-reason')).toHaveTextContent('wf.blockerReason.stdin_program');
+      expect(screen.getAllByTestId('issue-reason')).toHaveLength(1);
+      expect(screen.queryByText('stdin_program')).toBeNull();
+      expect(screen.queryByText('unmodelled_program')).toBeNull();
+    });
+
+    it('tells the page once a Quick Exec is activated, one by one or all at once', async () => {
+      unsafeSteps.mockResolvedValue([]);
+      readiness.mockResolvedValue(waiting([qeBlocker(), qeBlocker({ step: 'other', quick_exec: { id: 'qe-date', name: 'Dater', source_alias: 'b', program: 'wc' } })]));
+      listQuickExecs.mockResolvedValue([exec('qe-count', 'Compter'), exec('qe-date', 'Dater')]);
+      activateQuickExec.mockResolvedValue({});
+      activateQuickExecs.mockReset();
+      activateQuickExecs.mockResolvedValue([]);
+      const onActivated = vi.fn();
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onActivated={onActivated} />);
+
+      fireEvent.click(await screen.findByText('wf.qeApproveCode|Compter|wc'));
+      await waitFor(() => expect(onActivated).toHaveBeenCalledTimes(1));
+
+      fireEvent.click(await screen.findByText('qeActivateAll.button|2'));
+      for (const box of screen.getAllByRole('checkbox')) fireEvent.click(box);
+      fireEvent.click(screen.getByText('qeActivateAll.confirm|2'));
+      await waitFor(() => expect(onActivated).toHaveBeenCalledTimes(2));
+    });
+
+    it('says what a Quick Exec waits for from what the page knows, not the message written for an agent', async () => {
+      unsafeSteps.mockResolvedValue([]);
+      readiness.mockResolvedValue(waiting([
+        qeBlocker(),
+        qeBlocker({ step: 'other', quick_exec: { id: 'qe-date', name: 'Dater', source_alias: 'b', program: '' } }),
+      ]));
+      listQuickExecs.mockResolvedValue([exec('qe-count', 'Compter'), exec('qe-date', 'Dater')]);
+      const { container } = render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      const [withProgram, withoutProgram] = await screen.findAllByTestId('quick-exec-waiting');
+      expect(withProgram).toHaveTextContent('wf.qeWaitingExplain|wf.blockerReason.unmodelled_program|wc');
+      expect(withoutProgram).toHaveTextContent('wf.qeWaitingExplainNoProgram|wf.blockerReason.unmodelled_program');
+      expect(container.innerHTML).not.toContain('en attente d’activation');
+    });
+
+    it('reads in English with no French sentence from the backend', async () => {
+      i18n.dict = (await import('../../../lib/i18n/locales/en')).default;
+      try {
+        unsafeSteps.mockResolvedValue([]);
+        readiness.mockResolvedValue(waiting([qeBlocker({
+          message: 'Quick Exec « Compter » en attente d’activation : ligne écrite par un agent, elle lance `wc`. '
+            + 'Rien ne tourne avant qu’un humain l’active : panneau « En attente d’activation » de la page du workflow.',
+        })]));
+        listQuickExecs.mockResolvedValue([exec('qe-count', 'Compter')]);
+        const { container } = render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+        expect(await screen.findByTestId('quick-exec-waiting')).toHaveTextContent(
+          'This quick action runs wc (waiting to be activated): a human activates it here with “Activate”',
+        );
+        expect(container.innerHTML).not.toMatch(/ligne écrite|Rien ne tourne|panneau|attente/);
+        expect(container.textContent).not.toMatch(/\b(wf|qeActivation|qeActivateAll)\.[a-zA-Z]/);
+      } finally {
+        i18n.dict = null;
+      }
+    });
+
+    it('keeps the activation panel name in the title when unsafe code sits beside it', async () => {
+      unsafeSteps.mockResolvedValue([fixable]);
+      readiness.mockResolvedValue(waiting([qeBlocker()]));
+      listQuickExecs.mockResolvedValue([exec('qe-count', 'Compter')]);
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      await screen.findByTestId('quick-exec-waiting');
+      expect(screen.getByRole('alert').getAttribute('aria-label')).toBe('wf.unsafeAndApprovalTitle|wf.approvalPanelName');
+      expect(screen.getByRole('heading').textContent).toContain('wf.unsafeAndApprovalTitle|wf.approvalPanelName');
+      // Both intros stay: the code to fix and the lines to activate.
+      expect(screen.getByText('wf.unsafeIntro')).toBeDefined();
+      expect(screen.getByRole('alert').getAttribute('data-tone')).toBe('error');
+    });
+
+    it('is the panel the activation messages send the human to', async () => {
+      const fr = (await import('../../../lib/i18n/locales/fr')).default;
+      const name = fr['wf.approvalPanelName'];
+      // The title opens with the name, so the two can never differ.
+      expect(fr['wf.approvalTitle'].startsWith('{0}')).toBe(true);
+      expect(fr['wf.unsafeAndApprovalTitle'].startsWith('{0}')).toBe(true);
+      // The backend writes these messages in French and names the panel in them.
+      const named = ['src/core/inline_code.rs', 'src/api/quick_execs.rs', 'src/api/workflows.rs'].flatMap(file => {
+        const source = readFileSync(resolve(process.cwd(), '../backend', file), 'utf8').replace(/\\\n\s*/g, '');
+        return [...source.matchAll(/panneau « ([^»]+) »/g)].map(match => match[1]);
+      });
+      expect(named.length).toBeGreaterThanOrEqual(6);
+      expect(new Set(named)).toEqual(new Set([name]));
+    });
+  });
+
+  it('keeps the panel text at the room card size, the title one step above', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    const rule = (selector: string) => {
+      const start = css.indexOf(`${selector} {`);
+      expect(start, selector).toBeGreaterThanOrEqual(0);
+      return css.slice(start, css.indexOf('}', start));
+    };
+    expect(rule('.wf-unsafe-panel')).toContain('font-size: var(--kr-fs-sm)');
+    expect(rule('.wf-unsafe-title')).toContain('font-size: var(--kr-fs-base)');
   });
 
   it('styles the neutral tone and the command block without the warning colour or a flush block', () => {

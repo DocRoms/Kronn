@@ -311,7 +311,9 @@ async fn fixing_the_fixable_leaves_only_human_approvals_then_a_human_lifts_them(
             }
             chain
         };
-        let Json(by_human) = update_as(
+        // KT-2212 round 16 (B3): approving an agent's line is an activation,
+        // so the save goes the route's proved way.
+        let Json(by_human) = crate::api::workflows::update_as_proven(
             state.clone(),
             id,
             serde_json::from_value(serde_json::json!({
@@ -319,7 +321,6 @@ async fn fixing_the_fixable_leaves_only_human_approvals_then_a_human_lifts_them(
                 "on_failure": approve(&saved.on_failure),
             }))
             .unwrap(),
-            WorkflowWriter::Human,
         )
         .await;
         assert!(by_human.success, "{:?}", by_human.error);

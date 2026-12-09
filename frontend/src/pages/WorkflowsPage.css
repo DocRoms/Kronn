@@ -8008,6 +8008,9 @@
   border: 1px solid rgba(var(--kr-error-rgb), 0.35);
   border-radius: var(--kr-r-md);
   background: rgba(var(--kr-error-rgb), 0.06);
+  /* The room card's size: the text no longer outgrows « Tout activer » beside it. */
+  font-size: var(--kr-fs-sm);
+  line-height: 1.45;
 }
 .wf-unsafe-title {
   display: flex;
@@ -8015,7 +8018,9 @@
   gap: 6px;
   margin: 0;
   color: var(--kr-error);
+  font-size: var(--kr-fs-base);
 }
+.wf-unsafe-panel .wf-btn-secondary { font-size: var(--kr-fs-sm); }
 .wf-unsafe-intro { margin: var(--kr-sp-2) 0; color: var(--kr-text-secondary); }
 .wf-unsafe-list { margin: 0; padding: 0; list-style: none; }
 .wf-unsafe-item { padding: var(--kr-sp-2) 0; border-top: 1px solid var(--kr-border-light); }

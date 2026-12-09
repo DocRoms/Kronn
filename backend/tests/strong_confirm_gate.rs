@@ -130,6 +130,12 @@ impl Req {
         self
     }
 
+    /// The MCP bridge's declaration that an agent sends this request.
+    fn agent(mut self) -> Self {
+        self.headers.push(("x-kronn-agent", "1".to_owned()));
+        self
+    }
+
     fn bearer(mut self, token: &str) -> Self {
         self.headers
             .push(("authorization", format!("Bearer {token}")));
@@ -219,6 +225,24 @@ fn families() -> Vec<(&'static str, &'static str, Option<Value>)> {
         ("POST", "/api/config/server", Some(json!({}))),
         ("PUT", "/api/projects/p1/github", Some(json!({}))),
         ("POST", "/api/agents/install", Some(json!({}))),
+        // KT-2212 (round 6): a human activates the Quick Execs an agent wrote,
+        // one line or the whole list at once, or approves a repository-held one.
+        (
+            "POST",
+            "/api/quick-execs/qe1/activate",
+            Some(json!({"command": "x", "args": [], "variables": [],
+                         "timeout_secs": 60, "output_format": "text"})),
+        ),
+        (
+            "POST",
+            "/api/quick-execs/activate-batch",
+            Some(json!({"lines": []})),
+        ),
+        (
+            "POST",
+            "/api/projects/p1/repository-resources/approve",
+            Some(json!({})),
+        ),
     ]
 }
 
@@ -939,6 +963,128 @@ async fn a_quick_exec_asks_for_the_proof_when_it_sets_the_human_approval() {
     assert!(asks(status, &answer), "{status} {answer}");
 }
 
+/// An agent's static line, saved through the marker: it waits for a human.
+async fn agent_line(harness: &Harness, path: &str) -> Value {
+    let mut line = quick_exec(false);
+    line["name"] = json!(format!("Read {path}"));
+    line["command"] = json!("cat");
+    line["args"] = json!([path]);
+    let (status, answer) = harness
+        .send(req("POST", "/api/quick-execs", Some(line)).agent())
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["data"]["agent_written"], true, "{answer}");
+    answer["data"].clone()
+}
+
+/// What « Tout activer » sends for a line: its id and the execution read.
+fn batch_line(item: &Value) -> Value {
+    json!({
+        "id": item["id"],
+        "execution": {
+            "command": item["command"], "args": item["args"],
+            "variables": item["variables"], "project_id": item["project_id"],
+            "timeout_secs": item["timeout_secs"], "output_format": item["output_format"],
+        },
+    })
+}
+
+async fn approved(harness: &Harness, id: &str) -> bool {
+    let id = id.to_owned();
+    harness
+        .state
+        .db
+        .with_conn(move |conn| kronn::db::quick_execs::get_quick_exec(conn, &id))
+        .await
+        .unwrap()
+        .unwrap()
+        .unmodelled_args_approved
+        == Some(true)
+}
+
+/// KT-2212 (round 6, S4) — « Tout activer » takes one code for the whole list
+/// (a code is good once per 30 s step, so N lines one by one would take N), and
+/// activates every line or none: one changed since it was read refuses all.
+#[tokio::test]
+async fn a_batch_activation_takes_one_proof_and_activates_all_or_nothing() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_batch_activation_takes_one_proof_and_activates_all_or_nothing",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let mut lines = Vec::new();
+    for path in ["/a", "/b", "/c"] {
+        lines.push(agent_line(&harness, path).await);
+    }
+    let body = json!({"lines": lines.iter().map(batch_line).collect::<Vec<_>>()});
+    let (status, answer) = harness
+        .send(req(
+            "POST",
+            "/api/quick-execs/activate-batch",
+            Some(body.clone()),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    // An agent is refused even with a code.
+    let (_, answer) = harness
+        .send(
+            req(
+                "POST",
+                "/api/quick-execs/activate-batch",
+                Some(body.clone()),
+            )
+            .agent()
+            .code(&harness.codes[0]),
+        )
+        .await;
+    assert_eq!(answer["success"], false, "{answer}");
+    let (status, answer) = harness
+        .send(req("POST", "/api/quick-execs/activate-batch", Some(body)).code(&harness.codes[1]))
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+    for line in &lines {
+        assert!(approved(&harness, line["id"].as_str().unwrap()).await);
+    }
+
+    // Two more lines; the agent changes the second after the human read it.
+    let first = agent_line(&harness, "/d").await;
+    let second = agent_line(&harness, "/e").await;
+    let body = json!({"lines": [batch_line(&first), batch_line(&second)]});
+    let mut changed = quick_exec(false);
+    changed["name"] = json!("Read /e");
+    changed["command"] = json!("cat");
+    changed["args"] = json!(["/data/encryption_key"]);
+    let second_id = second["id"].as_str().unwrap().to_owned();
+    let (_, edited) = harness
+        .send(
+            req(
+                "PUT",
+                &format!("/api/quick-execs/{second_id}"),
+                Some(changed),
+            )
+            .agent(),
+        )
+        .await;
+    assert_eq!(edited["success"], true, "{edited}");
+    let (_, answer) = harness
+        .send(req("POST", "/api/quick-execs/activate-batch", Some(body)).code(&harness.codes[2]))
+        .await;
+    assert_eq!(answer["success"], false, "{answer}");
+    // Round 8: the line's id comes apart, in `error_subject`, for the client
+    // to name the line as the human read it; never in the message.
+    let error = answer["error"].as_str().unwrap_or("");
+    assert_eq!(answer["error_subject"], second_id.as_str(), "{answer}");
+    assert!(!error.contains(&second_id), "{answer}");
+    assert!(
+        !approved(&harness, first["id"].as_str().unwrap()).await,
+        "all or nothing"
+    );
+    assert!(!approved(&harness, &second_id).await);
+}
+
 /// Stored credentials go to the base URL: changing it asks, saving the same one does not.
 #[tokio::test]
 async fn a_custom_plugin_asks_when_its_base_url_changes() {
@@ -1432,4 +1578,436 @@ async fn before_an_enrolment_the_admin_secret_mints_and_rotates_as_before() {
         ))
         .await;
     assert_eq!(status, 200, "{rotated}");
+}
+
+/// A workflow whose agent-written Exec step a trust level approved, stored as
+/// the level's approval leaves it.
+async fn level_approved_workflow(harness: &Harness) -> String {
+    let (status, created) = harness
+        .send(req(
+            "POST",
+            "/api/workflows",
+            Some(json!({
+                "name": "level wf", "project_id": null, "trigger": {"type": "Manual"},
+                "exec_allowlist": ["aws"],
+                "steps": [{
+                    "name": "list", "step_type": {"type": "Exec"}, "exec_command": "aws",
+                    "exec_args": ["s3", "ls"]
+                }]
+            })),
+        ))
+        .await;
+    assert_eq!(status, 200, "{created}");
+    assert_eq!(created["success"], true, "{created}");
+    let id = created["data"]["id"].as_str().unwrap().to_owned();
+    let wf_id = id.clone();
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            let mut wf = kronn::db::workflows::get_workflow(conn, &wf_id)?.unwrap();
+            let step = &mut wf.steps[0];
+            // A run value: the line then needs an approval to run.
+            step.exec_args = vec!["s3".into(), "ls".into(), "{{x}}".into()];
+            step.exec_agent_written = Some(true);
+            step.exec_agent_lines = vec!["main".into()];
+            step.exec_unmodelled_args_approved = Some(true);
+            step.exec_approved_by_trust = Some(true);
+            kronn::db::workflows::update_workflow(conn, &wf)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    id
+}
+
+async fn stored_step(harness: &Harness, id: &str) -> Value {
+    let (status, got) = harness
+        .send(req("GET", &format!("/api/workflows/{id}"), None))
+        .await;
+    assert_eq!(status, 200, "{got}");
+    got["data"]["steps"][0].clone()
+}
+
+/// KT-2212 round 15 (N4) — a human's save that replaces a trust level's mark
+/// on a step is the approval `/activate` gives a Quick Exec, so it asks for
+/// the same proof, through `PUT /api/workflows/{id}` and the step PATCH alike.
+/// A save that only echoes the mark asks nothing and keeps it the level's.
+#[tokio::test]
+async fn replacing_a_levels_mark_on_a_step_asks_for_the_proof() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "replacing_a_levels_mark_on_a_step_asks_for_the_proof",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let id = level_approved_workflow(&harness).await;
+    let path = format!("/api/workflows/{id}");
+
+    // An ordinary save echoes the mark: no code, and it stays the level's.
+    let step = stored_step(&harness, &id).await;
+    assert_eq!(step["exec_approved_by_trust"], true, "{step}");
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(json!({ "steps": [step.clone()] }))))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+    assert_eq!(
+        stored_step(&harness, &id).await["exec_approved_by_trust"],
+        true
+    );
+
+    // « Approuver » without the code: refused, the mark stays the level's.
+    let mut approve = step.clone();
+    approve["exec_approved_by_trust"] = json!(false);
+    approve["exec_unmodelled_args_approved"] = json!(true);
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            &path,
+            Some(json!({ "steps": [approve.clone()] })),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    assert_eq!(
+        stored_step(&harness, &id).await["exec_approved_by_trust"],
+        true
+    );
+
+    // The step PATCH asks the same.
+    let (status, answer) = harness
+        .send(req(
+            "PATCH",
+            &format!("{path}/step"),
+            Some(json!({
+                "step_name": "list",
+                "fields": {
+                    "exec_approved_by_trust": false,
+                    "exec_unmodelled_args_approved": true
+                }
+            })),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    assert_eq!(
+        stored_step(&harness, &id).await["exec_approved_by_trust"],
+        true
+    );
+
+    // With the code: the human's approval replaces the level's.
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(json!({ "steps": [approve] }))).code(&harness.codes[0]))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+    let stored = stored_step(&harness, &id).await;
+    assert!(stored["exec_approved_by_trust"].is_null(), "{stored}");
+    assert_eq!(stored["exec_unmodelled_args_approved"], true, "{stored}");
+}
+
+/// A workflow whose Exec step an agent wrote, stored waiting for a human or,
+/// with `approved`, already approved by one.
+async fn agent_written_workflow(harness: &Harness, approved: bool) -> String {
+    let id = level_approved_workflow(harness).await;
+    let wf_id = id.clone();
+    harness
+        .state
+        .db
+        .with_conn(move |conn| {
+            let mut wf = kronn::db::workflows::get_workflow(conn, &wf_id)?.unwrap();
+            let step = &mut wf.steps[0];
+            step.exec_approved_by_trust = None;
+            step.exec_unmodelled_args_approved = approved.then_some(true);
+            kronn::db::workflows::update_workflow(conn, &wf)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    id
+}
+
+/// KT-2212 round 16 (B3) — any human approval of a step that holds lines an
+/// agent wrote is an activation and asks for the strong proof, as a Quick Exec
+/// approval does (KT-1496): the tick of a waiting step, a re-approve after a
+/// revoke, and a rename that keeps the approval (a rename leaves the lines the
+/// agent's). Each passes with the code; an echo save, a revoke and a rename
+/// that drops the approval ask nothing.
+#[tokio::test]
+async fn every_human_approval_of_an_agents_step_asks_for_the_proof() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "every_human_approval_of_an_agents_step_asks_for_the_proof",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+
+    // 1. The tick of a waiting agent step, by PUT and by the step PATCH.
+    let id = agent_written_workflow(&harness, false).await;
+    let path = format!("/api/workflows/{id}");
+    let mut tick = stored_step(&harness, &id).await;
+    assert!(tick["exec_unmodelled_args_approved"].is_null(), "{tick}");
+    tick["exec_unmodelled_args_approved"] = json!(true);
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(json!({ "steps": [tick.clone()] }))))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    let (status, answer) = harness
+        .send(req(
+            "PATCH",
+            &format!("{path}/step"),
+            Some(json!({
+                "step_name": "list",
+                "fields": { "exec_unmodelled_args_approved": true }
+            })),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    assert!(stored_step(&harness, &id).await["exec_unmodelled_args_approved"].is_null());
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(json!({ "steps": [tick] }))).code(&harness.codes[0]))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+    let approved = stored_step(&harness, &id).await;
+    assert_eq!(
+        approved["exec_unmodelled_args_approved"], true,
+        "{approved}"
+    );
+
+    // 2. An echo save of the approved step asks nothing.
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            &path,
+            Some(json!({ "steps": [approved.clone()] })),
+        ))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+
+    // 3. A revoke asks nothing; the re-approve does.
+    let mut revoke = approved.clone();
+    revoke["exec_unmodelled_args_approved"] = json!(false);
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(json!({ "steps": [revoke] }))))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            &path,
+            Some(json!({ "steps": [approved.clone()] })),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    assert_ne!(
+        stored_step(&harness, &id).await["exec_unmodelled_args_approved"],
+        true
+    );
+    let (status, answer) = harness
+        .send(
+            req("PUT", &path, Some(json!({ "steps": [approved.clone()] }))).code(&harness.codes[1]),
+        )
+        .await;
+    assert_eq!(answer["success"], true, "{status} {answer}");
+
+    // 4. A rename that keeps the approval asks; with the code it passes and
+    // the renamed step's line is still the agent's.
+    let mut renamed = stored_step(&harness, &id).await;
+    renamed["name"] = json!("list-renamed");
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            &path,
+            Some(json!({ "steps": [renamed.clone()] })),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    assert_eq!(stored_step(&harness, &id).await["name"], "list");
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(json!({ "steps": [renamed] }))).code(&harness.codes[2]))
+        .await;
+    assert_eq!(answer["success"], true, "{status} {answer}");
+    let stored = stored_step(&harness, &id).await;
+    assert_eq!(stored["name"], "list-renamed", "{stored}");
+    assert_eq!(stored["exec_unmodelled_args_approved"], true, "{stored}");
+    assert_eq!(stored["exec_agent_lines"], json!(["main"]), "{stored}");
+
+    // 5. A rename of a waiting agent step without the tick asks nothing and
+    // keeps the line the agent's, so the later tick still asks.
+    let waiting = agent_written_workflow(&harness, false).await;
+    let waiting_path = format!("/api/workflows/{waiting}");
+    let mut moved = stored_step(&harness, &waiting).await;
+    moved["name"] = json!("list-moved");
+    let (status, answer) = harness
+        .send(req("PUT", &waiting_path, Some(json!({ "steps": [moved] }))))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+    let mut tick = stored_step(&harness, &waiting).await;
+    assert_eq!(tick["exec_agent_lines"], json!(["main"]), "{tick}");
+    tick["exec_unmodelled_args_approved"] = json!(true);
+    let (status, answer) = harness
+        .send(req("PUT", &waiting_path, Some(json!({ "steps": [tick] }))))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+
+    // 6. A rename of a level-approved step that keeps the approval asks.
+    let level = level_approved_workflow(&harness).await;
+    let mut renamed = stored_step(&harness, &level).await;
+    renamed["name"] = json!("list-level");
+    let (status, answer) = harness
+        .send(req(
+            "PUT",
+            &format!("/api/workflows/{level}"),
+            Some(json!({ "steps": [renamed] })),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+}
+
+/// The first failure step of workflow `id`, as a read returns it.
+async fn failure_step(harness: &Harness, id: &str) -> Value {
+    let (status, got) = harness
+        .send(req("GET", &format!("/api/workflows/{id}"), None))
+        .await;
+    assert_eq!(status, 200, "{got}");
+    got["data"]["on_failure"][0].clone()
+}
+
+/// KT-2212 round 17 (B3) — every human approval of a step asks for the strong
+/// proof, whoever wrote its lines, as a Quick Exec approval does (KT-1496),
+/// since a token-less caller on this machine counts as a human: a new workflow
+/// with an approved step (`POST /api/workflows` and the wizard's bundle), an
+/// approved agent step moved to the failure steps, and an approved agent step
+/// with one argument changed, by `PUT` and by the step PATCH. Each passes with
+/// the code; a create without an approval asks nothing, and a moved agent step
+/// keeps its line the agent's.
+#[tokio::test]
+async fn round_17_every_human_approval_asks_for_the_proof() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "round_17_every_human_approval_asks_for_the_proof",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let workflow = |approved: bool| {
+        json!({
+            "name": "human wf", "project_id": null, "trigger": {"type": "Manual"},
+            "exec_allowlist": ["aws"],
+            "steps": [{
+                "name": "list", "step_type": {"type": "Exec"}, "exec_command": "aws",
+                "exec_args": ["s3", "ls", "{{x}}"],
+                "exec_unmodelled_args_approved": approved
+            }]
+        })
+    };
+
+    // 1. A create with an approved step asks; one whose step needs no
+    // approval asks nothing.
+    let (status, answer) = harness
+        .send(req("POST", "/api/workflows", Some(workflow(true))))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    let mut plain = workflow(false);
+    plain["steps"][0]["exec_args"] = json!(["s3", "ls"]);
+    let (status, answer) = harness
+        .send(req("POST", "/api/workflows", Some(plain)))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+    let (status, answer) = harness
+        .send(req("POST", "/api/workflows", Some(workflow(true))).code(&harness.codes[0]))
+        .await;
+    assert!(!asks(status, &answer), "{status} {answer}");
+    assert_eq!(answer["success"], true, "{answer}");
+    let created = answer["data"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        stored_step(&harness, &created).await["exec_unmodelled_args_approved"],
+        true
+    );
+
+    // 2. The wizard's bundle asks the same.
+    let bundle = json!({ "workflow": workflow(true) });
+    let (status, answer) = harness
+        .send(req(
+            "POST",
+            "/api/workflows/bundle/human",
+            Some(bundle.clone()),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    let (status, answer) = harness
+        .send(req("POST", "/api/workflows/bundle/human", Some(bundle)).code(&harness.codes[1]))
+        .await;
+    assert_eq!(answer["success"], true, "{status} {answer}");
+    // An approved step in a child workflow of the bundle asks too.
+    let mut child = workflow(true);
+    child["bundle_id"] = json!("child");
+    let mut parent = workflow(false);
+    parent["steps"][0]["exec_args"] = json!(["s3", "ls"]);
+    let (status, answer) = harness
+        .send(req(
+            "POST",
+            "/api/workflows/bundle/human",
+            Some(json!({ "workflow": parent, "child_workflows": [child] })),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+
+    // 3. An approved agent step moved to the failure steps asks; with the
+    // code its line is still the agent's.
+    let id = agent_written_workflow(&harness, true).await;
+    let path = format!("/api/workflows/{id}");
+    let step = stored_step(&harness, &id).await;
+    let moved = json!({
+        "steps": [{
+            "name": "version", "step_type": {"type": "Exec"}, "exec_command": "aws",
+            "exec_args": ["--version"]
+        }],
+        "on_failure": [step]
+    });
+    let (status, answer) = harness.send(req("PUT", &path, Some(moved.clone()))).await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(moved)).code(&harness.codes[2]))
+        .await;
+    assert_eq!(answer["success"], true, "{status} {answer}");
+    let stored = failure_step(&harness, &id).await;
+    assert_eq!(stored["exec_unmodelled_args_approved"], true, "{stored}");
+    assert_eq!(stored["exec_agent_lines"], json!(["main"]), "{stored}");
+
+    // 4. An approved agent step with one argument changed asks, by PUT and by
+    // the step PATCH; nothing is written.
+    let id = agent_written_workflow(&harness, true).await;
+    let path = format!("/api/workflows/{id}");
+    let edited_args = json!(["s3", "ls", "--no-cli-pager", "{{x}}"]);
+    let mut edited = stored_step(&harness, &id).await;
+    edited["exec_args"] = edited_args.clone();
+    let (status, answer) = harness
+        .send(req("PUT", &path, Some(json!({ "steps": [edited] }))))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    let (status, answer) = harness
+        .send(req(
+            "PATCH",
+            &format!("{path}/step"),
+            Some(json!({
+                "step_name": "list",
+                "fields": {
+                    "exec_args": edited_args,
+                    "exec_unmodelled_args_approved": true
+                }
+            })),
+        ))
+        .await;
+    assert!(asks(status, &answer), "{status} {answer}");
+    assert_eq!(
+        stored_step(&harness, &id).await["exec_args"],
+        json!(["s3", "ls", "{{x}}"])
+    );
 }

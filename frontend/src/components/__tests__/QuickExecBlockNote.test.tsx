@@ -1,0 +1,93 @@
+/**
+ * KT-2212 (round 8) — lifting a block on a command is the human's, explicit,
+ * and asks the authenticator code when the server says one is enrolled: the
+ * code goes in the body (the trust routes read it there), never as a grant.
+ */
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiRequestError } from '../../lib/apiRequestError';
+
+const mocks = vi.hoisted(() => ({ lift: vi.fn(), ask: vi.fn(), overview: vi.fn() }));
+
+vi.mock('../../lib/api', () => ({
+  trust: { liftQuickExecBlock: mocks.lift, overview: mocks.overview },
+}));
+vi.mock('../../lib/strongConfirm', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  askStrongCode: mocks.ask,
+}));
+vi.mock('../../lib/I18nContext', () => ({
+  useT: () => ({
+    t: (key: string, ...args: (string | number)[]) =>
+      args.length > 0 ? `${key}:${args.join('/')}` : key,
+    locale: 'fr',
+  }),
+}));
+
+import { QuickExecBlockNote } from '../QuickExecBlockNote';
+
+const block = {
+  project_id: 'p1', binary: 'curl', quick_exec_id: 'qe-9',
+  quick_exec_name: 'Fetch', refused_at: '2026-12-01T10:00:00Z',
+};
+
+beforeEach(() => {
+  mocks.lift.mockReset();
+  mocks.ask.mockReset();
+  mocks.overview.mockReset();
+  mocks.overview.mockResolvedValue({ proof: { enrolled: false } });
+});
+
+describe('the block note', () => {
+  // Round 8 review: a request without the code would cost a failed attempt
+  // toward the lockout, so an enrolled authenticator's code is asked first.
+  it('asks the code before the first request when an authenticator is enrolled', async () => {
+    mocks.overview.mockResolvedValue({ proof: { enrolled: true } });
+    mocks.ask.mockResolvedValue('654321');
+    mocks.lift.mockResolvedValue(true);
+    const onLifted = vi.fn();
+    render(<QuickExecBlockNote block={block} onLifted={onLifted} />);
+    fireEvent.click(screen.getByText('qeBlock.lift'));
+    fireEvent.click(screen.getByText('qeBlock.confirm:curl'));
+    await waitFor(() => expect(onLifted).toHaveBeenCalledTimes(1));
+    expect(mocks.ask).toHaveBeenCalledTimes(1);
+    expect(mocks.ask.mock.invocationCallOrder[0]).toBeLessThan(mocks.lift.mock.invocationCallOrder[0]);
+    expect(mocks.lift).toHaveBeenCalledTimes(1);
+    expect(mocks.lift).toHaveBeenCalledWith({
+      project_id: 'p1', binary: 'curl', confirmed: true, proof: '654321',
+    });
+  });
+
+  it('asks the code when the server needs one, then lifts with it in the body', async () => {
+    mocks.lift
+      .mockRejectedValueOnce(new ApiRequestError('a code is needed', 'strong_confirmation_required'))
+      .mockResolvedValueOnce(true);
+    mocks.ask.mockResolvedValue('123456');
+    const onLifted = vi.fn();
+    render(<QuickExecBlockNote block={block} onLifted={onLifted} />);
+    fireEvent.click(screen.getByText('qeBlock.lift'));
+    fireEvent.click(screen.getByText('qeBlock.confirm:curl'));
+    await waitFor(() => expect(onLifted).toHaveBeenCalledTimes(1));
+    expect(mocks.ask).toHaveBeenCalledWith('POST', '/api/trust/quick-exec-blocks/lift', null);
+    expect(mocks.lift).toHaveBeenLastCalledWith({
+      project_id: 'p1', binary: 'curl', confirmed: true, proof: '123456',
+    });
+    expect(screen.getByTestId('qe-block-lifted').textContent).toBe('qeBlock.lifted:curl');
+  });
+
+  it('lifts nothing when the human cancels, or declines the code', async () => {
+    const onLifted = vi.fn();
+    render(<QuickExecBlockNote block={block} onLifted={onLifted} />);
+    fireEvent.click(screen.getByText('qeBlock.lift'));
+    fireEvent.click(screen.getByText('qeBlock.cancel'));
+    expect(mocks.lift).not.toHaveBeenCalled();
+
+    mocks.lift.mockRejectedValue(new ApiRequestError('a code is needed', 'strong_confirmation_required'));
+    mocks.ask.mockResolvedValue(null);
+    fireEvent.click(screen.getByText('qeBlock.lift'));
+    fireEvent.click(screen.getByText('qeBlock.confirm:curl'));
+    await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(1));
+    expect(onLifted).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('qe-block-lifted')).toBeNull();
+  });
+});

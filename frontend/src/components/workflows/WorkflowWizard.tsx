@@ -61,7 +61,7 @@ import {
 import { DecideStepForm } from './DecideStepForm';
 import { blankDecideConfig, decideConfigProblem } from '../../lib/decideStep';
 import { scanUndeclaredVars } from '../../lib/scanUndeclaredVars';
-import { userError } from '../../lib/userError';
+import { refusalMessage, userError } from '../../lib/userError';
 import { PromptVariableControlEditor } from './PromptVariableControlEditor';
 import { ChildWorkflowVariablesEditor } from './ChildWorkflowVariablesEditor';
 import { ExecScriptFilesEditor } from './ExecScriptFilesEditor';
@@ -1499,7 +1499,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
       onDone();
     } catch (e) {
       console.warn('Workflow action failed:', e);
-      setSaveError(userError(e, t('wiz.saveError')));
+      // A save refusal is worded for the person: shown whole (a wrapper refusal
+      // names « the timeout field », which userError reads as a network timeout).
+      setSaveError(refusalMessage(e, t('wiz.saveError')));
     } finally {
       savingRef.current = false;
       setSaving(false);

@@ -46,6 +46,509 @@ pub fn launched_program(cmd: &str, args: &[String]) -> Option<(String, Vec<Strin
     current
 }
 
+/// Programs that run another program they are given, which the wrapper table
+/// ([`wrapper`]) does not model (KT-2212).
+const UNMODELLED_LAUNCHERS: &[&str] = &[
+    "runuser",
+    "parallel",
+    "arch",
+    "script",
+    "sandbox-exec",
+    "ssh-agent",
+    "su",
+    "pkexec",
+    "setpriv",
+    "prlimit",
+    "numactl",
+    "cgexec",
+    "firejail",
+    "bwrap",
+    "fakeroot",
+    "faketime",
+    "proxychains",
+    "proxychains4",
+    "torsocks",
+    "unbuffer",
+    "rlwrap",
+    "dbus-run-session",
+    "xvfb-run",
+    "systemd-inhibit",
+    "start-stop-daemon",
+    "daemonize",
+    "chpst",
+    // macOS (KT-2212 round 11): `xcrun curl`, `lockf FILE cmd`,
+    // `taskpolicy cmd`, `leaks --atExit -- cmd`, `xctrace record --launch --
+    // cmd`, `lldb -- cmd`, `dtruss cmd`, `open BINARY`, `launchctl submit --
+    // cmd`.
+    "xcrun",
+    "lockf",
+    "taskpolicy",
+    "leaks",
+    "xctrace",
+    "lldb",
+    "dtruss",
+    "open",
+    "launchctl",
+    // Kronn ships rtk: `rtk proxy cmd`, `rtk cmd` passthrough, and `rtk run`
+    // (« Execute a shell command via sh -c »).
+    "rtk",
+    // Terminal multiplexers, file watchers and benchmark or profiling tools
+    // that run a command they are given.
+    "screen",
+    "tmux",
+    "watchexec",
+    "entr",
+    "nodemon",
+    "hyperfine",
+    "perf",
+    "rr",
+    "heaptrack",
+    "chronic",
+    "pueue",
+    // Package runners (`pnpx` is `pnpm dlx`), multicall binaries and other
+    // launchers.
+    "pnpx",
+    "coreutils",
+    "toybox",
+    "sshpass",
+    "authbind",
+    "nsjail",
+    "minijail0",
+    "catchsegv",
+    "ld.so",
+    // KT-2212 round 12. macOS: `apply cmd args…` (each argument through a
+    // shell), `dtrace -c cmd`, and the malloc tools that launch with
+    // `-atExit -- cmd`.
+    "apply",
+    "dtrace",
+    "heap",
+    "vmmap",
+    "stringdups",
+    "malloc_history",
+    // Linux's setarch family: `setarch ARCH cmd`, `linux64 cmd`, `x86_64 cmd`
+    // (compared before `normalize_command`, which strips `x86_64` to `x86_`).
+    "setarch",
+    "linux32",
+    "linux64",
+    "x86_64",
+    "i386",
+    "i686",
+    "aarch64",
+    "uname26",
+    // KT-2212 round 13. setarch's other personalities, SELinux's `runcon
+    // CONTEXT cmd`, GNU parallel's `sem cmd` and `niceload cmd`, moreutils'
+    // `pee cmd…`, `ifne cmd`, `lckdo LOCK cmd` and `mispipe A B`, and the
+    // init shims and preload wrappers that run the command they are given.
+    "i486",
+    "i586",
+    "runcon",
+    "sem",
+    "niceload",
+    "pee",
+    "ifne",
+    "lckdo",
+    "mispipe",
+    "tini",
+    "dumb-init",
+    "eatmydata",
+    "trickle",
+    "grc",
+];
+
+/// Name families matched by prefix: the dynamic loaders run the program they
+/// are given (`ld-linux-x86-64.so.2 /usr/bin/curl`, `ld-musl-x86_64.so.1 …`);
+/// their names carry an architecture and an ABI version (KT-2212 round 12).
+/// Round 13: glibc's versioned loader (`ld-2.31.so`), FreeBSD's `ld-elf.so.1`,
+/// the LSB loaders (`ld-lsb-x86-64.so.3`) and qemu-user (`qemu-x86_64 cmd`).
+const LAUNCHER_FAMILIES: &[&str] = &[
+    "ld-linux",
+    "ld-musl",
+    "ld.so",
+    "ld64.so",
+    "ld-uclibc",
+    "ld-2.",
+    "ld-elf",
+    "ld-lsb",
+];
+
+/// qemu's tools that are not a user-mode emulator (KT-2212 round 14): `qemu-img
+/// convert …` stays a command. Every other `qemu-<name>` (`qemu-x86_64 cmd`,
+/// `qemu-aarch64-static cmd`) runs the program it is given. A list of the tools
+/// rather than of the architectures, so a new architecture is still refused.
+const QEMU_TOOLS: &[&str] = &[
+    "img",
+    "io",
+    "nbd",
+    "storage-daemon",
+    "ga",
+    "pr-helper",
+    "edid",
+    "keymap",
+];
+
+/// Whether `binary` is a qemu user-mode emulator (`qemu-<arch>`,
+/// `qemu-<arch>-static`), which runs the program it is given; qemu's other
+/// tools ([`QEMU_TOOLS`], `qemu-system-*`, the `*-helper` programs) are not.
+fn qemu_user_emulator(binary: &str) -> bool {
+    let Some(rest) = binary.strip_prefix("qemu-") else {
+        return false;
+    };
+    let tool = rest.strip_suffix("-static").unwrap_or(rest);
+    !tool.is_empty()
+        && !QEMU_TOOLS.contains(&tool)
+        && !tool.starts_with("system-")
+        && !tool.ends_with("-helper")
+}
+
+/// Clients of a container or VM runtime (KT-2212 round 13). The runtime's
+/// daemon does what the line asks outside the vault sandbox: a bind mount
+/// (`docker run -v <data dir>:/x …`, `docker cp`, `kubectl cp`) reads any host
+/// path, the Kronn data directory included. A trust level never approves a
+/// line whose command is one of them ([`level_never_approves`]); a human can.
+const RUNTIME_CLIENTS: &[&str] = &[
+    "docker",
+    "docker-compose",
+    "podman",
+    "podman-remote",
+    "podman-compose",
+    "nerdctl",
+    "finch",
+    "lima",
+    "limactl",
+    "colima",
+    "ctr",
+    "crictl",
+    "buildah",
+    "kubectl",
+    "oc",
+    "helm",
+    "minikube",
+    "kind",
+    "k3d",
+    "microk8s",
+    "incus",
+    "lxc",
+    "lxd",
+    "systemd-nspawn",
+    "machinectl",
+    "virsh",
+    "vagrant",
+    "multipass",
+    "orb",
+    "orbctl",
+    // KT-2212 round 14: Docker Desktop's own client, the Lima wrappers, the
+    // single-binary Kubernetes distributions, the desktop VM managers,
+    // Apptainer/Singularity, distrobox and toolbox, the CI and dev-container
+    // runners that drive Docker, kubectl's colouring wrapper, the buildx
+    // plugin, Apple's `container`, and WSL.
+    "com.docker.cli",
+    "docker.lima",
+    "nerdctl.lima",
+    "podman.lima",
+    "kubectl.lima",
+    "k3s",
+    "k0s",
+    "vboxmanage",
+    "vboxheadless",
+    "rdctl",
+    "prlctl",
+    "vmrun",
+    "tart",
+    "utmctl",
+    "apptainer",
+    "singularity",
+    "distrobox",
+    "toolbox",
+    "act",
+    "devcontainer",
+    "kubecolor",
+    "docker-buildx",
+    "container",
+    "wsl",
+];
+
+/// Runtime-client name families matched by prefix (KT-2212 round 14): LXC's
+/// tools (`lxc-attach`, `lxc-execute`, `lxc-start`…) and distrobox's
+/// (`distrobox-enter`, `distrobox-host-exec`…).
+const RUNTIME_CLIENT_FAMILIES: &[&str] = &["lxc-", "distrobox-"];
+
+/// Whether `cmd` is a container or VM runtime client ([`RUNTIME_CLIENTS`],
+/// [`RUNTIME_CLIENT_FAMILIES`]), compared as binaries and as the classifier
+/// normalises names (`DOCKER.EXE`, `docker.cmd.`, `kubectl1`, `VBoxManage` are
+/// `docker`, `kubectl` and `vboxmanage`).
+pub fn is_runtime_client(cmd: &str) -> bool {
+    let binary = crate::models::program_binary(cmd);
+    let normalized = normalize_command(cmd);
+    [binary.as_str(), normalized.as_str()].iter().any(|name| {
+        RUNTIME_CLIENTS.contains(name)
+            || RUNTIME_CLIENT_FAMILIES
+                .iter()
+                .any(|family| name.starts_with(family))
+    })
+}
+
+/// Whether a trust level must leave `cmd args` to a human (KT-2212, rounds
+/// 12-13): an argument names a program to run
+/// ([`runs_an_argument_program`]), so the binary that runs is not the command a
+/// block names; or the command is a container or VM runtime client
+/// ([`is_runtime_client`]), whose daemon runs outside the vault sandbox.
+pub fn level_never_approves(cmd: &str, args: &[String]) -> bool {
+    level_refusal_reason(cmd, args).is_some()
+}
+
+/// Why a trust level leaves `cmd args` to a human ([`level_never_approves`]),
+/// in words a refusal and the trust journal can carry; `None` when a level
+/// may approve it.
+pub fn level_refusal_reason(cmd: &str, args: &[String]) -> Option<&'static str> {
+    if is_runtime_client(cmd) {
+        Some(
+            "it drives a container or VM runtime, whose daemon runs outside the vault sandbox, \
+             which a level never approves",
+        )
+    } else if runs_an_argument_program(cmd, args) {
+        Some("an argument names a program to run, which a level never approves")
+    } else {
+        None
+    }
+}
+
+/// Prefixes a packaged copy of a wrapper carries: Homebrew's GNU tools
+/// (`genv`, `gnice`, `gstdbuf`, `gtime`) and uutils (`uu-env`, `uuenv`).
+/// Mapped onto the wrapper table and [`PACKAGED_WRAPPERS`] only (round 12):
+/// mapped onto every launcher, `gperf` (GNU's perfect hash generator) read as
+/// `perf`.
+const WRAPPER_PREFIXES: &[&str] = &["uu-", "uu", "g"];
+
+/// The coreutils and findutils wrappers a GNU or uutils package ships under a
+/// prefix (`gtimeout`, `gxargs`, `uu-env`).
+const PACKAGED_WRAPPERS: &[&str] = &[
+    "env", "nice", "nohup", "stdbuf", "timeout", "chroot", "time", "xargs", "runcon",
+];
+
+/// Plain arguments the classifier's own model is probed with: a program that
+/// gives one of them the program role ([`Role::Executable`]: `npx curl`,
+/// `gdb curl`, `nice curl`) is a launcher.
+const LAUNCHER_PROBE: &[&str] = &["kronn-probe-a", "kronn-probe-b", "kronn-probe-c"];
+
+/// Whether `cmd` is a wrapper or a launcher: a program that runs another
+/// program it is given (`nice`, `timeout`, `env`, `arch`, `script`, `npx`…).
+/// Owner decision (KT-2212, 5 December 2026): such a program is never a
+/// command, for an agent or a human, so the program a line really runs is
+/// always its command. A program is one when:
+/// - the wrapper table ([`wrapper`]) models it, so a wrapper added to that
+///   table later is refused too;
+/// - it is in [`UNMODELLED_LAUNCHERS`];
+/// - the classifier's own model ([`roles_at`]) gives its first plain argument
+///   the program role (`npx`, `bunx`, `uvx`, `gdb`). This probe catches a
+///   launcher in the first position only; a program named by a later argument
+///   or a subcommand (`npm exec curl`, `docker run img curl`) is caught by the
+///   argument rule instead ([`runs_an_argument_program`]), which a level
+///   never approves;
+/// - its name starts with a loader family ([`LAUNCHER_FAMILIES`]);
+/// - without a packaging prefix ([`WRAPPER_PREFIXES`]: `gnice`, `uu-env`) it
+///   is in the wrapper table or [`PACKAGED_WRAPPERS`].
+///
+/// Compared as binaries (`crate::models::program_binary`: `TIMEOUT.exe` is
+/// `timeout`), and also without a version suffix (`nice2`). A launcher no
+/// list knows is a documented residual (agent-secret-boundary.md §4.6b). A
+/// program that runs another one named by a later argument (`npm exec curl`,
+/// `find -exec`) is not a launcher here: a level never approves such a line
+/// ([`runs_an_argument_program`]).
+pub fn is_wrapper_or_launcher(cmd: &str) -> bool {
+    let binary = crate::models::program_binary(cmd);
+    if launcher_name(&binary) {
+        return true;
+    }
+    WRAPPER_PREFIXES.iter().any(|prefix| {
+        binary.strip_prefix(prefix).is_some_and(|rest| {
+            let normalized = normalize_command(rest);
+            !rest.is_empty()
+                && (wrapper(rest).is_some()
+                    || wrapper(&normalized).is_some()
+                    || PACKAGED_WRAPPERS.contains(&rest)
+                    || PACKAGED_WRAPPERS.contains(&normalized.as_str()))
+        })
+    })
+}
+
+/// [`is_wrapper_or_launcher`] for one binary name, without the prefixes.
+fn launcher_name(binary: &str) -> bool {
+    let normalized = normalize_command(binary);
+    if wrapper(binary).is_some()
+        || wrapper(&normalized).is_some()
+        || UNMODELLED_LAUNCHERS.contains(&binary)
+        || UNMODELLED_LAUNCHERS.contains(&normalized.as_str())
+        || LAUNCHER_FAMILIES
+            .iter()
+            .any(|family| binary.starts_with(family))
+        || qemu_user_emulator(binary)
+    {
+        return true;
+    }
+    // pnpm runs a first word it does not know as a program (`pnpm curl`), yet
+    // `pnpm install` stays a command: those lines go to a human by the
+    // argument rule ([`runs_an_argument_program`]), not by refusing pnpm.
+    if normalized == "pnpm" {
+        return false;
+    }
+    let probe: Vec<String> = LAUNCHER_PROBE.iter().map(|arg| arg.to_string()).collect();
+    roles_at(binary, &probe, &vec![false; probe.len()], 0).contains(&Role::Executable)
+}
+
+/// Whether the program model of `cmd args` gives ANY argument the program role
+/// ([`Role::Executable`]): a subcommand or option that runs another program
+/// (`npm exec curl`, `pnpm dlx x`, `uv tool run x`, `pipx run x`, `deno run`,
+/// `git bisect run x`, `find -exec x`, `docker run img x`, `kubectl exec`).
+/// KT-2212 round 12: a trust level never approves such a line, so the binary
+/// a level-approved line runs is always its command, the one a human's block
+/// names. Arguments carrying a run value (`{{…}}`) are read both as text and
+/// as outside values, so neither reading hides a program position.
+pub fn runs_an_argument_program(cmd: &str, args: &[String]) -> bool {
+    let untainted = vec![false; args.len()];
+    let tainted: Vec<bool> = args.iter().map(|arg| arg.contains("{{")).collect();
+    model_roles(cmd, args, &untainted).contains(&Role::Executable)
+        || model_roles(cmd, args, &tainted).contains(&Role::Executable)
+        || package_runner(cmd, args)
+}
+
+/// A package manager's runner subcommand (`npm exec`, `pnpm dlx`, `yarn
+/// exec`, `bun x`): it runs a program, or with `-c` / `--call` a shell command
+/// line, that the model reads as code rather than as a program position
+/// (`npm exec -c "curl …"`). Any such word counts, wherever it sits: a level
+/// leaving one more line to a human is the safe direction. Round 13: a word
+/// is read as the package manager reads it ([`package_subcommand`]: `npm exe`
+/// is `npm exec`, an unknown pnpm or bun word is `exec`).
+///
+/// Round 14:
+/// - pnpm, yarn and bun: a runner word ANYWHERE counts, on top of the
+///   subcommand reading, since a word before it may be skipped by the manager
+///   (`pnpm recursive exec curl`, `yarn workspace ws exec "curl …"`, `yarn
+///   workspaces foreach -A exec curl`);
+/// - npm's `explore` runs a shell line ([`npm_command`]: `explo`, `explor`);
+/// - an initializer runs `create-<x>` the way `dlx` does: `npm init <x>` (and
+///   `npm create <x>`), `pnpm|yarn|bun create <x>`. `npm init` and `npm init
+///   -y` stay data.
+///
+/// Round 15:
+/// - pnpm: a leading `pm` is dropped and the rest read as pnpm's argv (pnpm's
+///   `parseCliArgs`); `with current|<version> <argv>` runs a pnpm argv again,
+///   so any `with` counts as a runner;
+/// - pnpm, yarn and bun: `create <x>` anywhere counts (`yarn workspace ws
+///   create x`, `yarn workspaces foreach create x`).
+///
+/// Round 16: pnpm, yarn and bun's `create` with any argument but help is an
+/// initializer ([`initializer`]); `yarn node` anywhere counts.
+fn package_runner(cmd: &str, args: &[String]) -> bool {
+    let name = normalize_command(cmd);
+    if !matches!(name.as_str(), "npm" | "pnpm" | "yarn" | "bun") {
+        return false;
+    }
+    let args = if name == "pnpm" && args.first().is_some_and(|arg| arg == "pm") {
+        &args[1..]
+    } else {
+        args
+    };
+    if name != "npm"
+        && args.iter().enumerate().any(|(index, arg)| {
+            let word = arg.trim().to_ascii_lowercase();
+            matches!(word.as_str(), "exec" | "x" | "dlx")
+                || (name == "pnpm" && word == "with")
+                // Round 16 (S5): `yarn node <args>` runs node, after the
+                // workspace forms too (`yarn workspace ws node -e …`).
+                || (name == "yarn" && word == "node")
+                || (word == "create" && initializer(&name, "create", &args[index + 1..]).is_some())
+        })
+    {
+        return true;
+    }
+    // The words that may be the subcommand: the first word that is not an
+    // option, and before it every word that may be an option's value
+    // (`npm --prefix dir exec curl`), since which options take one is not
+    // modelled for every manager. A package name after the subcommand (`npm
+    // view x`) is not one of them.
+    let mut after_option = false;
+    for (index, arg) in args.iter().enumerate() {
+        if arg.starts_with('-') {
+            after_option = !arg.contains('=');
+            continue;
+        }
+        // A word that may be an option's value is not read through pnpm's
+        // fallback (`pnpm -C dir install`); the model reads the options pnpm
+        // takes and gives the fallback program its role.
+        let subcommand = if name == "pnpm" && after_option {
+            arg.clone()
+        } else {
+            package_subcommand(&name, arg)
+        };
+        // bun's `run <name>` may run a package binary or, unverified, one on
+        // PATH ([`BUN_COMMANDS`]): read like pnpm's fallback, fail closed.
+        let bun_run = name == "bun"
+            && subcommand == "run"
+            && args[index + 1..].iter().any(|arg| !arg.starts_with('-'));
+        if matches!(subcommand.as_str(), "exec" | "x" | "dlx" | "explore")
+            || bun_run
+            || initializer(&name, &subcommand, &args[index + 1..]).is_some()
+        {
+            return true;
+        }
+        if !after_option {
+            return false;
+        }
+        after_option = false;
+    }
+    false
+}
+
+/// Options of `npm init` whose value is the next argument (`npm init -w
+/// packages/a`), so that value is not read as the initializer.
+const INITIALIZER_VALUE_OPTIONS: &[&str] = &["-w", "--workspace", "--scope"];
+
+/// The index in `rest` of the initializer an init or create subcommand runs
+/// (`npm init react-app` runs `create-react-app`, `pnpm create vite`), if
+/// `subcommand` is one and `rest` names an initializer (KT-2212 round 14).
+///
+/// Round 16 (B1): only `npm init` has a bare mode and options modelled here.
+/// pnpm, yarn and bun's `create` has no bare mode (their `init` does that),
+/// so any argument that is not a help flag is an initializer: the first word
+/// that is not an option, else the first argument (`pnpm create -w x`, `bun
+/// c --scope x`). Reading one more line as a program is the safe direction.
+fn initializer(name: &str, subcommand: &str, rest: &[String]) -> Option<usize> {
+    let creates = match name {
+        "npm" => subcommand == "init",
+        "pnpm" | "yarn" => subcommand == "create",
+        "bun" => matches!(subcommand, "create" | "c"),
+        _ => false,
+    };
+    if !creates {
+        return None;
+    }
+    if name != "npm" {
+        let given: Vec<usize> = (0..rest.len())
+            .filter(|&j| !matches!(rest[j].trim(), "-h" | "--help"))
+            .collect();
+        return given
+            .iter()
+            .copied()
+            .find(|&j| !rest[j].starts_with('-'))
+            .or_else(|| given.first().copied());
+    }
+    let mut index = 0;
+    while index < rest.len() {
+        let arg = rest[index].as_str();
+        if arg == "--" {
+            return (index + 1 < rest.len()).then_some(index + 1);
+        }
+        if arg.starts_with('-') {
+            let takes_value =
+                INITIALIZER_VALUE_OPTIONS.contains(&long_name(arg)) && !arg.contains('=');
+            index += if takes_value { 2 } else { 1 };
+            continue;
+        }
+        return Some(index);
+    }
+    None
+}
+
 /// What an argument is to the program that receives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -67,8 +570,9 @@ pub enum Role {
 }
 
 /// The program name as the classifier compares it: base name of a path,
-/// lower case, without `.exe` and without a version suffix
-/// (`/usr/bin/python3.12` → `python`, `node18` → `node`, `Rscript` → `rscript`).
+/// lower case, without a Windows program suffix (`.exe`, `.cmd`, `.bat`,
+/// `.com`) and without a version suffix (`/usr/bin/python3.12` → `python`,
+/// `node18` → `node`, `Rscript` → `rscript`, `NPM.CMD.` → `npm`).
 pub fn normalize_command(cmd: &str) -> String {
     let base = cmd
         .trim()
@@ -76,7 +580,15 @@ pub fn normalize_command(cmd: &str) -> String {
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let base = base.strip_suffix(".exe").unwrap_or(&base);
+    // Win32 drops trailing dots and spaces (`env.exe.` runs `env.exe`), so
+    // they go before the suffix does (KT-2212 round 12).
+    let base = base.trim_end_matches(['.', ' ']);
+    // Every suffix Windows runs a program by (KT-2212 round 13: `npm.cmd exec
+    // curl` is `npm exec curl`), the list `models::program_binary` strips.
+    let base = crate::models::WINDOWS_PROGRAM_EXTENSIONS
+        .iter()
+        .find_map(|extension| base.strip_suffix(extension).filter(|stem| !stem.is_empty()))
+        .unwrap_or(base);
     let stripped = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     if stripped.is_empty() {
         base.to_string()
@@ -619,6 +1131,8 @@ fn wrapper(name: &str) -> Option<Wrapper> {
             false,
         ),
         "nice" => spec(&["-n", "--adjustment"], 0, false),
+        // macOS: `caffeinate -i curl …` runs `curl` (KT-2212).
+        "caffeinate" => spec(&["-t", "-w"], 0, false),
         "nohup" | "command" | "busybox" => spec(&[], 0, false),
         "timeout" | "gtimeout" => spec(&["-s", "--signal", "-k", "--kill-after"], 1, false),
         "time" => spec(&["-f", "--format", "-o", "--output"], 0, false),
@@ -1446,6 +1960,15 @@ fn docker_roles(args: &[String], tainted: &[bool], depth: usize) -> Vec<Role> {
             break;
         }
         if is_option(arg) {
+            // `--entrypoint PROG` / `--entrypoint=PROG` replaces the image's
+            // program (KT-2212 round 13): its value is the program that runs.
+            if subcommand != "exec" && long_name(arg) == "--entrypoint" {
+                if arg.contains('=') {
+                    roles[i] = Role::Executable;
+                } else if i + 1 < args.len() {
+                    roles[i + 1] = Role::Executable;
+                }
+            }
             i += if RUN_VALUES.contains(&long_name(arg)) && !arg.contains('=') {
                 2
             } else {
@@ -1659,31 +2182,660 @@ fn flag_roles(args: &[String], tainted: &[bool], spec: &FlagSpec) -> Vec<Role> {
 /// command line), `install`/`add` fetch and run package code, `run` picks a
 /// script by name. Other subcommands read operands as data unless they look
 /// like options once rendered.
-fn package_manager_roles(name: &str, args: &[String], tainted: &[bool], depth: usize) -> Vec<Role> {
-    let mut roles = vec![Role::Option; args.len()];
-    let mut i = 0;
-    while i < args.len() {
-        if is_tainted(tainted, i) {
-            i += 1;
-            continue;
+/// npm's commands (npm 11.20, `lib/utils/cmd-list.js`).
+const NPM_COMMANDS: &[&str] = &[
+    "access",
+    "adduser",
+    "approve-scripts",
+    "audit",
+    "bugs",
+    "cache",
+    "ci",
+    "completion",
+    "config",
+    "dedupe",
+    "deny-scripts",
+    "deprecate",
+    "diff",
+    "dist-tag",
+    "docs",
+    "doctor",
+    "edit",
+    "exec",
+    "explain",
+    "explore",
+    "find-dupes",
+    "fund",
+    "get",
+    "help",
+    "help-search",
+    "init",
+    "install",
+    "install-ci-test",
+    "install-scripts",
+    "install-test",
+    "link",
+    "ll",
+    "login",
+    "logout",
+    "ls",
+    "org",
+    "outdated",
+    "owner",
+    "pack",
+    "ping",
+    "pkg",
+    "prefix",
+    "profile",
+    "prune",
+    "publish",
+    "query",
+    "rebuild",
+    "repo",
+    "restart",
+    "root",
+    "run",
+    "sbom",
+    "search",
+    "set",
+    "shrinkwrap",
+    "stage",
+    "star",
+    "stars",
+    "start",
+    "stop",
+    "team",
+    "test",
+    "token",
+    "trust",
+    "undeprecate",
+    "uninstall",
+    "unpublish",
+    "unstar",
+    "update",
+    "version",
+    "view",
+    "whoami",
+];
+
+/// npm's command aliases (npm 11.20, `lib/utils/cmd-list.js`).
+const NPM_ALIASES: &[(&str, &str)] = &[
+    ("u", "update"),
+    ("ic", "ci"),
+    ("innit", "init"),
+    ("ogr", "org"),
+    ("add", "install"),
+    ("add-user", "adduser"),
+    ("author", "owner"),
+    ("c", "config"),
+    ("cit", "install-ci-test"),
+    ("clean-install", "ci"),
+    ("clean-install-test", "install-ci-test"),
+    ("create", "init"),
+    ("ddp", "dedupe"),
+    ("dist-tags", "dist-tag"),
+    ("find", "search"),
+    ("hlep", "help"),
+    ("home", "docs"),
+    ("i", "install"),
+    ("in", "install"),
+    ("ins", "install"),
+    ("inst", "install"),
+    ("insta", "install"),
+    ("instal", "install"),
+    ("install-clean", "ci"),
+    ("isnt", "install"),
+    ("isnta", "install"),
+    ("isntal", "install"),
+    ("isntall", "install"),
+    ("isntall-clean", "ci"),
+    ("issues", "bugs"),
+    ("it", "install-test"),
+    ("info", "view"),
+    ("la", "ll"),
+    ("list", "ls"),
+    ("ln", "link"),
+    ("r", "uninstall"),
+    ("rb", "rebuild"),
+    ("remove", "uninstall"),
+    ("rm", "uninstall"),
+    ("rum", "run"),
+    ("run-script", "run"),
+    ("s", "search"),
+    ("se", "search"),
+    ("show", "view"),
+    ("sit", "install-ci-test"),
+    ("t", "test"),
+    ("tst", "test"),
+    ("udpate", "update"),
+    ("un", "uninstall"),
+    ("unlink", "uninstall"),
+    ("up", "update"),
+    ("upgrade", "update"),
+    ("urn", "run"),
+    ("v", "view"),
+    ("verison", "version"),
+    ("why", "explain"),
+    ("x", "exec"),
+];
+
+/// The npm command a word names, as npm reads it (KT-2212 round 13): an exact
+/// command or alias, else an unambiguous prefix of one (npm's `abbrev`: `npm
+/// exe curl` is `npm exec curl`), then the alias resolved. Any prefix of
+/// `exec` of three letters or more is `exec`. `None` for a word npm refuses.
+fn npm_command(word: &str) -> Option<&'static str> {
+    let word = word.to_ascii_lowercase();
+    if word.len() >= 3 && "exec".starts_with(word.as_str()) {
+        return Some("exec");
+    }
+    let names = NPM_COMMANDS
+        .iter()
+        .copied()
+        .chain(NPM_ALIASES.iter().map(|(alias, _)| *alias));
+    let name = match names.clone().find(|name| *name == word) {
+        Some(name) => name,
+        None => {
+            let mut prefixed = names.filter(|name| name.starts_with(word.as_str()));
+            let first = prefixed.next()?;
+            if prefixed.next().is_some() || word.is_empty() {
+                return None;
+            }
+            first
         }
-        let arg = args[i].as_str();
-        if is_option(arg) {
-            let takes_value = matches!(
-                long_name(arg),
-                "--prefix" | "-C" | "--dir" | "--workspace" | "-w" | "--filter" | "-F" | "--cwd"
-            ) && !arg.contains('=');
-            i += if takes_value { 2 } else { 1 };
+    };
+    Some(
+        NPM_ALIASES
+            .iter()
+            .find(|(alias, _)| *alias == name)
+            .map_or(name, |(_, command)| command),
+    )
+}
+
+/// pnpm's own commands and their aliases (pnpm 9-11, the ones it passes to npm
+/// included). Any other first word runs a package script of that name or, when
+/// there is none, a program (`pnpm curl …` runs `curl`, pnpm's
+/// `fallbackCommandUsed`), so it is read as `pnpm exec` (KT-2212 round 13).
+/// Round 14: synced with pnpm 11, where `start`, `test`/`t`/`tst`, `server`,
+/// `doctor` and `add-user` go through that fallback and `x` is no command. So
+/// a script shorthand (`pnpm build`, `pnpm test`) is left to a human by a
+/// level; `pnpm run <script>` is not. Round 15: `pm` is no command (pnpm drops
+/// a leading `pm` and parses the rest; anywhere else it is an unknown word, so
+/// the fallback), and `with` runs a pnpm argv again (its own arm below).
+const PNPM_COMMANDS: &[&str] = &[
+    "access",
+    "add",
+    "adduser",
+    "approve-builds",
+    "audit",
+    "bin",
+    "bugs",
+    "c",
+    "cache",
+    "cat-file",
+    "cat-index",
+    "ci",
+    "clean",
+    "completion",
+    "config",
+    "create",
+    "dedupe",
+    "deploy",
+    "deprecate",
+    "dislink",
+    "dist-tag",
+    "dist-tags",
+    "dlx",
+    "docs",
+    "edit",
+    "env",
+    "exec",
+    "fetch",
+    "find",
+    "find-hash",
+    "help",
+    "home",
+    "i",
+    "ic",
+    "ignored-builds",
+    "import",
+    "info",
+    "init",
+    "install",
+    "install-clean",
+    "install-test",
+    "issues",
+    "it",
+    "la",
+    "licenses",
+    "link",
+    "list",
+    "ll",
+    "ln",
+    "login",
+    "logout",
+    "ls",
+    "m",
+    "multi",
+    "outdated",
+    "owner",
+    "owners",
+    "pack",
+    "pack-app",
+    "patch",
+    "patch-commit",
+    "patch-remove",
+    "peers",
+    "ping",
+    "pkg",
+    "prefix",
+    "profile",
+    "prune",
+    "publish",
+    "purge",
+    "rb",
+    "rebuild",
+    "recursive",
+    "remove",
+    "repo",
+    "rm",
+    "root",
+    "rt",
+    "run",
+    "run-script",
+    "runtime",
+    "s",
+    "sbom",
+    "se",
+    "search",
+    "self-update",
+    "set-script",
+    "setup",
+    "show",
+    "ss",
+    "star",
+    "stars",
+    "store",
+    "team",
+    "token",
+    "un",
+    "undeprecate",
+    "uni",
+    "uninstall",
+    "unlink",
+    "unpublish",
+    "unstar",
+    "up",
+    "update",
+    "upgrade",
+    "v",
+    "version",
+    "view",
+    "whoami",
+    "why",
+    "with",
+];
+
+/// The subcommand a package manager reads in `word` (KT-2212 round 13): npm's
+/// command ([`npm_command`]), `exec` for a word pnpm does not know
+/// ([`PNPM_COMMANDS`]), else the word itself.
+fn package_subcommand(name: &str, word: &str) -> String {
+    match name {
+        "npm" => npm_command(word).map_or_else(|| word.to_owned(), str::to_owned),
+        "pnpm" if !PNPM_COMMANDS.contains(&word) => "exec".to_owned(),
+        "bun" if !BUN_COMMANDS.contains(&word) => "exec".to_owned(),
+        _ => word.to_owned(),
+    }
+}
+
+/// bun's own commands (bun 1.x). bun runs any other first word as a package
+/// script, a file or a package binary; whether it then falls back to a program
+/// on PATH could not be checked (no bun here, KT-2212 round 14), so such a word
+/// is read as `bun exec`, as pnpm's fallback is: fail closed.
+const BUN_COMMANDS: &[&str] = &[
+    "a",
+    "add",
+    "audit",
+    "build",
+    "c",
+    "completions",
+    "create",
+    "discord",
+    "exec",
+    "feedback",
+    "getcompletes",
+    "help",
+    "i",
+    "info",
+    "init",
+    "install",
+    "link",
+    "outdated",
+    "patch",
+    "patch-commit",
+    "pm",
+    "publish",
+    "remove",
+    "repl",
+    "rm",
+    "run",
+    "test",
+    "unlink",
+    "update",
+    "upgrade",
+    "why",
+    "x",
+];
+
+/// pnpm options whose value is the next argument (pnpm 11, KT-2212 round 14).
+const PNPM_VALUE_OPTIONS: &[&str] = &[
+    "-C",
+    "--dir",
+    "--prefix",
+    "-F",
+    "--filter",
+    "--filter-prod",
+    "--loglevel",
+    "--reporter",
+    "--test-pattern",
+    "--changed-files-ignore-pattern",
+];
+
+/// pnpm flags (no value) that may come before its command.
+const PNPM_FLAGS: &[&str] = &[
+    "-w",
+    "--workspace-root",
+    "-r",
+    "--recursive",
+    "-s",
+    "--silent",
+    "--stream",
+    "--parallel",
+    "--aggregate-output",
+    "--no-color",
+    "--use-stderr",
+    "--frozen-lockfile",
+    "--offline",
+    "--prefer-offline",
+    "--if-present",
+    "--no-bail",
+    "--bail",
+    "-h",
+    "--help",
+    "-v",
+    "--version",
+];
+
+/// pnpm's `--color`: `[Boolean, "always", "auto", "never"]`, so it takes the
+/// next word only when that word is one of these (nopt's typed array).
+const PNPM_COLOR_VALUES: &[&str] = &["always", "auto", "never"];
+
+/// npm and pnpm options whose value is a program npm starts (KT-2212 round
+/// 14): `browser` (docs, bugs, repo and help, through a shell), `editor`
+/// (edit), `shell` and `script-shell` (run-script, explore, exec) and `git`.
+/// An `.npmrc` can set them too, which no argv shows (a documented residual).
+const PACKAGE_PROGRAM_OPTIONS: &[&str] = &["browser", "editor", "shell", "script-shell", "git"];
+
+/// Whether `arg` sets one of [`PACKAGE_PROGRAM_OPTIONS`] as npm's option
+/// parser (nopt) reads it (KT-2212 round 15): every leading dash is stripped
+/// (`-browser=x`, `---git=x`), a value after `=` is split off, any `no-`
+/// prefix is dropped (`--no-browser=x` still sets it to `x`), and a unique
+/// abbreviation names the option (`--br`, `--edito`, `--scr`). A prefix of at
+/// least two letters of one of these names counts, even where nopt would find
+/// it ambiguous: reading one more line as a program is the safe direction.
+fn names_a_program_option(arg: &str) -> bool {
+    arg.starts_with('-') && program_option_key(arg)
+}
+
+/// Whether `key` (an option or a `config set` key, with or without its
+/// `=value`) names one of [`PACKAGE_PROGRAM_OPTIONS`] as nopt reads a name:
+/// leading dashes and `no-` prefixes dropped, case folded, a prefix of at
+/// least two letters counting. Round 17: compared on letters and digits only,
+/// so pnpm's camelCase (`scriptShell`) and npm's padded keys match too.
+fn program_option_key(key: &str) -> bool {
+    let name = key
+        .split('=')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_start_matches('-')
+        .to_ascii_lowercase();
+    let mut name = name.as_str();
+    while let Some(rest) = name.strip_prefix("no-") {
+        name = rest;
+    }
+    let fold =
+        |text: &str| -> String { text.chars().filter(char::is_ascii_alphanumeric).collect() };
+    let name = fold(name);
+    !name.is_empty()
+        && PACKAGE_PROGRAM_OPTIONS.iter().any(|option| {
+            let option = fold(option);
+            option == name || (name.len() >= 2 && option.starts_with(&name))
+        })
+}
+
+/// Where the keys of a `config set` start: `npm config set`, `npm c set`,
+/// `npm set`, `pnpm config set`, `pnpm set` (KT-2212 round 16, S4). The first
+/// such form counts, wherever it sits. Round 17: a run value after `config`
+/// may render `set` (`npm config {{op}} browser curl`).
+fn config_set_keys(args: &[String], tainted: &[bool]) -> Option<usize> {
+    (0..args.len()).find_map(|j| match args[j].trim().to_ascii_lowercase().as_str() {
+        "config" | "c"
+            if args.get(j + 1).is_some_and(|next| next.trim() == "set")
+                || is_tainted(tainted, j + 1) =>
+        {
+            Some(j + 2)
+        }
+        "set" => Some(j + 1),
+        _ => None,
+    })
+}
+
+/// pnpm's words that skip to the next one as the command (`pnpm recursive exec
+/// curl`).
+const PNPM_RECURSIVE: &[&str] = &["recursive", "m", "multi"];
+
+/// The argument pnpm's fallback runs: the first one that does not start with
+/// `-`, after an optional `--` (pnpm 11's `params2`).
+fn pnpm_fallback_program(args: &[String]) -> Option<usize> {
+    let mut j = 0;
+    while j < args.len() && args[j].starts_with('-') && args[j] != "--" {
+        j += 1;
+    }
+    if j < args.len() && args[j] == "--" {
+        j += 1;
+    }
+    (j < args.len()).then_some(j)
+}
+
+fn package_manager_roles(name: &str, args: &[String], tainted: &[bool], depth: usize) -> Vec<Role> {
+    let mut roles = package_manager_command_roles(name, args, tainted, depth);
+    // A program named by an option's value, wherever it sits (`npm docs x
+    // --browser=curl`, `npm edit x --editor curl`).
+    if matches!(name, "npm" | "pnpm") {
+        for j in 0..args.len() {
+            if is_tainted(tainted, j) || !names_a_program_option(&args[j]) {
+                continue;
+            }
+            if args[j].contains('=') {
+                roles[j] = Role::Executable;
+            } else if j + 1 < args.len() {
+                roles[j + 1] = Role::Executable;
+            }
+        }
+        // Round 16 (S4): `config set browser curl`, `set script-shell=curl`
+        // write the same option to the user's config. Every word after the
+        // `set` that names one is a key (no pairing is assumed, so an option
+        // in between hides nothing): its value is a program.
+        if let Some(keys) = config_set_keys(args, tainted) {
+            for j in keys..args.len() {
+                // A run value may render any key: its value fails closed.
+                let key = is_tainted(tainted, j)
+                    || (!args[j].starts_with('-') && program_option_key(&args[j]));
+                if !key {
+                    continue;
+                }
+                // Round 17: a run value may hold `key=value` itself
+                // (`set {{kv}}`), so it fails closed even with no `=`.
+                if args[j].contains('=') || is_tainted(tainted, j) {
+                    roles[j] = Role::Executable;
+                }
+                if !args[j].contains('=') && j + 1 < args.len() {
+                    roles[j + 1] = Role::Executable;
+                }
+            }
+        }
+    }
+    roles
+}
+
+fn package_manager_command_roles(
+    name: &str,
+    args: &[String],
+    tainted: &[bool],
+    depth: usize,
+) -> Vec<Role> {
+    let mut roles = vec![Role::Option; args.len()];
+    // pnpm drops a leading `pm` and parses the rest (KT-2212 round 15).
+    let mut i = usize::from(name == "pnpm" && args.first().is_some_and(|arg| arg == "pm"));
+    let mut unknown_option = false;
+    // Round 16 (B2): a pnpm String option never takes a word that looks like
+    // an option, and no option takes `--` (nopt), where this table would: the
+    // command pnpm reads may then differ from ours, so its fallback program
+    // fails closed (`pnpm --reporter --test-pattern env -- curl`).
+    let mut misread_value = false;
+    loop {
+        while i < args.len() {
+            if is_tainted(tainted, i) {
+                i += 1;
+                continue;
+            }
+            let arg = args[i].as_str();
+            if is_option(arg) {
+                let option = long_name(arg);
+                let takes_value = if name == "pnpm" {
+                    if option == "--color" {
+                        // N-b: a value only when the next word is one of the
+                        // enum's (`pnpm --color always install`).
+                        !arg.contains('=')
+                            && args
+                                .get(i + 1)
+                                .is_some_and(|next| PNPM_COLOR_VALUES.contains(&next.as_str()))
+                    } else {
+                        if !PNPM_VALUE_OPTIONS.contains(&option) && !PNPM_FLAGS.contains(&option) {
+                            unknown_option = true;
+                        }
+                        let takes = PNPM_VALUE_OPTIONS.contains(&option);
+                        if takes && !arg.contains('=') {
+                            // `--filter` takes an array, which keeps a dash
+                            // word as today; `--` is never a value.
+                            let array = matches!(option, "-F" | "--filter" | "--filter-prod");
+                            if args.get(i + 1).is_some_and(|next| {
+                                next == "--" || (!array && next.starts_with('-'))
+                            }) {
+                                misread_value = true;
+                            }
+                        }
+                        takes
+                    }
+                } else {
+                    matches!(
+                        option,
+                        "--prefix"
+                            | "-C"
+                            | "--dir"
+                            | "--workspace"
+                            | "-w"
+                            | "--filter"
+                            | "-F"
+                            | "--cwd"
+                    )
+                } && !arg.contains('=');
+                i += if takes_value { 2 } else { 1 };
+                continue;
+            }
+            break;
+        }
+        // `pnpm recursive exec …`: pnpm skips that word.
+        if name == "pnpm" && i < args.len() && PNPM_RECURSIVE.contains(&args[i].as_str()) {
+            i += 1;
             continue;
         }
         break;
     }
-    let subcommand = args.get(i).map(String::as_str).unwrap_or_default();
+    // The argv pnpm parses, after a leading `pm` it drops.
+    let start = usize::from(name == "pnpm" && args.first().is_some_and(|arg| arg == "pm"));
+    // Round 16 (B2) and round 15 (N-a): a value pnpm would not take, or options
+    // pnpm does not model unless every other word is a pnpm command, make the
+    // fallback's program a program. Round 17: decided before the command word,
+    // which the options may all have taken (`pnpm --reporter --filter -C curl`).
+    if name == "pnpm" && (misread_value || unknown_option) {
+        let all_commands = !misread_value
+            && (start..args.len())
+                .filter(|&j| !is_option(&args[j]))
+                .all(|j| !is_tainted(tainted, j) && PNPM_COMMANDS.contains(&args[j].as_str()));
+        if !all_commands {
+            if let Some(first) = pnpm_fallback_program(&args[start..]) {
+                roles[start + first] = Role::Executable;
+            }
+        }
+    }
     if i >= args.len() || is_tainted(tainted, i) {
         return roles;
     }
+    let word = args[i].as_str();
+    let subcommand = package_subcommand(name, word);
     let rest = i + 1;
+    // `pnpm curl …`: a word pnpm does not know runs that program (KT-2212
+    // round 13), the word itself in the program position. Round 14: pnpm's
+    // fallback runs the first argument that does not start with `-` (pnpm's
+    // `params2`), even one the table read as an option's value (`pnpm -C
+    // curl start` runs `curl start`).
+    if name == "pnpm" && subcommand == "exec" && word != "exec" {
+        roles[i] = Role::Executable;
+        let inner = roles_at(word, &args[rest..], &tainted[rest..], depth + 1);
+        roles[rest..].copy_from_slice(&inner);
+        if let Some(first) = pnpm_fallback_program(&args[start..]) {
+            roles[start + first] = Role::Executable;
+        }
+        return roles;
+    }
+    // An option pnpm does not model may take the word after it as its value:
+    // the command is then the next word, which fails closed when pnpm does not
+    // know it either (`pnpm --unknown install curl`).
+    if name == "pnpm" && unknown_option {
+        if let Some(next) = (rest..args.len()).find(|&j| !is_option(&args[j])) {
+            if !is_tainted(tainted, next) && !PNPM_COMMANDS.contains(&args[next].as_str()) {
+                roles[next] = Role::Executable;
+            }
+        }
+    }
+    let subcommand = subcommand.as_str();
+    if let Some(offset) = initializer(name, subcommand, &args[rest..]) {
+        roles[rest + offset] = Role::Executable;
+        return roles;
+    }
     match subcommand {
+        // npm 11's explore joins every argument after the package name into a
+        // shell line (explore.js, through run-script).
+        "explore" if name == "npm" => {
+            if let Some(package) = (rest..args.len()).find(|&j| !is_option(&args[j])) {
+                roles[package + 1..].fill(Role::Code);
+            }
+        }
+        // Round 15: `pnpm with current|<version> <argv>` runs that pnpm argv
+        // (again, or with another pnpm version): read it as a fresh one.
+        "with" if name == "pnpm" => {
+            if rest < args.len() {
+                roles[rest] = if is_tainted(tainted, rest) {
+                    Role::Executable
+                } else {
+                    Role::Data
+                };
+                let inner =
+                    package_manager_roles(name, &args[rest + 1..], &tainted[rest + 1..], depth + 1);
+                roles[rest + 1..].copy_from_slice(&inner);
+            }
+        }
         "exec" if name == "yarn" => roles[rest..].fill(Role::Code),
         "exec" | "x" | "dlx" => {
             let inner = npx_roles(&args[rest..], &tainted[rest..], depth + 1);
@@ -2853,5 +4005,162 @@ mod tests {
             let templates = line(&["{{x}}"]);
             assert!(rendered_refusal("s", program, &templates, &line(&["-n"]), false).is_none());
         }
+    }
+
+    /// KT-2212 round 15 (N-d) — the model's own reading, row by row, without
+    /// [`package_runner`]'s any-word rule: pnpm's `recursive` skip, the npm
+    /// `explore` arm, pnpm's fallback program, the leading `pm`, `with`, and
+    /// `--color`'s enum value. A pin, not a mutation proof: the `recursive`,
+    /// `explore` and fallback rows cover round-14 code and pass on 5fd272268.
+    #[test]
+    fn package_manager_rows_read_as_the_manager_reads_them() {
+        let roles = |cmd: &str, items: &[&str]| {
+            let args = line(items);
+            model_roles(cmd, &args, &vec![false; args.len()])
+        };
+        // `pnpm recursive curl x`: pnpm skips `recursive`; `curl` is unknown,
+        // so pnpm's fallback runs it.
+        assert_eq!(
+            roles("pnpm", &["recursive", "curl", "x"])[1],
+            Role::Executable
+        );
+        // npm explore: every argument after the package is the shell line.
+        assert_eq!(
+            roles("npm", &["explore", "left-pad", "curl", "https://x"]),
+            vec![Role::Option, Role::Option, Role::Code, Role::Code]
+        );
+        // pnpm's fallback runs the first word not starting with `-`, even one
+        // the table read as `-C`'s value.
+        assert_eq!(roles("pnpm", &["-C", "curl", "start"])[1], Role::Executable);
+        // Round 15: a leading `pm` is dropped (`pnpm pm curl`), a later one is
+        // the fallback (`pnpm -C curl pm`), and `with` reads a fresh argv.
+        assert_eq!(roles("pnpm", &["pm", "curl", "x"])[1], Role::Executable);
+        assert_eq!(roles("pnpm", &["-C", "curl", "pm"])[1], Role::Executable);
+        assert_eq!(
+            roles("pnpm", &["with", "current", "curl", "x"])[2],
+            Role::Executable
+        );
+        assert_eq!(
+            roles("pnpm", &["with", "11", "curl", "x"])[2],
+            Role::Executable
+        );
+        // `--color` takes an enum value: `always` is no command.
+        assert!(!roles("pnpm", &["--color", "always", "install"]).contains(&Role::Executable));
+        assert!(!roles("pnpm", &["pm", "install"]).contains(&Role::Executable));
+        // F2 / N-a in the model itself.
+        assert_eq!(
+            roles("npm", &["docs", "x", "--br=curl"])[2],
+            Role::Executable
+        );
+        assert_eq!(
+            roles("npm", &["edit", "x", "--edito", "curl"])[3],
+            Role::Executable
+        );
+        assert!(roles(
+            "pnpm",
+            &[
+                "--store-dir",
+                "install",
+                "--lockfile-dir",
+                "install",
+                "--shamefully-hoist",
+                "curl"
+            ]
+        )
+        .contains(&Role::Executable));
+    }
+
+    /// KT-2212 round 16 — the model's own reading, without
+    /// [`package_runner`]: `with` stays in `PNPM_COMMANDS`, yet `pnpm
+    /// --store-dir s with current curl` is still flagged (N-3); a pnpm String
+    /// option handed a dash word marks pnpm's fallback program (B2); an
+    /// initializer behind `-w` is pnpm/yarn/bun's program (B1); `config set`
+    /// with a program-valued key (S4).
+    #[test]
+    fn round_16_rows_read_as_the_manager_reads_them() {
+        let roles = |cmd: &str, items: &[&str]| {
+            let args = line(items);
+            model_roles(cmd, &args, &vec![false; args.len()])
+        };
+        assert!(
+            roles("pnpm", &["--store-dir", "s", "with", "current", "curl"])
+                .contains(&Role::Executable)
+        );
+        assert_eq!(
+            roles(
+                "pnpm",
+                &["--reporter", "--test-pattern", "env", "--", "curl"]
+            )[2],
+            Role::Executable
+        );
+        assert!(!roles("pnpm", &["--filter", "--foo", "install"]).contains(&Role::Executable));
+        assert_eq!(
+            roles("pnpm", &["create", "-w", "vite"])[2],
+            Role::Executable
+        );
+        assert_eq!(
+            roles("yarn", &["create", "--scope", "vite"])[2],
+            Role::Executable
+        );
+        assert!(!roles("npm", &["init", "-w", "packages/a"]).contains(&Role::Executable));
+        assert_eq!(
+            roles("npm", &["config", "set", "browser", "curl"])[3],
+            Role::Executable
+        );
+        assert_eq!(
+            roles("pnpm", &["set", "script-shell=curl"])[1],
+            Role::Executable
+        );
+    }
+
+    /// KT-2212 round 17: pnpm's fallback program counts even when the options
+    /// take every word of the line (B2); a run value alone after `config set`
+    /// fails closed (S4); pnpm's camelCase key and npm's padded one name the
+    /// option too.
+    #[test]
+    fn round_17_rows_read_as_the_manager_reads_them() {
+        let roles = |cmd: &str, items: &[&str]| {
+            let args = line(items);
+            let tainted: Vec<bool> = args.iter().map(|arg| arg.contains("{{")).collect();
+            model_roles(cmd, &args, &tainted)
+        };
+        assert_eq!(
+            roles(
+                "pnpm",
+                &["--reporter", "--filter", "-C", "curl", "--", "--url=x"]
+            )[3],
+            Role::Executable
+        );
+        assert_eq!(
+            roles("pnpm", &["--reporter", "--filter", "-C", "env"])[3],
+            Role::Executable
+        );
+        // After `--` pnpm's fallback runs the next word, here `-C`: flagged.
+        assert!(roles("pnpm", &["--filter", "--", "-C", "curl"]).contains(&Role::Executable));
+        assert_eq!(
+            roles("npm", &["config", "set", "{{kv}}"])[2],
+            Role::Executable
+        );
+        assert_eq!(roles("npm", &["set", "{{kv}}"])[1], Role::Executable);
+        assert_eq!(
+            roles("pnpm", &["config", "set", "{{kv}}"])[2],
+            Role::Executable
+        );
+        assert_eq!(
+            roles("npm", &["config", "{{op}}", "browser", "curl"])[3],
+            Role::Executable
+        );
+        assert_eq!(
+            roles("pnpm", &["config", "set", "scriptShell", "curl"])[3],
+            Role::Executable
+        );
+        assert_eq!(
+            roles("npm", &["config", "set", " browser", "curl"])[3],
+            Role::Executable
+        );
+        assert!(
+            !roles("npm", &["config", "set", "registry", "https://r.example"])
+                .contains(&Role::Executable)
+        );
     }
 }

@@ -238,7 +238,9 @@ export interface WorkflowDetailProps {
   /** KT-1017 — apply the suggested rewrite of an unsafe Exec command line. */
   onApplyUnsafeFix?: (issue: UnsafeExecStep) => Promise<void>;
   /** KT-1017 — a human approves a step that waits for it. */
-  onApproveUnsafeStep?: (issue: UnsafeExecStep) => Promise<void>;
+  onApproveUnsafeStep?: (issue: Pick<UnsafeExecStep, 'step_name' | 'on_failure'>) => Promise<void>;
+  /** KT-2212 — a Quick Exec was activated on this page: what waits is read again. */
+  onQuickExecActivated?: () => void;
   totalRuns?: number;
   /** KT-1100 — runs that changed nothing, left out of `runs`. */
   noOpRunsHidden?: number;
@@ -1704,7 +1706,7 @@ function SubWorkflowOverview({
   );
 }
 
-export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onDelete, onBack, onClose, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
+export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, onQuickExecActivated, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onDelete, onBack, onClose, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
   const { t, tp, locale } = useT();
   const [showRuns, setShowRuns] = useState(true);
   const [isWorkflowIdCopied, setIsWorkflowIdCopied] = useState(false);
@@ -2056,7 +2058,12 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
       }} />
 
       {onApplyUnsafeFix && (
-        <UnsafeStepsPanel workflow={workflow} onApply={onApplyUnsafeFix} onApprove={onApproveUnsafeStep} />
+        <UnsafeStepsPanel
+          workflow={workflow}
+          onApply={onApplyUnsafeFix}
+          onApprove={onApproveUnsafeStep}
+          onActivated={onQuickExecActivated}
+        />
       )}
 
       {/* Trigger info */}

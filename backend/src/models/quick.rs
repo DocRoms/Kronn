@@ -717,6 +717,39 @@ pub struct QuickExec {
     pub updated_at: DateTime<Utc>,
 }
 
+/// KT-2212 (owner decision, 5 December 2026) — a binary a human refused from
+/// an agent in a project: the trust level no longer approves an agent's Quick
+/// Exec line of that project running it, until a human lifts the block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QuickExecBinaryBlock {
+    pub project_id: String,
+    /// The command, trimmed, ASCII-lowercased, without a trailing `.exe`,
+    /// `.cmd`, `.bat` or `.com`.
+    pub binary: String,
+    /// The line whose refusal set (or last renewed) the block.
+    pub quick_exec_id: String,
+    pub quick_exec_name: String,
+    pub refused_at: DateTime<Utc>,
+}
+
+/// POST /api/trust/quick-exec-blocks/lift — a human lifts one block.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct LiftQuickExecBinaryBlockRequest {
+    pub project_id: String,
+    pub binary: String,
+    /// The human's explicit confirmation of the lift (the dialog's click):
+    /// required, as a raise's `acknowledged_risks` is.
+    #[serde(default)]
+    pub confirmed: bool,
+    /// The authenticator code, when one is enrolled (or the `X-Kronn-Confirm`
+    /// header).
+    #[serde(default)]
+    #[ts(optional)]
+    pub proof: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, TS)]
 #[ts(export)]
 pub struct CreateQuickExecRequest {
@@ -733,10 +766,48 @@ pub struct CreateQuickExecRequest {
     pub output_format: super::CollectQuickExecOutputFormat,
     #[serde(default)]
     pub variables: Vec<PromptVariable>,
-    /// See [`QuickExec::unmodelled_args_approved`].
+    /// See [`QuickExec::unmodelled_args_approved`]. In a human's save, the
+    /// approval box as the form showed it; a line a trust level approved shows
+    /// none, and its save keeps the level's mark whatever this says (KT-2212).
     #[serde(default)]
     #[ts(optional)]
     pub unmodelled_args_approved: Option<bool>,
+    /// KT-2212 — the version of the row a human's form read, on an update. A
+    /// row that changed since is refused (« a changé »), so a stale form never
+    /// approves nor rewrites a line the human did not see. Required to approve
+    /// a line an agent wrote or a level approved; ignored on a create.
+    #[serde(default)]
+    #[ts(optional)]
+    pub read: Option<QuickExecRead>,
+}
+
+/// What a human's form read of a Quick Exec (KT-2212): its last save, and the
+/// approvals and writer a level's withdrawal changes without one.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QuickExecRead {
+    pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub unmodelled_args_approved: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub approved_by_trust: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub agent_written: Option<bool>,
+}
+
+impl QuickExecRead {
+    /// What a form that loaded `item` read.
+    pub fn of(item: &QuickExec) -> Self {
+        Self {
+            updated_at: item.updated_at,
+            unmodelled_args_approved: item.unmodelled_args_approved,
+            approved_by_trust: item.approved_by_trust,
+            agent_written: item.agent_written,
+        }
+    }
 }
 
 /// Partial favorite toggle shared by Quick Prompts, Quick APIs and Quick

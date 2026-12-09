@@ -708,6 +708,8 @@ mod tests {
         };
         let axum::Json(refused) = import::import(
             axum::extract::State(target.clone()),
+            None,
+            None,
             axum::Json(request(
                 Some(preview.digest.clone()),
                 choose(Some("dst-model")),
@@ -731,6 +733,8 @@ mod tests {
             let digest = fresh.data.expect("preview").digest;
             let axum::Json(imported) = import::import(
                 axum::extract::State(target.clone()),
+                None,
+                None,
                 axum::Json(request(Some(digest), choose(github))),
             )
             .await;
@@ -820,6 +824,8 @@ mod tests {
         let digest = preview.data.expect("preview").digest;
         let axum::Json(imported) = import::import(
             axum::extract::State(state.clone()),
+            None,
+            None,
             axum::Json(import_request(content, Some(digest), choices)),
         )
         .await;
@@ -1274,6 +1280,8 @@ mod tests {
         let preview = preview.data.expect("preview");
         let axum::Json(imported) = import::import(
             axum::extract::State(target.clone()),
+            None,
+            None,
             axum::Json(request(Some(preview.digest.clone()))),
         )
         .await;
@@ -1413,6 +1421,8 @@ mod tests {
             .unwrap_or_else(|| panic!("preview: {:?}", preview.error));
         let axum::Json(imported) = import::import(
             axum::extract::State(target.clone()),
+            None,
+            None,
             axum::Json(request(Some(preview.digest.clone()))),
         )
         .await;
