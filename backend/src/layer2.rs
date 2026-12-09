@@ -48,7 +48,6 @@ pub mod api {
     pub mod quick_execs;
     pub mod quick_prompts;
     pub mod shared_runs;
-    pub mod signal_catalog;
     pub mod step_artifacts;
     pub mod strong_confirm;
     pub mod worker_time_limit;
@@ -59,22 +58,21 @@ pub mod core {
     pub use kronn_federation::core::ws_client;
     pub use kronn_lanes::core::{
         integration_seed, task_worker_lane_warm, task_worker_seed_align, task_worker_seed_portable,
-        task_worker_warm_plan, warm_beacon,
+        task_worker_warm_plan, task_worker_warm_skip, warm_beacon,
     };
     pub use kronn_lanes::core::{task_worker_dep_fetch, task_worker_lane_seeds};
-    pub use kronn_portability::core::{binding_bundle, export_graph, export_report};
+    pub use kronn_portability::core::{
+        binding_bundle, connection_import, export_graph, export_report, repository_bundles,
+        skill_bundle,
+    };
     pub mod agent_fallback;
     pub mod approved_scripts;
     pub mod argv_roles;
     pub mod backup_files;
-    pub mod briefing_docs;
-    pub mod cli_access_probe;
     pub mod connection_fallback;
     pub mod db_reclaim;
     pub mod inline_code;
     pub mod project_profile;
-    pub mod repo_facts;
-    pub mod repository_bundles;
     pub mod run_notify;
     pub mod run_retention;
     pub mod upstream_mirror;
@@ -82,15 +80,12 @@ pub mod core {
 pub mod db {
     pub use kronn_audit::db::{audit_cross, audit_run_cost};
     pub use kronn_l1::db::*;
+    pub use kronn_portability::db::repository_bundles;
     pub mod agent_jobs;
     pub mod cli_worker_bindings;
     pub mod compare;
-    pub mod discussion_actions;
     pub mod discussion_ceiling_requests;
     pub mod discussion_scope;
-    pub mod kronn_action_engine;
-    pub mod live_page_action_trusts;
-    pub mod live_page_actions;
     pub mod orchestration;
     pub mod run_retention;
     pub mod step_shadow_merges;

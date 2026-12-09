@@ -1,7 +1,8 @@
 //! Plugins (KT-2135): the MCP servers and API connections API, the
-//! portability of a plugin selection and the checks of connection tokens. A
-//! feature crate above kronn-l2 and below kronn-l3; modules keep their
-//! `crate::<top>::<name>` paths (docs/architecture/backend-crates.md).
+//! portability of a plugin selection, the checks of connection tokens and the
+//! L0 scan of MCP servers and skills (KT-2269). A feature crate above kronn-l2
+//! and below kronn-l3; modules keep their `crate::<top>::<name>` paths
+//! (docs/architecture/backend-crates.md).
 // Test fixtures may start processes directly; production code cannot (clippy.toml).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 // Without `full-tests` (the macOS portability job) most unit-test modules are
@@ -18,7 +19,7 @@
 )]
 
 pub use kronn_l2::{
-    acp, agents, db, debug_without_secrets, delivery, http_transport, models, state, workflows,
+    acp, agents, debug_without_secrets, delivery, http_transport, models, state, workflows,
 };
 pub mod api {
     pub use kronn_l2::api::*;
@@ -28,7 +29,14 @@ pub mod api {
 }
 pub mod core {
     pub use kronn_l2::core::*;
+    pub mod cli_access_probe;
+    pub mod host_mcp_discovery;
+    pub mod l0_scan;
     pub mod token_checks;
+}
+pub mod db {
+    pub use kronn_l2::db::*;
+    pub mod mcp_tools_pins;
 }
 
 pub use crate::db::Database;

@@ -22,9 +22,9 @@ pub mod agents {
     pub mod room_reach;
 }
 pub mod api {
+    pub use kronn_artifacts::api::{artifact_portability, signal_catalog};
     pub use kronn_plugins::api::*; // kronn-l2's api and the plugin modules
     pub mod agent_tools;
-    pub mod artifact_portability;
     pub mod audit;
     pub mod disc_helpers;
     pub mod disc_prompts;
@@ -37,14 +37,17 @@ pub mod api {
     pub mod trust;
 }
 pub mod core {
-    pub use kronn_plugins::core::*; // kronn-l2's core and the token checks
+    pub use kronn_plugins::core::*; // kronn-l2's core and the plugin modules
     pub mod bridge_admit;
     pub mod default_todo;
     pub mod document_optimization;
     pub mod template_manifest;
 }
 pub mod db {
-    pub use kronn_l2::db::*;
+    pub use kronn_artifacts::db::{
+        discussion_actions, kronn_action_engine, live_page_action_trusts, live_page_actions,
+    };
+    pub use kronn_plugins::db::*; // kronn-l2's db and the MCP tool pins
     pub mod audit_validation;
     pub mod discussion_questions;
     pub mod message_ingest;
@@ -67,20 +70,12 @@ pub use crate::workflows::WorkflowEngine;
 mod uptests {
     #[cfg(all(test, feature = "full-tests"))]
     mod agents__runner__acp_resume_tests;
-    #[cfg(test)]
-    mod core__adr__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod core__anti_halluc__tests;
-    #[cfg(all(test, feature = "full-tests"))]
-    mod core__api_access__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__kronn_state__tests;
     #[cfg(test)]
     mod core__lane_git__lane_git_test;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__scanner__tests;
-    #[cfg(test)]
-    mod core__td_index__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__audit_runs__tests;
     #[cfg(test)]

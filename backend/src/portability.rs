@@ -1,5 +1,6 @@
 //! Portability (KT-2206): what an export carries, the objects its scripts cite
-//! by id, and the skill and binding bundles it writes. A feature crate, like
+//! by id, the skill and binding bundles it writes, and the repository bundles
+//! and connections an import binds (KT-2269). A feature crate, like
 //! kronn-lanes and kronn-audit: above the layers it uses and below the ones
 //! that use it. Modules keep their `crate::<top>::<name>` paths
 //! (docs/architecture/backend-crates.md).
@@ -19,13 +20,20 @@
 )]
 
 pub use kronn_l1::{
-    acp, agents, api, db, debug_without_secrets, delivery, http_transport, models, state, workflows,
+    acp, agents, api, debug_without_secrets, delivery, http_transport, models, state, workflows,
 };
 pub mod core {
     pub use kronn_l1::core::*;
     pub mod binding_bundle;
+    pub mod connection_import;
     pub mod export_graph;
     pub mod export_report;
+    pub mod repository_bundles;
+    pub mod skill_bundle;
+}
+pub mod db {
+    pub use kronn_l1::db::*;
+    pub mod repository_bundles;
 }
 
 pub use crate::db::Database;

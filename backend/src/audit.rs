@@ -32,20 +32,26 @@ pub mod core {
     pub mod audit_ecosystems;
     pub mod audit_state;
     pub mod audit_validation;
+    pub mod briefing_docs;
     pub mod ci_facts;
     pub mod cross_audit;
     pub mod cross_audit_decision;
+    pub mod doc_commands;
     pub mod doc_provenance;
     pub mod docs_folder;
     pub mod docs_merge;
+    pub mod generated_paths;
     pub mod legacy_docs;
     pub mod project_rules;
+    pub mod repo_facts;
     pub mod resolution_proof;
     pub mod secret_facts;
+    pub mod stack_consistency;
     pub mod td_decisions;
     pub mod td_index;
     pub mod td_review;
     pub mod td_tasks;
+    pub mod yaml_lite;
 }
 pub mod db {
     pub use kronn_l1::db::*;

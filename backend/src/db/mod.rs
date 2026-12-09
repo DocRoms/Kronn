@@ -1,6 +1,8 @@
 pub mod acp_runtime_sessions;
+pub mod agent_decisions;
 pub mod agent_dispatch;
 pub mod api_access_policies;
+pub mod api_call_logs;
 pub mod assistant_conversations;
 pub mod audit_documents;
 pub mod audit_runs;
@@ -19,7 +21,6 @@ pub mod execution_variable_snapshots;
 pub mod external_api_connections;
 pub mod github_connections;
 pub mod legacy_shadow;
-pub mod mcp_tools_pins;
 pub mod mcps;
 pub mod media_jobs;
 pub mod message_usage;
@@ -33,10 +34,13 @@ pub mod review_ledger;
 pub mod run_outcome;
 pub mod run_state;
 pub mod schema_check;
+pub mod step_artifacts;
 pub mod stored_credentials;
+pub mod task_boards;
 pub mod worker_deliveries;
 pub mod worker_reviews;
 pub mod workflow_run_pins;
+pub mod workflow_step_rooms;
 pub mod workflow_watch_state;
 
 /// `EXPLAIN QUERY PLAN` details of `sql`, one line per plan node.

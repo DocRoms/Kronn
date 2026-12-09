@@ -26,7 +26,9 @@ kronn-portability = { path = "../portability", default-features = false }
 kronn-l2 = { path = "../l2", default-features = false }
 anyhow = { workspace = true }
 axum = { workspace = true }
+base64 = { workspace = true }
 chrono = { workspace = true }
+directories = { workspace = true }
 inventory = { workspace = true }
 libc = { workspace = true }
 regex-lite = { workspace = true }
@@ -50,6 +52,9 @@ kronn-federation = { path = "../federation", default-features = false, features 
 kronn-lanes = { path = "../lanes", default-features = false, features = ["test-support"] }
 kronn-portability = { path = "../portability", default-features = false, features = ["test-support"] }
 kronn-l2 = { path = "../l2", default-features = false, features = ["test-support"] }
+proptest = { workspace = true }
+serial_test = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true }
 wiremock = { workspace = true }

@@ -25,7 +25,6 @@ pub mod agents {
     pub mod ollama_memory;
     pub mod read_only_repos;
     pub mod runner;
-    pub mod tool_trace;
     pub mod tools;
 }
 pub mod api {
@@ -53,17 +52,14 @@ pub mod core {
     pub mod commit_hooks;
     pub mod commit_policy;
     pub mod context_files;
-    pub mod contribution;
     pub mod directives;
     pub mod docs_citations;
-    pub mod docs_sidecar;
     pub mod git_guard;
     pub mod home_credentials;
     pub mod mcp_scanner;
     pub mod model_catalog;
     pub mod native_files;
     pub mod net_expose;
-    pub mod ollama_registry;
     pub mod operator_secret;
     pub mod profiles;
     pub mod prompt_limit;
@@ -72,8 +68,6 @@ pub mod core {
     pub mod repository_skills;
     pub mod resource_refs;
     pub mod resource_snapshot;
-    pub mod run_provenance;
-    pub mod skill_bundle;
     pub mod skill_guide;
     pub mod skill_migration;
     pub mod skill_versions;
@@ -81,7 +75,6 @@ pub mod core {
     pub mod task_worker_env;
     pub mod task_worker_lane_settings;
     pub mod task_worker_sandbox;
-    pub mod task_worker_warm_skip;
     pub mod trust;
     pub mod trust_sandbox;
     pub mod uplink_state;
@@ -90,8 +83,6 @@ pub mod core {
 }
 pub mod db {
     pub use kronn_l0::db::*;
-    pub mod agent_decisions;
-    pub mod api_call_logs;
     pub mod default_contents;
     pub mod discussion_effort;
     pub mod discussion_important;
@@ -105,13 +96,9 @@ pub mod db {
     pub mod quick_apis;
     pub mod quick_execs;
     pub mod quick_prompts;
-    pub mod repository_bundles;
     pub mod resource_identities;
     pub mod shared_runs;
-    pub mod step_artifacts;
-    pub mod task_boards;
     pub mod trust;
-    pub mod workflow_step_rooms;
     pub mod workflows;
 }
 pub use kronn_l0::debug_without_secrets;
