@@ -4,15 +4,16 @@ import { ProjectList } from '../components/ProjectList';
 import { useKronnNavigate } from '../hooks/useKronnNavigate';
 import { useDashboardContext } from '../lib/dashboardContext';
 import { projectLocation, type DashboardPage, type ProjectLocation } from '../lib/routes';
-import type { RepositoryBundleOrigin } from '../types/generated';
+import type { BundleImportIntent } from '../lib/routes';
 
 /** The bundle a navigation target names, `null` when it is malformed. */
-function bundleOriginOf(json: string): RepositoryBundleOrigin | null {
+function bundleOriginOf(json: string): BundleImportIntent | null {
   try {
-    const value = JSON.parse(json) as Partial<RepositoryBundleOrigin> | null;
-    return typeof value?.project_id === 'string' && typeof value.path === 'string'
-      ? { project_id: value.project_id, path: value.path }
-      : null;
+    const value = JSON.parse(json) as Partial<BundleImportIntent> | null;
+    if (typeof value?.project_id !== 'string' || typeof value.path !== 'string') return null;
+    const update = value.update_copy === 'if_unchanged' || value.update_copy === 'overwrite'
+      ? { update_copy: value.update_copy } : {};
+    return { project_id: value.project_id, path: value.path, ...update };
   } catch {
     return null;
   }

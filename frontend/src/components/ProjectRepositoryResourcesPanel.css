@@ -142,6 +142,10 @@
 .rr-pill[data-state='conflict'] { border-color: var(--kr-warning); background: var(--kr-warning-bg); color: var(--kr-warning); }
 .rr-pill[data-state='approval_required'] { border-color: var(--kr-pink); background: color-mix(in srgb, var(--kr-pink) 12%, transparent); color: var(--kr-pink); }
 .rr-cell-action { flex-direction: row; align-items: center; justify-content: flex-end; gap: 6px; }
+/* KT-2202 — the update that would replace changes made in Kronn waits for a yes. */
+.rr-cell-action { flex-wrap: wrap; }
+.rr-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: 360px; color: var(--kr-text-secondary); font-size: var(--kr-fs-sm); }
+.rr-confirm > span { flex-basis: 100%; text-align: right; }
 .rr-menu { position: relative; }
 .rr-menu-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--kr-z-sticky); display: flex; min-width: 180px; flex-direction: column; padding: 4px; border: 1px solid var(--kr-border-medium); border-radius: var(--kr-radius-md); background: var(--kr-bg-surface); box-shadow: var(--kr-shadow-popover); }
 .rr-menu-list button { padding: 6px 10px; border: 0; border-radius: var(--kr-radius-sm); background: transparent; color: var(--kr-text-primary); font: inherit; font-size: var(--kr-fs-sm); text-align: left; cursor: pointer; }
@@ -173,6 +177,8 @@
   .rr-cell-action .rr-action,
   .rr-cell-action .rr-view { flex: 1; min-height: 44px; }
   .rr-cell-action .rr-icon-button { width: 44px; height: 44px; }
+  .rr-confirm { max-width: none; flex: 1 1 100%; }
+  .rr-confirm > span { text-align: left; }
   .rr-attention li { flex-direction: column; align-items: stretch; }
   .rr-attention li .rr-action { min-height: 44px; }
   .rr-toolbar { flex-direction: column; align-items: stretch; }

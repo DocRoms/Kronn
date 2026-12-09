@@ -1555,18 +1555,6 @@ pub async fn repository_resources(
                     });
                 }
             }
-            resources.sort_by_key(|resource| resource.name.to_lowercase());
-            link_resources(&mut resources, &link_sources);
-            let (can_write_repository, can_write_repository_reason) =
-                crate::core::repository_resources::can_write_project_repository(
-                    &project.path,
-                    &root,
-                );
-            let uncommitted_managed_paths =
-                crate::core::repository_resources::uncommitted_managed_paths(
-                    &root,
-                    &lock.clone().unwrap_or_default(),
-                );
             let bundles = found_bundles
                 .into_iter()
                 .map(|found| {
@@ -1579,6 +1567,27 @@ pub async fn repository_resources(
                     Ok(crate::core::repository_bundles::bundle_row(found, imported))
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
+            // A copy of a committed bundle already has its row there: offering
+            // to write it to `kronn/` too would give it two repository sources.
+            resources.retain(|resource| {
+                resource.status != ProjectRepositoryResourceStatus::KronnOnly
+                    || !bundles.iter().any(|bundle| {
+                        bundle.kind == resource.kind
+                            && bundle.target_id.as_deref() == Some(resource.id.as_str())
+                    })
+            });
+            resources.sort_by_key(|resource| resource.name.to_lowercase());
+            link_resources(&mut resources, &link_sources);
+            let (can_write_repository, can_write_repository_reason) =
+                crate::core::repository_resources::can_write_project_repository(
+                    &project.path,
+                    &root,
+                );
+            let uncommitted_managed_paths =
+                crate::core::repository_resources::uncommitted_managed_paths(
+                    &root,
+                    &lock.clone().unwrap_or_default(),
+                );
             Ok(Some(ProjectRepositoryResources {
                 kronn_exists: root.join("kronn").is_dir(),
                 skill_roots: discover_skill_roots(&root),
@@ -8005,6 +8014,7 @@ mod tests {
             None,
             None,
             axum::Json(crate::models::ImportWorkflowRequest {
+                update_copy: None,
                 content,
                 project_id: Some("p-bundles".into()),
                 skill_choices: vec![],
@@ -8092,6 +8102,330 @@ mod tests {
         );
     }
 
+    async fn import_nightly(
+        state: &crate::AppState,
+        update_copy: Option<crate::models::BundleCopyUpdate>,
+        marker: crate::core::bridge_token::AgentMark,
+    ) -> ApiResponse<crate::models::Workflow> {
+        let content = bundle_content(state, "p-bundles", NIGHTLY)
+            .await
+            .data
+            .unwrap()
+            .content;
+        crate::api::workflows::import_workflow(
+            State(state.clone()),
+            None,
+            marker,
+            axum::Json(crate::models::ImportWorkflowRequest {
+                update_copy,
+                content,
+                project_id: Some("p-bundles".into()),
+                skill_choices: vec![],
+                connection_choices: vec![],
+                keep_pasted: None,
+                bundle_origin: Some(crate::models::RepositoryBundleOrigin {
+                    project_id: "p-bundles".into(),
+                    path: NIGHTLY.into(),
+                }),
+            }),
+        )
+        .await
+        .0
+    }
+
+    async fn workflow_now(state: &crate::AppState, id: &str) -> crate::models::Workflow {
+        let id = id.to_string();
+        state
+            .db
+            .with_conn(move |conn| Ok(crate::db::workflows::get_workflow(conn, &id)?.unwrap()))
+            .await
+            .unwrap()
+    }
+
+    async fn nightly_row(state: &crate::AppState) -> crate::models::RepositoryBundle {
+        list_resources(state, "p-bundles")
+            .await
+            .bundles
+            .into_iter()
+            .find(|b| b.path == NIGHTLY)
+            .unwrap()
+    }
+
+    /// Two updates of one copy: what the first checked no longer holds once the
+    /// second has rewritten the copy, although the copy keeps its id. The
+    /// import's transaction compares that whole state, so the first is refused.
+    #[tokio::test]
+    async fn a_copy_rewritten_by_another_update_is_not_the_one_checked() {
+        use crate::models::BundleCopyUpdate::IfUnchanged;
+        isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+        let copy = import_nightly(&state, None, None).await.data.unwrap();
+        let check = |state: crate::AppState| async move {
+            state
+                .db
+                .with_read_conn(|conn| {
+                    crate::db::repository_bundles::copy_to_update(
+                        conn,
+                        &crate::models::RepositoryBundleOrigin {
+                            project_id: "p-bundles".into(),
+                            path: NIGHTLY.into(),
+                        },
+                        ProjectRepositoryResourceKind::Workflow,
+                        false,
+                    )
+                })
+                .await
+                .unwrap()
+        };
+        let first = check(state.clone()).await;
+
+        write(root.path(), NIGHTLY, &workflow_bundle("Nightly triage", 2));
+        git(root.path(), &["commit", "-q", "-am", "teammate edit"]);
+        let second = import_nightly(&state, Some(IfUnchanged), None).await;
+        assert!(second.success, "{:?}", second.error);
+
+        let again = check(state.clone()).await;
+        assert_eq!(again.target_id, copy.id);
+        assert_eq!(first.target_id, again.target_id);
+        let recheck = |checked: crate::db::repository_bundles::CopyToUpdate| {
+            state.db.with_read_conn(move |conn| {
+                crate::db::repository_bundles::recheck(
+                    conn,
+                    &crate::models::RepositoryBundleOrigin {
+                        project_id: "p-bundles".into(),
+                        path: NIGHTLY.into(),
+                    },
+                    ProjectRepositoryResourceKind::Workflow,
+                    false,
+                    &checked,
+                )
+            })
+        };
+        let refused = recheck(first).await.unwrap_err().to_string();
+        assert!(
+            refused.contains("changed while it was being updated"),
+            "{refused}"
+        );
+        recheck(again)
+            .await
+            .expect("the state checked now still holds");
+    }
+
+    /// A copy moved out of the bundle's project left it: the row offers a new
+    /// import and no update rewrites the copy where it now lives.
+    #[tokio::test]
+    async fn a_copy_moved_out_of_its_project_is_no_longer_the_bundles() {
+        use crate::models::BundleCopyUpdate::Overwrite;
+        isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+        let copy = import_nightly(&state, None, None).await.data.unwrap();
+        let id = copy.id.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                let mut workflow = crate::db::workflows::get_workflow(conn, &id)?.unwrap();
+                workflow.project_id = None;
+                crate::db::workflows::update_workflow(conn, &workflow)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        write(root.path(), NIGHTLY, &workflow_bundle("Nightly triage", 2));
+        git(root.path(), &["commit", "-q", "-am", "teammate edit"]);
+
+        let row = nightly_row(&state).await;
+        assert_eq!(row.status, ProjectRepositoryResourceStatus::RepositoryOnly);
+        assert_eq!(row.target_id, None);
+        let refused = import_nightly(&state, Some(Overwrite), None).await;
+        assert!(refused.error.unwrap().contains("no longer exists"));
+        let moved = workflow_now(&state, &copy.id).await;
+        assert_eq!(moved.project_id, None);
+        assert_eq!(
+            moved.steps[0].json_data_payload,
+            Some(serde_json::json!({"a": 1}))
+        );
+    }
+
+    /// A copy of a bundle is not offered for `kronn/` as well: one repository source.
+    #[tokio::test]
+    async fn the_copy_of_a_bundle_is_listed_once_under_its_bundle() {
+        isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+        let own =
+            sample_workflow_json("wf-own", "Own workflow", "p-bundles", serde_json::json!([]));
+        state
+            .db
+            .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &own))
+            .await
+            .unwrap();
+
+        let copy = import_nightly(&state, None, None).await.data.unwrap();
+        let listed = list_resources(&state, "p-bundles").await;
+        let workflows: Vec<_> = listed
+            .resources
+            .iter()
+            .filter(|resource| resource.kind == ProjectRepositoryResourceKind::Workflow)
+            .map(|resource| (resource.id.as_str(), resource.status))
+            .collect();
+        assert_eq!(
+            workflows,
+            vec![("wf-own", ProjectRepositoryResourceStatus::KronnOnly)]
+        );
+        let row = listed.bundles.iter().find(|b| b.path == NIGHTLY).unwrap();
+        assert_eq!(row.target_id.as_deref(), Some(copy.id.as_str()));
+    }
+
+    /// An update from a newer bundle rewrites the copy under its id, disabled
+    /// as at import, and keeps what this Kronn alone decides. A copy changed in
+    /// Kronn is replaced only once the person confirms.
+    #[tokio::test]
+    async fn an_update_from_the_repository_rewrites_the_copy_it_imported() {
+        use crate::models::BundleCopyUpdate::{IfUnchanged, Overwrite};
+        isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+
+        // Never imported: nothing to update.
+        let never = import_nightly(&state, Some(IfUnchanged), None).await;
+        assert!(!never.success);
+        assert!(never.error.unwrap().contains("never imported"));
+
+        let copy = import_nightly(&state, None, None).await.data.unwrap();
+        let id = copy.id.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                let mut workflow = crate::db::workflows::get_workflow(conn, &id)?.unwrap();
+                workflow.enabled = true;
+                workflow.pinned = true;
+                // A script approved on the copy is a review, not a change.
+                workflow.steps[0].exec_approved_by_trust = Some(true);
+                crate::db::workflows::update_workflow(conn, &workflow)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        write(root.path(), NIGHTLY, &workflow_bundle("Nightly triage", 2));
+        git(root.path(), &["commit", "-q", "-am", "teammate edit"]);
+        assert_eq!(
+            nightly_row(&state).await.status,
+            ProjectRepositoryResourceStatus::RepositoryNewer
+        );
+
+        // An agent never updates a copy.
+        let agent = import_nightly(
+            &state,
+            Some(IfUnchanged),
+            Some(axum::Extension(crate::core::bridge_token::AgentMarker {
+                discussion_id: None,
+            })),
+        )
+        .await;
+        assert!(!agent.success);
+        assert!(agent.error.unwrap().contains("human action"));
+
+        let updated = import_nightly(&state, Some(IfUnchanged), None).await;
+        assert!(updated.success, "{:?}", updated.error);
+        assert_eq!(updated.data.unwrap().id, copy.id);
+        let now = workflow_now(&state, &copy.id).await;
+        assert_eq!(
+            now.steps[0].json_data_payload,
+            Some(serde_json::json!({"a": 2}))
+        );
+        assert!(
+            !now.enabled,
+            "an update disables the copy, as an import does"
+        );
+        assert!(now.pinned);
+        assert_eq!(now.steps[0].exec_approved_by_trust, None);
+        assert_eq!(now.created_at, copy.created_at);
+        let row = nightly_row(&state).await;
+        assert_eq!(
+            (row.status, row.target_id),
+            (
+                ProjectRepositoryResourceStatus::UpToDate,
+                Some(copy.id.clone())
+            )
+        );
+        let copies = state
+            .db
+            .with_conn(|conn| Ok(crate::db::workflows::list_workflows(conn)?.len()))
+            .await
+            .unwrap();
+        assert_eq!(copies, 1, "an update adds no copy");
+
+        // Both sides moved: only a confirmed update replaces Kronn's change.
+        write(root.path(), NIGHTLY, &workflow_bundle("Nightly triage", 3));
+        git(root.path(), &["commit", "-q", "-am", "second edit"]);
+        let id = copy.id.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                let mut workflow = crate::db::workflows::get_workflow(conn, &id)?.unwrap();
+                workflow.name = "Nightly triage (local)".into();
+                crate::db::workflows::update_workflow(conn, &workflow)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let refused = import_nightly(&state, Some(IfUnchanged), None).await;
+        assert!(!refused.success);
+        assert!(refused.error.unwrap().contains("changed in Kronn"));
+        assert_eq!(
+            workflow_now(&state, &copy.id).await.name,
+            "Nightly triage (local)"
+        );
+        let confirmed = import_nightly(&state, Some(Overwrite), None).await;
+        assert!(confirmed.success, "{:?}", confirmed.error);
+        assert_eq!(workflow_now(&state, &copy.id).await.name, "Nightly triage");
+        assert_eq!(
+            nightly_row(&state).await.status,
+            ProjectRepositoryResourceStatus::UpToDate
+        );
+    }
+
+    /// A bundle that also carries a Quick Prompt is never updated in place:
+    /// its copies are not recorded yet (#953).
+    #[tokio::test]
+    async fn an_update_of_a_bundle_carrying_other_resources_is_refused() {
+        isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+        let copy = import_nightly(&state, None, None).await.data.unwrap();
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(&workflow_bundle("Nightly triage", 2)).unwrap();
+        bundle["referenced_quick_prompts"] = serde_json::json!([{
+            "id": "qp-source", "name": "Summarise", "icon": "📝", "prompt_template": "Summarise {{x}}",
+            "variables": [], "agent": "ClaudeCode", "project_id": null, "skill_ids": [],
+            "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z"
+        }]);
+        write(root.path(), NIGHTLY, &bundle.to_string());
+        git(root.path(), &["commit", "-q", "-am", "with a prompt"]);
+
+        let refused = import_nightly(
+            &state,
+            Some(crate::models::BundleCopyUpdate::Overwrite),
+            None,
+        )
+        .await;
+        assert!(!refused.success);
+        let error = refused.error.unwrap();
+        assert!(error.contains("#953"), "{error}");
+        assert_eq!(
+            workflow_now(&state, &copy.id).await.steps[0].json_data_payload,
+            Some(serde_json::json!({"a": 1}))
+        );
+    }
+
     /// An origin that names no bundle of that kind fails the import: nothing
     /// is recorded against a path the panel would never list.
     #[tokio::test]
@@ -8105,6 +8439,7 @@ mod tests {
             None,
             None,
             axum::Json(crate::models::ImportWorkflowRequest {
+                update_copy: None,
                 content: workflow_bundle("Nightly triage", 1),
                 project_id: Some("p-bundles".into()),
                 skill_choices: vec![],
@@ -8150,6 +8485,7 @@ mod tests {
                 None,
                 None,
                 axum::Json(crate::models::ImportWorkflowRequest {
+                    update_copy: None,
                     content,
                     project_id: Some(project.into()),
                     skill_choices: vec![],

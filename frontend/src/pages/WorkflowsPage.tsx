@@ -1,6 +1,6 @@
 import { Fragment, memo, useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { RunRetentionBanner, RETENTION_FOCUS_TARGET } from '../components/settings/RunRetentionBanner';
-import { automationPath, reviewTargetFromHash, sameAutomationSelection, SHADOW_SECTION_HASH, type AutomationSelection, type AutomationTab, type SelectionReason } from '../lib/routes';
+import { type BundleImportIntent, automationPath, reviewTargetFromHash, sameAutomationSelection, SHADOW_SECTION_HASH, type AutomationSelection, type AutomationTab, type SelectionReason } from '../lib/routes';
 import { writeAutomationLastVisit, type AutomationLastVisit } from '../lib/automationNavigation';
 import { isUsableExternalConnection, unusableExternalAgentTargets } from '../lib/externalAgentIdentity';
 import { appendLiveBuffer } from '../lib/workflowUiUtils';
@@ -30,7 +30,7 @@ import {
   writeInstructionFavorites,
   type InstructionKind,
 } from '../lib/agentInstructions';
-import type { CitedObject, ConnectionImportNote, RepositoryBundleOrigin, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
+import type { BundleCopyUpdate, CitedObject, ConnectionImportNote, RepositoryBundleOrigin, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
 import { SkillImportDecisions } from '../components/SkillImportDecisions';
 import { ConnectionImportFollowUps, ConnectionImportRows } from '../components/ConnectionImportRows';
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
@@ -290,7 +290,7 @@ interface WorkflowsPageProps {
   pendingPreset?: { presetId: string; projectId: string } | null;
   onPendingPresetConsumed?: () => void;
   /** KT-2202 — a repository bundle to open in the import drawer, once. */
-  pendingBundleImport?: RepositoryBundleOrigin | null;
+  pendingBundleImport?: BundleImportIntent | null;
   onPendingBundleImportConsumed?: () => void;
   /** A Quick Prompt to scroll to and flash on arrival (just improved). Ack
    *  via `onHighlightConsumed`. */
@@ -595,8 +595,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   const invalidDirectiveSelection = Boolean(
     directivesCatalog && selectedDirectiveId && !directivesCatalog.some(item => item.id === selectedDirectiveId),
   );
+  // A workflow just imported is opened before the list that holds it comes
+  // back: it stays selected until that next list.
+  const [justImported, setJustImported] = useState<{ id: string; list: unknown } | null>(null);
+  useEffect(() => {
+    if (justImported && workflowList !== justImported.list) setJustImported(null);
+  }, [workflowList, justImported]);
   const invalidWorkflowSelection = Boolean(
-    workflowList && selectedId && !workflowList.some(item => item.id === selectedId),
+    workflowList && selectedId && selectedId !== justImported?.id
+      && !workflowList.some(item => item.id === selectedId),
   );
   const invalidQuickPromptSelection = Boolean(
     quickPromptList && selectedQuickPromptId
@@ -900,8 +907,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     // KT-2203 — set once a workflow import left connections to configure: the
     // drawer stays open on them (a toast per note would evict the others).
     done?: ConnectionImportNote[];
-    // KT-2202 — the repository bundle the content was read from.
+    // KT-2202 — the repository bundle the content was read from, and whether
+    // the import rewrites the copy that bundle was loaded as.
     bundleOrigin?: RepositoryBundleOrigin;
+    updateCopy?: BundleCopyUpdate;
   } | null>(null);
   const [importingSubmit, setImportingSubmit] = useState(false);
   // KT-1446 — the server's view of the file's custom skills, for its project.
@@ -922,7 +931,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   useEffect(() => { importingContent.current = importing?.content ?? ''; }, [importing]);
   useEffect(() => {
     if (!pendingBundleImport) return;
-    const origin = pendingBundleImport;
+    const { update_copy: updateCopy, ...origin } = pendingBundleImport;
     const request = ++bundleRequest.current;
     onPendingBundleImportConsumed?.();
     projectsApi.repositoryBundleContent(origin.project_id, origin.path)
@@ -941,6 +950,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
           preview: workflowImportPreview(parsed),
           targetProjectId: origin.project_id,
           bundleOrigin: origin,
+          updateCopy,
         }));
       })
       .catch(cause => {
@@ -1331,17 +1341,20 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     setImportingSubmit(true);
     try {
       const projectId = current.targetProjectId || null;
+      const tracked = current.bundleOrigin?.project_id === current.targetProjectId;
       if (current.kind === 'workflow') {
         const { workflow: imported, connection_notes: notes } = await workflowsApi.importWorkflow({
           content: current.content, project_id: projectId, skill_choices: importSkillChoices,
           connection_choices: connectionChoices(importConnections, importConnectionPicks),
           // A bundle is tracked in its own project only: imported elsewhere it is a plain copy.
-          bundle_origin: current.bundleOrigin?.project_id === current.targetProjectId ? current.bundleOrigin : undefined,
+          bundle_origin: tracked ? current.bundleOrigin : undefined,
+          update_copy: tracked ? current.updateCopy : undefined,
         });
-        if (toastProp) toastProp(t('imp.workflowDone').replace('{name}', current.preview.name), 'success');
+        if (toastProp) toastProp(t(tracked && current.updateCopy ? 'imp.workflowUpdated' : 'imp.workflowDone').replace('{name}', current.preview.name), 'success');
         refetch();
         setTab('workflows');
         window.dispatchEvent(new Event('kronn:pages-activated'));
+        setJustImported({ id: imported.id, list: workflowList });
         void openDetail(imported.id);
         // KT-2203 — what the server stored and left to configure, from its
         // notes alone: the drawer stays open on them, as the Artifact dialog.
@@ -5219,7 +5232,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 {importing.kind === null
                   ? t('imp.globalTitle')
                   : importing.kind === 'workflow'
-                  ? t('imp.workflowTitle')
+                  ? t(importing.updateCopy ? 'imp.updateTitle' : 'imp.workflowTitle')
                   : importing.kind === 'qp'
                     ? t('imp.qpTitle')
                     : importing.kind === 'qa'
@@ -5361,7 +5374,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                         </p>
                       )}
                       <p className="text-sm text-muted mt-4" role="note" data-testid="import-disabled-note">
-                        {t('imp.workflowDisabledNote')}
+                        {t(importing.updateCopy ? 'imp.workflowUpdateNote' : 'imp.workflowDisabledNote')}
                       </p>
                     </>
                   )}
@@ -5390,27 +5403,39 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   );
                 })()}
 
-                <label className="wf-label mt-4">{t('imp.targetProject')}</label>
-                <select
-                  className="wf-select text-sm"
-                  value={importing.targetProjectId}
-                  onChange={(e) => setImporting({ ...importing, targetProjectId: e.target.value })}
-                  disabled={importingSubmit}
-                >
-                  <option value="">— {t('imp.noProject')} —</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
+                {/* An update rewrites the copy in its own project, from its own file. */}
+                {importing.updateCopy ? (
+                  <p className="text-sm mt-4" data-testid="import-update-project">
+                    <span className="text-muted">{t('imp.updateProject')}:</span>{' '}
+                    <strong>{projects.find(p => p.id === importing.targetProjectId)?.name ?? importing.targetProjectId}</strong>
+                  </p>
+                ) : (
+                  <>
+                    <label className="wf-label mt-4">{t('imp.targetProject')}</label>
+                    <select
+                      className="wf-select text-sm"
+                      value={importing.targetProjectId}
+                      onChange={(e) => setImporting({ ...importing, targetProjectId: e.target.value })}
+                      disabled={importingSubmit}
+                    >
+                      <option value="">— {t('imp.noProject')} —</option>
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </>
+                )}
 
                 <div className="flex-row gap-3 mt-6">
-                  <button
-                    className="wf-small-btn"
-                    onClick={() => setImporting({ ...importing, kind: null, content: '', preview: { name: '' }, bundleOrigin: undefined })}
-                    disabled={importingSubmit}
-                  >
-                    {t('imp.pickAnother')}
-                  </button>
+                  {!importing.updateCopy && (
+                    <button
+                      className="wf-small-btn"
+                      onClick={() => setImporting({ ...importing, kind: null, content: '', preview: { name: '' }, bundleOrigin: undefined })}
+                      disabled={importingSubmit}
+                    >
+                      {t('imp.pickAnother')}
+                    </button>
+                  )}
                   <span className="flex-1" />
                   <button
                     className="wf-small-btn"
@@ -5426,7 +5451,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   >
                     {importingSubmit ? <Loader2 size={10} className="spin" /> : <Upload size={10} />}
                     {t(importing.kind === 'workflow' && connectionsPending(importConnections, importConnectionPicks)
-                      ? 'pages.import.confirmWithSetup' : 'imp.confirm')}
+                      ? 'pages.import.confirmWithSetup'
+                      : importing.updateCopy ? 'imp.updateCopy' : 'imp.confirm')}
                   </button>
                 </div>
               </>

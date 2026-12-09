@@ -3304,6 +3304,22 @@ pub struct ImportWorkflowRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub bundle_origin: Option<super::RepositoryBundleOrigin>,
+    /// KT-2202 — rewrites the copy an earlier import of `bundle_origin` made,
+    /// under its id, instead of adding a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub update_copy: Option<BundleCopyUpdate>,
+}
+
+/// How an update from a repository bundle treats its copy (KT-2202).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum BundleCopyUpdate {
+    /// Refused when the copy was changed in Kronn since its import.
+    IfUnchanged,
+    /// Replaces the copy even if it was changed in Kronn: the person confirmed.
+    Overwrite,
 }
 
 /// What `POST /api/workflows/import` would do with the file's skills

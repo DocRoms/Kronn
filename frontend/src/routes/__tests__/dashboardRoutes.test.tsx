@@ -454,6 +454,18 @@ describe('Projects route', () => {
     expect(window.location.pathname).toContain('page-3');
   });
 
+  it('KT-2202 — carries an update of the copy to the drawer, and drops an unknown update mode', async () => {
+    await open('/projects');
+    const origin = { project_id: 'proj-1', path: 'automations/nightly/nightly.kronn-workflow.json' };
+
+    await act(async () => received.projects().onNavigate(`import-workflow-bundle:${JSON.stringify({ ...origin, update_copy: 'overwrite' })}`));
+    expect(received.workflows().pendingBundleImport).toEqual({ ...origin, update_copy: 'overwrite' });
+
+    await act(async () => { window.history.back(); });
+    await act(async () => received.projects().onNavigate(`import-workflow-bundle:${JSON.stringify({ ...origin, update_copy: 'always' })}`));
+    expect(received.workflows().pendingBundleImport).toEqual(origin);
+  });
+
   it('KT-2202 — ignores a malformed bundle target', async () => {
     await open('/projects');
     for (const target of ['import-workflow-bundle:{', 'import-workflow-bundle:{"project_id":1}', 'import-workflow-bundle:null']) {

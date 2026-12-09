@@ -2240,6 +2240,11 @@ export type BundleChildWorkflow = { bundle_id: string, name: string, project_id:
 enabled?: boolean | null, project_scope?: WorkflowProjectScope, retention?: WorkflowRetention, refs?: { [key in string]: ResourceRef }, };
 
 /**
+ * How an update from a repository bundle treats its copy (KT-2202).
+ */
+export type BundleCopyUpdate = "if_unchanged" | "overwrite";
+
+/**
  * One artifact that was created by the bundle endpoint. The
  * `bundle_id` is the placeholder the caller used; the `id` is the
  * real DB id the artifact now lives at.
@@ -5985,7 +5990,12 @@ keep_pasted?: boolean,
 /**
  * KT-2202 — the repository bundle this content was read from.
  */
-bundle_origin?: RepositoryBundleOrigin, };
+bundle_origin?: RepositoryBundleOrigin,
+/**
+ * KT-2202 — rewrites the copy an earlier import of `bundle_origin` made,
+ * under its id, instead of adding a new one.
+ */
+update_copy?: BundleCopyUpdate, };
 
 /**
  * `required: false` is the explicit "none" the contract asks for, so an

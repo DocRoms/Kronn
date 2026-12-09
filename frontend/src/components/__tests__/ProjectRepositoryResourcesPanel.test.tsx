@@ -2230,6 +2230,39 @@ describe('KT-2202 — bundles committed in the repository', () => {
     expect(onOpenBundleCopy).toHaveBeenCalledWith(imported);
   });
 
+  it('offers to update a workflow copy whose bundle moved, and asks first when Kronn changed it too', async () => {
+    const onImportWorkflowBundle = vi.fn();
+    const newer = { ...nightly, status: 'repository_newer' as const, target_id: 'wf-9' };
+    const both = { ...nightly, path: 'a/both/both.kronn-workflow.json', slug: 'both', name: 'Both', status: 'conflict' as const, target_id: 'wf-8' };
+    const same = { ...nightly, path: 'a/same/same.kronn-workflow.json', slug: 'same', name: 'Same', status: 'up_to_date' as const, target_id: 'wf-7' };
+    await show(listing({ bundles: [newer, both, same] }), { onImportWorkflowBundle });
+    openTab('automation');
+
+    expect(within(bundleRow('Same')).queryByRole('button', { name: /updateNamed/ })).not.toBeInTheDocument();
+    fireEvent.click(within(bundleRow('Nightly')).getByRole('button', { name: `${R}bundles.updateNamed:Nightly` }));
+    expect(onImportWorkflowBundle).toHaveBeenLastCalledWith({ project_id: 'project-1', path: nightly.path, update_copy: 'if_unchanged' });
+
+    const row = bundleRow('Both');
+    fireEvent.click(within(row).getByRole('button', { name: `${R}bundles.updateNamed:Both` }));
+    expect(onImportWorkflowBundle).toHaveBeenCalledTimes(1);
+    expect(within(row).getByText(`${R}bundles.overwriteQuestion`)).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button', { name: 'imp.cancel' }));
+    expect(within(row).queryByText(`${R}bundles.overwriteQuestion`)).not.toBeInTheDocument();
+    expect(onImportWorkflowBundle).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(row).getByRole('button', { name: `${R}bundles.updateNamed:Both` }));
+    fireEvent.click(within(row).getByRole('button', { name: `${R}bundles.overwrite` }));
+    expect(onImportWorkflowBundle).toHaveBeenLastCalledWith({ project_id: 'project-1', path: both.path, update_copy: 'overwrite' });
+  });
+
+  it('offers no update for an Artifact copy: its workflows and prompts are not tracked yet', async () => {
+    const newer = { ...board, status: 'repository_newer' as const, target_id: 'page-1' };
+    await show(listing({ bundles: [newer] }), { onImportWorkflowBundle: vi.fn() });
+    openTab('artifacts');
+    const row = bundleRow('Board');
+    expect(within(row).queryByRole('button', { name: /updateNamed/ })).not.toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: `${R}bundles.open` })).toBeInTheDocument();
+  });
+
   it('narrows bundles with the search and the location chips', async () => {
     const loaded = { ...board, path: 'x/loaded/loaded.kronn-artifact.json', slug: 'loaded', name: 'Loaded', status: 'up_to_date' as const, target_id: 'page-1' };
     await show(listing({ bundles: [board, loaded] }));

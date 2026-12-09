@@ -102,9 +102,15 @@ pub fn target_fingerprint(
                 crate::core::repository_resources::sha256(format!("{revision}\n{title}").as_bytes())
             })),
         ProjectRepositoryResourceKind::Workflow => {
-            let Some(workflow) = crate::db::workflows::get_workflow(conn, target_id)? else {
+            let Some(mut workflow) = crate::db::workflows::get_workflow(conn, target_id)? else {
                 return Ok(None);
             };
+            // Approving a script is reviewing the copy, not changing it; an
+            // update clears the approvals anyway (`clear_human_approvals`).
+            for step in &mut workflow.steps {
+                step.exec_unmodelled_args_approved = None;
+                step.exec_approved_by_trust = None;
+            }
             let mut value = serde_json::to_value(&workflow)?;
             if let Some(map) = value.as_object_mut() {
                 for local in [
@@ -186,8 +192,30 @@ pub fn imported_copy(
     let Some((target_id, bundle_oid, target_fingerprint, imported_at)) = row else {
         return Ok(None);
     };
+    // A copy moved to another project, or made global, left this bundle: it
+    // is gone from here, as an import's copies are (KT-2206).
+    let copy_kind = match kind {
+        ProjectRepositoryResourceKind::Artifact => crate::db::resource_identities::CopyKind::Page,
+        ProjectRepositoryResourceKind::Workflow => {
+            crate::db::resource_identities::CopyKind::Workflow
+        }
+        ProjectRepositoryResourceKind::Skill
+        | ProjectRepositoryResourceKind::QuickPrompt
+        | ProjectRepositoryResourceKind::QuickApi
+        | ProjectRepositoryResourceKind::QuickExec => return Ok(None),
+    };
+    let live = crate::db::resource_identities::copy_is_live(
+        conn,
+        copy_kind,
+        &target_id,
+        Some(project_id),
+    )?;
     Ok(Some(ImportedCopy {
-        current_fingerprint: target_fingerprint_or_none(conn, kind, &target_id),
+        current_fingerprint: if live {
+            target_fingerprint_or_none(conn, kind, &target_id)
+        } else {
+            None
+        },
         imported_at: chrono::DateTime::parse_from_rfc3339(&imported_at)
             .map(|at| at.with_timezone(&chrono::Utc))
             .unwrap_or_else(|_| chrono::Utc::now()),
@@ -234,6 +262,58 @@ pub fn check_origin(
     }
     if crate::db::projects::get_project(conn, &origin.project_id)?.is_none() {
         anyhow::bail!("The bundle's project no longer exists");
+    }
+    Ok(())
+}
+
+/// The copy an update rewrites, as it was checked. The update's transaction
+/// checks again and requires the same state: another update of that copy in
+/// between changes its record and its fingerprint, not its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyToUpdate {
+    pub target_id: String,
+    pub bundle_oid: String,
+    pub target_fingerprint: String,
+    pub current_fingerprint: String,
+}
+
+/// The copy an update from `origin` rewrites: the one its import made, still
+/// there, and unchanged in Kronn unless `overwrite` (the person confirmed).
+pub fn copy_to_update(
+    conn: &Connection,
+    origin: &crate::models::RepositoryBundleOrigin,
+    kind: ProjectRepositoryResourceKind,
+    overwrite: bool,
+) -> Result<CopyToUpdate> {
+    let Some(copy) = imported_copy(conn, &origin.project_id, &origin.path, kind)? else {
+        anyhow::bail!("This bundle was never imported into its project: import it first");
+    };
+    let Some(current) = copy.current_fingerprint else {
+        anyhow::bail!("The copy this bundle was imported as no longer exists: import it again");
+    };
+    if !overwrite && current != copy.target_fingerprint {
+        anyhow::bail!(
+            "The copy was changed in Kronn since its import: confirm to replace those changes"
+        );
+    }
+    Ok(CopyToUpdate {
+        target_id: copy.target_id,
+        bundle_oid: copy.bundle_oid,
+        target_fingerprint: copy.target_fingerprint,
+        current_fingerprint: current,
+    })
+}
+
+/// Inside the update's transaction: the copy to rewrite is still `checked`.
+pub fn recheck(
+    conn: &Connection,
+    origin: &crate::models::RepositoryBundleOrigin,
+    kind: ProjectRepositoryResourceKind,
+    overwrite: bool,
+    checked: &CopyToUpdate,
+) -> Result<()> {
+    if &copy_to_update(conn, origin, kind, overwrite)? != checked {
+        anyhow::bail!("The copy changed while it was being updated: try again");
     }
     Ok(())
 }

@@ -1805,6 +1805,49 @@ pub async fn verified_bundle_oid(
     .map_err(|error| error.to_string())
 }
 
+/// KT-2202 — the workflow an update from a repository bundle rewrites. Only
+/// a person updates, and only a bundle holding the workflow alone: one that
+/// carries other resources has no record of their copies yet (#953).
+async fn bundle_copy_to_update(
+    state: &AppState,
+    envelope: &WorkflowExportEnvelope,
+    origin: Option<&crate::models::RepositoryBundleOrigin>,
+    mode: crate::models::BundleCopyUpdate,
+    by_agent: bool,
+) -> Result<crate::db::repository_bundles::CopyToUpdate, String> {
+    if by_agent {
+        return Err("Updating a copy from the repository is a human action".into());
+    }
+    let origin = origin
+        .cloned()
+        .ok_or("Only a copy imported from a repository bundle can be updated in place")?;
+    let others = envelope.referenced_workflows.len()
+        + envelope.referenced_quick_prompts.len()
+        + envelope.referenced_quick_apis.len()
+        + envelope.referenced_quick_execs.len()
+        + envelope.referenced_pages.len();
+    if others > 0 {
+        return Err(format!(
+            "This export also carries {others} sub-workflow(s), Quick Prompt(s), Quick API(s), \
+             Quick Exec(s) or page(s): updating those in place is not supported yet (#953). \
+             Import it as a new copy instead."
+        ));
+    }
+    let overwrite = mode == crate::models::BundleCopyUpdate::Overwrite;
+    state
+        .db
+        .with_read_conn(move |conn| {
+            crate::db::repository_bundles::copy_to_update(
+                conn,
+                &origin,
+                crate::models::ProjectRepositoryResourceKind::Workflow,
+                overwrite,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// The checkout of the repository carrying a workflow's approved scripts: its
 /// home project's (KT-918, ADR-005 §Workflows).
 async fn carrying_repository_root(
@@ -6152,6 +6195,21 @@ async fn import_workflow_written(
             Err(error) => return Json(ApiResponse::err(error)),
         },
     };
+    let update_target = match req.update_copy {
+        None => None,
+        Some(mode) => match bundle_copy_to_update(
+            &state,
+            &envelope,
+            bundle_origin.as_ref().map(|(origin, _, _)| origin),
+            mode,
+            crate::core::bridge_token::agent_authored(&bridge, &marker),
+        )
+        .await
+        {
+            Ok(target) => Some(target),
+            Err(error) => return Json(ApiResponse::err(error)),
+        },
+    };
     // KT-2203 — the local connection chosen for each one the file names that
     // this Kronn lacks, checked before anything is written.
     let choices = req.connection_choices.clone();
@@ -6381,6 +6439,10 @@ async fn import_workflow_written(
     let mut wf_id_remap: std::collections::HashMap<String, String> = Default::default();
     for w in &all_wfs {
         wf_id_remap.insert(w.id.clone(), Uuid::new_v4().to_string());
+    }
+    // KT-2202 — an update keeps the copy's id: its runs and links stay.
+    if let Some(target) = &update_target {
+        wf_id_remap.insert(all_wfs[0].id.clone(), target.target_id.clone());
     }
     let root_new_id = wf_id_remap[&all_wfs[0].id].clone();
 
@@ -6613,6 +6675,7 @@ async fn import_workflow_written(
     let announced = qes.clone();
     let imported_pages = pages_to_insert;
     let rebind_project = req.project_id.clone();
+    let update_mode = req.update_copy;
     let root_id_for_return = root_new_id;
     // KT-2206 — the next imports of this file know every copy this one made
     // (none for a clone, which keeps calling the originals). A page is
@@ -6725,6 +6788,22 @@ async fn import_workflow_written(
                     ),
                 )?;
             }
+            // The copy checked before the import must still be the one to
+            // rewrite, in the same state: not rewritten by another update since.
+            if let Some(target) = &update_target {
+                let Some((origin, _, _)) = &bundle_origin else {
+                    anyhow::bail!(
+                        "Only a copy imported from a repository bundle can be updated in place"
+                    );
+                };
+                crate::db::repository_bundles::recheck(
+                    conn,
+                    origin,
+                    crate::models::ProjectRepositoryResourceKind::Workflow,
+                    update_mode == Some(crate::models::BundleCopyUpdate::Overwrite),
+                    target,
+                )?;
+            }
             let mut root_out: Option<Workflow> = None;
             let bundle_name = prepared
                 .iter()
@@ -6750,13 +6829,32 @@ async fn import_workflow_written(
                     &w,
                     &connection_plugins,
                 )?);
-                crate::db::workflows::insert_workflow(conn, &w)?;
+                let updated = update_target
+                    .as_ref()
+                    .is_some_and(|target| target.target_id == w.id);
+                if updated {
+                    // What this Kronn alone decides stays; the definition is the file's.
+                    let current = crate::db::workflows::get_workflow(conn, &w.id)?
+                        .ok_or_else(|| anyhow::anyhow!("The copy to update no longer exists"))?;
+                    w.created_at = current.created_at;
+                    w.pinned = current.pinned;
+                    w.retention = current.retention;
+                    if !crate::db::workflows::update_workflow(conn, &w)? {
+                        anyhow::bail!("The copy to update no longer exists");
+                    }
+                } else {
+                    crate::db::workflows::insert_workflow(conn, &w)?;
+                }
                 crate::db::workflows::mark_auto_disabled(
                     conn,
                     &w.id,
                     AutoDisableReason::Imported,
                     "import",
-                    &format!("imported from the file of « {bundle_name} »"),
+                    &if updated {
+                        format!("updated from the file of « {bundle_name} »")
+                    } else {
+                        format!("imported from the file of « {bundle_name} »")
+                    },
                 )?;
                 if w.id == root_id_for_return {
                     root_out = Some(w);
@@ -13828,6 +13926,7 @@ mod tests {
             None,
             None,
             Json(ImportWorkflowRequest {
+                update_copy: None,
                 skill_choices: vec![],
                 keep_pasted: None,
                 content,
@@ -13956,6 +14055,7 @@ mod tests {
         })
         .unwrap();
         let request = |target: Option<&str>| ImportWorkflowRequest {
+            update_copy: None,
             skill_choices: vec![],
             content: content.clone(),
             project_id: None,
@@ -14205,6 +14305,7 @@ mod tests {
         choices: Vec<ConnectionImportChoice>,
     ) -> ImportWorkflowRequest {
         ImportWorkflowRequest {
+            update_copy: None,
             skill_choices: vec![],
             content: content.to_owned(),
             project_id: None,
@@ -14981,6 +15082,7 @@ mod tests {
             None,
             None,
             Json(ImportWorkflowRequest {
+                update_copy: None,
                 skill_choices: vec![],
                 keep_pasted: None,
                 content,
@@ -15075,6 +15177,7 @@ mod tests {
                     bridge,
                     None,
                     Json(ImportWorkflowRequest {
+                        update_copy: None,
                         skill_choices: vec![],
                         keep_pasted: None,
                         content,
@@ -15209,6 +15312,7 @@ mod tests {
                     bridge,
                     None,
                     Json(ImportWorkflowRequest {
+                        update_copy: None,
                         skill_choices: vec![],
                         content,
                         project_id: None,

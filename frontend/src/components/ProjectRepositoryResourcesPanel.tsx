@@ -47,8 +47,8 @@ import type {
   ProjectRepositoryResourceStatus,
   ProjectRepositoryResources,
   RepositoryBundle,
-  RepositoryBundleOrigin,
 } from '../types/generated';
+import type { BundleImportIntent } from '../lib/routes';
 import { ArtifactImportDialog, type ArtifactImportBundle } from './ArtifactImportDialog';
 import { FilterFold } from './FilterFold';
 import { RepositoryBundleTable } from './RepositoryBundleTable';
@@ -66,8 +66,9 @@ interface Props {
   onAttentionChange?: (count: number) => void;
   onOpenGit?: () => void;
   onAddKey?: () => void;
-  /** KT-2202 — a workflow bundle opens in Automation's import drawer. */
-  onImportWorkflowBundle?: (origin: RepositoryBundleOrigin) => void;
+  /** KT-2202 — a workflow bundle opens in Automation's import drawer, to be
+   *  loaded or, with `update_copy`, to rewrite its copy. */
+  onImportWorkflowBundle?: (bundle: BundleImportIntent) => void;
   /** KT-2202 — the copy an import made of a bundle. */
   onOpenBundleCopy?: (bundle: RepositoryBundle) => void;
 }
@@ -774,6 +775,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
               bundles={shownBundles}
               busyPath={bundleBusy}
               onImport={bundle => { void importBundle(bundle); }}
+              onUpdate={(bundle, mode) => onImportWorkflowBundle?.({ project_id: projectId, path: bundle.path, update_copy: mode })}
               onOpenCopy={bundle => onOpenBundleCopy?.(bundle)}
             />
           )}
