@@ -151,7 +151,7 @@ pub struct StepRemit {
     filtered_before: HashMap<String, String>,
 }
 
-/// `git` for the project after an agent ran (`agent_touched_git_cmd`): no
+/// `git` for the project after an agent ran ([`git_with_input`], no input): no
 /// program its configuration names runs, no replace ref is followed. Bounded in
 /// time: a configuration that blocks git (an include on a FIFO) fails the call
 /// instead of hanging the settle.
@@ -343,12 +343,12 @@ fn link_fingerprint(project: &Path, rel: &str) -> String {
     kind
 }
 
-/// `git <args>` with `input` on stdin, through `agent_touched_git_cmd` and
-/// bounded by `run_bounded`.
+/// `git <args>` with `input` on stdin, through `lane_git::git_output_without_drivers`
+/// (pinned if the project is ever a worker's worktree) and bounded by `run_bounded`.
 fn git_with_input(project: &Path, args: &[&str], input: &[u8]) -> Option<Vec<u8>> {
     let mut literal = vec!["--literal-pathspecs"];
     literal.extend_from_slice(args);
-    crate::core::cmd::agent_git_output(project, &literal, input)
+    crate::core::lane_git::git_output_without_drivers(project, &literal, input)
 }
 
 /// The repository's effective configuration and its replace refs, as text:

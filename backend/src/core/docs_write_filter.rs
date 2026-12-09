@@ -769,7 +769,11 @@ fn mirror_git(mirror: &Path) -> std::process::Command {
 /// root. Paths relative to the project are prefixed with it to read the mirror.
 /// `None` when the worktree is refused or git cannot tell.
 fn project_prefix(worktree: &Path) -> Option<String> {
-    let out = crate::core::lane_git::git_output(worktree, &["rev-parse", "--show-prefix"])?;
+    let out = crate::core::lane_git::git_output_without_drivers(
+        worktree,
+        &["rev-parse", "--show-prefix"],
+        &[],
+    )?;
     let prefix = String::from_utf8(out).ok()?;
     Some(prefix.trim_end_matches(['\n', '\r']).to_string())
 }
@@ -2749,6 +2753,33 @@ mod tests {
         assert!(leaks(
             &known_after(root, Some(&remote)),
             "actuallySecretValue123"
+        ));
+    }
+
+    /// A worker's worktree whose `.git` names another repository is refused:
+    /// nothing is forgotten, even a value the remote publishes.
+    #[test]
+    fn a_redirected_worktree_forgets_nothing() {
+        use crate::core::cmd::hostile_git::{git, managed_worktree, repo};
+        let (main, scratch) = (repo(), tempfile::tempdir().unwrap());
+        let worktree = managed_worktree(main.path());
+        let pointer = std::fs::read(worktree.join(".git")).unwrap();
+        std::fs::write(worktree.join(".env"), "API_KEY=publishedPlaceholder1\n").unwrap();
+        git(&worktree, &["add", ".env"]);
+        git(&worktree, &["commit", "-q", "-m", "lane"]);
+        let remote = fixture_remote(&worktree, "HEAD", scratch.path());
+        let other = tempfile::TempDir::new().unwrap();
+        git(other.path(), &["init", "-q"]);
+        let gitdir = format!("gitdir: {}\n", other.path().join(".git").display());
+        std::fs::write(worktree.join(".git"), gitdir).unwrap();
+        assert!(leaks(
+            &known_after(&worktree, Some(&remote)),
+            "publishedPlaceholder1"
+        ));
+        std::fs::write(worktree.join(".git"), pointer).unwrap();
+        assert!(!leaks(
+            &known_after(&worktree, Some(&remote)),
+            "publishedPlaceholder1"
         ));
     }
 

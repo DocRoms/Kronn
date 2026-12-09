@@ -149,8 +149,8 @@ impl<'a> DiffMap<'a> {
 
     fn file(&mut self, file: &Path) -> Result<&FileMap, String> {
         if !self.files.contains_key(file) {
-            // KT-1595: an agent may have configured the repository; no textconv,
-            // external diff or other program its configuration names runs.
+            // KT-1595: no textconv, external diff or other program the configuration
+            // names runs; a worker's worktree is read through its registered repository.
             let mut args: Vec<&OsStr> = [
                 "--literal-pathspecs",
                 "diff",
@@ -167,11 +167,11 @@ impl<'a> DiffMap<'a> {
                 args.push(OsStr::new("HEAD"));
             }
             args.extend([OsStr::new("--"), file.as_os_str()]);
-            let stdout =
-                crate::core::cmd::agent_git_output(self.root, &args, &[]).ok_or_else(|| {
-                    let target = if self.to_worktree { "" } else { " HEAD" };
-                    format!("git diff {}{target} failed", self.base)
-                })?;
+            let output = crate::core::lane_git::git_output_without_drivers(self.root, &args, &[]);
+            let stdout = output.ok_or_else(|| {
+                let target = if self.to_worktree { "" } else { " HEAD" };
+                format!("git diff {}{target} failed", self.base)
+            })?;
             let parsed = FileMap::parse(&String::from_utf8_lossy(&stdout))?;
             self.files.insert(file.to_path_buf(), parsed);
         }
@@ -341,5 +341,32 @@ mod tests {
         let mut map = DiffMap::to_worktree(dir.path(), &base);
         let _ = map.span(Path::new("sub"), (1, 1));
         assert!(!marker.exists(), "the submodule's filter ran");
+    }
+
+    /// A worker's worktree whose `.git` names another repository is refused: no
+    /// line is mapped through that repository's history.
+    #[test]
+    fn a_redirected_worktree_maps_no_line_through_the_other_repository() {
+        use crate::core::cmd::hostile_git::{git, managed_worktree, repo};
+        let main = repo();
+        let base = git(main.path(), &["rev-parse", "HEAD"]);
+        let worktree = managed_worktree(main.path());
+        let pointer = std::fs::read(worktree.join(".git")).unwrap();
+        // It holds `base` too, then inserts a line above the first of `a.txt`.
+        let other = tempfile::tempdir().unwrap();
+        git(
+            other.path(),
+            &["clone", "-q", main.path().to_str().unwrap(), "."],
+        );
+        std::fs::write(other.path().join("a.txt"), "inserted\na\n").unwrap();
+        git(other.path(), &["commit", "-q", "-am", "insert"]);
+        let gitdir = format!("gitdir: {}\n", other.path().join(".git").display());
+        std::fs::write(worktree.join(".git"), gitdir).unwrap();
+        let mapped = DiffMap::new(&worktree, &base).span(Path::new("a.txt"), (1, 1));
+        assert!(mapped.is_err(), "{mapped:?}");
+        // Restored, the pointer leads to the registered history: `a.txt` unchanged.
+        std::fs::write(worktree.join(".git"), pointer).unwrap();
+        let mapped = DiffMap::new(&worktree, &base).span(Path::new("a.txt"), (1, 1));
+        assert_eq!(mapped.unwrap(), Some((1, 1)));
     }
 }

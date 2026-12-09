@@ -464,6 +464,9 @@ fn project_listing(path: &Path) -> Option<PathBuf> {
                         Some(tree.path.clone())
                     }
                 })),
+                // A project inside a managed worktree has no registry Kronn reads (KT-2284):
+                // its checkout alone, no doubt cast on every other project.
+                Err(_) if crate::core::lane_git::in_managed_worktree(&project) => {}
                 // A checkout whose registrations cannot be read (KT-2084): no owner is sure.
                 Err(_) if std::fs::symlink_metadata(project.join(".git")).is_ok() => {
                     unreadable = true;

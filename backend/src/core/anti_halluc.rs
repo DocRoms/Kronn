@@ -1813,9 +1813,9 @@ pub fn is_git_tracked(root: &Path, rel: &str) -> bool {
 
 /// A git query on a checkout an agent may have reconfigured: no program its
 /// configuration names runs, and a blocking configuration (a FIFO) fails the
-/// query in bounded time (`false`).
+/// query in bounded time (`false`). A worker's worktree is pinned to its registration.
 fn agent_git_succeeds(root: &Path, args: &[&str]) -> bool {
-    crate::core::cmd::agent_git_output(root, args, &[]).is_some()
+    crate::core::lane_git::git_output_without_drivers(root, args, &[]).is_some()
 }
 
 /// Whether git ignores `rel` in the repository at `root` (a vendored or generated
@@ -3350,6 +3350,23 @@ mod tests {
         assert!(is_git_tracked(dir.path(), "a.txt"));
         assert!(!is_git_tracked(dir.path(), "*"));
         assert!(!is_git_tracked(dir.path(), "a.*"));
+    }
+
+    /// KT-2278: a worker's worktree whose `.git` names another repository is refused:
+    /// what that repository tracks is not reported tracked; restored, the lane's is.
+    #[test]
+    fn a_redirected_worktree_tracks_nothing_through_the_other_repository() {
+        use crate::core::cmd::hostile_git::{managed_worktree, repo};
+        let main = repo();
+        let worktree = managed_worktree(main.path());
+        let pointer = std::fs::read(worktree.join(".git")).unwrap();
+        // Both histories track `a.txt`: only the refusal tells them apart.
+        let other = repo();
+        let gitdir = format!("gitdir: {}\n", other.path().join(".git").display());
+        std::fs::write(worktree.join(".git"), gitdir).unwrap();
+        assert!(!is_git_tracked(&worktree, "a.txt"));
+        std::fs::write(worktree.join(".git"), pointer).unwrap();
+        assert!(is_git_tracked(&worktree, "a.txt"));
     }
 
     #[test]

@@ -487,7 +487,7 @@ pub fn git_source_tree_fingerprint(project_path: &Path) -> Option<String> {
 /// program its configuration names (fsmonitor, filters) runs, and a blocking
 /// configuration fails the call in bounded time.
 fn run_git_bytes(project_path: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    crate::core::cmd::agent_git_output(project_path, args, &[])
+    crate::core::lane_git::git_output_without_drivers(project_path, args, &[])
 }
 
 /// Run a git command in the given directory, returning stdout trimmed. Returns None on failure.
