@@ -4574,7 +4574,13 @@ pub async fn start_agent_classified(
             .map_err(|error| format!("room policy resolution failed: {error}"))?
             .map_err(StartFailure::refused)?,
         )
-    } else if !config.room_checkouts.is_empty() && !confined_codex && !native_room {
+    } else if !config.room_checkouts.is_empty()
+        && !confined_codex
+        && !native_room
+        // KT-2297 — an HTTP agent spawns no process to confine: its file tools
+        // rebuild the room's roots at each call (`agent_tools::http_roots`).
+        && !is_http_chat_agent(config.agent_type)
+    {
         if has_read_only_paths {
             return Err(StartFailure::refused(
                 "room checkouts and read_only_repos are separate read policies",
@@ -16935,6 +16941,10 @@ mod runner_vision_test;
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "runner_ollama_budget_test.rs"]
 mod runner_ollama_budget_test;
+
+#[cfg(all(test, feature = "full-tests", unix))] // check_platform refuses Windows: room checkouts open only on macOS and Linux
+#[path = "runner_http_room_checkouts_test.rs"]
+mod runner_http_room_checkouts_test;
 
 pub fn get_api_key(env_key: &str, tokens: &TokensConfig) -> Option<String> {
     let provider = match env_key {
