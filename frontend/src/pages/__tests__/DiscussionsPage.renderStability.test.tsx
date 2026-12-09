@@ -315,6 +315,25 @@ const makeListDiscussion = (id: string, msgCount: number): Discussion => ({
 });
 
 describe('DiscussionsPage render stability', () => {
+  // KT-2291 — the notices and the composer shared the room id as key in one
+  // parent: each room switch left the previous notice slot in the DOM.
+  it('keeps one notice slot above the thread across room switches', async () => {
+    const project = { id: 'p-unaudited', name: 'Unaudited', path: '/p', audit_status: 'NoTemplate', briefing_notes: null } as never;
+    const room = (id: string): Discussion => ({ ...makeListDiscussion(id, 0), project_id: 'p-unaudited' });
+    vi.mocked(discussionsApi.get).mockImplementation(async id => room(id));
+    const props = {
+      projects: [project], agents: [], allDiscussions: [room('d-a'), room('d-b')], configLanguage: 'fr',
+      agentAccess: null, refetchDiscussions: noop, refetchProjects: noop, toast: toastFn,
+      initialActiveDiscussionId: 'd-a', ...liftedProps(),
+    };
+    await wrap(<DiscussionsPage {...props} onNavigate={() => {}} />);
+    expect(await screen.findAllByTestId('thread-notices')).toHaveLength(1);
+    for (const id of ['d-b', 'd-a', 'd-b', 'd-a']) {
+      await act(async () => { screen.getAllByText(`Discussion ${id}`)[0].click(); });
+      expect(screen.getAllByTestId('thread-notices')).toHaveLength(1);
+    }
+  });
+
   it('does not re-render the bubbles of an unchanged transcript', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
