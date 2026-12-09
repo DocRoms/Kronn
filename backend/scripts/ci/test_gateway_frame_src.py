@@ -92,7 +92,8 @@ class GatewayFrameSrcTest(unittest.TestCase):
         path = re.search(r'EMBED_FRAME_SRC_PATH: &str = "([^"]+)"', LIVE_PAGES).group(1)
         lookup = self.locations["= /_kronn/frame-src"]
         self.assertIn("internal;", lookup)
-        self.assertIn(f"proxy_pass http://backend:3140{path};", lookup)
+        # The backend is named through a resolved variable (KT-2303).
+        self.assertIn(f"proxy_pass $kronn_backend{path};", lookup)
 
 
 class HostFramePolicyWiringTest(unittest.TestCase):
