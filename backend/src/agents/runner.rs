@@ -1518,6 +1518,25 @@ pub enum OutputMode {
 /// completion ever carries. Both mean the same thing — the CLI fabricated this
 /// message, so its text never travelled through the streaming deltas and is
 /// lost unless it is read here.
+/// Whether a Claude stream line is an assistant message the CLI wrote itself
+/// (an API error, a spend limit, an expired session), not model text.
+pub(crate) fn claude_line_is_cli_authored(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line).is_ok_and(|json| {
+        json.get("type").and_then(serde_json::Value::as_str) == Some("assistant")
+            && cli_authored_error_text(&json).is_some()
+    })
+}
+
+/// Whether a result text reads as a provider or CLI error (an `API Error:`
+/// line, a bad key, an overload), never as a model's answer.
+pub(crate) fn is_known_provider_error_text(text: &str) -> bool {
+    text.trim_start()
+        .to_ascii_lowercase()
+        .starts_with("api error")
+        || is_permanent_provider_failure(text)
+        || is_transient_provider_failure(None, text)
+}
+
 fn cli_authored_error_text(json: &serde_json::Value) -> Option<String> {
     let flagged = json
         .get("isApiErrorMessage")
@@ -1862,10 +1881,15 @@ impl TextBlockJoiner {
 pub struct StreamJsonFailure {
     pub is_error: bool,
     pub text: String,
+    /// Whether `text` is the event's own `result`, the model's final answer,
+    /// rather than a diagnostic (`message`, `error.message`, `errors`) or the
+    /// placeholder.
+    pub text_is_result: bool,
     pub api_error_status: Option<u16>,
     pub terminal_reason: Option<String>,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub prompt_cache: PromptCacheUsage,
     pub cost_usd: Option<f64>,
 }
 
@@ -16570,9 +16594,12 @@ pub fn parse_claude_stream_line(line: &str) -> StreamJsonEvent {
                             .join("\n")
                     })
                     .filter(|errors| !errors.is_empty());
-                let text = json
+                let result = json
                     .get("result")
                     .and_then(|v| v.as_str())
+                    .filter(|result| !result.trim().is_empty());
+                let text_is_result = result.is_some();
+                let text = result
                     .or_else(|| json.get("message").and_then(|v| v.as_str()))
                     .or_else(|| json.pointer("/error/message").and_then(|v| v.as_str()))
                     .map(str::to_string)
@@ -16581,6 +16608,7 @@ pub fn parse_claude_stream_line(line: &str) -> StreamJsonEvent {
                 return StreamJsonEvent::TerminalError(StreamJsonFailure {
                     is_error,
                     text,
+                    text_is_result,
                     api_error_status: json
                         .get("api_error_status")
                         .and_then(|v| v.as_u64())
@@ -16591,6 +16619,10 @@ pub fn parse_claude_stream_line(line: &str) -> StreamJsonEvent {
                         .map(str::to_string),
                     input_tokens: input,
                     output_tokens: output,
+                    prompt_cache: json
+                        .get("usage")
+                        .map(PromptCacheUsage::from_anthropic_usage)
+                        .unwrap_or_default(),
                     cost_usd: cost,
                 });
             }

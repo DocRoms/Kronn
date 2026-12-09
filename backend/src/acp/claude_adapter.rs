@@ -500,6 +500,12 @@ impl AcpTransport for ClaudeAcpAdapter {
         let mut lines = crate::agents::runner::lossy_lines(stdout);
         let mut failure: Option<crate::agents::runner::StreamJsonFailure> = None;
         let mut tool_calls: u64 = 0;
+        // The model's own text as it was streamed: a recovered final answer is
+        // emitted only when it is not already its end.
+        let mut streamed_answer = String::new();
+        // The model's text since its last tool call: the final message as far
+        // as it was streamed, which the result may complete.
+        let mut final_message = String::new();
         let mut chrome_connected = false;
         let mut text_blocks = crate::agents::runner::TextBlockJoiner::default();
         let mut traces = crate::agents::tool_trace::ClaudeTraceReader::default();
@@ -549,9 +555,16 @@ impl AcpTransport for ClaudeAcpAdapter {
                             .send(AcpSessionEvent::CliSessionObserved(session_id))
                             .await;
                     }
+                    let cli_authored = crate::agents::runner::claude_line_is_cli_authored(&line);
                     match parse_claude_stream_line(&line) {
                         StreamJsonEvent::Text(text) => {
                             let text = text_blocks.join(text);
+                            // A line the CLI wrote (an API error) is shown, never
+                            // counted as the model's answer.
+                            if !cli_authored {
+                                streamed_answer.push_str(&text);
+                                final_message.push_str(&text);
+                            }
                             let _ = events.send(AcpSessionEvent::TextDelta(text)).await;
                         }
                         StreamJsonEvent::Usage {
@@ -574,6 +587,10 @@ impl AcpTransport for ClaudeAcpAdapter {
                             }
                         }
                         StreamJsonEvent::ToolStart(name) => {
+                            // The final answer is the text after the last
+                            // tool: only a tool starts it over, never the end
+                            // of a text block (which also arrives as ToolEnd).
+                            final_message.clear();
                             tool_calls += 1;
                             let _ = events
                                 .send(AcpSessionEvent::ToolActivity(
@@ -622,7 +639,58 @@ impl AcpTransport for ClaudeAcpAdapter {
 
         let status = self.process.wait(&cancel).await?;
 
-        if let Some(mut failure) = failure {
+        // A turn that ended (`terminal_reason=completed`) with a final answer
+        // and no HTTP status is not a failed turn, whatever `is_error` says:
+        // Claude Code flagged real finished steps that way ("[Agent provider
+        // error]" with the agent's own final text) and the run went Failed
+        // after the work was done. The answer is kept and the flag is logged.
+        if failure.as_ref().is_some_and(completed_with_answer) {
+            if let Some(failure) = failure.take() {
+                tracing::warn!(
+                    "Claude result flagged is_error although the turn completed; keeping its answer"
+                );
+                // Earlier progress is no answer: the final one reaches the
+                // step once, after it, unless the deltas already ended with it.
+                // A final message cut mid-stream (an envelope's opening marker
+                // and half its JSON) is completed, never repeated: a second
+                // marker would make the envelope unreadable.
+                let streamed_part = final_message.trim_start();
+                let rest = failure
+                    .text
+                    .strip_prefix(streamed_part)
+                    .filter(|_| !streamed_part.is_empty());
+                if let Some(rest) = rest {
+                    // The rest continues the streamed message, even after its
+                    // block stopped: no block separator, or a cut inside a
+                    // JSON string would carry two newlines into the value.
+                    if !rest.is_empty() {
+                        let _ = events
+                            .send(AcpSessionEvent::TextDelta(rest.to_string()))
+                            .await;
+                    }
+                } else if !streamed_answer.trim_end().ends_with(failure.text.trim()) {
+                    text_blocks.block_ended();
+                    let text = text_blocks.join(failure.text);
+                    let _ = events.send(AcpSessionEvent::TextDelta(text)).await;
+                }
+                // The result carries the turn's totals, as a successful one does.
+                if failure.input_tokens > 0 || failure.output_tokens > 0 {
+                    let _ = events
+                        .send(AcpSessionEvent::Usage {
+                            input_tokens: failure.input_tokens,
+                            output_tokens: failure.output_tokens,
+                            prompt_cache: failure.prompt_cache,
+                        })
+                        .await;
+                }
+                if let Some(usd_micros) = failure
+                    .cost_usd
+                    .and_then(crate::agents::chat_codec::usd_to_micros)
+                {
+                    let _ = events.send(AcpSessionEvent::Cost { usd_micros }).await;
+                }
+            }
+        } else if let Some(mut failure) = failure {
             // A result that gave no reason: Claude's stderr usually has it.
             if failure.text == crate::agents::runner::CLAUDE_UNSUCCESSFUL_RESULT {
                 if let Some(reason) = stderr.reason("claude").await {
@@ -630,8 +698,7 @@ impl AcpTransport for ClaudeAcpAdapter {
                 }
             }
             return Err(AcpError::Transport(failure.user_message()));
-        }
-        if !status.success() {
+        } else if !status.success() {
             return Err(stderr
                 .into_error("claude", format!("claude exited with status {status}"))
                 .await);
@@ -653,6 +720,19 @@ impl AcpTransport for ClaudeAcpAdapter {
     async fn shutdown(&self) -> Result<(), AcpError> {
         self.process.cancel().await
     }
+}
+
+/// Whether an `is_error` result is a finished turn: it says `completed`, carries
+/// no HTTP status, and its text is the model's final answer (the result's own
+/// `result`, never a diagnostic from `errors` or `message`, nor a progress
+/// delta streamed earlier) and no quota refusal nor known provider error
+/// (overload, auth).
+fn completed_with_answer(failure: &crate::agents::runner::StreamJsonFailure) -> bool {
+    failure.terminal_reason.as_deref() == Some("completed")
+        && failure.api_error_status.is_none()
+        && failure.text_is_result
+        && !crate::core::quota_text::is_quota_refusal(&failure.text)
+        && !crate::agents::runner::is_known_provider_error_text(&failure.text)
 }
 
 #[cfg(all(test, feature = "full-tests"))]
@@ -942,6 +1022,161 @@ exit 1"#;
                 "{message}"
             );
         }
+    }
+
+    async fn prompt_fixture(body: &str) -> (Result<(), AcpError>, Vec<AcpSessionEvent>) {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = crate::acp::test_support::write_fixture_script(dir.path(), body);
+        let adapter = ClaudeAcpAdapter::new_with_program(fixture.to_string_lossy(), None, false);
+        let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+        host.negotiate(init_request(&dir.path().to_string_lossy()))
+            .await
+            .unwrap();
+        let target = host.create_session().await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        let result = host.prompt(&target, "hello", tx).await;
+        (result, drain(rx).await)
+    }
+
+    #[tokio::test]
+    async fn an_is_error_result_of_a_completed_turn_with_an_answer_is_not_a_failure() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"RECETTE OK"}}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"RECETTE OK","terminal_reason":"completed"}'
+exit 1"#;
+        let (result, events) = prompt_fixture(body).await;
+        result.unwrap();
+        assert_eq!(
+            streamed(&events),
+            "RECETTE OK",
+            "the answer reaches the step once"
+        );
+        assert_eq!(events.last(), Some(&AcpSessionEvent::Completed));
+    }
+
+    fn streamed(events: &[AcpSessionEvent]) -> String {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                AcpSessionEvent::TextDelta(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_final_envelope_cut_mid_stream_is_completed_never_repeated() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Done.\n---STEP_OUTPUT---\n{\"data\":"}}}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}'
+printf '%s\n' '{"type":"result","is_error":true,"result":"Done.\n---STEP_OUTPUT---\n{\"data\":{\"verdict\":\"OK\"},\"status\":\"OK\",\"summary\":\"checked\"}\n---END_STEP_OUTPUT---","terminal_reason":"completed"}'
+exit 1"#;
+        let (result, events) = prompt_fixture(body).await;
+        result.unwrap();
+        let text = streamed(&events);
+        assert_eq!(text.matches("---STEP_OUTPUT---").count(), 1, "{text}");
+        let envelope = crate::workflows::template::extract_step_envelope(&text)
+            .expect("the envelope is read without a repair call");
+        assert_eq!(envelope.status, "OK", "{text}");
+        assert!(envelope.data.contains("verdict"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_final_envelope_cut_inside_a_json_string_is_continued_verbatim() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Done.\n---STEP_OUTPUT---\n{\"data\":{\"verdict\":\"O"}}}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}'
+printf '%s\n' '{"type":"result","is_error":true,"result":"Done.\n---STEP_OUTPUT---\n{\"data\":{\"verdict\":\"OK\"},\"status\":\"OK\",\"summary\":\"checked\"}\n---END_STEP_OUTPUT---","terminal_reason":"completed"}'
+exit 1"#;
+        let (result, events) = prompt_fixture(body).await;
+        result.unwrap();
+        let text = streamed(&events);
+        assert_eq!(text.matches("---STEP_OUTPUT---").count(), 1, "{text}");
+        let envelope = crate::workflows::template::extract_step_envelope(&text)
+            .expect("the envelope is read without a repair call");
+        assert_eq!(envelope.status, "OK", "{text}");
+        assert!(envelope.data.contains("\"OK\""), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_recovered_final_answer_follows_earlier_progress_with_its_usage_and_cost() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Let me check the tests"}}}'
+printf '%s\n' '{"type":"result","is_error":true,"result":"VERDICT: OK","terminal_reason":"completed","usage":{"input_tokens":120,"output_tokens":34},"total_cost_usd":0.25}'
+exit 1"#;
+        let (result, events) = prompt_fixture(body).await;
+        result.unwrap();
+        assert_eq!(streamed(&events), "Let me check the tests\n\nVERDICT: OK");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AcpSessionEvent::Usage {
+                input_tokens: 120,
+                output_tokens: 34,
+                ..
+            }
+        )));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AcpSessionEvent::Cost { .. })));
+        assert_eq!(events.last(), Some(&AcpSessionEvent::Completed));
+    }
+
+    #[tokio::test]
+    async fn a_completed_is_error_result_keeps_its_own_text_when_nothing_streamed() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"RECETTE OK","terminal_reason":"completed"}'
+exit 1"#;
+        let (result, events) = prompt_fixture(body).await;
+        result.unwrap();
+        assert!(events.contains(&AcpSessionEvent::TextDelta("RECETTE OK".into())));
+    }
+
+    #[tokio::test]
+    async fn an_is_error_result_stays_a_failure_for_a_quota_or_an_unfinished_turn() {
+        for result_line in [
+            r#"{"type":"result","is_error":true,"result":"You've hit your session limit","api_error_status":429,"terminal_reason":"api_error"}"#,
+            r#"{"type":"result","is_error":true,"result":"You've hit your session limit","terminal_reason":"completed"}"#,
+            r#"{"type":"result","is_error":true,"result":"partial answer","terminal_reason":"max_turns"}"#,
+            r#"{"type":"result","is_error":true,"terminal_reason":"completed"}"#,
+            r#"{"type":"result","is_error":true,"result":"API Error: 529 Overloaded","terminal_reason":"completed"}"#,
+            r#"{"type":"result","is_error":true,"result":"Invalid API key · Please run /login","terminal_reason":"completed"}"#,
+            r#"{"type":"result","is_error":true,"result":"RECETTE OK","api_error_status":500,"terminal_reason":"completed"}"#,
+            // A diagnostic in `errors` is no final answer.
+            r#"{"type":"result","is_error":true,"terminal_reason":"completed","errors":["No conversation found with session ID: 871f3267-aaaa"]}"#,
+            r#"{"type":"result","is_error":true,"terminal_reason":"completed","message":"something failed"}"#,
+        ] {
+            // A quoted here-document: the apostrophe of "You've" reaches the parser.
+            let body = format!("cat >/dev/null\ncat <<'JSON'\n{result_line}\nJSON\nexit 1");
+            let (result, _) = prompt_fixture(&body).await;
+            assert!(
+                matches!(result, Err(AcpError::Transport(_))),
+                "{result_line}: {result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_progress_delta_then_an_empty_completed_is_error_result_stays_a_failure() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Let me check the tests"}}}'
+printf '%s\n' '{"type":"result","is_error":true,"result":"","terminal_reason":"completed"}'
+exit 1"#;
+        let (result, _) = prompt_fixture(body).await;
+        assert!(matches!(result, Err(AcpError::Transport(_))), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn a_cli_authored_error_line_is_no_answer_for_a_completed_is_error_result() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"Something went wrong"}]}}'
+printf '%s\n' '{"type":"result","is_error":true,"terminal_reason":"completed"}'
+exit 1"#;
+        let (result, events) = prompt_fixture(body).await;
+        assert!(matches!(result, Err(AcpError::Transport(_))), "{result:?}");
+        assert!(
+            events.contains(&AcpSessionEvent::TextDelta("Something went wrong".into())),
+            "the CLI's words are still shown: {events:?}"
+        );
     }
 
     #[tokio::test]
