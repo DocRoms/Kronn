@@ -4524,8 +4524,10 @@ export function DiscussionsPage({
             {/* Messages + one shared utility panel side by side */}
             <div className="disc-messages-git-row">
             <div className="disc-messages-col" data-replying={!!replyTarget}>
+            {/* KT-2291 — the composer below carries the room id as its key:
+                two siblings with one key leave the old slot in the DOM. */}
             <ThreadNotices
-              key={activeDiscussion.id}
+              key={`notices-${activeDiscussion.id}`}
               discussionId={activeDiscussion.id}
               messageRevision={activeDiscussion.messages.at(-1)?.id}
               onRevealMessage={handleReplyNavigate}
