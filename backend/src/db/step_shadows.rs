@@ -165,6 +165,35 @@ pub fn interrupt_running(conn: &Connection) -> Result<usize> {
     )?)
 }
 
+/// Records where a shadow's throwaway checkout lives (`Some`), or that it is
+/// gone (`None`). A row that still names one at boot was left behind.
+pub fn set_checkout(
+    conn: &Connection,
+    run_id: &str,
+    result_index: u32,
+    shadow_id: &str,
+    checkout_json: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE step_shadow_runs SET checkout_json = ?4
+          WHERE run_id = ?1 AND result_index = ?2 AND shadow_id = ?3",
+        params![run_id, result_index, shadow_id, checkout_json],
+    )?;
+    Ok(())
+}
+
+/// The checkouts rows still name: `(run_id, result_index, shadow_id, json)`.
+pub fn recorded_checkouts(conn: &Connection) -> Result<Vec<(String, u32, String, String)>> {
+    let mut statement = conn.prepare(
+        "SELECT run_id, result_index, shadow_id, checkout_json FROM step_shadow_runs
+          WHERE checkout_json IS NOT NULL",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 fn boot_interrupt(conn: &Connection, _: &mut super::BootReport) -> Result<()> {
     match interrupt_running(conn) {
         Ok(0) => {}

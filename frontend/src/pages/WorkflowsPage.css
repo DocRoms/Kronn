@@ -7572,6 +7572,33 @@
   overflow-wrap: anywhere;
 }
 
+.wf-guard-stop {
+  margin: 10px 0 6px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--kr-warning);
+  background: rgba(var(--kr-warning-rgb), 0.08);
+  font-size: var(--kr-fs-sm);
+  border-radius: var(--kr-r-md);
+}
+
+.wf-guard-stop strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--kr-warning);
+}
+
+.wf-guard-stop p {
+  margin: 4px 0 0;
+}
+
+.wf-guard-stop pre {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--kr-fs-xs);
+}
+
 .wf-rollback-separator {
   margin: 10px 0 6px;
   padding: 6px 10px;

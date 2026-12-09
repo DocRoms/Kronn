@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isPlainLeftClick } from '../lib/newTabNavigation';
-import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Loader2, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Loader2, Shield, XCircle } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { formatDurationCompact } from '../lib/kronnToolParser';
 import { runsApi } from '../lib/api';
@@ -23,6 +23,7 @@ function statusIcon(status: RunStatusCardStatus) {
   if (status === 'running' || status === 'queued') return <Loader2 className="spin" size={15} aria-hidden />;
   if (status === 'success') return <CheckCircle2 size={15} aria-hidden />;
   if (status === 'quota') return <Clock3 size={15} aria-hidden />;
+  if (status === 'stopped_by_guard') return <Shield size={15} aria-hidden />;
   if (status === 'partial' || status === 'preflight_failed' || status === 'timeout') return <AlertTriangle size={15} aria-hidden />;
   return <XCircle size={15} aria-hidden />;
 }
@@ -69,6 +70,7 @@ function stepIcon(status: string) {
   if (normalized === 'success') return <CheckCircle2 size={12} aria-hidden />;
   if (normalized === 'running' || normalized === 'pending') return <Loader2 className="spin" size={12} aria-hidden />;
   if (normalized === 'skipped') return <span className="run-status-card-step-dot" aria-hidden>–</span>;
+  if (normalized === 'stoppedbyguard') return <Shield size={12} aria-hidden />;
   return <XCircle size={12} aria-hidden />;
 }
 

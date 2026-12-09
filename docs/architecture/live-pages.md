@@ -424,6 +424,18 @@ workflow side is graded per step: see « Heavy step outputs » in
 `docs/operations/workflow-heavy-outputs.md`.
 `[src: file: frontend/src/lib/live-page-weight.ts:15-26]`
 
+A single dataset write is capped at 8 MiB of serialized JSON (#893), on every
+path: `initial` values (`page_create`, `page_add_dataset`, artifact import),
+and each PublishPageData write (a collection upsert is checked on its merged
+result). Override with `KRONN_PAGE_DATASET_MAX_BYTES` (bytes). The refusal names
+the dataset, the size and the limit. Every page load ships the whole dataset,
+so serve heavy media (audio, images, base64) by URL, never inline. Values stored
+before the limit are neither changed nor rejected on read, but a collection
+already over it refuses every later upsert, even of one small item, since the
+merged result is what is checked: its PublishPageData step fails until a Replace
+or a Clear brings the dataset back under the limit.
+`[src: file: backend/src/db/live_pages.rs:1315-1321#max_dataset_write_bytes]`
+
 JSON is the dataset payload format. Snapshot and collection values are stored
 as one JSON value. Time-series observations are stored as individual rows so a
 new point does not rewrite the full history.
@@ -1478,7 +1490,7 @@ list deliberately omits outputs; expanding a run fetches its full detail and
 reports a failed detail read with a retry action. A focused navigation keeps
 the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:604-625#source_id]
-[src: file: backend/src/workflows/collect_api_data_step.rs:1075-1118#missing_required_api_keeps_its_alias_id_and_cause]
+[src: file: backend/src/workflows/collect_api_data_step.rs:1073-1116#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1238-1248#focusedRun]
 

@@ -500,6 +500,7 @@ impl AcpTransport for ClaudeAcpAdapter {
         let mut lines = crate::agents::runner::lossy_lines(stdout);
         let mut failure: Option<crate::agents::runner::StreamJsonFailure> = None;
         let mut tool_calls: u64 = 0;
+        let mut streamed_text = false;
         let mut chrome_connected = false;
         let mut text_blocks = crate::agents::runner::TextBlockJoiner::default();
         let mut traces = crate::agents::tool_trace::ClaudeTraceReader::default();
@@ -552,6 +553,7 @@ impl AcpTransport for ClaudeAcpAdapter {
                     match parse_claude_stream_line(&line) {
                         StreamJsonEvent::Text(text) => {
                             let text = text_blocks.join(text);
+                            streamed_text = true;
                             let _ = events.send(AcpSessionEvent::TextDelta(text)).await;
                         }
                         StreamJsonEvent::Usage {
@@ -622,7 +624,24 @@ impl AcpTransport for ClaudeAcpAdapter {
 
         let status = self.process.wait(&cancel).await?;
 
-        if let Some(mut failure) = failure {
+        // A turn that ended (`terminal_reason=completed`) with a final answer
+        // and no HTTP status is not a failed turn, whatever `is_error` says:
+        // Claude Code flagged real finished steps that way ("[Agent provider
+        // error]" with the agent's own final text) and the run went Failed
+        // after the work was done. The answer is kept and the flag is logged.
+        if failure
+            .as_ref()
+            .is_some_and(|failure| completed_with_answer(failure, streamed_text))
+        {
+            if let Some(failure) = failure.take() {
+                tracing::warn!(
+                    "Claude result flagged is_error although the turn completed; keeping its answer"
+                );
+                if !streamed_text {
+                    let _ = events.send(AcpSessionEvent::TextDelta(failure.text)).await;
+                }
+            }
+        } else if let Some(mut failure) = failure {
             // A result that gave no reason: Claude's stderr usually has it.
             if failure.text == crate::agents::runner::CLAUDE_UNSUCCESSFUL_RESULT {
                 if let Some(reason) = stderr.reason("claude").await {
@@ -630,8 +649,7 @@ impl AcpTransport for ClaudeAcpAdapter {
                 }
             }
             return Err(AcpError::Transport(failure.user_message()));
-        }
-        if !status.success() {
+        } else if !status.success() {
             return Err(stderr
                 .into_error("claude", format!("claude exited with status {status}"))
                 .await);
@@ -653,6 +671,21 @@ impl AcpTransport for ClaudeAcpAdapter {
     async fn shutdown(&self) -> Result<(), AcpError> {
         self.process.cancel().await
     }
+}
+
+/// Whether an `is_error` result is a finished turn: it says `completed`, carries
+/// no HTTP status, is not a quota refusal, and an answer exists (streamed, or
+/// the result's own text rather than the placeholder).
+fn completed_with_answer(
+    failure: &crate::agents::runner::StreamJsonFailure,
+    streamed_text: bool,
+) -> bool {
+    failure.terminal_reason.as_deref() == Some("completed")
+        && failure.api_error_status.is_none()
+        && !crate::core::quota_text::is_quota_refusal(&failure.text)
+        && (streamed_text
+            || (!failure.text.trim().is_empty()
+                && failure.text != crate::agents::runner::CLAUDE_UNSUCCESSFUL_RESULT))
 }
 
 #[cfg(all(test, feature = "full-tests"))]
@@ -940,6 +973,59 @@ exit 1"#;
             assert!(
                 !message.contains(crate::agents::runner::CLAUDE_UNSUCCESSFUL_RESULT),
                 "{message}"
+            );
+        }
+    }
+
+    async fn prompt_fixture(body: &str) -> (Result<(), AcpError>, Vec<AcpSessionEvent>) {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = crate::acp::test_support::write_fixture_script(dir.path(), body);
+        let adapter = ClaudeAcpAdapter::new_with_program(fixture.to_string_lossy(), None, false);
+        let mut host = AcpHost::new(1, std::sync::Arc::new(adapter));
+        host.negotiate(init_request(&dir.path().to_string_lossy()))
+            .await
+            .unwrap();
+        let target = host.create_session().await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        let result = host.prompt(&target, "hello", tx).await;
+        (result, drain(rx).await)
+    }
+
+    #[tokio::test]
+    async fn an_is_error_result_of_a_completed_turn_with_an_answer_is_not_a_failure() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"RECETTE OK"}}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"RECETTE OK","terminal_reason":"completed"}'
+exit 1"#;
+        let (result, events) = prompt_fixture(body).await;
+        result.unwrap();
+        assert!(events.contains(&AcpSessionEvent::TextDelta("RECETTE OK".into())));
+        assert_eq!(events.last(), Some(&AcpSessionEvent::Completed));
+    }
+
+    #[tokio::test]
+    async fn a_completed_is_error_result_keeps_its_own_text_when_nothing_streamed() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"RECETTE OK","terminal_reason":"completed"}'
+exit 1"#;
+        let (result, events) = prompt_fixture(body).await;
+        result.unwrap();
+        assert!(events.contains(&AcpSessionEvent::TextDelta("RECETTE OK".into())));
+    }
+
+    #[tokio::test]
+    async fn an_is_error_result_stays_a_failure_for_a_quota_or_an_unfinished_turn() {
+        for result_line in [
+            r#"{"type":"result","is_error":true,"result":"You've hit your session limit","api_error_status":429,"terminal_reason":"api_error"}"#,
+            r#"{"type":"result","is_error":true,"result":"You've hit your session limit","terminal_reason":"completed"}"#,
+            r#"{"type":"result","is_error":true,"result":"partial answer","terminal_reason":"max_turns"}"#,
+            r#"{"type":"result","is_error":true,"terminal_reason":"completed"}"#,
+        ] {
+            let body = format!("cat >/dev/null\nprintf '%s\\n' '{result_line}'\nexit 1");
+            let (result, _) = prompt_fixture(&body).await;
+            assert!(
+                matches!(result, Err(AcpError::Transport(_))),
+                "{result_line}: {result:?}"
             );
         }
     }

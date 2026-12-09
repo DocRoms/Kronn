@@ -347,9 +347,11 @@ pub fn git_source_tree_fingerprint_with(
     observation: Option<&str>,
     after_listing: impl FnOnce(),
 ) -> Option<String> {
-    let docs_dir_rel = crate::core::scanner::detect_docs_dir(project_path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+    // Relative to the project, not the folder's last name: a nested folder
+    // (`docs/kronn`) must exclude its own `checksums.json`, and a root
+    // `kronn/` folder of the project stays source.
+    let docs_dir_rel = crate::core::docs_location::resolution(project_path)
+        .relative(project_path)
         .unwrap_or_default();
     let tracked = run_git_bytes(project_path, &["ls-files", "-z"])?;
     let untracked = run_git_bytes(

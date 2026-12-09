@@ -792,11 +792,7 @@ async fn execute_core_unscrubbed(
         &signals,
     );
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{}", step_name),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
 
     StepOutcome {
         result: StepResult {
@@ -3107,11 +3103,7 @@ fn fail(step: &WorkflowStep, start: Instant, msg: String) -> StepOutcome {
         }
     }
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{}", step_name),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
     StepOutcome {
         result: StepResult {
             step_name: step.name.clone(),

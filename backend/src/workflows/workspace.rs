@@ -1409,6 +1409,11 @@ impl Workspace {
         self.run_hook("after_create").await
     }
 
+    /// Runs the `before_remove` hook, for a checkout removed outside `cleanup`.
+    pub async fn before_remove(&self) -> Result<()> {
+        self.run_hook("before_remove").await
+    }
+
     /// 0.7.0 Phase 4 — attach to a previously-created worktree. Used on
     /// resume from a Gate pause: the worktree already exists on disk
     /// (the agent ran in it before the pause), `before_run` already

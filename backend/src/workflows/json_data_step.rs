@@ -76,11 +76,7 @@ pub async fn execute_json_data_step(step: &WorkflowStep) -> StepOutcome {
     // 2026-06-10 audit P1 — honour `on_result` rules here too (the runner
     // only acts on `outcome.condition_action`; None = declared rules dead).
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        crate::models::ConditionAction::Stop => "Stop".to_string(),
-        crate::models::ConditionAction::Skip => "Skip".to_string(),
-        crate::models::ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
     StepOutcome {
         result: StepResult {
             step_name: step.name.clone(),

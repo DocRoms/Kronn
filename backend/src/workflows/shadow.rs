@@ -489,6 +489,8 @@ pub struct ShadowInput {
     pub run_state: HashMap<String, String>,
     /// The run's own cancellation token: stopping the run stops its shadows.
     pub cancel: tokio_util::sync::CancellationToken,
+    /// The run's worktree recipe: a shadow's checkout runs its `after_create`.
+    pub hooks: Option<crate::models::WorkspaceHooks>,
 }
 
 /// The `cancel_registry` key of one shadow. Every shadow of a run starts with
@@ -641,8 +643,51 @@ async fn run_step_shadows(
                 (state.clone(), run.clone(), step.clone(), shadow.clone());
             let started = Instant::now();
             let run_cancel = input.cancel.clone();
+            // Its own checkout, from the main execution's HEAD: the shadow never
+            // writes in the main work_dir. A step it skips needs none.
+            let checkout = if can_run_shadows(&step) {
+                // Recorded before it is made: a restart at any point leaves a
+                // row that names it, and the next boot removes it.
+                let plan = plan_checkout(&input, &run.id, index, &shadow.id);
+                record_checkout(&state.db, &run.id, index, &shadow.id, Some(&plan)).await;
+                match open_planned(&input, &plan).await {
+                    Ok(checkout) => Some(checkout),
+                    Err(error) => {
+                        if remove_recorded(&plan).await {
+                            record_checkout(&state.db, &run.id, index, &shadow.id, None).await;
+                        }
+                        let mut row = blank_row(&run, &step, index, &shadow.id);
+                        row.label = shadow.display_label().to_string();
+                        row.status = ShadowStatus::Failed;
+                        row.stopped = Some(format!(
+                            "No isolated checkout for the shadow, so it did not run: {error}"
+                        ));
+                        row.finished_at = Some(now());
+                        let _ = state
+                            .db
+                            .with_conn(move |conn| step_shadows::finish(conn, &row))
+                            .await;
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            let mut shadow_input = (*input).clone();
+            if let Some(checkout) = &checkout {
+                shadow_input.work_dir = checkout.path().to_string_lossy().into_owned();
+            }
             let mut attempt = tokio::spawn(async move {
-                run_one(&state, &workflow, &run, &step, index, &shadow, &input).await
+                run_one(
+                    &state,
+                    &workflow,
+                    &run,
+                    &step,
+                    index,
+                    &shadow,
+                    &shadow_input,
+                )
+                .await
             });
             // Stopping the run, or cancelling its tree, stops the shadow: the
             // task is dropped where it stands, so nothing it was doing lands.
@@ -679,9 +724,363 @@ async fn run_step_shadows(
                 }
                 Some(Ok(())) => {}
             }
+            // Ended, stopped or crashed: the checkout goes in every case.
+            if let Some(checkout) = checkout {
+                if close_checkout(checkout).await {
+                    record_checkout(
+                        &failed_state.db,
+                        &failed_run.id,
+                        index,
+                        &failed_shadow.id,
+                        None,
+                    )
+                    .await;
+                }
+            }
         });
     }
     Ok(())
+}
+
+// ─── Isolated checkout ──────────────────────────────────────────────────────
+
+/// The throwaway git worktree a shadow runs in: made from the HEAD of the main
+/// execution's work_dir when the shadow starts, removed, branch included, when
+/// it ends. A shadow never writes in the main execution's work_dir.
+pub(super) struct ShadowCheckout {
+    workspace: super::workspace::Workspace,
+    repo: std::path::PathBuf,
+}
+
+/// Where a shadow's checkout lives: kept on its row (`checkout_json`) from
+/// before it is made until it is removed, so the boot removes one a restart or
+/// a failed removal left behind.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct CheckoutRecord {
+    repo: std::path::PathBuf,
+    /// The name and id the workspace is made with; path and branch follow.
+    name: String,
+    unique: String,
+    path: std::path::PathBuf,
+    branch: String,
+}
+
+impl ShadowCheckout {
+    pub(super) fn path(&self) -> &std::path::Path {
+        &self.workspace.path
+    }
+}
+
+/// HEAD of `work_dir`, the commit the shadow's checkout starts from.
+async fn head_of(work_dir: &str) -> anyhow::Result<String> {
+    let dir = std::path::PathBuf::from(work_dir);
+    let output = tokio::task::spawn_blocking(move || {
+        // `work_dir` may be the run's worktree, which an agent writes.
+        let mut cmd = crate::core::lane_git::git(&dir).map_err(std::io::Error::other)?;
+        cmd.args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+            .current_dir(&dir);
+        cmd.output()
+    })
+    .await??;
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || sha.is_empty() {
+        anyhow::bail!("{work_dir} is not a git checkout with a commit");
+    }
+    Ok(sha)
+}
+
+/// Where the checkout of one shadow goes. Its folder and branch carry a fresh
+/// id, so two shadows, or two runs of the same one, never meet.
+pub(super) fn plan_checkout(
+    input: &ShadowInput,
+    run_id: &str,
+    index: usize,
+    shadow_id: &str,
+) -> CheckoutRecord {
+    // Beside the project's own run worktrees, not inside the main execution's tree.
+    let repo = if std::path::Path::new(&input.project_path).is_dir() {
+        input.project_path.clone()
+    } else {
+        input.work_dir.clone()
+    };
+    let repo = std::path::PathBuf::from(repo);
+    let name = format!(
+        "shadow-{}-{index}-{shadow_id}",
+        &run_id[..8.min(run_id.len())]
+    );
+    let unique = uuid::Uuid::new_v4().to_string();
+    let path = repo
+        .join(".kronn/worktrees")
+        .join(super::workspace::build_worktree_dir_name(&name, &unique));
+    let branch = super::workspace::build_branch_name(&name, &unique);
+    CheckoutRecord {
+        repo,
+        name,
+        unique,
+        path,
+        branch,
+    }
+}
+
+/// Creates the checkout of one shadow: see [`plan_checkout`] and [`open_planned`].
+pub(super) async fn open_checkout(
+    input: &ShadowInput,
+    run_id: &str,
+    index: usize,
+    shadow_id: &str,
+) -> anyhow::Result<ShadowCheckout> {
+    open_planned(input, &plan_checkout(input, run_id, index, shadow_id)).await
+}
+
+/// Makes the planned checkout as the main execution sees its tree: its HEAD,
+/// then its uncommitted work (tracked changes and untracked files), then the
+/// run's `after_create` hook, best-effort as for a run worktree. When the
+/// checkout cannot be made whole, it is removed again.
+pub(super) async fn open_planned(
+    input: &ShadowInput,
+    plan: &CheckoutRecord,
+) -> anyhow::Result<ShadowCheckout> {
+    let sha = head_of(&input.work_dir).await?;
+    let workspace = super::workspace::Workspace::create_before_hooks(
+        &plan.repo,
+        &plan.name,
+        &plan.unique,
+        input.hooks.clone(),
+        Some(&sha),
+    )
+    .await?;
+    let checkout = ShadowCheckout {
+        workspace,
+        repo: plan.repo.clone(),
+    };
+    let prepared = async {
+        carry_uncommitted(&input.work_dir, checkout.path()).await?;
+        checkout.workspace.after_create().await
+    }
+    .await;
+    if let Err(error) = prepared {
+        close_checkout(checkout).await;
+        return Err(error);
+    }
+    Ok(checkout)
+}
+
+/// Brings the uncommitted work of `work_dir` into `checkout`: its diff against
+/// HEAD (staged or not, binary included) and its untracked, non-ignored files.
+async fn carry_uncommitted(work_dir: &str, checkout: &std::path::Path) -> anyhow::Result<()> {
+    let (from, to) = (std::path::PathBuf::from(work_dir), checkout.to_path_buf());
+    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        // Both trees may be worktrees an agent writes: git is pinned to the
+        // registered repository, never discovered from their `.git` file.
+        let git = |dir: &std::path::Path, args: &[&str]| -> anyhow::Result<std::process::Command> {
+            let mut cmd = crate::core::lane_git::git(dir).map_err(anyhow::Error::msg)?;
+            cmd.args(args).current_dir(dir);
+            Ok(cmd)
+        };
+        let diff = git(&from, &["diff", "--binary", "HEAD"])?.output()?;
+        if !diff.status.success() {
+            anyhow::bail!(
+                "the main tree's changes could not be read: {}",
+                String::from_utf8_lossy(&diff.stderr).trim()
+            );
+        }
+        if !diff.stdout.is_empty() {
+            use std::io::Write;
+            let mut apply = git(&to, &["apply", "--binary", "--whitespace=nowarn", "-"])?;
+            let mut child = apply
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()?;
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("git apply has no stdin"))?
+                .write_all(&diff.stdout)?;
+            let applied = child.wait_with_output()?;
+            if !applied.status.success() {
+                anyhow::bail!(
+                    "the main tree's changes do not apply to the shadow's checkout: {}",
+                    String::from_utf8_lossy(&applied.stderr).trim()
+                );
+            }
+        }
+        let untracked =
+            git(&from, &["ls-files", "--others", "--exclude-standard", "-z"])?.output()?;
+        if !untracked.status.success() {
+            anyhow::bail!(
+                "the main tree's untracked files could not be listed: {}",
+                String::from_utf8_lossy(&untracked.stderr).trim()
+            );
+        }
+        for name in untracked
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|n| !n.is_empty())
+        {
+            let name = String::from_utf8_lossy(name).into_owned();
+            let (source, target) = (from.join(&name), to.join(&name));
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            // A link is carried as a link: never the content of what it points to.
+            let copied = match std::fs::symlink_metadata(&source) {
+                #[cfg(unix)]
+                Ok(meta) if meta.file_type().is_symlink() => std::fs::read_link(&source)
+                    .and_then(|link| std::os::unix::fs::symlink(link, &target)),
+                Ok(meta) if meta.is_file() => std::fs::copy(&source, &target).map(|_| ()),
+                Ok(_) => Ok(()),
+                Err(e) => Err(e),
+            };
+            copied
+                .map_err(|e| anyhow::anyhow!("{name} not copied to the shadow's checkout: {e}"))?;
+        }
+        Ok(())
+    })
+    .await?
+}
+
+/// Writes, or clears, the checkout a shadow's row names. A failure is logged:
+/// the shadow still runs, its checkout is removed when it ends.
+async fn record_checkout(
+    db: &crate::db::Database,
+    run_id: &str,
+    index: usize,
+    shadow_id: &str,
+    plan: Option<&CheckoutRecord>,
+) {
+    let json = match plan.map(serde_json::to_string).transpose() {
+        Ok(json) => json,
+        Err(error) => {
+            tracing::warn!("shadow checkout not recorded: {error}");
+            return;
+        }
+    };
+    let (run_id, shadow_id) = (run_id.to_string(), shadow_id.to_string());
+    let written = db
+        .with_conn(move |conn| {
+            step_shadows::set_checkout(conn, &run_id, index as u32, &shadow_id, json.as_deref())
+        })
+        .await;
+    if let Err(error) = written {
+        tracing::warn!("shadow checkout not recorded: {error}");
+    }
+}
+
+/// Removes a recorded checkout and its branch, whatever is left of them; true
+/// when nothing of it remains. A folder already gone counts as removed.
+fn remove_recorded_blocking(record: &CheckoutRecord) -> bool {
+    if record.path.exists() {
+        if let Err(error) = crate::core::worktree::remove_owned_worktree(&record.repo, &record.path)
+        {
+            tracing::warn!(path = %record.path.display(), "shadow checkout not removed: {error}");
+            return false;
+        }
+    }
+    delete_branch(&record.repo, &record.branch)
+}
+
+async fn remove_recorded(record: &CheckoutRecord) -> bool {
+    let record = record.clone();
+    tokio::task::spawn_blocking(move || remove_recorded_blocking(&record))
+        .await
+        .unwrap_or(false)
+}
+
+/// Deletes the shadow's local branch; true when it is gone, or never was.
+fn delete_branch(repo: &std::path::Path, branch: &str) -> bool {
+    let exists = {
+        // lane-git-allow: the registered checkout, not a worktree an agent writes.
+        let mut cmd = crate::core::cmd::project_git_cmd();
+        cmd.args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ])
+        .current_dir(repo);
+        cmd.output().map(|out| out.status.success())
+    };
+    match exists {
+        Ok(false) => return true,
+        Err(error) => {
+            tracing::warn!(branch, "shadow branch not checked: {error}");
+            return false;
+        }
+        Ok(true) => {}
+    }
+    let mut cmd = crate::core::cmd::project_git_cmd();
+    cmd.args(["branch", "-D", branch]).current_dir(repo);
+    match cmd.output() {
+        Ok(out) if out.status.success() => true,
+        other => {
+            tracing::warn!(branch, "shadow branch not deleted: {other:?}");
+            false
+        }
+    }
+}
+
+/// Boot pass: removes every shadow checkout a row still names, left by a
+/// restart or a failed removal. No shadow survives a restart, so none is in use.
+/// A row whose checkout is gone is cleared; one that resists stays for the next boot.
+fn boot_remove_checkouts(
+    conn: &rusqlite::Connection,
+    _: &mut crate::db::BootReport,
+) -> anyhow::Result<()> {
+    let recorded = match step_shadows::recorded_checkouts(conn) {
+        Ok(recorded) => recorded,
+        Err(error) => {
+            tracing::warn!("shadow checkouts not listed: {error}");
+            return Ok(());
+        }
+    };
+    let mut removed = 0;
+    for (run_id, index, shadow_id, json) in recorded {
+        let gone = match serde_json::from_str::<CheckoutRecord>(&json) {
+            Ok(record) => remove_recorded_blocking(&record),
+            Err(error) => {
+                tracing::warn!(
+                    run_id,
+                    shadow_id,
+                    "unreadable shadow checkout record dropped: {error}"
+                );
+                true
+            }
+        };
+        if gone && step_shadows::set_checkout(conn, &run_id, index, &shadow_id, None).is_ok() {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        tracing::info!("Removed {removed} shadow checkout(s) left by a restart");
+    }
+    Ok(())
+}
+inventory::submit! { crate::db::BootStep { order: 110, run: boot_remove_checkouts } }
+
+/// Removes the shadow's checkout and its local branch: what it wrote goes with
+/// them. True when both are gone; otherwise the row keeps naming the checkout
+/// and the next boot removes it.
+pub(super) async fn close_checkout(checkout: ShadowCheckout) -> bool {
+    let ShadowCheckout { workspace, repo } = checkout;
+    // As for a run worktree: what after_create started is stopped, and a failing
+    // or hung teardown hook never keeps the checkout.
+    if workspace.path.is_dir() {
+        if let Err(error) = workspace.before_remove().await {
+            tracing::warn!(
+                path = %workspace.path.display(),
+                "shadow before_remove hook failed, removing the checkout anyway: {error:#}"
+            );
+        }
+    }
+    let record = CheckoutRecord {
+        repo,
+        name: String::new(),
+        unique: String::new(),
+        path: workspace.path.clone(),
+        branch: workspace.branch.clone(),
+    };
+    remove_recorded(&record).await
 }
 
 /// Settles the row of a shadow stopped with its run. It is the last write the
@@ -1468,5 +1867,233 @@ mod answer_cut_tests {
         );
         assert!(answer_cut(&partial).unwrap().contains("partial"));
         assert_eq!(answer_cut("<html></html>"), None);
+    }
+}
+
+#[cfg(test)]
+mod checkout_tests {
+    use super::*;
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    fn repo_with_commit() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.path().join("a.php"), "<?php // one\n").unwrap();
+        git(dir.path(), &["add", "a.php"]);
+        git(dir.path(), &["commit", "-q", "-m", "init"]);
+        dir
+    }
+
+    fn input_on(dir: &std::path::Path) -> ShadowInput {
+        ShadowInput {
+            project_path: dir.to_string_lossy().into_owned(),
+            project_id: None,
+            work_dir: dir.to_string_lossy().into_owned(),
+            tokens: crate::core::config::default_config().tokens,
+            agents: crate::core::config::default_config().agents,
+            ollama_context_overrides: HashMap::new(),
+            ctx: TemplateContext::default(),
+            run_state: HashMap::new(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            hooks: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_shadow_writes_in_its_own_checkout_never_in_the_main_work_dir() {
+        let main = repo_with_commit();
+        // Uncommitted work of the main execution: the shadow sees it too.
+        std::fs::write(main.path().join("wip.txt"), "main only").unwrap();
+        let head = git(main.path(), &["rev-parse", "HEAD"]);
+        let before = git(main.path(), &["status", "--porcelain"]);
+
+        let checkout = open_checkout(&input_on(main.path()), "f07852fc-0000", 0, "alt")
+            .await
+            .unwrap();
+        let path = checkout.path().to_path_buf();
+        assert_ne!(path, main.path());
+        assert_eq!(git(&path, &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            std::fs::read_to_string(path.join("wip.txt")).unwrap(),
+            "main only",
+            "the main tree's uncommitted work comes along"
+        );
+
+        // The shadow edits a tracked file, adds one and commits.
+        std::fs::write(path.join("a.php"), "<?php // shadow\n").unwrap();
+        std::fs::write(path.join("dup.php"), "dup").unwrap();
+        git(&path, &["add", "."]);
+        git(&path, &["commit", "-q", "-m", "shadow"]);
+
+        assert_eq!(
+            std::fs::read_to_string(main.path().join("a.php")).unwrap(),
+            "<?php // one\n"
+        );
+        assert!(!main.path().join("dup.php").exists());
+        assert_eq!(git(main.path(), &["rev-parse", "HEAD"]), head);
+        assert_eq!(git(main.path(), &["status", "--porcelain"]), before);
+        assert_eq!(
+            git(main.path(), &["branch", "--show-current"]).trim(),
+            "main"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_checkout_and_its_branch_are_removed_when_the_shadow_ends() {
+        let main = repo_with_commit();
+        let checkout = open_checkout(&input_on(main.path()), "f07852fc-0000", 1, "alt")
+            .await
+            .unwrap();
+        let path = checkout.path().to_path_buf();
+        std::fs::write(path.join("x.txt"), "uncommitted").unwrap();
+        git(&path, &["checkout", "-q", "-b", "scratch"]);
+        std::fs::write(path.join("y.txt"), "y").unwrap();
+        git(&path, &["add", "y.txt"]);
+        git(&path, &["commit", "-q", "-m", "y"]);
+        let branch = checkout.workspace.branch.clone();
+        git(&path, &["checkout", "-q", &branch]);
+        assert!(git(main.path(), &["branch", "--list", &branch]).contains(&branch));
+
+        close_checkout(checkout).await;
+
+        assert!(!path.exists(), "the checkout folder is gone");
+        assert!(git(main.path(), &["worktree", "list"]).lines().count() == 1);
+        assert!(git(main.path(), &["branch", "--list", &branch])
+            .trim()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_shadows_get_two_checkouts_and_a_non_git_work_dir_is_refused() {
+        let main = repo_with_commit();
+        let input = input_on(main.path());
+        let one = open_checkout(&input, "f07852fc-0000", 0, "a")
+            .await
+            .unwrap();
+        let two = open_checkout(&input, "f07852fc-0000", 0, "a")
+            .await
+            .unwrap();
+        assert_ne!(one.path(), two.path());
+        close_checkout(one).await;
+        close_checkout(two).await;
+
+        let bare = tempfile::tempdir().unwrap();
+        assert!(
+            open_checkout(&input_on(bare.path()), "f07852fc-0000", 0, "a")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_checkout_carries_the_main_trees_uncommitted_work_and_runs_after_create() {
+        let main = repo_with_commit();
+        std::fs::write(main.path().join("a.php"), "<?php // edited\n").unwrap();
+        std::fs::create_dir_all(main.path().join("new/dir")).unwrap();
+        std::fs::write(main.path().join("new/dir/b.php"), "b").unwrap();
+        std::fs::write(main.path().join(".gitignore"), "ignored.log\n").unwrap();
+        std::fs::write(main.path().join("ignored.log"), "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.php", main.path().join("link.php")).unwrap();
+        let teardown = tempfile::tempdir().unwrap();
+        let down = teardown.path().join("down.txt");
+        let mut input = input_on(main.path());
+        input.hooks = Some(crate::models::WorkspaceHooks {
+            after_create: Some("echo ready > hook.txt".to_string()),
+            before_remove: Some(format!("echo down > '{}'", down.display())),
+            ..Default::default()
+        });
+
+        let checkout = open_checkout(&input, "f07852fc-0000", 2, "alt")
+            .await
+            .unwrap();
+        let path = checkout.path().to_path_buf();
+        let read = |name: &str| std::fs::read_to_string(path.join(name)).unwrap();
+        assert_eq!(read("a.php"), "<?php // edited\n", "a tracked change");
+        assert_eq!(read("new/dir/b.php"), "b", "an untracked file");
+        assert_eq!(read(".gitignore"), "ignored.log\n");
+        assert!(!path.join("ignored.log").exists(), "an ignored file stays");
+        assert_eq!(read("hook.txt").trim(), "ready", "after_create ran in it");
+        #[cfg(unix)]
+        {
+            let link = path.join("link.php");
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "an untracked link is carried as a link"
+            );
+            assert_eq!(
+                std::fs::read_link(&link).unwrap(),
+                std::path::Path::new("a.php")
+            );
+        }
+        assert!(close_checkout(checkout).await);
+        assert_eq!(
+            std::fs::read_to_string(&down).unwrap().trim(),
+            "down",
+            "before_remove ran when the checkout closed"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_boot_removes_the_checkouts_rows_still_name_and_clears_them() {
+        let main = repo_with_commit();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        // The rows name a run this test does not make.
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        let input = input_on(main.path());
+        // Left by a restart: made, still named by its row.
+        let left = plan_checkout(&input, "f07852fc-0000", 0, "alt");
+        let checkout = open_planned(&input, &left).await.unwrap();
+        std::mem::forget(checkout);
+        // Planned, then a restart before git made it.
+        let never_made = plan_checkout(&input, "f07852fc-0000", 0, "beta");
+        for (shadow, record) in [("alt", &left), ("beta", &never_made)] {
+            conn.execute(
+                "INSERT INTO step_shadow_runs (id, run_id, result_index, step_name, shadow_id,
+                    status, identity_json, started_at, checkout_json)
+                 VALUES (?1, 'f07852fc-0000', 0, 's', ?1, 'interrupted', '{}', 'now', ?2)",
+                rusqlite::params![shadow, serde_json::to_string(record).unwrap()],
+            )
+            .unwrap();
+        }
+
+        boot_remove_checkouts(
+            &conn,
+            &mut crate::db::BootReport {
+                recover_commit_leases: false,
+                interrupted: Vec::new(),
+            },
+        )
+        .unwrap();
+
+        assert!(!left.path.exists());
+        assert_eq!(git(main.path(), &["worktree", "list"]).lines().count(), 1);
+        assert_eq!(git(main.path(), &["branch", "--list"]).trim(), "* main");
+        assert!(step_shadows::recorded_checkouts(&conn).unwrap().is_empty());
     }
 }

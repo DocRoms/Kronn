@@ -1093,3 +1093,29 @@ fn a_large_file_keeps_its_fingerprint_when_only_its_time_changes() {
         .unwrap();
     assert_eq!(git_source_tree_fingerprint(dir.path()).unwrap(), before);
 }
+
+#[test]
+fn source_tree_fingerprint_excludes_a_nested_docs_folder_but_not_a_root_folder_of_its_name() {
+    // With the docs in `docs/kronn`, publishing `docs/kronn/checksums.json`
+    // used to move the fingerprint (only `kronn` was excluded), so the
+    // baseline publication check always failed; and a root `kronn/` folder
+    // of the project was taken for Kronn's own output.
+    let dir = temp_dir("nested_docs_fingerprint");
+    git(&dir, &["init", "-q"]);
+    fs::write(dir.join("app.js"), "console.log(1)").unwrap();
+    let path = dir.to_string_lossy().into_owned();
+    crate::core::docs_location::set_project_override(&path, Some("docs/kronn"));
+    let before = git_source_tree_fingerprint(&dir).expect("fingerprint");
+
+    fs::create_dir_all(dir.join("docs/kronn")).unwrap();
+    fs::write(dir.join("docs/kronn/checksums.json"), "{}").unwrap();
+    let after_publication = git_source_tree_fingerprint(&dir);
+
+    fs::create_dir_all(dir.join("kronn")).unwrap();
+    fs::write(dir.join("kronn/main.rs"), "fn main() {}").unwrap();
+    let after_source = git_source_tree_fingerprint(&dir);
+    crate::core::docs_location::set_project_override(&path, None);
+
+    assert_eq!(after_publication.as_deref(), Some(before.as_str()));
+    assert_ne!(after_source.as_deref(), Some(before.as_str()));
+}

@@ -4337,4 +4337,55 @@ args = ["@example/old-mcp"]
         crate::core::mcp_secret_refs::remember(&repo.to_string_lossy(), Vec::new());
         cleanup(&tmp);
     }
+
+    /// A project whose folder was removed (a deleted worktree) is not rebuilt by the
+    /// sync: the folder stays absent and the sync says why.
+    #[test]
+    #[serial]
+    fn a_project_whose_folder_is_gone_is_not_recreated_by_the_sync() {
+        use crate::models::{AiAuditStatus, AiConfigStatus, Project};
+        use rusqlite::Connection;
+        let tmp = setup_tmp("folder-gone");
+        let gone = tmp.join("wt-removed");
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let now = chrono::Utc::now();
+        crate::db::projects::insert_project(
+            &conn,
+            &Project {
+                pinned: false,
+                id: "p-gone".into(),
+                name: "wt-removed".into(),
+                path: gone.to_string_lossy().into_owned(),
+                repo_url: None,
+                token_override: None,
+                ai_config: AiConfigStatus {
+                    detected: false,
+                    configs: vec![],
+                },
+                audit_status: AiAuditStatus::NoTemplate,
+                ai_todo_count: 0,
+                tech_debt_count: 0,
+                needs_docs_migration: false,
+                path_exists: false,
+                write_access: None,
+                mcp_sync_report: None,
+                default_skill_ids: vec![],
+                default_profile_id: None,
+                briefing_notes: None,
+                linked_repos: vec![],
+                workspace: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .unwrap();
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        let error = sync_project_mcps_to_disk(&conn, "p-gone", secret).unwrap_err();
+
+        assert!(error.contains("Project folder not found"), "{error}");
+        assert!(!gone.exists(), "the removed folder must stay removed");
+        cleanup(&tmp);
+    }
 }
