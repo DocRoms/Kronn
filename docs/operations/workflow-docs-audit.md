@@ -2,16 +2,16 @@
 
 Before launching an Agent step, Kronn records content fingerprints of regular
 files in the project's detected documentation directory (`docs/`, `doc/` or
-legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:996-1027#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2849-2878#docs_before] The scope is Git-tracked files and non-ignored untracked files,
+legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:1185-1216#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2849-2878#docs_before] The scope is Git-tracked files and non-ignored untracked files,
 enumerated with `git ls-files --cached --others --exclude-standard`; tracked
 files remain included even if an ignore pattern matches them. Non-Git projects
-remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:920-994#document_paths]
+remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:1109-1183#document_paths]
 On Unix, Git's NUL-delimited filename bytes are kept intact for filesystem
 access, including non-UTF-8 names. Diagnostics preserve ordinary Unicode names;
 invalid names, control characters and literal backslashes use an explicit
 `[escaped path bytes]` label with byte escapes instead of replacement characters.
 The label is never used to open a file. Platforms without Unix byte paths keep
-the UTF-8 conversion and fail explicitly if a Git path cannot be represented. [src: file: backend/src/core/docs_write_filter.rs:877-918#native_document_path]
+the UTF-8 conversion and fail explicitly if a Git path cannot be represented. [src: file: backend/src/core/docs_write_filter.rs:1066-1107#native_document_path]
 After the step, it checks new or changed text for credential
 patterns and overlaps with the run's sensitive-file scan: either one fails the
 step, and the rejection names the file and the line, never the content. A
@@ -35,16 +35,29 @@ bytes dropped, bytes that are no UTF-8 replaced), an image or a PDF like any
 other: nothing is set aside as binary. A
 changed document that cannot be read whole (over 16 MiB, unreadable) fails
 the step once what the others hold is recorded. The
-sensitive files are scanned at the start of the run and again at each audit.
-A `.env*` file that holds, byte for byte, the blob `HEAD` records at its
-path (a committed Symfony `.env`, an `.env.example`) is not scanned: its values
-are already in the repository the documents live in, whatever its keys are
-named. A committed key or credentials file stays scanned, even unchanged.
-The blob is read raw (no filters) through the bounded, driver-free
-`agent_git_output`, so a skip-worktree, assume-unchanged or git-crypt file,
-whose real content is not in `HEAD`, is scanned. Edited in place, untracked or
-ignored, it is scanned as before; outside a Git repository, or when git fails,
-every sensitive file is. [src: file: backend/src/core/docs_write_filter.rs:1206-1215#matches_head] [src: file: backend/src/core/docs_write_filter.rs:510-535#scan_sensitive_files]
+sensitive files are scanned at the start of the run and again at each audit;
+a scan that does not finish fails the audit.
+Every sensitive file is read, a `.env*` included. A value that a `.env*` file
+holds as the project's remote publishes it, at the same path at one of its tips
+(a committed Symfony `.env`, an `.env.example`), is forgotten by the audit: it
+is already public, whatever its key is named. The published blobs are read raw
+from the private upstream mirror described below, never from a ref of the
+checkout, which the worker can move or commit to: an `.env` the worker commits
+stays known. So does a checkout that differs from its blob (edited in place,
+skip-worktree, assume-unchanged, a clean filter or git-crypt): it keeps what it
+adds, and forgets only the published values and runs it still holds. Only the
+`.env*` file's own copy is forgotten: the same value held by another sensitive
+file stays known. A key or credentials file is never forgotten, even published,
+and neither is a `.env*` named like one (`.env.key`, `.env.pem`, `.env.keys`,
+under `.aws/` or `.ssh/`), in any letter case. That rule reads the path both in the project and
+in its repository: a project under `.ssh/` forgets nothing. The blobs are read
+in one pass per tip, and a blob over 4 MiB is not read: its values stay known.
+The path read is the project's place in its repository as git reports it.
+Kronn pins that place in a worktree it manages. In a checkout it does not
+manage, the checkout's own configuration can move it: a value is then forgotten
+only if the remote publishes it in a `.env*` file, possibly at another path.
+Without a tip (no `repo_url`, a fetch that failed), or when the worktree is
+refused, nothing is forgotten (KT-2280). [src: file: backend/src/core/docs_write_filter.rs:461-466#forget_published] [src: file: backend/src/core/docs_write_filter.rs:662-671#scan_sensitive_files]
 Any other run fails nothing: the step stands, and the run records, per step,
 the documents and the lines that hold one (50 documents and 5 lines each at
 most, then a count; never the content). A rejected document still lists its
@@ -71,19 +84,23 @@ step is outside this audit. Changes committed during the step are still checked.
 In a changed document, only the lines the step added are checked: a line the
 document held before the step, or held at a tip of the project's remote (its
 `repo_url` in Kronn's database, fetched into the private upstream mirror,
-KT-1498), is skipped. Both are read before the step runs, the upstream lines
+KT-1498), is skipped. A project in a subdirectory of its repository reads its
+documents at that place. Both are read before the step runs, the upstream lines
 from the mirror's own objects: no ref of the checkout (`origin/HEAD` included,
 which a worker or a sibling worker can write) says what is upstream, and a
 project without `repo_url`, or a remote that cannot be fetched, exempts nothing.
-The remote is fetched only when the snapshot holds a document, and once per run.
+The remote is fetched before the step only when the snapshot holds a document.
+Otherwise the audit fetches it only to check a `.env*` value it would reject;
+that fetch, after the step, also sees what the step pushed, then already public.
+Either way a run fetches it at most once every 15 minutes.
 A key body added under a PEM header the document already held is still
 rejected, and so is a value added under a keyword line the document already
 held (`password:` then `"hunter2-prod"`): the patterns that span a newline run
-on the full text and count when they end on an added line. [src: file: backend/src/core/docs_write_filter.rs:612-623#added_lines_only] [src: file: backend/src/core/docs_write_filter.rs:763-766#lines_at_commit]
+on the full text and count when they end on an added line. [src: file: backend/src/core/docs_write_filter.rs:733-744#added_lines_only] [src: file: backend/src/core/docs_write_filter.rs:915-919#lines_at_commit]
 A document's size alone is not a leak signal. Fingerprinting uses a streaming
 hash; the post-step check retains at most 16 MiB per file and inspects the same
 bytes that were hashed. An unchanged larger file is allowed; a changed larger
-file fails with an explicit incomplete-audit diagnostic and remains intact. [src: file: backend/src/core/docs_write_filter.rs:835-875#MAX_AUDIT_BUFFER_BYTES] [src: file: backend/src/core/docs_write_filter.rs:1479-1594#audit_docs_writes]
+file fails with an explicit incomplete-audit diagnostic and remains intact. [src: file: backend/src/core/docs_write_filter.rs:1024-1064#MAX_AUDIT_BUFFER_BYTES] [src: file: backend/src/core/docs_write_filter.rs:1254-1369#audit_docs_writes]
 
 The audit never restores, deletes, stages or commits files. A change observed
 during the step may have been written concurrently by a person or another
@@ -92,7 +109,7 @@ the step, clear its condition action and stop normal workflow continuation.
 The persisted step output names the paths and detection reasons without
 copying suspected credentials. Files and index entries remain available for
 inspection. An incomplete snapshot prevents the agent launch; an incomplete
-post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:44-53#fail_document_audit] [src: file: backend/src/workflows/runner.rs:2919-2926#preparation_error] [src: file: backend/src/workflows/runner.rs:3117-3184#audit_docs_writes]
+post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:44-53#fail_document_audit] [src: file: backend/src/workflows/runner.rs:2919-2926#preparation_error] [src: file: backend/src/workflows/runner.rs:3117-3184#audit_docs_writes_asking_upstream]
 
 Explicit failure compensation and workspace hooks keep their existing
 behavior. This audit is a post-step check, not a sandbox: it cannot undo an

@@ -600,7 +600,11 @@ fn files_that_only_run_git_on_a_worktree_never_use_a_plain_git_command() {
 #[test]
 fn the_functions_that_run_git_on_a_worktree_never_use_a_plain_git_command() {
     let lists: [(&str, &[&str]); 6] = [
-        ("core/docs_write_filter.rs", &["document_paths"]),
+        // KT-2280 — the project's place in its repository is read in the worktree.
+        (
+            "core/docs_write_filter.rs",
+            &["document_paths", "project_prefix"],
+        ),
         // KT-2115 — the delivery facts are read in the worker's worktree.
         ("api/orchestration.rs", &["delivery_git_facts_from_repo"]),
         // KT-1727 — a lane's HEAD, cleanliness and untracked files before a seed clone.

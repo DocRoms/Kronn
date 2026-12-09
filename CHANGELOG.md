@@ -344,12 +344,17 @@ Release notes for 0.9.3 and earlier are available in the
   fails `develop` or `relecture` when it overlaps a sensitive value.
 - Artifacts: a sub-workflow child stays out of an Artifact's run feed, as in
   the bell: its Gate shows through its parent.
-- Docs audit: a committed `.env*` file no longer counts as a secret. Its
-  public defaults (`URLS_BASE=local.example.test`) made the post-step audit
-  reject any document citing them. A `.env*` file is skipped only when it is
-  byte-identical to the blob `HEAD` records at its path; edited, skip-worktree,
-  assume-unchanged, untracked or ignored (`.env.local`), it is scanned, and
-  outside a Git repository every sensitive file is.
+- Docs audit: a `.env*` default that the project's remote publishes no longer
+  counts as a secret. Its public defaults (`URLS_BASE=local.example.test`) made
+  the post-step audit reject any document citing them.
+  - A value is forgotten only when the remote publishes it in the same file, at
+    one of its tips. The tips are read from Kronn's private upstream mirror,
+    never from a ref of the checkout.
+  - The same value held by another sensitive file stays known.
+  - A key or credentials file is never forgotten, even when its name starts with
+    `.env`.
+  - A project without a `repo_url`, or whose remote cannot be fetched, keeps
+    every `.env*` value known.
 
 - Workflows: a TaskBoard step in a workflow with a project works in its run's
   project (KT-2210). `add` creates the task there and `discuss` opens its

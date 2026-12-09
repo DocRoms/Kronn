@@ -2188,9 +2188,10 @@ async fn execute_run_body(
     // .ssh/credentials. Cheap (only reads small files), happens once per
     // run, results reused across every Agent step audit. Empty when the
     // run has no project (Notify-only / ApiCall-only workflows).
-    // Off the async runtime: the walk spawns git per `.env*` file.
+    // Off the async runtime: the walk reads every sensitive file. A scan that
+    // did not finish fails each step's document audit.
     let sensitive_substrings = std::sync::Arc::new(if work_dir.is_empty() {
-        crate::core::docs_write_filter::SensitiveSubstrings::new()
+        Ok(crate::core::docs_write_filter::SensitiveSubstrings::new())
     } else {
         scan_sensitive_files_blocking(std::path::PathBuf::from(&work_dir), "run start").await
     });
@@ -2875,13 +2876,14 @@ async fn execute_run_body(
                     // Observe documents before launch, including dirty/indexed
                     // content. A failed snapshot refuses the launch rather than
                     // guessing which writes belong to this step afterwards.
-                    let docs_before = if hydration.is_ok() && !work_dir.is_empty() {
+                    let mut docs_before = if hydration.is_ok() && !work_dir.is_empty() {
                         let root = std::path::Path::new(&work_dir);
                         let snapshot =
                             crate::core::docs_write_filter::snapshot_docs(root).await;
                         match snapshot {
                             // The remote is asked only when there is a document
-                            // to compare with it.
+                            // to compare with it; the audit asks it later for an
+                            // `.env*` value it would reject (KT-2280).
                             Ok(mut snapshot) if snapshot.has_documents() => {
                                 let upstream = docs_upstream_tips(
                                     &state.db,
@@ -3162,21 +3164,30 @@ async fn execute_run_body(
                         // Never restore/delete observed writes: another process
                         // may have authored them. Reject the step instead, while
                         // preserving all content and the original agent outcome.
-                        if let Ok(Some(before)) = &docs_before {
+                        if let Ok(Some(before)) = &mut docs_before {
                             // Scanned again: a sensitive file can appear
                             // during the run (a hook, the step itself).
-                            let mut sensitive = scan_sensitive_files_blocking(
+                            let scanned = scan_sensitive_files_blocking(
                                 std::path::PathBuf::from(&work_dir),
                                 "step audit",
                             )
                             .await;
-                            sensitive.extend_from(sensitive_substrings.as_ref());
-                            let audit = crate::core::docs_write_filter::audit_docs_writes(
-                                std::path::Path::new(&work_dir),
-                                &sensitive,
-                                before,
-                            )
-                            .await;
+                            let project =
+                                run.project_id.as_deref().or(workflow.project_id.as_deref());
+                            let audit = match (scanned, sensitive_substrings.as_ref()) {
+                                (Ok(mut sensitive), Ok(at_start)) => {
+                                    sensitive.extend_from(at_start);
+                                    crate::core::docs_write_filter::audit_docs_writes_asking_upstream(
+                                        std::path::Path::new(&work_dir),
+                                        &sensitive,
+                                        before,
+                                        || docs_upstream_tips(&state.db, &run.id, project),
+                                    )
+                                    .await
+                                }
+                                (Err(error), _) => Err(error),
+                                (_, Err(error)) => Err(error.clone()),
+                            };
                             match audit {
                                 Ok(audit) => {
                                     let rejections = &audit.rejections;
@@ -5618,27 +5629,24 @@ fn interrupted_step_tokens(step_type: &StepType) -> Option<u64> {
     }
 }
 
-/// The sensitive-file walk spawns git per `.env*` file (a key or credentials
-/// file never reaches git), so it runs off the async runtime. A task that panicked or was cancelled leaves the audit with no
-/// known secrets: that is logged, never silent.
+/// The sensitive-file walk reads every sensitive file, so it runs off the async
+/// runtime. A task that panicked or was cancelled knows no secret: the caller
+/// fails the document audit rather than run it without them.
 async fn scan_sensitive_files_blocking(
     root: std::path::PathBuf,
     when: &'static str,
-) -> crate::core::docs_write_filter::SensitiveSubstrings {
-    match tokio::task::spawn_blocking(move || {
+) -> Result<crate::core::docs_write_filter::SensitiveSubstrings, String> {
+    tokio::task::spawn_blocking(move || {
         crate::core::docs_write_filter::scan_sensitive_files(&root)
     })
     .await
-    {
-        Ok(found) => found,
-        Err(error) => {
-            tracing::warn!(
-                target: "kronn::docs_write_filter",
-                "Sensitive-file scan at {when} did not finish ({error}); the document audit runs without those values"
-            );
-            Default::default()
-        }
-    }
+    .map_err(|error| {
+        tracing::warn!(
+            target: "kronn::docs_write_filter",
+            "Sensitive-file scan at {when} did not finish ({error}); the document audit fails"
+        );
+        format!("The sensitive-file scan at {when} did not finish ({error}): documents were not audited")
+    })
 }
 
 /// How long the tips fetched for a run stay valid: its Agent steps follow one

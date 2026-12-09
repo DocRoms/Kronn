@@ -30,7 +30,7 @@
 //!    any matching substring (≥ 12 chars) is rejected — catches the
 //!    "agent grepped my .env then wrote a doc about it" failure mode.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Hard size cap for an entry. A memory fact rarely exceeds 2 KB; 8 KB
@@ -322,6 +322,7 @@ fn mixes_digits_and_letters(s: &str) -> bool {
 /// of substrings we're tracking — typically a few hundred lines of env /
 /// pem). The "Bloom" naming references the design intent of "fast
 /// substring presence check at scale", in case we later swap impl.
+#[derive(Clone)]
 pub struct SensitiveSubstrings {
     /// Map: substring → file it came from. The substring is the value
     /// part of an `KEY=VALUE` line, the body of a PEM block, etc.
@@ -353,6 +354,49 @@ fn reads_as_a_value(shared: &[u8]) -> bool {
     seen.iter().filter(|seen| **seen).count() >= 6 && (mixed || case_changes >= 8)
 }
 
+/// Every 32-character window of the long runs of `text`, hashed into `windows`.
+fn index_windows(windows: &mut HashSet<u64>, text: &str) {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    for end in 0..=bytes.len() {
+        if bytes.get(end).is_some_and(|&b| is_token_char(b as char)) {
+            continue;
+        }
+        if end - start >= HIGH_ENTROPY_MIN_LEN {
+            for window in bytes[start..end].windows(HIGH_ENTROPY_MIN_LEN) {
+                windows.insert(window_hash(window));
+            }
+        }
+        start = end + 1;
+    }
+}
+
+/// Whether the file `rel` (relative to the project, `name` its last part) holds a key
+/// or credentials: read by the scan, never forgotten, even published. Any letter case:
+/// a case-insensitive disk opens `.env.KEY` as `.env.key`.
+fn holds_key_or_credentials(rel: &str, name: &str) -> bool {
+    let (rel, name) = (rel.to_ascii_lowercase(), name.to_ascii_lowercase());
+    name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name.ends_with(".keys")
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || name.starts_with("credentials")
+        || rel.contains(".aws/")
+        || rel.contains(".ssh/")
+}
+
+/// Whether the sensitive file `source` (a path relative to the project) is a `.env*`
+/// that holds no key: only those can be published defaults.
+fn is_env_file(source: &str) -> bool {
+    let name = source.rsplit('/').next().unwrap_or(source);
+    is_env_name(name) && !holds_key_or_credentials(source, name)
+}
+
+fn is_env_name(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with(".env")
+}
+
 fn window_hash(window: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -371,20 +415,125 @@ impl SensitiveSubstrings {
 
     /// Track the text of a sensitive file.
     fn add_text(&mut self, text: String, source: &str) {
-        let bytes = text.as_bytes();
-        let mut start = 0;
-        for end in 0..=bytes.len() {
-            if bytes.get(end).is_some_and(|&b| is_token_char(b as char)) {
+        index_windows(&mut self.windows, &text);
+        self.texts.push((text, source.to_string()));
+    }
+
+    /// Track what the sensitive file `source` holds: its long runs, whatever the syntax
+    /// or the encoding around them, and the value of each `KEY=VALUE` line (or the line).
+    fn add_file(&mut self, bytes: &[u8], source: &str) {
+        if bytes.len() <= MAX_SENSITIVE_FILE_BYTES {
+            for text in sensitive_texts(bytes) {
+                self.add_text(text, source);
+            }
+        }
+        let Ok(content) = std::str::from_utf8(bytes) else {
+            return;
+        };
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            if end - start >= HIGH_ENTROPY_MIN_LEN {
-                for window in bytes[start..end].windows(HIGH_ENTROPY_MIN_LEN) {
-                    self.windows.insert(window_hash(window));
+            // KEY=VALUE — keep VALUE.
+            if let Some((_k, v)) = trimmed.split_once('=') {
+                let v = v.trim_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace());
+                if v.len() >= BLOOM_MIN_SUBSTRING_LEN {
+                    self.add(v, source);
+                    continue;
                 }
             }
-            start = end + 1;
+            // Otherwise, keep the raw line if long enough.
+            if trimmed.len() >= BLOOM_MIN_SUBSTRING_LEN {
+                self.add(trimmed, source);
+            }
         }
-        self.texts.push((text, source.to_string()));
+    }
+
+    /// Whether a `.env*` file is among the sources: only those can be published defaults.
+    pub fn names_env_file(&self) -> bool {
+        self.entries
+            .iter()
+            .chain(&self.texts)
+            .any(|(_, source)| is_env_file(source))
+    }
+
+    /// Forget what a `.env*` file holds as it is published at a tip of the project's
+    /// remote (KT-2280): already public, quoting it leaks nothing. The blobs are read
+    /// from Kronn's private mirror, never from a ref of the worktree, which the worker
+    /// moves at will. Nothing is forgotten when the project's place in its repository
+    /// cannot be read.
+    pub fn forget_published(&mut self, worktree: &Path, upstream: &UpstreamTips) {
+        let sources: std::collections::BTreeSet<String> = self
+            .entries
+            .iter()
+            .chain(&self.texts)
+            .filter(|(_, source)| is_env_file(source))
+            .map(|(_, source)| source.clone())
+            .collect();
+        if sources.is_empty() || upstream.tips.is_empty() {
+            return;
+        }
+        let sources: Vec<String> = sources.into_iter().collect();
+        let Some(prefix) = project_prefix(worktree) else {
+            return;
+        };
+        // Judged at the path read too: a project under `.ssh/` would read a key file.
+        let (sources, paths): (Vec<String>, Vec<String>) = sources
+            .into_iter()
+            .map(|source| {
+                let path = format!("{prefix}{source}");
+                (source, path)
+            })
+            .filter(|(_, path)| is_env_file(path))
+            .unzip();
+        if sources.is_empty() {
+            return;
+        }
+        let mut published: Vec<SensitiveSubstrings> =
+            sources.iter().map(|_| SensitiveSubstrings::new()).collect();
+        // One read per tip, whatever the number of sources; a blob larger than a
+        // sensitive file is left out, its values then stay known.
+        for tip in &upstream.tips {
+            blobs_at_commit(
+                &upstream.mirror,
+                tip,
+                &paths,
+                MAX_SENSITIVE_FILE_BYTES,
+                &mut |at, blob| published[at].add_file(blob, &sources[at]),
+            );
+        }
+        // Per source, the windows of what it publishes: a local copy that differs keeps
+        // its own runs, not the published ones it still holds.
+        let mut public_windows: HashMap<String, HashSet<u64>> = HashMap::new();
+        for (source, published) in sources.into_iter().zip(published) {
+            if published.entries.is_empty() && published.texts.is_empty() {
+                continue;
+            }
+            {
+                let values: HashSet<&str> =
+                    published.entries.iter().map(|(v, _)| v.as_str()).collect();
+                let texts: HashSet<&str> =
+                    published.texts.iter().map(|(t, _)| t.as_str()).collect();
+                self.entries
+                    .retain(|(value, from)| *from != source || !values.contains(value.as_str()));
+                self.texts
+                    .retain(|(text, from)| *from != source || !texts.contains(text.as_str()));
+            }
+            public_windows.insert(source, published.windows);
+        }
+        if public_windows.is_empty() {
+            return;
+        }
+        self.windows.clear();
+        for (text, source) in &self.texts {
+            let mut own = HashSet::new();
+            index_windows(&mut own, text);
+            if let Some(public) = public_windows.get(source) {
+                own.retain(|window| !public.contains(window));
+            }
+            self.windows.extend(own);
+        }
     }
 
     /// The sensitive file sharing with `content` a stretch that reads as a
@@ -437,30 +586,33 @@ impl SensitiveSubstrings {
         None
     }
 
-    /// Everything `other` tracks, added to this.
+    /// Everything `other` tracks, added to this. A value two files hold is kept for
+    /// each: a published `.env*` forgets its own copy only (KT-2280).
     pub fn extend_from(&mut self, other: &SensitiveSubstrings) {
-        let known: HashSet<&str> = self.entries.iter().map(|(sub, _)| sub.as_str()).collect();
-        let new: Vec<(String, String)> = other
-            .entries
-            .iter()
-            .filter(|(sub, _)| !known.contains(sub.as_str()))
-            .cloned()
-            .collect();
-        self.entries.extend(new);
-        let known: HashSet<&str> = self.texts.iter().map(|(text, _)| text.as_str()).collect();
-        let new: Vec<(String, String)> = other
-            .texts
-            .iter()
-            .filter(|(text, _)| !known.contains(text.as_str()))
-            .cloned()
-            .collect();
-        self.texts.extend(new);
+        fn missing(
+            known: &[(String, String)],
+            other: &[(String, String)],
+        ) -> Vec<(String, String)> {
+            let known: HashSet<(&str, &str)> = known
+                .iter()
+                .map(|(value, source)| (value.as_str(), source.as_str()))
+                .collect();
+            other
+                .iter()
+                .filter(|(value, source)| !known.contains(&(value.as_str(), source.as_str())))
+                .cloned()
+                .collect()
+        }
+        let entries = missing(&self.entries, &other.entries);
+        self.entries.extend(entries);
+        let texts = missing(&self.texts, &other.texts);
+        self.texts.extend(texts);
         self.windows.extend(&other.windows);
     }
 
     /// Add a substring associated with a source path.
     pub fn add(&mut self, substring: impl Into<String>, source: impl Into<String>) {
-        let s = substring.into();
+        let (s, source) = (substring.into(), source.into());
         if s.len() < BLOOM_MIN_SUBSTRING_LEN {
             return; // ignore short tokens — too false-positive-prone
         }
@@ -469,11 +621,11 @@ impl SensitiveSubstrings {
             .iter()
             .rev()
             .take(DEDUP_WINDOW)
-            .any(|(known, _)| *known == s)
+            .any(|(known, from)| *known == s && *from == source)
         {
             return;
         }
-        self.entries.push((s, source.into()));
+        self.entries.push((s, source));
     }
 
     /// Check if `content` contains any tracked sensitive substring.
@@ -511,66 +663,33 @@ impl Default for SensitiveSubstrings {
 /// calls this once per run start; the resulting `SensitiveSubstrings`
 /// is reused across all docs/ writes within that run.
 ///
-/// Targets : `.env*`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, plus
+/// Targets : `.env*`, `*.pem`, `*.key`, `*.keys`, `id_rsa*`, `credentials*`, plus
 /// known credential paths (`.aws/credentials`, `.ssh/config`, etc.). We
 /// extract the VALUE side of `KEY=VALUE` lines (env-style), the body of
 /// PEM blocks, and any line ≥ `BLOOM_MIN_SUBSTRING_LEN` chars in raw
 /// credential files.
 pub fn scan_sensitive_files(worktree: &Path) -> SensitiveSubstrings {
     let mut subs = SensitiveSubstrings::new();
-    let mut visited: HashSet<std::path::PathBuf> = HashSet::new();
 
-    walk_worktree(worktree, &mut visited, &mut |path: &Path| {
+    walk_worktree(worktree, &mut |path: &Path| {
         let rel = path
             .strip_prefix(worktree)
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let is_sensitive = name.starts_with(".env")
-            || name.ends_with(".pem")
-            || name.ends_with(".key")
-            || name.starts_with("id_rsa")
-            || name.starts_with("id_ed25519")
-            || name.starts_with("credentials")
-            || rel.contains(".aws/")
-            || rel.contains(".ssh/");
-        // A `.env*` identical to its `HEAD` blob (Symfony's defaults, a
-        // hostname) is already in the repository the documents live in:
-        // quoting it leaks nothing. A committed key or credentials file is
-        // no such default: it stays scanned.
-        if !is_sensitive || (name.starts_with(".env") && matches_head(worktree, &rel)) {
+        let is_sensitive = is_env_name(name) || holds_key_or_credentials(&rel, name);
+        // Every sensitive file is read, a `.env*` too: a default it shares with the
+        // project's remote is forgotten at audit time, against the remote's own tips
+        // (`forget_published`), never against a HEAD the worker can move (KT-2280).
+        if !is_sensitive {
             return;
         }
         // Whatever the syntax or the encoding around it, a long run of a
         // sensitive file is a known secret: the audit only warns of the
         // runs it finds in none of them.
         if let Ok(bytes) = std::fs::read(path) {
-            if bytes.len() <= MAX_SENSITIVE_FILE_BYTES {
-                for text in sensitive_texts(&bytes) {
-                    subs.add_text(text, &rel);
-                }
-            }
-        }
-        if let Ok(content) = std::fs::read_to_string(path) {
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() || trimmed.starts_with('#') {
-                    continue;
-                }
-                // KEY=VALUE — keep VALUE.
-                if let Some((_k, v)) = trimmed.split_once('=') {
-                    let v = v.trim_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace());
-                    if v.len() >= BLOOM_MIN_SUBSTRING_LEN {
-                        subs.add(v, &rel);
-                        continue;
-                    }
-                }
-                // Otherwise, keep the raw line if long enough.
-                if trimmed.len() >= BLOOM_MIN_SUBSTRING_LEN {
-                    subs.add(trimmed, &rel);
-                }
-            }
+            subs.add_file(&bytes, &rel);
         }
     });
 
@@ -589,6 +708,8 @@ pub struct DocsSnapshot {
     /// directory, so nothing the repository holds can say what is upstream.
     /// Empty when no tip was given: the mirror is not available (fail closed).
     upstream: std::collections::BTreeMap<std::path::PathBuf, HashSet<[u8; 32]>>,
+    /// Those tips, for the `.env*` defaults the audit forgets (KT-2280).
+    upstream_tips: Option<UpstreamTips>,
 }
 
 struct FileSnapshot {
@@ -644,8 +765,17 @@ fn mirror_git(mirror: &Path) -> std::process::Command {
     cmd
 }
 
+/// Where the project `worktree` sits in its repository: `sub/`, or empty at its
+/// root. Paths relative to the project are prefixed with it to read the mirror.
+/// `None` when the worktree is refused or git cannot tell.
+fn project_prefix(worktree: &Path) -> Option<String> {
+    let out = crate::core::lane_git::git_output(worktree, &["rev-parse", "--show-prefix"])?;
+    let prefix = String::from_utf8(out).ok()?;
+    Some(prefix.trim_end_matches(['\n', '\r']).to_string())
+}
+
 /// The lines each document holds at the tips of `upstream`, read from the
-/// private mirror's objects.
+/// private mirror's objects at the project's own place in the repository.
 fn upstream_lines(
     worktree: &Path,
     upstream: &UpstreamTips,
@@ -653,14 +783,25 @@ fn upstream_lines(
 ) -> std::collections::BTreeMap<std::path::PathBuf, HashSet<[u8; 32]>> {
     let mut merged: std::collections::BTreeMap<std::path::PathBuf, HashSet<[u8; 32]>> =
         std::collections::BTreeMap::new();
+    if upstream.tips.is_empty() {
+        return merged;
+    }
+    let Some(prefix) = project_prefix(worktree) else {
+        return merged;
+    };
     for tip in &upstream.tips {
         // Documents the tip holds and the checkout does not yet: a step that
         // rebases brings them in.
         let mut wanted = paths.to_vec();
-        wanted.extend(upstream_document_paths(worktree, &upstream.mirror, tip));
+        wanted.extend(upstream_document_paths(
+            worktree,
+            &upstream.mirror,
+            tip,
+            &prefix,
+        ));
         wanted.sort();
         wanted.dedup();
-        for (path, lines) in lines_at_commit(&upstream.mirror, tip, &wanted) {
+        for (path, lines) in lines_at_commit(&upstream.mirror, tip, &prefix, &wanted) {
             merged.entry(path).or_default().extend(lines);
         }
     }
@@ -725,15 +866,21 @@ fn added_pem_body_line(text: &str, before: &HashSet<[u8; 32]>) -> Option<usize> 
 }
 
 /// The documents of the project's docs directory that commit `tip` holds,
-/// under the same rules as [`document_paths`]. Empty when they cannot be listed.
-fn upstream_document_paths(worktree: &Path, mirror: &Path, tip: &str) -> Vec<std::path::PathBuf> {
+/// relative to the project (`prefix` its place in the repository), under the
+/// same rules as [`document_paths`]. Empty when they cannot be listed.
+fn upstream_document_paths(
+    worktree: &Path,
+    mirror: &Path,
+    tip: &str,
+    prefix: &str,
+) -> Vec<std::path::PathBuf> {
     let docs_dir = crate::core::scanner::detect_docs_dir(worktree);
     let Ok(docs_rel) = docs_dir.strip_prefix(worktree) else {
         return Vec::new();
     };
     let Ok(output) = mirror_git(mirror)
         .args(["ls-tree", "-r", "-z", "--name-only", tip, "--"])
-        .arg(docs_rel)
+        .arg(Path::new(prefix).join(docs_rel))
         .env("LC_ALL", "C")
         .output()
     else {
@@ -747,6 +894,7 @@ fn upstream_document_paths(worktree: &Path, mirror: &Path, tip: &str) -> Vec<std
         .split(|byte| *byte == 0)
         .filter(|raw| !raw.is_empty())
         .filter_map(|raw| native_document_path(raw).ok())
+        .filter_map(|path| Some(path.strip_prefix(prefix).ok()?.to_path_buf()))
         .filter(|path| {
             path.starts_with(docs_rel)
                 && path
@@ -760,23 +908,59 @@ fn upstream_document_paths(worktree: &Path, mirror: &Path, tip: &str) -> Vec<std
         .collect()
 }
 
-/// Fingerprints of the lines each of `paths` holds at commit `tip` of the
-/// private repository `mirror`, in one `cat-file --batch` run. A document missing at `tip`, unreadable or larger
-/// than the audit buffer is left out.
+/// Fingerprints of the lines each of `paths` (relative to the project, `prefix`
+/// its place in the repository) holds at commit `tip` of the private repository
+/// `mirror`. A document missing at `tip`, unreadable or larger than the audit
+/// buffer is left out.
 fn lines_at_commit(
     mirror: &Path,
     tip: &str,
+    prefix: &str,
     paths: &[std::path::PathBuf],
 ) -> std::collections::BTreeMap<std::path::PathBuf, HashSet<[u8; 32]>> {
-    use std::io::{BufRead, Read, Write};
     let mut found = std::collections::BTreeMap::new();
-    let names: Vec<(&std::path::PathBuf, String)> = paths
+    let named: Vec<(&std::path::PathBuf, String)> = paths
         .iter()
-        .filter_map(|path| Some((path, path.to_str()?.replace('\\', "/"))))
-        .filter(|(_, name)| !name.contains('\n'))
+        .filter_map(|path| {
+            Some((
+                path,
+                format!("{prefix}{}", path.to_str()?.replace('\\', "/")),
+            ))
+        })
         .collect();
-    if names.is_empty() {
-        return found;
+    let names: Vec<String> = named.iter().map(|(_, name)| name.clone()).collect();
+    blobs_at_commit(
+        mirror,
+        tip,
+        &names,
+        MAX_AUDIT_BUFFER_BYTES,
+        &mut |at, body| {
+            found.insert(
+                named[at].0.clone(),
+                line_fingerprints(document_text(body).as_ref()),
+            );
+        },
+    );
+    found
+}
+
+/// Each blob commit `tip` of the private repository `mirror` records at one of
+/// `names`, handed to `found` with its index, in one `cat-file --batch` run. A name
+/// missing at `tip`, holding no blob, larger than `max_bytes` or holding a line feed,
+/// a carriage return (git drops a trailing one: another path) or a NUL is left out.
+fn blobs_at_commit(
+    mirror: &Path,
+    tip: &str,
+    names: &[String],
+    max_bytes: usize,
+    found: &mut dyn FnMut(usize, &[u8]),
+) {
+    use std::io::{BufRead, Read, Write};
+    let asked: Vec<usize> = (0..names.len())
+        .filter(|&at| !names[at].contains(['\n', '\r', '\0']))
+        .collect();
+    if asked.is_empty() {
+        return;
     }
     let Ok(mut child) = mirror_git(mirror)
         .args(["cat-file", "--batch"])
@@ -785,22 +969,22 @@ fn lines_at_commit(
         .stderr(std::process::Stdio::null())
         .spawn()
     else {
-        return found;
+        return;
     };
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
-        return found;
+        return;
     };
-    let requests: String = names
+    let requests: String = asked
         .iter()
-        .map(|(_, name)| format!("{tip}:{name}\n"))
+        .map(|&at| format!("{tip}:{}\n", names[at]))
         .collect();
     // Written from a thread: git answers while it reads, a full pipe would block.
     let writer = std::thread::spawn(move || {
         let _ = stdin.write_all(requests.as_bytes());
     });
     let mut reader = std::io::BufReader::new(stdout);
-    for (path, _) in &names {
+    for &at in &asked {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 {
             break;
@@ -813,27 +997,28 @@ fn lines_at_commit(
         let (Some(size), Some(kind)) = (size, kind) else {
             continue;
         };
-        if kind != "blob" || size > MAX_AUDIT_BUFFER_BYTES {
+        // The body and git's line feed; a size that overflows stops the reading.
+        let Some(framed) = size.checked_add(1) else {
+            break;
+        };
+        if kind != "blob" || size > max_bytes {
             let mut sink = std::io::sink();
-            if std::io::copy(&mut reader.by_ref().take(size as u64 + 1), &mut sink).is_err() {
+            // A short body leaves the answers out of step: stop reading them.
+            let drained = std::io::copy(&mut reader.by_ref().take(framed as u64), &mut sink);
+            if drained.ok() != Some(framed as u64) {
                 break;
             }
             continue;
         }
-        let mut body = vec![0u8; size + 1];
-        if reader.read_exact(&mut body).is_err() {
+        let mut body = vec![0u8; framed];
+        if reader.read_exact(&mut body).is_err() || body.pop() != Some(b'\n') {
             break;
         }
-        body.truncate(size);
-        found.insert(
-            (*path).clone(),
-            line_fingerprints(document_text(&body).as_ref()),
-        );
+        found(at, &body);
     }
     let _ = child.kill();
     let _ = child.wait();
     let _ = writer.join();
-    found
 }
 
 const MAX_AUDIT_BUFFER_BYTES: usize = 16 * 1024 * 1024;
@@ -1040,9 +1225,11 @@ impl DocsSnapshot {
     pub async fn read_upstream(&mut self, root: &Path, up: &UpstreamTips) -> Result<(), String> {
         let (root, up) = (root.to_path_buf(), up.clone());
         let paths: Vec<_> = self.files.keys().cloned().collect();
+        let tips = up.clone();
         self.upstream = tokio::task::spawn_blocking(move || upstream_lines(&root, &up, &paths))
             .await
             .map_err(|e| format!("Document snapshot interrupted: {e}"))?;
+        self.upstream_tips = Some(tips);
         Ok(())
     }
 }
@@ -1073,6 +1260,21 @@ pub async fn audit_docs_writes(
     sensitive: &SensitiveSubstrings,
     before: &DocsSnapshot,
 ) -> Result<DocsAudit, String> {
+    // KT-2280: a `.env*` value published at a tip of the remote is no secret.
+    let published;
+    let sensitive = match &before.upstream_tips {
+        Some(up) if sensitive.names_env_file() => {
+            let (mut known, root, up) = (sensitive.clone(), worktree.to_path_buf(), up.clone());
+            published = tokio::task::spawn_blocking(move || {
+                known.forget_published(&root, &up);
+                known
+            })
+            .await
+            .map_err(|e| format!("Published values read interrupted: {e}"))?;
+            &published
+        }
+        _ => sensitive,
+    };
     let mut audit = DocsAudit::default();
     let mut present = HashSet::new();
     let root = worktree.to_path_buf();
@@ -1181,6 +1383,35 @@ pub async fn audit_docs_writes(
     Ok(audit)
 }
 
+/// [`audit_docs_writes`], run again with the remote's tips when the snapshot has
+/// none and the audit rejects a value of a `.env*`: only the tips tell a published
+/// default from a secret (KT-2280). `tips` asks the remote then, not before.
+pub async fn audit_docs_writes_asking_upstream<F, Fut>(
+    worktree: &Path,
+    sensitive: &SensitiveSubstrings,
+    before: &mut DocsSnapshot,
+    tips: F,
+) -> Result<DocsAudit, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Option<UpstreamTips>>,
+{
+    let audit = audit_docs_writes(worktree, sensitive, before).await?;
+    let rejects_an_env_value = audit.rejections.iter().any(|(_, reason)| {
+        matches!(reason, SecretRejection::SensitiveFileSubstring { source, .. } if is_env_file(source))
+    });
+    if before.upstream_tips.is_some() || !rejects_an_env_value {
+        return Ok(audit);
+    }
+    match tips().await {
+        Some(up) => {
+            before.upstream_tips = Some(up);
+            audit_docs_writes(worktree, sensitive, before).await
+        }
+        None => Ok(audit),
+    }
+}
+
 /// The text of a document as its reader sees it: a byte-order mark and NUL
 /// bytes dropped (UTF-16), bytes that are no UTF-8 replaced. Lines keep
 /// their numbers. No document is set aside as binary: what tells text from
@@ -1197,36 +1428,39 @@ fn document_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     text
 }
 
-/// Whether `rel` (relative to `worktree`) holds, byte for byte, the blob
-/// that `HEAD` records at that path: its content is then published with the
-/// repository. The blob is read raw (`cat-file blob`, no filters) through
-/// [`crate::core::cmd::agent_git_output`] (drivers off, bounded in time), so
-/// a skip-worktree or assume-unchanged file, or one a clean filter rewrites
-/// (git-crypt: ciphertext in `HEAD`, plaintext on disk), differs and is
-/// scanned. `false` outside a repository or when git fails.
-fn matches_head(worktree: &Path, rel: &str) -> bool {
-    let Ok(bytes) = std::fs::read(worktree.join(rel)) else {
-        return false;
-    };
-    // `./` resolves against the project, which may be a subdirectory of the
-    // repository, not against the repository root.
-    let spec = format!("HEAD:./{rel}");
-    crate::core::cmd::agent_git_output(worktree, &["cat-file", "blob", &spec], &[])
-        .is_some_and(|blob| blob == bytes)
-}
-
 /// Recursively walk a directory, calling `cb` on each FILE. Skips
 /// `.git/`, `node_modules/`, `target/`, `vendor/` to keep scanning
 /// fast on large repos.
-fn walk_worktree(dir: &Path, visited: &mut HashSet<std::path::PathBuf>, cb: &mut dyn FnMut(&Path)) {
-    if !visited.insert(dir.to_path_buf()) {
+/// Every real directory before a linked one: a directory both reach is named by its
+/// own path, whatever order the entries come in.
+fn walk_worktree(root: &Path, cb: &mut dyn FnMut(&Path)) {
+    let mut visited = HashSet::new();
+    let mut links = std::collections::VecDeque::new();
+    walk_directory(root, &mut visited, &mut links, cb);
+    while let Some(link) = links.pop_front() {
+        walk_directory(&link, &mut visited, &mut links, cb);
+    }
+}
+
+fn walk_directory(
+    dir: &Path,
+    visited: &mut HashSet<std::path::PathBuf>,
+    links: &mut std::collections::VecDeque<std::path::PathBuf>,
+    cb: &mut dyn FnMut(&Path),
+) {
+    // Walked once whatever the path: two links to `.` would name it under ever longer ones.
+    let Ok(real) = dir.canonicalize() else {
+        return;
+    };
+    if !visited.insert(real) {
         return;
     }
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
     };
-    for entry in entries.flatten() {
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if matches!(
@@ -1236,7 +1470,11 @@ fn walk_worktree(dir: &Path, visited: &mut HashSet<std::path::PathBuf>, cb: &mut
             continue;
         }
         if path.is_dir() {
-            walk_worktree(&path, visited, cb);
+            if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                links.push_back(path);
+            } else {
+                walk_directory(&path, visited, links, cb);
+            }
         } else if path.is_file() {
             cb(&path);
         }
@@ -2338,62 +2576,160 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn scan_skips_a_committed_env_but_not_a_local_change() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let root = tmp.path();
-        fixture_git(root, &["init", "-q"]);
-        std::fs::write(root.join(".env"), "URLS_BASE=local.example.test\n").unwrap();
-        fixture_git(root, &["add", ".env"]);
-        fixture_git(root, &["commit", "-q", "-m", "fixture"]);
-        let doc = "Register from `local.example.test` and the mail lands elsewhere.";
-        assert_eq!(check_docs_write(doc, &scan_sensitive_files(root)), Ok(()));
+    /// What a document may not quote after the scan of `root`, the values `remote`
+    /// publishes forgotten (KT-2280).
+    fn known_after(root: &Path, remote: Option<&UpstreamTips>) -> SensitiveSubstrings {
+        let mut known = scan_sensitive_files(root);
+        if let Some(remote) = remote {
+            known.forget_published(root, remote);
+        }
+        known
+    }
 
-        // Edited in place: the secret is no longer the published one.
-        std::fs::write(root.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
+    fn leaks(known: &SensitiveSubstrings, secret: &str) -> bool {
+        matches!(
+            check_docs_write(&format!("Note: {secret} here."), known),
+            Err(SecretRejection::SensitiveFileSubstring { .. })
+        )
+    }
+
+    /// A repo whose first commit holds `file` with `content`.
+    fn fixture_committed(root: &Path, file: &str, content: &str) {
+        fixture_git(root, &["init", "-q"]);
+        if let Some(parent) = Path::new(file).parent() {
+            std::fs::create_dir_all(root.join(parent)).unwrap();
+        }
+        std::fs::write(root.join(file), content).unwrap();
+        fixture_git(root, &["add", file]);
+        fixture_git(root, &["commit", "-q", "-m", "fixture"]);
+    }
+
+    #[test]
+    fn a_published_env_default_is_forgotten_but_not_a_local_value() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        fixture_committed(root, ".env", "URLS_BASE=local.example.test\n");
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        assert!(
+            leaks(&known_after(root, None), "local.example.test"),
+            "read"
+        );
+        assert!(!leaks(
+            &known_after(root, Some(&remote)),
+            "local.example.test"
+        ));
+
+        // The published line kept, a value added beside it and in another `.env*`.
+        std::fs::write(
+            root.join(".env"),
+            "URLS_BASE=local.example.test\nAPI_KEY=actuallySecretValue123\n",
+        )
+        .unwrap();
         std::fs::write(
             root.join(".env.local"),
             "DB_PASSWORD=anotherSecretValue456\n",
         )
         .unwrap();
-        let subs = scan_sensitive_files(root);
-        for leak in ["actuallySecretValue123", "anotherSecretValue456"] {
-            assert!(matches!(
-                check_docs_write(&format!("Note: {leak} here."), &subs),
-                Err(SecretRejection::SensitiveFileSubstring { .. })
-            ));
-        }
+        let known = known_after(root, Some(&remote));
+        assert!(!leaks(&known, "local.example.test"));
+        assert!(leaks(&known, "actuallySecretValue123"));
+        assert!(leaks(&known, "anotherSecretValue456"));
     }
 
-    fn leaks(root: &Path, secret: &str) -> bool {
-        matches!(
-            check_docs_write(
-                &format!("Note: {secret} here."),
-                &scan_sensitive_files(root)
-            ),
-            Err(SecretRejection::SensitiveFileSubstring { .. })
+    /// An `.ENV` is read and its published default forgotten like an `.env`: a
+    /// case-insensitive disk opens one as the other.
+    #[test]
+    fn an_uppercase_env_is_scanned_and_its_published_default_forgotten() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        fixture_committed(root, ".ENV", "URLS_BASE=local.example.test\n");
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        assert!(
+            leaks(&known_after(root, None), "local.example.test"),
+            "read"
+        );
+        assert!(!leaks(
+            &known_after(root, Some(&remote)),
+            "local.example.test"
+        ));
+        std::fs::write(
+            root.join(".ENV"),
+            "URLS_BASE=local.example.test\nAPI_KEY=actuallySecretValue123\n",
         )
+        .unwrap();
+        let known = known_after(root, Some(&remote));
+        assert!(!leaks(&known, "local.example.test"));
+        assert!(leaks(&known, "actuallySecretValue123"));
+    }
+
+    /// A long published run is forgotten from a local copy that differs, whole
+    /// or in part; what the copy adds is not.
+    #[test]
+    fn a_long_published_run_is_forgotten_from_a_copy_that_differs() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        let published = "Xq7Lm2Pv9Rt4Wz8Kb3Nc6Hd1Fg5Js0Ya";
+        fixture_committed(root, ".env", &format!("SAMPLE_TOKEN={published}Ue\n"));
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let added = "Pf4Kd8Ws2Lq6Zm0Xr3Vb7Nt1Hc5Gy9Ja";
+        std::fs::write(
+            root.join(".env"),
+            format!("SAMPLE_TOKEN={published}Ue\nLOCAL_TOKEN={added}Qo\n"),
+        )
+        .unwrap();
+        let known = known_after(root, Some(&remote));
+        assert!(!leaks(&known, &format!("{published}Ue")));
+        assert!(!leaks(&known, published), "a part of the published run");
+        assert!(leaks(&known, added), "a part of the added run");
+        assert!(leaks(&known_after(root, None), published));
+    }
+
+    /// The worker commits an `.env` and moves its branch and remote-tracking refs:
+    /// none of them is a tip of the remote, the value stays known.
+    #[test]
+    fn a_worker_commit_or_ref_never_publishes_an_env() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        fixture_committed(root, "README.md", "# Project\n");
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        std::fs::write(root.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
+        fixture_git(root, &["add", ".env"]);
+        fixture_git(root, &["commit", "-q", "-m", "worker"]);
+        for name in [
+            "refs/remotes/origin/main",
+            "refs/remotes/origin/HEAD",
+            "refs/upstream/default",
+        ] {
+            fixture_git(root, &["update-ref", name, "HEAD"]);
+        }
+        assert!(fixture_git(root, &["status", "--porcelain"]).is_empty());
+        assert!(leaks(
+            &known_after(root, Some(&remote)),
+            "actuallySecretValue123"
+        ));
     }
 
     #[test]
-    fn scan_reads_a_skip_worktree_or_assume_unchanged_env() {
+    fn a_skip_worktree_or_assume_unchanged_env_keeps_its_local_value() {
         for flag in ["--skip-worktree", "--assume-unchanged"] {
-            let tmp = tempfile::TempDir::new().unwrap();
+            let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             let root = tmp.path();
-            fixture_git(root, &["init", "-q"]);
-            std::fs::write(root.join(".env"), "API_KEY=publishedPlaceholder1\n").unwrap();
-            fixture_git(root, &["add", ".env"]);
-            fixture_git(root, &["commit", "-q", "-m", "fixture"]);
+            fixture_committed(root, ".env", "API_KEY=publishedPlaceholder1\n");
+            let remote = fixture_remote(root, "HEAD", scratch.path());
             fixture_git(root, &["update-index", flag, ".env"]);
             std::fs::write(root.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
             assert!(fixture_git(root, &["diff", "--name-only", "HEAD"]).is_empty());
-            assert!(leaks(root, "actuallySecretValue123"), "{flag}");
+            assert!(
+                leaks(&known_after(root, Some(&remote)), "actuallySecretValue123"),
+                "{flag}"
+            );
         }
     }
 
+    /// The published blob holds what a clean filter wrote, the checkout the plaintext.
     #[test]
-    fn scan_reads_an_env_that_a_clean_filter_rewrites() {
-        let tmp = tempfile::TempDir::new().unwrap();
+    fn an_env_that_a_clean_filter_rewrites_keeps_its_local_value() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let root = tmp.path();
         fixture_git(root, &["init", "-q"]);
         fixture_git(
@@ -2408,38 +2744,324 @@ mod tests {
         std::fs::write(root.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
         fixture_git(root, &["add", ".gitattributes", ".env"]);
         fixture_git(root, &["commit", "-q", "-m", "fixture"]);
-        // `HEAD` holds the ciphertext, the worktree the plaintext.
+        let remote = fixture_remote(root, "HEAD", scratch.path());
         assert!(fixture_git(root, &["diff", "--name-only", "HEAD"]).is_empty());
-        assert!(leaks(root, "actuallySecretValue123"));
+        assert!(leaks(
+            &known_after(root, Some(&remote)),
+            "actuallySecretValue123"
+        ));
     }
 
+    /// A `.env*` name does not make a key file a published default.
     #[test]
-    fn docs_scan_keeps_a_committed_key_or_credentials_file_identical_to_head() {
-        for file in ["id_rsa", "server.pem", "credentials.json"] {
-            let tmp = tempfile::TempDir::new().unwrap();
+    fn a_published_key_or_credentials_file_is_never_forgotten() {
+        for file in [
+            "id_rsa",
+            "server.pem",
+            "credentials.json",
+            ".env.pem",
+            ".env.key",
+            ".env.keys",
+            ".aws/.env",
+            ".ssh/.env",
+            ".env.KEY",
+            ".env.Pem",
+            ".AWS/.env",
+            "SERVER.PEM",
+        ] {
+            let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             let root = tmp.path();
-            fixture_git(root, &["init", "-q"]);
-            std::fs::write(root.join(file), "actuallySecretValue123\n").unwrap();
-            fixture_git(root, &["add", file]);
-            fixture_git(root, &["commit", "-q", "-m", "fixture"]);
-            assert!(fixture_git(root, &["diff", "--name-only", "HEAD"]).is_empty());
-            assert!(leaks(root, "actuallySecretValue123"), "{file}");
+            fixture_committed(root, file, "actuallySecretValue123\n");
+            let remote = fixture_remote(root, "HEAD", scratch.path());
+            assert!(
+                leaks(&known_after(root, Some(&remote)), "actuallySecretValue123"),
+                "{file}"
+            );
         }
     }
 
     #[test]
-    fn scan_of_a_subdirectory_project_compares_with_head_at_its_own_paths() {
-        let tmp = tempfile::TempDir::new().unwrap();
+    fn a_subdirectory_project_reads_the_published_env_at_its_own_path() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let root = tmp.path();
+        fixture_committed(root, "sub/.env", "URLS_BASE=local.example.test\n");
+        let remote = fixture_remote(root, "HEAD", scratch.path());
         let sub = root.join("sub");
-        std::fs::create_dir(&sub).unwrap();
-        fixture_git(root, &["init", "-q"]);
-        std::fs::write(sub.join(".env"), "URLS_BASE=local.example.test\n").unwrap();
-        fixture_git(root, &["add", "sub/.env"]);
-        fixture_git(root, &["commit", "-q", "-m", "fixture"]);
-        assert!(!leaks(&sub, "local.example.test"), "committed: skipped");
+        assert!(!leaks(
+            &known_after(&sub, Some(&remote)),
+            "local.example.test"
+        ));
         std::fs::write(sub.join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
-        assert!(leaks(&sub, "actuallySecretValue123"), "edited: scanned");
+        assert!(leaks(
+            &known_after(&sub, Some(&remote)),
+            "actuallySecretValue123"
+        ));
+        // A remote holding that `.env` at its root publishes no `sub/.env`.
+        let (flat, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fixture_committed(flat.path(), ".env", "URLS_BASE=local.example.test\n");
+        let elsewhere = fixture_remote(flat.path(), "HEAD", scratch.path());
+        std::fs::write(sub.join(".env"), "URLS_BASE=local.example.test\n").unwrap();
+        assert!(leaks(
+            &known_after(&sub, Some(&elsewhere)),
+            "local.example.test"
+        ));
+    }
+
+    /// The key-file rule reads the path in the repository: a project under `.ssh/`
+    /// publishes a key file, whatever its own `.env` name.
+    #[test]
+    fn a_project_under_a_key_directory_forgets_nothing() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        fixture_committed(root, ".ssh/app/.env", "API_KEY=actuallySecretValue123\n");
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let project = root.join(".ssh/app");
+        assert!(leaks(
+            &known_after(&project, Some(&remote)),
+            "actuallySecretValue123"
+        ));
+    }
+
+    #[test]
+    fn without_a_tip_nothing_is_forgotten() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        fixture_committed(root, ".env", "URLS_BASE=local.example.test\n");
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let none = UpstreamTips {
+            tips: Vec::new(),
+            ..remote
+        };
+        assert!(leaks(&known_after(root, Some(&none)), "local.example.test"));
+    }
+
+    /// Through the audit: the tips read before the step forget the published
+    /// default; without them (no `repo_url`, a failed fetch) it is rejected.
+    #[tokio::test]
+    async fn the_audit_forgets_a_published_default_only_with_the_tips() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        let path = fixture_guide_repo(root);
+        std::fs::write(root.join(".env"), "URLS_BASE=local.example.test\n").unwrap();
+        fixture_git(root, &["add", ".env"]);
+        fixture_git(root, &["commit", "-q", "-m", "defaults"]);
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        std::fs::write(
+            root.join(".env"),
+            "URLS_BASE=local.example.test\nAPI_KEY=actuallySecretValue123\n",
+        )
+        .unwrap();
+        let with_tips = snapshot_with_upstream(root, &remote).await;
+        let without = snapshot_docs(root).await.unwrap();
+        std::fs::write(
+            &path,
+            "# Guide\nOpen `local.example.test`.\nThe key is actuallySecretValue123.\n",
+        )
+        .unwrap();
+        let known = scan_sensitive_files(root);
+        let rejected_at = |audit: &DocsAudit| match audit.rejections.as_slice() {
+            [(_, SecretRejection::SensitiveFileSubstring { line, .. })] => *line,
+            other => panic!("{other:?}"),
+        };
+        let audit = audit_docs_writes(root, &known, &with_tips).await.unwrap();
+        assert_eq!(rejected_at(&audit), 3);
+        let audit = audit_docs_writes(root, &known, &without).await.unwrap();
+        assert_eq!(rejected_at(&audit), 2);
+    }
+
+    /// The published `.env` forgets its own copy of a value, never the copy a key file
+    /// or another `.env*` holds: whatever the order the files were read in, and after
+    /// the merge with what the run start knew of a file the step deleted.
+    #[test]
+    fn a_value_another_file_holds_stays_known_when_the_published_env_forgets_it() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        let value = "Xq7Lm2Pv9Rt4Wz8Kb3Nc6Hd1Fg5Js0Ya";
+        let content = format!("API_KEY={value}\n");
+        fixture_committed(root, ".env", &content);
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let read = |sources: &[&str]| {
+            let mut known = SensitiveSubstrings::new();
+            for source in sources {
+                known.add_file(content.as_bytes(), source);
+            }
+            known
+        };
+        for other in ["credentials.json", ".env.local"] {
+            for order in [[".env", other], [other, ".env"]] {
+                let mut known = read(&order);
+                known.forget_published(root, &remote);
+                assert!(leaks(&known, value), "{order:?}");
+                // The other file's text alone would reject it: its entry must stay too.
+                let held = |(v, s): &(String, String)| v == value && s == other;
+                assert!(known.entries.iter().any(held), "{order:?}");
+            }
+            let mut step = read(&[".env"]);
+            step.extend_from(&read(&[".env", other]));
+            step.forget_published(root, &remote);
+            assert!(leaks(&step, value), "{other} deleted during the step");
+        }
+        let mut alone = read(&[".env"]);
+        alone.forget_published(root, &remote);
+        assert!(!leaks(&alone, value));
+    }
+
+    /// One read answers every name: what is missing, too large, a directory or a name
+    /// with a line break or a NUL is left out, and the names after it are still read.
+    #[test]
+    fn blobs_at_commit_reads_each_blob_within_the_cap() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        fixture_committed(root, "big.txt", &"x".repeat(64));
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/small.txt"), "small\n").unwrap();
+        fixture_git(root, &["add", "dir"]);
+        fixture_git(root, &["commit", "-q", "-m", "more"]);
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let names = [
+            "big.txt",
+            "missing.txt",
+            "dir",
+            "a\nb",
+            "dir/small.txt\r",
+            // git would read the name up to the NUL: `dir/small.txt`.
+            "dir/small.txt\0",
+            "dir/small.txt",
+        ]
+        .map(String::from);
+        let mut found = Vec::new();
+        blobs_at_commit(
+            &remote.mirror,
+            &remote.tips[0],
+            &names,
+            32,
+            &mut |at, body| found.push((at, body.to_vec())),
+        );
+        assert_eq!(found, vec![(6, b"small\n".to_vec())]);
+    }
+
+    /// A snapshot without documents asked the remote nothing: the audit asks it once,
+    /// for an `.env*` value it would reject, and the published default is forgotten.
+    #[tokio::test]
+    async fn the_audit_asks_the_remote_only_for_an_env_value_it_rejects() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        fixture_committed(root, ".env", "URLS_BASE=local.example.test\n");
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        std::fs::create_dir(root.join("docs")).unwrap();
+        let path = root.join("docs/guide.md");
+        let known = scan_sensitive_files(root);
+        let asked = AtomicUsize::new(0);
+        let tips = |found: Option<UpstreamTips>| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            async move { found }
+        };
+
+        let mut before = snapshot_docs(root).await.unwrap();
+        assert!(!before.has_documents());
+        std::fs::write(&path, "# Guide\nNo value here.\n").unwrap();
+        let passed = audit_docs_writes_asking_upstream(root, &known, &mut before, || {
+            tips(Some(remote.clone()))
+        })
+        .await
+        .unwrap();
+        assert!(passed.rejections.is_empty(), "{:?}", passed.rejections);
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "nothing to reject");
+
+        std::fs::write(&path, "# Guide\nOpen `local.example.test`.\n").unwrap();
+        let unreachable =
+            audit_docs_writes_asking_upstream(root, &known, &mut before, || tips(None))
+                .await
+                .unwrap();
+        assert_substring_leak_at(&unreachable, 2);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        let forgotten = audit_docs_writes_asking_upstream(root, &known, &mut before, || {
+            tips(Some(remote.clone()))
+        })
+        .await
+        .unwrap();
+        assert!(
+            forgotten.rejections.is_empty(),
+            "{:?}",
+            forgotten.rejections
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+
+        // The tips are the snapshot's now: a local value is rejected, nothing asked.
+        std::fs::write(root.join(".env.local"), "API_KEY=actuallySecretValue123\n").unwrap();
+        std::fs::write(&path, "# Guide\nThe key is actuallySecretValue123.\n").unwrap();
+        let known = scan_sensitive_files(root);
+        let rejected = audit_docs_writes_asking_upstream(root, &known, &mut before, || async {
+            unreachable!("the snapshot holds the tips")
+        })
+        .await
+        .unwrap();
+        assert_substring_leak_at(&rejected, 2);
+    }
+
+    /// A project in a subdirectory reads the upstream lines of its own documents: a
+    /// line its document holds at the tip is skipped, one only the repository root's
+    /// document of the same name holds is not.
+    #[tokio::test]
+    async fn a_subdirectory_project_reads_its_own_upstream_documents() {
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        let (own, other) = ("sub-documented-value-1", "root-documented-value-2");
+        fixture_git(root, &["init", "-q"]);
+        std::fs::create_dir_all(root.join("sub/docs")).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(
+            root.join("docs/guide.md"),
+            format!("# Guide\nSee {other}.\n"),
+        )
+        .unwrap();
+        let path = root.join("sub/docs/guide.md");
+        std::fs::write(&path, format!("# Guide\nSee {own}.\n")).unwrap();
+        fixture_git(root, &["add", "docs", "sub"]);
+        fixture_git(root, &["commit", "-q", "-m", "docs"]);
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        std::fs::write(&path, "# Guide\n").unwrap();
+        let sub = root.join("sub");
+        let before = snapshot_with_upstream(&sub, &remote).await;
+        std::fs::write(&path, format!("# Guide\nSee {own}.\nSee {other}.\n")).unwrap();
+        let mut sensitive = SensitiveSubstrings::new();
+        sensitive.add(own, ".env");
+        sensitive.add(other, ".env");
+        let audit = audit_docs_writes(&sub, &sensitive, &before).await.unwrap();
+        assert_substring_leak_at(&audit, 3);
+    }
+
+    /// Two links to the project's root name it under ever longer paths: it is walked once.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn scan_walks_a_directory_once_whatever_links_lead_to_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(tmp.path().join(".env"), "API_KEY=actuallySecretValue123\n").unwrap();
+        std::os::unix::fs::symlink(".", tmp.path().join("a")).unwrap();
+        std::os::unix::fs::symlink(".", tmp.path().join("b")).unwrap();
+        let subs = scan_sensitive_files(tmp.path());
+        let sources: HashSet<&str> = subs.entries.iter().map(|(_, s)| s.as_str()).collect();
+        assert_eq!(sources, HashSet::from([".env"]));
+    }
+
+    /// A directory a link also reaches is named by its own path, whichever comes first.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn scan_names_a_linked_directory_by_its_own_path() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(tmp.path().join("releases/v2")).unwrap();
+        std::fs::create_dir(tmp.path().join("a")).unwrap();
+        std::fs::write(
+            tmp.path().join("releases/v2/.env"),
+            "API_KEY=actuallySecretValue123\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("releases/v2", tmp.path().join("current")).unwrap();
+        std::os::unix::fs::symlink("../releases/v2", tmp.path().join("a/v2")).unwrap();
+        let subs = scan_sensitive_files(tmp.path());
+        let sources: HashSet<&str> = subs.entries.iter().map(|(_, s)| s.as_str()).collect();
+        assert_eq!(sources, HashSet::from(["releases/v2/.env"]));
     }
 
     #[test]
