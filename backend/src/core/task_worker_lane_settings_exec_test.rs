@@ -177,6 +177,42 @@ fn a_worktree_outside_the_kronn_layout_gets_its_projects_executables() {
     assert_eq!(from_sub, vec!["phpunit-outside".to_string()]);
 }
 
+/// KT-2284 review — a project registered inside another one's lane has no registry
+/// Kronn reads: the other projects keep theirs, and their trees their executables.
+#[test]
+fn a_project_registered_inside_a_lane_leaves_the_others_their_executables() {
+    let _owner = test_guard::exclusive();
+    let root = tempfile::tempdir().unwrap();
+    let healthy = root.path().canonicalize().unwrap().join("healthy");
+    std::fs::create_dir(&healthy).unwrap();
+    git_in(&healthy, &["init", "-q", "-b", "main"]);
+    git_in(&healthy, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let roots = tempfile::tempdir().unwrap();
+    let worktree = roots.path().canonicalize().unwrap().join("lane-a");
+    let spelled = worktree.to_str().unwrap();
+    git_in(
+        &healthy,
+        &["worktree", "add", "-q", "-b", "kt-2284", spelled],
+    );
+    let inside = healthy.join(".kronn/worktrees/lane/sub");
+    std::fs::create_dir_all(&inside).unwrap();
+    git_in(&inside, &["init", "-q", "-b", "main"]);
+
+    set_project(
+        &healthy,
+        Some(&LaneWarmConfig {
+            validation_executables: Some(vec!["phpunit-healthy".into()]),
+            ..LaneWarmConfig::default()
+        }),
+    );
+    register_project(&inside);
+    let found = validation_executables_for(&worktree);
+    forget_project(&inside);
+    set_project(&healthy, None);
+
+    assert_eq!(found, vec!["phpunit-healthy".to_string()]);
+}
+
 /// KT-1751 review — a project registered inside another one (`mono/sub` in
 /// `mono`) is its own: without a list it gets nothing from the outer project,
 /// and with its own list it gets that list, whatever the map order.

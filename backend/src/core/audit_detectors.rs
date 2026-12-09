@@ -477,8 +477,10 @@ fn detect_tracked_repo_artifacts(root: &Path) -> Vec<DetectedSignal> {
 /// paths. A failure is reported once, by the tracked-artifacts signal.
 fn tracked_listing(root: &Path) -> Result<Vec<u8>, String> {
     // KT-1595: no program the repository's configuration names runs.
-    crate::core::cmd::agent_git_output(root, &["ls-files", "-z", "--cached"], &[])
-        .ok_or_else(|| "git ls-files failed or did not answer in time".to_string())
+    crate::core::lane_git::git_output_without_drivers(root, &["ls-files", "-z", "--cached"], &[])
+        .ok_or_else(|| {
+            "git ls-files failed, did not answer in time, or the worktree was refused".to_string()
+        })
 }
 
 fn tracked_artifacts_from_listing(listing: &[u8], yarn_zero_install: bool) -> Vec<DetectedSignal> {

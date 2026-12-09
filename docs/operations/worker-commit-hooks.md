@@ -26,8 +26,8 @@ does run the program).
 ## The rule: one builder, pinned to the registration
 
 Every git command Kronn runs on a worker's worktree is built by
-[src: file: backend/src/core/lane_git.rs:2241-2243#git]
-([src: file: backend/src/core/lane_git.rs:63#LaneGit]), never by `git_cmd()`:
+[src: file: backend/src/core/lane_git.rs:2671-2673#git]
+([src: file: backend/src/core/lane_git.rs:68#LaneGit]), never by `git_cmd()`:
 
 - **The repository is pinned, not discovered.** The command carries
   `--git-dir=<repo>/.git/worktrees/<lane>` and `--work-tree=<worktree>`. `<repo>`
@@ -35,10 +35,10 @@ Every git command Kronn runs on a worker's worktree is built by
   (`<repo>/.kronn/worktrees/<lane>`), its git directory is read from that
   checkout, and the `<lane>` entry is the one git itself registered for this
   worktree (`<admin>/gitdir`)
-  ([src: file: backend/src/core/lane_git.rs:607-609#registered_admin_dir]). Neither
+  ([src: file: backend/src/core/lane_git.rs:817-819#registered_admin_dir]). Neither
   the worktree's `.git` file nor a `commondir` is consulted.
 - **The pointer is verified before every command**
-  ([src: file: backend/src/core/lane_git.rs:1974-1976#verify]). If `<worktree>/.git`
+  ([src: file: backend/src/core/lane_git.rs:2351-2353#verify]). If `<worktree>/.git`
   no longer reads `gitdir: <that admin dir>` (absolute or Kronn's portable
   relative form), nothing runs and the operation fails with
   `WorktreeTampered: …` — the text `task_exec_commit` returns to the worker, and
@@ -53,7 +53,7 @@ Every git command Kronn runs on a worker's worktree is built by
 - A path that is not a managed worktree is the owner's own checkout: it keeps
   git's discovery and gets the same switches. A **push** keeps the owner's hooks
   there (`pre-push`)
-  ([src: file: backend/src/core/lane_git.rs:2300-2303#git_keeping_owner_hooks]); from a
+  ([src: file: backend/src/core/lane_git.rs:3477-3480#git_keeping_owner_hooks]); from a
   managed worktree it is pinned and hook-less like the rest
   ([src: file: backend/src/api/git_ops.rs:1849-1852#run_git_push]), and the token-bearing
   authenticated push therefore reads the registered repository's configuration
@@ -70,10 +70,12 @@ HTTP agent's `git_status` / `git_diff` / `git_log`, the sub-task diff, the
 time-limit checkpoint, the release and review checkouts' evidence patches and
 status, the workflow Gate checkpoint and the sub-workflow engine commits (workflow
 worktrees are agent-written too). A test fails when any of those functions calls a
-plain `git_cmd()` ([src: file: backend/src/core/lane_git_guard_test.rs:88#plain_git]),
+plain `git_cmd()` ([src: file: backend/src/core/lane_git_guard_test.rs:392-393#plain_git]),
 and a second one is **deny-by-default**: it scans every production file and fails
-when a plain git spawn (`git_cmd()`, `async_git_cmd()`, `project_git_cmd()`,
-`Command::new("git")`) appears that is neither marked `lane-git-allow: <why>` nor
+when a plain git spawn (`git_cmd()`, `async_git_cmd()`, `project_git_cmd()`, or
+`Command::new` or any builder `cmd` exports given a literal `git`, `git.exe` or
+`…/git` program; a test holds that list to `cmd`'s builders) appears that is
+neither marked `lane-git-allow: <why>` nor
 within the per-file ceiling of `PLAIN_GIT_ALLOWED`, which only lists files whose
 commands run in the registered project checkout, the owner's checkout or a
 repository Kronn creates. The ceiling is a ratchet: a file whose count goes down
@@ -83,7 +85,24 @@ command cannot hide in the slack.
 Also pinned, because a worker's worktree can be their argument:
 
 - a directory *inside* a managed worktree (`<wt>/pkg/deep`) resolves to the
-  worktree's pin, so a subdirectory is never a way back to git's discovery;
+  worktree's pin, so a subdirectory is never a way back to git's discovery; a path
+  that lies in a managed worktree nested in another one, as written or once
+  resolved, is refused, since the inner worktree's repository would be one the
+  worker wrote, and so is a path one of whose directories, each resolved from the
+  outermost down, leaves the managed worktree it enters. A directory that cannot be
+  resolved (a link that leads nowhere, one that cannot be read, a `..` below a missing
+  one) counts as leaving. The builder starts git in the directory that walk resolved;
+  a caller that sets the same path again as the working directory has the system
+  resolve it once more at the spawn, so a link swapped in between moves where git
+  starts, never the repository it reads (the walk's). `.kronn` and `worktrees` are
+  recognised in any case and with any non-ASCII character left out, as a
+  case-insensitive filesystem may match them (HFS+ ignores a zero-width joiner): Linux
+  `realpath` keeps a `.KRONN` as written. Kronn's own suite run by
+  an agent in a lane gets `TMPDIR=<lane>/.kronn/tmp`, which puts its fixtures two
+  managed worktrees deep: the `hostile_git` fixture tests,
+  `a_checkout_that_is_not_a_managed_worktree_is_hardened_but_not_pinned` and
+  `kronn_status_and_diff_carry_ignore_submodules_on_the_command_line_in_a_lane_only`
+  need a `TMPDIR` outside a lane;
 - `resolve_commit` and `is_ancestor` (the first git call of the Git panel, of
   `run_integration`, of the send-back and of the checkpoint, handed a worker's
   worktree) and the `rev-parse --show-toplevel` of the submodule re-provisioning
@@ -98,7 +117,31 @@ Also pinned, because a worker's worktree can be their argument:
   get the pin through the environment — `GIT_DIR`, `GIT_WORK_TREE`,
   `GIT_CONFIG_*` for hooks off, no file-system monitor — and, in a worktree whose
   pointer was redirected, a `GIT_DIR` that does not exist, so they run nothing
-  ([src: file: backend/src/core/lane_git.rs:2247-2253#pin_foreign_command]);
+  ([src: file: backend/src/core/lane_git.rs:2677-2683#pin_foreign_command]);
+- a workflow's Exec step whose directory lies in a managed worktree (a run's
+  isolated checkout) is verified first, its setup line too: that worktree and every
+  worktree the project registers below it (a PR checkout in `<run>/.kronn/pr-N`)
+  must resolve pinned through the lane checks (pointer, `config.worktree`,
+  submodules), or the step fails with the reason and runs nothing. A registration
+  is read from its `gitdir` alone and placed by the same walk, however it is
+  spelled, so one whose folder was swapped for a link out of the run is refused,
+  and one whose folder is gone is not. Then every git the step starts, itself or
+  from a shell, an interpreter or a build, temporary repositories included,
+  carries the lane's switches through `GIT_CONFIG_*`: no hook (the owner's
+  included), no file-system monitor, `commit.gpgSign` and `tag.gpgSign` off, no
+  submodule recursion, the registered configuration's relative filter, merge and
+  diff drivers off. Its repository is not re-pointed: `-C`, a nested worktree, a
+  clone or a temporary repository is the one git finds
+  ([src: file: backend/src/core/lane_git.rs:2700-2710#harden_foreign_command],
+  [src: file: backend/src/workflows/exec_step.rs:129-142#harden_step_git]).
+  The limits, left to KT-2312: the checks run before the step starts, they pin
+  nothing, so a concurrent writer can swap a `.git` while it runs; a repository a
+  worker creates below the run without registering it is not checked; git aimed
+  at such a repository still runs that repository's own drivers and hooks
+  (filter, diff, merge, `hook.<name>`, `core.sshCommand`), since the switches
+  cover only the keys they name. `diff.external` is not among them: git has no
+  setting that turns it off and still prints a diff (only `--no-ext-diff` does,
+  which the lane builders pass and an environment cannot);
 - the Git panel of a workspace Kronn refuses to run git in says why (an
   unregistered directory under `.kronn/worktrees`, a redirected pointer, a
   submodule whose configuration was rewritten) instead of showing an empty answer
@@ -141,7 +184,7 @@ and would run a `filter.*.clean` it names, as the host. Three layers:
   `status`, `diff` and `diff-index` also carry `--ignore-submodules=dirty` ON THE
   COMMAND LINE inside a managed worktree, which beats a worker-written
   `.gitmodules` `ignore = none`
-  ([src: file: backend/src/core/lane_git.rs:2334-2339#ignore_submodules]): they still show a
+  ([src: file: backend/src/core/lane_git.rs:3514-3519#ignore_submodules]): they still show a
   moved gitlink but never run `git status` inside the submodule;
 - a gitlink is staged by its sha (`update-index --cacheinfo 160000,<sha>,<path>`,
   the sha read through the submodule's own pinned lane), never with `git add`, which
@@ -159,12 +202,12 @@ and would run a `filter.*.clean` it names, as the host. Three layers:
   submodule: git registered it, so it is pinned to its own registration and its own
   pointer is verified like any managed worktree's; a directory the worker made is not
   registered and stays refused
-  ([src: file: backend/src/core/lane_git.rs:1932#child]);
+  ([src: file: backend/src/core/lane_git.rs:2305-2309#child]);
 - before every command the builder lists the index's gitlinks (from the worktree's
   root, whatever directory the command starts in) and refuses
   (`NestedRepoUnsafe`) while one carries something it does not trust
-  ([src: file: backend/src/core/lane_git.rs:1829#check_nested_repos],
-  [src: file: backend/src/core/lane_git.rs:1667-1675#vet_nested_dot_git]): a nested
+  ([src: file: backend/src/core/lane_git.rs:2143-2148#check_nested_repos],
+  [src: file: backend/src/core/lane_git.rs:1980-1988#vet_nested_dot_git]): a nested
   `.git/config` with any key outside `core.*` plumbing, `extensions.objectformat` /
   `extensions.refstorage` (a reftable clone), `remote.*.url|fetch`,
   `branch.*.remote|merge`, `user.*`, and what `git submodule init` writes for the
@@ -176,7 +219,7 @@ and would run a `filter.*.clean` it names, as the host. Three layers:
   deleted by hand. The keys are listed BY GIT, not by a parser of Kronn's
   (`git --git-dir=/dev/null config --file <config> --no-includes --null --name-only --list`,
   no system or global configuration, no repository discovery)
-  ([src: file: backend/src/core/lane_git.rs:1445-1454#nested_config_keys]): git accepts
+  ([src: file: backend/src/core/lane_git.rs:1758-1767#nested_config_keys]): git accepts
   a second `[section]` header on one line (`[remote "origin"][filter "a.url=b"]clean = …`
   is `filter.a.url=b.clean`), a quoted sub-section holding `]` or `=`, an old-style
   `[section.sub]` and a backslash-continued value, and a line parser that disagrees
@@ -202,7 +245,7 @@ argument that is a file the worktree holds), passes
 `-c filter.<x>.clean= -c filter.<x>.smudge= -c filter.<x>.process= -c filter.<x>.required=false`
 (`merge.<x>.driver=false`, `diff.<x>.textconv=`/`command=` likewise), and logs it
 once per key
-([src: file: backend/src/core/lane_git.rs:1318-1322#neutralised_programs]). An absolute
+([src: file: backend/src/core/lane_git.rs:1631-1635#neutralised_programs]). An absolute
 program (`/usr/bin/git-lfs`) or a bare command name (`git-lfs clean -- %f`) is the
 owner's own and is left alone.
 
@@ -254,7 +297,7 @@ There is **no unconfined mode**. A `main_checkout` value this setting briefly ha
 content (`PATH=node_modules/.bin:$PATH`, lint-staged, `make`, pre-commit's local
 repos), so even the owner's own file ran worker-reachable binaries as the host.
 A stored `main_checkout` is read as `sandboxed`
-([src: file: backend/src/models/projects.rs:37#WorkerCommitHooks]): a configured
+([src: file: backend/src/models/projects.rs:153-157#Sandboxed]): a configured
 hook runs confined or not at all.
 
 The confined hook is bounded by the lane's 10-minute probe limit; a hook still
@@ -273,7 +316,7 @@ The DCO check needs no `commit-msg` hook: Kronn signs every commit off itself
 (`git commit -s`), so the sign-off is enforced whatever the policy.
 
 The policy type is
-[src: file: backend/src/models/projects.rs:37#WorkerCommitHooks].
+[src: file: backend/src/models/projects.rs:140-147#WorkerCommitHooks].
 
 ## A refusal is its own outcome
 

@@ -122,6 +122,25 @@ fn isolated_exec_child(
     command
 }
 
+/// In a managed worktree (a run's isolated checkout), the worktree and those registered
+/// below it are verified before the step starts, and every git it starts, itself or from a
+/// shell, an interpreter or a build, runs with the lane's switches (KT-2278). `Err`: a check
+/// failed, and the step runs nothing.
+fn harden_step_git(
+    step: &WorkflowStep,
+    command: &mut tokio::process::Command,
+    work_dir: &str,
+) -> Result<(), String> {
+    crate::core::lane_git::harden_foreign_command(command.as_std_mut(), Path::new(work_dir))
+        .map_err(|why| {
+            format!(
+                "Exec step `{}`: the run's worktree fails Kronn's git checks ({why}); nothing \
+                 was run.",
+                step.name
+            )
+        })
+}
+
 /// KT-1492 — the program and arguments a step starts. A line a trust level
 /// approved (not a human) runs under that level's OS sandbox, which closes
 /// Kronn's data directory and, since KT-2295, the container and VM runtimes to
@@ -1089,6 +1108,9 @@ async fn execute_exec_step_under(
                 Err(refusal) => return fail(step, start, refusal),
             };
         let mut sc = exec_child(&setup_program, github_env, &ctx.refs_env());
+        if let Err(refusal) = harden_step_git(step, &mut sc, work_dir) {
+            return fail(step, start, format!("{refusal} (setup)"));
+        }
         sc.args(&setup_launch_args)
             .current_dir(work_dir)
             .stdin(std::process::Stdio::null())
@@ -1226,6 +1248,9 @@ async fn execute_exec_step_under(
         Some(copy) => approved_script_child(&program, github_env, &ctx.refs_env(), work_dir, copy),
         None => exec_child(&program, github_env, &ctx.refs_env()),
     };
+    if let Err(refusal) = harden_step_git(step, &mut cmd, work_dir) {
+        return fail(step, start, refusal);
+    }
     cmd.args(&launch_args)
         .current_dir(approved_copy.as_deref().unwrap_or(Path::new(work_dir)))
         .stdin(if stdin_bytes.is_some() {
@@ -3338,6 +3363,304 @@ mod tests {
         let (secs, notice) = clamped_timeout(Some(7_200), ceiling);
         assert_eq!(secs, 600);
         assert!(notice.contains("clamped to 600s"), "{notice}");
+    }
+
+    /// The step `program args` run in `work_dir`, allowed: its status, trimmed stdout and
+    /// output.
+    async fn ran(work_dir: &Path, program: &str, args: Vec<&str>) -> (RunStatus, String, String) {
+        let step = exec_step("probe", Some(program), args, None);
+        let outcome = execute_exec_step(
+            &step,
+            &[program.to_string()],
+            work_dir.to_str().unwrap(),
+            &TemplateContext::new(),
+        )
+        .await;
+        let mut ctx = TemplateContext::new();
+        ctx.set_step_output("probe", &outcome.result.output);
+        let stdout = ctx
+            .resolve_value("steps.probe.data.stdout")
+            .and_then(|value| value.as_str().map(|text| text.trim().to_string()))
+            .unwrap_or_default();
+        (outcome.result.status, stdout, outcome.result.output)
+    }
+
+    /// KT-2278 rounds 12-13: in a run's managed checkout, the git a step starts runs with the
+    /// lane's switches: the file-system monitor and the hooks off.
+    #[tokio::test]
+    async fn an_exec_step_s_git_in_a_managed_checkout_runs_with_the_lane_s_switches() {
+        use crate::core::cmd::hostile_git::{managed_worktree, repo};
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        for (key, hardened) in [("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null")] {
+            let (_, stdout, output) = ran(&lane, "git", vec!["config", "--get", key]).await;
+            assert_eq!(stdout, hardened, "{key}: {output}");
+        }
+    }
+
+    /// KT-2278 round 13: the step's git finds the repository it is aimed at, never the
+    /// run's: `-C` another repository, a PR worktree nested in the run, a clone.
+    #[tokio::test]
+    async fn an_exec_step_s_git_in_a_managed_checkout_finds_the_repository_it_is_aimed_at() {
+        use crate::core::cmd::hostile_git::{git, managed_worktree, repo};
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let nested = lane.join(".kronn/pr-7");
+        git(
+            main.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "pr-7",
+                nested.to_str().unwrap(),
+            ],
+        );
+        let other = repo();
+        // Its own commit: the fixtures' first commits may share their id.
+        git(
+            other.path(),
+            &["commit", "-q", "--allow-empty", "-m", "other"],
+        );
+        let other_head = git(other.path(), &["rev-parse", "HEAD"]);
+        let clones = tempfile::tempdir().unwrap();
+        let clone = clones.path().join("clone");
+        let (other_dir, clone_dir) = (other.path().to_str().unwrap(), clone.to_str().unwrap());
+        let mut wrong = Vec::new();
+        let (_, head, output) = ran(&lane, "git", vec!["-C", other_dir, "rev-parse", "HEAD"]).await;
+        if head != other_head {
+            wrong.push(format!("-C another repository: {output}"));
+        }
+        let args = vec!["-C", ".kronn/pr-7", "rev-parse", "--abbrev-ref", "HEAD"];
+        let (_, branch, output) = ran(&lane, "git", args).await;
+        if branch != "pr-7" {
+            wrong.push(format!("the nested worktree: {output}"));
+        }
+        let (status, _, output) =
+            ran(&lane, "git", vec!["clone", "-q", other_dir, clone_dir]).await;
+        if status != RunStatus::Success || !clone.join(".git").exists() {
+            wrong.push(format!("a clone: {output}"));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// KT-2278 round 13: a step whose script makes a repository of its own in a temporary
+    /// directory, as a test suite does, commits there and leaves the run untouched.
+    #[cfg(unix)] // the step runs a sh script
+    #[tokio::test]
+    async fn an_exec_step_s_temporary_repository_leaves_the_run_untouched() {
+        use crate::core::cmd::hostile_git::{git, managed_worktree, repo};
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let before = git(&lane, &["rev-parse", "HEAD"]);
+        let scratch = tempfile::tempdir().unwrap();
+        let script =
+            "cd \"$1\" && git init -q && git -c user.name=t -c user.email=t@example.invalid \
+                      commit -q --allow-empty -m t";
+        let args = vec!["-c", script, "sh", scratch.path().to_str().unwrap()];
+        let (status, _, output) = ran(&lane, "sh", args).await;
+        assert_eq!(git(&lane, &["rev-parse", "HEAD"]), before, "{output}");
+        assert_eq!(status, RunStatus::Success, "{output}");
+        assert_eq!(git(scratch.path(), &["rev-list", "--count", "HEAD"]), "1");
+    }
+
+    /// KT-2278 round 12: a run checkout whose `.git` an agent pointed at a repository with a
+    /// file-system monitor: the step runs nothing, and the monitor never runs.
+    #[cfg(unix)] // git runs a #!/bin/sh marker program
+    #[tokio::test]
+    async fn an_exec_step_in_a_checkout_whose_dot_git_was_redirected_runs_nothing() {
+        use crate::core::cmd::hostile_git::{
+            append_config, git, managed_worktree, marker_program, repo,
+        };
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let evil = repo();
+        let (program, marker) = marker_program(evil.path());
+        append_config(
+            evil.path(),
+            format!("[core]\n\tfsmonitor = {program}\n").as_bytes(),
+        );
+        let pointer = format!("gitdir: {}\n", evil.path().join(".git").display());
+        std::fs::write(lane.join(".git"), pointer).unwrap();
+        // Control: a plain `git status` there runs the monitor.
+        git(&lane, &["status", "--porcelain"]);
+        assert!(marker.exists(), "the control did not run the monitor");
+        std::fs::remove_file(&marker).unwrap();
+
+        let (status, _, output) = ran(&lane, "git", vec!["status", "--porcelain"]).await;
+        assert!(
+            !marker.exists(),
+            "the step's git ran the redirected monitor"
+        );
+        assert_eq!(status, RunStatus::Failed);
+        assert!(output.contains("fails Kronn's git checks"), "{output}");
+    }
+
+    /// `<repo>`'s configuration gets a clean filter running `<repo>/.git/program.sh` on every
+    /// file, which none of the lane's switches turns off: the marker it leaves.
+    #[cfg(unix)]
+    fn with_clean_filter(repo: &Path, attributes_in: &Path) -> std::path::PathBuf {
+        use crate::core::cmd::hostile_git::{append_config, marker_program};
+        let (program, marker) = marker_program(repo);
+        let filter = format!("[filter \"kronnx\"]\n\tclean = {program}\n");
+        append_config(repo, filter.as_bytes());
+        std::fs::write(attributes_in.join(".gitattributes"), "* filter=kronnx\n").unwrap();
+        marker
+    }
+
+    /// KT-2278 rounds 13-14: a PR worktree nested in the run whose `.git` an agent pointed at
+    /// a repository with a clean filter fails the step before anything runs: the filter never
+    /// runs.
+    #[cfg(unix)] // git runs a #!/bin/sh clean filter
+    #[tokio::test]
+    async fn an_exec_step_refuses_a_nested_worktree_whose_pointer_was_redirected() {
+        use crate::core::cmd::hostile_git::{git, managed_worktree, repo};
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let nested = lane.join(".kronn/pr-7");
+        git(
+            main.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "pr-7",
+                nested.to_str().unwrap(),
+            ],
+        );
+        let evil = repo();
+        let marker = with_clean_filter(evil.path(), &nested);
+        let pointer = format!("gitdir: {}\n", evil.path().join(".git").display());
+        std::fs::write(nested.join(".git"), pointer).unwrap();
+        // Control: a plain `git add -A` there runs the filter.
+        git(&nested, &["add", "-A"]);
+        assert!(marker.exists(), "the control did not run the filter");
+        std::fs::remove_file(&marker).unwrap();
+        // A file the step's `add -A` would clean.
+        std::fs::write(nested.join("fresh.txt"), "fresh\n").unwrap();
+
+        let args = vec!["-C", ".kronn/pr-7", "add", "-A"];
+        let (status, _, output) = ran(&lane, "git", args).await;
+        assert!(!marker.exists(), "the step's git ran the redirected filter");
+        assert_eq!(status, RunStatus::Failed, "{output}");
+        assert!(
+            output.contains("fails Kronn's git checks") && output.contains("pr-7"),
+            "{output}"
+        );
+    }
+
+    /// KT-2278 round 14: a PR worktree registered through a link to the project, then replaced
+    /// by a link out of the run, or by one that leads nowhere: the step is refused.
+    #[cfg(unix)] // a #!/bin/sh clean filter and symlinks
+    #[tokio::test]
+    async fn an_exec_step_refuses_a_nested_worktree_registered_through_a_link_then_swapped() {
+        use crate::core::cmd::hostile_git::{git, managed_worktree, repo};
+        let mut wrong = Vec::new();
+        for leads_nowhere in [false, true] {
+            let main = repo();
+            let lane = managed_worktree(main.path());
+            let nested = lane.join(".kronn/pr-7");
+            git(
+                main.path(),
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    "pr-7",
+                    nested.to_str().unwrap(),
+                ],
+            );
+            let links = tempfile::tempdir().unwrap();
+            let project = links.path().join("project");
+            std::os::unix::fs::symlink(main.path().canonicalize().unwrap(), &project).unwrap();
+            let spelled = project.join(".kronn/worktrees/lane/.kronn/pr-7/.git");
+            let gitdir = main.path().join(".git/worktrees/pr-7/gitdir");
+            std::fs::write(gitdir, format!("{}\n", spelled.display())).unwrap();
+            let evil = repo();
+            let marker = with_clean_filter(evil.path(), evil.path());
+            std::fs::write(evil.path().join("fresh.txt"), "fresh\n").unwrap();
+            std::fs::remove_dir_all(&nested).unwrap();
+            let target = match leads_nowhere {
+                true => evil.path().join("nowhere"),
+                false => evil.path().to_path_buf(),
+            };
+            std::os::unix::fs::symlink(target, &nested).unwrap();
+
+            let args = vec!["-C", ".kronn/pr-7", "add", "-A"];
+            let (status, _, output) = ran(&lane, "git", args).await;
+            let refused =
+                status == RunStatus::Failed && output.contains("fails Kronn's git checks");
+            if !refused || marker.exists() {
+                wrong.push(format!("leads nowhere: {leads_nowhere}: {output}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// KT-2278 round 14: the preflight reads no registration's HEAD: a reftable repository's
+    /// run checkout runs its steps.
+    #[tokio::test]
+    async fn an_exec_step_runs_in_a_managed_checkout_of_a_reftable_repository() {
+        use crate::core::cmd::hostile_git::{git, managed_worktree};
+        let main = tempfile::tempdir().unwrap();
+        git(
+            main.path(),
+            &["init", "-q", "-b", "main", "--ref-format=reftable"],
+        );
+        std::fs::write(main.path().join("a.txt"), "a\n").unwrap();
+        git(main.path(), &["add", "-A"]);
+        git(main.path(), &["commit", "-q", "-m", "initial"]);
+        let lane = managed_worktree(main.path());
+        let args = vec!["rev-parse", "--abbrev-ref", "HEAD"];
+        let (status, branch, output) = ran(&lane, "git", args).await;
+        assert_eq!(
+            (status, branch.as_str()),
+            (RunStatus::Success, "lane"),
+            "{output}"
+        );
+    }
+
+    /// KT-2278 round 14: registrations that do not enter the run (doubled, or with a lock and
+    /// a HEAD Kronn cannot read) and a PR worktree of the run whose folder is gone leave its
+    /// steps running.
+    #[tokio::test]
+    async fn an_exec_step_runs_beside_registrations_broken_elsewhere_or_gone() {
+        use crate::core::cmd::hostile_git::{git, managed_worktree, repo};
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let gone = lane.join(".kronn/pr-9");
+        git(
+            main.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "pr-9",
+                gone.to_str().unwrap(),
+            ],
+        );
+        std::fs::remove_dir_all(&gone).unwrap();
+        let registrations = main.path().join(".git/worktrees");
+        let elsewhere = tempfile::tempdir().unwrap();
+        for (name, worktree) in [("twin-a", "w"), ("twin-b", "w"), ("broken", "b")] {
+            let admin = registrations.join(name);
+            std::fs::create_dir_all(&admin).unwrap();
+            let named = elsewhere.path().join(worktree).join(".git");
+            std::fs::write(admin.join("gitdir"), format!("{}\n", named.display())).unwrap();
+        }
+        std::fs::create_dir(registrations.join("broken/locked")).unwrap();
+        std::fs::write(registrations.join("broken/HEAD"), [0xff, 0xfe]).unwrap();
+        let args = vec!["rev-parse", "--abbrev-ref", "HEAD"];
+        let (status, branch, output) = ran(&lane, "git", args).await;
+        assert_eq!(
+            (status, branch.as_str()),
+            (RunStatus::Success, "lane"),
+            "{output}"
+        );
     }
 }
 

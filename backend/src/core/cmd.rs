@@ -463,23 +463,58 @@ fn agent_touched_git_cmd_within(
     repo: &std::path::Path,
     timeout: std::time::Duration,
 ) -> Option<std::process::Command> {
-    if git_timed_out_recently(repo) {
+    let mut list = git_cmd();
+    list.arg("-C").arg(repo);
+    drivers_off(list, project_git_cmd(), repo, timeout)
+}
+
+/// [`agent_touched_git_cmd`] for a lane (KT-2278): the listing and the command both
+/// come from `lane`, pinned to its registration; the memo is keyed on its canonical
+/// work tree.
+pub(in crate::core) fn lane_without_drivers(
+    lane: &crate::core::lane_git::LaneGit,
+) -> Option<std::process::Command> {
+    // Before `lane.command()`, which lists the hooks: a checkout that blocked git
+    // runs nothing until the memo expires, as `agent_touched_git_cmd` does.
+    if git_timed_out_recently(lane.work_dir()) {
         return None;
     }
-    let mut list = git_cmd();
-    list.arg("-C")
-        .arg(repo)
-        .env("GIT_NO_LAZY_FETCH", "1")
+    let (list, cmd) = (lane.command(), lane.command());
+    drivers_off(list, cmd, lane.work_dir(), AGENT_GIT_CONFIG_TIMEOUT)
+}
+
+/// [`agent_git_output`] for a lane, through [`lane_without_drivers`].
+pub(in crate::core) fn lane_output_without_drivers<S: AsRef<OsStr>>(
+    lane: &crate::core::lane_git::LaneGit,
+    args: &[S],
+    input: &[u8],
+) -> Option<Vec<u8>> {
+    let cmd = lane_without_drivers(lane)?;
+    bounded_git_output(cmd, lane.work_dir(), args, input, AGENT_GIT_TIMEOUT)
+}
+
+/// [`agent_touched_git_cmd`]'s switches put on `cmd`, from the configuration that
+/// `list` (git on the same checkout) reads; `checkout` keys the timeout memo. Private,
+/// as is [`bounded_git_output`]: a command handed in is out of the lane guard's sight.
+fn drivers_off(
+    mut list: std::process::Command,
+    mut cmd: std::process::Command,
+    checkout: &std::path::Path,
+    timeout: std::time::Duration,
+) -> Option<std::process::Command> {
+    if git_timed_out_recently(checkout) {
+        return None;
+    }
+    list.env("GIT_NO_LAZY_FETCH", "1")
         .args(["config", "--list", "--name-only", "--null"]);
     let started = std::time::Instant::now();
     let Some(names) = run_bounded(&mut list, &[], timeout) else {
         if started.elapsed() >= timeout {
-            remember_git_timeout(repo);
+            remember_git_timeout(checkout);
         }
         return None;
     };
     let off = driver_settings_off(&names)?;
-    let mut cmd = project_git_cmd();
     cmd.arg("--no-replace-objects")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -614,7 +649,20 @@ fn agent_git_output_within<S: AsRef<OsStr>>(
     timeout: std::time::Duration,
 ) -> Option<Vec<u8>> {
     let mut cmd = agent_touched_git_cmd(repo)?;
-    cmd.arg("-C").arg(repo).args(args);
+    cmd.arg("-C").arg(repo);
+    bounded_git_output(cmd, repo, args, input, timeout)
+}
+
+/// `cmd <args>` with `input` on stdin, bounded by `timeout`: its stdout when git
+/// exits successfully in time, `None` otherwise; `checkout` keys the timeout memo.
+fn bounded_git_output<S: AsRef<OsStr>>(
+    mut cmd: std::process::Command,
+    checkout: &std::path::Path,
+    args: &[S],
+    input: &[u8],
+    timeout: std::time::Duration,
+) -> Option<Vec<u8>> {
+    cmd.args(args);
     let started = std::time::Instant::now();
     let output = run_bounded(&mut cmd, input, timeout);
     // Every call that ran out of time marks the checkout (a FIFO attributes or
@@ -627,7 +675,7 @@ fn agent_git_output_within<S: AsRef<OsStr>>(
         .find(|arg| !arg.to_string_lossy().starts_with('-'))
         .is_some_and(|sub| sub == "status");
     if output.is_none() && !may_be_slow && started.elapsed() >= timeout {
-        remember_git_timeout(repo);
+        remember_git_timeout(checkout);
     }
     output
 }
@@ -935,6 +983,15 @@ pub mod hostile_git {
         dir
     }
 
+    /// A worktree of `repo` where Kronn puts a worker's (`.kronn/worktrees/lane`).
+    pub fn managed_worktree(repo: &Path) -> PathBuf {
+        let worktree = repo.canonicalize().unwrap().join(".kronn/worktrees/lane");
+        std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
+        let path = worktree.to_str().unwrap();
+        git(repo, &["worktree", "add", "-q", "-b", "lane", path]);
+        worktree
+    }
+
     /// An executable under `<dir>/.git` that creates the returned marker and
     /// passes its input through: `(program path, marker path)`.
     #[cfg(unix)]
@@ -1042,6 +1099,31 @@ mod tests {
             "the second call waited again: {:?}",
             again.elapsed()
         );
+    }
+
+    /// KT-2278 round 3: the lane entry points key the memo on the lane's canonical work
+    /// tree, so any spelling of a checkout that blocked git runs nothing.
+    #[test]
+    fn a_lane_entry_point_honours_the_memo_under_any_spelling_of_the_checkout() {
+        use crate::core::lane_git::{git_output_without_drivers, LaneGit};
+        let dir = hostile_git::repo();
+        let lane = LaneGit::resolve(dir.path()).unwrap();
+        let head = ["rev-parse", "HEAD"];
+        assert!(lane_output_without_drivers(&lane, &head, &[]).is_some());
+        remember_git_timeout(lane.work_dir());
+        assert!(git_output_without_drivers(&dir.path().join("."), &head, &[]).is_none());
+        #[cfg(unix)]
+        {
+            let link = tempfile::tempdir().unwrap();
+            let alias = link.path().join("alias");
+            std::os::unix::fs::symlink(dir.path(), &alias).unwrap();
+            assert!(git_output_without_drivers(&alias, &head, &[]).is_none());
+        }
+        CONFIG_TIMED_OUT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(lane.work_dir());
+        assert!(git_output_without_drivers(&dir.path().join("."), &head, &[]).is_some());
     }
 
     /// KT-1595 round 15: a `diff` blocked by an attributes file that is a FIFO

@@ -26,9 +26,10 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use super::{
-    base_settings, canonical, declared_hooks, hook_names, hooks_off_keys, managed_registration,
-    nested_config_keys, neutralised_programs, registered_worktree, submodule_dir,
-    vetted_nested_git_dir, worktree_config_key_is_plain, Pinned, NESTED_PREFIX, TAMPER_PREFIX,
+    base_settings, canonical, declared_hooks, hook_names, hooks_off_keys,
+    managed_registration_walked, nested_config_keys, neutralised_programs,
+    registered_worktree_walked, submodule_dir, vetted_nested_git_dir, worktree_config_key_is_plain,
+    Pinned, NESTED_PREFIX, TAMPER_PREFIX,
 };
 
 /// The folder of Kronn's data directory the copies live in.
@@ -255,17 +256,17 @@ impl Snapshot {
     /// The copy of the managed worktree `work_dir` (`<repo>/.kronn/worktrees/<name>`), found
     /// by its registration, whose `.git` pointer must still name it.
     pub fn of_worktree(work_dir: &Path) -> Result<Self, String> {
-        Self::of_pinned(managed_registration(work_dir)?, work_dir)
+        Self::of_pinned(managed_registration_walked(work_dir)?)
     }
 
     /// [`Snapshot::of_worktree`] of a worktree `repo` registers anywhere below Kronn's
     /// checkouts: a step's worktree nested in a run's.
     pub fn of_registered_worktree(repo: &Path, work_dir: &Path) -> Result<Self, String> {
-        Self::of_pinned(registered_worktree(repo, work_dir)?, work_dir)
+        Self::of_pinned(registered_worktree_walked(repo, work_dir)?)
     }
 
-    fn of_pinned(pinned: Pinned, work_dir: &Path) -> Result<Self, String> {
-        let work_dir = canonical(work_dir);
+    /// `work_dir` is the registration's own walk's resolution, never resolved again (KT-2278).
+    fn of_pinned((pinned, work_dir): (Pinned, PathBuf)) -> Result<Self, String> {
         check_commondir(&work_dir, &pinned)?;
         let admin = &pinned.git_dir;
         // Read before anything else of the registration: what git reads is this copy.

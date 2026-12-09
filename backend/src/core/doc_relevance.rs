@@ -989,9 +989,8 @@ const WALK_SKIPPED_DIRS: &[&str] = &[
 
 /// `git ls-files` (tracked and untracked-not-ignored), `None` outside git.
 fn git_files(project: &Path) -> Option<Vec<String>> {
-    // KT-1595: no program the repository's configuration names runs, and a
-    // blocking `.gitignore` or include fails the listing in bounded time.
-    let out = crate::core::cmd::agent_git_output(
+    // KT-1595: no configured program runs, a blocking `.gitignore` fails in bounded time.
+    let out = crate::core::lane_git::git_output_without_drivers(
         project,
         &[
             "ls-files",

@@ -32,6 +32,11 @@
 //! the owner's own checkout: it keeps git's discovery and gets the same
 //! hardening switches.
 //!
+//! Known limit (KT-2278): a command's working directory is a path. A directory the worker
+//! swaps for a link between the resolution and the spawn moves where git starts, never the
+//! repository it reads (`--git-dir` and `--work-tree` stay pinned); a judgement that must
+//! not move reads Kronn's own copy of the git state, [`snapshot::Snapshot`].
+//!
 //! `lane_git_guard_test.rs` fails when a `git_cmd()` appears in a function that
 //! runs on a worker's worktree without going through here.
 
@@ -140,27 +145,213 @@ pub fn default_branch_refs(repo: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `path` as git can open it: on Windows `canonicalize` gives `\\?\C:\…`,
-/// and git refuses a repository named that way.
+/// `path` as git can open it: on Windows `canonicalize` gives `\\?\C:\…`, and git refuses a
+/// repository named that way. Only a drive or a share is unwrapped (KT-2278): unwrapped,
+/// `\\?\Volume{…}\` would be a relative path.
 pub fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
-    match path.to_str() {
-        Some(text) if text.starts_with(r"\\?\UNC\") => PathBuf::from(format!(r"\\{}", &text[8..])),
-        Some(text) if text.starts_with(r"\\?\") => PathBuf::from(&text[4..]),
-        _ => path,
+    let Some(rest) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) else {
+        return path;
+    };
+    if rest
+        .get(..4)
+        .is_some_and(|unc| unc.eq_ignore_ascii_case(r"UNC\"))
+    {
+        return PathBuf::from(format!(r"\\{}", &rest[4..]));
+    }
+    if matches!(rest.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic()) {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
+/// `path` below `cwd()` when relative, no link resolved (KT-2278). Still relative after
+/// the join (a drive-relative `C:foo`): refused.
+fn absolute(
+    path: &Path,
+    cwd: impl FnOnce() -> std::io::Result<PathBuf>,
+) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    let joined = cwd()
+        .map_err(|error| {
+            format!(
+                "{} is relative and the current directory cannot be read: {error}",
+                path.display()
+            )
+        })?
+        .join(path);
+    if joined.is_relative() {
+        return Err(format!(
+            "{} stays relative below the current directory: Kronn runs no git command there",
+            path.display()
+        ));
+    }
+    Ok(joined)
+}
+
+/// How the absolute path asked for lies in managed worktrees, each of its directories
+/// resolved from the outermost down (KT-2284): a link or a name the filesystem folds is
+/// judged where it leads, never by how it is spelled.
+struct Walk {
+    /// The one managed worktree the resolved directories enter (canonical).
+    lane: Option<PathBuf>,
+    /// The managed worktrees named as written.
+    named: usize,
+    /// A directory below the entry resolves out of that worktree or into a second one, a
+    /// managed path as written resolves to no worktree root, two are named, or a directory
+    /// cannot be resolved at all (KT-2278).
+    leaves: bool,
+    /// The path asked for, resolved once (KT-2278): what the readers and `start` act on, so a
+    /// link swapped after the walk changes nothing they read. `None`: it cannot be resolved.
+    real: Option<PathBuf>,
+    /// Where a refusal of the path is remembered: the first directory in a managed worktree
+    /// resolved and the rest as written (`..` kept), so a link planted below files it under
+    /// no other path; else the path resolved, or as written.
+    site: PathBuf,
+}
+
+impl Walk {
+    fn of(path: &Path) -> Self {
+        let named = path
+            .ancestors()
+            .filter(|dir| managed_parts(dir).is_some())
+            .count();
+        let mut leaves = named > 1;
+        let mut entry: Option<(&Path, PathBuf, PathBuf)> = None;
+        let mut real: Option<PathBuf> = None;
+        let outermost_first: Vec<&Path> = path.ancestors().collect();
+        for dir in outermost_first.into_iter().rev() {
+            let Some(resolved) = resolved(dir, real.as_deref()) else {
+                (leaves, real) = (true, None);
+                break;
+            };
+            let mut roots = resolved
+                .ancestors()
+                .filter(|root| managed_parts(root).is_some());
+            let root = roots.next().map(Path::to_path_buf);
+            leaves |= roots.next().is_some();
+            leaves |= managed_parts(dir).is_some() && root.as_ref() != Some(&resolved);
+            match &entry {
+                None => entry = root.map(|root| (dir, resolved.clone(), root)),
+                Some((_, _, lane)) => leaves |= root.as_ref() != Some(lane),
+            }
+            real = Some(resolved);
+        }
+        let site = match (&entry, &real) {
+            (Some((dir, entered, _)), _) => {
+                entered.join(path.strip_prefix(dir).unwrap_or(Path::new("")))
+            }
+            (None, Some(real)) => real.clone(),
+            (None, None) => path.to_path_buf(),
+        };
+        Self {
+            lane: entry.map(|(_, _, lane)| lane),
+            named,
+            leaves,
+            real,
+            site,
+        }
     }
 }
 
-/// `(repo, lane)` of `<repo>/.kronn/worktrees/<lane>`.
-fn managed_parts(work_dir: &Path) -> Option<(PathBuf, String)> {
-    let lane = work_dir.file_name()?.to_str()?.to_string();
-    let repo = work_dir
+/// `dir` resolved, its parent's resolution `parent` given (KT-2278): a name that does not
+/// exist yet is that name below it. `None` when it cannot be judged: any other error, a link
+/// that leads nowhere, or a `..` below a missing directory.
+fn resolved(dir: &Path, parent: Option<&Path>) -> Option<PathBuf> {
+    match resolve_link(dir) {
+        Ok(real) => Some(without_verbatim_prefix(real)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let std::path::Component::Normal(name) = dir.components().next_back()? else {
+                return None;
+            };
+            // The name alone: `lstat` follows a link written `dangling/` or `dangling/.`.
+            let candidate = parent?.join(name);
+            match std::fs::symlink_metadata(&candidate) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(candidate),
+                _ => None,
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+/// `dir` resolved by the filesystem. A test stands in for it to show that the walk's answer
+/// is the one acted on (KT-2278).
+fn resolve_link(dir: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(answer) = RESOLVER.with(|resolver| resolver.borrow().as_ref().map(|f| f(dir))) {
+        return answer;
+    }
+    dir.canonicalize()
+}
+
+/// What [`resolve_link`] answers instead of the filesystem, in a test.
+#[cfg(test)]
+type Resolver = Box<dyn Fn(&Path) -> std::io::Result<PathBuf>>;
+
+#[cfg(test)]
+thread_local! {
+    static RESOLVER: std::cell::RefCell<Option<Resolver>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether `path` lies in a managed worktree, as written or once any of its directories is
+/// resolved (KT-2284): no repository Kronn reads lives there. Relative, it is taken below
+/// the current directory; when that fails, or a directory cannot be resolved, it does.
+pub fn in_managed_worktree(path: &Path) -> bool {
+    absolute(path, std::env::current_dir).map_or(true, |path| {
+        let walk = Walk::of(&path);
+        walk.named > 0 || walk.lane.is_some() || walk.leaves
+    })
+}
+
+/// `work_dir` resolved by one walk, judged as written first (KT-2284): refused when one of
+/// its directories resolves out of the managed worktree it enters, into a second one, or
+/// cannot be resolved. The caller reads the path returned, never `work_dir` again.
+fn within_one_worktree(work_dir: &Path) -> Result<PathBuf, String> {
+    let path = absolute(work_dir, std::env::current_dir)?;
+    let walk = Walk::of(&path);
+    match walk.real {
+        Some(real) if !walk.leaves => Ok(real),
+        _ => Err(format!(
+            "{NESTED_PREFIX}: {} leaves the managed worktree it lies in, enters a second one, \
+             or cannot be resolved: Kronn reads no registration there",
+            work_dir.display()
+        )),
+    }
+}
+
+/// `<repo>` of `<repo>/.kronn/worktrees/<lane>`, whatever bytes the lane is named with, the
+/// two names matched as a case-insensitive filesystem may match them (KT-2278).
+fn managed_parts(work_dir: &Path) -> Option<PathBuf> {
+    work_dir.file_name()?;
+    work_dir
         .parent()
-        .filter(|parent| parent.file_name().is_some_and(|name| name == "worktrees"))?
+        .filter(|parent| {
+            parent
+                .file_name()
+                .is_some_and(|name| folds_to(name, "worktrees"))
+        })?
         .parent()
-        .filter(|parent| parent.file_name().is_some_and(|name| name == ".kronn"))?
-        .parent()?
-        .to_path_buf();
-    Some((repo, lane))
+        .filter(|parent| {
+            parent
+                .file_name()
+                .is_some_and(|name| folds_to(name, ".kronn"))
+        })?
+        .parent()
+        .map(Path::to_path_buf)
+}
+
+/// Whether `name` is `lower` once case-folded, what is still not ASCII dropped: `.KRONN`, a
+/// Kelvin sign for its `k`, or a zero-width character a filesystem ignores (KT-2278).
+fn folds_to(name: &std::ffi::OsStr, lower: &str) -> bool {
+    name.to_str().is_some_and(|name| {
+        name.chars()
+            .flat_map(char::to_uppercase)
+            .flat_map(char::to_lowercase)
+            .filter(char::is_ascii)
+            .eq(lower.chars())
+    })
 }
 
 fn common_dirs() -> &'static Mutex<HashMap<PathBuf, PathBuf>> {
@@ -171,6 +362,14 @@ fn common_dirs() -> &'static Mutex<HashMap<PathBuf, PathBuf>> {
 /// The common git directory of the registered checkout `repo`, absolute. Asked
 /// of the owner's checkout, never of a worktree.
 fn registered_common_dir(repo: &Path) -> Result<PathBuf, String> {
+    // In a managed worktree, git would read what the worker wrote (KT-2284). Judged before
+    // the cache: a link the worker swaps after a first read leads elsewhere.
+    if in_managed_worktree(repo) {
+        return Err(format!(
+            "{NESTED_PREFIX}: {} lies in a managed worktree: Kronn reads no repository there",
+            repo.display()
+        ));
+    }
     if let Some(known) = common_dirs()
         .lock()
         .ok()
@@ -253,15 +452,7 @@ fn registrations_naming(
     common_dir: &Path,
     work_dir: &Path,
 ) -> Result<Naming, String> {
-    let registrations = common_dir.join("worktrees");
-    let names = crate::core::fs_guard::guarded_list(common_dir, &registrations)
-        .map_err(|error| {
-            format!(
-                "the worktrees registered in {} cannot be listed: {error}",
-                common_dir.display()
-            )
-        })?
-        .unwrap_or_default();
+    let gitdirs = registration_gitdirs(common_dir)?;
     let ignore_case = ignores_case(common_dir)?;
     let wanted = path_key(&work_dir.join(".git"), ignore_case);
     let mut naming = Naming {
@@ -269,16 +460,7 @@ fn registrations_naming(
         resolved_only: 0,
     };
     let mut same_for_git: Vec<PathBuf> = Vec::new();
-    for name in names {
-        let admin = registrations.join(name);
-        // Regular files only, never through a link, under a size cap.
-        let Ok(Some(content)) = crate::core::fs_guard::guarded_read_head(
-            &registrations,
-            &admin.join("gitdir"),
-            GITDIR_READ_CAP,
-        ) else {
-            continue;
-        };
+    for (admin, content) in gitdirs {
         if wanted.is_some() && gitdir_key(&admin, &content, ignore_case) == wanted {
             same_for_git.push(admin.clone());
         }
@@ -292,6 +474,34 @@ fn registrations_naming(
         return Err(same_worktree(owner, first, second, work_dir));
     }
     Ok(naming)
+}
+
+/// Each registration of `<common>/worktrees` with its `gitdir` file, read as a regular file
+/// under a cap, never through a link: nothing else of it (no `HEAD`, no lock). One that cannot
+/// be read so is skipped; `Err` when the registrations cannot be listed.
+fn registration_gitdirs(common_dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
+    let registrations = common_dir.join("worktrees");
+    let names = crate::core::fs_guard::guarded_list(common_dir, &registrations)
+        .map_err(|error| {
+            format!(
+                "the worktrees registered in {} cannot be listed: {error}",
+                common_dir.display()
+            )
+        })?
+        .unwrap_or_default();
+    Ok(names
+        .into_iter()
+        .filter_map(|name| {
+            let admin = registrations.join(name);
+            let content = crate::core::fs_guard::guarded_read_head(
+                &registrations,
+                &admin.join("gitdir"),
+                GITDIR_READ_CAP,
+            )
+            .ok()??;
+            Some((admin, content))
+        })
+        .collect())
 }
 
 /// The refusal of two registrations naming the worktree `named`, with the step that repairs
@@ -635,8 +845,8 @@ const NAMED_INDIRECTLY: &str = "it is registered through a link or a `..`, not a
 /// directory left. `Err`: not a managed path, its repository cannot be read, or its
 /// registration is not one Kronn uses (several, or one naming it through a link).
 pub fn is_registered(work_dir: &Path) -> Result<bool, String> {
-    let work_dir = canonical(work_dir);
-    let (repo, _) = managed_parts(&work_dir)
+    let work_dir = within_one_worktree(work_dir)?;
+    let repo = managed_parts(&work_dir)
         .ok_or_else(|| format!("{} is not a managed worktree", work_dir.display()))?;
     let common_dir = registered_common_dir(&repo)?;
     let naming = registrations_naming(&repo, &common_dir, &work_dir)?;
@@ -650,6 +860,7 @@ pub fn is_registered(work_dir: &Path) -> Result<bool, String> {
 /// (canonical, present or not) exactly, as [`registered_admin_dir`] accepts it (KT-2084).
 /// `None`: none names it. Err: several do, or one only through a link or a `..`.
 pub fn registration_of(repo: &Path, work_dir: &Path) -> Result<Option<PathBuf>, String> {
+    within_one_worktree(work_dir)?;
     let owner = canonical(repo);
     let common_dir = registered_common_dir(repo)?;
     let naming = registrations_naming(&owner, &common_dir, work_dir)?;
@@ -1087,35 +1298,51 @@ fn registered_path(admin: &Path, text: &str) -> PathBuf {
 }
 
 /// The project checkout `work_dir` is a managed worktree of (`<repo>/.kronn/worktrees/<name>`
-/// once resolved), read from the path alone.
+/// once resolved), read from the path alone. `None` too when it leaves the worktree it
+/// enters, or enters a second one (KT-2284).
 pub fn managed_worktree_repo(work_dir: &Path) -> Option<PathBuf> {
-    managed_parts(&canonical(work_dir)).map(|(repo, _)| repo)
+    managed_parts(&within_one_worktree(work_dir).ok()?)
 }
 
 /// The registration of the managed worktree `work_dir` itself (not a directory inside it),
 /// with its `.git` pointer still naming it, found without running git in the worktree or in
 /// its git directory (KT-2084): where a judgement of it starts.
 pub fn managed_registration(work_dir: &Path) -> Result<Pinned, String> {
-    let work_dir = canonical(work_dir);
-    let (repo, _) = managed_parts(&work_dir)
+    managed_registration_walked(work_dir).map(|(pinned, _)| pinned)
+}
+
+/// [`managed_registration`] and `work_dir` as its walk resolved it (KT-2278).
+fn managed_registration_walked(work_dir: &Path) -> Result<(Pinned, PathBuf), String> {
+    let work_dir = within_one_worktree(work_dir)?;
+    let repo = managed_parts(&work_dir)
         .ok_or_else(|| format!("{} is not a managed worktree", work_dir.display()))?;
-    registered_worktree(&repo, &work_dir)
+    registration_at(&repo, work_dir)
 }
 
 /// [`managed_registration`] of a worktree `repo` (the owner's checkout) registers anywhere,
 /// a step's worktree nested in a run's (`<run>/.kronn/pr-N`) included (KT-2084).
 pub fn registered_worktree(repo: &Path, work_dir: &Path) -> Result<Pinned, String> {
-    let work_dir = canonical(work_dir);
+    registered_worktree_walked(repo, work_dir).map(|(pinned, _)| pinned)
+}
+
+/// [`registered_worktree`] and `work_dir` as its walk resolved it (KT-2278).
+fn registered_worktree_walked(repo: &Path, work_dir: &Path) -> Result<(Pinned, PathBuf), String> {
+    registration_at(repo, within_one_worktree(work_dir)?)
+}
+
+/// [`registered_worktree`] of `work_dir` as one walk resolved it, returned with it (KT-2278).
+fn registration_at(repo: &Path, work_dir: PathBuf) -> Result<(Pinned, PathBuf), String> {
     let common_dir = registered_common_dir(repo)?;
     let git_dir = registered_admin_dir(&canonical(repo), &common_dir, &work_dir)?;
     if let Some(why) = pointer_problem(&work_dir, &git_dir) {
         return Err(tampered(&work_dir, &git_dir, why));
     }
-    Ok(Pinned {
+    let pinned = Pinned {
         repo: repo.to_path_buf(),
         common_dir,
         git_dir,
-    })
+    };
+    Ok((pinned, work_dir))
 }
 
 /// Largest `.git` file read: a `gitdir:` line, far below this.
@@ -1182,11 +1409,97 @@ fn pointer_target(work_dir: &Path, target: &str) -> Option<PathBuf> {
     (names > 0).then_some(resolved)
 }
 
+/// How long a refusal already warned is logged at debug (KT-2278): a scan asks once
+/// per file and the refusal does not change between asks. Still there after, it warns again.
+const REFUSAL_REWARN: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// At most this many refusals are remembered, the oldest dropped first: a refusal
+/// quotes what the worker wrote, which it can vary at each ask.
+const REFUSALS_REMEMBERED: usize = 256;
+
+/// A refusal: the site it is remembered at and a hash of its text.
+type RefusalKey = (PathBuf, u64);
+
+/// The refusals warned within [`REFUSAL_REWARN`].
+static REFUSALS_WARNED: std::sync::LazyLock<Mutex<HashMap<RefusalKey, std::time::Instant>>> =
+    std::sync::LazyLock::new(Default::default);
+
+thread_local! {
+    /// How many refusals this thread reported: whether a resolve's own checks already did.
+    static REFUSALS_REPORTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// `line` at warn the first time it is said at `site` within [`REFUSAL_REWARN`], at
+/// debug after: another reason warns at once. `site` is the directory whose clean
+/// resolve disproves the refusal, a path no link in a worktree redirects (a worktree's
+/// root, a nested repository, [`Walk::site`]). Whether it warned.
+fn report_refusal(site: &Path, line: String) -> bool {
+    use std::hash::{Hash, Hasher};
+    REFUSALS_REPORTED.with(|reported| reported.set(reported.get().wrapping_add(1)));
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    line.hash(&mut hasher);
+    let key = (site.to_path_buf(), hasher.finish());
+    let now = std::time::Instant::now();
+    let first = note_refusal(
+        &mut REFUSALS_WARNED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        key,
+        now,
+    );
+    if first {
+        tracing::warn!("{line}");
+    } else {
+        tracing::debug!("{line}");
+    }
+    first
+}
+
+/// Whether `key` is new to `warned` within [`REFUSAL_REWARN`]; it is kept, within
+/// [`REFUSALS_REMEMBERED`] entries.
+fn note_refusal(
+    warned: &mut HashMap<RefusalKey, std::time::Instant>,
+    key: RefusalKey,
+    now: std::time::Instant,
+) -> bool {
+    warned.retain(|_, at| now.duration_since(*at) < REFUSAL_REWARN);
+    if warned.contains_key(&key) {
+        return false;
+    }
+    if warned.len() >= REFUSALS_REMEMBERED {
+        let oldest = warned
+            .iter()
+            .min_by_key(|(_, at)| **at)
+            .map(|(k, _)| k.clone());
+        if let Some(oldest) = oldest {
+            warned.remove(&oldest);
+        }
+    }
+    warned.insert(key, now);
+    true
+}
+
+/// A pinned worktree that resolves (KT-2278): what was refused at exactly these sites
+/// (its root once its checks pass, each nested repository it crossed, each directory
+/// down to the path asked for) warns at once next time. A refusal elsewhere in it keeps
+/// its own until its site resolves.
+fn forget_refusals(paths: &[&Path]) {
+    let mut warned = REFUSALS_WARNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !warned.is_empty() {
+        warned.retain(|(path, _), _| !paths.contains(&path.as_path()));
+    }
+}
+
 /// The refusal of a worktree whose pointer no longer names its registration.
 fn tampered(work_dir: &Path, git_dir: &Path, why: String) -> String {
-    tracing::warn!(
-        "{TAMPER_PREFIX}: {} — {why}; no git command runs in it",
-        work_dir.display()
+    report_refusal(
+        work_dir,
+        format!(
+            "{TAMPER_PREFIX}: {} — {why}; no git command runs in it",
+            work_dir.display()
+        ),
     );
     format!(
         "{TAMPER_PREFIX}: the `.git` file of {} {why}. Kronn refuses to run git in a \
@@ -1820,6 +2133,12 @@ fn base_settings() -> Vec<String> {
     ]
 }
 
+/// A refusal of [`LaneGit::resolve`] and the site [`report_refusal`] remembers it at.
+struct Refused {
+    why: String,
+    site: PathBuf,
+}
+
 impl LaneGit {
     /// Every submodule of the worktree, and of each submodule in turn, is a
     /// repository whose configuration a command that recurses into it would trust
@@ -1827,15 +2146,20 @@ impl LaneGit {
     /// while one carries a configuration the worker could have written: see
     /// [`vet_nested_dot_git`].
     fn check_nested_repos(&self, pinned: &Pinned) -> Result<(), String> {
-        self.check_gitlinks(pinned, 0)
+        self.check_gitlinks(pinned, 0, &self.work_dir)
     }
 
-    fn check_gitlinks(&self, pinned: &Pinned, depth: usize) -> Result<(), String> {
+    /// `root`: the worktree whose checks these are. A refusal at any depth is remembered
+    /// there, so those checks passing again forget it (KT-2278).
+    fn check_gitlinks(&self, pinned: &Pinned, depth: usize, root: &Path) -> Result<(), String> {
         for path in gitlink_paths(self, pinned)? {
             let refuse = |why: String| {
-                tracing::warn!(
-                    "{NESTED_PREFIX}: submodule `{path}` of {} — {why}",
-                    self.work_dir.display()
+                report_refusal(
+                    root,
+                    format!(
+                        "{NESTED_PREFIX}: submodule `{path}` of {} — {why}",
+                        self.work_dir.display()
+                    ),
                 );
                 Err(format!(
                     "{NESTED_PREFIX}: the submodule `{path}` of {} {why}. Kronn refuses to run git \
@@ -1861,7 +2185,7 @@ impl LaneGit {
             }
             let child = self.child(nested.clone(), nested)?;
             if let Some(child_pinned) = child.pinned.clone() {
-                child.check_gitlinks(&child_pinned, depth + 1)?;
+                child.check_gitlinks(&child_pinned, depth + 1, root)?;
             }
         }
         Ok(())
@@ -1871,30 +2195,62 @@ impl LaneGit {
     /// registration; one that is not registered, or whose `.git` pointer was
     /// redirected, is refused.
     pub fn resolve(work_dir: &Path) -> Result<Self, String> {
-        let start = canonical(work_dir);
+        Self::resolve_at(work_dir).map_err(|refused| refused.why)
+    }
+
+    /// [`Self::resolve`], a refusal with the site it is remembered at (KT-2278): the path
+    /// asked for when it leads out of its worktree, the worktree's root when its
+    /// registration or its checks fail, else the nested repository refused.
+    fn resolve_at(work_dir: &Path) -> Result<Self, Refused> {
+        Self::resolve_from(work_dir, std::env::current_dir)
+    }
+
+    /// [`Self::resolve_at`], a relative `work_dir` taken below `cwd()` with no link resolved:
+    /// the walks below read the path as written up from its root (KT-2278).
+    fn resolve_from(
+        work_dir: &Path,
+        cwd: impl FnOnce() -> std::io::Result<PathBuf>,
+    ) -> Result<Self, Refused> {
+        let absolute = absolute(work_dir, cwd).map_err(|why| Refused {
+            why,
+            site: work_dir.to_path_buf(),
+        })?;
+        let work_dir = absolute.as_path();
+        // A link the worker made leads out of its worktree (KT-2084), or into a second one
+        // whose repository the worker wrote (KT-2284): git is never run there, pinned or not.
+        // `start` is the walk's own resolution, never a second one (KT-2278).
+        let walk = Walk::of(work_dir);
+        let start = match (walk.real.clone(), walk.leaves) {
+            (Some(start), false) => start,
+            (Some(real), true) => {
+                return Err(Refused {
+                    why: format!(
+                        "{NESTED_PREFIX}: {} lies in a managed worktree but resolves to {}, out \
+                         of it or in a second one: Kronn runs no git command there",
+                        work_dir.display(),
+                        real.display()
+                    ),
+                    site: walk.site,
+                })
+            }
+            (None, _) => {
+                return Err(Refused {
+                    why: format!(
+                        "{NESTED_PREFIX}: {} cannot be resolved (a link that leads nowhere, a \
+                         directory that cannot be read, or a `..` below a missing one): Kronn \
+                         runs no git command there",
+                        work_dir.display()
+                    ),
+                    site: walk.site,
+                })
+            }
+        };
         // A directory INSIDE a managed worktree is still the worker's worktree:
         // git would find the worker-written `.git` pointer from there.
-        let managed = start
-            .ancestors()
-            .find_map(|dir| managed_parts(dir).map(|(repo, _lane)| (dir.to_path_buf(), repo)));
-        // As given, under a managed worktree; resolved, elsewhere: a link the worker made
-        // leads out of it (KT-2084). Git is never run there, pinned or not.
-        let given = work_dir
-            .ancestors()
-            .find(|dir| managed_parts(dir).is_some())
-            .map(canonical);
-        if let Some(given) = given {
-            if managed.as_ref().map(|(dir, _)| dir) != Some(&given) {
-                return Err(format!(
-                    "{NESTED_PREFIX}: {} lies in the managed worktree {} but resolves to {}: \
-                     Kronn runs no git command there",
-                    work_dir.display(),
-                    given.display(),
-                    start.display()
-                ));
-            }
-        }
-        let Some((work_dir, repo)) = managed else {
+        let managed = walk
+            .lane
+            .and_then(|root| managed_parts(&root).map(|repo| (root, repo)));
+        let Some((root, repo)) = managed else {
             return Ok(Self {
                 work_dir: start.clone(),
                 start,
@@ -1902,10 +2258,14 @@ impl LaneGit {
                 parent: None,
             });
         };
-        let common_dir = registered_common_dir(&repo)?;
-        let git_dir = registered_admin_dir(&repo, &common_dir, &work_dir)?;
+        let at_root = |why: String| Refused {
+            why,
+            site: root.clone(),
+        };
+        let common_dir = registered_common_dir(&repo).map_err(at_root)?;
+        let git_dir = registered_admin_dir(&repo, &common_dir, &root).map_err(at_root)?;
         let lane = Self {
-            work_dir,
+            work_dir: root.clone(),
             start: start.clone(),
             pinned: Some(Pinned {
                 repo,
@@ -1914,14 +2274,31 @@ impl LaneGit {
             }),
             parent: None,
         };
-        lane.verify()?;
+        lane.verify().map_err(at_root)?;
+        // The root's own checks just passed: what was refused of it no longer stands.
+        forget_refusals(&[&root]);
         // A directory inside a submodule is the submodule's, not the worktree's:
         // git finds the closest `.git`, and so does the HEAD a caller asks for.
         // Level by level: each root must be a gitlink of the lane enclosing it.
         let mut lane = lane;
-        for nested in nested_repo_roots(&lane.work_dir, &start) {
-            lane = lane.child(nested, start.clone())?;
+        for nested in nested_repo_roots(&root, &start) {
+            lane = lane
+                .child(nested.clone(), start.clone())
+                .map_err(|why| Refused {
+                    why,
+                    site: nested.clone(),
+                })?;
+            forget_refusals(&[&nested]);
         }
+        // Each directory from the root down to `start` resolves now, and so does the path
+        // asked for, however it was spelled.
+        let asked = (work_dir != start.as_path()).then_some(walk.site);
+        let mut resolved: Vec<&Path> = start
+            .ancestors()
+            .take_while(|dir| dir.starts_with(&root))
+            .collect();
+        resolved.extend(asked.as_deref());
+        forget_refusals(&resolved);
         Ok(lane)
     }
 
@@ -2000,6 +2377,53 @@ impl LaneGit {
         self.check_nested_repos(pinned)
     }
 
+    /// Every worktree the repository registers below this lane's managed worktree (a PR
+    /// checkout in `<run>/.kronn/pr-N`) resolves pinned, its checks passed (KT-2278): git
+    /// started here may be aimed at one. A registration is read from its `gitdir` alone and
+    /// placed by the walk `resolve` uses, never by following its last link: one that enters
+    /// this worktree is checked however it is spelled, so one that then leaves it is refused.
+    fn verify_registered_below(&self) -> Result<(), String> {
+        let Some(pinned) = &self.pinned else {
+            return Ok(());
+        };
+        let root = self
+            .work_dir
+            .ancestors()
+            .find(|dir| managed_parts(dir).is_some())
+            .unwrap_or(&self.work_dir);
+        for (admin, content) in registration_gitdirs(&pinned.common_dir)? {
+            let Ok(text) = std::str::from_utf8(&content) else {
+                continue;
+            };
+            let text = text.strip_suffix('\n').unwrap_or(text);
+            let path = registered_path(&admin, text.strip_suffix("/.git").unwrap_or(text));
+            let walk = Walk::of(&path);
+            let is_root = !walk.leaves && walk.real.as_deref() == Some(root);
+            if walk.lane.as_deref() != Some(root) || is_root {
+                continue;
+            }
+            match LaneGit::resolve(&path) {
+                Ok(nested) if nested.is_pinned() => {}
+                Ok(_) => {
+                    return Err(format!(
+                        "{NESTED_PREFIX}: the worktree {} registered inside {} resolves to no \
+                         registration",
+                        path.display(),
+                        root.display()
+                    ))
+                }
+                Err(why) => {
+                    return Err(format!(
+                        "the worktree {} registered inside {}: {why}",
+                        path.display(),
+                        root.display()
+                    ))
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The worktree's own configuration (`<admin>/config.worktree`, read when the
     /// repository enables `extensions.worktreeConfig`) holds plain keys only.
     fn check_worktree_config(&self, pinned: &Pinned) -> Result<(), String> {
@@ -2026,9 +2450,12 @@ impl LaneGit {
                 }
             },
         };
-        tracing::warn!(
-            "{TAMPER_PREFIX}: {} — config.worktree {why}; no git command runs in it",
-            self.work_dir.display()
+        report_refusal(
+            &self.work_dir,
+            format!(
+                "{TAMPER_PREFIX}: {} — config.worktree {why}; no git command runs in it",
+                self.work_dir.display()
+            ),
         );
         Err(format!(
             "{TAMPER_PREFIX}: the `config.worktree` of {} {why}. Kronn refuses to run git with a \
@@ -2056,10 +2483,13 @@ impl LaneGit {
             Ok(Some(_)) => format!("is over {SPARSE_PATTERNS_CAP} bytes"),
             Err(error) => format!("is not a regular file Kronn reads ({error})"),
         };
-        tracing::warn!(
-            "{TAMPER_PREFIX}: {} — {} {why}; no git command runs in it",
-            self.work_dir.display(),
-            patterns.display()
+        report_refusal(
+            &self.work_dir,
+            format!(
+                "{TAMPER_PREFIX}: {} — {} {why}; no git command runs in it",
+                self.work_dir.display(),
+                patterns.display()
+            ),
         );
         Err(format!(
             "{TAMPER_PREFIX}: the sparse-checkout file {} of {} {why}. Kronn refuses to run git \
@@ -2251,44 +2681,791 @@ pub fn git(work_dir: &Path) -> Result<Command, String> {
 /// not exist: the program fails and runs nothing. The owner's own checkout is left
 /// alone.
 pub fn pin_foreign_command(command: &mut Command, work_dir: &Path) {
-    match LaneGit::resolve(work_dir) {
-        Ok(lane) => {
-            let Some(pinned) = lane.pinned() else {
-                return;
-            };
-            command
-                .env("GIT_DIR", &pinned.git_dir)
-                .env("GIT_WORK_TREE", lane.work_dir())
-                .env("GIT_ATTR_NOSYSTEM", "1")
-                .env("GIT_NO_LAZY_FETCH", "1")
-                .env_remove("GIT_EXTERNAL_DIFF");
-            if let Some(common_dir) = lane.pinned_common_dir() {
-                command.env("GIT_COMMON_DIR", common_dir);
-            }
-            let mut settings: Vec<(std::ffi::OsString, std::ffi::OsString)> = lane
-                .settings()
-                .iter()
-                .map(|setting| {
-                    let (key, value) = setting.split_once('=').unwrap_or((setting, ""));
-                    (key.into(), value.into())
-                })
-                .collect();
-            settings.extend(
-                lane.hooks_off()
-                    .into_iter()
-                    .map(|key| (key, "false".into())),
-            );
-            command.env("GIT_CONFIG_COUNT", settings.len().to_string());
-            for (index, (key, value)) in settings.into_iter().enumerate() {
-                command
-                    .env(format!("GIT_CONFIG_KEY_{index}"), key)
-                    .env(format!("GIT_CONFIG_VALUE_{index}"), value);
-            }
-        }
-        Err(error) => {
-            tracing::warn!("lane git refused {}: {error}", work_dir.display());
+    match resolve_or_log(work_dir) {
+        Some(lane) => pin_to(command, &lane),
+        None => {
             command.env("GIT_DIR", "/dev/null/kronn-refused");
         }
+    }
+}
+
+/// For a program that may start git anywhere (an Exec step: git itself, a shell, an
+/// interpreter, a build): verify, then harden (KT-2278). In a managed worktree, that
+/// worktree and every one registered below it must resolve pinned, else `Err` and the caller
+/// runs nothing; then every git it starts carries the lane's switches. The repository is
+/// never re-pointed: `-C`, a nested worktree, a clone and a temporary repository are found
+/// as git finds them. Out of every managed worktree, nothing is checked or set.
+/// Limits (KT-2312): a check before the start, not a pin; an unregistered repository below
+/// the run is not checked; another repository's own drivers and hooks still run there.
+pub fn harden_foreign_command(command: &mut Command, work_dir: &Path) -> Result<(), String> {
+    match LaneGit::resolve(work_dir) {
+        Ok(lane) if lane.is_pinned() => {
+            lane.verify_registered_below()?;
+            harden_environment(command, &lane);
+            Ok(())
+        }
+        Ok(_) => Ok(()),
+        Err(why) => Err(why),
+    }
+}
+
+/// The environment that aims every git `command` starts at `lane`'s registration.
+fn pin_to(command: &mut Command, lane: &LaneGit) {
+    let Some(pinned) = lane.pinned() else {
+        return;
+    };
+    command
+        .env("GIT_DIR", &pinned.git_dir)
+        .env("GIT_WORK_TREE", lane.work_dir());
+    if let Some(common_dir) = lane.pinned_common_dir() {
+        command.env("GIT_COMMON_DIR", common_dir);
+    }
+    harden_environment(command, lane);
+}
+
+/// `lane`'s switches, through the environment every git `command` starts inherits: hooks,
+/// file-system monitor, signing and the registered relative programs off. No repository.
+fn harden_environment(command: &mut Command, lane: &LaneGit) {
+    command
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env_remove("GIT_EXTERNAL_DIFF");
+    let mut settings: Vec<(std::ffi::OsString, std::ffi::OsString)> = lane
+        .settings()
+        .iter()
+        .map(|setting| {
+            let (key, value) = setting.split_once('=').unwrap_or((setting, ""));
+            (key.into(), value.into())
+        })
+        .collect();
+    settings.extend(
+        lane.hooks_off()
+            .into_iter()
+            .map(|key| (key, "false".into())),
+    );
+    command.env("GIT_CONFIG_COUNT", settings.len().to_string());
+    for (index, (key, value)) in settings.into_iter().enumerate() {
+        command
+            .env(format!("GIT_CONFIG_KEY_{index}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+}
+
+/// [`git`] with [`crate::core::cmd::agent_touched_git_cmd`]'s switches, for a worktree an
+/// agent may have reconfigured. `None` when refused (logged) or unreadable in time.
+pub fn git_without_drivers(work_dir: &Path) -> Option<Command> {
+    let lane = resolve_or_log(work_dir)?;
+    crate::core::cmd::lane_without_drivers(&lane)
+}
+
+/// `git <args>` through [`git_without_drivers`], `input` on stdin, bounded by
+/// [`crate::core::cmd::AGENT_GIT_TIMEOUT`]: its stdout on success, `None` otherwise.
+pub fn git_output_without_drivers<S: AsRef<std::ffi::OsStr>>(
+    work_dir: &Path,
+    args: &[S],
+    input: &[u8],
+) -> Option<Vec<u8>> {
+    let lane = resolve_or_log(work_dir)?;
+    crate::core::cmd::lane_output_without_drivers(&lane, args, input)
+}
+
+/// [`LaneGit::resolve`], its refusal logged through [`report_refusal`] once: when a check
+/// that refused reported it already, not again (KT-2278).
+fn resolve_or_log(work_dir: &Path) -> Option<LaneGit> {
+    let before = REFUSALS_REPORTED.with(std::cell::Cell::get);
+    match LaneGit::resolve_at(work_dir) {
+        Ok(lane) => Some(lane),
+        Err(refused) => {
+            if REFUSALS_REPORTED.with(std::cell::Cell::get) == before {
+                report_refusal(
+                    &refused.site,
+                    format!("lane git refused {}: {}", work_dir.display(), refused.why),
+                );
+            }
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod refusal_log_tests {
+    use super::*;
+    use crate::core::cmd::hostile_git::{git as fixture_git, managed_worktree, repo};
+
+    /// KT-2278: a scan asks once per file, so a refusal warns once per path and reason;
+    /// another reason, or another path, warns at once.
+    #[test]
+    fn a_refusal_warns_once_per_path_and_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let lane = canonical(dir.path()).join("lane");
+        let docs = lane.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        assert!(report_refusal(&lane, "refused: a".into()));
+        assert!(!report_refusal(&lane, "refused: a".into()));
+        assert!(report_refusal(&lane, "refused: b".into()));
+        assert!(report_refusal(&docs, "refused: a".into()));
+        assert!(!report_refusal(&docs, "refused: a".into()));
+        forget_refusals(&[&lane]);
+        assert!(report_refusal(&lane, "refused: a".into()));
+        assert!(!report_refusal(&docs, "refused: a".into()), "another path");
+    }
+
+    /// Reasons the worker varies cannot grow the map: the oldest goes first.
+    #[test]
+    fn the_refusals_remembered_are_bounded() {
+        let (mut warned, start) = (HashMap::new(), std::time::Instant::now());
+        let key = |n: u64| (PathBuf::from("/lane"), n);
+        let at = |n: u64| start + std::time::Duration::from_millis(n);
+        for n in 0..(REFUSALS_REMEMBERED as u64 + 10) {
+            assert!(note_refusal(&mut warned, key(n), at(n)));
+        }
+        assert_eq!(warned.len(), REFUSALS_REMEMBERED);
+        assert!(!warned.contains_key(&key(9)) && warned.contains_key(&key(10)));
+        let later = at(REFUSALS_REMEMBERED as u64 + 10);
+        assert!(!note_refusal(&mut warned, key(10), later));
+        assert!(note_refusal(&mut warned, key(10), later + REFUSAL_REWARN));
+    }
+
+    /// The refusals remembered at exactly `site`.
+    fn warned_at(site: &Path) -> usize {
+        let warned = REFUSALS_WARNED.lock().unwrap();
+        warned.keys().filter(|(at, _)| at.as_path() == site).count()
+    }
+
+    /// The refusals remembered at `dir` or below it.
+    fn warned_below(dir: &Path) -> usize {
+        let warned = REFUSALS_WARNED.lock().unwrap();
+        warned.keys().filter(|(at, _)| at.starts_with(dir)).count()
+    }
+
+    /// A tampered worktree, repaired, warns at once when tampered again, through any
+    /// entry point; resolving the owner's checkout forgets none of its worktrees'.
+    #[test]
+    fn a_repaired_worktree_warns_again_and_the_checkout_forgets_none() {
+        let main = repo();
+        let worktree = managed_worktree(main.path());
+        let pointer = std::fs::read(worktree.join(".git")).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let redirect = format!("gitdir: {}\n", other.path().join(".git").display());
+        std::fs::write(worktree.join(".git"), &redirect).unwrap();
+        assert!(git(&worktree).is_err());
+        assert!(warned_at(&worktree) > 0);
+        assert!(!LaneGit::resolve(main.path()).unwrap().is_pinned());
+        assert!(warned_at(&worktree) > 0, "the owner's checkout forgot it");
+        std::fs::write(worktree.join(".git"), &pointer).unwrap();
+        assert!(git(&worktree).is_ok());
+        assert_eq!(warned_at(&worktree), 0, "repaired through `git`");
+        std::fs::write(worktree.join(".git"), &redirect).unwrap();
+        assert!(git_output_without_drivers(&worktree, &["status"], &[]).is_none());
+        assert!(warned_at(&worktree) > 0);
+    }
+
+    /// KT-2278 review: a link planted in a worktree files the refusal under the path asked
+    /// for, never under its target: another lane resolving keeps it, and that path
+    /// resolving again forgets it.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_refusal_through_a_planted_link_is_remembered_at_the_link() {
+        let main = repo();
+        let lane_a = managed_worktree(main.path());
+        let lane_b = lane_a.with_file_name("lane-b");
+        let spelled = lane_b.to_str().unwrap();
+        fixture_git(
+            main.path(),
+            &["worktree", "add", "-q", "-b", "lane-b", spelled],
+        );
+        let outside = tempfile::tempdir().unwrap();
+        let (to_lane, to_outside) = (lane_b.join("to-lane"), lane_b.join("to-outside"));
+        std::os::unix::fs::symlink(&lane_a, &to_lane).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &to_outside).unwrap();
+        for link in [&to_lane, &to_outside] {
+            assert!(git_output_without_drivers(link, &["status"], &[]).is_none());
+            assert_eq!(warned_at(link), 1, "{}", link.display());
+        }
+        assert_eq!(
+            warned_at(&lane_a) + warned_at(&canonical(outside.path())),
+            0
+        );
+        assert!(git(&lane_a).is_ok());
+        assert_eq!(warned_at(&to_lane), 1, "another lane forgot it");
+        // Repaired into a link within its own lane: the path asked for resolves again.
+        std::fs::remove_file(&to_outside).unwrap();
+        std::fs::create_dir(lane_b.join("real")).unwrap();
+        std::os::unix::fs::symlink(lane_b.join("real"), &to_outside).unwrap();
+        assert!(git(&to_outside).is_ok());
+        assert_eq!(warned_at(&to_outside), 0, "repaired");
+    }
+
+    /// `lane-b`, a second managed worktree of `main` beside `lane_a`.
+    fn second_lane(main: &Path, lane_a: &Path) -> PathBuf {
+        let lane_b = lane_a.with_file_name("lane-b");
+        let spelled = lane_b.to_str().unwrap();
+        fixture_git(main, &["worktree", "add", "-q", "-b", "lane-b", spelled]);
+        lane_b
+    }
+
+    /// KT-2278 review: below two managed worktrees a refusal is filed under the outer one's
+    /// root, the rest as written (a `.` in it changes nothing), never where a link leads.
+    /// A regression test: round 6 (0daedcbc6) filed it there already.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_refusal_below_two_managed_worktrees_is_filed_under_the_outer_one() {
+        let main = repo();
+        let lane_a = managed_worktree(main.path());
+        let lane_b = second_lane(main.path(), &lane_a);
+        std::fs::create_dir(lane_a.join("docs")).unwrap();
+        std::fs::create_dir_all(lane_b.join(".kronn/worktrees")).unwrap();
+        let x = lane_b.join(".kronn/worktrees/x");
+        std::os::unix::fs::symlink(lane_a.join("docs"), &x).unwrap();
+        let asked = lane_b.join("./.kronn/worktrees/x/./foo");
+        assert!(git_output_without_drivers(&asked, &["status"], &[]).is_none());
+        assert_eq!(warned_at(&x.join("foo")), 1);
+        assert_eq!(
+            warned_below(&lane_a),
+            0,
+            "filed where the inner worktree's link leads"
+        );
+    }
+
+    /// KT-2278 review: a relative path is read below the current directory, no link
+    /// resolved: a link it names out of a worktree is refused as the absolute path is.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_relative_path_is_judged_below_the_current_directory() {
+        let main = repo();
+        let lane_a = managed_worktree(main.path());
+        let lane_b = second_lane(main.path(), &lane_a);
+        std::os::unix::fs::symlink(&lane_a, lane_b.join("to-lane")).unwrap();
+        let refused = LaneGit::resolve_from(Path::new("to-lane"), || Ok(lane_b.clone()));
+        assert_eq!(refused.err().map(|r| r.site), Some(lane_b.join("to-lane")));
+        let unreadable = LaneGit::resolve_from(Path::new("to-lane"), || {
+            Err(std::io::Error::other("removed"))
+        });
+        assert!(unreadable.is_err());
+        assert!(LaneGit::resolve_from(&lane_a, || unreachable!()).is_ok());
+    }
+
+    /// KT-2278 review: a refusal a check already reported is not reported again by the entry
+    /// point; one no check reported, the entry point reports once.
+    #[test]
+    fn a_refusal_is_reported_once_through_each_logging_entry_point() {
+        let main = repo();
+        let tampered = managed_worktree(main.path());
+        std::fs::write(tampered.join(".git"), "gitdir: /nowhere\n").unwrap();
+        let unregistered = tampered.with_file_name("unregistered");
+        std::fs::create_dir(&unregistered).unwrap();
+        for dir in [&tampered, &unregistered] {
+            let entries: [(&str, &dyn Fn()); 3] = [
+                ("resolve_or_log", &|| assert!(resolve_or_log(dir).is_none())),
+                ("git_or_refuse", &|| drop(git_or_refuse(dir))),
+                ("pin_foreign_command", &|| {
+                    pin_foreign_command(&mut Command::new("true"), dir)
+                }),
+            ];
+            for (entry, call) in entries {
+                forget_refusals(&[dir.as_path()]);
+                call();
+                assert_eq!(warned_at(dir), 1, "{entry}: {}", dir.display());
+            }
+        }
+    }
+
+    /// KT-2284: a managed worktree inside another, its pointer aimed at the worker's own
+    /// repository, is refused before any git reads that repository.
+    #[cfg(unix)] // git runs a #!/bin/sh marker program
+    #[test]
+    fn a_managed_worktree_inside_another_is_refused_before_git_reads_it() {
+        use crate::core::cmd::hostile_git::{append_config, marker_program};
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let forged = lane.join("forged");
+        std::fs::create_dir(&forged).unwrap();
+        fixture_git(&forged, &["init", "-q", "-b", "main"]);
+        fixture_git(&forged, &["commit", "-q", "--allow-empty", "-m", "f"]);
+        let inner = lane.join(".kronn/worktrees/inner");
+        let spelled = inner.to_str().unwrap();
+        fixture_git(&forged, &["worktree", "add", "-q", "-b", "inner", spelled]);
+        let pointer = format!("gitdir: {}\n", forged.join(".git").display());
+        std::fs::write(lane.join(".git"), pointer).unwrap();
+        let (program, marker) = marker_program(&forged);
+        append_config(
+            &forged,
+            format!("[filter \"x\"]\n\tclean = {program}\n").as_bytes(),
+        );
+        std::fs::write(inner.join(".gitattributes"), "* filter=x\n").unwrap();
+        std::fs::write(inner.join("f.txt"), "f\n").unwrap();
+        assert!(LaneGit::resolve(&inner).is_err());
+        let _ = git_or_refuse(&inner).args(["add", "f.txt"]).output();
+        assert!(managed_registration(&inner).is_err());
+        assert!(is_registered(&inner).is_err());
+        assert!(
+            !marker.exists(),
+            "a program of the worker's configuration ran"
+        );
+        let read = common_dirs().lock().unwrap().contains_key(&lane);
+        assert!(!read, "git read the repository the worker's pointer names");
+    }
+
+    /// KT-2284: a link at a managed path inside a worktree, to another lane, is refused and
+    /// filed under the worktree it was asked in.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_link_at_a_managed_path_inside_a_worktree_is_refused() {
+        let main = repo();
+        let lane_a = managed_worktree(main.path());
+        let lane_b = second_lane(main.path(), &lane_a);
+        std::fs::create_dir_all(lane_b.join(".kronn/worktrees")).unwrap();
+        let evil = lane_b.join(".kronn/worktrees/evil");
+        std::os::unix::fs::symlink(&lane_a, &evil).unwrap();
+        assert!(git_output_without_drivers(&evil, &["status"], &[]).is_none());
+        assert_eq!(warned_at(&evil), 1);
+        assert_eq!(warned_below(&lane_a), 0);
+    }
+
+    /// `rest` below lane-b reached through `alias`, a link outside to it, and through
+    /// `.KRONN` where the filesystem folds case: spellings no byte comparison sees.
+    #[cfg(unix)]
+    fn aliased(main: &Path, alias: &Path, rest: &str) -> Vec<PathBuf> {
+        let folded = canonical(main).join(".KRONN/worktrees/lane-b");
+        let mut spelled = vec![alias.join(rest)];
+        if folded.is_dir() {
+            spelled.push(folded.join(rest));
+        }
+        spelled
+    }
+
+    /// A link outside the lanes, to `lane_b`.
+    #[cfg(unix)]
+    fn alias_of(lane_b: &Path) -> (tempfile::TempDir, PathBuf) {
+        let aliases = tempfile::tempdir().unwrap();
+        let alias = canonical(aliases.path()).join("alias-of-lane-b");
+        std::os::unix::fs::symlink(lane_b, &alias).unwrap();
+        (aliases, alias)
+    }
+
+    /// KT-2278 review: a lane reached through an alias is judged where it leads: a link in
+    /// it out of the lane is refused, to git and to the registry read alike.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_link_out_of_a_lane_reached_through_an_alias_is_refused() {
+        let main = repo();
+        let lane_a = managed_worktree(main.path());
+        let lane_b = second_lane(main.path(), &lane_a);
+        let outside = repo();
+        std::os::unix::fs::symlink(outside.path(), lane_b.join("out")).unwrap();
+        let (_aliases, alias) = alias_of(&lane_b);
+        for out in aliased(main.path(), &alias, "out") {
+            assert!(LaneGit::resolve(&out).is_err(), "{}", out.display());
+            assert!(registered_common_dir(&out).is_err(), "{}", out.display());
+        }
+    }
+
+    /// KT-2278 review: a managed path below a lane reached through an alias, linked to
+    /// another lane, is never pinned to, nor answered registered as, the lane it leads to.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_lane_named_below_an_alias_of_another_is_refused() {
+        let main = repo();
+        let lane_a = managed_worktree(main.path());
+        let lane_b = second_lane(main.path(), &lane_a);
+        std::fs::create_dir_all(lane_b.join(".kronn/worktrees")).unwrap();
+        std::os::unix::fs::symlink(&lane_a, lane_b.join(".kronn/worktrees/evil")).unwrap();
+        let (_aliases, alias) = alias_of(&lane_b);
+        let mut spelled = aliased(main.path(), &alias, ".kronn/worktrees/evil");
+        spelled.push(lane_b.join(".kronn/worktrees/evil"));
+        for evil in spelled {
+            let shown = evil.display();
+            assert!(LaneGit::resolve(&evil).is_err(), "resolve {shown}");
+            assert!(is_registered(&evil).is_err(), "is_registered {shown}");
+            assert!(managed_registration(&evil).is_err(), "managed {shown}");
+            assert!(registered_worktree(main.path(), &evil).is_err(), "{shown}");
+            assert!(registration_of(main.path(), &evil).is_err(), "{shown}");
+            assert!(managed_worktree_repo(&evil).is_none(), "repo {shown}");
+        }
+    }
+
+    /// KT-2278 review: a checkout read once, then swapped for a link into a lane, is judged
+    /// again before its cached answer is given.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_cached_checkout_swapped_for_a_link_into_a_lane_is_refused() {
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let other = repo();
+        let links = tempfile::tempdir().unwrap();
+        let checkout = canonical(links.path()).join("checkout");
+        std::os::unix::fs::symlink(other.path(), &checkout).unwrap();
+        assert!(registered_common_dir(&checkout).is_ok());
+        std::fs::remove_file(&checkout).unwrap();
+        std::os::unix::fs::symlink(&lane, &checkout).unwrap();
+        assert!(registered_common_dir(&checkout).is_err());
+    }
+
+    /// KT-2084: a managed path that is itself a link out of the lanes is refused, never run
+    /// unpinned where it leads. A regression pin: it passes at b23d07f9e too.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_managed_path_linked_out_of_the_lanes_is_refused() {
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let outside = repo();
+        let linked = lane.with_file_name("linked");
+        std::os::unix::fs::symlink(outside.path(), &linked).unwrap();
+        assert!(LaneGit::resolve(&linked).is_err());
+        assert!(LaneGit::resolve(&linked.join("sub")).is_err());
+    }
+
+    /// KT-2278 round 9: `.kronn` and `worktrees` in another case, a real directory on any
+    /// filesystem, make a managed worktree: a link in it out of it is refused.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_lane_spelled_in_another_case_is_judged_a_lane() {
+        let outside = repo();
+        for spelled in [".KRONN/worktrees/lane-b", ".kronn/worKtrees/lane-b"] {
+            let project = tempfile::tempdir().unwrap();
+            let lane = canonical(project.path()).join(spelled);
+            std::fs::create_dir_all(&lane).unwrap();
+            let out = lane.join("out");
+            std::os::unix::fs::symlink(outside.path(), &out).unwrap();
+            assert!(LaneGit::resolve(&out).is_err(), "{}", out.display());
+            assert!(registered_common_dir(&out).is_err(), "{}", out.display());
+        }
+    }
+
+    /// KT-2278 round 9: the managed names match as a case-insensitive filesystem matches
+    /// them, Unicode case folding and ignorable characters included; any other name is none.
+    #[test]
+    fn managed_names_match_whatever_their_case() {
+        for spelled in [
+            ".KRONN/WORKTREES/x",
+            ".\u{212A}ronn/worktrees/x",
+            ".kronn/worktree\u{17F}/x",
+            ".kro\u{200D}nn/worktrees/x",
+            ".k\u{FE0F}ronn/worktrees/x",
+            ".kronn/work\u{FEFF}trees/x",
+        ] {
+            let repo = managed_parts(&Path::new("/p").join(spelled));
+            assert_eq!(repo, Some(PathBuf::from("/p")), "{spelled}");
+        }
+        for other in [
+            ".kronnn/worktrees/x",
+            ".kronn/worktree/x",
+            "kronn/worktrees/x",
+            "\u{0436}\u{200D}/worktrees/x",
+        ] {
+            assert_eq!(managed_parts(&Path::new("/p").join(other)), None, "{other}");
+        }
+    }
+
+    /// KT-2278 round 11: a lane named with bytes that are not UTF-8 is a managed worktree.
+    #[cfg(unix)] // names a lane with non-UTF-8 raw bytes (OsStrExt)
+    #[test]
+    fn a_lane_named_with_any_bytes_is_managed() {
+        use std::os::unix::ffi::OsStrExt;
+        let lane = Path::new("/p/.kronn/worktrees").join(std::ffi::OsStr::from_bytes(b"x\xff"));
+        assert_eq!(managed_parts(&lane), Some(PathBuf::from("/p")));
+        assert!(in_managed_worktree(&lane.join("sub")));
+    }
+
+    /// KT-2278 round 11: `\\?\` is dropped before a drive or a share only, `UNC` in any case.
+    #[test]
+    fn a_verbatim_prefix_is_dropped_before_a_drive_or_a_share_only() {
+        for (verbatim, plain) in [
+            (r"\\?\C:\repo", r"C:\repo"),
+            (r"\\?\UNC\host\share\repo", r"\\host\share\repo"),
+            (r"\\?\unc\host\share\repo", r"\\host\share\repo"),
+            (r"\\?\Volume{1234}\repo", r"\\?\Volume{1234}\repo"),
+            ("/plain/repo", "/plain/repo"),
+        ] {
+            let unwrapped = without_verbatim_prefix(PathBuf::from(verbatim));
+            assert_eq!(unwrapped, PathBuf::from(plain), "{verbatim}");
+        }
+    }
+
+    /// KT-2278 round 11: a path the walk cannot resolve fails closed, never reads as out of
+    /// every lane nor as in one: a link that leads nowhere, into a lane or inside one, and a
+    /// `..` below a missing directory.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_path_the_walk_cannot_resolve_is_refused() {
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let (_others, into, inside) = dangling_links(&lane);
+        // A lane root that leads nowhere: before the walk failed closed, it read unregistered.
+        let gone = lane.with_file_name("gone");
+        std::os::unix::fs::symlink(lane.join("missing"), &gone).unwrap();
+        let mut open = left_open(&[into, inside, lane.join("missing/../../outside")]);
+        if is_registered(&gone).is_ok() {
+            open.push(format!("registered: {}", gone.display()));
+        }
+        assert!(open.is_empty(), "{open:#?}");
+    }
+
+    /// Below a temporary directory (returned to keep it), a link out of it into `lane` that
+    /// leads nowhere, and one in `lane` out of it that leads nowhere.
+    #[cfg(unix)]
+    fn dangling_links(lane: &Path) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let others = tempfile::tempdir().unwrap();
+        let into = canonical(others.path()).join("into");
+        std::os::unix::fs::symlink(lane.join("missing"), &into).unwrap();
+        let inside = lane.join("nowhere");
+        std::os::unix::fs::symlink(canonical(others.path()).join("not-yet"), &inside).unwrap();
+        (others, into, inside)
+    }
+
+    /// Each of `paths` that resolves, or reads as out of every lane: none should.
+    fn left_open(paths: &[PathBuf]) -> Vec<String> {
+        let mut open = Vec::new();
+        for path in paths {
+            let judged = [
+                ("resolved", LaneGit::resolve(path).is_ok()),
+                ("unmanaged", !in_managed_worktree(path)),
+            ];
+            open.extend(
+                judged
+                    .into_iter()
+                    .filter(|(_, wrong)| *wrong)
+                    .map(|(what, _)| format!("{what}: {}", path.display())),
+            );
+        }
+        open
+    }
+
+    /// KT-2278 round 12: a link that leads nowhere, written `dangling/`, `dangling/.` or
+    /// `dangling/./sub`, fails closed too: `lstat` follows a link so written.
+    #[cfg(unix)] // creates dangling symlinks through std::os::unix
+    #[test]
+    fn a_link_that_leads_nowhere_fails_closed_however_it_ends() {
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let (_others, into, inside) = dangling_links(&lane);
+        let mut paths = Vec::new();
+        for link in [&into, &inside] {
+            for ending in ["/", "/.", "/./sub"] {
+                paths.push(PathBuf::from(format!("{}{ending}", link.display())));
+            }
+        }
+        let open = left_open(&paths);
+        assert!(open.is_empty(), "{open:#?}");
+    }
+
+    /// KT-2278 round 11: a directory of a lane the walk cannot read fails closed: once
+    /// readable again, a link in it may lead anywhere, and a link into it anywhere in it.
+    #[cfg(unix)] // chmod mode bits and symlinks through std::os::unix
+    #[test]
+    fn a_directory_the_walk_cannot_read_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Readable<'a>(&'a Path);
+        impl Drop for Readable<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let outside = repo();
+        let others = tempfile::tempdir().unwrap();
+        let dir = lane.join("dir");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.join("out")).unwrap();
+        let alias = canonical(others.path()).join("alias");
+        std::os::unix::fs::symlink(dir.join("sub"), &alias).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _readable = Readable(&dir);
+        if std::fs::read_dir(&dir).is_ok() {
+            return; // root reads it anyway
+        }
+        let open: Vec<&str> = [
+            ("out resolved", LaneGit::resolve(&dir.join("out")).is_ok()),
+            ("alias resolved", LaneGit::resolve(&alias).is_ok()),
+            ("alias unmanaged", !in_managed_worktree(&alias)),
+        ]
+        .into_iter()
+        .filter_map(|(what, wrong)| wrong.then_some(what))
+        .collect();
+        assert!(open.is_empty(), "{open:?}");
+    }
+
+    /// Answers `to` for `from` instead of the filesystem, until dropped.
+    struct Resolving;
+
+    impl Resolving {
+        fn instead(from: PathBuf, to: PathBuf) -> Self {
+            RESOLVER.with(|resolver| {
+                *resolver.borrow_mut() = Some(Box::new(move |dir: &Path| {
+                    if dir == from {
+                        Ok(to.clone())
+                    } else {
+                        dir.canonicalize()
+                    }
+                }));
+            });
+            Self
+        }
+    }
+
+    impl Drop for Resolving {
+        fn drop(&mut self) {
+            RESOLVER.with(|resolver| *resolver.borrow_mut() = None);
+        }
+    }
+
+    /// KT-2278 rounds 11-12: `start`, the registry readers and the Snapshot act on the walk's
+    /// own resolution, never a second one: a resolver that answers otherwise than the disk.
+    #[test]
+    fn the_walk_s_resolution_is_the_one_start_and_the_readers_use() {
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let others = tempfile::tempdir().unwrap();
+        let alias = canonical(others.path()).join("alias");
+        std::fs::create_dir(&alias).unwrap();
+        let pinned = managed_registration(&lane);
+        let registered = registered_worktree(main.path(), &lane);
+        assert!(pinned.is_ok() && registered.is_ok());
+        let _resolving = Resolving::instead(alias.clone(), lane.clone());
+        let resolved = LaneGit::resolve(&alias);
+        let second: Vec<&str> = [
+            (
+                "start",
+                resolved
+                    .as_ref()
+                    .is_ok_and(|resolved| resolved.start == lane && resolved.is_pinned()),
+            ),
+            ("is_registered", is_registered(&alias) == Ok(true)),
+            (
+                "managed_worktree_repo",
+                managed_worktree_repo(&alias) == Some(canonical(main.path())),
+            ),
+            (
+                "managed_registration",
+                managed_registration(&alias) == pinned,
+            ),
+            (
+                "registered_worktree",
+                registered_worktree(main.path(), &alias) == registered,
+            ),
+            (
+                "Snapshot::of_worktree",
+                snapshot::Snapshot::of_worktree(&alias)
+                    .is_ok_and(|copy| copy.work_tree() == Some(lane.as_path())),
+            ),
+            (
+                "Snapshot::of_registered_worktree",
+                snapshot::Snapshot::of_registered_worktree(main.path(), &alias)
+                    .is_ok_and(|copy| copy.work_tree() == Some(lane.as_path())),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(reader, walked)| (!walked).then_some(reader))
+        .collect();
+        assert!(second.is_empty(), "resolved a second time: {second:?}");
+    }
+
+    /// KT-2278 round 11: submodules are ignored wherever the walk finds a lane, a managed path
+    /// linked out of the lanes included.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_managed_path_linked_out_of_the_lanes_ignores_submodules() {
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let outside = repo();
+        let linked = lane.with_file_name("linked");
+        std::os::unix::fs::symlink(outside.path(), &linked).unwrap();
+        assert_eq!(
+            ignore_submodules(&linked, "status"),
+            ["--ignore-submodules=dirty"]
+        );
+    }
+
+    /// KT-2278 review: a path the join leaves relative (a drive-relative `C:foo`) is refused,
+    /// never read below the process's own directory.
+    #[test]
+    fn a_path_the_join_leaves_relative_is_refused() {
+        let refused = LaneGit::resolve_from(Path::new("lane"), || Ok(PathBuf::from("relative")));
+        assert!(refused.is_err());
+    }
+
+    /// KT-2284: a worktree the worker adds at a managed path of its own repository is refused.
+    #[test]
+    fn a_worktree_of_the_worker_s_own_repository_is_refused() {
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let sub = lane.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        fixture_git(&sub, &["init", "-q", "-b", "main"]);
+        fixture_git(&sub, &["commit", "-q", "--allow-empty", "-m", "s"]);
+        let fake = sub.join(".kronn/worktrees/fake");
+        fixture_git(
+            &sub,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "fake",
+                fake.to_str().unwrap(),
+            ],
+        );
+        assert!(LaneGit::resolve(&fake).is_err());
+        assert!(git_output_without_drivers(&fake, &["rev-parse", "HEAD"], &[]).is_none());
+    }
+
+    /// A refusal is remembered at the repository that caused it: that directory resolving
+    /// again forgets it, whatever path below it was asked for.
+    #[test]
+    fn a_refusal_is_forgotten_once_the_repository_that_caused_it_resolves() {
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let evil = lane.join("evil");
+        std::fs::create_dir_all(evil.join("src")).unwrap();
+        fixture_git(&evil, &["init", "-q"]);
+        assert!(git_output_without_drivers(&evil.join("src"), &["status"], &[]).is_none());
+        assert_eq!(warned_below(&evil), 1);
+        std::fs::remove_dir_all(evil.join(".git")).unwrap();
+        assert!(git(&evil).is_ok());
+        assert_eq!(warned_below(&evil), 0, "its repository is gone");
+    }
+
+    /// `<lane>/lib`, a repository whose index holds the gitlink `deps/x`, a repository too.
+    /// `lib` is no gitlink of the lane.
+    fn nested_repositories(main: &Path, lane: &Path) -> (PathBuf, PathBuf) {
+        let (lib, x) = (lane.join("lib"), lane.join("lib/deps/x"));
+        std::fs::create_dir_all(&x).unwrap();
+        fixture_git(&lib, &["init", "-q"]);
+        fixture_git(&x, &["init", "-q"]);
+        gitlink(main, &lib, "deps/x");
+        (lib, x)
+    }
+
+    /// Records `path` as a gitlink in the index of `repo`.
+    fn gitlink(main: &Path, repo: &Path, path: &str) {
+        let sha = fixture_git(main, &["rev-parse", "HEAD"]);
+        let entry = format!("160000,{sha},{path}");
+        fixture_git(repo, &["update-index", "--add", "--cacheinfo", &entry]);
+    }
+
+    /// A nested repository crossed on the way to a deeper one forgets its refusals, and so
+    /// does the worktree for what its checks refused two levels down.
+    #[test]
+    fn nested_repositories_forget_their_refusals_when_they_resolve_again() {
+        let main = repo();
+        let lane = managed_worktree(main.path());
+        let (lib, x) = nested_repositories(main.path(), &lane);
+        assert!(git_output_without_drivers(&lib, &["status"], &[]).is_none());
+        assert_eq!(warned_at(&lib), 1);
+        gitlink(main.path(), &lane, "lib");
+        assert!(git(&x).is_ok());
+        assert_eq!(warned_at(&lib), 0, "crossed on the way to `deps/x`");
+        let config = x.join(".git/config");
+        let clean = std::fs::read(&config).unwrap();
+        let mut tainted = clean.clone();
+        tainted.extend_from_slice(b"[core]\n\tfsmonitor = false\n");
+        std::fs::write(&config, &tainted).unwrap();
+        assert!(git(&lane).is_err());
+        assert_eq!(warned_below(&lane), 1);
+        std::fs::write(&config, &clean).unwrap();
+        assert!(git(&lane).is_ok());
+        assert_eq!(warned_below(&lane), 0, "the worktree's checks pass again");
     }
 }
 
@@ -2301,14 +3478,18 @@ pub fn async_git(work_dir: &Path) -> Result<tokio::process::Command, String> {
 /// the pinned, hook-less command of [`git`]; in the owner's own checkout it is
 /// plain git, whose hooks (`pre-push`) are the user's own and keep running.
 pub fn git_keeping_owner_hooks(work_dir: &Path) -> Result<Command, String> {
-    let lane = LaneGit::resolve(work_dir)?;
+    LaneGit::resolve(work_dir).map(|lane| owner_hooks_kept(&lane))
+}
+
+/// [`git_keeping_owner_hooks`] of a lane already resolved.
+fn owner_hooks_kept(lane: &LaneGit) -> Command {
     if lane.is_pinned() {
-        return Ok(lane.command());
+        return lane.command();
     }
     // lane-git-allow: the owner's own checkout, not a managed worktree.
     let mut command = crate::core::cmd::git_cmd();
     command.current_dir(&lane.start);
-    Ok(command)
+    command
 }
 
 /// [`git_keeping_owner_hooks`] for a read-only helper whose signature cannot carry
@@ -2317,10 +3498,9 @@ pub fn git_keeping_owner_hooks(work_dir: &Path) -> Result<Command, String> {
 /// directory that does not exist, so it runs nothing and fails like any other
 /// unusable repository. The refusal is logged.
 pub fn git_or_refuse(work_dir: &Path) -> Command {
-    match git_keeping_owner_hooks(work_dir) {
-        Ok(command) => command,
-        Err(error) => {
-            tracing::warn!("lane git refused {}: {error}", work_dir.display());
+    match resolve_or_log(work_dir) {
+        Some(lane) => owner_hooks_kept(&lane),
+        None => {
             // lane-git-allow: aimed at a git directory that does not exist; runs nothing.
             let mut command = crate::core::cmd::git_cmd();
             command
@@ -2340,8 +3520,8 @@ pub fn ignore_submodules(work_dir: &Path, subcommand: &str) -> &'static [&'stati
     if !matches!(subcommand, "status" | "diff" | "diff-index") {
         return &[];
     }
-    let start = canonical(work_dir);
-    if start.ancestors().any(|dir| managed_parts(dir).is_some()) {
+    // As written or resolved, and when it cannot be resolved (KT-2278).
+    if in_managed_worktree(work_dir) {
         &["--ignore-submodules=dirty"]
     } else {
         &[]
