@@ -5811,6 +5811,7 @@ const fr: TranslationDict = {
   'orch.stopAction': 'Arrêter le worker',
   'orch.decision.label': 'Décider pour {0}',
   'orch.decision.stopped': 'Worker arrêté : la branche et le worktree sont conservés.',
+  'orch.decision.noLongerAllowed': 'Le worker est maintenant {0} : cette décision ne s’applique plus.',
   'planning.liveExecution': 'Worker en cours : ouvrir sa carte',
   'orch.reviewComment': 'Changements concrets demandés',
   'orch.approveEvidenceIntro': 'Confirmez chaque critère sur le HEAD livré et indiquez la preuve réellement vérifiée.',

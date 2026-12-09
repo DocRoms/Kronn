@@ -87,10 +87,27 @@ describe('ExecutionDecisionBar', () => {
     window.addEventListener('kronn:open-discussion-plan', listener);
     try {
       fireEvent.click(await screen.findByTestId('orch-decision-request-changes'));
+      await waitFor(() => expect(seen).toEqual([{ discussionId: 'disc-1', taskReference: 'KT-7', executionAction: 'request_changes' }]));
     } finally {
       window.removeEventListener('kronn:open-discussion-plan', listener);
     }
-    expect(seen).toEqual([{ discussionId: 'disc-1', taskReference: 'KT-7', executionAction: 'request_changes' }]);
+  });
+
+  // KT-2301 — the notice was read at mount; the execution may have moved on.
+  it('re-reads the execution before acting, and says so when the decision no longer applies', async () => {
+    await renderBar('AwaitingReview');
+    const seen: unknown[] = [];
+    const listener = (event: Event) => seen.push((event as CustomEvent).detail);
+    window.addEventListener('kronn:open-discussion-plan', listener);
+    try {
+      executionMock.mockResolvedValue(detail('Integrating'));
+      fireEvent.click(await screen.findByTestId('orch-decision-approve'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('orch.decision.noLongerAllowed:Integrating');
+      expect(seen).toEqual([]);
+      expect(screen.queryByTestId('orch-decision-approve')).toBeNull();
+    } finally {
+      window.removeEventListener('kronn:open-discussion-plan', listener);
+    }
   });
 
   it('stops only after a confirmation that says what is kept, through the cancel endpoint', async () => {

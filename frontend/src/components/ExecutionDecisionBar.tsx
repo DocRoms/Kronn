@@ -71,22 +71,46 @@ export function ExecutionDecisionBar({ discussionId, executionId }: { discussion
   if (!detail) return null;
   const execution = detail.lineage.execution;
   const actions = allowedActions(execution.status, execution.interrupted_from_status);
-  if (!actions.stop) return null;
+  if (!actions.stop) {
+    return error ? <p className="orch-decision-error" role="alert" data-testid="orch-decision-error">{error}</p> : null;
+  }
   const taskReference = detail.lineage.task_reference;
-  const decide = (action: ExecutionDecision) => window.dispatchEvent(new CustomEvent('kronn:open-discussion-plan', {
-    detail: { discussionId, taskReference, executionAction: action },
-  }));
+  // KT-2301 — the notice was read at mount: re-read before acting, so a state
+  // that moved on says so instead of opening a panel that drops the request.
+  const decide = async (action: ExecutionDecision) => {
+    setError('');
+    let fresh: TaskExecutionDetail;
+    try {
+      fresh = await orchestration.execution(executionId);
+    } catch (cause) {
+      setError(userError(cause));
+      return;
+    }
+    setDetail(fresh);
+    const now = fresh.lineage.execution;
+    const allowed = allowedActions(now.status, now.interrupted_from_status);
+    const stillAllowed = action === 'approve' ? allowed.approve
+      : action === 'request_changes' ? allowed.requestChanges
+        : allowed.reassign;
+    if (!stillAllowed) {
+      setError(t('orch.decision.noLongerAllowed', now.status));
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('kronn:open-discussion-plan', {
+      detail: { discussionId, taskReference, executionAction: action },
+    }));
+  };
 
   return (
     <div className="orch-decision-bar" role="group" aria-label={t('orch.decision.label', taskReference)} data-testid="orch-decision-bar">
       {actions.approve && (
-        <Button size="sm" data-testid="orch-decision-approve" onClick={() => decide('approve')}>{t('orch.exec.approve')}</Button>
+        <Button size="sm" data-testid="orch-decision-approve" onClick={() => void decide('approve')}>{t('orch.exec.approve')}</Button>
       )}
       {actions.requestChanges && (
-        <Button size="sm" data-testid="orch-decision-request-changes" onClick={() => decide('request_changes')}>{t('orch.exec.requestChanges')}</Button>
+        <Button size="sm" data-testid="orch-decision-request-changes" onClick={() => void decide('request_changes')}>{t('orch.exec.requestChanges')}</Button>
       )}
       {actions.reassign && (
-        <Button size="sm" data-testid="orch-decision-reassign" onClick={() => decide('reassign')}>{t('orch.exec.reassign')}</Button>
+        <Button size="sm" data-testid="orch-decision-reassign" onClick={() => void decide('reassign')}>{t('orch.exec.reassign')}</Button>
       )}
       <Button size="sm" variant="danger" data-testid="orch-decision-stop" onClick={() => setConfirmStop(true)}>{t('orch.exec.stop')}</Button>
       {error && <p className="orch-decision-error" role="alert">{error}</p>}

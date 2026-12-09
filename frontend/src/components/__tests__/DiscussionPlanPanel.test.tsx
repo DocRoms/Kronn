@@ -529,6 +529,25 @@ describe('DiscussionPlanPanel', () => {
       render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" initialExecutionAction="approve" toast={vi.fn()} />);
       expect(await screen.findByTestId('orch-exec-stop')).toBeInTheDocument();
       expect(screen.queryByRole('dialog', { name: 'orch.exec.approve' })).toBeNull();
+      // KT-2301 — and says why, instead of dropping the request in silence.
+      expect(await screen.findByText('orch.decision.noLongerAllowed:Working')).toBeInTheDocument();
+    });
+
+    // KT-2301 — an approve keeps the execution id the card's detail is keyed on.
+    it('shows the new status without Approve once an approve succeeds', async () => {
+      withExecution('AwaitingReview');
+      let reviewed = false;
+      mocks.execution.mockImplementation(async () => ({
+        ...execution(reviewed ? 'Integrating' : 'AwaitingReview'),
+        attempts: [{ attempt_no: 1, delivery: { head_sha: 'abc12345' }, review: null }],
+      }));
+      mocks.reviewExecution.mockImplementation(async () => { reviewed = true; return { verdict: 'approve', execution: {} }; });
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" toast={vi.fn()} />);
+      fireEvent.click(await screen.findByTestId('orch-exec-approve'));
+      const dialog = screen.getByRole('dialog', { name: 'orch.exec.approve' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'orch.exec.approve' }));
+      await waitFor(() => expect(screen.getByTestId('orch-exec-status')).toHaveTextContent('Integrating'));
+      expect(screen.queryByTestId('orch-exec-approve')).toBeNull();
     });
 
     it('stops through a confirmation that says what is kept', async () => {
