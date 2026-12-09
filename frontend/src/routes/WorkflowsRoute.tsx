@@ -36,9 +36,11 @@ export function WorkflowsRoute() {
   // An explicit address (tab, resource, wizard) and Back/Forward are followed
   // as they are. With a preset, the wizard opens on the workflows list.
   const bare = tab === 'workflows' && !resourceId && !editor;
+  // An arrival intent (a preset, a bundle to import) is taken on the list.
+  const arriving = Boolean(intent?.preset || intent?.importBundle);
   const restored = useMemo(
-    () => (bare && !intent?.preset ? readAutomationLastVisit() : null),
-    [bare, intent?.preset],
+    () => (bare && !arriving ? readAutomationLastVisit() : null),
+    [bare, arriving],
   );
   const selection = useMemo<AutomationSelection>(() => {
     if (restored) return { tab: restored.tab, resourceId: restored.resourceId, runId: null };
@@ -98,6 +100,8 @@ export function WorkflowsRoute() {
       addressToken={location}
       pendingPreset={intent?.preset ?? null}
       onPendingPresetConsumed={consumeIntent}
+      pendingBundleImport={intent?.importBundle ?? null}
+      onPendingBundleImportConsumed={consumeIntent}
       highlightQuickPromptId={intent?.highlightQuickPrompt && tab === 'quickPrompts' ? resourceId : null}
       onHighlightConsumed={consumeIntent}
       onNavigateToBatch={navigateToBatch}

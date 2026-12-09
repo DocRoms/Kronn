@@ -63,5 +63,6 @@ export const listing = (overrides: Partial<ProjectRepositoryResources> = {}): Pr
   resources: [],
   can_write_repository: true,
   uncommitted_managed_paths: [],
+  bundles: [],
   ...overrides,
 });

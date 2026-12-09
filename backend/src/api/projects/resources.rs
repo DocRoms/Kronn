@@ -1252,11 +1252,38 @@ fn resolve_resource(
     })
 }
 
+/// KT-2202 — where a project's repository is read, without holding the
+/// database while git runs.
+async fn project_root(state: &AppState, project_id: &str) -> Option<std::path::PathBuf> {
+    let project_id = project_id.to_string();
+    state
+        .db
+        .with_read_conn(move |conn| crate::db::projects::get_project(conn, &project_id))
+        .await
+        .ok()
+        .flatten()
+        .map(|project| crate::core::scanner::resolve_host_path(&project.path))
+}
+
+/// KT-2202 — the bundles of the commit the project's checkout is on.
+async fn committed_bundles(
+    state: &AppState,
+    project_id: &str,
+) -> Vec<crate::core::repository_bundles::FoundBundle> {
+    let Some(root) = project_root(state, project_id).await else {
+        return Vec::new();
+    };
+    tokio::task::spawn_blocking(move || crate::core::repository_bundles::discover(&root))
+        .await
+        .unwrap_or_default()
+}
+
 /// GET /api/projects/:id/repository-resources
 pub async fn repository_resources(
     State(state): State<AppState>,
     AxumPath(project_id): AxumPath<String>,
 ) -> Json<ApiResponse<ProjectRepositoryResources>> {
+    let found_bundles = committed_bundles(&state, &project_id).await;
     let result = state
         .db
         .with_read_conn(move |conn| {
@@ -1540,6 +1567,18 @@ pub async fn repository_resources(
                     &root,
                     &lock.clone().unwrap_or_default(),
                 );
+            let bundles = found_bundles
+                .into_iter()
+                .map(|found| {
+                    let imported = crate::db::repository_bundles::imported_copy(
+                        conn,
+                        &project_id,
+                        &found.path,
+                        found.kind,
+                    )?;
+                    Ok(crate::core::repository_bundles::bundle_row(found, imported))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
             Ok(Some(ProjectRepositoryResources {
                 kronn_exists: root.join("kronn").is_dir(),
                 skill_roots: discover_skill_roots(&root),
@@ -1549,6 +1588,7 @@ pub async fn repository_resources(
                 can_write_repository,
                 can_write_repository_reason,
                 uncommitted_managed_paths,
+                bundles,
             }))
         })
         .await;
@@ -1562,6 +1602,52 @@ pub async fn repository_resources(
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
             format!("Unable to read project repository resources: {error}"),
+        )),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct RepositoryBundleQuery {
+    pub path: String,
+}
+
+/// GET /api/projects/:id/repository-bundles/content?path=… — the text of a
+/// bundle the repository tracks, for the import dialog (KT-2202). Any other
+/// path, tracked or not, is not found.
+pub async fn repository_bundle_content(
+    State(state): State<AppState>,
+    AxumPath(project_id): AxumPath<String>,
+    Query(query): Query<RepositoryBundleQuery>,
+) -> Json<ApiResponse<crate::models::RepositoryBundleContent>> {
+    let result: anyhow::Result<Option<crate::models::RepositoryBundleContent>> = async {
+        let Some(root) = project_root(&state, &project_id).await else {
+            return Ok(None);
+        };
+        let path = query.path.clone();
+        let bytes = tokio::task::spawn_blocking(move || {
+            crate::core::repository_bundles::read_bundle(&root, &path)
+        })
+        .await?;
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
+        let content = String::from_utf8(bytes)
+            .map_err(|_| anyhow::anyhow!("the bundle is not UTF-8 text"))?;
+        Ok(Some(crate::models::RepositoryBundleContent {
+            path: query.path,
+            content,
+        }))
+    }
+    .await;
+    match result {
+        Ok(Some(bundle)) => Json(ApiResponse::ok(bundle)),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::NotFound,
+            "Project or bundle not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            format!("Unable to read the bundle: {error}"),
         )),
     }
 }
@@ -7410,5 +7496,336 @@ mod tests {
             .find(|resource| resource.slug == published.slug)
             .unwrap();
         assert!(row.skills_unresolved.contains(&skill_id));
+    }
+
+    // ─── KT-2202: bundles committed in the repository ──────────────────────
+
+    fn write(root: &Path, relative: &str, text: &str) {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn workflow_bundle(name: &str, payload: i64) -> String {
+        serde_json::to_string(&serde_json::json!({
+            "kind": "kronn.workflow", "version": 4, "exported_at": "2026-12-01T00:00:00Z",
+            "workflow": sample_workflow_json("wf-source", name, "elsewhere", serde_json::json!([
+                {"name": "emit", "step_type": {"type": "JsonData"}, "json_data_payload": {"a": payload}}
+            ])),
+        }))
+        .unwrap()
+    }
+
+    const NIGHTLY: &str = "automations/nightly/nightly.kronn-workflow.json";
+
+    /// A repository with two tracked bundles, an untracked one, and files that
+    /// only look like bundles.
+    fn bundle_repository() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q", "-b", "main"]);
+        write(root.path(), NIGHTLY, &workflow_bundle("Nightly triage", 1));
+        write(
+            root.path(),
+            "artifacts/reviews/reviews.kronn-artifact.json",
+            r#"{"kind":"kronn.artifact","artifact":{"title":"Mes reviews"}}"#,
+        );
+        write(
+            root.path(),
+            "artifacts/other/reviews.kronn-artifact.json",
+            "{}",
+        );
+        write(root.path(), "README.md", "# repo\n");
+        // A committed symlink is no bundle, whatever it points at.
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(root.path().join("links/links")).unwrap();
+            std::os::unix::fs::symlink(
+                "../../artifacts/reviews/reviews.kronn-artifact.json",
+                root.path().join("links/links/links.kronn-artifact.json"),
+            )
+            .unwrap();
+        }
+        git(root.path(), &["add", "-A"]);
+        git(root.path(), &["commit", "-q", "-m", "bundles"]);
+        write(root.path(), "drafts/draft/draft.kronn-artifact.json", "{}");
+        root
+    }
+
+    async fn bundle_content(
+        state: &crate::AppState,
+        project_id: &str,
+        path: &str,
+    ) -> ApiResponse<crate::models::RepositoryBundleContent> {
+        repository_bundle_content(
+            State(state.clone()),
+            AxumPath(project_id.to_string()),
+            Query(RepositoryBundleQuery { path: path.into() }),
+        )
+        .await
+        .0
+    }
+
+    /// #799 — the bundle a teammate pulled shows in the panel, though the
+    /// repository has no `kronn/`; untracked or misnamed files do not.
+    #[tokio::test]
+    async fn a_bundle_committed_anywhere_in_the_repository_is_listed() {
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+
+        let listed = list_resources(&state, "p-bundles").await;
+
+        assert!(!listed.kronn_exists);
+        let rows: Vec<_> = listed
+            .bundles
+            .iter()
+            .map(|bundle| {
+                (
+                    bundle.path.as_str(),
+                    bundle.kind,
+                    bundle.name.as_str(),
+                    bundle.status,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "artifacts/reviews/reviews.kronn-artifact.json",
+                    ProjectRepositoryResourceKind::Artifact,
+                    "Mes reviews",
+                    ProjectRepositoryResourceStatus::RepositoryOnly,
+                ),
+                (
+                    NIGHTLY,
+                    ProjectRepositoryResourceKind::Workflow,
+                    "Nightly triage",
+                    ProjectRepositoryResourceStatus::RepositoryOnly,
+                ),
+            ]
+        );
+    }
+
+    /// The content route serves a committed bundle and nothing else: not an
+    /// uncommitted edit or an untracked bundle, not a committed symlink, not
+    /// another file, not a path out of the repository.
+    #[tokio::test]
+    async fn only_a_committed_bundle_is_served() {
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+
+        // The committed bytes, not an uncommitted edit of the checkout.
+        write(root.path(), NIGHTLY, &workflow_bundle("Local draft", 9));
+        let served = bundle_content(&state, "p-bundles", NIGHTLY).await;
+        assert_eq!(
+            served.data.unwrap().content,
+            workflow_bundle("Nightly triage", 1)
+        );
+        let listed = list_resources(&state, "p-bundles").await;
+        let nightly = listed.bundles.iter().find(|b| b.path == NIGHTLY).unwrap();
+        assert_eq!(nightly.name, "Nightly triage");
+        assert!(!listed.bundles.iter().any(|b| b.path.starts_with("links/")));
+        for refused in [
+            "links/links/links.kronn-artifact.json",
+            "drafts/draft/draft.kronn-artifact.json",
+            "README.md",
+            "artifacts/other/reviews.kronn-artifact.json",
+            "../outside/outside.kronn-artifact.json",
+            "/etc/passwd",
+        ] {
+            let answer = bundle_content(&state, "p-bundles", refused).await;
+            assert!(!answer.success, "{refused} was served");
+        }
+    }
+
+    /// An import from the panel remembers its bundle: the row then names its
+    /// copy, and each side's later change shows, until the copy is deleted.
+    #[tokio::test]
+    async fn an_imported_bundle_follows_each_side_that_moves() {
+        isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+        let content = bundle_content(&state, "p-bundles", NIGHTLY)
+            .await
+            .data
+            .unwrap()
+            .content;
+
+        let axum::Json(imported) = crate::api::workflows::import_workflow(
+            State(state.clone()),
+            None,
+            None,
+            axum::Json(crate::models::ImportWorkflowRequest {
+                content,
+                project_id: Some("p-bundles".into()),
+                skill_choices: vec![],
+                connection_choices: vec![],
+                keep_pasted: None,
+                bundle_origin: Some(crate::models::RepositoryBundleOrigin {
+                    project_id: "p-bundles".into(),
+                    path: NIGHTLY.into(),
+                }),
+            }),
+        )
+        .await;
+        assert!(imported.success, "{:?}", imported.error);
+        let copy = imported.data.unwrap();
+        let status = |state: crate::AppState| async move {
+            let listed = list_resources(&state, "p-bundles").await;
+            let row = listed
+                .bundles
+                .into_iter()
+                .find(|b| b.path == NIGHTLY)
+                .unwrap();
+            (row.status, row.target_id)
+        };
+        assert_eq!(
+            status(state.clone()).await,
+            (
+                ProjectRepositoryResourceStatus::UpToDate,
+                Some(copy.id.clone())
+            )
+        );
+
+        // Enabling the copy is this Kronn's business, not a change.
+        let id = copy.id.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                let mut workflow = crate::db::workflows::get_workflow(conn, &id)?.unwrap();
+                workflow.enabled = true;
+                workflow.updated_at = Utc::now();
+                crate::db::workflows::update_workflow(conn, &workflow)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            status(state.clone()).await.0,
+            ProjectRepositoryResourceStatus::UpToDate
+        );
+
+        write(root.path(), NIGHTLY, &workflow_bundle("Nightly triage", 2));
+        git(root.path(), &["commit", "-q", "-am", "teammate edit"]);
+        assert_eq!(
+            status(state.clone()).await.0,
+            ProjectRepositoryResourceStatus::RepositoryNewer
+        );
+
+        let id = copy.id.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                let mut workflow = crate::db::workflows::get_workflow(conn, &id)?.unwrap();
+                workflow.name = "Nightly triage (local)".into();
+                crate::db::workflows::update_workflow(conn, &workflow)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            status(state.clone()).await.0,
+            ProjectRepositoryResourceStatus::Conflict
+        );
+
+        let id = copy.id.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::workflows::delete_workflow(conn, &id)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            status(state.clone()).await,
+            (ProjectRepositoryResourceStatus::RepositoryOnly, None)
+        );
+    }
+
+    /// An origin that names no bundle of that kind fails the import: nothing
+    /// is recorded against a path the panel would never list.
+    #[tokio::test]
+    async fn an_import_from_a_path_that_is_no_bundle_is_refused() {
+        isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+        let axum::Json(imported) = crate::api::workflows::import_workflow(
+            State(state.clone()),
+            None,
+            None,
+            axum::Json(crate::models::ImportWorkflowRequest {
+                content: workflow_bundle("Nightly triage", 1),
+                project_id: Some("p-bundles".into()),
+                skill_choices: vec![],
+                connection_choices: vec![],
+                keep_pasted: None,
+                bundle_origin: Some(crate::models::RepositoryBundleOrigin {
+                    project_id: "p-bundles".into(),
+                    path: "artifacts/reviews/reviews.kronn-artifact.json".into(),
+                }),
+            }),
+        )
+        .await;
+        assert!(!imported.success);
+        let workflows = state
+            .db
+            .with_conn(crate::db::workflows::list_workflows)
+            .await
+            .unwrap();
+        assert!(workflows.is_empty(), "the refused import wrote a workflow");
+    }
+
+    /// An origin is recorded only for the bytes the commit holds, imported into
+    /// the bundle's own project: another content (an uncommitted edit, a
+    /// forged claim) or another project fails the import before it writes.
+    #[tokio::test]
+    async fn an_origin_that_is_not_the_committed_bundle_is_refused() {
+        isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+        let other = tempfile::tempdir().unwrap();
+        seed_project(&state, mk_project("p-other", other.path())).await;
+        let origin = crate::models::RepositoryBundleOrigin {
+            project_id: "p-bundles".into(),
+            path: NIGHTLY.into(),
+        };
+        for (content, project) in [
+            (workflow_bundle("Forged", 7), "p-bundles"),
+            (workflow_bundle("Nightly triage", 1), "p-other"),
+        ] {
+            let axum::Json(imported) = crate::api::workflows::import_workflow(
+                State(state.clone()),
+                None,
+                None,
+                axum::Json(crate::models::ImportWorkflowRequest {
+                    content,
+                    project_id: Some(project.into()),
+                    skill_choices: vec![],
+                    connection_choices: vec![],
+                    keep_pasted: None,
+                    bundle_origin: Some(origin.clone()),
+                }),
+            )
+            .await;
+            assert!(!imported.success, "imported into {project}");
+        }
+        let workflows = state
+            .db
+            .with_conn(crate::db::workflows::list_workflows)
+            .await
+            .unwrap();
+        assert!(workflows.is_empty(), "a refused import wrote a workflow");
+        let listed = list_resources(&state, "p-bundles").await;
+        let nightly = listed.bundles.iter().find(|b| b.path == NIGHTLY).unwrap();
+        assert_eq!(
+            nightly.status,
+            ProjectRepositoryResourceStatus::RepositoryOnly
+        );
     }
 }

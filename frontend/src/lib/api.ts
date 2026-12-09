@@ -36,6 +36,7 @@ import type {
   ProjectRepositoryResourceKind,
   ProjectRepositoryResourceMutation,
   ProjectRepositoryResources,
+  RepositoryBundleContent,
   ProjectSkillFile,
   ProjectUsedSkill,
   PublishProjectRepositoryResourceRequest,
@@ -1213,6 +1214,9 @@ export const projects = {
     api<ProjectDocsLocation>('PUT', `/projects/${encodeURIComponent(id)}/docs-location`, { dir }),
   repositoryResources: (id: string) =>
     api<ProjectRepositoryResources>('GET', `/projects/${encodeURIComponent(id)}/repository-resources`),
+  /** KT-2202 — the text of a bundle the repository tracks, to import it. */
+  repositoryBundleContent: (id: string, path: string) =>
+    api<RepositoryBundleContent>('GET', `/projects/${encodeURIComponent(id)}/repository-bundles/content?path=${encodeURIComponent(path)}`),
   /** The diffs behind one listed resource, built when its Compare sheet opens:
    *  the listing itself only says that the two sides differ. */
   repositoryResourceComparison: (id: string, kind: ProjectRepositoryResourceKind, resourceId: string) =>

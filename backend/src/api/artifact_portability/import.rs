@@ -1520,6 +1520,7 @@ pub fn import_shipped_in_transaction(
         allow_embed_origins: Vec::new(),
         skill_choices: Vec::new(),
         connection_choices: Vec::new(),
+        bundle_origin: None,
     };
     request.choices = parse_resources(&request)?
         .0
@@ -1554,6 +1555,23 @@ pub async fn import(
     } else {
         state.config.read().await.embed_allowed_origins.clone()
     };
+    // KT-2202 — the committed bundle this content is, checked before anything
+    // (a skill file) is written, and recorded with the copy.
+    let bundle_oid = match &request.bundle_origin {
+        None => None,
+        Some(origin) => match crate::api::workflows::verified_bundle_oid(
+            &state,
+            origin,
+            crate::models::ProjectRepositoryResourceKind::Artifact,
+            request.project_id.as_deref(),
+            &request.content,
+        )
+        .await
+        {
+            Ok(oid) => Some(oid),
+            Err(error) => return Json(ApiResponse::err(error)),
+        },
+    };
     let imported = state
         .db
         .with_conn(move |conn| {
@@ -1572,6 +1590,16 @@ pub async fn import(
                 },
             )?;
             let mut result = commit_plan(&tx, plan, &request)?;
+            if let (Some(origin), Some(oid)) = (&request.bundle_origin, &bundle_oid) {
+                crate::db::repository_bundles::record_origin(
+                    &tx,
+                    origin,
+                    crate::models::ProjectRepositoryResourceKind::Artifact,
+                    request.project_id.as_deref(),
+                    &result.artifact.id,
+                    oid,
+                )?;
+            }
             tx.commit()?;
             result.allowed_embed_origins = allow;
             Ok(result)
@@ -1663,6 +1691,7 @@ mod model_id_guard_tests {
                     allow_embed_origins: vec![],
                     skill_choices: vec![],
                     connection_choices: vec![],
+                    bundle_origin: None,
                 }),
             )
             .await;
@@ -1690,6 +1719,7 @@ mod model_id_guard_tests {
             allow_embed_origins: vec![],
             skill_choices: vec![],
             connection_choices: vec![],
+            bundle_origin: None,
         };
         parse_resources(&request).expect("a plain id is accepted");
     }

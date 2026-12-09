@@ -338,6 +338,53 @@ pub struct ProjectRepositoryResources {
     /// changed, not committed" count.
     #[serde(default)]
     pub uncommitted_managed_paths: Vec<String>,
+    /// KT-2202 — export bundles committed anywhere in the repository.
+    #[serde(default)]
+    pub bundles: Vec<RepositoryBundle>,
+}
+
+/// KT-2202 — an export bundle the repository tracks, in a folder named like it
+/// (`artifacts/reviews/reviews.kronn-artifact.json`), and the copy an import of
+/// it made in this Kronn.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RepositoryBundle {
+    /// Repository-relative path of the bundle file.
+    pub path: String,
+    /// `artifact` or `workflow`.
+    pub kind: ProjectRepositoryResourceKind,
+    pub slug: String,
+    /// The name the bundle declares, its slug when it cannot be read.
+    pub name: String,
+    /// `repository_only` until imported, then which side moved since the
+    /// import: `up_to_date`, `repository_newer`, `kronn_newer` or `conflict`.
+    pub status: ProjectRepositoryResourceStatus,
+    pub repository_fingerprint: String,
+    /// The Artifact or workflow its import made, while it exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub imported_at: Option<DateTime<Utc>>,
+}
+
+/// KT-2202 — the bundle an import reads from the project's repository, so the
+/// import remembers where its copy came from.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RepositoryBundleOrigin {
+    pub project_id: String,
+    pub path: String,
+}
+
+/// `GET /api/projects/{id}/repository-bundles/content?path=` — a bundle's text,
+/// for the import dialog.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RepositoryBundleContent {
+    pub path: String,
+    pub content: String,
 }
 
 /// Why Kronn cannot write into a repository right now — a code the UI

@@ -105,6 +105,7 @@ pub mod db {
     pub mod quick_apis;
     pub mod quick_execs;
     pub mod quick_prompts;
+    pub mod repository_bundles;
     pub mod resource_identities;
     pub mod shared_runs;
     pub mod step_artifacts;

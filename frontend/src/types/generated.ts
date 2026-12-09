@@ -1120,7 +1120,12 @@ skill_choices?: Array<SkillImportChoice>,
  * The local connection chosen for each missing one (KT-2203). A missing
  * connection without a choice keeps the legacy rebind.
  */
-connection_choices?: Array<ConnectionImportChoice>, };
+connection_choices?: Array<ConnectionImportChoice>,
+/**
+ * KT-2202 — the repository bundle this content was read from: the import
+ * remembers it, so the project's panel matches the bundle to its copy.
+ */
+bundle_origin?: RepositoryBundleOrigin, };
 
 export type ArtifactImportResult = { artifact: LivePage, entries: Array<ArtifactImportEntry>, skills: Array<SkillImportDecision>,
 /**
@@ -5947,7 +5952,11 @@ connection_choices?: Array<ConnectionImportChoice>,
  * KT-2206 — leaves the ids pasted in scripts and prompts as they are:
  * a clone keeps calling the originals.
  */
-keep_pasted?: boolean, };
+keep_pasted?: boolean,
+/**
+ * KT-2202 — the repository bundle this content was read from.
+ */
+bundle_origin?: RepositoryBundleOrigin, };
 
 /**
  * `required: false` is the explicit "none" the contract asks for, so an
@@ -9051,7 +9060,11 @@ can_write_repository: boolean, can_write_repository_reason?: RepositoryWriteBloc
  * status` reports as modified or untracked — the banner's "N files
  * changed, not committed" count.
  */
-uncommitted_managed_paths: Array<string>, };
+uncommitted_managed_paths: Array<string>,
+/**
+ * KT-2202 — export bundles committed anywhere in the repository.
+ */
+bundles: Array<RepositoryBundle>, };
 
 export type ProjectRepositorySkill = { id: string, name: string, slug: string, description: string, provenance: ProjectRepositorySkillProvenance, is_builtin?: boolean | null,
 /**
@@ -10014,6 +10027,46 @@ unmeasured: Array<string>,
  * How many of this session's messages were stamped with a running total.
  */
 messages_stamped: number, };
+
+/**
+ * KT-2202 — an export bundle the repository tracks, in a folder named like it
+ * (`artifacts/reviews/reviews.kronn-artifact.json`), and the copy an import of
+ * it made in this Kronn.
+ */
+export type RepositoryBundle = {
+/**
+ * Repository-relative path of the bundle file.
+ */
+path: string,
+/**
+ * `artifact` or `workflow`.
+ */
+kind: ProjectRepositoryResourceKind, slug: string,
+/**
+ * The name the bundle declares, its slug when it cannot be read.
+ */
+name: string,
+/**
+ * `repository_only` until imported, then which side moved since the
+ * import: `up_to_date`, `repository_newer`, `kronn_newer` or `conflict`.
+ */
+status: ProjectRepositoryResourceStatus, repository_fingerprint: string,
+/**
+ * The Artifact or workflow its import made, while it exists.
+ */
+target_id?: string, imported_at?: string, };
+
+/**
+ * `GET /api/projects/{id}/repository-bundles/content?path=` — a bundle's text,
+ * for the import dialog.
+ */
+export type RepositoryBundleContent = { path: string, content: string, };
+
+/**
+ * KT-2202 — the bundle an import reads from the project's repository, so the
+ * import remembers where its copy came from.
+ */
+export type RepositoryBundleOrigin = { project_id: string, path: string, };
 
 /**
  * A native `SKILL.md` found outside `kronn/` (`.claude/skills`,

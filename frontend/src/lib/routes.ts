@@ -7,6 +7,8 @@
  * sees, so the two are allowed to differ (`mcps` lives at `/plugins`).
  */
 
+import type { RepositoryBundleOrigin } from '../types/generated';
+
 export type DashboardPage =
   | 'projects'
   | 'discussions'
@@ -505,6 +507,8 @@ export interface AutomationIntent {
   preset?: { presetId: string; projectId: string };
   /** Scroll to the Quick Prompt the address names and flash it (just improved). */
   highlightQuickPrompt?: boolean;
+  /** KT-2202 — open the import drawer on this repository bundle. */
+  importBundle?: RepositoryBundleOrigin;
 }
 
 // The path segment of each tab but the first, which is the page itself.

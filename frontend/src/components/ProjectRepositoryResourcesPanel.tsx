@@ -28,6 +28,7 @@ import {
   AUTOMATION_TYPE_FILTERS,
   buildRows,
   matchesAutomationType,
+  matchesBundle,
   matchesPresence,
   matchesQuery,
   writesRepository,
@@ -45,8 +46,12 @@ import type {
   ProjectRepositoryResourceKind,
   ProjectRepositoryResourceStatus,
   ProjectRepositoryResources,
+  RepositoryBundle,
+  RepositoryBundleOrigin,
 } from '../types/generated';
+import { ArtifactImportDialog, type ArtifactImportBundle } from './ArtifactImportDialog';
 import { FilterFold } from './FilterFold';
+import { RepositoryBundleTable } from './RepositoryBundleTable';
 import { RepositoryResourceAlign } from './RepositoryResourceAlign';
 import { RepositoryResourceApprove } from './RepositoryResourceApprove';
 import { RepositoryResourceCompare } from './RepositoryResourceCompare';
@@ -61,6 +66,10 @@ interface Props {
   onAttentionChange?: (count: number) => void;
   onOpenGit?: () => void;
   onAddKey?: () => void;
+  /** KT-2202 — a workflow bundle opens in Automation's import drawer. */
+  onImportWorkflowBundle?: (origin: RepositoryBundleOrigin) => void;
+  /** KT-2202 — the copy an import made of a bundle. */
+  onOpenBundleCopy?: (bundle: RepositoryBundle) => void;
 }
 
 const AUTOMATION_KINDS: ProjectRepositoryResourceKind[] = [
@@ -107,7 +116,7 @@ type Sheet = { type: 'compare' | 'approve'; key: string };
 /** Rows a person can tick: the ones that exist only in Kronn and can be written. */
 const canTick = (row?: ResourceRow): boolean => row?.state === 'kronn_only' && !row.suggested;
 
-export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, onOpenGit, onAddKey }: Props) {
+export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, onOpenGit, onAddKey, onImportWorkflowBundle, onOpenBundleCopy }: Props) {
   const { t, tp } = useT();
   const [data, setData] = useState<ProjectRepositoryResources | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -126,6 +135,8 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
   const [alignOpen, setAlignOpen] = useState(false);
   const [migrationOpen, setMigrationOpen] = useState(false);
   const [linkNote, setLinkNote] = useState<LinkNote | null>(null);
+  const [bundleBusy, setBundleBusy] = useState<string | null>(null);
+  const [artifactBundle, setArtifactBundle] = useState<ArtifactImportBundle | null>(null);
   // Folded by default, and remembered per project once someone opens it.
   const [catalogOpenByProject, setCatalogOpenByProject] = useState<Record<string, boolean>>({});
   const catalogOpenStored = catalogOpenByProject[projectId] ?? readProjectRepositoryCatalogOpen(projectId);
@@ -213,6 +224,26 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       setActionError(userError(reason));
     } finally {
       setBusyKey(null);
+    }
+  });
+
+  // KT-2202 — the bundle is read from the repository, then the same import as
+  // a chosen file: an Artifact in its dialog, a workflow in Automation's drawer.
+  const importBundle = useAsyncGuard(async (bundle: RepositoryBundle) => {
+    const origin = { project_id: projectId, path: bundle.path };
+    if (bundle.kind === 'workflow') {
+      onImportWorkflowBundle?.(origin);
+      return;
+    }
+    setBundleBusy(bundle.path);
+    setActionError(null);
+    try {
+      const { content } = await projectsApi.repositoryBundleContent(projectId, bundle.path);
+      setArtifactBundle({ content, filename: bundle.path.split('/').pop() ?? bundle.path, origin });
+    } catch (reason) {
+      setActionError(userError(reason));
+    } finally {
+      setBundleBusy(null);
     }
   });
 
@@ -384,12 +415,18 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
   const visibleAttention = attentionOpen ? attention : attention.slice(0, ATTENTION_VISIBLE);
   const transferKindSide = transfer ? transferSide(transfer.kind) : null;
 
+  const bundles = data.bundles ?? [];
   const tabs: Array<{ id: ProjectRepositoryResourcesTab; count: number }> = [
     { id: 'skills', count: rows.skills.filter(row => !row.suggested).length },
-    { id: 'automation', count: rows.automation.length },
-    { id: 'artifacts', count: rows.artifacts.length },
+    { id: 'automation', count: rows.automation.length + bundles.filter(bundle => bundle.kind === 'workflow').length },
+    { id: 'artifacts', count: rows.artifacts.length + bundles.filter(bundle => bundle.kind === 'artifact').length },
   ];
 
+  const tabBundles = bundles.filter(bundle => matchesBundle(bundle, activeTab, '', 'all', 'all'));
+  const bundlesMatching = (presence: PresenceFilter, type: AutomationTypeFilter) => (
+    bundles.filter(bundle => matchesBundle(bundle, activeTab, query, presence, type))
+  );
+  const shownBundles = bundlesMatching(filter, typeFilter);
   const tabRows = activeTab === 'skills'
     ? [...rows.skills, ...rows.catalog]
     : activeTab === 'automation' ? rows.automation : rows.artifacts;
@@ -603,7 +640,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
                       onClick={() => setTypeFilter(option)}
                     >
                       {t(`projects.repositoryResources.type.${option}`)}
-                      <span>{searched.filter(row => matchesPresence(row, filter) && matchesAutomationType(row, option)).length}</span>
+                      <span>{searched.filter(row => matchesPresence(row, filter) && matchesAutomationType(row, option)).length + bundlesMatching(filter, option).length}</span>
                     </button>
                   ))}
                 </div>
@@ -618,7 +655,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
                     onClick={() => setFilter(option)}
                   >
                     {t(`projects.repositoryResources.filter.${option}`)}
-                    <span>{searched.filter(row => matchesPresence(row, option) && matchesAutomationType(row, typeFilter)).length}</span>
+                    <span>{searched.filter(row => matchesPresence(row, option) && matchesAutomationType(row, typeFilter)).length + bundlesMatching(option, typeFilter).length}</span>
                   </button>
                 ))}
               </div>
@@ -662,11 +699,11 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
             </p>
           )}
 
-          {tabRows.length === 0 ? (
+          {tabRows.length === 0 && tabBundles.length === 0 ? (
             <p>{t(emptyKey)}</p>
-          ) : visibleRows.length === 0 ? (
+          ) : visibleRows.length === 0 && shownBundles.length === 0 ? (
             <p>{t('projects.repositoryResources.emptyFiltered')}</p>
-          ) : (
+          ) : visibleRows.length > 0 && (
             <div className="rr-table" role="table" aria-label={t(`projects.repositoryResources.tab.${activeTab}`)}>
               <div className="rr-head" role="row">
                 <span role="columnheader" aria-hidden="true" />
@@ -731,6 +768,14 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
                 );
               })}
             </div>
+          )}
+          {shownBundles.length > 0 && (
+            <RepositoryBundleTable
+              bundles={shownBundles}
+              busyPath={bundleBusy}
+              onImport={bundle => { void importBundle(bundle); }}
+              onOpenCopy={bundle => onOpenBundleCopy?.(bundle)}
+            />
           )}
         </div>
 
@@ -819,6 +864,14 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
             setMigrationOpen(false);
             if (migrated) void refresh(projectId);
           }}
+        />
+      )}
+      {artifactBundle && (
+        <ArtifactImportDialog
+          initialProjectId={projectId}
+          initialBundle={artifactBundle}
+          onClose={() => setArtifactBundle(null)}
+          onImported={() => { setArtifactBundle(null); void refresh(projectId); }}
         />
       )}
       {alignOpen && (

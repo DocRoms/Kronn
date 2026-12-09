@@ -1736,6 +1736,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::projects::used_skill_file),
         )
         .route(
+            "/api/projects/{id}/repository-bundles/content",
+            get(api::projects::repository_bundle_content),
+        )
+        .route(
             "/api/projects/{id}/repository-resources/comparison",
             get(api::projects::repository_resource_comparison),
         )

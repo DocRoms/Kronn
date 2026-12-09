@@ -23,7 +23,7 @@ pub const BUNDLE_KIND: &str = "kronn.artifact";
 pub const BUNDLE_VERSION: u32 = 2;
 pub const MIN_BUNDLE_VERSION: u32 = 1;
 /// Holds a Page at its 24 MiB HTML guard plus its datasets (#252).
-pub const MAX_BUNDLE_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_BUNDLE_BYTES: usize = crate::core::repository_bundles::MAX_BUNDLE_BYTES;
 const MAX_BUNDLE_ITEMS: usize = 512;
 
 use ArtifactResourceKind as ResourceKind;
@@ -664,6 +664,7 @@ mod tests {
                 allow_embed_origins: vec![],
                 skill_choices: vec![],
                 connection_choices: choices,
+                bundle_origin: None,
             };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),
@@ -801,6 +802,7 @@ mod tests {
             allow_embed_origins: vec![],
             skill_choices: vec![],
             connection_choices: choices,
+            bundle_origin: None,
         }
     }
 
@@ -1262,6 +1264,7 @@ mod tests {
             allow_embed_origins: vec![],
             skill_choices: vec![],
             connection_choices: vec![],
+            bundle_origin: None,
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),
@@ -1398,6 +1401,7 @@ mod tests {
             allow_embed_origins: vec![],
             skill_choices: vec![],
             connection_choices: vec![],
+            bundle_origin: None,
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),

@@ -438,6 +438,30 @@ describe('Projects route', () => {
     expect(received.mcps().selectedConfigId).toBe('cfg-9');
   });
 
+  it('KT-2202 — sends a workflow bundle to the import drawer, even over a remembered Automation visit, and opens a copy', async () => {
+    localStorage.setItem('kronn:automationNavigation', JSON.stringify({ tab: 'quickPrompts', resourceId: 'qp-1' }));
+    await open('/projects');
+    const origin = { project_id: 'proj-1', path: 'automations/nightly/nightly.kronn-workflow.json' };
+
+    await act(async () => received.projects().onNavigate(`import-workflow-bundle:${JSON.stringify(origin)}`));
+    expect(window.location.pathname).toBe('/workflows');
+    expect(received.workflows().pendingBundleImport).toEqual(origin);
+    localStorage.removeItem('kronn:automationNavigation');
+
+    await act(async () => received.projects().onNavigate('workflow:wf-7'));
+    expect(window.location.pathname).toBe('/workflows/wf-7');
+    await act(async () => received.projects().onNavigate('live-page:page-3'));
+    expect(window.location.pathname).toContain('page-3');
+  });
+
+  it('KT-2202 — ignores a malformed bundle target', async () => {
+    await open('/projects');
+    for (const target of ['import-workflow-bundle:{', 'import-workflow-bundle:{"project_id":1}', 'import-workflow-bundle:null']) {
+      await act(async () => received.projects().onNavigate(target));
+      expect(window.location.pathname).toBe('/projects');
+    }
+  });
+
   it('opens a task at its address on the Planning page, or the backlog when none is named', async () => {
     await open('/projects');
 

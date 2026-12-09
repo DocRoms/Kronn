@@ -3295,6 +3295,10 @@ pub struct ImportWorkflowRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep_pasted: Option<bool>,
+    /// KT-2202 — the repository bundle this content was read from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bundle_origin: Option<super::RepositoryBundleOrigin>,
 }
 
 /// What `POST /api/workflows/import` would do with the file's skills
