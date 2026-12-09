@@ -50,6 +50,7 @@ async fn docs_example_workflows_import() {
                 content: (*content).to_string(),
                 project_id: None,
                 connection_choices: vec![],
+                bundle_origin: None,
             }),
         )
         .await;

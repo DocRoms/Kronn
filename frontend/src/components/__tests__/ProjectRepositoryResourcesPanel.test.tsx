@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fr from '../../lib/i18n/locales/fr';
 import { link, listing, resource, skill } from './repositoryResourceFixtures';
+import type { RepositoryBundle } from '../../types/generated';
 
 // vitest blanks CSS modules (`css: false`), so read the stylesheets as text.
 const stylesheet = (name: string) => readFileSync(join(import.meta.dirname, '..', name), 'utf-8');
@@ -21,6 +22,7 @@ const copyNativeSkill = vi.hoisted(() => vi.fn());
 const setDefaultSkills = vi.hoisted(() => vi.fn());
 const quickExecsList = vi.hoisted(() => vi.fn());
 const quickExecsDelete = vi.hoisted(() => vi.fn());
+const repositoryBundleContent = vi.hoisted(() => vi.fn());
 
 vi.mock('../../lib/api', () => ({
   projects: {
@@ -32,6 +34,7 @@ vi.mock('../../lib/api', () => ({
     useNativeSkill,
     copyNativeSkill,
     setDefaultSkills,
+    repositoryBundleContent,
   },
   quickExecs: { list: quickExecsList, delete: quickExecsDelete },
   quickApis: { list: vi.fn(), delete: vi.fn() },
@@ -43,6 +46,14 @@ vi.mock('../../lib/I18nContext', () => ({
     // "key" alone, or "key:arg|arg" so a test can see what a sentence was given.
     t: (key: string, ...args: Array<string | number>) => (args.length > 0 ? `${key}:${args.join('|')}` : key),
   }),
+}));
+
+// The dialog has its own tests: here, what the panel opens it with.
+vi.mock('../ArtifactImportDialog', () => ({
+  ArtifactImportDialog: ({ initialBundle, initialProjectId }: { initialBundle?: { content: string; filename: string; origin: unknown }; initialProjectId?: string }) => (
+    <div role="dialog" data-testid="artifact-import" data-project={initialProjectId} data-file={initialBundle?.filename}
+      data-origin={JSON.stringify(initialBundle?.origin)}>{initialBundle?.content}</div>
+  ),
 }));
 
 import { ProjectRepositoryResourcesPanel } from '../ProjectRepositoryResourcesPanel';
@@ -2154,5 +2165,83 @@ describe('ProjectRepositoryResourcesPanel — Kronn skills apart from the user\'
     expect(badges('Team review')).toEqual(['skills.group.badge.project']);
     expect(badges('Kept')).toEqual(['skills.group.badge.unsynced']);
     expect(badges('block')).toEqual(['skills.group.badge.repository']);
+  });
+});
+
+describe('KT-2202 — bundles committed in the repository', () => {
+  const bundle = (overrides: Partial<RepositoryBundle> & Pick<RepositoryBundle, 'path' | 'kind' | 'name'>): RepositoryBundle => ({
+    slug: overrides.path.split('/').slice(-2)[0],
+    status: 'repository_only',
+    repository_fingerprint: 'sha:1',
+    ...overrides,
+  });
+  const nightly = bundle({ path: 'automations/nightly/nightly.kronn-workflow.json', kind: 'workflow', name: 'Nightly' });
+  const board = bundle({ path: 'docs/board/board.kronn-artifact.json', kind: 'artifact', name: 'Board' });
+  const bundleRow = (name: string) => within(screen.getByTestId('repository-bundles')).getByText(name).closest('[role="row"]') as HTMLElement;
+
+  beforeEach(() => {
+    repositoryBundleContent.mockReset();
+    localStorage.removeItem('kronn:projectRepositoryResourcesTab');
+  });
+
+  it('lists a workflow bundle under Automation and an Artifact bundle under Artifacts, each counted on its tab', async () => {
+    await show(listing({ bundles: [nightly, board] }));
+    openTab('automation');
+    expect(screen.getByRole('tab', { name: /tab\.automation/ })).toHaveTextContent('1');
+    expect(within(bundleRow('Nightly')).getByText(`${R}status.repository_only`)).toBeInTheDocument();
+    expect(screen.queryByText('Board')).not.toBeInTheDocument();
+    openTab('artifacts');
+    expect(within(screen.getByTestId('repository-bundles')).getByTitle(board.path)).toHaveTextContent(board.path);
+    expect(screen.queryByText('Nightly')).not.toBeInTheDocument();
+    expect(screen.queryByText(`${R}emptyArtifacts`)).not.toBeInTheDocument();
+  });
+
+  it('loads an Artifact bundle into the import dialog with the bundle it came from', async () => {
+    repositoryBundleContent.mockResolvedValue({ path: board.path, content: '{"kind":"kronn.artifact"}' });
+    await show(listing({ bundles: [board] }));
+    openTab('artifacts');
+    fireEvent.click(screen.getByRole('button', { name: `${R}bundles.importNamed:Board` }));
+    const dialog = await screen.findByTestId('artifact-import');
+    expect(repositoryBundleContent).toHaveBeenCalledWith('project-1', board.path);
+    expect(dialog).toHaveTextContent('{"kind":"kronn.artifact"}');
+    expect(dialog).toHaveAttribute('data-file', 'board.kronn-artifact.json');
+    expect(dialog).toHaveAttribute('data-project', 'project-1');
+    expect(JSON.parse(dialog.getAttribute('data-origin') ?? '')).toEqual({ project_id: 'project-1', path: board.path });
+  });
+
+  it('hands a workflow bundle to Automation, which owns the workflow import', async () => {
+    const onImportWorkflowBundle = vi.fn();
+    await show(listing({ bundles: [nightly] }), { onImportWorkflowBundle });
+    openTab('automation');
+    fireEvent.click(screen.getByRole('button', { name: `${R}bundles.importNamed:Nightly` }));
+    expect(onImportWorkflowBundle).toHaveBeenCalledWith({ project_id: 'project-1', path: nightly.path });
+    expect(repositoryBundleContent).not.toHaveBeenCalled();
+  });
+
+  it('opens the copy of an imported bundle, whatever side moved since', async () => {
+    const onOpenBundleCopy = vi.fn();
+    const imported = { ...nightly, status: 'repository_newer' as const, target_id: 'wf-9', imported_at: '2026-12-01T10:00:00Z' };
+    await show(listing({ bundles: [imported], can_write_repository: false }), { onOpenBundleCopy });
+    openTab('automation');
+    const row = bundleRow('Nightly');
+    expect(within(row).getByText(`${R}status.repository_newer`)).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: /importNamed/ })).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button', { name: `${R}bundles.open` }));
+    expect(onOpenBundleCopy).toHaveBeenCalledWith(imported);
+  });
+
+  it('narrows bundles with the search and the location chips', async () => {
+    const loaded = { ...board, path: 'x/loaded/loaded.kronn-artifact.json', slug: 'loaded', name: 'Loaded', status: 'up_to_date' as const, target_id: 'page-1' };
+    await show(listing({ bundles: [board, loaded] }));
+    openTab('artifacts');
+    fireEvent.click(screen.getByRole('button', { name: named('filter.repository') }));
+    expect(screen.getByText('Board')).toBeInTheDocument();
+    expect(screen.queryByText('Loaded')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: named('filter.both') }));
+    expect(screen.getByText('Loaded')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: named('filter.all') }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'board' } });
+    expect(screen.getByText('Board')).toBeInTheDocument();
+    expect(screen.queryByText('Loaded')).not.toBeInTheDocument();
   });
 });

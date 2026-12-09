@@ -4,6 +4,19 @@ import { ProjectList } from '../components/ProjectList';
 import { useKronnNavigate } from '../hooks/useKronnNavigate';
 import { useDashboardContext } from '../lib/dashboardContext';
 import { projectLocation, type DashboardPage, type ProjectLocation } from '../lib/routes';
+import type { RepositoryBundleOrigin } from '../types/generated';
+
+/** The bundle a navigation target names, `null` when it is malformed. */
+function bundleOriginOf(json: string): RepositoryBundleOrigin | null {
+  try {
+    const value = JSON.parse(json) as Partial<RepositoryBundleOrigin> | null;
+    return typeof value?.project_id === 'string' && typeof value.path === 'string'
+      ? { project_id: value.project_id, path: value.path }
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export function ProjectsRoute() {
   const ctx = useDashboardContext();
@@ -52,6 +65,14 @@ export function ProjectsRoute() {
           nav.toPlugin(target.slice('mcps:'.length));
         } else if (target.startsWith('planning:')) {
           nav.toPlanningTask(target.slice('planning:'.length));
+        } else if (target.startsWith('import-workflow-bundle:')) {
+          // KT-2202 — a workflow bundle opens in Automation's import drawer.
+          const origin = bundleOriginOf(target.slice('import-workflow-bundle:'.length));
+          if (origin) nav.toAutomation({ tab: 'workflows', resourceId: null, runId: null }, { intent: { importBundle: origin } });
+        } else if (target.startsWith('workflow:')) {
+          nav.toAutomation({ tab: 'workflows', resourceId: target.slice('workflow:'.length), runId: null });
+        } else if (target.startsWith('live-page:')) {
+          nav.toLivePage(target.slice('live-page:'.length));
         } else if (target.startsWith('instructions:')) {
           // KT-1924 — « Gérer »: Automation › « Consignes des agents », on the project.
           nav.toInstructions('skills', target.slice('instructions:'.length));

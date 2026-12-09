@@ -1170,6 +1170,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "316_mcp_tools_pins",
         include_str!("sql/316_mcp_tools_pins.sql"),
     ),
+    (
+        "317_repository_bundle_imports",
+        include_str!("sql/317_repository_bundle_imports.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

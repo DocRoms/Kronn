@@ -1750,6 +1750,41 @@ fn validate_exec_steps_under(
     Ok(())
 }
 
+/// KT-2202 — the committed bundle an import names as its origin: of the
+/// project the copy goes into, and exactly the content imported. Its git
+/// object id, which the import records.
+pub async fn verified_bundle_oid(
+    state: &AppState,
+    origin: &crate::models::RepositoryBundleOrigin,
+    kind: crate::models::ProjectRepositoryResourceKind,
+    import_project_id: Option<&str>,
+    content: &str,
+) -> Result<String, String> {
+    let (checked, import_project_id) = (origin.clone(), import_project_id.map(str::to_string));
+    let root = state
+        .db
+        .with_read_conn(move |conn| {
+            crate::db::repository_bundles::check_origin(
+                conn,
+                &checked,
+                kind,
+                import_project_id.as_deref(),
+            )?;
+            Ok(crate::db::projects::get_project(conn, &checked.project_id)?
+                .map(|project| crate::core::scanner::resolve_host_path(&project.path)))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or("The bundle's project no longer exists")?;
+    let (path, content) = (origin.path.clone(), content.as_bytes().to_vec());
+    tokio::task::spawn_blocking(move || {
+        crate::core::repository_bundles::committed_oid_of(&root, &path, &content)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
+}
+
 /// The checkout of the repository carrying a workflow's approved scripts: its
 /// home project's (KT-918, ADR-005 §Workflows).
 async fn carrying_repository_root(
@@ -5721,6 +5756,23 @@ async fn import_workflow_written(
         Err(error) => return Json(ApiResponse::err(error)),
     };
     let source_version = envelope.version;
+    // KT-2202 — the committed bundle this content is, checked before anything
+    // (a skill file, a directive) is written, and recorded with the copy.
+    let bundle_origin = match req.bundle_origin.clone() {
+        None => None,
+        Some(origin) => match verified_bundle_oid(
+            &state,
+            &origin,
+            crate::models::ProjectRepositoryResourceKind::Workflow,
+            req.project_id.as_deref(),
+            &req.content,
+        )
+        .await
+        {
+            Ok(oid) => Some((origin, req.project_id.clone(), oid)),
+            Err(error) => return Json(ApiResponse::err(error)),
+        },
+    };
     // KT-2203 — the local connection chosen for each one the file names that
     // this Kronn lacks, checked before anything is written.
     let choices = req.connection_choices.clone();
@@ -6311,6 +6363,16 @@ async fn import_workflow_written(
             let root_out = root_out.ok_or_else(|| {
                 anyhow::anyhow!("Import interne : workflow racine introuvable après insertion")
             })?;
+            if let Some((origin, import_project_id, oid)) = &bundle_origin {
+                crate::db::repository_bundles::record_origin(
+                    conn,
+                    origin,
+                    crate::models::ProjectRepositoryResourceKind::Workflow,
+                    import_project_id.as_deref(),
+                    &root_out.id,
+                    oid,
+                )?;
+            }
             tx.commit()?;
             Ok((root_out, connection_notes))
         })
@@ -13036,6 +13098,7 @@ mod tests {
                 content,
                 project_id: None,
                 connection_choices: vec![],
+                bundle_origin: None,
             }),
         )
         .await;
@@ -13174,6 +13237,7 @@ mod tests {
                 },
             ],
             keep_pasted: None,
+            bundle_origin: None,
         };
         let Json(preview) =
             import_workflow_preview(State(state.clone()), Json(request(None))).await;
@@ -13411,6 +13475,7 @@ mod tests {
             project_id: None,
             connection_choices: choices,
             keep_pasted: None,
+            bundle_origin: None,
         }
     }
 
@@ -14186,6 +14251,7 @@ mod tests {
                 content,
                 project_id: None,
                 connection_choices: vec![],
+                bundle_origin: None,
             }),
         )
         .await
@@ -14279,6 +14345,7 @@ mod tests {
                         content,
                         project_id: None,
                         connection_choices: vec![],
+                        bundle_origin: None,
                     }),
                 )
                 .await
@@ -14412,6 +14479,7 @@ mod tests {
                         project_id: None,
                         connection_choices: vec![],
                         keep_pasted: None,
+                        bundle_origin: None,
                     }),
                 )
                 .await

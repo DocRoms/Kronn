@@ -153,6 +153,11 @@ pub struct ArtifactImportRequest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<ConnectionImportChoice>>")]
     pub connection_choices: Vec<ConnectionImportChoice>,
+    /// KT-2202 — the repository bundle this content was read from: the import
+    /// remembers it, so the project's panel matches the bundle to its copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bundle_origin: Option<super::RepositoryBundleOrigin>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

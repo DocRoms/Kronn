@@ -74,6 +74,7 @@ pub mod core {
     pub mod inline_code;
     pub mod project_profile;
     pub mod repo_facts;
+    pub mod repository_bundles;
     pub mod run_notify;
     pub mod run_retention;
     pub mod upstream_mirror;

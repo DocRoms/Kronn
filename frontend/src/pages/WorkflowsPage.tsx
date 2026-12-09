@@ -29,7 +29,7 @@ import {
   writeInstructionFavorites,
   type InstructionKind,
 } from '../lib/agentInstructions';
-import type { CitedObject, ConnectionImportNote, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
+import type { CitedObject, ConnectionImportNote, RepositoryBundleOrigin, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
 import { SkillImportDecisions } from '../components/SkillImportDecisions';
 import { ConnectionImportFollowUps, ConnectionImportRows } from '../components/ConnectionImportRows';
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
@@ -231,6 +231,28 @@ function projectDotColor(projectId: string | null): string {
   return `hsl(${hue}, 50%, 60%)`;
 }
 
+/** What the import drawer shows of a workflow export before it is imported. */
+function workflowImportPreview(parsed: unknown) {
+  // The file is untrusted (a repository bundle, a download): each field is
+  // read only when it has the expected shape.
+  const env = (parsed ?? {}) as { workflow?: unknown; referenced_quick_prompts?: unknown };
+  const workflow = (env.workflow && typeof env.workflow === 'object' ? env.workflow : {}) as {
+    name?: unknown; steps?: unknown; trigger?: unknown; exec_allowlist?: unknown;
+  };
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+  const steps = Array.isArray(workflow.steps) ? workflow.steps as { step_type?: { type?: unknown } }[] : [];
+  const trigger = (workflow.trigger && typeof workflow.trigger === 'object' ? workflow.trigger : {}) as { type?: unknown; schedule?: unknown };
+  const triggerType = text(trigger.type);
+  return {
+    name: text(workflow.name) ?? '?',
+    stepCount: steps.length,
+    qpVarsCount: Array.isArray(env.referenced_quick_prompts) ? env.referenced_quick_prompts.length : 0,
+    trigger: triggerType ? [triggerType, text(trigger.schedule)].filter(Boolean).join(' — ') : undefined,
+    execSteps: steps.filter(step => step?.step_type?.type === 'Exec').length,
+    execAllowlist: Array.isArray(workflow.exec_allowlist) ? workflow.exec_allowlist.filter((item): item is string => typeof item === 'string') : [],
+  };
+}
+
 interface WorkflowsPageProps {
   projects: Project[];
   installedAgentTypes?: AgentType[];
@@ -266,6 +288,9 @@ interface WorkflowsPageProps {
    * and the project pre-selected. Ack via `onPendingPresetConsumed`. */
   pendingPreset?: { presetId: string; projectId: string } | null;
   onPendingPresetConsumed?: () => void;
+  /** KT-2202 — a repository bundle to open in the import drawer, once. */
+  pendingBundleImport?: RepositoryBundleOrigin | null;
+  onPendingBundleImportConsumed?: () => void;
   /** A Quick Prompt to scroll to and flash on arrival (just improved). Ack
    *  via `onHighlightConsumed`. */
   highlightQuickPromptId?: string | null;
@@ -307,7 +332,7 @@ const WORKFLOW_RUN_STATUS_KEYS: Record<RunStatus, string> = {
 const RUN_FETCH_PAGE_SIZE = 10;
 const RUN_FETCH_MAX_PAGE_SIZE = 500;
 
-function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configLanguage, onNavigateDiscussion, onBatchLaunched, selection, onSelectionChange, addressToken, onNavigateToBatch, toast: toastProp, pendingPreset, onPendingPresetConsumed, highlightQuickPromptId = null, onHighlightConsumed, onNavigatePage, onNavigateMcp, onNavigateSettings, onNavigateSettingsAnchor }: WorkflowsPageProps) {
+function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configLanguage, onNavigateDiscussion, onBatchLaunched, selection, onSelectionChange, addressToken, onNavigateToBatch, toast: toastProp, pendingPreset, onPendingPresetConsumed, pendingBundleImport, onPendingBundleImportConsumed, highlightQuickPromptId = null, onHighlightConsumed, onNavigatePage, onNavigateMcp, onNavigateSettings, onNavigateSettingsAnchor }: WorkflowsPageProps) {
   const { t, tp, locale } = useT();
   const heavyOutputKb = useHeavyOutputThreshold();
   // The 380px workflow list plus the detail panel needs substantially more
@@ -867,6 +892,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
     // KT-2203 — set once a workflow import left connections to configure: the
     // drawer stays open on them (a toast per note would evict the others).
     done?: ConnectionImportNote[];
+    // KT-2202 — the repository bundle the content was read from.
+    bundleOrigin?: RepositoryBundleOrigin;
   } | null>(null);
   const [importingSubmit, setImportingSubmit] = useState(false);
   // KT-1446 — the server's view of the file's custom skills, for its project.
@@ -877,6 +904,42 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
   // Bumped when the window comes back while a connection has nothing to bind
   // to: the user may have just configured its plugin in another tab.
   const [importPreviewRound, setImportPreviewRound] = useState(0);
+
+  // KT-2202 — a bundle the Repository panel asked to import: read from the
+  // repository, then shown in the drawer as a chosen file would be. Not
+  // cancelled when the intent is consumed, which is what clears the prop.
+  const bundleRequest = useRef(0);
+  // What the drawer holds now, read when a bundle arrives late.
+  const importingContent = useRef('');
+  useEffect(() => { importingContent.current = importing?.content ?? ''; }, [importing]);
+  useEffect(() => {
+    if (!pendingBundleImport) return;
+    const origin = pendingBundleImport;
+    const request = ++bundleRequest.current;
+    onPendingBundleImportConsumed?.();
+    projectsApi.repositoryBundleContent(origin.project_id, origin.path)
+      .then(({ content }) => {
+        // A later bundle request wins, and a file chosen meanwhile stays
+        // with the choices made for it.
+        if (request !== bundleRequest.current || importingContent.current) return;
+        const parsed = JSON.parse(content) as Record<string, unknown>;
+        const detection = detectAutomationImport(parsed);
+        if (!detection.ok || detection.kind !== 'workflow') throw new Error(t('imp.errorInvalidExport'));
+        setImportSkillChoices([]);
+        setImportConnectionPicks({});
+        setImporting(current => (current?.content ? current : {
+          kind: 'workflow',
+          content,
+          preview: workflowImportPreview(parsed),
+          targetProjectId: origin.project_id,
+          bundleOrigin: origin,
+        }));
+      })
+      .catch(cause => {
+        if (request === bundleRequest.current) toastProp?.(userError(cause), 'error');
+      });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingBundleImport]);
   const importWorkflowContent = importing?.kind === 'workflow' ? importing.content : '';
   const importTargetProject = importing?.targetProjectId ?? '';
   // A preview answers one file for one project: an older one is never shown.
@@ -1264,6 +1327,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
         const { workflow: imported, connection_notes: notes } = await workflowsApi.importWorkflow({
           content: current.content, project_id: projectId, skill_choices: importSkillChoices,
           connection_choices: connectionChoices(importConnections, importConnectionPicks),
+          // A bundle is tracked in its own project only: imported elsewhere it is a plain copy.
+          bundle_origin: current.bundleOrigin?.project_id === current.targetProjectId ? current.bundleOrigin : undefined,
         });
         if (toastProp) toastProp(t('imp.workflowDone').replace('{name}', current.preview.name), 'success');
         refetch();
@@ -5156,37 +5221,20 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                   const detection = detectAutomationImport(parsed);
                   if (!detection.ok) return;
                   if (detection.kind === 'workflow') {
-                    const env = parsed as {
-                      workflow?: {
-                        name?: string;
-                        steps?: { step_type?: { type?: string } }[];
-                        trigger?: { type?: string; schedule?: string };
-                        exec_allowlist?: string[];
-                      };
-                      referenced_quick_prompts?: unknown[];
-                    };
-                    const trigger = env.workflow?.trigger;
                     setImportSkillChoices([]);
                     setImportConnectionPicks({});
                     setImporting({
                       ...importing,
+                      bundleOrigin: undefined,
                       kind: detection.kind,
                       content,
-                      preview: {
-                        name: env.workflow?.name ?? '?',
-                        stepCount: env.workflow?.steps?.length ?? 0,
-                        qpVarsCount: env.referenced_quick_prompts?.length ?? 0,
-                        trigger: trigger?.type
-                          ? [trigger.type, trigger.schedule].filter(Boolean).join(' — ')
-                          : undefined,
-                        execSteps: env.workflow?.steps?.filter(step => step?.step_type?.type === 'Exec').length ?? 0,
-                        execAllowlist: env.workflow?.exec_allowlist ?? [],
-                      },
+                      preview: workflowImportPreview(parsed),
                     });
                   } else if (detection.kind === 'qp') {
                     const env = parsed as { quick_prompt?: { name?: string; variables?: unknown[] } };
                     setImporting({
                       ...importing,
+                      bundleOrigin: undefined,
                       kind: detection.kind,
                       content,
                       preview: {
@@ -5198,6 +5246,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     const env = parsed as { quick_api?: { name?: string; variables?: unknown[] } };
                     setImporting({
                       ...importing,
+                      bundleOrigin: undefined,
                       kind: detection.kind,
                       content,
                       preview: {
@@ -5209,6 +5258,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                     const env = parsed as { quick_exec?: { name?: string; variables?: unknown[] } };
                     setImporting({
                       ...importing,
+                      bundleOrigin: undefined,
                       kind: detection.kind,
                       content,
                       preview: {
@@ -5332,7 +5382,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentAccess, configL
                 <div className="flex-row gap-3 mt-6">
                   <button
                     className="wf-small-btn"
-                    onClick={() => setImporting({ ...importing, kind: null, content: '', preview: { name: '' } })}
+                    onClick={() => setImporting({ ...importing, kind: null, content: '', preview: { name: '' }, bundleOrigin: undefined })}
                     disabled={importingSubmit}
                   >
                     {t('imp.pickAnother')}

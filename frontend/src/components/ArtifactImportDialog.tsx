@@ -8,7 +8,7 @@ import { invalidateEmbedAllowedOrigins } from '../hooks/useEmbedAllowedOrigins';
 import { SkillImportDecisions } from './SkillImportDecisions';
 import { ConnectionImportFollowUps, ConnectionImportRows } from './ConnectionImportRows';
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
-import type { ArtifactImportChoice, ArtifactImportPreview, ArtifactImportRequest, ArtifactImportResult, ConnectionImportNote, LivePage, Project, SkillImportChoice } from '../types/generated';
+import type { ArtifactImportChoice, ArtifactImportPreview, ArtifactImportRequest, ArtifactImportResult, ConnectionImportNote, LivePage, Project, RepositoryBundleOrigin, SkillImportChoice } from '../types/generated';
 import './ArtifactImportDialog.css';
 
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -18,14 +18,24 @@ const BUNDLE_VERSIONS = [1, 2];
 /** The user's answer for one site the Artifact embeds; unanswered means refused. */
 type EmbedDecision = 'add' | 'refuse';
 
-export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: {
+/** A bundle already read from a repository: the dialog opens on it. */
+export interface ArtifactImportBundle {
+  content: string;
+  filename: string;
+  origin: RepositoryBundleOrigin;
+}
+
+export function ArtifactImportDialog({ onClose, onImported, initialProjectId, initialBundle }: {
   onClose: () => void;
   onImported: (page: LivePage) => void;
   initialProjectId?: string;
+  initialBundle?: ArtifactImportBundle;
 }) {
   const { t, tp } = useT();
-  const [content, setContent] = useState('');
-  const [filename, setFilename] = useState('');
+  const [content, setContent] = useState(initialBundle?.content ?? '');
+  const [filename, setFilename] = useState(initialBundle?.filename ?? '');
+  // KT-2202 — the repository bundle the content came from, until another file replaces it.
+  const [bundleOrigin, setBundleOrigin] = useState<RepositoryBundleOrigin | null>(initialBundle?.origin ?? null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [projectId, setProjectId] = useState(initialProjectId ?? '');
   const [projects, setProjects] = useState<Project[]>([]);
@@ -46,7 +56,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
     else onClose();
   }, [onClose, onImported]);
   const [preview, setPreview] = useState<ArtifactImportPreview | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(Boolean(initialBundle));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -77,7 +87,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
   const readFile = async (file?: File) => {
     if (!file || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null); setPreview(null); setContent(''); setChoices([]); setSkillChoices([]);
-    setConnectionPicks({}); setApprovedExecIds([]); setEmbedDecisions({});
+    setConnectionPicks({}); setApprovedExecIds([]); setEmbedDecisions({}); setBundleOrigin(null);
     try {
       if (file.size > MAX_BYTES) throw new Error(t('pages.import.tooLarge'));
       const text = await file.text();
@@ -99,6 +109,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId }: 
     skill_choices: skillChoices,
     // The choices are checked when the import commits, not part of the digest.
     connection_choices: connectionChoices(preview?.connections ?? [], connectionPicks),
+    // A bundle is tracked in its own project only: imported elsewhere it is a plain copy.
+    bundle_origin: bundleOrigin && bundleOrigin.project_id === projectId ? bundleOrigin : undefined,
   });
   const inspect = async () => {
     if (!content || inFlight.current) return;

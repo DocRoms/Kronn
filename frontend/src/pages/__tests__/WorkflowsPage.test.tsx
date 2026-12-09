@@ -5,6 +5,7 @@ import { I18nProvider } from '../../lib/I18nContext';
 import {
   discussions as discussionsApi,
   mcps as mcpsApi,
+  projects as projectsApi,
   quickApis as quickApisApi,
   quickExecs as quickExecsApi,
   quickPrompts as quickPromptsApi,
@@ -79,6 +80,7 @@ vi.mock('../../lib/api', () => ({
   projects: {
     usedSkills: vi.fn().mockResolvedValue([]),
     usedSkillFile: vi.fn(),
+    repositoryBundleContent: vi.fn(),
   },
   profiles: {
     list: vi.fn().mockResolvedValue([]),
@@ -3399,6 +3401,49 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     await waitFor(() => expect(activated).toHaveBeenCalledOnce());
     expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({ content, project_id: null, skill_choices: [], connection_choices: [] });
     window.removeEventListener('kronn:pages-activated', activated);
+  });
+
+  it('KT-2202 — opens the drawer on a repository bundle and imports it with its origin, once', async () => {
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Nightly', steps: [] } });
+    const origin = { project_id: 'p-alpha', path: 'automations/nightly/nightly.kronn-workflow.json' };
+    vi.mocked(projectsApi.repositoryBundleContent).mockResolvedValueOnce({ path: origin.path, content });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-nightly' }, connection_notes: [] });
+    const consumed = vi.fn();
+    await wrap(
+      <WorkflowsPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never]} installedAgentTypes={[]} agentAccess={fullConfig}
+        pendingBundleImport={origin} onPendingBundleImportConsumed={consumed} />,
+    );
+    const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('.wf-import-modal') as HTMLElement;
+    expect(projectsApi.repositoryBundleContent).toHaveBeenCalledWith('p-alpha', origin.path);
+    expect(consumed).toHaveBeenCalledOnce();
+    expect(within(modal).getByText('Nightly')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Importer' }));
+    });
+    await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({
+      content, project_id: 'p-alpha', skill_choices: [], connection_choices: [], bundle_origin: origin,
+    }));
+  });
+
+  it('KT-2202 — a bundle imported into another project is a plain copy, and an odd-shaped one still opens', async () => {
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: { odd: 1 }, steps: {}, exec_allowlist: 'rm' } });
+    const origin = { project_id: 'p-alpha', path: 'automations/odd/odd.kronn-workflow.json' };
+    vi.mocked(projectsApi.repositoryBundleContent).mockResolvedValueOnce({ path: origin.path, content });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-odd' }, connection_notes: [] });
+    await wrap(
+      <WorkflowsPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never, { id: 'p-beta', name: 'Beta' } as never]}
+        installedAgentTypes={[]} agentAccess={fullConfig} pendingBundleImport={origin} onPendingBundleImportConsumed={vi.fn()} />,
+    );
+    const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('.wf-import-modal') as HTMLElement;
+    expect(within(modal).getByText('?')).toBeInTheDocument();
+    fireEvent.change(within(modal).getByRole('combobox'), { target: { value: 'p-beta' } });
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Importer' }));
+    });
+    await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalled());
+    const request = mockWorkflowsApi.importWorkflow.mock.calls[0][0];
+    expect(request).toMatchObject({ project_id: 'p-beta' });
+    expect(request.bundle_origin).toBeUndefined();
   });
 
   it('shows the file\'s custom skills and imports with the conflict choice', async () => {

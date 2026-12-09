@@ -642,3 +642,42 @@ describe('ArtifactImportDialog', () => {
     });
   });
 });
+
+describe('KT-2202 — a bundle read from a repository', () => {
+  const origin = { project_id: 'p-1', path: 'docs/board/board.kronn-artifact.json' };
+  const bundle = { content, filename: 'board.kronn-artifact.json', origin };
+
+  it('opens on the bundle and imports it with the bundle it came from', async () => {
+    const onImported = vi.fn();
+    render(<ArtifactImportDialog onClose={vi.fn()} onImported={onImported} initialProjectId="p-1" initialBundle={bundle} />);
+    expect(screen.getByText('board.kronn-artifact.json')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'pages.import.confirm' }));
+    await waitFor(() => expect(onImported).toHaveBeenCalled());
+    expect(mocks.preview.mock.calls[0][0]).toMatchObject({ content, bundle_origin: origin });
+    expect(mocks.commit.mock.calls[0][0]).toMatchObject({ content, bundle_origin: origin });
+  });
+
+  it('forgets the bundle once another file replaces it', async () => {
+    render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} initialBundle={bundle} />);
+    await inspect();
+    fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirm' }));
+    await waitFor(() => expect(mocks.commit).toHaveBeenCalled());
+    expect(mocks.commit.mock.calls[0][0].bundle_origin).toBeUndefined();
+  });
+
+  it('tracks the bundle only when it is imported into its own project', async () => {
+    mocks.projects.mockResolvedValue([{ id: 'p-1', name: 'One' }, { id: 'p-2', name: 'Two' }]);
+    render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} initialProjectId="p-1" initialBundle={bundle} />);
+    const project = await screen.findByRole('combobox');
+    await screen.findByRole('option', { name: 'Two' });
+    fireEvent.change(project, { target: { value: 'p-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+    await waitFor(() => expect(mocks.preview).toHaveBeenCalledTimes(1));
+    expect(mocks.preview.mock.calls[0][0].bundle_origin).toBeUndefined();
+    fireEvent.change(project, { target: { value: 'p-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+    await waitFor(() => expect(mocks.preview).toHaveBeenCalledTimes(2));
+    expect(mocks.preview.mock.calls[1][0].bundle_origin).toEqual(origin);
+  });
+});

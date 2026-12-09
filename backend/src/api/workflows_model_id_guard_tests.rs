@@ -228,6 +228,7 @@ async fn model_id_guard_workflow_import_refuses_step_and_bundled_prompt_models()
                     content,
                     project_id: None,
                     connection_choices: vec![],
+                    bundle_origin: None,
                 }),
             )
             .await;

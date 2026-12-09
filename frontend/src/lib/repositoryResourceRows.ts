@@ -4,6 +4,7 @@ import type {
   ProjectRepositoryResourceStatus,
   ProjectRepositoryResources,
   ProjectRepositorySkill,
+  RepositoryBundle,
   RepositoryResourceLink,
   RequiredSecretStatus,
 } from '../types/generated';
@@ -361,6 +362,28 @@ export function matchesQuery(row: ResourceRow, query: string): boolean {
   if (!needle) return true;
   return [row.name, row.slug, row.targetPath, ...row.paths]
     .some(value => value.toLowerCase().includes(needle));
+}
+
+/** KT-2202 — a repository bundle sits in the repository until imported, then on both sides. */
+export const bundlePresence = (bundle: RepositoryBundle): Presence => (
+  bundle.status === 'repository_only' ? 'repository' : 'both'
+);
+
+/** The bundles a sub-tab lists: workflows under Automation, Artifacts under
+ *  Artifacts, narrowed like the other rows. */
+export function matchesBundle(
+  bundle: RepositoryBundle,
+  tab: RowGroup,
+  query: string,
+  filter: PresenceFilter,
+  typeFilter: AutomationTypeFilter,
+): boolean {
+  const kind = tab === 'automation' ? 'workflow' : tab === 'artifacts' ? 'artifact' : null;
+  if (bundle.kind !== kind) return false;
+  if (typeFilter !== 'all' && typeFilter !== bundle.kind) return false;
+  if (filter !== 'all' && filter !== bundlePresence(bundle)) return false;
+  const needle = query.trim().toLowerCase();
+  return !needle || [bundle.name, bundle.slug, bundle.path].some(value => value.toLowerCase().includes(needle));
 }
 
 export type AlignDirection = 'to_kronn' | 'to_repository';

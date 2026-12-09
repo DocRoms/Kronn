@@ -2531,6 +2531,10 @@ export function ProjectCard({
               <div hidden={resourcesView !== 'repository'}>
                 <ProjectRepositoryResourcesPanel
                   projectId={proj.id}
+                  onImportWorkflowBundle={origin => onNavigate(`import-workflow-bundle:${JSON.stringify(origin)}`)}
+                  onOpenBundleCopy={bundle => {
+                    if (bundle.target_id) onNavigate(`${bundle.kind === 'workflow' ? 'workflow' : 'live-page'}:${bundle.target_id}`);
+                  }}
                   onAttentionChange={reportResourcesAttention}
                   onOpenGit={() => selectDetailView('git')}
                   onAddKey={() => onNavigate('mcps')}
