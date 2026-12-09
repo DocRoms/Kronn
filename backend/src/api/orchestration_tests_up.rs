@@ -58,7 +58,7 @@ fn a_file_turned_into_a_symlink_is_delivered_as_modified() {
         "the fixture must be a git type change: {raw:?}"
     );
 
-    let facts = delivery_git_facts_from_repo(dir.to_path_buf(), &base, None)
+    let facts = delivery_git_facts_from_repo(dir.to_path_buf(), &base, None, None)
         .expect("a type change is a deliverable change");
     assert_eq!(facts.files_touched.len(), 1);
     assert_eq!(facts.files_touched[0].path, "config.txt");
@@ -76,7 +76,7 @@ async fn an_untracked_ds_store_does_not_block_the_delivery_check() {
     git(dir, &["commit", "-m", "work"]);
     std::fs::write(dir.join(".DS_Store"), "junk").unwrap();
     assert!(worktree::worktree_dirty_files(dir).unwrap().is_empty());
-    let facts = delivery_git_facts_from_repo(dir.to_path_buf(), &base, None).unwrap();
+    let facts = delivery_git_facts_from_repo(dir.to_path_buf(), &base, None, None).unwrap();
     assert_eq!(facts.files_touched.len(), 1);
 }
 
@@ -24181,6 +24181,12 @@ async fn the_same_rule_holds_for_a_native_projected_delivery() {
         "the reason is on one line: {detail}"
     );
     assert!(detail.contains("Kronn parks the execution"), "{detail}");
+    // KT-2115 item 26 — the per-item evidence of a negative verification
+    // reaches the principal with the refusal.
+    assert!(
+        detail.contains("1. not met: «not started: the build tools are missing»"),
+        "{detail}"
+    );
     assert_nothing_was_delivered(&db, &execution.id, &execution.parent_discussion_id, &detail)
         .await;
 
@@ -24203,6 +24209,334 @@ async fn the_same_rule_holds_for_a_native_projected_delivery() {
     assert!(
         matches!(outcome, DeliverOutcome::Delivered { .. }),
         "{outcome:?}"
+    );
+}
+
+/// KT-2115 item 26 — a verification whose honest result is negative is still
+/// refused as a hand-back, but its per-item evidence reaches the principal with
+/// the refusal: on one line, cut, a credential masked.
+#[tokio::test]
+async fn kt2115_a_negative_verification_hands_back_its_evidence_per_item() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task_ref, parent_id, _child_id, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let path = managed_worktree_path(&db, &exec_id).await;
+    let base = git_rev(Path::new(&path), "HEAD");
+    let dod_id = dod_id_for_execution(&db, &exec_id).await;
+    const SECRET: &str = "ghp_abcdefghijklmnopqrstuvwxyz1234567890";
+    // The secret straddles the 160-character cut (it starts at character 150 of
+    // the flattened evidence): cut first, its head would be too short to be
+    // recognised and would leak.
+    let pad = "p".repeat(116);
+    let long_tail = "x".repeat(400);
+    let verified = serde_json::json!({
+        "version": "1", "task_ref": "KT-1", "head_sha": base,
+        "files_touched": [],
+        "tests": [{ "name": "cargo test --lib x", "status": "pass", "evidence": "exit 0" }],
+        "dod_status": [{
+            "dod_id": dod_id,
+            "met": false,
+            "evidence": format!("checked:\n  the cache is still   cold {pad} {SECRET} {long_tail}"),
+        }],
+        "docs": [], "migrations": [], "risks": [], "limitations": [],
+        "summary": "every item checked, none holds"
+    })
+    .to_string();
+
+    let outcome = deliver_worker_manifest(&db, &exec_id, "ClaudeCode", "sess-a", &verified)
+        .await
+        .unwrap();
+    let DeliverOutcome::InvalidManifest(detail) = outcome else {
+        panic!("a negative verification without a commit is a hand-back, got {outcome:?}")
+    };
+    assert!(detail.starts_with("nothing to review"), "{detail}");
+    assert!(
+        detail.contains(
+            "The worker's evidence per item: 1. not met: «checked: the cache is still cold"
+        ),
+        "{detail}"
+    );
+    assert!(
+        !detail.contains("ghp_"),
+        "redacted before the cut: {detail}"
+    );
+    assert!(
+        !detail.contains(&long_tail),
+        "the evidence is cut: {detail}"
+    );
+    assert!(!detail.contains('\n'), "one line: {detail}");
+    assert_nothing_was_delivered(&db, &exec_id, &parent_id, &detail).await;
+}
+
+/// KT-2115 item 26 (review round 1) — the evidence of a refused negative
+/// verification is numbered as the task's Definition of Done numbers its
+/// items, whatever order the manifest sends them in.
+#[tokio::test]
+async fn kt2115_the_hand_back_evidence_is_numbered_by_dod_item() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task_ref, _parent_id, _child_id, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let first = dod_id_for_execution(&db, &exec_id).await;
+    let task_id = exec_of(&db, &exec_id).await.task_id;
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT INTO planning_task_dod_items \
+                 (id, task_id, sentence, completed, position, created_at, updated_at) \
+                 VALUES ('second-item', ?1, 'second check', 0, 99, \
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [&task_id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let path = managed_worktree_path(&db, &exec_id).await;
+    let base = git_rev(Path::new(&path), "HEAD");
+    // The manifest sends the second item first.
+    let verified = serde_json::json!({
+        "version": "1", "task_ref": "KT-1", "head_sha": base,
+        "files_touched": [],
+        "tests": [{ "name": "cargo test --lib x", "status": "pass", "evidence": "exit 0" }],
+        "dod_status": [
+            { "dod_id": "second-item", "met": false, "evidence": "second not holding" },
+            { "dod_id": first, "met": false, "evidence": "first not holding" }
+        ],
+        "docs": [], "migrations": [], "risks": [], "limitations": [],
+        "summary": "every item checked, none holds"
+    })
+    .to_string();
+
+    let outcome = deliver_worker_manifest(&db, &exec_id, "ClaudeCode", "sess-a", &verified)
+        .await
+        .unwrap();
+    let DeliverOutcome::InvalidManifest(detail) = outcome else {
+        panic!("a negative verification without a commit is a hand-back, got {outcome:?}")
+    };
+    assert!(
+        detail.contains(
+            "The worker's evidence per item: 1. not met: «first not holding»; 2. not met: \
+             «second not holding»."
+        ),
+        "{detail}"
+    );
+}
+
+/// KT-2115 item 27 — a HEAD moved only by merging the moved integration branch
+/// in holds no commit of the worker's own: with every item unmet it is a
+/// hand-back, not a delivery.
+#[tokio::test]
+async fn kt2115_a_delivery_whose_only_commit_is_a_merge_is_refused_as_a_hand_back() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task_ref, parent_id, _child_id, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let path = managed_worktree_path(&db, &exec_id).await;
+    let worktree = Path::new(&path);
+    let base = git_rev(worktree, "HEAD");
+    // The integration branch moved by one commit the worker did not write.
+    commit_unmet_work(worktree);
+    let moved = git_rev(worktree, "HEAD");
+    let reset = git(worktree, &["reset", "--hard", &base]);
+    assert!(reset.status.success(), "{reset:?}");
+    let merged = git(worktree, &["merge", "--no-ff", "--no-edit", &moved]);
+    assert!(merged.status.success(), "{merged:?}");
+    let head = git_rev(worktree, "HEAD");
+    assert_ne!(head, base, "the merge moved HEAD");
+
+    let outcome = deliver_worker_manifest(
+        &db,
+        &exec_id,
+        "ClaudeCode",
+        "sess-a",
+        &manifest_json_unmet(&db, &exec_id, &head).await,
+    )
+    .await
+    .unwrap();
+    let DeliverOutcome::InvalidManifest(detail) = outcome else {
+        panic!("a merge alone with every item unmet must be refused, got {outcome:?}")
+    };
+    assert!(detail.starts_with("nothing to review"), "{detail}");
+    assert!(detail.contains("only merges"), "{detail}");
+    assert!(detail.contains(&short_sha(&head)), "{detail}");
+    assert_nothing_was_delivered(&db, &exec_id, &parent_id, &detail).await;
+
+    // A commit of its own on top of the merge is a delivery again.
+    std::fs::write(worktree.join("own.txt"), "own\n").unwrap();
+    assert!(git(worktree, &["add", "own.txt"]).status.success());
+    assert!(git(worktree, &["commit", "-m", "own work"])
+        .status
+        .success());
+    let head = git_rev(worktree, "HEAD");
+    let dod_id = dod_id_for_execution(&db, &exec_id).await;
+    let own = manifest_json_with_files_for_dod(
+        &head,
+        serde_json::json!([
+            { "path": "own.txt", "kind": "added" },
+            { "path": UNMET_WORK_FILE, "kind": "added" }
+        ]),
+        &dod_id,
+        false,
+    );
+    let outcome = deliver_worker_manifest(&db, &exec_id, "ClaudeCode", "sess-a", &own)
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, DeliverOutcome::Delivered { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// KT-2115 item 27 (review round 1) — a worker with no commit of its own that
+/// brings in the moved target by a fast-forward, or rebases onto it, has a HEAD
+/// whose first-parent commits are all the target's: still a hand-back.
+#[tokio::test]
+async fn kt2115_a_fast_forward_onto_the_moved_target_is_refused_as_a_hand_back() {
+    const TARGET: &str = "integ-kt2115";
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task_ref, parent_id, _child_id, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let run_exec = exec_id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE orchestration_runs SET target_branch = ?1 WHERE id = \
+             (SELECT orchestration_run_id FROM task_executions WHERE id = ?2)",
+            rusqlite::params![TARGET, run_exec],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let path = managed_worktree_path(&db, &exec_id).await;
+    let worktree = Path::new(&path);
+    let base = git_rev(worktree, "HEAD");
+    // The target moved by commits the worker did not write.
+    commit_unmet_work(worktree);
+    std::fs::write(worktree.join("target-two.txt"), "two\n").unwrap();
+    assert!(git(worktree, &["add", "target-two.txt"]).status.success());
+    assert!(git(worktree, &["commit", "-m", "target two"])
+        .status
+        .success());
+    let moved = git_rev(worktree, "HEAD");
+    assert!(git(worktree, &["branch", "-f", TARGET, &moved])
+        .status
+        .success());
+    let reset = git(worktree, &["reset", "--hard", &base]);
+    assert!(reset.status.success(), "{reset:?}");
+    // The CLI brief says a plain `git merge`: here it fast-forwards.
+    let merged = git(worktree, &["merge", "--ff-only", TARGET]);
+    assert!(merged.status.success(), "{merged:?}");
+    let head = git_rev(worktree, "HEAD");
+    assert_eq!(head, moved, "a fast-forward");
+
+    let dod_id = dod_id_for_execution(&db, &exec_id).await;
+    let files = serde_json::json!([
+        { "path": UNMET_WORK_FILE, "kind": "added" },
+        { "path": "target-two.txt", "kind": "added" }
+    ]);
+    let unmet = manifest_json_with_files_for_dod(&head, files, &dod_id, false);
+    let outcome = deliver_worker_manifest(&db, &exec_id, "ClaudeCode", "sess-a", &unmet)
+        .await
+        .unwrap();
+    let DeliverOutcome::InvalidManifest(detail) = outcome else {
+        panic!(
+            "a fast-forward onto the target with every item unmet is a hand-back, got {outcome:?}"
+        )
+    };
+    assert!(detail.starts_with("nothing to review"), "{detail}");
+    assert!(
+        detail.contains("commits the run's target branch already holds"),
+        "{detail}"
+    );
+    assert_nothing_was_delivered(&db, &exec_id, &parent_id, &detail).await;
+
+    // Without a target the rule falls back to merges only: the same HEAD is
+    // first-parent commits, counted as the worker's.
+    let facts = delivery_git_facts_from_repo(worktree.to_path_buf(), &base, None, None).unwrap();
+    assert!(
+        facts.own_commit(),
+        "no target: the commits count as the worker's"
+    );
+    let facts =
+        delivery_git_facts_from_repo(worktree.to_path_buf(), &base, None, Some(TARGET)).unwrap();
+    assert!(!facts.own_commit(), "the target holds them all");
+    // A target stored as a full ref names the same branch.
+    let full_ref = format!("refs/heads/{TARGET}");
+    let facts =
+        delivery_git_facts_from_repo(worktree.to_path_buf(), &base, None, Some(&full_ref)).unwrap();
+    assert!(!facts.own_commit(), "{full_ref} is the target too");
+    // A target that is not a local branch here: the merge rule alone.
+    let facts =
+        delivery_git_facts_from_repo(worktree.to_path_buf(), &base, None, Some("no-such-branch"))
+            .unwrap();
+    assert!(facts.own_commit(), "an unknown target excludes nothing");
+
+    // A commit of its own on top of the fast-forward is a delivery again.
+    std::fs::write(worktree.join("own.txt"), "own\n").unwrap();
+    assert!(git(worktree, &["add", "own.txt"]).status.success());
+    assert!(git(worktree, &["commit", "-m", "own work"])
+        .status
+        .success());
+    let head = git_rev(worktree, "HEAD");
+    let own = manifest_json_with_files_for_dod(
+        &head,
+        serde_json::json!([
+            { "path": "own.txt", "kind": "added" },
+            { "path": UNMET_WORK_FILE, "kind": "added" },
+            { "path": "target-two.txt", "kind": "added" }
+        ]),
+        &dod_id,
+        false,
+    );
+    let outcome = deliver_worker_manifest(&db, &exec_id, "ClaudeCode", "sess-a", &own)
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, DeliverOutcome::Delivered { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// KT-2115 item 28 — a worker that hands back nothing while its earlier
+/// delivery awaits review is not told that Kronn parks the execution: a
+/// delivery exists, so nothing parks it.
+#[tokio::test]
+async fn kt2115_a_hand_back_while_a_delivery_awaits_review_is_not_told_it_parks() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _child, _dispatch, _trigger) =
+        native_worker_execution(&db, repo.path(), "hand-back-awaiting-review").await;
+    let manifest = projected_manifest_for_execution(&db, &execution.id).await;
+    let delivered = deliver_projected_now(&db, &execution.id, &manifest).await;
+    assert!(
+        matches!(delivered, DeliverOutcome::Delivered { .. }),
+        "{delivered:?}"
+    );
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::AwaitingReview
+    );
+
+    let handed_back = serde_json::json!({
+        "tests": [],
+        "dod_status": [{ "met": false, "evidence": "checked again: not met" }],
+        "docs": [], "migrations": [], "risks": [], "limitations": [],
+        "summary": "nothing more to add",
+        "tests_executed": { "executed": false, "which": [] }
+    })
+    .to_string();
+    let outcome = deliver_projected_now(&db, &execution.id, &handed_back).await;
+    let DeliverOutcome::InvalidManifest(detail) = outcome else {
+        panic!("an empty hand-back must be refused, got {outcome:?}")
+    };
+    assert!(detail.starts_with("nothing to review"), "{detail}");
+    assert!(!detail.contains("Kronn parks the execution"), "{detail}");
+    assert!(
+        detail.contains("its earlier delivery still awaits the principal's review"),
+        "{detail}"
+    );
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::AwaitingReview,
+        "the earlier delivery stands"
     );
 }
 
@@ -24350,25 +24684,27 @@ fn the_worker_brief_says_not_to_deliver_an_empty_manifest() {
     assert!(
         en.contains(
             "refused, not silently accepted). If you cannot do the task, do not deliver: a \
-             manifest with no commit and no DoD item met is refused. End your turn with one \
-             paragraph saying what blocks you; Kronn parks the execution and tells the principal."
+             manifest with no commit of your own (bringing the target branch in, by a merge or a \
+             rebase, is not one) and no DoD item met is refused. End your turn with one paragraph \
+             saying what blocks you; Kronn parks the execution and tells the principal."
         ),
         "{en}"
     );
     let fr = brief(RoomLang::Fr, true);
     assert!(
         fr.contains(
-            "Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit et sans \
-             aucun item de DoD atteint est refusé. Terminez votre tour par un paragraphe qui dit ce \
-             qui vous bloque ; Kronn met l'exécution en attente et prévient le principal."
+            "Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit de votre part \
+             (intégrer la branche cible, par une fusion ou un rebase, n'en est pas un) et sans aucun \
+             item de DoD atteint est refusé. Terminez votre tour par un paragraphe qui dit ce qui \
+             vous bloque ; Kronn met l'exécution en attente et prévient le principal."
         ),
         "{fr}"
     );
     // A joined CLI session has no dispatch whose end would park the execution.
     for joined in [brief(RoomLang::En, false), brief(RoomLang::Fr, false)] {
         assert!(
-            joined.contains("no DoD item met is refused")
-                || joined.contains("aucun item de DoD atteint est refusé"),
+            joined.contains("is not one) and no DoD item met is refused")
+                || joined.contains("n'en est pas un) et sans aucun item de DoD atteint est refusé"),
             "{joined}"
         );
         assert!(

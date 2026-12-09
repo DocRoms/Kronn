@@ -4126,6 +4126,16 @@ export interface CreateCampaignRequest {
   reviewer?: CampaignReviewer | null;
 }
 
+/** KT-2115 — a hung links poll fails after this: a worker-end notice it holds folded then opens. */
+const DISCUSSION_LINKS_TIMEOUT_MS = 10_000;
+
+/** An abort after `ms` on `setTimeout`: unlike `AbortSignal.timeout`, test fake timers drive it. */
+function timeoutSignal(ms: number): AbortSignal {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+  return controller.signal;
+}
+
 export const orchestration = {
   campaign: (runId: string) => api<CampaignView>('GET', `/orchestration/campaigns/${runId}`),
   discussionCampaign: (discussionId: string) =>
@@ -4149,7 +4159,9 @@ export const orchestration = {
   control: (runId: string, state: string) =>
     api<CampaignView>('POST', `/orchestration/campaigns/${runId}/control`, { state }),
   discussionLinks: () =>
-    api<ExecutionDiscussionLink[]>('GET', '/orchestration/discussion-links'),
+    api<ExecutionDiscussionLink[]>(
+      'GET', '/orchestration/discussion-links', undefined, timeoutSignal(DISCUSSION_LINKS_TIMEOUT_MS),
+    ),
   execution: (executionId: string) =>
     api<TaskExecutionDetail>('GET', `/orchestration/executions/${executionId}`),
   executionObservability: (executionId: string) =>

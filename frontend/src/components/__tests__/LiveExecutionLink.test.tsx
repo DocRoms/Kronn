@@ -20,7 +20,7 @@ import { LiveExecutionLink } from '../LiveExecutionLink';
 
 const link = (taskId: string, status: TaskExecutionStatus, parent: string, execution = `exec-${parent}`): ExecutionDiscussionLink => ({
   execution_id: execution, orchestration_run_id: 'run-1', task_id: taskId, task_reference: 'KT-7', task_title: 'Ship it',
-  parent_discussion_id: parent, sub_discussion_id: `sub-${parent}`, status,
+  parent_discussion_id: parent, sub_discussion_id: `sub-${parent}`, status, dispatch_job_id: null,
 });
 
 afterEach(cleanup);

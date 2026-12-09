@@ -5405,7 +5405,7 @@ dropped_unverified: number, };
  * `task_executions`; this projection avoids overloading the workflow-run FK on
  * discussions or making clients fetch every execution detail separately.
  */
-export type ExecutionDiscussionLink = { execution_id: string, orchestration_run_id: string, task_id: string, task_reference: string, task_title: string, parent_discussion_id: string, sub_discussion_id: string, status: TaskExecutionStatus, };
+export type ExecutionDiscussionLink = { execution_id: string, orchestration_run_id: string, task_id: string, task_reference: string, task_title: string, parent_discussion_id: string, sub_discussion_id: string, status: TaskExecutionStatus, dispatch_job_id: string | null, };
 
 /**
  * What the output of an execution holds, as the run view tells it.

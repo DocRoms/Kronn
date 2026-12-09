@@ -29,7 +29,10 @@ import { unseenBasis } from '../lib/discussionUiUtils';
 import { ToolCallsGroup } from '../components/ToolCallsGroup';
 import { MessageDateSeparator } from '../components/MessageDateSeparator';
 import { groupMessagesWithToolFold } from '../lib/discussionMessageGrouping';
-import { foldOrchestrationRuns, isOrchestrationMessage, resolvedQuotaEscalations } from '../lib/orchestrationFold';
+import {
+  foldOrchestrationRuns, isOrchestrationMessage, markWorkerEndNoticesSeen, nextExecutionLinksPoll,
+  resolvedNotices, resolvedQuotaEscalations, type ExecutionLinksPoll,
+} from '../lib/orchestrationFold';
 import { OrchestrationFoldMarker } from '../components/OrchestrationFoldMarker';
 import { localCalendarDayKey } from '../lib/discussionDates';
 import { ChatInput } from '../components/ChatInput';
@@ -63,7 +66,7 @@ import { localizedRefusal, refusalMessage, userError } from '../lib/userError';
 import { archiveDiscussionWithUndo } from '../lib/archiveDiscussion';
 import { getDeployedVersion, setDeployedVersion } from '../lib/qp-improver-banner';
 import { sanitizeQpImproverPayload } from '../lib/qp-improver-sanitize';
-import type { Project, AgentDetection, AgentReadiness, Discussion, DiscussionDetail, DiscussionMessage, MessageChannel, AgentType, AgentsConfig, Skill, AgentProfile, Directive, McpConfigDisplay, McpIncompatibility, Contact, WsMessage, ContextFile, BatchRunSummary, DiscussionPlan, ProposalListResponse, ExecutionDiscussionLink, MessageSearchHit, MessageTarget, ParticipantView, DiscussionAction, SharedRun, QuickPrompt } from '../types/generated';
+import type { Project, AgentDetection, AgentReadiness, Discussion, DiscussionDetail, DiscussionMessage, MessageChannel, AgentType, AgentsConfig, Skill, AgentProfile, Directive, McpConfigDisplay, McpIncompatibility, Contact, WsMessage, ContextFile, BatchRunSummary, DiscussionPlan, ProposalListResponse, MessageSearchHit, MessageTarget, ParticipantView, DiscussionAction, SharedRun, QuickPrompt } from '../types/generated';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useStableCallback } from '../hooks/useStableCallback';
 import { useQpChain } from '../hooks/useQpChain';
@@ -464,7 +467,13 @@ export function DiscussionsPage({
   // shows nothing rather than the previous room's actions for one render.
   const [loadedActions, setLoadedActions] =
     useState<{ discussionId: string; actions: DiscussionAction[] }>({ discussionId: '', actions: [] });
-  const [executionDiscussionLinks, setExecutionDiscussionLinks] = useState<ExecutionDiscussionLink[]>([]);
+  // KT-2115 item 24 — the links poll, and when each worker-end notice was first seen here, on
+  // one clock: a counter, so a poll sent right after a notice is seen is after it, never a tie.
+  const [executionLinksPoll, setExecutionLinksPoll] =
+    useState<ExecutionLinksPoll>(() => ({ links: [], fetchedAt: 0, answeredAt: 0, seenAt: new Map() }));
+  const noticeSeenAtRef = useRef(new Map<string, number>());
+  const pageClockRef = useRef(0);
+  const executionDiscussionLinks = executionLinksPoll.links;
   const discussionActions = loadedActions.discussionId === activeDiscussionId
     ? loadedActions.actions
     : EMPTY_ACTIONS;
@@ -484,13 +493,25 @@ export function DiscussionsPage({
     }));
   }, []);
 
+  // KT-2115 item 24 — a resume or a reassign is posted in the worker's room:
+  // the parent room reads it from where each execution stands now.
+  const executionsNow = useMemo(() => ({
+    byId: new Map(executionLinksPoll.links.map(link => [link.execution_id, link])),
+    fetchedAt: executionLinksPoll.fetchedAt,
+    answeredAt: executionLinksPoll.answeredAt,
+    seenAt: executionLinksPoll.seenAt,
+  }), [executionLinksPoll]);
+
   const refreshExecutionDiscussionLinks = useCallback(() => {
+    const sentAt = ++pageClockRef.current;
     orchestrationApi.discussionLinks()
-      // An identical answer keeps the previous array: a new one re-renders the page.
-      .then(next => setExecutionDiscussionLinks(previous => (
-        JSON.stringify(previous) === JSON.stringify(next) ? previous : next
+      .then(next => setExecutionLinksPoll(previous => (
+        nextExecutionLinksPoll(previous, next, sentAt, noticeSeenAtRef.current)
       )))
-      .catch(error => console.warn('execution discussion links fetch failed', error));
+      .catch(error => {
+        console.warn('execution discussion links fetch failed', error);
+        setExecutionLinksPoll(previous => nextExecutionLinksPoll(previous, null, sentAt, noticeSeenAtRef.current));
+      });
   }, []);
 
   useEffect(() => {
@@ -3216,6 +3237,24 @@ export function DiscussionsPage({
     return { msgs, messagesById, repliesByTarget };
   }, [activeDiscussion?.messages, showDiscussionNotes]);
 
+  // KT-2115 item 24 — a notice settles only on a poll sent after it was first seen: poll now.
+  useEffect(() => {
+    if (markWorkerEndNoticesSeen(transcriptIndex.msgs, noticeSeenAtRef.current, ++pageClockRef.current)) {
+      refreshExecutionDiscussionLinks();
+    }
+  }, [transcriptIndex, refreshExecutionDiscussionLinks]);
+
+  // The notices shown folded, as one Set while its ids stay the same: a poll that changes
+  // another execution leaves the message list as it is.
+  const foldedNoticeIds = useMemo(
+    () => [...resolvedNotices(transcriptIndex.msgs, executionsNow)].sort().join('\n'),
+    [transcriptIndex, executionsNow],
+  );
+  const settledNotices = useMemo(
+    () => new Set(foldedNoticeIds ? foldedNoticeIds.split('\n') : []),
+    [foldedNoticeIds],
+  );
+
   // One key per retry intent, reused after a transport replay; cleared once
   // the server acknowledged the revision.
   const retryRevisionKeyRef = useRef<string | null>(null);
@@ -3887,13 +3926,16 @@ export function DiscussionsPage({
         // points at, is never folded away.
         const forceVisibleIds = new Set<string>();
         if (globalSearchTarget?.messageId) forceVisibleIds.add(globalSearchTarget.messageId);
+        // KT-2115 item 24 — every settled notice folds; only a resumed quota
+        // escalation reads « Quota rétabli », a settled worker-end notice keeps
+        // its own first line.
         const resolvedEscalations = resolvedQuotaEscalations(msgs);
         const items = foldOrchestrationRuns(
           groupMessagesWithToolFold(msgs, { isAutoPrompt }),
           {
             hide: !showOrchestrationMessages,
             expandedRunIds: expandedOrchestrationRuns,
-            resolvedIds: resolvedEscalations,
+            resolvedIds: settledNotices,
             hasActions: messageId => (discussionActionsByMessageId.get(messageId)?.length ?? 0) > 0,
             forceVisibleIds,
           },
@@ -4082,6 +4124,7 @@ export function DiscussionsPage({
                 discussionMedia={activeContextFiles}
                 pendingAttachment={pendingFileMsgIds.has(msg.id)}
                 quotaResumed={resolvedEscalations.has(msg.id)}
+                noticeSettled={settledNotices.has(msg.id)}
                 isLastUser={msg.role === 'User' && idx === lastUserIdx}
                 isLastAgent={msg.role === 'Agent' && idx === lastAgentIdx}
                 isEditing={editingMsgId === msg.id}
@@ -4143,7 +4186,7 @@ export function DiscussionsPage({
     pendingReplySlots, recoveryAgentLabel, replyIds, resilientStreamingText, sending, sendingElapsed, streamLost,
     showLogs, stableEditMessage, stableLaunchQp, stableOpenActionDiscussion, stableRetry,
     t, transcriptIndex, ttsPlayingMsgId, ttsState, visibleStreamingReply,
-    showOrchestrationMessages, expandedOrchestrationRuns, toggleOrchestrationRun]);
+    showOrchestrationMessages, expandedOrchestrationRuns, toggleOrchestrationRun, settledNotices]);
 
   return (
     <div className="disc-root">

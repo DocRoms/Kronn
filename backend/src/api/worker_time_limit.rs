@@ -647,6 +647,22 @@ impl LimitStop {
     }
 }
 
+/// KT-2115 item 21 — the stop is read in the journal of the dispatch's own
+/// execution (the one [`record_time_limit_stop`] journals it on), through the
+/// journal's per-execution index: every failed dispatch asks, and the whole
+/// journal is tens of thousands of rows. `CROSS JOIN` fixes the join order:
+/// left to itself, the planner may walk the journal first.
+/// Both stamps are `to_rfc3339()` of UTC: their string order is time order.
+pub(crate) const LIMIT_STOP_OF_DISPATCH_SQL: &str = "SELECT e.changes_json \
+     FROM agent_dispatch_jobs j \
+     CROSS JOIN task_executions x \
+     CROSS JOIN task_execution_events e \
+     WHERE j.id = ?1 AND x.dispatch_job_id = j.id AND e.task_execution_id = x.id \
+       AND e.action = ?2 \
+       AND json_extract(e.changes_json, '$.dispatch_job_id') = ?1 \
+       AND e.created_at >= j.claimed_at \
+     ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1";
+
 /// The limit stop of the current run of `dispatch_job_id`, when the limit is what
 /// ended it. A stop older than the dispatch's claim belongs to an earlier run of
 /// the same dispatch (a requeue) and is not this run's.
@@ -654,14 +670,9 @@ pub fn limit_stop_of_dispatch(
     conn: &Connection,
     dispatch_job_id: &str,
 ) -> Result<Option<LimitStop>> {
-    // Both stamps are `to_rfc3339()` of UTC: their string order is time order.
     let changes: Option<String> = conn
         .query_row(
-            "SELECT e.changes_json FROM task_execution_events e \
-             JOIN agent_dispatch_jobs j \
-               ON j.id = json_extract(e.changes_json, '$.dispatch_job_id') \
-             WHERE j.id = ?1 AND e.action = ?2 AND e.created_at >= j.claimed_at \
-             ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1",
+            LIMIT_STOP_OF_DISPATCH_SQL,
             rusqlite::params![dispatch_job_id, TIME_LIMIT_EVENT],
             |row| row.get(0),
         )

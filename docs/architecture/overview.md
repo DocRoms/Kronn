@@ -634,6 +634,28 @@ pass (a frequent schedule adds no fire during the repeated hour).
   parent room gets one `provider-quota-resumed:<refused dispatch>` line, and the
   matching `provider-quota-escalation:<dispatch>` notice then reads « Quota back
   · worker resumed » instead of asking for a human (`resolvedQuotaEscalations`).
+- **A worker-end notice settles once its execution moves on (KT-2115).** The
+  `orch-worker-{undelivered,stopped,timed-out}:<execution>:<dispatch>` notices
+  are posted per dispatch, in the parent room. A later orchestrator post there
+  about the same execution (`orch-<kind>:<execution>:…`: another end, a review
+  request, a terminal event) settles the earlier one, which folds again
+  (`resolvedWorkerEndNotices`, `frontend/src/lib/orchestrationFold.ts`). A
+  resume or a reassign is posted in the worker's room only, so the page also
+  reads the dispatch each execution is on now (`dispatch_job_id` of
+  `/api/orchestration/discussion-links`): a notice whose execution moved to
+  another dispatch is settled. The polled status is not used: it still reads
+  `Working` for a few seconds after a notice lands. A second worker end
+  in a row without a delivery (completed or failed, since the last delivery or
+  reassignment; Kronn's stops, a person's Stop and a start refused beside a
+  previous session do not count) no longer advises `task_exec_resume`, in the
+  notice and in `task_exec_status`.
+- **An empty delivery is a hand-back (KT-1992, KT-2115).** No DoD item met and
+  no commit of the worker's own (a non-merge commit on HEAD's first-parent line
+  past the base that the run's target branch does not hold, `has_own_commit_since`
+  in `backend/src/core/worktree.rs`) is refused: bringing the moved target in,
+  by a merge, a fast-forward or a rebase, is not work. The refusal carries the
+  worker's reason and its evidence per DoD item, and does not promise a park
+  when an earlier delivery awaits review.
 - **Worktrees nested in a run worktree (KT-985).** A step may add its own
   worktree inside the run's (`<run worktree>/.kronn/pr-N`). Deleting the run's
   directory alone leaves that entry `prunable` in `git worktree list`, so

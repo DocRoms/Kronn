@@ -11630,8 +11630,17 @@ async fn deliver_authorized_worker_manifest_inner(
     }
     // KT-1992 — a hand-back with nothing in it is not a delivery to review. Only
     // a worker run by a dispatch is parked when its turn ends.
+    // KT-2115 item 28 — an earlier delivery awaiting review is not parked at the
+    // end of the turn: the refusal must not say it is.
+    let hand_back = if exec.status == TaskExecutionStatus::AwaitingReview {
+        HandBackNext::DeliveryAwaitsReview
+    } else if exec.dispatch_job_id.is_some() {
+        HandBackNext::ParkedAtTurnEnd
+    } else {
+        HandBackNext::NotParked
+    };
     if let Some(detail) =
-        empty_delivery_refusal(&git_facts, &manifest, exec.dispatch_job_id.is_some())
+        empty_delivery_refusal(&git_facts, &manifest, &task.definition_of_done, hand_back)
     {
         return Ok(DeliverOutcome::InvalidManifest(detail));
     }
@@ -11780,9 +11789,20 @@ pub struct DeliveryGitFacts {
     base_sha: String,
     head_sha: String,
     pub files_touched: Vec<ManifestFile>,
+    /// KT-2115 item 27 — HEAD holds a non-merge commit on its first-parent line
+    /// past the base: the worker committed, not only merged the target in.
+    own_commit: bool,
     /// Where "already upstream" is decided for this execution; `None` when the
     /// run names no project, and every commit is then the worker's.
     upstream: Option<UpstreamSource>,
+}
+
+impl DeliveryGitFacts {
+    /// Whether HEAD holds a commit of the worker's own (KT-2115 item 27).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn own_commit(&self) -> bool {
+        self.own_commit
+    }
 }
 
 /// What a delivery needs to tell the commits it merged in from upstream (KT-1498).
@@ -11944,23 +11964,84 @@ fn normalize_native_worker_manifest(
 fn empty_delivery_refusal(
     facts: &DeliveryGitFacts,
     manifest: &DeliveryManifestV1,
-    parked_at_turn_end: bool,
+    task_dod: &[PlanningDodItem],
+    next: HandBackNext,
 ) -> Option<String> {
-    if facts.head_sha != facts.base_sha || manifest.dod_status.iter().any(|status| status.met) {
+    // KT-2115 item 27 — a HEAD moved by a merge only (the integration branch
+    // brought in) is not the worker's work.
+    if facts.own_commit || manifest.dod_status.iter().any(|status| status.met) {
         return None;
     }
-    let next = hand_back_next(parked_at_turn_end);
+    let next = match next {
+        HandBackNext::ParkedAtTurnEnd => hand_back_next(true),
+        HandBackNext::NotParked => hand_back_next(false),
+        HandBackNext::DeliveryAwaitsReview => {
+            "its earlier delivery still awaits the principal's review and stands as delivered: \
+             Kronn parks nothing for this hand-back, so the worker ends its turn or tells the \
+             principal what it found."
+        }
+    };
     // Redacted whole, before the cut: the text is stored and shown in the principal's room.
     let reason = crate::core::redact::redact_stored_text(&manifest.summary);
+    let head = if facts.head_sha == facts.base_sha {
+        format!(
+            "HEAD is still the execution's base `{}`",
+            short_sha(&facts.base_sha)
+        )
+    } else {
+        format!(
+            "HEAD `{}` holds no commit of the worker's own past the execution's base `{}`, only \
+             merges or commits the run's target branch already holds",
+            short_sha(&facts.head_sha),
+            short_sha(&facts.base_sha)
+        )
+    };
+    // KT-2115 item 26 — a negative verification is refused too: its per-item
+    // evidence reaches the principal, numbered as the task's Definition of Done.
+    let mut items = manifest
+        .dod_status
+        .iter()
+        .filter_map(|status| {
+            let number = task_dod.iter().position(|item| item.id == status.dod_id)? + 1;
+            let line = match status.evidence.as_deref() {
+                Some(evidence) if !evidence.trim().is_empty() => {
+                    let evidence = crate::core::redact::redact_stored_text(evidence);
+                    format!("{number}. not met: «{}»", clip_chars(&evidence, 160))
+                }
+                _ => format!("{number}. not met, no evidence given"),
+            };
+            Some((number, line))
+        })
+        .collect::<Vec<_>>();
+    items.sort_by_key(|(number, _)| *number);
+    let items = items
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect::<Vec<_>>()
+        .join("; ");
+    let items = if items.is_empty() {
+        String::new()
+    } else {
+        format!(" The worker's evidence per item: {items}.")
+    };
     Some(format!(
-        "nothing to review: «{}» (the worker's reason). HEAD is still the execution's base `{}` \
-         and none of the {} Definition of Done items is met: recorded as a hand-back, not a \
-         delivery. The worker must not call `task_exec_deliver` again before it has committed \
-         work or met a DoD item; {next}",
+        "nothing to review: «{}» (the worker's reason). {head} and none of the {} Definition of \
+         Done items is met: recorded as a hand-back, not a delivery.{items} The worker must not \
+         call `task_exec_deliver` again before it has committed work or met a DoD item; {next}",
         clip_chars(&reason, 200),
-        short_sha(&facts.base_sha),
         manifest.dod_status.len(),
     ))
+}
+
+/// Who acts once a hand-back is refused (KT-1992, KT-2115 item 28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HandBackNext {
+    /// A dispatch runs the worker: the end of its turn parks the execution.
+    ParkedAtTurnEnd,
+    /// No dispatch ends with the worker's turn: nothing parks it.
+    NotParked,
+    /// An earlier delivery awaits review: the execution is not parked either.
+    DeliveryAwaitsReview,
 }
 
 /// What a worker whose hand-back was refused does instead.
@@ -12047,7 +12128,9 @@ async fn delivery_git_facts(
         .as_deref()
         .ok_or_else(|| "execution has no pinned base_sha".to_string())?;
     let upstream = execution_upstream_source(db, exec).await;
-    delivery_git_facts_from_repo(repo, base_rev, upstream)
+    // KT-2115 item 27 — read even when the run has no project.
+    let target = execution_target_branch(db, &exec.id).await;
+    delivery_git_facts_from_repo(repo, base_rev, upstream, target.as_deref())
 }
 
 /// The project of the execution's run, with its `repo_url` and the run's
@@ -12082,6 +12165,7 @@ pub fn delivery_git_facts_from_repo(
     repo: std::path::PathBuf,
     base_rev: &str,
     upstream: Option<UpstreamSource>,
+    target_branch: Option<&str>,
 ) -> Result<DeliveryGitFacts, String> {
     let base = worktree::resolve_commit(&repo, base_rev)
         .map_err(|error| format!("cannot resolve execution base_sha: {error}"))?;
@@ -12105,11 +12189,15 @@ pub fn delivery_git_facts_from_repo(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let own_commit = base != current
+        && worktree::has_own_commit_since(&repo, &base, &current, target_branch)
+            .map_err(|error| format!("cannot inspect the delivered commits: {error}"))?;
     Ok(DeliveryGitFacts {
         repo,
         base_sha: base,
         head_sha: current,
         files_touched,
+        own_commit,
         upstream,
     })
 }
@@ -13530,7 +13618,8 @@ async fn approve_guards(
         )));
     };
     let upstream = execution_upstream_source(db, exec).await;
-    let facts = match delivery_git_facts_from_repo(repo.to_path_buf(), base, upstream) {
+    // The approval does not read `own_commit`: no target to resolve.
+    let facts = match delivery_git_facts_from_repo(repo.to_path_buf(), base, upstream, None) {
         Ok(facts) => facts,
         Err(error) => {
             return Ok(Some(ApproveBlockReason::WorktreeUnavailable(error)));
@@ -16729,22 +16818,26 @@ pub fn worker_brief_markdown_in(
     // parked when its turn ends; a joined CLI session has to say so itself.
     let empty_delivery_rule = match (fr, native_delivery_projection) {
         (false, true) => {
-            " If you cannot do the task, do not deliver: a manifest with no commit and no DoD \
-             item met is refused. End your turn with one paragraph saying what blocks you; Kronn \
+            " If you cannot do the task, do not deliver: a manifest with no commit of your own \
+             (bringing the target branch in, by a merge or a rebase, is not one) and no DoD item \
+             met is refused. End your turn with one paragraph saying what blocks you; Kronn \
              parks the execution and tells the principal."
         }
         (false, false) => {
-            " If you cannot do the task, do not deliver: a manifest with no commit and no DoD \
-             item met is refused. Tell the principal what blocks you instead."
+            " If you cannot do the task, do not deliver: a manifest with no commit of your own \
+             (bringing the target branch in, by a merge or a rebase, is not one) and no DoD item \
+             met is refused. Tell the principal what blocks you instead."
         }
         (true, true) => {
-            " Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit et sans \
-             aucun item de DoD atteint est refusé. Terminez votre tour par un paragraphe qui dit ce \
+            " Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit de votre part \
+             (intégrer la branche cible, par une fusion ou un rebase, n'en est pas un) et sans aucun \
+             item de DoD atteint est refusé. Terminez votre tour par un paragraphe qui dit ce \
              qui vous bloque ; Kronn met l'exécution en attente et prévient le principal."
         }
         (true, false) => {
-            " Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit et sans \
-             aucun item de DoD atteint est refusé. Dites plutôt au principal ce qui vous bloque."
+            " Si vous ne pouvez pas faire la tâche, ne livrez pas : un manifeste sans commit de votre part \
+             (intégrer la branche cible, par une fusion ou un rebase, n'en est pas un) et sans aucun \
+             item de DoD atteint est refusé. Dites plutôt au principal ce qui vous bloque."
         }
     };
     let target_integration = if !can_run_shell {
@@ -18109,6 +18202,9 @@ pub fn execution_detail(
         validation_runs: crate::db::orchestration::list_validation_runs(conn, exec_id)?,
         recovery,
         last_delivery_refusal,
+        undelivered_ends_in_a_row: crate::db::orchestration::undelivered_ends_in_a_row(
+            conn, exec_id,
+        )?,
         usage: crate::models::TaskExecutionUsage {
             duration_ms,
             in_app_tokens: tokens.in_app_tokens,
@@ -22448,6 +22544,14 @@ pub fn compact_next_action(
                 && crate::db::orchestration::is_undelivered_worker_reason(&recovery.recovery_reason)
         })
     {
+        // KT-2115 item 29 — the same bound as the room notice: a worker that
+        // ended twice in a row without delivering is not resumed again.
+        if detail.undelivered_ends_in_a_row >= 2 {
+            return Some(CompactNextAction {
+                tool: Some("task_exec_reassign"),
+                reason: "the worker ended without delivering twice in a row since its last delivery or reassignment: do not resume it again; reassign with a reason saying what blocked it, or cancel",
+            });
+        }
         return Some(CompactNextAction {
             tool: Some("task_exec_resume"),
             reason: "the worker ended without delivering: resume it once (its worktree is kept), or reassign / cancel",

@@ -1681,6 +1681,12 @@ pub struct TaskExecutionDetail {
     pub last_delivery_refusal: Option<String>,
     pub usage: TaskExecutionUsage,
     pub progress: TaskExecutionProgress,
+    /// KT-2115 item 29 — how many times in a row the worker ended on its own
+    /// without delivering (`undelivered_ends_in_a_row`): from the second, the
+    /// next action is no longer a resume. Server-side only.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub undelivered_ends_in_a_row: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq)]
@@ -1789,6 +1795,9 @@ pub struct ExecutionDiscussionLink {
     pub parent_discussion_id: String,
     pub sub_discussion_id: String,
     pub status: TaskExecutionStatus,
+    // KT-2115 item 24 — a resume or a reassign moves the execution to another
+    // dispatch: the parent room settles the worker-end notice of the old one.
+    pub dispatch_job_id: Option<String>,
 }
 
 /// Read-only launch preflight for agent surfaces. Every refusal is a stable

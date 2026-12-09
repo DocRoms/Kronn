@@ -5064,6 +5064,57 @@ pub fn commit_unique_to_branch(repo_path: &Path, branch: &str) -> Result<Option<
     commit_only_on_branch(repo_path, branch)
 }
 
+/// KT-2115 item 27 — a non-merge first-parent commit past `base` that the target does not
+/// hold: bringing the moved target in (merge, fast-forward, rebase) is not the worker's work.
+/// No local target: the merge rule alone.
+pub fn has_own_commit_since(
+    repo_path: &Path,
+    base: &str,
+    head: &str,
+    target_branch: Option<&str>,
+) -> Result<bool, String> {
+    reject_option_like_rev(base)?;
+    reject_option_like_rev(head)?;
+    // Normalised by hand: `resolve_local_branch` runs an unpinned, unbounded git in the worktree.
+    let excluded = target_branch.and_then(|target| {
+        let branch = target.trim();
+        let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+        let full = format!("refs/heads/{branch}");
+        match resolve_commit(repo_path, &full) {
+            Ok(_) => Some(full),
+            Err(error) => {
+                tracing::warn!(
+                    target_branch = %target,
+                    "the run's target does not resolve, the merge rule alone: {error}"
+                );
+                None
+            }
+        }
+    });
+    let mut command = crate::core::lane_git::git(repo_path)?;
+    command.args([
+        "rev-list",
+        "-n",
+        "1",
+        "--first-parent",
+        "--no-merges",
+        head,
+        &format!("^{base}"),
+    ]);
+    if let Some(full) = &excluded {
+        command.arg(format!("^{full}"));
+    }
+    command.arg("--");
+    let output = bounded(command, "rev-list")?;
+    if !output.status.success() {
+        return Err(format!(
+            "the commits past {base} cannot be read: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(!String::from_utf8_lossy(&output.stdout).trim().is_empty())
+}
+
 /// A commit of `branch` that no other branch, tag or remote branch reaches, if any.
 /// A stash, a detached HEAD or a backup ref goes away at will: none keeps a commit.
 fn commit_only_on_branch(repo_path: &Path, branch: &str) -> Result<Option<String>, String> {
