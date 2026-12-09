@@ -86,8 +86,13 @@ const mkProject = (over: Partial<Project> = {}): Project => ({
   ...over,
 });
 
+// Each step carries its own id, as the backend gives it: steps sharing one id
+// are two React children with one key (KT-2300 guard).
+const stepId = (name: string) => `11111111-1111-4111-8111-${[...name]
+  .reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 0xffffffffffff, 0x111111111111)
+  .toString(16).padStart(12, '0')}`;
 const mkStep = (over: Partial<WorkflowStep> = {}): WorkflowStep => ({
-  id: '11111111-1111-4111-8111-111111111111',
+  id: over.name && over.name !== 'main' ? stepId(over.name) : '11111111-1111-4111-8111-111111111111',
   name: 'main',
   step_type: { type: 'Agent' },
   description: null,

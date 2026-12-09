@@ -2330,7 +2330,7 @@ export function ChatInput({
                 const isPrincipal = a.agent_type === discussion?.agent;
                 const checked = debateAgents.includes(a.agent_type);
                 return (
-                  <label key={a.name} className="disc-debate-agent-label"
+                  <label key={a.agent_type} className="disc-debate-agent-label"
                     style={{
                       cursor: isPrincipal ? 'default' : 'pointer',
                       color: checked ? 'var(--kr-text-primary)' : 'var(--kr-text-faint)',

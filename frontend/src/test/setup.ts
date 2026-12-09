@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest';
 import { configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
+import { installReactTreeGuard, takeReactTreeErrors } from './reactTreeGuard';
+
+installReactTreeGuard();
 
 // Unit tests must never fall through to happy-dom's real HTTP client. A missing
 // API mock previously opened requests to localhost:3000; Vitest then aborted
@@ -74,6 +77,14 @@ for (const name of ['localStorage', 'sessionStorage'] as const) {
     writable: true,
   });
 }
+
+// KT-2300 — a broken React tree (two siblings with one key…) fails its test.
+afterEach(() => {
+  const found = takeReactTreeErrors();
+  if (found.length > 0) {
+    throw new Error(`[react-tree-guard] React reported a broken tree during this test:\n${[...new Set(found)].join('\n')}`);
+  }
+});
 
 // Cleared after every test so a persisted choice never leaks into the next
 // one. A spec that reads stored state seeds it explicitly.
