@@ -5756,6 +5756,7 @@ const zh: TranslationDict = {
   "orch.stopAction": "停止 worker",
   "orch.decision.label": "处理 {0}",
   "orch.decision.stopped": "worker 已停止：分支和工作树已保留。",
+  "orch.decision.noLongerAllowed": "worker 现在处于 {0}：该决定已不再适用。",
   "planning.liveExecution": "worker 进行中：打开其卡片",
   "orch.reviewComment": "要求的具体修改",
   "orch.approveEvidenceIntro": "请针对已交付的 HEAD 逐项确认标准，并记录实际核验的证据。",

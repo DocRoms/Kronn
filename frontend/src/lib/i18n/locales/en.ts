@@ -5800,6 +5800,7 @@ const en: TranslationDict = {
   'orch.stopAction': 'Stop the worker',
   'orch.decision.label': 'Decide on {0}',
   'orch.decision.stopped': 'Worker stopped: the branch and worktree are kept.',
+  'orch.decision.noLongerAllowed': 'The worker is now {0}: this decision no longer applies.',
   'planning.liveExecution': 'Worker on it: open its card',
   'orch.reviewComment': 'Actionable changes requested',
   'orch.approveEvidenceIntro': 'Confirm every criterion against the delivered HEAD and record the evidence you actually verified.',

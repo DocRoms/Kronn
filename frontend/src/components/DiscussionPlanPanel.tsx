@@ -341,6 +341,10 @@ export function DiscussionPlanPanel({
       setReassignOpen(false);
       setExtendOpen(false);
       await refresh(true);
+      // KT-2301 — the card's detail is keyed on the execution id, which an
+      // approve keeps: re-read it, or the card still offers Approve.
+      const executionId = executionDetail?.lineage.execution.id;
+      if (executionId) setExecutionDetail(await orchestration.execution(executionId));
     } catch (cause) {
       setActionError(userError(cause));
     } finally {
@@ -401,6 +405,8 @@ export function DiscussionPlanPanel({
       if (action === 'approve' && allowed.approve) openApproval();
       else if (action === 'request_changes' && allowed.requestChanges) setRequestChangesOpen(true);
       else if (action === 'reassign' && allowed.reassign) openReassign();
+      // KT-2301 — never drop the request in silence.
+      else setActionError(t('orch.decision.noLongerAllowed', execution.status));
     });
     // Runs on the execution read only: the openers are rebuilt each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
