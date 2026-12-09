@@ -48,6 +48,7 @@ kronn-federation = { path = "crates/federation", default-features = false }
 kronn-lanes = { path = "crates/lanes", default-features = false }
 kronn-portability = { path = "crates/portability", default-features = false }
 kronn-l2 = { path = "crates/l2", default-features = false }
+kronn-artifacts = { path = "crates/artifacts", default-features = false }
 kronn-plugins = { path = "crates/plugins", default-features = false }
 kronn-l3 = { path = "crates/l3", default-features = false }
 axum = { workspace = true }
@@ -118,6 +119,7 @@ kronn-federation = { path = "crates/federation", default-features = false, featu
 kronn-lanes = { path = "crates/lanes", default-features = false, features = ["test-support"] }
 kronn-portability = { path = "crates/portability", default-features = false, features = ["test-support"] }
 kronn-l2 = { path = "crates/l2", default-features = false, features = ["test-support"] }
+kronn-artifacts = { path = "crates/artifacts", default-features = false, features = ["test-support"] }
 kronn-plugins = { path = "crates/plugins", default-features = false, features = ["test-support"] }
 kronn-l3 = { path = "crates/l3", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

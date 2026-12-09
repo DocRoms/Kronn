@@ -4539,6 +4539,12 @@ mod uptests {
     mod api__workflows__readiness_tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod api_tests__tests;
+    #[cfg(test)]
+    mod core__adr__tests;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod core__anti_halluc__tests;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod core__api_access__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__audit_validation__tests;
     #[cfg(all(test, feature = "full-tests"))]
@@ -4547,6 +4553,8 @@ mod uptests {
     mod core__rtk_state__rtk_state_test;
     #[cfg(test)]
     mod core__strong_confirm__strong_confirm_tests;
+    #[cfg(test)]
+    mod core__td_index__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod core__usage__tests;
     #[cfg(all(test, feature = "full-tests"))]

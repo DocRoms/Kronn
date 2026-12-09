@@ -2544,6 +2544,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring",
+ "kronn-artifacts",
  "kronn-audit",
  "kronn-federation",
  "kronn-l0",
@@ -2586,6 +2587,31 @@ dependencies = [
  "windows-sys 0.61.2",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "kronn-artifacts"
+version = "0.15.3"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "inventory",
+ "kronn-audit",
+ "kronn-federation",
+ "kronn-l0",
+ "kronn-l1",
+ "kronn-l2",
+ "kronn-lanes",
+ "kronn-portability",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "uuid",
 ]
 
 [[package]]
@@ -2873,6 +2899,7 @@ dependencies = [
  "image",
  "inventory",
  "keyring",
+ "kronn-artifacts",
  "kronn-audit",
  "kronn-federation",
  "kronn-l0",
@@ -2943,7 +2970,9 @@ version = "0.15.3"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "chrono",
+ "directories",
  "inventory",
  "kronn-audit",
  "kronn-federation",
@@ -2972,11 +3001,14 @@ name = "kronn-portability"
 version = "0.15.3"
 dependencies = [
  "anyhow",
+ "chrono",
  "inventory",
  "kronn-l0",
  "kronn-l1",
  "rusqlite",
+ "serde",
  "serde_json",
+ "sha2 0.11.0",
  "tracing",
 ]
 

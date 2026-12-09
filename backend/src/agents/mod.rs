@@ -30,6 +30,7 @@ pub mod media_capabilities;
 pub mod media_worker;
 pub mod provenance;
 pub mod run_progress;
+pub mod tool_trace;
 pub mod vision;
 pub mod wsl;
 

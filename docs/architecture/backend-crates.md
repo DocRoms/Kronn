@@ -1,7 +1,7 @@
 # Backend crates
 
-The backend is a Cargo workspace of eleven crates: a base crate, four layers,
-five feature crates and the server. One rustc process compiles one crate and its peak memory
+The backend is a Cargo workspace of twelve crates: a base crate, four layers,
+six feature crates and the server. One rustc process compiles one crate and its peak memory
 follows the crate's size: as a single crate of about 875 000 lines, the
 instrumented test build needed 17 to 21 GB and was killed on the 16 GB CI
 runner (KT-1854). No crate may grow back
@@ -20,8 +20,9 @@ to that size: two CI gates enforce it (see "Limits enforced in CI").
 | `kronn-federation` (feature: the WebSocket bus and the federation between instances) | `backend/src/federation.rs` | `kronn-l0`, `kronn-l1` |
 | `kronn-l2` | `backend/src/layer2.rs` | `kronn-l0`, `kronn-l1`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
 | `kronn-plugins` (feature: plugins) | `backend/src/plugins.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
-| `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins` |
-| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all ten |
+| `kronn-artifacts` (feature: the actions of Artifacts and discussions, the export and import of an Artifact) | `backend/src/artifacts.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation` |
+| `kronn-l3` | `backend/src/layer3.rs` | `kronn-l0` to `kronn-l2`, `kronn-lanes`, `kronn-audit`, `kronn-portability`, `kronn-federation`, `kronn-plugins`, `kronn-artifacts` |
+| `kronn` (server binary, integration tests) | `backend/src/lib.rs` | all eleven |
 
 `backend/Cargo.toml` is the workspace root and the `kronn` package; the layer
 crates have a manifest each under `backend/crates/l<k>/` whose library path
@@ -61,7 +62,11 @@ seeds a task worktree copies from the main checkout
 reference (`core::task_worker_dep_fetch`). They use kronn-l1's
 `core::worktree`, `core::task_worker_env` and `api::agent_workspace_tools`,
 and kronn-lanes' `core::integration_seed` and `core::task_worker_lane_warm`;
-`kronn-l2` re-exports them in `core`.
+`kronn-l2` re-exports them in `core`. The second KT-2269 round moved
+`core::task_worker_warm_skip` (a lane whose validations start no build is not
+warmed) up from kronn-l1: it uses no other module, and kronn-lanes'
+`core::task_worker_lane_warm` and `core::task_worker_warm_plan` and kronn-l2's
+`api::orchestration` use it.
 
 `kronn-audit` is the second (KT-2135): the project audit, its detectors and
 the facts it checks (`core::audit_baseline`, `core::audit_detectors`,
@@ -85,21 +90,48 @@ kronn-audit declares its own `api` and `db` for them, and `kronn-l2`
 re-exports `api::ai_docs` and `db::{audit_cross, audit_run_cost}` beside
 kronn-l1's modules.
 
+The second KT-2269 round moved the deterministic checks of the audit docs up
+from kronn-l0 into kronn-audit: the stack versions they state
+(`core::stack_consistency`), the commands they cite (`core::doc_commands`),
+the generated paths the detectors skip (`core::generated_paths`) and the CI
+YAML reader of `core::ci_facts` (`core::yaml_lite`). From kronn-l2 came the
+repository facts several audit steps state (`core::repo_facts`) and the
+documentation locations of the briefing (`core::briefing_docs`). They use
+kronn-l0, kronn-l1's `core::repository_resources` and the audit's
+`core::ci_facts` and `core::secret_facts`; nothing in kronn-l0 or kronn-l1 uses
+them.
+
 `kronn-plugins` is the third (KT-2135), above kronn-l2 and below kronn-l3:
 the API of plugins, MCP servers and API connections (`api::mcps`), the
 portability of a plugin selection (`api::plugin_portability`) and the checks
-of connection tokens (`core::token_checks`). `kronn-l3` re-exports its `api`
-and `core` (kronn-l2's and the plugin modules) in place of kronn-l2's; the
-agent tools in kronn-l3 use them.
+of connection tokens (`core::token_checks`). `kronn-l3` re-exports its `api`,
+`core` and `db` (kronn-l2's and the plugin modules) in place of kronn-l2's;
+the agent tools in kronn-l3 use them. The second KT-2269 round moved the MCP
+scan into it: the deterministic L0 scan of MCP servers and skills
+(`core::l0_scan`), the pinned `tools/list` answer of each connection
+(`db::mcp_tools_pins`) and the discovery of the MCP entries of the host CLI
+configs (`core::host_mcp_discovery`) from kronn-l0, and the check of a
+plugin's CLI access (`core::cli_access_probe`) from kronn-l2. They use kronn-l0
+and kronn-l1's `core::quick_exec`; only `api::mcps` and `api::security_scan`
+use them. kronn-plugins declares its own `db` for `db::mcp_tools_pins`.
 
 `kronn-portability` is the fourth (KT-2206), between kronn-l1 and kronn-l2:
 what an export carries (`core::export_report`), the objects its scripts cite
 by id, followed transitively (`core::export_graph`), and the skill and binding
 bundles it writes (`core::binding_bundle`). It took kronn-l2 back under the
-size limit without moving a file. They use kronn-l1's `core::skill_bundle`,
-`core::directives`, `core::profiles` and `db`; nothing in kronn-l1 uses them.
-`kronn-l2` re-exports the three modules in `core`, so the workflow export
-(kronn-l2) and the Artifact export (kronn-l3) keep their paths.
+size limit without moving a file. They use kronn-l1's `core::directives`,
+`core::profiles` and `db`; nothing in kronn-l1 uses them. `kronn-l2`
+re-exports its modules in `core` and `db`, so the workflow export (kronn-l2)
+and the Artifact export (kronn-artifacts) keep their paths. The second KT-2269
+round moved the rest of what an export carries and an import binds into it:
+the custom skills a bundle carries (`core::skill_bundle`) and which repository
+bundle an import came from (`db::repository_bundles`) from kronn-l1, the
+bundles a team commits in its repository (`core::repository_bundles`) from
+kronn-l2 and the connections an imported file names
+(`core::connection_import`) from kronn-l0. They use kronn-l0 and kronn-l1's
+`core::skills`, `core::skill_versions`, `core::repository_resources` and
+`db::workflows`. kronn-portability declares its own `db` for
+`db::repository_bundles`.
 
 `kronn-federation` is the fifth (KT-2269), between kronn-l1 and kronn-l2: the
 WebSocket endpoint of the frontend and the peers (`api::ws`), the outbound
@@ -118,11 +150,46 @@ executors nothing in kronn-l1 calls (`workflows::big_ticket_template`,
 `workflows::gate_step`, `workflows::json_data_step`, declared in
 `backend/src/workflows/mod.rs`) and the retention of runs
 (`db::run_retention`, used by kronn-l2's `core::run_retention`). Down from
-kronn-l3 to kronn-l2: the Live Page actions and their trusts
-(`db::live_page_actions`, `db::live_page_action_trusts`, which use kronn-l2's
-`db::discussion_actions`, `db::kronn_action_engine`, `core::project_profile`
-and `workflows::run_pins`)
-and the Ollama endpoints (`api::ollama`, which uses kronn-l1 only).
+kronn-l3 to kronn-l2: the Ollama endpoints (`api::ollama`, which uses kronn-l1
+only), and the Live Page actions and their trusts, which the second round then
+moved on to kronn-artifacts.
+
+`kronn-artifacts` is the sixth (KT-2269, second round), above kronn-l2 and
+below kronn-l3, beside kronn-plugins. An Artifact is a Live Page
+(`docs/architecture/live-pages.md`). From kronn-l2 came the Kronn actions a
+Page or a discussion proposes (`db::live_page_actions`,
+`db::discussion_actions`), the launch engine they share
+(`db::kronn_action_engine`), the trusted Page actions
+(`db::live_page_action_trusts`) and the catalog of their contracts
+(`api::signal_catalog`); from kronn-l3, the export and import of an Artifact
+(`api::artifact_portability`). They use kronn-l0, kronn-l1, kronn-portability
+and kronn-l2's `api::workflows`, `api::live_pages`, `api::quick_execs`,
+`core::project_profile`, `core::inline_code`, `workflows::connection_pairs`,
+`workflows::run_pins` and `workflows::shadow`; nothing in kronn-l2 or
+kronn-plugins uses them. `kronn-l3` re-exports them in `api` and `db`. Its
+manifest is `backend/crates/artifacts/Cargo.toml`.
+
+The board Kronn installs by default (`core::default_todo`) stays in kronn-l3
+with the tests of `workflows::runner` and `workflows::readiness` that install
+it. Installing it stores the Page's actions through the `PageActionIngest`
+hook, which kronn-l3's `db::message_ingest` provides: in the test binary of a
+lower crate that hook is absent, and those tests fail. To keep kronn-l3 under
+the limit, four of its uptests moved up to the server crate, whose test binary
+links the same hooks: `uptests::core__anti_halluc__tests`,
+`uptests::core__api_access__tests`, `uptests::core__adr__tests` and
+`uptests::core__td_index__tests`. They reach kronn-l3's `api::audit` and
+`api::agent_tools` through public items only.
+
+The second round also moved modules down from kronn-l1 to kronn-l0, each of
+which uses kronn-l0 only: what an audit run can prove it read and the trace of
+the tool calls it reads it from (`core::run_provenance`, `agents::tool_trace`),
+the contribution settings of the autoCode workflow (`core::contribution`), the
+Ollama library lookup (`core::ollama_registry`), the docs sidecar
+(`core::docs_sidecar`) and the storage of agent decisions, API call logs, step
+Artifacts, task boards and workflow step rooms (`db::agent_decisions`,
+`db::api_call_logs`, `db::step_artifacts`, `db::task_boards`,
+`db::workflow_step_rooms`). With these moves kronn-l1, kronn-l2 and kronn-l3
+are under 190 000 lines each and kronn-l0 under 192 000.
 
 Every crate exposes the same paths. A layer root re-exports the layer below
 and adds its own modules:
@@ -153,6 +220,9 @@ a higher layer no longer compiles until it is moved up or the call is inverted.
   in the rest of the code do not change.
 - Items used from another crate must be `pub`: `pub(crate)` stops at the crate.
 - `impl` blocks of a type stay in the crate that defines the type.
+- A test binary links the hooks (see below) of its own crate and of the
+  crates below it only. Run a module's tests in its new crate before moving
+  it: a test that needs a hook of the crate it leaves fails there.
 
 ## Calling up: hooks
 
@@ -199,7 +269,7 @@ provider; a test fails when a declared hook is missing from that list.
   `backend/crates/<name>` in a layer or feature crate.
 
 Every crate is a default member of the workspace, so a bare `cargo clippy` or
-`cargo test --lib <filter>` in `backend/` covers the eleven of them; CI and the
+`cargo test --lib <filter>` in `backend/` covers the twelve of them; CI and the
 Makefile still say `--workspace`. The server is built with `-p kronn`, which
 resolves the features of the server and nothing else. Commands: `cargo nextest run
 --workspace`, `cargo clippy --workspace --all-targets`, and `make typegen`
