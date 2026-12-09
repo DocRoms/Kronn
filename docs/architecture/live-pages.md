@@ -358,7 +358,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:8499-8525#delete_run]
+[src: file: backend/src/api/workflows.rs:8515-8541#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -1336,7 +1336,7 @@ redirects included.
 [src: file: backend/src/api/live_pages.rs:1019-1067#document_frame_policy]
 [src: file: frontend/vite-frame-policy.ts:72#framePolicyMiddleware]
 [src: file: frontend/src/lib/served-frame-policy.ts:9#parseServedFrameSources]
-[src: file: .docker/nginx.conf:198-199#auth_request]
+[src: file: .docker/nginx.conf:206-207#auth_request]
 
 Bridge. The injected script finds every `[data-kronn-embed]` (including ones
 page scripts render or change later, via a MutationObserver), and posts one
