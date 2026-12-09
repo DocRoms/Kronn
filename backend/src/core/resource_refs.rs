@@ -316,9 +316,10 @@ pub fn apply_structured_reference_map(
     }
 }
 
-/// Whether `workflow` names the Quick Prompt (`kind` "prompt") or Quick API
-/// ("qa") `id` anywhere (steps and rollback; direct, batch, chained or
-/// collection fields; a Watch trigger's source), by its literal id or by a `ref:` of that kind whose
+/// Whether `workflow` names the Quick Prompt (`kind` "prompt"), Quick API
+/// ("qa") or Quick Exec ("qe") `id` anywhere (steps and rollback; direct, batch,
+/// chained or collection fields; a Watch trigger's source; a `refs` binding),
+/// by its literal id or by a `ref:` of that kind whose
 /// slug is one of `slugs`. No project resolution on purpose: a slug match is
 /// a conservative superset of every project a reference could resolve in.
 pub fn workflow_names(workflow: &Workflow, kind: &str, id: &str, slugs: &[String]) -> bool {
@@ -335,8 +336,23 @@ pub fn workflow_names(workflow: &Workflow, kind: &str, id: &str, slugs: &[String
         }
         _ => false,
     };
-    trigger_names
-        || workflow
+    // A `refs` binding hands the resource to the workflow's steps
+    // (`{{refs.x}}`, `KRONN_REF_X`), which then call it (KT-2212).
+    let ref_kind = match kind {
+        "prompt" => Some(crate::models::ResourceRefKind::QuickPrompt),
+        "qa" => Some(crate::models::ResourceRefKind::QuickApi),
+        "qe" => Some(crate::models::ResourceRefKind::QuickExec),
+        "workflow" => Some(crate::models::ResourceRefKind::Workflow),
+        _ => None,
+    };
+    let refs_name = ref_kind.is_some_and(|ref_kind| {
+        workflow
+            .refs
+            .values()
+            .any(|bound| bound.kind == ref_kind && names(&bound.id))
+    });
+    let structured_name = || {
+        workflow
             .steps
             .iter()
             .chain(workflow.on_failure.iter())
@@ -347,6 +363,23 @@ pub fn workflow_names(workflow: &Workflow, kind: &str, id: &str, slugs: &[String
                     .filter(|(field_kind, _)| *field_kind == kind)
                     .any(|(_, value)| names(value))
             })
+    };
+    // A `{{ref:<kind>:<slug>}}` in any string a step carries (an Exec step's
+    // argument, a prompt, a body) is rendered to the resource's id, which the
+    // step then hands on or calls (KT-2212): the same strings the run resolves
+    // (`step_template_references`).
+    let template_name = || {
+        let steps: Vec<WorkflowStep> = workflow
+            .steps
+            .iter()
+            .chain(workflow.on_failure.iter())
+            .cloned()
+            .collect();
+        step_template_references(&steps)
+            .iter()
+            .any(|reference| parse_reference(reference).is_some() && names(reference))
+    };
+    trigger_names || refs_name || structured_name() || template_name()
 }
 
 /// The enabled workflows that name `kind`/`id` or one of `slugs` (see
@@ -404,6 +437,65 @@ pub fn disable_workflows_naming(
     let mut slugs = slugs.to_vec();
     slugs.extend(identity_slugs(conn, kind, id)?);
     let users = enabled_workflows_naming(conn, kind, id, &slugs)?;
+    let disabled = disable_workflows(conn, &users)?;
+    for user in &users {
+        crate::db::workflows::mark_auto_disabled(conn, user, reason, by, summary)?;
+    }
+    Ok(disabled)
+}
+
+/// Whether a run of `workflow` can target `project` (KT-2212): its home
+/// project, or a project its multi-project scope allows. A workflow with no
+/// home project can run in any project whatever its scope: a parent calls it
+/// as a sub-workflow in the parent's project (`child_project_id`), and a
+/// trigger resolves a global one at trigger time.
+pub fn workflow_can_run_in(workflow: &Workflow, project: &str) -> bool {
+    let home = workflow
+        .project_id
+        .as_deref()
+        .filter(|home| !home.is_empty());
+    let Some(home) = home else {
+        return true;
+    };
+    match &workflow.project_scope {
+        Some(scope) => scope.allows(Some(home), project),
+        None => home == project,
+    }
+}
+
+/// [`disable_workflows_naming`] for a resource of `project_id` (KT-2212): a
+/// `ref:<kind>:<slug>` resolves in the run's project first, then in the
+/// global scope (`resolve_symbolic_reference`), so a project's resource takes
+/// a slug for every workflow that can run in that project: one homed there, a
+/// global one, or a multi-project one whose scope includes it. Its id names
+/// it everywhere. A global resource (`None`) can take a slug from any
+/// workflow.
+#[allow(clippy::too_many_arguments)]
+pub fn disable_workflows_naming_in(
+    conn: &Connection,
+    kind: &str,
+    id: &str,
+    slugs: &[String],
+    project_id: Option<&str>,
+    reason: crate::models::AutoDisableReason,
+    by: &str,
+    summary: &str,
+) -> anyhow::Result<usize> {
+    let Some(project) = project_id.filter(|project| !project.is_empty()) else {
+        return disable_workflows_naming(conn, kind, id, slugs, reason, by, summary);
+    };
+    let mut slugs: Vec<String> = slugs.iter().filter(|s| !s.is_empty()).cloned().collect();
+    slugs.extend(identity_slugs(conn, kind, id)?);
+    let users: Vec<String> = crate::db::workflows::list_workflows(conn)?
+        .into_iter()
+        .filter(|workflow| {
+            workflow.enabled
+                && (workflow_names(workflow, kind, id, &[])
+                    || (workflow_can_run_in(workflow, project)
+                        && workflow_names(workflow, kind, id, &slugs)))
+        })
+        .map(|workflow| workflow.id)
+        .collect();
     let disabled = disable_workflows(conn, &users)?;
     for user in &users {
         crate::db::workflows::mark_auto_disabled(conn, user, reason, by, summary)?;
@@ -797,5 +889,139 @@ mod tests {
         assert!(!workflow_names(&watching("qa-1"), "prompt", "qa-1", &[]));
         let by_slug = watching("ref:qa:status");
         assert!(workflow_names(&by_slug, "qa", "qa-new", &["status".into()]));
+    }
+
+    /// KT-2212 (N-2): a `{{ref:qe:<slug>}}` in a step's text (an Exec step's
+    /// argument, rollback included) names the Quick Exec as a structured field
+    /// does, so an agent's edit of it disables the workflow.
+    #[test]
+    fn a_template_reference_in_a_step_names_its_quick_exec() {
+        let exec_args = |list: &str, args: serde_json::Value| -> Workflow {
+            let step = serde_json::json!({
+                "name": "call", "step_type": {"type": "Exec"},
+                "exec_command": "curl", "exec_args": args
+            });
+            let (steps, on_failure) = if list == "steps" {
+                (vec![step], vec![])
+            } else {
+                (vec![], vec![step])
+            };
+            serde_json::from_value(serde_json::json!({
+                "id": "wf", "name": "wf", "project_id": null,
+                "trigger": {"type": "Manual"},
+                "steps": steps, "on_failure": on_failure, "actions": [],
+                "safety": {"sandbox": false, "max_files": null, "max_lines": null, "require_approval": false},
+                "workspace_config": null, "concurrency_limit": null, "enabled": true,
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+            }))
+            .unwrap()
+        };
+        let slugs = ["collect".to_string()];
+        for list in ["steps", "on_failure"] {
+            let naming = exec_args(
+                list,
+                serde_json::json!(["-X", "POST", "/api/quick-execs/{{ref:qe:collect}}/run"]),
+            );
+            assert!(workflow_names(&naming, "qe", "qe-1", &slugs), "{list}");
+            assert!(!workflow_names(&naming, "qa", "qe-1", &slugs), "{list}");
+            assert!(
+                !workflow_names(&naming, "qe", "qe-1", &["other".into()]),
+                "{list}"
+            );
+            let plain = exec_args(
+                list,
+                serde_json::json!(["ref:qe:collect is not a template"]),
+            );
+            assert!(!workflow_names(&plain, "qe", "qe-1", &slugs), "{list}");
+        }
+    }
+
+    /// KT-2212 (round 6, B1): a run resolves `ref:qe:<slug>` in the run's
+    /// project before the global scope, so a project-A line taking a slug
+    /// shadows it for every workflow that can run in A: one homed in A, a
+    /// global one and a multi-project one whose scope includes A. A workflow
+    /// that can only run in B keeps resolving B's or the global line.
+    #[test]
+    fn a_project_line_taking_a_slug_disables_every_workflow_that_can_run_there() {
+        let conn = conn();
+        for id in ["proj-a", "proj-b"] {
+            conn.execute(
+                "INSERT INTO projects (id, name, path, created_at, updated_at) VALUES (?1, ?1, ?1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [id],
+            )
+            .unwrap();
+        }
+        let naming = |id: &str, project: Option<&str>, scope: serde_json::Value| -> Workflow {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "project_id": project,
+                "project_scope": scope,
+                "trigger": {"type": "Manual"},
+                "steps": [{
+                    "name": "call", "step_type": {"type": "Exec"},
+                    "exec_command": "curl", "exec_args": ["/api/quick-execs/{{ref:qe:report}}/run"]
+                }],
+                "actions": [],
+                "safety": {"sandbox": false, "max_files": null, "max_lines": null, "require_approval": false},
+                "workspace_config": null, "concurrency_limit": null, "enabled": true,
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+            }))
+            .unwrap()
+        };
+        let workflows = [
+            naming("wf-home-a", Some("proj-a"), serde_json::Value::Null),
+            naming("wf-global", None, serde_json::Value::Null),
+            naming(
+                "wf-multi-a",
+                Some("proj-b"),
+                serde_json::json!({"type": "Projects", "project_ids": ["proj-a"]}),
+            ),
+            naming("wf-all", Some("proj-b"), serde_json::json!({"type": "All"})),
+            naming("wf-home-b", Some("proj-b"), serde_json::Value::Null),
+            // Round 7 (D1): no home project, scoped to B. A parent homed in A
+            // calls it as a sub-workflow in A (`child_project_id`), so it can
+            // run in A whatever its scope.
+            naming(
+                "wf-homeless-scoped-b",
+                None,
+                serde_json::json!({"type": "Projects", "project_ids": ["proj-b"]}),
+            ),
+            naming(
+                "wf-multi-b",
+                Some("proj-b"),
+                serde_json::json!({"type": "Projects", "project_ids": ["proj-b"]}),
+            ),
+        ];
+        for workflow in &workflows {
+            crate::db::workflows::insert_workflow(&conn, workflow).unwrap();
+        }
+        disable_workflows_naming_in(
+            &conn,
+            "qe",
+            "qe-agent",
+            &["report".to_string()],
+            Some("proj-a"),
+            crate::models::AutoDisableReason::DependencyEditedByAgent,
+            "agent",
+            "test",
+        )
+        .unwrap();
+        let enabled = |id: &str| {
+            crate::db::workflows::get_workflow(&conn, id)
+                .unwrap()
+                .unwrap()
+                .enabled
+        };
+        for disabled in [
+            "wf-home-a",
+            "wf-global",
+            "wf-multi-a",
+            "wf-all",
+            "wf-homeless-scoped-b",
+        ] {
+            assert!(!enabled(disabled), "{disabled} can run in proj-a");
+        }
+        for kept in ["wf-home-b", "wf-multi-b"] {
+            assert!(enabled(kept), "{kept} only runs in proj-b");
+        }
     }
 }

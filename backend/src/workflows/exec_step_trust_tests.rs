@@ -67,6 +67,72 @@ fn a_level_approved_step_runs_unconfined_when_the_host_has_no_sandbox() {
     assert!(marker.exists(), "the step did not run");
 }
 
+/// KT-2212 (N-1) — a saved Quick Exec line a level approved fails closed at the
+/// spawn itself when no sandbox is active there, whatever let it through the
+/// earlier checks; the same line as an ordinary step keeps KT-1492 (it runs),
+/// and a human's Quick Exec line is not concerned.
+#[test]
+#[serial]
+fn a_level_approved_quick_exec_line_is_refused_at_the_spawn_without_a_sandbox() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let run_line = |marker: &std::path::Path, dir: &std::path::Path, by_trust: bool| {
+        let step = step("touch", &[marker.to_str().unwrap()], by_trust);
+        runtime.block_on(execute_quick_exec_line(
+            &step,
+            &["touch".to_string()],
+            dir.to_str().unwrap(),
+            &TemplateContext::new(),
+            MAX_COLLECT_OUTPUT_BYTES,
+            None,
+        ))
+    };
+    for unprotected in ["no sandbox here", "setting off"] {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = dir.path().join("refused");
+        let step_marker = dir.path().join("step");
+        let human_marker = dir.path().join("human");
+        if unprotected == "setting off" {
+            crate::core::trust_sandbox::set_protect_vault(false);
+        } else {
+            set_test_unavailable(Some(unprotected));
+        }
+        let direct = confined_quick_exec_line(&step("touch", &[], true), "touch", &[]);
+        let by_level = run_line(&refused, dir.path(), true);
+        let as_step = run_touch(&step_marker, dir.path());
+        let by_human = run_line(&human_marker, dir.path(), false);
+        set_test_unavailable(None);
+        crate::core::trust_sandbox::set_protect_vault(true);
+
+        let refusal = direct.expect_err(unprotected);
+        assert!(refusal.contains("none is active at launch"), "{refusal}");
+        assert_eq!(by_level.result.status, RunStatus::Failed, "{unprotected}");
+        assert!(
+            by_level.result.output.contains("vault sandbox"),
+            "{unprotected}: {}",
+            by_level.result.output
+        );
+        assert!(!refused.exists(), "{unprotected}: the line was started");
+        assert_eq!(as_step.result.status, RunStatus::Success, "{unprotected}");
+        assert!(step_marker.exists(), "{unprotected}: KT-1492 step changed");
+        assert_eq!(by_human.result.status, RunStatus::Success, "{unprotected}");
+        assert!(
+            human_marker.exists(),
+            "{unprotected}: a human's line refused"
+        );
+    }
+    // With a sandbox, the Quick Exec line is wrapped exactly as a step is.
+    let args = vec!["s3".to_string()];
+    let wrapped = confined_quick_exec_line(&step("aws", &["s3"], true), "aws", &args).unwrap();
+    assert_eq!(
+        wrapped,
+        confined_for_level(&step("aws", &["s3"], true), "aws", &args)
+    );
+    assert_ne!(wrapped.0, "aws");
+}
+
 /// "Protect the Kronn vault from agents" off: the owner's choice, the line runs
 /// as it would for a human.
 #[test]

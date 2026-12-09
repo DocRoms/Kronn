@@ -3710,4 +3710,51 @@ mod tests {
             .unwrap();
         assert_eq!(stored.steps.len(), 1, "the edit was not saved");
     }
+
+    /// KT-2212 (round 7, D1): an agent line taking a slug disables every
+    /// workflow that `workflow_can_run_in` its project. A child runs where
+    /// `child_project_id` puts it, so the two must agree: wherever a parent
+    /// runs a child, the child "can run" there.
+    #[test]
+    fn a_child_runs_only_where_the_slug_rule_says_it_can() {
+        let workflow = |home: Option<&str>, scope: serde_json::Value| -> crate::models::Workflow {
+            serde_json::from_value(serde_json::json!({
+                "id": "child", "name": "child", "project_id": home,
+                "project_scope": scope,
+                "trigger": {"type": "Manual"}, "steps": [], "actions": [],
+                "safety": {"sandbox": false, "max_files": null, "max_lines": null, "require_approval": false},
+                "workspace_config": null, "concurrency_limit": null, "enabled": true,
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+            }))
+            .unwrap()
+        };
+        let scopes = [
+            serde_json::Value::Null,
+            serde_json::json!({"type": "All"}),
+            serde_json::json!({"type": "Projects", "project_ids": ["b"]}),
+            serde_json::json!({"type": "Projects", "project_ids": ["a"]}),
+        ];
+        for home in [None, Some("a"), Some("b")] {
+            for scope in &scopes {
+                let child = workflow(home, scope.clone());
+                for parent in ["a", "b", "c"] {
+                    let runs_in = super::child_project_id(&child, Some(parent)).unwrap();
+                    assert!(
+                        crate::core::resource_refs::workflow_can_run_in(&child, &runs_in),
+                        "home {home:?}, scope {scope}, parent {parent}: runs in {runs_in}"
+                    );
+                }
+            }
+        }
+        // The round-6 hole: no home, scoped to B, called from a parent in A.
+        let homeless_b = workflow(None, scopes[2].clone());
+        assert_eq!(
+            super::child_project_id(&homeless_b, Some("a")).as_deref(),
+            Some("a")
+        );
+        assert!(crate::core::resource_refs::workflow_can_run_in(
+            &homeless_b,
+            "a"
+        ));
+    }
 }

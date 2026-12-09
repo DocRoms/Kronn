@@ -66,6 +66,7 @@ vi.mock('../../../lib/I18nContext', () => ({
 }));
 
 import { WorkflowWizard } from '../WorkflowWizard';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { jsonPathToTarget } from '../../../lib/workflowUiUtils';
 import { buildBlankStep } from '../../../lib/workflowUiUtils';
 import { config as configApi, pages as pagesApi, projects as projectsApi, trust as trustApi, workflows as workflowsApi } from '../../../lib/api';
@@ -940,6 +941,15 @@ describe('WorkflowWizard — save handler', () => {
       expect(screen.getByText(/backend boom|wiz\.saveError/)).toBeInTheDocument(),
     );
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('shows a save refusal whole, even one that names the timeout field (KT-2212)', async () => {
+    const refusal = 'Exec allowlist « nice » : `nice` cannot invoke a shell or command wrapper: it runs another program, '
+      + 'and Kronn never runs a wrapper or a launcher as a command. Name the program itself; for a time limit, use the timeout field.';
+    createMock.mockRejectedValueOnce(new ApiRequestError(refusal, undefined, { success: false, error: refusal }));
+    toSummary();
+    fireEvent.click(screen.getByText('wiz.create'));
+    await waitFor(() => expect(screen.getByText(refusal)).toBeInTheDocument());
   });
 
   it('Create button is disabled when an Agent step has no prompt', () => {

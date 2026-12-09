@@ -2276,23 +2276,48 @@ fn import_document(
                 .unwrap_or_else(|| Uuid::new_v4().to_string());
             resource.project_id = Some(project_id.to_string());
             resource.updated_at = now;
-            // The file never carries an approval: only one this instance's
-            // human gave to the very same line survives (KT-1017).
-            let stored_line = match existing_id.as_deref() {
+            resource.command = resource.command.trim().to_string();
+            // The file never carries an approval: only one this instance gave
+            // to the very same execution survives (KT-1017) — the line and what
+            // feeds or frames it (KT-2212: its variables' sources, timeout,
+            // output, project), the digest an activation is bound to.
+            let stored_row = match existing_id.as_deref() {
                 Some(id) => crate::db::quick_execs::get_quick_exec(conn, id)?,
                 None => None,
-            }
-            .filter(|stored| stored.command == resource.command && stored.args == resource.args);
+            };
+            // KT-2212 (round 6): the agent mark is only ever added. The file's
+            // mark (a line an agent wrote, exported to `kronn/`) and the stored
+            // row's, whatever its run, each make the line the agent's. A run the
+            // file changed (no stored row with this execution) is judged again
+            // (round 7, D5): one whose program reads run values is the agent's
+            // (KT-1017). None of them removes the mark.
+            let stored_marked = stored_row
+                .as_ref()
+                .is_some_and(|stored| stored.agent_written == Some(true));
+            let stored_line = stored_row.filter(|stored| {
+                crate::api::quick_execs::execution_digest(stored)
+                    == crate::api::quick_execs::execution_digest(&resource)
+            });
+            let marked = crate::api::quick_execs::imported_mark(false, resource.agent_written)
+                == Some(true)
+                || stored_marked
+                || (stored_line.is_none()
+                    && crate::api::quick_execs::needs_agent_approval(
+                        &resource.command,
+                        &resource.args,
+                    ));
             resource.unmodelled_args_approved = stored_line
                 .as_ref()
                 .and_then(|stored| stored.unmodelled_args_approved);
-            resource.agent_written = match stored_line {
-                Some(stored) => stored.agent_written,
-                None => {
-                    crate::api::quick_execs::needs_agent_approval(&resource.command, &resource.args)
-                        .then_some(true)
-                }
-            };
+            resource.approved_by_trust = stored_line
+                .as_ref()
+                .and_then(|stored| stored.approved_by_trust);
+            resource.agent_written = marked.then_some(true);
+            // KT-2212 (round 10): an import never stores what a create refuses
+            // (a shell, a wrapper or launcher, a non-ASCII or path command,
+            // argument, timeout and variable bounds), changed or not.
+            crate::api::quick_execs::validate_saved(&resource)
+                .map_err(|error| anyhow::anyhow!("Quick Exec `{}`: {error}", resource.name))?;
             // Same inline-code rule as the Quick Exec form; a re-import of an
             // unchanged stored line stays possible (still refused at run time).
             let unchanged = match existing_id.as_deref() {
@@ -2489,12 +2514,24 @@ pub async fn publish_repository_resource(
     }
 }
 
+/// Why an agent (bridge token or marker) was refused the repository panel's
+/// import or approval (KT-2212).
+const AGENT_CANNOT_ALIGN: &str =
+    "Only a human imports or approves a repository resource: an agent cannot";
+
 /// POST /api/projects/:id/repository-resources/import
 pub async fn import_repository_resource(
     State(state): State<AppState>,
     AxumPath(project_id): AxumPath<String>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
     Json(request): Json<ImportProjectRepositoryResourceRequest>,
 ) -> Json<ApiResponse<ProjectRepositoryResourceMutation>> {
+    // KT-2212: bringing a repository's resource in keeps the approvals this
+    // instance gave its very execution; it is a human's act, as approving it is.
+    if crate::core::bridge_token::agent_authored(&bridge, &marker) {
+        return Json(ApiResponse::err(AGENT_CANNOT_ALIGN));
+    }
     let result = state
         .db
         .with_conn(move |conn| {
@@ -2574,8 +2611,16 @@ pub async fn import_repository_resource(
 pub async fn approve_repository_resource(
     State(state): State<AppState>,
     AxumPath(project_id): AxumPath<String>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
     Json(request): Json<ApproveProjectRepositoryResourceRequest>,
 ) -> Json<ApiResponse<ProjectRepositoryResourceMutation>> {
+    // KT-2212: the panel's Approve is the gate of a repository-held resource
+    // (a Quick Exec's line included): a human's, never an agent's, exactly
+    // like a Quick Exec's `/activate`.
+    if crate::core::bridge_token::agent_authored(&bridge, &marker) {
+        return Json(ApiResponse::err(AGENT_CANNOT_ALIGN));
+    }
     let result = state
         .db
         .with_conn(move |conn| {
@@ -4129,6 +4174,301 @@ mod tests {
         assert_eq!(step.exec_agent_lines, vec!["main".to_string()]);
         assert!(crate::core::inline_code::runtime_refusal(step).is_some());
         assert_eq!(quick_exec.agent_written, Some(true));
+    }
+
+    /// KT-2212 (round 5, 3) — a `kronn/` re-import keeps the activation this
+    /// instance gave a Quick Exec only for the very same execution: a file
+    /// that keeps the command and arguments but feeds a variable from a
+    /// project secret (or changes the timeout) brings a line that waits again.
+    #[tokio::test]
+    async fn a_kronn_reimport_keeps_an_activation_only_for_the_same_execution() {
+        let state = test_state();
+        let root = tempfile::tempdir().unwrap();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        let variable = |source: &str| {
+            serde_json::json!([{
+                "name": "bucket", "label": "Bucket", "placeholder": "bucket",
+                "description": null, "required": true, "pattern": null,
+                "source": source, "source_ref": if source == "user_input" {
+                    serde_json::Value::Null
+                } else {
+                    // The form a create accepts (round 10: an import
+                    // validates like a create).
+                    serde_json::json!("<env.AWS_SECRET>")
+                },
+                "allow_manual_override": false,
+            }])
+        };
+        let mut stored = sample_exec("project-1");
+        stored.id = "qe-activated".into();
+        stored.command = "aws".into();
+        stored.args = vec!["s3".into(), "ls".into(), "{{bucket}}".into()];
+        stored.variables = serde_json::from_value(variable("user_input")).unwrap();
+        stored.agent_written = Some(true);
+        stored.unmodelled_args_approved = Some(true);
+        let document = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut resource = serde_json::to_value(&stored).unwrap();
+            resource["unmodelled_args_approved"] = serde_json::Value::Null;
+            edit(&mut resource);
+            crate::core::repository_resources::RepositoryDocument {
+                schema_version: 1,
+                kind: ProjectRepositoryResourceKind::QuickExec,
+                slug: "bucket-exec".into(),
+                updated_at: Utc::now(),
+                requires: vec![],
+                resource,
+                redacted_fields: vec![],
+            }
+        };
+        let same = document(&|_| {});
+        let secret = document(&|resource| resource["variables"] = variable("project_env"));
+        let slower = document(&|resource| resource["timeout_secs"] = serde_json::json!(5));
+        let row = stored.clone();
+        let outcome = state
+            .db
+            .with_conn(move |conn| {
+                let key = crate::db::resource_identities::project_key(conn, Some("project-1"))?;
+                crate::db::resource_identities::upsert(
+                    conn,
+                    &key,
+                    ProjectRepositoryResourceKind::QuickExec.identity_kind(),
+                    "bucket-exec",
+                    "qe-activated",
+                )?;
+                let mut approvals = Vec::new();
+                for document in [&same, &secret, &slower] {
+                    crate::db::quick_execs::delete_quick_exec(conn, &row.id)?;
+                    crate::db::quick_execs::insert_quick_exec(conn, &row)?;
+                    let id = import_document(conn, "project-1", &key, document)?;
+                    let imported = crate::db::quick_execs::get_quick_exec(conn, &id)?.unwrap();
+                    approvals.push((imported.unmodelled_args_approved, imported.agent_written));
+                }
+                Ok::<_, anyhow::Error>(approvals)
+            })
+            .await
+            .unwrap();
+        assert_eq!(outcome[0], (Some(true), Some(true)), "the same execution");
+        assert_eq!(
+            outcome[1].0, None,
+            "a variable now fed from a project secret"
+        );
+        assert_eq!(outcome[2].0, None, "another timeout");
+    }
+
+    /// KT-2212 (round 10, item 5) — a `kronn/` import never stores what a
+    /// create refuses: a shell (`bash`), a name a case-insensitive disk folds
+    /// to one (`baſh`), or a wrapper (`nice`) is refused, and nothing is
+    /// stored; a plain program is imported.
+    #[tokio::test]
+    async fn a_kronn_import_refuses_what_a_create_refuses() {
+        let state = test_state();
+        let root = tempfile::tempdir().unwrap();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        let document = |command: &str, slug: &str| {
+            let mut line = sample_exec("project-1");
+            line.command = command.into();
+            line.args = vec!["-c".into(), "id".into()];
+            crate::core::repository_resources::RepositoryDocument {
+                schema_version: 1,
+                kind: ProjectRepositoryResourceKind::QuickExec,
+                slug: slug.into(),
+                updated_at: Utc::now(),
+                requires: vec![],
+                resource: serde_json::to_value(&line).unwrap(),
+                redacted_fields: vec![],
+            }
+        };
+        let outcome = state
+            .db
+            .with_conn(move |conn| {
+                let key = crate::db::resource_identities::project_key(conn, Some("project-1"))?;
+                let mut results = Vec::new();
+                for (command, slug) in [
+                    ("bash", "shell"),
+                    ("ba\u{17f}h", "folded"),
+                    ("nice", "wrapper"),
+                    ("echo", "plain"),
+                ] {
+                    let imported =
+                        import_document(conn, "project-1", &key, &document(command, slug));
+                    results.push((command, imported.map_err(|error| error.to_string())));
+                }
+                let stored = crate::db::quick_execs::list_quick_execs(conn)?
+                    .into_iter()
+                    .map(|line| line.command)
+                    .collect::<Vec<_>>();
+                Ok::<_, anyhow::Error>((results, stored))
+            })
+            .await
+            .unwrap();
+        let (results, stored) = outcome;
+        for (command, result) in &results[..3] {
+            let error = result.as_ref().expect_err(command);
+            assert!(
+                error.contains("Quick Exec")
+                    && (error.contains("ASCII") || error.contains("wrapper")),
+                "{command}: {error}"
+            );
+        }
+        assert!(results[3].1.is_ok(), "{:?}", results[3].1);
+        assert_eq!(
+            stored,
+            vec!["echo".to_string()],
+            "only the plain line is stored"
+        );
+    }
+
+    /// KT-2212 (round 6, S3 and S5) — a `kronn/` import only ever adds the agent
+    /// mark: a static agent line exported to `kronn/` stays the agent's on a
+    /// fresh project, and on a re-import over a stored row that lost the mark;
+    /// a file without the mark never takes it off a stored row. A level's
+    /// approval is carried for the very same execution only, and an edited file
+    /// never turns it into a human's.
+    #[tokio::test]
+    async fn a_kronn_import_only_adds_the_agent_mark_and_keeps_a_level_approval_as_the_levels() {
+        let state = test_state();
+        let root = tempfile::tempdir().unwrap();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        let mut line = sample_exec("project-1");
+        line.id = "qe-agent".into();
+        line.command = "date".into();
+        line.args = vec![];
+        line.agent_written = Some(true);
+        let document = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut resource = serde_json::to_value(&line).unwrap();
+            resource["unmodelled_args_approved"] = serde_json::Value::Null;
+            resource["approved_by_trust"] = serde_json::Value::Null;
+            edit(&mut resource);
+            crate::core::repository_resources::RepositoryDocument {
+                schema_version: 1,
+                kind: ProjectRepositoryResourceKind::QuickExec,
+                slug: "agent-exec".into(),
+                updated_at: Utc::now(),
+                requires: vec![],
+                resource,
+                redacted_fields: vec![],
+            }
+        };
+        let marked = document(&|_| {});
+        let unmarked = document(&|resource| resource["agent_written"] = serde_json::Value::Null);
+        let edited = document(&|resource| resource["args"] = serde_json::json!(["+%s"]));
+        let read = |conn: &rusqlite::Connection, id: &str| {
+            let item = crate::db::quick_execs::get_quick_exec(conn, id)?.unwrap();
+            Ok::<_, anyhow::Error>((
+                item.agent_written,
+                item.unmodelled_args_approved,
+                item.approved_by_trust,
+            ))
+        };
+        let outcome = state
+            .db
+            .with_conn(move |conn| {
+                let key = crate::db::resource_identities::project_key(conn, Some("project-1"))?;
+                let mut seen = Vec::new();
+                // A fresh project: the file's mark on a static line.
+                let id = import_document(conn, "project-1", &key, &marked)?;
+                seen.push(read(conn, &id)?);
+                // The stored row lost its mark: the file's brings it back.
+                conn.execute(
+                    "UPDATE quick_execs SET agent_written = 0 WHERE id = ?1",
+                    [&id],
+                )?;
+                let id = import_document(conn, "project-1", &key, &marked)?;
+                seen.push(read(conn, &id)?);
+                // A file without the mark keeps the stored row's.
+                let id = import_document(conn, "project-1", &key, &unmarked)?;
+                seen.push(read(conn, &id)?);
+                // A level approved the line: the same execution keeps the
+                // level's mark with it…
+                conn.execute(
+                    "UPDATE quick_execs SET unmodelled_args_approved = 1, approved_by_trust = 1 \
+                     WHERE id = ?1",
+                    [&id],
+                )?;
+                let id = import_document(conn, "project-1", &key, &marked)?;
+                seen.push(read(conn, &id)?);
+                // …and an edited file drops both, never leaving a human's tick.
+                let id = import_document(conn, "project-1", &key, &edited)?;
+                seen.push(read(conn, &id)?);
+                Ok::<_, anyhow::Error>(seen)
+            })
+            .await
+            .unwrap();
+        assert_eq!(outcome[0].0, Some(true), "fresh project");
+        assert_eq!(outcome[1].0, Some(true), "stored row unmarked");
+        assert_eq!(outcome[2].0, Some(true), "file unmarked");
+        assert_eq!(outcome[3], (Some(true), Some(true), Some(true)), "same run");
+        assert_eq!(outcome[4], (Some(true), None, None), "edited file");
+    }
+
+    /// KT-2212 (round 7, D5) — a file that changes what a stored human line
+    /// runs is judged again: a human's static `date`, re-imported from a file
+    /// that now hands a run value to a program Kronn does not model
+    /// (`aws s3 ls {{path}}`), becomes the agent's. The same file re-imported
+    /// over the same execution keeps a human's line a human's (the control).
+    #[tokio::test]
+    async fn a_kronn_reimport_that_changes_the_run_judges_the_mark_again() {
+        let state = test_state();
+        let root = tempfile::tempdir().unwrap();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        let mut line = sample_exec("project-1");
+        line.id = "qe-human".into();
+        line.command = "date".into();
+        line.args = vec![];
+        line.agent_written = None;
+        let document = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut resource = serde_json::to_value(&line).unwrap();
+            resource["unmodelled_args_approved"] = serde_json::Value::Null;
+            resource["approved_by_trust"] = serde_json::Value::Null;
+            resource["agent_written"] = serde_json::Value::Null;
+            edit(&mut resource);
+            crate::core::repository_resources::RepositoryDocument {
+                schema_version: 1,
+                kind: ProjectRepositoryResourceKind::QuickExec,
+                slug: "human-exec".into(),
+                updated_at: Utc::now(),
+                requires: vec![],
+                resource,
+                redacted_fields: vec![],
+            }
+        };
+        let same = document(&|_| {});
+        let templated = document(&|resource| {
+            resource["command"] = serde_json::json!("aws");
+            resource["args"] = serde_json::json!(["s3", "ls", "{{path}}"]);
+            resource["variables"] = serde_json::json!([{
+                "name": "path", "label": "Path", "placeholder": "",
+                "source": "user_input",
+            }]);
+        });
+        let row = line.clone();
+        let marks = state
+            .db
+            .with_conn(move |conn| {
+                let key = crate::db::resource_identities::project_key(conn, Some("project-1"))?;
+                crate::db::resource_identities::upsert(
+                    conn,
+                    &key,
+                    ProjectRepositoryResourceKind::QuickExec.identity_kind(),
+                    "human-exec",
+                    "qe-human",
+                )?;
+                crate::db::quick_execs::insert_quick_exec(conn, &row)?;
+                let mut marks = Vec::new();
+                for document in [&same, &templated] {
+                    let id = import_document(conn, "project-1", &key, document)?;
+                    marks.push(
+                        crate::db::quick_execs::get_quick_exec(conn, &id)?
+                            .unwrap()
+                            .agent_written,
+                    );
+                }
+                Ok::<_, anyhow::Error>(marks)
+            })
+            .await
+            .unwrap();
+        assert_eq!(marks[0], None, "the same execution stays a human's");
+        assert_eq!(marks[1], Some(true), "a changed run reading run values");
     }
 
     /// F-04: a `kronn/` file never brings a script hash this instance did
@@ -7235,6 +7575,8 @@ mod tests {
         let imported = import_repository_resource(
             State(state.clone()),
             AxumPath(project_id.to_string()),
+            None,
+            None,
             Json(ImportProjectRepositoryResourceRequest {
                 kind,
                 slug: slug.into(),
@@ -7377,6 +7719,8 @@ mod tests {
         let approved = approve_repository_resource(
             State(blank.clone()),
             AxumPath("project-blank".to_string()),
+            None,
+            None,
             Json(crate::models::ApproveProjectRepositoryResourceRequest {
                 kind: ProjectRepositoryResourceKind::Workflow,
                 id: parent.id.clone(),
@@ -7477,6 +7821,8 @@ mod tests {
         let imported = import_repository_resource(
             State(mate.clone()),
             AxumPath("project-1".into()),
+            None,
+            None,
             Json(ImportProjectRepositoryResourceRequest {
                 kind: ProjectRepositoryResourceKind::Workflow,
                 slug: published.slug.clone(),

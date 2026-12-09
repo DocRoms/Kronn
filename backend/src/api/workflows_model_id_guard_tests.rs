@@ -159,14 +159,11 @@ async fn model_id_guard_workflow_step_patch_refuses_a_bad_step_model() {
             "fields": { "agent_settings": { "model": bad } },
         }))
         .unwrap();
-        let Json(refused) = update_step(
-            State(state.clone()),
-            Path(saved.id.clone()),
-            None,
-            None,
-            Json(patch),
-        )
-        .await;
+        let Json(refused) =
+            match update_step_as(state.clone(), saved.id.clone(), None, None, patch, None).await {
+                Ok(saved) => saved,
+                Err(_) => panic!("no proof is asked for a model change"),
+            };
         assert_model_refusal(&refused.error.expect("the patch refuses"), &bad);
     }
     assert_eq!(kept_model(&stored(&state).await[0]), Some("gpt-5"));

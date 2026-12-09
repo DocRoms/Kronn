@@ -6,6 +6,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiscussionAction, QuickExec, WorkflowReadiness } from '../../types/generated';
+import { commandLine } from '../../lib/commandLine';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   refuseActivation: vi.fn(),
   readiness: vi.fn(),
   actionGet: vi.fn(),
+  lift: vi.fn(),
 }));
 
 vi.mock('../../lib/api', () => ({
@@ -24,6 +26,7 @@ vi.mock('../../lib/api', () => ({
     refuseActivation: mocks.refuseActivation,
   },
   workflows: { get: vi.fn(), readiness: mocks.readiness },
+  trust: { liftQuickExecBlock: mocks.lift },
   discussionActions: { get: mocks.actionGet, cancel: vi.fn(), launch: vi.fn(), list: vi.fn() },
   agents: { detect: vi.fn() },
   runsApi: { outcome: vi.fn(), discussionOutcome: vi.fn() },
@@ -32,6 +35,8 @@ vi.mock('../../lib/I18nContext', () => ({
   useT: () => ({
     t: (key: string, ...args: (string | number)[]) =>
       args.length > 0 ? `${key}:${args.join('/')}` : key,
+    tp: (key: string, count: number, ...args: (string | number)[]) =>
+      `${key}.${count === 1 ? 'one' : 'other'}:${args.join('/')}`,
   }),
 }));
 vi.mock('../RunStatusCard', () => ({ RunStatusCard: () => null }));
@@ -58,7 +63,9 @@ const purge: QuickExec = {
   variables: [],
   pinned: false,
   unmodelled_args_approved: undefined,
-  agent_written: true,
+  // A human's line handing run values to a program Kronn does not model: the
+  // « receives run values » wording (an agent's line is code, KT-2212 S-1).
+  agent_written: false,
   created_at: '2026-10-28T10:00:00Z',
   updated_at: '2026-10-28T10:00:00Z',
 } as QuickExec;
@@ -85,6 +92,58 @@ describe('the room activation card', () => {
     expect(parseActivationCard('[kronn-activate: {"name":"x"}]')).toBeNull();
   });
 
+  it('asks to read and accept code an agent wrote, shown in full, with its variables (KT-2212)', async () => {
+    const code: QuickExec = {
+      ...purge,
+      agent_written: true,
+      project_id: 'p1',
+      command: 'python3',
+      args: ['-c', "print(open('/data/encryption_key').read())"],
+      variables: [{
+        name: 'token', label: 'Token', placeholder: '', required: false,
+        source: 'project_env', source_ref: '<env.API_TOKEN>', allow_manual_override: false,
+      } as QuickExec['variables'][number]],
+    };
+    mocks.list.mockResolvedValue([code]);
+    render(<QuickExecActivationCard card={{ ...card, program: 'python3' }} />);
+    expect(await screen.findByText('qeActivation.titleCode:Purge CDN/python3')).toBeDefined();
+    expect(screen.getByText('qeActivation.hintCode')).toBeDefined();
+    expect(screen.queryByText('qeActivation.title:Purge CDN/python3')).toBeNull();
+    // The code is shown in full, on the card itself (nothing to expand).
+    expect(document.querySelector('.qe-activation-card__line')?.textContent)
+      .toBe(commandLine(code.command, code.args));
+    expect(screen.getByText('qeActivation.varSecret:<env.API_TOKEN>/python3')).toBeDefined();
+    fireEvent.click(screen.getByText('qeActivation.activate'));
+    await waitFor(() => expect(mocks.activate).toHaveBeenCalledWith('qe-1', expect.objectContaining({
+      command: 'python3',
+      variables: code.variables,
+    })));
+  });
+
+  // KT-2212 (round 8) — a line waiting because a human refused its command
+  // from an agent in this project says why, and lifts the block only after an
+  // explicit confirmation; the card then reads what waits again.
+  it('says a human blocked the command and lifts the block after a confirmation', async () => {
+    const block = {
+      project_id: 'p1', binary: 'fastly', quick_exec_id: 'qe-0',
+      quick_exec_name: 'Old purge', refused_at: '2026-12-01T10:00:00Z',
+    };
+    mocks.pendingApprovals.mockResolvedValue([{ ...waiting, blocked: block }]);
+    mocks.lift.mockResolvedValue(true);
+    render(<QuickExecActivationCard card={card} />);
+    const note = await screen.findByTestId('qe-block-note');
+    expect(note.textContent).toContain('qeBlock.note:fastly/');
+    fireEvent.click(screen.getByText('qeBlock.lift'));
+    expect(mocks.lift).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('qeBlock.confirm:fastly'));
+    await waitFor(() => expect(mocks.lift).toHaveBeenCalledWith({
+      project_id: 'p1', binary: 'fastly', confirmed: true, proof: undefined,
+    }));
+    await waitFor(() => expect(mocks.pendingApprovals).toHaveBeenCalledTimes(2));
+    // Activating stays a separate act: nothing was activated.
+    expect(mocks.activate).not.toHaveBeenCalled();
+  });
+
   it('offers Activer / Refuser and activates the line the human read', async () => {
     render(<QuickExecActivationCard card={card} />);
     expect(await screen.findByText('qeActivation.title:Purge CDN/fastly')).toBeDefined();
@@ -95,6 +154,10 @@ describe('the room activation card', () => {
     await waitFor(() => expect(mocks.activate).toHaveBeenCalledWith('qe-1', {
       command: 'fastly',
       args: ['purge', '--key', '{{surrogate_key}}'],
+      variables: [],
+      project_id: null,
+      timeout_secs: 60,
+      output_format: 'text',
     }));
     expect(await screen.findByText('qeActivation.done:Purge CDN')).toBeDefined();
   });
@@ -116,12 +179,65 @@ describe('the room activation card', () => {
     expect(screen.getByTestId('thread-card-disclosure')).toHaveAttribute('aria-expanded', 'false');
   });
 
+  // KT-2212 (round 8 review, item 8) — « Refuser » says before the click which
+  // binary it blocks, as the server names it (behind wrappers); right after the
+  // refusal the card reads again and shows the block, with no page reload.
+  it('says what a refusal blocks before the click, and shows the block right after it', async () => {
+    const block = {
+      project_id: 'p1', binary: 'curl', quick_exec_id: 'qe-1',
+      quick_exec_name: 'Purge CDN', refused_at: '2026-12-05T10:00:00Z',
+    };
+    mocks.pendingApprovals
+      .mockResolvedValueOnce([{ ...waiting, refusal_blocks: 'curl' }])
+      .mockResolvedValue([{ ...waiting, refused: true, refusal_blocks: 'curl', blocked: block }]);
+    render(<QuickExecActivationCard card={card} />);
+    expect((await screen.findByTestId('qe-refuse-blocks')).textContent).toBe('qeActivation.refuseBlocks:curl');
+    fireEvent.click(screen.getByText('qeActivation.refuse'));
+    const note = await screen.findByTestId('qe-block-note');
+    expect(note.textContent).toContain('qeBlock.note:curl/');
+    expect(note).toBeVisible();
+    expect(screen.getByText('qeActivation.refused:Purge CDN')).toBeDefined();
+    expect(mocks.pendingApprovals).toHaveBeenCalledTimes(2);
+  });
+
+  // KT-2212 (round 11, item 2) — a stale line (its stored command is no
+  // longer accepted) is not an activation to give: the card says why and to
+  // edit the line, with neither « Activer » nor « Refuser ».
+  it('shows a stale agent line as needing an edit, with no Activer or Refuser', async () => {
+    const stale: QuickExec = { ...purge, agent_written: true, command: 'nice', args: ['curl', 'https://n.test'] };
+    mocks.list.mockResolvedValue([stale]);
+    mocks.pendingApprovals.mockResolvedValue([{
+      ...waiting, program: 'nice', stale: true, message: 'its stored command `nice` is no longer accepted',
+    }]);
+    render(<QuickExecActivationCard card={{ ...card, program: 'nice' }} />);
+    const box = await screen.findByTestId('qe-activation-stale');
+    expect(screen.getByTestId('qe-activation-card').textContent).toContain('qeActivation.staleTitle:Purge CDN');
+    expect(box.textContent).toContain('is no longer accepted');
+    expect(box.textContent).toContain('qeActivation.staleHint:Purge CDN');
+    expect(screen.queryByText('qeActivation.activate')).toBeNull();
+    expect(screen.queryByText('qeActivation.refuse')).toBeNull();
+    expect(screen.queryByTestId('qe-refuse-blocks')).toBeNull();
+  });
+
+  it('names no block before refusing a global line, whose refusal blocks nothing', async () => {
+    render(<QuickExecActivationCard card={card} />);
+    expect(await screen.findByText('qeActivation.refuse')).toBeDefined();
+    expect(screen.queryByTestId('qe-refuse-blocks')).toBeNull();
+  });
+
   it('records the refusal server-side, naming the line read, and keeps the Quick Exec inactive', async () => {
+    mocks.pendingApprovals
+      .mockResolvedValueOnce([waiting])
+      .mockResolvedValue([{ ...waiting, refused: true }]);
     render(<QuickExecActivationCard card={card} />);
     fireEvent.click(await screen.findByText('qeActivation.refuse'));
     await waitFor(() => expect(mocks.refuseActivation).toHaveBeenCalledWith('qe-1', {
       command: 'fastly',
       args: ['purge', '--key', '{{surrogate_key}}'],
+      variables: [],
+      project_id: null,
+      timeout_secs: 60,
+      output_format: 'text',
     }));
     expect(await screen.findByText('qeActivation.refused:Purge CDN')).toBeDefined();
     expect(mocks.activate).not.toHaveBeenCalled();
@@ -167,6 +283,10 @@ describe('the room activation card', () => {
     expect(mocks.activate).toHaveBeenCalledWith('qe-1', {
       command: 'fastly',
       args: ['purge', '--key', '{{surrogate_key}}'],
+      variables: [],
+      project_id: null,
+      timeout_secs: 60,
+      output_format: 'text',
     });
   });
 
@@ -201,10 +321,10 @@ describe('the room activation card', () => {
     expect(shownJoined).not.toBe(shownSplit);
     // What is sent is the vector the human was shown.
     fireEvent.click(screen.getByText('qeActivation.activate'));
-    await waitFor(() => expect(mocks.activate).toHaveBeenCalledWith('qe-1', {
+    await waitFor(() => expect(mocks.activate).toHaveBeenCalledWith('qe-1', expect.objectContaining({
       command: 'fastly',
       args: joined,
-    }));
+    })));
   });
 
   it('shows a Quick Exec that is already active as done, without a button', async () => {
@@ -221,6 +341,7 @@ const pendingPurge = {
   program: 'fastly',
   command: 'fastly',
   args: ['purge', '--key', '{{surrogate_key}}'],
+  exec: purge,
 };
 
 describe('the pending-activation notice', () => {
@@ -236,12 +357,37 @@ describe('the pending-activation notice', () => {
     await waitFor(() => expect(mocks.activate).toHaveBeenCalledWith('qe-1', {
       command: 'fastly',
       args: ['purge', '--key', '{{surrogate_key}}'],
+      variables: [],
+      project_id: null,
+      timeout_secs: 60,
+      output_format: 'text',
     }));
     expect(mocks.list).not.toHaveBeenCalled();
   });
 
+  // KT-2212 (round 11, item 2) — a stale line is listed with why, offers no
+  // activation, and « Tout activer » leaves it out (the server would refuse the
+  // whole batch with it), saying so.
+  it('lists a stale line without an activate button and leaves it out of « Tout activer »', async () => {
+    const staleExec: QuickExec = { ...purge, id: 'qe-stale', name: 'Old', command: 'timeout', args: ['30', 'curl'] };
+    const stale = {
+      ...pendingPurge, id: 'qe-stale', name: 'Old', program: 'timeout', command: 'timeout',
+      args: ['30', 'curl'], exec: staleExec, stale: 'its stored command `timeout` is no longer accepted',
+    };
+    const second = { ...pendingPurge, id: 'qe-2', name: 'Second', exec: { ...purge, id: 'qe-2', name: 'Second' } };
+    render(<PendingActivationNotice items={[pendingPurge, second, stale]} />);
+    const listed = screen.getByTestId('qe-pending-stale');
+    expect(listed.textContent).toContain('qeActivation.staleTitle:Old');
+    expect(listed.textContent).toContain('is no longer accepted');
+    expect(screen.queryByText('qeActivation.activateNamed:Old')).toBeNull();
+    // Two activatable lines: the stale one is not counted.
+    fireEvent.click(screen.getByText('qeActivateAll.button:2'));
+    expect(screen.getByTestId('qe-activate-all-skipped').textContent).toBe('qeActivateAll.skippedStale.one:1');
+    expect(screen.queryByText('qeActivateAll.title:3')).toBeNull();
+  });
+
   it('shows each argument with its boundaries in the notice too', () => {
-    render(<PendingActivationNotice items={[{ ...pendingPurge, args: ['purge --key', '{{id}}'] }]} />);
+    render(<PendingActivationNotice items={[{ ...pendingPurge, args: ['purge --key', '{{id}}'], exec: { ...pendingPurge.exec, args: ['purge --key', '{{id}}'] } }]} />);
     expect(screen.getByText("fastly 'purge --key' {{id}}")).toBeDefined();
     expect(screen.queryByText('fastly purge --key {{id}}')).toBeNull();
   });
@@ -270,6 +416,10 @@ describe('the pending-activation notice', () => {
     await waitFor(() => expect(mocks.activate).toHaveBeenCalledWith('qe-1', {
       command: 'fastly',
       args: ['purge', '--key', '{{surrogate_key}}'],
+      variables: [],
+      project_id: null,
+      timeout_secs: 60,
+      output_format: 'text',
     }));
     await waitFor(() => expect(onActivated).toHaveBeenCalled());
   });
@@ -324,6 +474,10 @@ describe('a Page / discussion action on an inactive Quick Exec', () => {
     await waitFor(() => expect(mocks.activate).toHaveBeenCalledWith('qe-1', {
       command: 'fastly',
       args: ['purge', '--key', '{{surrogate_key}}'],
+      variables: [],
+      project_id: null,
+      timeout_secs: 60,
+      output_format: 'text',
     }));
     expect(mocks.activate).toHaveBeenCalledTimes(1);
     expect((await screen.findByRole('alert')).textContent).toContain('a changé');

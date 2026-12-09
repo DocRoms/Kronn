@@ -125,15 +125,20 @@ pub async fn execute_collect_api_data_step(
             let saved_exec =
                 if source.quick_exec.is_none() && !source.quick_exec_id.trim().is_empty() {
                     let quick_exec_id = source.quick_exec_id.clone();
+                    let run_id = log_context.run_id.clone();
                     match state
                     .db
-                    .with_read_conn(move |conn| {
+                    .with_conn(move |conn| {
                         let exec = crate::db::quick_execs::get_quick_exec(conn, &quick_exec_id)?;
                         if let Some(exec) = &exec {
                             crate::core::repository_resources::ensure_quick_exec_execution_approved(
                                 conn, exec,
                             )
                             .map_err(anyhow::Error::msg)?;
+                            crate::api::quick_execs::refuse_saved_line_at_run(conn, exec)?;
+                            if let Some(run_id) = run_id.as_deref() {
+                                refuse_agent_line_changed_during_run(conn, exec, run_id)?;
+                            }
                         }
                         Ok(exec)
                     })
@@ -181,13 +186,8 @@ pub async fn execute_collect_api_data_step(
             // A saved Quick Exec awaiting a human's approval is refused here with
             // its own name and where to approve it, not as an anonymous step (KT-1398).
             if let Some(exec) = saved_exec.as_ref() {
-                if let Some((_, message)) = crate::core::inline_code::quick_exec_approval_needed(
-                    &exec.name,
-                    &exec.command,
-                    &exec.args,
-                    exec.unmodelled_args_approved == Some(true),
-                    exec.agent_written == Some(true),
-                ) {
+                if let Some((_, message)) = crate::core::inline_code::saved_quick_exec_waiting(exec)
+                {
                     return SourceResult::failed(
                         index,
                         source.alias.clone(),
@@ -198,6 +198,37 @@ pub async fn execute_collect_api_data_step(
                         ),
                     )
                     .with_kind(source_kind);
+                }
+            }
+            // An inline source a level approved (the step's grant) does not run
+            // while a human's block holds its binary in the run's project, even
+            // if the grant won a race with the block (KT-2212, round 10).
+            if let Some(inline) = source.quick_exec.as_ref() {
+                if step_approved_by_trust == Some(true) {
+                    let (command, project) = (inline.command.clone(), project_id.clone());
+                    let block = state
+                        .db
+                        .with_read_conn(move |conn| {
+                            crate::db::quick_execs::binary_block(conn, project.as_deref(), &command)
+                        })
+                        .await;
+                    let refusal = match block {
+                        Ok(None) => None,
+                        Ok(Some(block)) => Some(format!(
+                            "Source `{}` refusée : un humain a bloqué `{}` venant des agents dans ce \
+                             projet (refus de « {} »). Le niveau de confiance ne l'approuve plus ; un \
+                             humain doit approuver l'étape ou lever le blocage.",
+                            source.alias, block.binary, block.quick_exec_name
+                        )),
+                        Err(error) => Some(format!(
+                            "Source `{}` refusée : blocages illisibles ({error})",
+                            source.alias
+                        )),
+                    };
+                    if let Some(refusal) = refusal {
+                        return SourceResult::failed(index, source.alias, source.required, refusal)
+                            .with_kind(source_kind);
+                    }
                 }
             }
             let inline_exec = source.quick_exec;
@@ -244,7 +275,7 @@ pub async fn execute_collect_api_data_step(
                     approved_by_trust,
                 );
                 (
-                    super::exec_step::execute_exec_step_with_output_limit(
+                    super::exec_step::execute_quick_exec_line(
                         &child_step,
                         &workflow_allowlist,
                         &work_dir,
@@ -352,6 +383,42 @@ pub async fn execute_collect_api_data_step(
     finish(step, started, results)
 }
 
+/// KT-2212 — a run executes the Quick Exec it reads when its step starts (a
+/// saved Quick Exec is not pinned with the run, KT-1096). An agent's edit
+/// disables the workflows that use it, but a run already under way would still
+/// reach the edited line: under Trusted, a level approves it at once. So a line
+/// an agent wrote, saved after the run (or the root of its run tree) started,
+/// is refused in this run; the next run, enabled again by a human, reads it.
+fn refuse_agent_line_changed_during_run(
+    conn: &rusqlite::Connection,
+    exec: &crate::models::QuickExec,
+    run_id: &str,
+) -> anyhow::Result<()> {
+    if exec.agent_written != Some(true) {
+        return Ok(());
+    }
+    let mut started = None;
+    let mut next = Some(run_id.to_string());
+    // A sub-workflow or batch child starts after its parent: the root's start
+    // is the one its activation covered. Bounded, in case of a cycle.
+    for _ in 0..32 {
+        let Some(id) = next.take() else { break };
+        let Some(run) = crate::db::workflows::get_run(conn, &id)? else {
+            break;
+        };
+        started = Some(run.started_at);
+        next = run.parent_run_id;
+    }
+    if started.is_some_and(|started| exec.updated_at > started) {
+        anyhow::bail!(
+            "Quick Exec « {} » modifiée par un agent après le début de ce run : elle ne tourne pas \
+             dans ce run. Un humain relit la ligne et réactive le workflow ; le prochain run la lit.",
+            exec.name
+        );
+    }
+    Ok(())
+}
+
 /// The Exec step a command source runs as. KT-1492: an approval a trust level
 /// gave (the step's, for an inline source; the Quick Exec's, for a saved one)
 /// keeps the level's vault sandbox on the child, so the marker is carried over.
@@ -413,10 +480,13 @@ fn validate_sources(config: &crate::models::CollectApiDataConfig) -> Result<(), 
             if exec.command.trim().is_empty() {
                 return Err(format!("Collector Quick Exec `{alias}` has no command"));
             }
-            let command = exec.command.trim().to_ascii_lowercase();
-            if crate::core::quick_exec::DENIED_BINARIES.contains(&command.as_str()) {
+            // KT-2212: the rules of a saved Quick Exec's command (ASCII, no
+            // denied program, no wrapper or launcher: round 10).
+            if let Some(refusal) =
+                crate::api::quick_execs::quick_exec_command_refusal(&exec.command)
+            {
                 return Err(format!(
-                    "Collector Quick Exec `{alias}` cannot invoke a shell; select the CLI binary directly"
+                    "Collector Quick Exec `{alias}`: {refusal}; select the CLI binary directly"
                 ));
             }
             if exec.args.len() > 64 {

@@ -3294,6 +3294,133 @@ async fn artifact_import_drops_the_unmodelled_program_approval_it_carries() {
     );
 }
 
+/// KT-2212 (S-2, N-4) — an Artifact an agent imports (the MCP bridge's marker)
+/// brings its Quick Execs as the agent's lines, whatever the file says: marked
+/// agent-written, with no approval (a human's or a level's), waiting for a
+/// human; and the activation card goes to the agent's room, as for a Quick Exec
+/// the agent saves itself. The same import by a human keeps its lines the
+/// human's and posts no card.
+#[tokio::test]
+async fn an_artifact_an_agent_imports_brings_its_quick_execs_waiting_with_their_card() {
+    let (source, _) = workflow_portability_fixture().await;
+    let (_, exported) = get_json(
+        build_router_with_auth(source, false),
+        "/api/pages/page-portable/export",
+    )
+    .await;
+    let mut bundle = exported["data"].clone();
+    // The file claims a human wrote and approved the line, and a level too.
+    bundle["referenced_quick_execs"][0]["agent_written"] = serde_json::json!(false);
+    bundle["referenced_quick_execs"][0]["unmodelled_args_approved"] = serde_json::json!(true);
+    bundle["referenced_quick_execs"][0]["approved_by_trust"] = serde_json::json!(true);
+
+    async fn import(state: &AppState, bundle: &Value, agent_room: Option<&str>) -> Value {
+        // The production router: its auth middleware is what reads the marker.
+        let app = build_router_with_auth(state.clone(), true);
+        let mut request = serde_json::json!({
+            "content": bundle.to_string(), "approved_quick_exec_ids": ["qe-portable"]
+        });
+        let (_, preview) =
+            post_json(app.clone(), "/api/pages/import/preview", request.clone()).await;
+        assert_eq!(preview["data"]["can_import"], true, "{preview}");
+        request["preview_digest"] = preview["data"]["digest"].clone();
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri("/api/pages/import")
+            .header("content-type", "application/json");
+        if let Some(room) = agent_room {
+            builder = builder
+                .header("x-kronn-agent", "1")
+                .header("x-kronn-discussion", room);
+        }
+        let mut req = builder
+            .body(Body::from(serde_json::to_vec(&request).unwrap()))
+            .unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                45678,
+            ))));
+        let response = app.oneshot(req).await.unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+    async fn imported_lines(state: &AppState) -> (Vec<kronn::models::QuickExec>, i64) {
+        state
+            .db
+            .with_conn(|conn| {
+                let cards: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM messages WHERE discussion_id = 'room-a' \
+                     AND id LIKE 'qe-activation:%'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok((kronn::db::quick_execs::list_quick_execs(conn)?, cards))
+            })
+            .await
+            .unwrap()
+    }
+    async fn with_room() -> AppState {
+        let state = test_state();
+        state
+            .db
+            .with_conn(|conn| {
+                let now = chrono::Utc::now().to_rfc3339();
+                conn.execute(
+                    "INSERT INTO discussions(id, title, project_id, created_at, updated_at) \
+                     VALUES ('room-a', 'room-a', NULL, ?1, ?1)",
+                    [&now],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        state
+    }
+
+    // By an agent: the agent's line, unapproved, waiting, its card in the room.
+    let state = with_room().await;
+    let imported = import(&state, &bundle, Some("room-a")).await;
+    assert_eq!(imported["success"], true, "{imported}");
+    let (execs, cards) = imported_lines(&state).await;
+    assert_eq!(execs.len(), 1, "{execs:?}");
+    let line = &execs[0];
+    assert_eq!(line.agent_written, Some(true), "{line:?}");
+    assert_eq!(line.unmodelled_args_approved, None, "{line:?}");
+    assert_eq!(line.approved_by_trust, None, "{line:?}");
+    assert!(
+        kronn::core::inline_code::saved_quick_exec_waiting(line).is_some(),
+        "the line waits for a human: {line:?}"
+    );
+    assert_eq!(
+        cards, 1,
+        "the activation card is posted in the agent's room"
+    );
+
+    // By a human: the human's line, no card.
+    let state = with_room().await;
+    let imported = import(&state, &bundle, None).await;
+    assert_eq!(imported["success"], true, "{imported}");
+    let (execs, cards) = imported_lines(&state).await;
+    assert_eq!(execs[0].agent_written, None, "{:?}", execs[0]);
+    assert_eq!(execs[0].approved_by_trust, None, "{:?}", execs[0]);
+    assert!(kronn::core::inline_code::saved_quick_exec_waiting(&execs[0]).is_none());
+    assert_eq!(cards, 0);
+
+    // KT-2212 (round 6, S5) — a human's export of an agent's line, imported by
+    // a human: the file's mark is kept (a file adds the mark, never removes
+    // it), so the line is still the agent's and waits for an activation.
+    let mut marked = bundle.clone();
+    marked["referenced_quick_execs"][0]["agent_written"] = serde_json::json!(true);
+    let state = with_room().await;
+    let imported = import(&state, &marked, None).await;
+    assert_eq!(imported["success"], true, "{imported}");
+    let (execs, _) = imported_lines(&state).await;
+    assert_eq!(execs[0].agent_written, Some(true), "{:?}", execs[0]);
+    assert_eq!(execs[0].approved_by_trust, None, "{:?}", execs[0]);
+    assert!(kronn::core::inline_code::saved_quick_exec_waiting(&execs[0]).is_some());
+}
+
 #[tokio::test]
 async fn artifact_import_requires_each_new_command_to_be_approved_in_the_reviewed_digest() {
     let (source, _) = workflow_portability_fixture().await;
@@ -3303,9 +3430,9 @@ async fn artifact_import_requires_each_new_command_to_be_approved_in_the_reviewe
     )
     .await;
     let mut bundle = exported["data"].clone();
-    bundle["referenced_quick_execs"][0]["command"] = serde_json::json!("bash");
-    bundle["referenced_quick_execs"][0]["args"] =
-        serde_json::json!(["-c", "printf '%s' 'Équipe 🦀'"]);
+    // KT-2212: a bundled Quick Exec passes a create's checks, so no shell.
+    bundle["referenced_quick_execs"][0]["command"] = serde_json::json!("python3");
+    bundle["referenced_quick_execs"][0]["args"] = serde_json::json!(["-c", "print('Équipe 🦀')"]);
     let mut second = bundle["referenced_quick_execs"][0].clone();
     second["id"] = serde_json::json!("second-exec");
     bundle["referenced_quick_execs"]
@@ -3325,7 +3452,7 @@ async fn artifact_import_requires_each_new_command_to_be_approved_in_the_reviewe
         .iter()
         .find(|e| e["source_id"] == "qe-portable")
         .unwrap();
-    assert_eq!(exec["quick_exec"]["command"], "bash");
+    assert_eq!(exec["quick_exec"]["command"], "python3");
     assert_eq!(
         exec["quick_exec"]["args"],
         bundle["referenced_quick_execs"][0]["args"]
@@ -3371,7 +3498,7 @@ async fn artifact_import_requires_each_new_command_to_be_approved_in_the_reviewe
         assert_eq!(blocked["success"], false);
     }
     let mut altered = request.clone();
-    bundle["referenced_quick_execs"][0]["args"] = serde_json::json!(["-c", "echo changed"]);
+    bundle["referenced_quick_execs"][0]["args"] = serde_json::json!(["-c", "print('changed')"]);
     altered["content"] = serde_json::json!(bundle.to_string());
     let (_, blocked) = post_json(app.clone(), "/api/pages/import", altered).await;
     assert_eq!(
@@ -3391,9 +3518,12 @@ async fn artifact_import_requires_each_new_command_to_be_approved_in_the_reviewe
             );
             let execs = kronn::db::quick_execs::list_quick_execs(conn)?;
             assert_eq!(execs.len(), 2);
-            assert!(execs.iter().all(
-                |exec| exec.command == "bash" && exec.args == ["-c", "printf '%s' 'Équipe 🦀'"]
-            ));
+            assert!(
+                execs
+                    .iter()
+                    .all(|exec| exec.command == "python3"
+                        && exec.args == ["-c", "print('Équipe 🦀')"])
+            );
             Ok(())
         })
         .await

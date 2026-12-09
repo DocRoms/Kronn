@@ -137,6 +137,8 @@ mod ollama_model_catalog;
 mod orchestration_handoff_e2e;
 #[path = "power_guard_orphan.rs"]
 mod power_guard_orphan;
+#[path = "quick_exec_agent_activation.rs"]
+mod quick_exec_agent_activation;
 #[path = "real_agent_e2e.rs"]
 mod real_agent_e2e;
 #[path = "reasoning_effort_runtime.rs"]

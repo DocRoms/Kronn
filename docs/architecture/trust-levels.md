@@ -58,7 +58,7 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   agents its steps launch (the run is on the bridge token). A room that merely
   edits a workflow never takes that workflow's level: an agent in a room with no
   level, editing a Full workflow, gets no approval from it.
-  [src: file: backend/src/api/workflows.rs:2667-2682#approve_exec_steps_by_trust]
+  [src: file: backend/src/api/workflows.rs:2734-2749#approve_exec_steps_by_trust]
 - **Storage**: `trust_settings` (one row per scope, no row = inherit), the journal
   `trust_audit_log` (migrations 278 to 282, 306 and 312), and two marks on the objects a
   level approved: `quick_execs.approved_by_trust` and the step field
@@ -243,12 +243,21 @@ It has three states (`trust_sandbox::VaultProtection`):
 | State | When | What a level-granted command does |
 |---|---|---|
 | **Active** | the setting is on and the host has `sandbox-exec` or `bwrap` | runs under the sandbox above |
-| **Disabled** | the owner set `protect_vault_from_agents = false` (restart Kronn) | runs unconfined, as the owner chose |
-| **Unavailable** | the setting is on but the host has no sandbox (Windows, no `bwrap`, a container that forbids user namespaces) | runs unconfined |
+| **Disabled** | the owner set `protect_vault_from_agents = false` (restart Kronn) | runs unconfined, as the owner chose; an agent's Quick Exec line waits for a human |
+| **Unavailable** | the setting is on but the host has no sandbox (Windows, no `bwrap`, a container that forbids user namespaces) | runs unconfined; an agent's Quick Exec line waits for a human |
 
-A missing sandbox **refuses nothing**: Trusted and Full access can be chosen, and
-every gate, launch and validation works as it does under Standard, minus the
-vault protection. What changes is what the human is told. `GET /api/trust`
+A missing sandbox **refuses nothing**, with one exception: Trusted and Full access
+can be chosen, and every gate, launch and validation works as it does under
+Standard, minus the vault protection. The exception is a Quick Exec line an agent
+saved (KT-2212, owner decision of 2026-12-03): with no sandbox active, a level
+does not approve it, and it waits for a human activation as under Standard
+[src: file: backend/src/api/quick_execs.rs:155]. A line a level approved while
+the sandbox was active is refused at run time once it is gone, on every path that
+runs a saved Quick Exec (`/run`, CollectApiData, readiness, background jobs)
+[src: file: backend/src/core/inline_code.rs:395#saved_quick_exec_waiting]; a
+human activation makes it usable again. See
+[agent-secret-boundary.md §4.6b](../design/agent-secret-boundary.md). What changes
+otherwise is what the human is told. `GET /api/trust`
 returns `sandbox` (`available`, `reason`, `protect_vault`, `protected`,
 `missing`). The level control shows "Kronn vault protection is unavailable on this
 machine (no sandbox-exec or bubblewrap)" (or "turned off in the config"), the risk
@@ -629,7 +638,7 @@ the level now in force for the room or workflow it came from (`effective` on the
 origin the journal stores), and when that level no longer grants it the approval
 is removed from the object (a Quick Exec's, a step's, a scope grant is revoked) and
 a `withdrawn` line names it in the journal, shown in Settings › Trust levels.
-[src: file: backend/src/db/trust.rs:1849-1945#withdraw]
+[src: file: backend/src/db/trust.rs:1886-1982#withdraw]
 
 - A grant is judged by its **origin**, not by the scope that first gave it. The
   room badge writes an explicit Standard: a grant the room got from the instance

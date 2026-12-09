@@ -220,6 +220,9 @@ pub enum ApiErrorCode {
     /// An Isolated launch whose worktrees have no commit to start from (no git
     /// repository, no commit, an unknown base): the screen words it (KT-2270).
     IsolatedBaseUnresolved,
+    /// The row changed between the screen's read and its save (an agent's
+    /// edit, an activation, a level's withdrawal): reload it (KT-2212).
+    ChangedMeanwhile,
 }
 
 impl ApiErrorCode {
@@ -250,6 +253,7 @@ impl ApiErrorCode {
             ApiErrorCode::BatchChildTaskExecution => "batch_child_task_execution",
             ApiErrorCode::BatchChildCheckoutHeld => "batch_child_checkout_held",
             ApiErrorCode::IsolatedBaseUnresolved => "isolated_base_unresolved",
+            ApiErrorCode::ChangedMeanwhile => "changed_meanwhile",
         }
     }
 }
@@ -275,6 +279,11 @@ pub struct ApiResponse<T: Serialize> {
     /// Omitted for every other response.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readiness: Option<WorkflowReadiness>,
+    /// The id of the object an error is about, when the request named several
+    /// (KT-2212: the line a batch activation stopped on), so the client names
+    /// it as the human read it. Never part of `error`. Omitted when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_subject: Option<String>,
     /// What an import left to configure about connections (KT-2203), the
     /// structured form of the notice's sentences. Omitted when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -291,6 +300,7 @@ impl<T: Serialize> ApiResponse<T> {
             error_params: std::collections::BTreeMap::new(),
             notice: None,
             readiness: None,
+            error_subject: None,
             connection_notes: Vec::new(),
         }
     }
@@ -304,6 +314,7 @@ impl<T: Serialize> ApiResponse<T> {
             error_params: std::collections::BTreeMap::new(),
             notice: None,
             readiness: None,
+            error_subject: None,
             connection_notes: Vec::new(),
         }
     }
@@ -319,6 +330,7 @@ impl<T: Serialize> ApiResponse<T> {
             error_params: std::collections::BTreeMap::new(),
             notice: None,
             readiness: None,
+            error_subject: None,
             connection_notes: Vec::new(),
         }
     }
@@ -332,6 +344,12 @@ impl<T: Serialize> ApiResponse<T> {
     /// The same response with a notice for whoever made the write.
     pub fn with_notice(mut self, notice: Option<String>) -> Self {
         self.notice = notice;
+        self
+    }
+
+    /// The same response naming the object its error is about.
+    pub fn with_error_subject(mut self, subject: impl Into<String>) -> Self {
+        self.error_subject = Some(subject.into());
         self
     }
 

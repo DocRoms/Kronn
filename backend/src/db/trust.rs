@@ -1727,9 +1727,11 @@ pub fn level_grants(
 ) -> Result<Option<EffectiveTrust>> {
     // An agent whose launch names no room, run or workflow (a host CLI seen by
     // its marker alone) is judged by nothing it was held to: never granted.
-    if origin.discussion_ids.is_empty()
-        && origin.workflow_run_id.is_none()
-        && origin.workflow_id.is_none()
+    // An empty id is no id (KT-2212, round 8), as `origin_project` reads it.
+    let absent = |id: &Option<String>| id.as_deref().is_none_or(str::is_empty);
+    if origin.discussion_ids.iter().all(String::is_empty)
+        && absent(&origin.workflow_run_id)
+        && absent(&origin.workflow_id)
     {
         return Ok(None);
     }
@@ -1802,6 +1804,40 @@ pub fn grant_and_write(
         return Ok(false);
     }
     write(&tx)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// [`grant_and_write`] with the gate's own re-check (KT-2212, round 7, D7),
+/// in one IMMEDIATE transaction: `still` reads, on that transaction, whether
+/// the object may still be approved by a level at all (for a Quick Exec line:
+/// the origin's project and the human refusals). When it may not, nothing is
+/// granted or journalled and `write` runs with `false` (the object is saved
+/// without the level's approval). Otherwise the level is consulted as
+/// [`grant_and_write`] does, and `write` runs with `true`. A decision a human
+/// committed between the gate's first read and this write is therefore seen.
+#[allow(clippy::too_many_arguments)]
+pub fn grant_or_hold_and_write(
+    conn: &Connection,
+    origin: &TrustOrigin,
+    approval: TrustApproval,
+    subject: &str,
+    project_id: Option<&str>,
+    object: TrustObject,
+    still: impl FnOnce(&Connection) -> Result<bool>,
+    write: impl FnOnce(&Connection, bool) -> Result<()>,
+) -> Result<bool> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    if !still(&tx)? {
+        write(&tx, false)?;
+        tx.commit()?;
+        return Ok(true);
+    }
+    let granted = grant(&tx, origin, approval, subject, project_id, Some(object))?;
+    if granted.is_none() {
+        return Ok(false);
+    }
+    write(&tx, true)?;
     tx.commit()?;
     Ok(true)
 }
@@ -1953,6 +1989,92 @@ pub fn withdraw(conn: &Connection, by: &str) -> Result<Vec<Withdrawn>> {
     Ok(withdrawn)
 }
 
+/// A human's decision takes back what a level approved of one object
+/// (KT-2212, round 8: a refused Quick Exec line, or a line running a binary a
+/// human just blocked), whatever the level in force: its approval is removed
+/// (an object a human approved since keeps it: [`take_back`]), each active
+/// grant of it stops being active, and a `withdrawn` line names `why`.
+/// Returns how many active grants were withdrawn.
+pub fn withdraw_object(conn: &Connection, object: &TrustObject, why: &str) -> Result<usize> {
+    take_back(conn, object.kind, &object.id, object.reference.as_deref())?;
+    let mut statement = conn.prepare(
+        "SELECT id, approval, subject, level, source, source_id, discussion_id, workflow_id, \
+                project_id, discussion_ids, workflow_run_id \
+         FROM trust_audit_log \
+         WHERE event = 'grant' AND active = 1 \
+           AND object_kind = ?1 AND object_id = ?2 AND object_ref IS ?3 \
+         ORDER BY at, rowid",
+    )?;
+    let grants: Vec<ActiveGrant> = statement
+        .query_map(
+            rusqlite::params![object.kind, object.id, object.reference],
+            |row| {
+                Ok(ActiveGrant {
+                    log_id: row.get(0)?,
+                    approval: row.get(1)?,
+                    kind: Some(object.kind.to_owned()),
+                    object_id: Some(object.id.clone()),
+                    reference: object.reference.clone(),
+                    subject: row.get(2)?,
+                    level: row.get(3)?,
+                    source: row.get(4)?,
+                    source_id: row.get(5)?,
+                    discussion_id: row.get(6)?,
+                    workflow_id: row.get(7)?,
+                    project_id: row.get(8)?,
+                    discussion_ids: row.get(9)?,
+                    workflow_run_id: row.get(10)?,
+                })
+            },
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    drop(statement);
+    for grant in &grants {
+        conn.execute(
+            "UPDATE trust_audit_log SET active = 0 WHERE id = ?1",
+            [&grant.log_id],
+        )?;
+        let origin = TrustOrigin {
+            discussion_ids: grant.rooms(),
+            workflow_run_id: grant.workflow_run_id.clone(),
+            workflow_id: grant.workflow_id.clone(),
+            project_id: grant.project_id.clone(),
+        };
+        journal(
+            conn,
+            Entry {
+                event: "withdrawn",
+                approval: grant.approval.as_deref().and_then(TrustApproval::parse),
+                level: TrustLevel::parse(&grant.level).unwrap_or_default(),
+                source: TrustScope::parse(&grant.source).unwrap_or(TrustScope::Instance),
+                source_id: grant.source_id.as_deref(),
+                origin: &origin,
+                subject: &grant.subject,
+                detail: &format!("withdrawn: {why}"),
+                object: Some(object),
+                active: false,
+                agent: None,
+                facts: None,
+            },
+        )?;
+    }
+    Ok(grants.len())
+}
+
+/// Whether the journal holds an active level grant of `object`: what lowering
+/// a level withdraws. A backup carries no journal, so a restored row's level
+/// mark is kept only when this instance still holds its grant (KT-2212, round
+/// 12); a mark with no grant would outlive every lowered level.
+pub fn has_active_grant(conn: &Connection, object: &TrustObject) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM trust_audit_log \
+         WHERE event = 'grant' AND active = 1 \
+           AND object_kind = ?1 AND object_id = ?2 AND object_ref IS ?3)",
+        rusqlite::params![object.kind, object.id, object.reference],
+        |row| row.get(0),
+    )?)
+}
+
 fn static_kind(kind: &str) -> Option<&'static str> {
     [
         TrustObject::QUICK_EXEC,
@@ -1973,10 +2095,12 @@ fn take_back(
 ) -> Result<()> {
     match kind {
         TrustObject::QUICK_EXEC => {
+            // A new `updated_at`: a form that read the approved line sees a
+            // newer version and reloads it (KT-2212).
             conn.execute(
-                "UPDATE quick_execs SET unmodelled_args_approved = 0, approved_by_trust = 0 \
-                 WHERE id = ?1 AND approved_by_trust = 1",
-                [object_id],
+                "UPDATE quick_execs SET unmodelled_args_approved = 0, approved_by_trust = 0, \
+                 updated_at = ?2 WHERE id = ?1 AND approved_by_trust = 1",
+                rusqlite::params![object_id, chrono::Utc::now().to_rfc3339()],
             )?;
         }
         TrustObject::WORKFLOW_STEP => {

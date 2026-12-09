@@ -13,6 +13,7 @@ import type { TrustAuditEntry, TrustOverview } from '../../types/generated';
 import { AccessLevelControl } from '../AccessLevel';
 import { TRUST_PROOF_SECTION, TRUST_SETTINGS_SECTION, TrustSectionLink } from '../TrustLevel';
 import { AccessMigrationCard } from './AccessMigrationCard';
+import { QuickExecBlocksList } from './QuickExecBlocksList';
 import './AccessSettings.css';
 
 const CHANGED = 'kronn:trust-changed';
@@ -77,6 +78,7 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
         <div className="access-default-control">
           <AccessLevelControl target={{ scope: 'instance' }} toast={toast} />
         </div>
+        <QuickExecBlocksList />
         <h4 className="access-journal-title">{t('trust.audit.title')}</h4>
         {audit.length === 0 ? (
           <p className="set-meta" data-testid="trust-audit-empty">{t('trust.audit.empty')}</p>

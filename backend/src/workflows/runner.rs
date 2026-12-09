@@ -3301,7 +3301,9 @@ async fn execute_run_body(
                     // The run-time guard mirrors the save-time validator
                     // for defence in depth (a workflow loaded from a
                     // hand-edited JSON could carry a stale Exec step).
-                    super::exec_step::execute_exec_step_for_project(
+                    super::exec_step::execute_workflow_exec_step(
+                        &state.db,
+                        &workflow.id,
                         step,
                         &workflow.exec_allowlist,
                         &work_dir,
@@ -3340,19 +3342,29 @@ async fn execute_run_body(
                     super::json_data_step::execute_json_data_step(step).await
                 }
                 StepType::CollectApiData => {
-                    let api_caller =
-                        crate::core::api_access::workflow_caller(&state, workflow).await;
-                    super::collect_api_data_step::execute_collect_api_data_step(
-                        step,
-                        workflow.project_id.as_deref(),
-                        &state,
-                        &ctx,
-                        super::api_call_executor::ApiCallLogContext::workflow_step(run.id.clone()),
-                        &workflow.exec_allowlist,
-                        &work_dir,
-                        &api_caller,
-                    )
-                    .await
+                    // KT-2212 round 11: a stale inline source never runs, and a
+                    // level's approval of its step is withdrawn.
+                    if let Some(refusal) =
+                        super::exec_step::hold_stale_step(&state.db, &workflow.id, step).await
+                    {
+                        super::exec_step::refused_outcome(step, refusal)
+                    } else {
+                        let api_caller =
+                            crate::core::api_access::workflow_caller(&state, workflow).await;
+                        super::collect_api_data_step::execute_collect_api_data_step(
+                            step,
+                            workflow.project_id.as_deref(),
+                            &state,
+                            &ctx,
+                            super::api_call_executor::ApiCallLogContext::workflow_step(
+                                run.id.clone(),
+                            ),
+                            &workflow.exec_allowlist,
+                            &work_dir,
+                            &api_caller,
+                        )
+                        .await
+                    }
                 }
                 StepType::TransformData => {
                     super::transform_data_step::execute_transform_data_step(step, &ctx).await
@@ -4411,7 +4423,9 @@ async fn execute_run_body(
                 StepType::Exec => {
                     // Exec in rollback is allowed (e.g. `make revert`
                     // as a compensation step). Same allowlist enforced.
-                    super::exec_step::execute_exec_step_for_project(
+                    super::exec_step::execute_workflow_exec_step(
+                        &state.db,
+                        &workflow.id,
                         rb_step,
                         &workflow.exec_allowlist,
                         &work_dir,
@@ -4450,19 +4464,27 @@ async fn execute_run_body(
                     super::json_data_step::execute_json_data_step(rb_step).await
                 }
                 StepType::CollectApiData => {
-                    let api_caller =
-                        crate::core::api_access::workflow_caller(&state, workflow).await;
-                    super::collect_api_data_step::execute_collect_api_data_step(
-                        rb_step,
-                        workflow.project_id.as_deref(),
-                        &state,
-                        &ctx,
-                        super::api_call_executor::ApiCallLogContext::workflow_step(run.id.clone()),
-                        &workflow.exec_allowlist,
-                        &work_dir,
-                        &api_caller,
-                    )
-                    .await
+                    if let Some(refusal) =
+                        super::exec_step::hold_stale_step(&state.db, &workflow.id, rb_step).await
+                    {
+                        super::exec_step::refused_outcome(rb_step, refusal)
+                    } else {
+                        let api_caller =
+                            crate::core::api_access::workflow_caller(&state, workflow).await;
+                        super::collect_api_data_step::execute_collect_api_data_step(
+                            rb_step,
+                            workflow.project_id.as_deref(),
+                            &state,
+                            &ctx,
+                            super::api_call_executor::ApiCallLogContext::workflow_step(
+                                run.id.clone(),
+                            ),
+                            &workflow.exec_allowlist,
+                            &work_dir,
+                            &api_caller,
+                        )
+                        .await
+                    }
                 }
                 StepType::TransformData => {
                     super::transform_data_step::execute_transform_data_step(rb_step, &ctx).await

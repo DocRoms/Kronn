@@ -645,7 +645,8 @@ fn build_tool_catalogue() -> Vec<Value> {
                 "name": "qe_list",
                 "description": "List saved Quick Execs — the commands this instance can run \
                                 for you. Pass one's id to agent_job_start; there is no other \
-                                way to learn it.",
+                                way to learn it. One marked `stale` cannot run until you fix \
+                                it with qe_update.",
                 "parameters": { "type": "object", "properties": {}, "required": [] },
             },
         }),
@@ -896,8 +897,9 @@ fn build_tool_catalogue() -> Vec<Value> {
                 "name": "qe_create_draft",
                 "description": "Save a new Quick Exec: one command, its argv, its \
                                 timeout. No shell — no pipes, no redirection, no \
-                                globbing. Shape and the argv rules: \
-                                tool_manual({tool: \"qe_create_draft\"}).",
+                                globbing. Run a package script as `pnpm run <script>`: \
+                                a shorthand (`pnpm build`) waits for a human. Shape and \
+                                the argv rules: tool_manual({tool: \"qe_create_draft\"}).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -2239,17 +2241,28 @@ impl ToolExecutor for KronnToolExecutor {
                 unwrap_api(call, res.success, res.data, res.error)
             }
             "qe_create_draft" => {
-                let request = match serde_json::from_value::<crate::models::CreateQuickExecRequest>(
-                    call.arguments.clone(),
-                ) {
+                let mut request = match serde_json::from_value::<
+                    crate::models::CreateQuickExecRequest,
+                >(call.arguments.clone())
+                {
                     Ok(request) => request,
                     Err(error) => return fail(call, format!("invalid Quick Exec: {error}")),
                 };
-                let Json(res) = crate::api::quick_execs::create_as_in(
+                // KT-2212 (X1): this room's project, never another one or global.
+                let project_id = self.effective_project_id().await;
+                if let Err(error) = crate::api::quick_execs::confine_to_agent_project(
+                    project_id.as_deref(),
+                    &mut request.project_id,
+                ) {
+                    return fail(call, error);
+                }
+                let mut origin = self.trust_origin();
+                origin.project_id = project_id;
+                let Json(res) = crate::api::quick_execs::create_as_by(
                     self.state.clone(),
                     request,
-                    true,
-                    self.trust_origin(),
+                    Some(self.actor_id.clone()),
+                    origin,
                 )
                 .await;
                 if let Some(item) = &res.data {
@@ -2288,16 +2301,30 @@ impl ToolExecutor for KronnToolExecutor {
                         "Quick Exec is not available in this discussion's scope — call qe_list again",
                     );
                 };
-                let merged = match merged_definition(&existing, &call.arguments) {
-                    Ok(merged) => merged,
-                    Err(error) => return fail(call, format!("invalid Quick Exec: {error}")),
-                };
-                let Json(res) = crate::api::quick_execs::update_as_in(
+                let mut merged: crate::models::CreateQuickExecRequest =
+                    match merged_definition(&existing, &call.arguments) {
+                        Ok(merged) => merged,
+                        Err(error) => return fail(call, format!("invalid Quick Exec: {error}")),
+                    };
+                // KT-2212 (X1): an agent edits its own project's lines only (a
+                // global line runs in every project), and never moves one.
+                if let Err(error) = crate::api::quick_execs::confine_agent_update(
+                    project_id.as_deref(),
+                    &existing,
+                    &mut merged.project_id,
+                ) {
+                    return fail(call, error);
+                }
+                let mut origin = self.trust_origin();
+                origin.project_id = project_id;
+                // An agent's edit: the line waits again and the workflows that
+                // use this Quick Exec lose their activation (KT-2212).
+                let Json(res) = crate::api::quick_execs::update_as_by(
                     self.state.clone(),
                     existing.id.clone(),
                     merged,
-                    true,
-                    self.trust_origin(),
+                    Some(self.actor_id.clone()),
+                    origin,
                 )
                 .await;
                 if let Some(item) = &res.data {
@@ -5053,8 +5080,10 @@ fn compact_quick_prompts(
 
 /// The Quick Execs this discussion could actually start, compacted.
 ///
-/// Filtered on exactly the rule `start_background_job` enforces: an id shown
-/// here and refused there would be worse than not listing it. The command is
+/// Filtered on the project rule `start_background_job` enforces: an id shown
+/// here and refused there would be worse than not listing it. A stale line (a
+/// command the save rules now refuse) is the exception: listed with a `stale`
+/// marker, since `qe_update` is how it gets fixed (KT-2212 round 14). The command is
 /// carried because a Quick Exec is often saved without a description, and its
 /// name alone does not say what running it would do.
 fn compact_quick_execs(
@@ -5074,7 +5103,7 @@ fn compact_quick_execs(
             }
         })
         .map(|quick| {
-            json!({
+            let mut listed = json!({
                 "id": quick.id,
                 "name": quick.name,
                 "does": brief(&json!(quick.description), 140),
@@ -5085,7 +5114,17 @@ fn compact_quick_execs(
                     .filter(|variable| variable.required)
                     .map(|variable| variable.name.clone())
                     .collect::<Vec<_>>(),
-            })
+            });
+            // KT-2212 round 14 (N1): a stored command the save rules now
+            // refuse never runs (`agent_jobs::quick_exec_job_refusal`), yet it
+            // is listed, marked, so an agent can fix it with `qe_update`.
+            if let Some(refusal) = crate::api::quick_execs::stale_quick_exec_refusal(quick) {
+                listed["stale"] = json!(format!(
+                    "Cannot run until edited (qe_update): {}",
+                    brief(&json!(refusal), 240)
+                ));
+            }
+            listed
         })
         .collect();
     json!({ "quick_execs": list })
@@ -6410,6 +6449,26 @@ mod tests {
             .filter_map(|quick| quick["id"].as_str())
             .collect();
         assert_eq!(general_ids, vec!["global"]);
+    }
+
+    /// KT-2212 round 14 (N1): a stale line (a stored command the save rules
+    /// now refuse, here `rtk`) is listed with a `stale` marker that says it
+    /// cannot run until edited, so an HTTP agent can fix it with `qe_update`;
+    /// a live line carries no marker.
+    #[test]
+    fn a_stale_quick_exec_is_listed_marked_for_an_edit() {
+        let mut stale = saved_exec("stale", Some("project-a"));
+        stale.command = "rtk".into();
+        let saved = [saved_exec("live", Some("project-a")), stale];
+        let listed = compact_quick_execs(&saved, Some("project-a"), false);
+        let items = listed["quick_execs"].as_array().unwrap();
+        assert_eq!(items.len(), 2, "{listed}");
+        assert!(items[0].get("stale").is_none(), "{listed}");
+        let marker = items[1]["stale"].as_str().unwrap_or_default();
+        assert!(
+            marker.starts_with("Cannot run until edited (qe_update)"),
+            "{marker}"
+        );
     }
 
     #[test]

@@ -1174,6 +1174,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "317_repository_bundle_imports",
         include_str!("sql/317_repository_bundle_imports.sql"),
     ),
+    (
+        "318_quick_exec_binary_blocks",
+        include_str!("sql/318_quick_exec_binary_blocks.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

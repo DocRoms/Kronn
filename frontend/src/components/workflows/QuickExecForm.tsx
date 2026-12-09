@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, Save, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
 import { userError } from '../../lib/userError';
+import { trust as trustApi } from '../../lib/api';
 import { UnmodelledApproval } from './UnmodelledApproval';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { QE_CHANGED_MEANWHILE_CODE, sameQuickExecVersion } from '../../lib/quickExecActivation';
 import type {
   CollectQuickExecOutputFormat,
   CreateQuickExecRequest,
@@ -16,7 +19,27 @@ interface QuickExecFormProps {
   projects: Project[];
   onSave: (request: CreateQuickExecRequest) => Promise<void> | void;
   onCancel: () => void;
+  /** KT-2212 — the server refused the save because the line changed since
+   *  this form read it: reload it, and the form shows the line as it is now. */
+  onStale?: () => void;
 }
+
+/** What a Quick Exec runs, as one comparable key: the program, its argv, its
+ *  variables, project, timeout and output (the server's execution digest). */
+function runKey(run: {
+  command: string;
+  args: string[];
+  variables: PromptVariable[];
+  project_id: string | null;
+  timeout_secs: number;
+  output_format: CollectQuickExecOutputFormat;
+}): string {
+  return JSON.stringify([
+    run.command.trim(), run.args, run.variables, run.project_id ?? null, run.timeout_secs, run.output_format,
+  ]);
+}
+
+const savedRunKey = (exec: QuickExec | undefined) => exec ? runKey(exec) : null;
 
 const blankVariable = (): PromptVariable => ({
   name: '',
@@ -30,7 +53,7 @@ const blankVariable = (): PromptVariable => ({
   allow_manual_override: false,
 });
 
-export function QuickExecForm({ editExec, projects, onSave, onCancel }: QuickExecFormProps) {
+export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }: QuickExecFormProps) {
   const { t } = useT();
   const [name, setName] = useState(editExec?.name ?? '');
   const [icon, setIcon] = useState(editExec?.icon ?? '⌘');
@@ -38,7 +61,20 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel }: QuickExe
   const [projectId, setProjectId] = useState(editExec?.project_id ?? '');
   const [command, setCommand] = useState(editExec?.command ?? '');
   const [args, setArgs] = useState(editExec?.args.join('\n') ?? '');
-  const [unmodelledApproved, setUnmodelledApproved] = useState(editExec?.unmodelled_args_approved === true);
+  // KT-2212 — a line a trust level approved is not one the human approved: the
+  // box starts unticked, and ticking it is the human's own activation, which
+  // the server asks the strong proof for. While the form runs exactly what
+  // the level approved, the save keeps the level's mark (see `levelKept`).
+  const levelApproved = editExec?.approved_by_trust === true;
+  const agentWritten = editExec?.agent_written === true;
+  const [unmodelledApproved, setUnmodelledApprovedRaw] = useState(
+    editExec?.unmodelled_args_approved === true && !levelApproved,
+  );
+  // KT-2212 (round 5) — the run an agent's code was activated for: the saved
+  // one, or the one shown when the human ticked the box. The tick covers that
+  // run only, judged on the values the save would send (an argument the form
+  // cannot keep, a trimmed variable…), never on which field was typed in.
+  const [tickedFor, setTickedFor] = useState<string | null>(savedRunKey(editExec));
   const [timeout, setTimeoutValue] = useState(editExec?.timeout_secs ?? 60);
   const [outputFormat, setOutputFormat] = useState<CollectQuickExecOutputFormat>(
     editExec?.output_format ?? 'json',
@@ -47,6 +83,71 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel }: QuickExe
   const [saving, setSaving] = useState(false);
   // The save error is shown in place: a refusal carries the fix (KT-1017).
   const [saveError, setSaveError] = useState<string | null>(null);
+  // KT-2212 — the version of the line this form shows. A newer one (reloaded
+  // after a « changed meanwhile » refusal, or a level's withdrawal that changed
+  // its approvals) replaces every field, so the human reads, and saves, the
+  // line as it is now; the refusal stays shown.
+  const [loaded, setLoaded] = useState(editExec);
+  const [reloaded, setReloaded] = useState(false);
+  if (editExec && loaded && editExec.id === loaded.id && !sameQuickExecVersion(editExec, loaded)) {
+    setLoaded(editExec);
+    setName(editExec.name);
+    setIcon(editExec.icon);
+    setDescription(editExec.description ?? '');
+    setProjectId(editExec.project_id ?? '');
+    setCommand(editExec.command);
+    setArgs(editExec.args.join('\n'));
+    setUnmodelledApprovedRaw(editExec.unmodelled_args_approved === true && editExec.approved_by_trust !== true);
+    setTickedFor(savedRunKey(editExec));
+    setTimeoutValue(editExec.timeout_secs);
+    setOutputFormat(editExec.output_format);
+    setVariables(editExec.variables);
+    setReloaded(true);
+  }
+  // Whether the vault sandbox is active now: without it, a level's approval
+  // does not run the line, which waits for a human (KT-2212). Read only for a
+  // line a level approved; unknown (null) keeps the level's note.
+  const [sandboxActive, setSandboxActive] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!levelApproved) return;
+    let live = true;
+    Promise.resolve()
+      .then(() => trustApi.overview())
+      .then(overview => { if (live) setSandboxActive(overview?.sandbox.protected ?? null); })
+      .catch(() => { if (live) setSandboxActive(null); });
+    return () => { live = false; };
+  }, [levelApproved]);
+
+  const argList = args.split('\n').filter(argument => argument.length > 0);
+  const savedVariables = variables
+    .filter(variable => variable.name.trim())
+    .map(variable => ({
+      ...variable,
+      name: variable.name.trim(),
+      label: variable.label.trim() || variable.name.trim(),
+    }));
+  const savedTimeout = Math.max(1, Math.min(1800, timeout));
+  // What the save would run, as the server will store it.
+  const shownRun = runKey({
+    command,
+    args: argList,
+    variables: savedVariables,
+    project_id: projectId || null,
+    timeout_secs: savedTimeout,
+    output_format: outputFormat,
+  });
+  // The execution the level approved, unchanged (the server's `same_execution`):
+  // saving it keeps the level's approval, never turns it into the human's.
+  // With no vault sandbox active the level's mark runs nothing: the box is
+  // shown instead, and ticking it is the human's activation (with the proof).
+  const levelKept = !!editExec && levelApproved && shownRun === savedRunKey(editExec)
+    && sandboxActive !== false;
+  // An agent's code stays activated only for the run the tick was given for.
+  const ticked = unmodelledApproved && (!agentWritten || shownRun === tickedFor);
+  const setUnmodelledApproved = (value: boolean) => {
+    setUnmodelledApprovedRaw(value);
+    setTickedFor(shownRun);
+  };
 
   const save = async () => {
     if (!name.trim() || !command.trim() || saving) return;
@@ -59,20 +160,27 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel }: QuickExe
         description: description.trim(),
         project_id: projectId || null,
         command: command.trim(),
-        args: args.split('\n').filter(argument => argument.length > 0),
-        unmodelled_args_approved: unmodelledApproved || undefined,
-        timeout_secs: Math.max(1, Math.min(1800, timeout)),
+        args: argList,
+        // Only the box the human saw and ticked: a line the level approved
+        // shows none, and the server keeps the level's mark on it whatever
+        // this says (KT-2212) — the form never echoes an approval it did not ask.
+        unmodelled_args_approved: (!levelKept && ticked) || undefined,
+        timeout_secs: savedTimeout,
         output_format: outputFormat,
-        variables: variables
-          .filter(variable => variable.name.trim())
-          .map(variable => ({
-            ...variable,
-            name: variable.name.trim(),
-            label: variable.label.trim() || variable.name.trim(),
-          })),
+        variables: savedVariables,
+        // What this form read: the server refuses the save if the line changed
+        // since (an agent's edit, an activation, a level's withdrawal).
+        read: editExec ? {
+          updated_at: editExec.updated_at,
+          unmodelled_args_approved: editExec.unmodelled_args_approved ?? undefined,
+          approved_by_trust: editExec.approved_by_trust ?? undefined,
+          agent_written: editExec.agent_written ?? undefined,
+        } : undefined,
       });
     } catch (error) {
       setSaveError(userError(error));
+      // The server's code for a save computed from a stale read: reload.
+      if (error instanceof ApiRequestError && error.code === QE_CHANGED_MEANWHILE_CODE) onStale?.();
     } finally {
       setSaving(false);
     }
@@ -133,15 +241,31 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel }: QuickExe
             placeholder={t('qe.argsPlaceholder')}
           />
           <small>{t('qe.argsHint')}</small>
-          <UnmodelledApproval
-            command={command}
-            args={args.split('\n').filter(argument => argument.length > 0)}
-            agentWritten={editExec?.agent_written === true
-              && command === editExec.command
-              && args === editExec.args.join('\n')}
-            approved={unmodelledApproved}
-            onChange={setUnmodelledApproved}
-          />
+          {levelKept ? (
+            <p className="wf-unmodelled-block" data-approved="level" data-testid="qe-level-approved">
+              <ShieldCheck size={13} aria-hidden="true" />{' '}
+              {t('qe.levelApproved')}
+            </p>
+          ) : (
+            <>
+              {levelApproved && sandboxActive === false && (
+                <p className="wf-unmodelled-block" data-approved="level-no-sandbox" data-testid="qe-level-no-sandbox">
+                  <ShieldCheck size={13} aria-hidden="true" />{' '}
+                  {t('qe.levelApprovedNoSandbox')}
+                </p>
+              )}
+              <UnmodelledApproval
+                command={command}
+                args={argList}
+                // A human's edit never makes an agent's line the human's: it
+                // stays the agent's code, activated only by this box (KT-2212).
+                agentWritten={agentWritten}
+                quickExec
+                approved={ticked}
+                onChange={setUnmodelledApproved}
+              />
+            </>
+          )}
         </label>
         <label>
           <span>{t('qe.outputFormat')}</span>
@@ -222,7 +346,10 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel }: QuickExe
       </div>
 
       {saveError && (
-        <div className="wf-apicall-error mb-2" role="alert">{saveError}</div>
+        <div className="wf-apicall-error mb-2" role="alert">
+          {saveError}
+          {reloaded && <p data-testid="qe-reloaded">{t('qe.reloaded')}</p>}
+        </div>
       )}
 
       <div className="qp-form-actions">

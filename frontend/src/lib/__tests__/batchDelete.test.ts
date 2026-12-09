@@ -441,4 +441,12 @@ describe('refusalMessage (KT-2209)', () => {
     const crash = new Error(`TypeError: x is undefined\n    at foo (bar.js:1:2)`);
     expect(refusalMessage(crash)).toBe('Une erreur est survenue. Réessayez.');
   });
+
+  it('never reads a refusal that names « the timeout field » as a network timeout (KT-2212)', () => {
+    const refusal = '`nice` cannot invoke a shell or command wrapper. Name the program itself; for a time limit, use the timeout field.';
+    const error = new ApiRequestError(refusal, undefined, { success: false, error: refusal });
+    expect(userError(error)).not.toBe(refusal);
+    expect(refusalMessage(error, 'fallback')).toBe(refusal);
+    expect(refusalMessage(new Error('Failed to fetch'), 'fallback')).toBe('Impossible de contacter le serveur. Vérifiez votre connexion.');
+  });
 });

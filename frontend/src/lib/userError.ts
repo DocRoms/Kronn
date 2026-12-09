@@ -77,11 +77,11 @@ export function userError(e: unknown, fallback?: string): string {
  * `userError` would replace a long one, or one with "at " in a path, by the
  * generic message, and retrying would fail the same way.
  */
-export function refusalMessage(e: unknown): string {
+export function refusalMessage(e: unknown, fallback?: string): string {
   if (e instanceof ApiRequestError && e.body !== undefined && e.message.trim()) {
     return e.message.trim();
   }
-  return userError(e);
+  return userError(e, fallback);
 }
 
 /** A coded refusal's sentence: its key and the `error_params` it shows, in order.

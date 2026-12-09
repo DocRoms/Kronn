@@ -44,9 +44,24 @@ export type AcknowledgeDriftRequest = { sections: Array<string>,
 shown_paths?: Array<ShownPath>, };
 
 /**
- * The line a human read and activates; a line changed since is refused.
+ * One line of a batch activation: its id and the execution the human read.
  */
-export type ActivateQuickExecRequest = { command: string, args: Array<string>, };
+export type ActivateQuickExecBatchLine = { id: string, execution: ActivateQuickExecRequest, };
+
+/**
+ * `POST /api/quick-execs/activate-batch` body: the lines « Tout activer »
+ * shows, each with the execution the human read.
+ */
+export type ActivateQuickExecBatchRequest = { lines: Array<ActivateQuickExecBatchLine>, };
+
+/**
+ * The execution a human read and activates (or refuses): the line and what
+ * feeds or frames it, exactly as the Quick Exec reads (KT-2212). An execution
+ * changed since — a variable now fed by a project secret, say — is refused.
+ * Every field is required: a client that sends the line alone is refused, it
+ * never activates what it did not show.
+ */
+export type ActivateQuickExecRequest = { command: string, args: Array<string>, variables: Array<PromptVariable>, project_id?: string | null, timeout_secs: number, output_format: CollectQuickExecOutputFormat, };
 
 export type ActiveAgentDispatch = { id: string, trigger_message_id: string, agent_type: AgentType, status: string,
 /**
@@ -3470,9 +3485,18 @@ export type CreateQuickApiRequest = { name: string, icon?: string | null, descri
 
 export type CreateQuickExecRequest = { name: string, icon?: string | null, description?: string, project_id?: string | null, command: string, args?: Array<string>, timeout_secs?: number | null, output_format?: CollectQuickExecOutputFormat, variables?: Array<PromptVariable>,
 /**
- * See [`QuickExec::unmodelled_args_approved`].
+ * See [`QuickExec::unmodelled_args_approved`]. In a human's save, the
+ * approval box as the form showed it; a line a trust level approved shows
+ * none, and its save keeps the level's mark whatever this says (KT-2212).
  */
-unmodelled_args_approved?: boolean, };
+unmodelled_args_approved?: boolean,
+/**
+ * KT-2212 — the version of the row a human's form read, on an update. A
+ * row that changed since is refused (« a changé »), so a stale form never
+ * approves nor rewrites a line the human did not see. Required to approve
+ * a line an agent wrote or a level approved; ignored on a create.
+ */
+read?: QuickExecRead, };
 
 export type CreateQuickPromptRequest = { name: string, icon?: string | null, prompt_template: string, variables?: Array<PromptVariable>, agent?: AgentType | null, connection_id?: string | null, project_id?: string | null, skill_ids?: Array<string>, profile_ids?: Array<string>, directive_ids?: Array<string>, tier?: ModelTier, agent_settings?: AgentSettings | null, description?: string, };
 
@@ -5321,7 +5345,12 @@ agent_written?: boolean,
  * The step's pinned scripts (`exec_script_files` paths): a script shape
  * on one of them needs no approval.
  */
-declared_scripts?: Array<string>, };
+declared_scripts?: Array<string>,
+/**
+ * A saved Quick Exec's line (KT-2212): one an agent wrote waits for an
+ * activation whatever its arguments, so the form offers it.
+ */
+quick_exec?: boolean, };
 
 export type ExecResponse = { stdout: string, stderr: string, exit_code: number, };
 
@@ -6448,6 +6477,21 @@ export type LearningScope = "user" | "project";
  * Lifecycle of a learning candidate.
  */
 export type LearningStatus = "pending" | "validated" | "rejected" | "stale" | "promoted" | "promoting";
+
+/**
+ * POST /api/trust/quick-exec-blocks/lift — a human lifts one block.
+ */
+export type LiftQuickExecBinaryBlockRequest = { project_id: string, binary: string,
+/**
+ * The human's explicit confirmation of the lift (the dialog's click):
+ * required, as a raise's `acknowledged_risks` is.
+ */
+confirmed?: boolean,
+/**
+ * The authenticator code, when one is enrolled (or the `X-Kronn-Confirm`
+ * header).
+ */
+proof?: string, };
 
 export type LinkLivePageDiscussionRequest = { discussion_id: string, relation?: LivePageDiscussionRelation | null, };
 
@@ -9553,6 +9597,22 @@ agent_written?: boolean,
  */
 approved_by_trust?: boolean, created_at: string, updated_at: string, };
 
+/**
+ * KT-2212 (owner decision, 5 December 2026) — a binary a human refused from
+ * an agent in a project: the trust level no longer approves an agent's Quick
+ * Exec line of that project running it, until a human lifts the block.
+ */
+export type QuickExecBinaryBlock = { project_id: string,
+/**
+ * The command, trimmed, ASCII-lowercased, without a trailing `.exe`,
+ * `.cmd`, `.bat` or `.com`.
+ */
+binary: string,
+/**
+ * The line whose refusal set (or last renewed) the block.
+ */
+quick_exec_id: string, quick_exec_name: string, refused_at: string, };
+
 export type QuickExecDiagnostics = {
 /**
  * None when the process did not start, timed out or died on a signal.
@@ -9580,7 +9640,33 @@ program: string, message: string,
 /**
  * A human refused to activate this very line (KT-1490); it stays inactive.
  */
-refused: boolean, };
+refused: boolean,
+/**
+ * A human refused an agent's line running this binary in this line's
+ * project (KT-2212): the trust level no longer approves it there, until a
+ * human lifts the block. Omitted when none.
+ */
+blocked?: QuickExecBinaryBlock,
+/**
+ * The binary a human's refusal of this line would block in its project
+ * (KT-2212): its command's binary (a wrapper is never a command, round
+ * 10). Omitted for a global line, whose refusal blocks nothing, and for a
+ * stale line, which cannot be refused.
+ */
+refusal_blocks?: string,
+/**
+ * KT-2212 round 11: the stored command no longer passes the save rules (a
+ * wrapper or a launcher, a denied program, a non-ASCII name). The line
+ * never runs and can be neither activated nor refused: only an edit of the
+ * line helps. `message` says why. Omitted when the command passes.
+ */
+stale?: boolean, };
+
+/**
+ * What a human's form read of a Quick Exec (KT-2212): its last save, and the
+ * approvals and writer a level's withdrawal changes without one.
+ */
+export type QuickExecRead = { updated_at: string, unmodelled_args_approved?: boolean, approved_by_trust?: boolean, agent_written?: boolean, };
 
 export type QuickExecResult = { status: QuickExecStatus,
 /**
@@ -14582,6 +14668,11 @@ on_failure: boolean, kind: WorkflowBlockerKind,
  * `main`, `setup`, `stdin`, `source` or `script` for an Exec line.
  */
 phase?: string,
+/**
+ * The alias of the inline CollectApiData source a `source` phase names
+ * (KT-2212 round 14), so a page matches a stale source to its findings.
+ */
+source_alias?: string,
 /**
  * The runtime validator's own reason code, e.g. `unmodelled_program`.
  */

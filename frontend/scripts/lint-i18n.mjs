@@ -207,7 +207,8 @@ const PLAIN_COUNT_ALLOWLIST = [
     'serverReason.fullAccessRequired', 'serverReason.modelNotChat', 'pages.datasetSizeTitle', 'briefing.existingLegacyExists',
     'disc.participantDetails', 'disc.participantStateDetails', 'disc.delegationExplain', 'disc.delegationOrchestrate',
     'pages.embed.reloadPendingDetail', 'exec.unmodelledApprove', 'exec.approvalNeeded', 'exec.approvalGiven',
-    'qe.pendingHint', 'qeActivation.title', 'qeActivation.hint', 'qeActivation.receives', 'wf.qeApprove',
+    'qe.pendingHint', 'qeActivation.title', 'qeActivation.hint', 'qeActivation.receives', 'qeActivation.receivesCode',
+    'qeBlock.note', 'qeBlock.confirm', 'wf.qeApprove',
     'exp.cited.broughtBack', 'projects.contextAudit.history.restoreConfirm', 'readiness.reason.full_access_required',
     'readiness.reason.login_unverified', 'access.agent.setLevel', 'wf.shadow.rows.mergeTip', 'fallback.loop',
   ]],
@@ -225,7 +226,7 @@ const PLAIN_COUNT_ALLOWLIST = [
     'projects.tasks.truncated', 'planning.truncated', 'setup.browseTruncated', 'pages.datasetPreviewLimit',
   ]],
   ['only shown when two or more are involved (a guard in the component, or a loop that needs two turns)', [
-    'disc.parallelLaunchCount', 'disc.multiAgentIndependentHint', 'wf.guards.stoppedBy.loopDetection',
+    'disc.parallelLaunchCount', 'disc.multiAgentIndependentHint', 'wf.guards.stoppedBy.loopDetection', 'qeActivateAll.overLimit',
   ]],
   ['a buffer capacity or a figure made of token amounts: the unit is never exactly 1', [
     'settings.debugBufferedCount', 'usage.analysis.tokensPerDollar', 'config.rtk.savings', 'wf.tokensCount',

@@ -39,6 +39,8 @@ const mockWorkflowsApi = vi.hoisted(() => ({
   reenable: vi.fn(),
   stepShadows: vi.fn(),
   stepArtifactCount: vi.fn(),
+  unsafeSteps: vi.fn(),
+  readiness: vi.fn(),
 }));
 
 // The one place the default resolved values live: applied once when the mock is
@@ -55,6 +57,8 @@ const applyWorkflowsApiDefaults = vi.hoisted(() => () => {
   mockWorkflowsApi.reenable.mockResolvedValue([]);
   mockWorkflowsApi.stepShadows.mockResolvedValue([]);
   mockWorkflowsApi.stepArtifactCount.mockResolvedValue({ count: 0 });
+  mockWorkflowsApi.unsafeSteps.mockResolvedValue([]);
+  mockWorkflowsApi.readiness.mockResolvedValue(null);
 });
 applyWorkflowsApiDefaults();
 
@@ -129,6 +133,7 @@ vi.mock('../../lib/api', () => ({
     run: vi.fn(),
     export: vi.fn(),
     import: vi.fn(),
+    activate: vi.fn(),
   },
   executionVariables: {
     preview: vi.fn().mockResolvedValue({
@@ -3331,6 +3336,64 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(screen.getByTestId('auto-disabled-badge')).toHaveTextContent('Créé par un agent');
     // KT-2127 — lines awaiting approval show on the card, enabled or not.
     expect(screen.getByTestId('pending-approval-badge')).toHaveTextContent("2 lignes en attente d'approbation");
+  });
+
+  it('KT-2212 — says which activations the banner waits for, and drops it once the page gives them', async () => {
+    const summary: WorkflowSummary = {
+      id: 'wf-qe', name: 'Collecte agent', project_id: null, project_name: null, trigger_type: 'manual',
+      step_count: 1, misconfigured_step_count: 0, unsafe_step_count: 0, enabled: true, pinned: false,
+      last_run: null, created_at: '2026-01-01T00:00:00Z',
+    };
+    const blocker = {
+      workflow_id: 'wf-qe', workflow_name: 'Collecte agent', step: 'collect', on_failure: false,
+      kind: 'human_approval' as const, phase: 'source', source_alias: 'a', reason: 'unmodelled_program',
+      message: 'Quick Exec « Compter » en attente d’activation', action: '', human_only: true,
+      quick_exec: { id: 'qe-count', name: 'Compter', source_alias: 'a', program: 'wc' },
+    };
+    // What waits is read from the server: it changes only once the activation is sent.
+    let activated = false;
+    mockWorkflowsApi.list.mockResolvedValue([summary]);
+    mockWorkflowsApi.get.mockResolvedValue(workflowOf(summary));
+    mockWorkflowsApi.autoDisabled.mockImplementation(async () => (activated ? [] : [{
+      id: 'wf-qe', name: 'Collecte agent', project_id: null, trigger: { type: 'Manual' },
+      reason: 'pending_approval', disabled_at: '2026-12-10T08:00:00Z', disabled_by: '', summary: '',
+      enabled: true, pending_lines: [], unlisted_approvals: 1, sub_workflow_ids: [],
+    }]));
+    mockWorkflowsApi.readiness.mockImplementation(async () => ({
+      workflow_id: 'wf-qe', workflow_name: 'Collecte agent', enabled: true, ready: activated,
+      blockers: activated ? [] : [blocker], human_approval_count: activated ? 0 : 1,
+      checked_workflow_ids: ['wf-qe'], summary: '',
+    }));
+    vi.mocked(quickExecsApi.list).mockResolvedValue([{
+      id: 'qe-count', name: 'Compter', icon: '⌘', description: '', project_id: null, command: 'wc',
+      args: ['-l', '/etc/hosts'], timeout_secs: 30, output_format: 'text', variables: [], pinned: false,
+      agent_written: true, created_at: '2026-12-10T08:00:00Z', updated_at: '2026-12-10T08:00:00Z',
+    } as QuickExec]);
+    vi.mocked(quickExecsApi.activate).mockImplementation(async () => { activated = true; return {} as never; });
+
+    try {
+      await wrap(
+        <WorkflowsPage
+          projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
+          selection={{ tab: 'workflows', resourceId: 'wf-qe', runId: null }}
+        />,
+      );
+      const banner = await screen.findByTestId('auto-disabled-banner');
+      expect(banner).toHaveTextContent(
+        "1 activation attend un humain : elle se donne sur la page du workflow, panneau « En attente d'activation ».",
+      );
+      // The panel the banner names is the one that activates it.
+      const panel = await screen.findByRole('alert', { name: /^En attente d'activation : / });
+      await act(async () => {
+        fireEvent.click(within(panel).getByRole('button', { name: /^Activer « Compter »/ }));
+      });
+      expect(quickExecsApi.activate).toHaveBeenCalledWith('qe-count', expect.objectContaining({ command: 'wc' }));
+      await waitFor(() => expect(screen.queryByTestId('auto-disabled-banner')).not.toBeInTheDocument());
+    } finally {
+      // These two mocks outlive the spec (clearAllMocks keeps implementations).
+      vi.mocked(quickExecsApi.list).mockResolvedValue([]);
+      vi.mocked(quickExecsApi.activate).mockReset();
+    }
   });
 
   it('hides the auto-disabled banner when there is none', async () => {

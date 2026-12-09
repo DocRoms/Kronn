@@ -24,13 +24,25 @@ export function usePendingActivations(
       // The line a notice shows is read here, with what waits, and is the line
       // it sends: an item whose Quick Exec cannot be read is not offered.
       const saved = new Map((await quickExecsApi.list()).map(exec => [exec.id, exec]));
-      const withLine = (id: string, name: string, program: string): PendingActivation[] => {
+      // KT-2212 — what waits, with the block a human's refusal set on its
+      // command, so a notice says why the level does not approve it.
+      const pending = (await quickExecsApi.pendingApprovals()) ?? [];
+      const blockOf = new Map(pending.map(item => [item.id, item.blocked ?? null]));
+      // KT-2212 round 11 — a stale line (its stored command no longer passes
+      // the save rules) is listed with why, never offered for activation.
+      const staleOf = new Map(pending.map(item => [item.id, item.stale ? item.message : null]));
+      const withLine = (id: string, name: string, program: string, stale?: string | null): PendingActivation[] => {
         const exec = saved.get(id);
-        return exec ? [{ id, name, program, command: exec.command, args: exec.args }] : [];
+        return exec
+          ? [{
+            id, name, program, command: exec.command, args: exec.args, exec,
+            blocked: blockOf.get(id) ?? null,
+            stale: stale ?? staleOf.get(id) ?? null,
+          }]
+          : [];
       };
       if (kind === 'quick_exec') {
-        const pending = await quickExecsApi.pendingApprovals();
-        const found = (pending ?? []).filter(item => item.id === targetId);
+        const found = pending.filter(item => item.id === targetId);
         return { items: found.flatMap(item => withLine(item.id, targetName, item.program)), steps: [] };
       }
       const readiness = await workflowsApi.readiness(targetId);
@@ -48,6 +60,16 @@ export function usePendingActivations(
         if (!blocker.quick_exec && blocker.step) {
           stepLines.push({ workflowId: blocker.workflow_id, step: blocker.step });
         }
+      }
+      // KT-2212 round 11 — a saved Quick Exec readiness reports as stale.
+      const staleBlockers = (readiness?.blockers ?? []).filter(
+        blocker => blocker.reason === 'stale_command' && blocker.quick_exec,
+      );
+      for (const group of groupQuickExecBlockers(staleBlockers)) {
+        if (lines.some(line => line.id === group.quickExec.id)) continue;
+        const message = staleBlockers.find(blocker => blocker.quick_exec?.id === group.quickExec.id)?.message;
+        const [line] = withLine(group.quickExec.id, group.quickExec.name, group.quickExec.program, message);
+        if (line) lines.push({ ...line, steps: group.steps });
       }
       return { items: lines, steps: stepLines };
     };

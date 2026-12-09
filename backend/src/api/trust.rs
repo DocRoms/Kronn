@@ -2303,6 +2303,116 @@ pub async fn disable_proof(
     }
 }
 
+/// `GET /api/trust/quick-exec-blocks` query: one project's blocks, or all.
+#[derive(Debug, Deserialize)]
+pub struct QuickExecBlocksQuery {
+    #[serde(default)]
+    pub project_id: Option<String>,
+}
+
+/// GET /api/trust/quick-exec-blocks — the binaries a human refused from an
+/// agent, per project (KT-2212): the trust level approves no agent line of
+/// that project running one of them until a human lifts it.
+pub async fn quick_exec_blocks(
+    State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
+    Query(query): Query<QuickExecBlocksQuery>,
+) -> Reply<Vec<crate::models::QuickExecBinaryBlock>> {
+    // The list is the human's (round 8): no bridge token reaches this route,
+    // and a request the MCP bridge marked as an agent's is refused here too.
+    if crate::core::bridge_token::agent_authored(&bridge, &marker) {
+        return refused(
+            StatusCode::FORBIDDEN,
+            ApiErrorCode::Validation,
+            "The Quick Exec blocks are listed to a human only",
+        );
+    }
+    match state
+        .db
+        .with_read_conn(move |conn| {
+            crate::db::quick_execs::list_binary_blocks(conn, query.project_id.as_deref())
+        })
+        .await
+    {
+        Ok(blocks) => (StatusCode::OK, Json(ApiResponse::ok(blocks))),
+        Err(error) => internal(error),
+    }
+}
+
+/// The route a lift's proof is bound to.
+const LIFT_BLOCK_ROUTE: &str = "POST /api/trust/quick-exec-blocks/lift";
+
+/// POST /api/trust/quick-exec-blocks/lift — a human lifts the block on one
+/// binary in one project (KT-2212, owner decision of 5 December 2026). Only a
+/// human, and only explicitly: an agent (bridge token or marker) is refused,
+/// and the lift asks what raising a level asks — the explicit confirmation,
+/// and the authenticator code when one is enrolled. Activating a line never
+/// lifts a block.
+pub async fn lift_quick_exec_block(
+    State(state): State<AppState>,
+    confirm: Confirm,
+    Json(request): Json<crate::models::LiftQuickExecBinaryBlockRequest>,
+) -> Reply<bool> {
+    if confirm.is_bridge() {
+        return refused(
+            StatusCode::FORBIDDEN,
+            ApiErrorCode::Validation,
+            "Only a human lifts a Quick Exec block: an agent cannot",
+        );
+    }
+    let project = request.project_id.trim().to_owned();
+    let binary = crate::db::quick_execs::binary_of(&request.binary);
+    if project.is_empty() || binary.is_empty() {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            ApiErrorCode::Validation,
+            "project_id and binary are required",
+        );
+    }
+    if !request.confirmed {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            ApiErrorCode::RaiseConfirmationRequired,
+            "lifting a Quick Exec block needs confirmed: true — the dialog's confirmation",
+        );
+    }
+    // No code yet, while one is needed (round 8): ask for it without
+    // checking, so asking costs no failed attempt toward the lockout and
+    // journals no refused proof.
+    if confirm.code(request.proof.clone()).is_none() && code_required(&confirm).await {
+        return refused(
+            StatusCode::FORBIDDEN,
+            ApiErrorCode::StrongConfirmationRequired,
+            "Lifting a Quick Exec block needs the authenticator code",
+        );
+    }
+    if let Err(refusal) = require_raise_proof::<bool>(
+        &state,
+        &confirm,
+        request.proof.clone(),
+        LIFT_BLOCK_ROUTE,
+        &format!("quick-exec-block:{project}:{binary}"),
+    )
+    .await
+    {
+        return refusal;
+    }
+    match state
+        .db
+        .with_conn(move |conn| crate::db::quick_execs::lift_binary_block(conn, &project, &binary))
+        .await
+    {
+        Ok(true) => (StatusCode::OK, Json(ApiResponse::ok(true))),
+        Ok(false) => refused(
+            StatusCode::NOT_FOUND,
+            ApiErrorCode::NotFound,
+            "No such block: it was lifted already",
+        ),
+        Err(error) => internal(error),
+    }
+}
+
 #[cfg(test)]
 #[path = "trust_judge_tests.rs"]
 mod judge_tests;

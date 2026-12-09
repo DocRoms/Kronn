@@ -62,9 +62,14 @@ describe('a Page action on an inactive Quick Exec', () => {
     expect(await screen.findByText('qeActivation.pending:Purge CDN')).toBeDefined();
     mocks.pendingApprovals.mockResolvedValue([]);
     fireEvent.click(screen.getByText('qeActivation.activateNamed:Purge CDN'));
+    // KT-2212 — the whole execution read, not the line alone.
     await waitFor(() => expect(mocks.activate).toHaveBeenCalledWith('qe-1', {
       command: 'fastly',
       args: ['purge', '--key', '{{surrogate_key}}'],
+      variables: [],
+      project_id: null,
+      timeout_secs: 60,
+      output_format: 'text',
     }));
     // Activated: the card asks again and, nothing waiting any more, drops the notice.
     await waitFor(() => expect(mocks.pendingApprovals).toHaveBeenCalledTimes(2));

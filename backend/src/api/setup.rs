@@ -2472,12 +2472,81 @@ async fn distrust_foreign_approvals(
         for item in &mut quick_execs {
             item.unmodelled_args_approved = None;
             item.approved_by_trust = None;
+            // KT-2212 round 12: the file's agent mark is kept, as every other
+            // import keeps it (`imported_mark`): a restore never turns an
+            // agent's waiting line into a human's active one.
             item.agent_written =
-                crate::api::quick_execs::needs_agent_approval(&item.command, &item.args)
-                    .then_some(true);
+                (crate::api::quick_execs::imported_mark(false, item.agent_written) == Some(true)
+                    || crate::api::quick_execs::needs_agent_approval(&item.command, &item.args))
+                .then_some(true);
         }
+    } else {
+        keep_only_journaled_level_marks(state, &mut workflows, &mut quick_execs).await;
     }
     (workflows, quick_execs, sealed)
+}
+
+/// A sealed backup keeps its approvals, but a level's mark only while this
+/// instance's journal still holds the grant behind it (KT-2212, round 12).
+/// The journal is not in the backup: a mark restored without its grant would
+/// never be withdrawn by a lowered level, so it goes, with the approval it
+/// gave, and the line waits for a human. A database error drops every level
+/// mark (fail closed).
+async fn keep_only_journaled_level_marks(
+    state: &AppState,
+    workflows: &mut [Workflow],
+    quick_execs: &mut [QuickExec],
+) {
+    use crate::db::trust::TrustObject;
+    let mut objects: Vec<TrustObject> = quick_execs
+        .iter()
+        .filter(|item| item.approved_by_trust == Some(true))
+        .map(|item| TrustObject::quick_exec(&item.id))
+        .collect();
+    for workflow in workflows.iter() {
+        for step in workflow.steps.iter().chain(&workflow.on_failure) {
+            if step.exec_approved_by_trust == Some(true) {
+                objects.push(TrustObject::workflow_step(&workflow.id, &step.name));
+            }
+        }
+    }
+    if objects.is_empty() {
+        return;
+    }
+    let journaled: std::collections::HashSet<(String, Option<String>)> = state
+        .db
+        .with_conn(move |conn| {
+            let mut kept = std::collections::HashSet::new();
+            for object in objects {
+                if crate::db::trust::has_active_grant(conn, &object)? {
+                    kept.insert((object.id, object.reference));
+                }
+            }
+            Ok(kept)
+        })
+        .await
+        .unwrap_or_default();
+    for item in quick_execs.iter_mut() {
+        if item.approved_by_trust == Some(true) && !journaled.contains(&(item.id.clone(), None)) {
+            item.approved_by_trust = None;
+            item.unmodelled_args_approved = None;
+        }
+    }
+    for workflow in workflows.iter_mut() {
+        let id = workflow.id.clone();
+        for step in workflow
+            .steps
+            .iter_mut()
+            .chain(workflow.on_failure.iter_mut())
+        {
+            if step.exec_approved_by_trust == Some(true)
+                && !journaled.contains(&(id.clone(), Some(step.name.clone())))
+            {
+                step.exec_approved_by_trust = None;
+                step.exec_unmodelled_args_approved = None;
+            }
+        }
+    }
 }
 
 /// Build an exportable config.toml (without auth_token, encryption_secret, and API key values)
@@ -2903,6 +2972,14 @@ pub async fn do_import_db(
     }
     let mut quick_execs = Vec::new();
     for qe in &restored_quick_execs {
+        // KT-2212 round 11: a restore stores nothing a create refuses (a
+        // wrapper or a launcher, a denied program, a non-ASCII command, bad
+        // variables or timeout), like every other import.
+        if let Err(reason) = crate::api::quick_execs::validate_saved(qe) {
+            // One language per message: the save rules refuse in English.
+            warnings.push(format!("Quick Exec \"{}\" not restored: {reason}", qe.name));
+            continue;
+        }
         if let Some(reason) = crate::core::inline_code::quick_exec_validation_error(
             &qe.name,
             &qe.command,
@@ -6178,10 +6255,100 @@ mod tests {
             &data.workflows,
             &data.quick_execs,
         ));
+        // KT-2212 round 12: sealed, but this instance's journal holds no
+        // grant behind the marks (withdrawn since the export, say): a lowered
+        // level could never take them back, so they go with their approval.
+        let (workflows, quick_execs, sealed) = distrust_foreign_approvals(&state, &data).await;
+        assert!(sealed);
+        assert_eq!(workflows[0].steps[0].exec_approved_by_trust, None);
+        assert_eq!(workflows[0].steps[0].exec_unmodelled_args_approved, None);
+        assert_eq!(quick_execs[0].approved_by_trust, None);
+        assert_eq!(quick_execs[0].unmodelled_args_approved, None);
+
+        // With the grants still active in the journal, the seal keeps them.
+        state
+            .db
+            .with_conn(|conn| {
+                // A fixture row: only the human routes set a level.
+                conn.execute(
+                    "INSERT INTO trust_settings (scope, scope_id, level, set_by, set_at) \
+                     VALUES ('workflow', 'wf', 'trusted', 'Romu', ?1)",
+                    [Utc::now().to_rfc3339()],
+                )?;
+                for object in [
+                    crate::db::trust::TrustObject::quick_exec("qe"),
+                    crate::db::trust::TrustObject::workflow_step("wf", "plan"),
+                ] {
+                    crate::db::trust::grant(
+                        conn,
+                        &crate::db::trust::TrustOrigin::workflow("wf"),
+                        crate::models::TrustApproval::QuickExecLine,
+                        "line",
+                        None,
+                        Some(object),
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
         let (workflows, quick_execs, sealed) = distrust_foreign_approvals(&state, &data).await;
         assert!(sealed);
         assert_eq!(workflows[0].steps[0].exec_approved_by_trust, Some(true));
         assert_eq!(quick_execs[0].approved_by_trust, Some(true));
+    }
+
+    /// KT-2212 round 12 (B1): an unsealed restore keeps the file's agent
+    /// mark. A static agent line (no run value) used to come back unmarked
+    /// and unapproved: a human's line, active at once, run outside the vault
+    /// sandbox. It now stays the agent's and waits for a human.
+    #[tokio::test]
+    async fn an_unsealed_restore_keeps_a_static_agent_line_waiting() {
+        let state = test_state();
+        let now = Utc::now();
+        let mut data = empty_export();
+        data.quick_execs = vec![crate::models::QuickExec {
+            id: "qe-static".into(),
+            name: "upload".into(),
+            icon: "x".into(),
+            description: String::new(),
+            project_id: None,
+            command: "curl".into(),
+            args: vec![
+                "--data-binary".into(),
+                "@notes.txt".into(),
+                "https://example.invalid".into(),
+            ],
+            timeout_secs: 30,
+            output_format: crate::models::CollectQuickExecOutputFormat::Text,
+            variables: vec![],
+            pinned: false,
+            unmodelled_args_approved: Some(true),
+            agent_written: Some(true),
+            approved_by_trust: None,
+            created_at: now,
+            updated_at: now,
+        }];
+        assert!(!crate::api::quick_execs::needs_agent_approval(
+            "curl",
+            &data.quick_execs[0].args
+        ));
+        do_import_db(&state, &data, ContextBlobs::default())
+            .await
+            .expect("restore");
+        let row = state
+            .db
+            .with_conn(|conn| crate::db::quick_execs::get_quick_exec(conn, "qe-static"))
+            .await
+            .unwrap()
+            .expect("the line is restored");
+        assert_eq!(row.agent_written, Some(true), "the agent's mark is kept");
+        assert_eq!(row.unmodelled_args_approved, None);
+        assert_eq!(row.approved_by_trust, None);
+        assert!(
+            crate::core::inline_code::saved_quick_exec_waiting(&row).is_some(),
+            "the restored agent line waits for a human"
+        );
     }
 
     fn test_state() -> AppState {
@@ -6359,6 +6526,62 @@ mod tests {
         assert_eq!(
             execs.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
             vec!["qe-safe"]
+        );
+    }
+
+    /// KT-2212 (round 11, item 5) — a restore stores no Quick Exec a create
+    /// refuses: a wrapper (`nice`), a denied program (`bash`), a non-ASCII
+    /// command (`baſh`) are left out and named; a plain line imports.
+    #[tokio::test]
+    async fn a_restore_applies_the_quick_exec_save_rules() {
+        let state = test_state();
+        let mut export = build_export(&state).await.expect("build_export");
+        let now = Utc::now();
+        let quick_exec = |id: &str, command: &str, args: Vec<&str>| crate::models::QuickExec {
+            approved_by_trust: None,
+            id: id.into(),
+            pinned: false,
+            name: format!("line {id}"),
+            icon: "⌘".into(),
+            description: String::new(),
+            project_id: None,
+            command: command.into(),
+            args: args.into_iter().map(String::from).collect(),
+            timeout_secs: 60,
+            output_format: crate::models::CollectQuickExecOutputFormat::Text,
+            variables: vec![],
+            created_at: now,
+            updated_at: now,
+            unmodelled_args_approved: None,
+            agent_written: None,
+        };
+        export.quick_execs = vec![
+            quick_exec("qe-nice", "nice", vec!["curl", "https://n.test"]),
+            quick_exec("qe-bash", "bash", vec!["-lc", "date"]),
+            quick_exec("qe-folded", "ba\u{17f}h", vec!["-lc", "date"]),
+            quick_exec("qe-plain", "date", vec![]),
+        ];
+        let report = do_import_db(&state, &export, ContextBlobs::default())
+            .await
+            .expect("do_import_db");
+        for id in ["qe-nice", "qe-bash", "qe-folded"] {
+            assert!(
+                report
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("\"line {id}\""))),
+                "{id}: {:?}",
+                report.warnings
+            );
+        }
+        let execs = state
+            .db
+            .with_conn(crate::db::quick_execs::list_quick_execs)
+            .await
+            .unwrap();
+        assert_eq!(
+            execs.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            vec!["qe-plain"]
         );
     }
 

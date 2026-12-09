@@ -73,15 +73,19 @@ async fn patch(
     caller: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     body: serde_json::Value,
 ) -> ApiResponse<Workflow> {
-    let Json(response) = update_step(
-        State(state.clone()),
-        Path(id.to_string()),
+    match update_step_as(
+        state.clone(),
+        id.to_string(),
         caller,
         None,
-        Json(step_request(body)),
+        step_request(body),
+        None,
     )
-    .await;
-    response
+    .await
+    {
+        Ok(Json(response)) => response,
+        Err(_) => panic!("an in-process patch is never refused for want of a proof"),
+    }
 }
 
 #[test]
@@ -216,14 +220,46 @@ async fn an_agent_step_patch_keeps_every_approval_rule() {
     );
     assert!(crate::core::inline_code::runtime_refusal(step).is_some());
 
-    // The same change by a human is trusted.
-    let human = patch(
+    // The same change by a human is trusted once proved. KT-2212 round 16
+    // (B3): approving a line an agent wrote is an activation, so an
+    // in-process save, which carries no proof, is refused...
+    let unproved = patch(
         &state,
         &wf.id,
         None,
         json!({"step_name": "plan", "fields": {"exec_unmodelled_args_approved": true}}),
     )
     .await;
+    assert_eq!(
+        unproved.error.as_deref(),
+        Some(crate::api::workflows::APPROVAL_NEEDS_PROOF)
+    );
+    // ...and the route's path, which asks `Strong::require` (nothing is
+    // enrolled here), saves it.
+    let (mut parts, ()) = axum::http::Request::builder()
+        .method("PATCH")
+        .uri(format!("/api/workflows/{}/step", wf.id))
+        .body(())
+        .unwrap()
+        .into_parts();
+    let strong = <crate::api::strong_confirm::Strong as axum::extract::FromRequestParts<()>>::from_request_parts(&mut parts, &())
+        .await
+        .unwrap();
+    let human = match update_step_as(
+        state.clone(),
+        wf.id.clone(),
+        None,
+        None,
+        step_request(
+            json!({"step_name": "plan", "fields": {"exec_unmodelled_args_approved": true}}),
+        ),
+        Some(&strong),
+    )
+    .await
+    {
+        Ok(Json(response)) => response,
+        Err(_) => panic!("nothing is enrolled: no proof is asked"),
+    };
     assert!(human.success, "{:?}", human.error);
     assert_eq!(
         crate::core::inline_code::runtime_refusal(&human.data.unwrap().steps[0]),
@@ -317,12 +353,13 @@ async fn a_step_patch_saves_what_the_full_update_saves() {
     for (key, value) in fields.as_object().unwrap() {
         steps[0][key] = value.clone();
     }
-    let Json(put) = update(
-        State(state.clone()),
-        Path(via_put.id.clone()),
+    let Json(put) = update_from(
+        state.clone(),
+        via_put.id.clone(),
         bridge(),
         None,
-        Json(serde_json::from_value(json!({"steps": steps})).unwrap()),
+        serde_json::from_value(json!({"steps": steps})).unwrap(),
+        None,
     )
     .await;
     assert!(put.success, "{:?}", put.error);
@@ -482,12 +519,13 @@ async fn concurrent_workflow_field_edit(human_patch: serde_json::Value) {
         })
     };
     reached.notified().await;
-    let Json(human) = update(
-        State(state.clone()),
-        Path(wf.id.clone()),
+    let Json(human) = update_from(
+        state.clone(),
+        wf.id.clone(),
         None,
         None,
-        Json(serde_json::from_value(human_patch.clone()).unwrap()),
+        serde_json::from_value(human_patch.clone()).unwrap(),
+        None,
     )
     .await;
     assert!(human.success, "{human_patch}: {:?}", human.error);

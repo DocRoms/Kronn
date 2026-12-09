@@ -1700,6 +1700,14 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route("/api/trust/proof/disable", post(api::trust::disable_proof))
         .route(
+            "/api/trust/quick-exec-blocks",
+            get(api::trust::quick_exec_blocks),
+        )
+        .route(
+            "/api/trust/quick-exec-blocks/lift",
+            post(api::trust::lift_quick_exec_block),
+        )
+        .route(
             "/api/trust/instance",
             get(api::trust::get_instance).put(api::trust::put_instance),
         )
@@ -2745,6 +2753,11 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route(
             "/api/quick-execs/{id}/activate",
             post(api::quick_execs::activate),
+        )
+        // KT-2212: « Tout activer », one strong proof for the lines the human read.
+        .route(
+            "/api/quick-execs/activate-batch",
+            post(api::quick_execs::activate_batch),
         )
         .route(
             "/api/quick-execs/{id}/refuse-activation",

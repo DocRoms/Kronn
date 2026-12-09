@@ -324,9 +324,16 @@ fn parse_resources(request: &ArtifactImportRequest) -> Result<(Vec<Resource>, Bu
         resources.push(Resource::new(ResourceKind::QuickApi, api)?);
     }
     for mut exec in bundle.referenced_quick_execs {
+        // KT-2212 — approvals and the writer are this instance's (set again
+        // when the import is written), and a bundled line passes a create's checks.
         exec.unmodelled_args_approved = None;
         exec.approved_by_trust = None;
+        // The file can say an agent wrote the line, never take that back.
+        exec.agent_written = crate::api::quick_execs::imported_mark(false, exec.agent_written);
+        exec.command = exec.command.trim().to_string();
         validate_prompt_variables(&exec.variables).map_err(anyhow::Error::msg)?;
+        crate::api::quick_execs::validate_saved(&exec)
+            .map_err(|error| anyhow!("Quick Exec `{}`: {error}", exec.name))?;
         if let Some(error) = crate::core::inline_code::quick_exec_validation_error(
             &exec.name,
             &exec.command,
@@ -1301,6 +1308,8 @@ fn commit_plan(
     tx: &rusqlite::Transaction<'_>,
     plan: ImportPlan,
     request: &ArtifactImportRequest,
+    by_agent: bool,
+    imported_execs: &mut Vec<QuickExec>,
 ) -> Result<ArtifactImportResult> {
     let map = remap_for(&plan.resources);
     let index = remap_index(&map);
@@ -1415,7 +1424,18 @@ fn commit_plan(
                 shadowing = Some(("qa", "Quick API", api.name));
             }
             ResourceKind::QuickExec => {
-                crate::db::quick_execs::insert_quick_exec(tx, &serde_json::from_value(value)?)?
+                // KT-2212 — never the file's approvals, and the writer is the
+                // agent that imports it (bridge token or marker), or the file's
+                // agent mark: a human's import never clears it.
+                let mut exec: QuickExec = serde_json::from_value(value)?;
+                exec.unmodelled_args_approved = None;
+                exec.approved_by_trust = None;
+                exec.agent_written =
+                    crate::api::quick_execs::imported_mark(by_agent, exec.agent_written);
+                exec.command = exec.command.trim().to_string();
+                crate::db::quick_execs::insert_quick_exec(tx, &exec)?;
+                imported_execs.push(exec.clone());
+                shadowing = Some(("qe", "Quick Exec", exec.name));
             }
             ResourceKind::Workflow => {
                 let mut workflow: Workflow = serde_json::from_value(value)?;
@@ -1540,13 +1560,19 @@ pub fn import_shipped_in_transaction(
             plan.preview.issues.join("; ")
         );
     }
-    commit_plan(tx, plan, &request)
+    // Kronn ships it: no agent wrote it.
+    commit_plan(tx, plan, &request, false, &mut Vec::new())
 }
 
 pub async fn import(
     State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
     Json(request): Json<ArtifactImportRequest>,
 ) -> Json<ApiResponse<ArtifactImportResult>> {
+    // KT-2212 — the Quick Execs an agent imports are its lines (as through
+    // `/api/quick-execs/import`): they wait for a human's activation.
+    let by_agent = crate::core::bridge_token::agent_authored(&bridge, &marker);
     // Sites to allow are checked against a snapshot of the configuration
     // before anything is written. The configuration is NOT locked while the
     // import is planned and written: only the final update takes the lock.
@@ -1589,7 +1615,8 @@ pub async fn import(
                     anyhow!("The chosen sites cannot be allowed, nothing was imported: {error}")
                 },
             )?;
-            let mut result = commit_plan(&tx, plan, &request)?;
+            let mut execs = Vec::new();
+            let mut result = commit_plan(&tx, plan, &request, by_agent, &mut execs)?;
             if let (Some(origin), Some(oid)) = (&request.bundle_origin, &bundle_oid) {
                 crate::db::repository_bundles::record_origin(
                     &tx,
@@ -1602,11 +1629,23 @@ pub async fn import(
             }
             tx.commit()?;
             result.allowed_embed_origins = allow;
-            Ok(result)
+            Ok((result, execs))
         })
         .await;
     match imported {
-        Ok(mut imported) => {
+        Ok((mut imported, execs)) => {
+            // KT-2212 — each Quick Exec an agent imported waits for a human:
+            // its activation card goes to the agent's room, as for a Quick Exec
+            // the agent saves itself (nothing for a human's import).
+            for exec in &execs {
+                crate::api::quick_execs::announce_to_caller(
+                    &state,
+                    bridge.as_ref(),
+                    marker.as_ref(),
+                    exec,
+                )
+                .await;
+            }
             // The sites the user chose join the allowed list only now that the
             // import is committed; a cancelled import never reaches this point.
             // Anything that keeps them out from here on (the list changed in
@@ -1682,6 +1721,8 @@ mod model_id_guard_tests {
         for bad in ["--help", " -c", "\ngpt-5\n", "\tgpt-5", padded.as_str()] {
             let Json(refused) = import(
                 State(state.clone()),
+                None,
+                None,
                 Json(ArtifactImportRequest {
                     content: content(bad),
                     project_id: None,

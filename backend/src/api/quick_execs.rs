@@ -39,6 +39,26 @@ pub struct QuickExecPendingApproval {
     pub message: String,
     /// A human refused to activate this very line (KT-1490); it stays inactive.
     pub refused: bool,
+    /// A human refused an agent's line running this binary in this line's
+    /// project (KT-2212): the trust level no longer approves it there, until a
+    /// human lifts the block. Omitted when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked: Option<crate::models::QuickExecBinaryBlock>,
+    /// The binary a human's refusal of this line would block in its project
+    /// (KT-2212): its command's binary (a wrapper is never a command, round
+    /// 10). Omitted for a global line, whose refusal blocks nothing, and for a
+    /// stale line, which cannot be refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refusal_blocks: Option<String>,
+    /// KT-2212 round 11: the stored command no longer passes the save rules (a
+    /// wrapper or a launcher, a denied program, a non-ASCII name). The line
+    /// never runs and can be neither activated nor refused: only an edit of the
+    /// line helps. `message` says why. Omitted when the command passes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stale: Option<bool>,
 }
 
 /// GET /api/quick-execs/pending-approvals — the Quick Execs a run would refuse
@@ -51,24 +71,39 @@ pub async fn pending_approvals(
         .with_read_conn(|conn| {
             Ok((
                 crate::db::quick_execs::list_quick_execs(conn)?,
-                crate::db::quick_execs::refused_activation_ids(conn)?,
+                crate::db::quick_execs::refused_activations(conn)?,
+                crate::db::quick_execs::list_binary_blocks(conn, None)?,
             ))
         })
         .await
     {
-        Ok((items, refused)) => Json(ApiResponse::ok(
+        Ok((items, refused, blocks)) => Json(ApiResponse::ok(
             items
                 .into_iter()
                 .filter_map(|exec| {
-                    let (program, message) = crate::core::inline_code::quick_exec_approval_needed(
-                        &exec.name,
-                        &exec.command,
-                        &exec.args,
-                        exec.unmodelled_args_approved == Some(true),
-                        exec.agent_written == Some(true),
-                    )?;
+                    let (program, message) =
+                        crate::core::inline_code::saved_quick_exec_waiting(&exec)?;
+                    let binary = crate::db::quick_execs::binary_of(&exec.command);
+                    let blocked = blocks
+                        .iter()
+                        .find(|block| {
+                            exec.project_id.as_deref() == Some(block.project_id.as_str())
+                                && block.binary == binary
+                        })
+                        .cloned();
+                    let stale = stale_quick_exec_refusal(&exec).is_some();
+                    let refusal_blocks = exec
+                        .project_id
+                        .as_deref()
+                        .filter(|project| !project.is_empty() && !stale)
+                        .map(|_| binary.clone());
                     Some(QuickExecPendingApproval {
-                        refused: refused.contains(&exec.id),
+                        blocked,
+                        refusal_blocks,
+                        stale: stale.then_some(true),
+                        refused: refused
+                            .get(&exec.id)
+                            .is_some_and(|refused| refused == &execution_digest(&exec)),
                         id: exec.id,
                         program,
                         message,
@@ -85,10 +120,18 @@ pub async fn create(
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     marker: crate::core::bridge_token::AgentMark,
     strong: crate::api::strong_confirm::Strong,
-    Json(request): Json<CreateQuickExecRequest>,
+    Json(mut request): Json<CreateQuickExecRequest>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     let by_agent = crate::core::bridge_token::agent_authored(&bridge, &marker);
+    // KT-2212 (X1): a launched agent saves in its token's project only.
+    if let Some(axum::Extension(caller)) = &bridge {
+        if let Err(error) =
+            confine_to_agent_project(caller.project.as_deref(), &mut request.project_id)
+        {
+            return Json(ApiResponse::<QuickExec>::err(error)).into_response();
+        }
+    }
     // KT-1496: the human approval flag is the human's. A caller that is not an
     // agent (whose flag is dropped below) and sets it asks for the proof, so a
     // token-less agent on this machine cannot approve its own command.
@@ -98,7 +141,17 @@ pub async fn create(
         }
     }
     let origin = origin_of(&bridge);
-    let response = create_as_in(state.clone(), request, by_agent, origin).await;
+    let editor = if by_agent {
+        Some(
+            crate::api::workflows::agent_label(&state, &bridge, &marker)
+                .await
+                .unwrap_or_else(|| AN_AGENT.to_string()),
+        )
+    } else {
+        None
+    };
+    // A human's approval in this body was asked with the proof just above.
+    let response = create_from(state.clone(), request, editor, origin, !by_agent).await;
     announce_from_agent(&state, bridge.as_ref(), marker.as_ref(), &response.0).await;
     response.into_response()
 }
@@ -125,27 +178,68 @@ pub struct PendingGrant {
 pub const TRUST_CHANGED: &str = "The trust level changed while the Quick Exec was being saved: it \
      was not saved. Save it again.";
 
-/// KT-1492 — under Trusted, a line an agent wrote that passes values to a CLI is
-/// active at once. Under Standard, or when the setting cannot be read, it waits
-/// for a human as before. This only reads the level, so the line can be
+/// KT-1492 — under Trusted, a line an agent wrote is active at once, under the
+/// vault sandbox. Under Standard, when the setting cannot be read, or when no
+/// vault sandbox is active (KT-2212), it waits for a human as before. This only reads the level, so the line can be
 /// validated as approved; the grant is journalled by [`store_quick_exec`] in the
 /// transaction that saves the line, and the level is read again there.
 async fn approve_by_trust(
     state: &AppState,
-    name: &str,
-    project_id: Option<&str>,
+    line: LineToApprove<'_>,
     agent_written: Option<bool>,
     approved: &mut Option<bool>,
     by_trust: &mut Option<bool>,
     origin: &TrustOrigin,
 ) -> Option<PendingGrant> {
+    let LineToApprove {
+        id,
+        name,
+        project_id,
+        command,
+        args,
+    } = line;
     if agent_written != Some(true) || *approved == Some(true) {
         return None;
     }
+    // KT-2212 round 12: a line whose argument names a program to run (`npm
+    // exec curl`, `uv tool run x`, `find -exec x`) is never a level's: the
+    // binary a level-approved line runs is always its command, the one a
+    // human's block names. It waits for a human.
+    if crate::core::argv_roles::level_never_approves(&command, args) {
+        return None;
+    }
+    // KT-2212 (owner, 3 December 2026): a level approves an agent's line only
+    // because it runs under the vault sandbox. With none active (the setting is
+    // off, or no `sandbox-exec`/`bwrap` here), the line waits for a human, as
+    // under Standard. The run checks again (`saved_quick_exec_waiting`).
+    crate::core::trust_sandbox::confinement()?;
+    // KT-2212 (X1): a level is the one of a project's rooms and runs. It
+    // approves a line of that very project only: never a line of another
+    // project (whose own level may be Standard), and a project's level never
+    // a global line, which every project runs with its own secrets.
+    // A global line is never a level's (round 6): every project runs it with
+    // its own secrets, so only a human activates it.
+    let line_project = project_id.filter(|id| !id.is_empty())?.to_owned();
     let level_origin = origin.clone();
+    let refused_id = id.map(str::to_owned);
     let granted = state
         .db
         .with_conn(move |conn| {
+            if origin_project(conn, &level_origin)? != Some(Some(line_project.clone())) {
+                return Ok(None);
+            }
+            // A level never approves what a human refused (KT-2212): a line
+            // with a refusal no activation lifted, whatever it runs now, nor
+            // any agent line of this project running a binary a human refused
+            // here and did not lift (owner decision, 5 December 2026).
+            if crate::db::quick_execs::level_refused(
+                conn,
+                refused_id.as_deref(),
+                Some(&line_project),
+                &command,
+            )? {
+                return Ok(None);
+            }
             crate::db::trust::level_grants(conn, &level_origin, TrustApproval::QuickExecLine)
         })
         .await;
@@ -168,6 +262,120 @@ async fn approve_by_trust(
     }
 }
 
+/// The line a level is asked to approve: its id when it exists already (a
+/// human's refusal of the line is kept by id), its name, project and command
+/// (a human's refusal blocks the command's binary in the project: KT-2212).
+pub struct LineToApprove<'a> {
+    pub id: Option<&'a str>,
+    pub name: &'a str,
+    pub project_id: Option<&'a str>,
+    pub command: String,
+    pub args: &'a [String],
+}
+
+/// The project a launch belongs to (KT-2212): `Some(Some(p))` when every part
+/// of the origin resolves to project `p` — the project its token or tool
+/// names, each of its rooms, its workflow run (the project it runs for) and,
+/// without a run, its workflow's home —, `Some(None)` for a launch with no
+/// part in any project, and `None` when it has no one scope: parts of
+/// different projects, or a room, run or workflow that no longer exists, or a
+/// run of another workflow than the one named (round 7, D6). Such a launch's
+/// level approves no line. `level_grants` reads the level of every part, so
+/// every part is checked, never only the project the token names.
+pub fn origin_project(
+    conn: &rusqlite::Connection,
+    origin: &TrustOrigin,
+) -> anyhow::Result<Option<Option<String>>> {
+    let mut projects = std::collections::BTreeSet::new();
+    if let Some(project) = origin.project_id.as_deref().filter(|id| !id.is_empty()) {
+        projects.insert(Some(project.to_owned()));
+    }
+    for room in &origin.discussion_ids {
+        let Some(discussion) = crate::db::discussions::get_discussion(conn, room)? else {
+            return Ok(None);
+        };
+        projects.insert(discussion.project_id.filter(|id| !id.is_empty()));
+    }
+    let named_workflow = origin.workflow_id.as_deref().filter(|id| !id.is_empty());
+    if let Some(workflow_id) = named_workflow {
+        if crate::db::workflows::get_workflow(conn, workflow_id)?.is_none() {
+            return Ok(None);
+        }
+    }
+    // A workflow run's project is the one it runs for (a multi-project
+    // workflow runs outside its home); its workflow must still exist. A
+    // workflow's own origin (no run) is its home project.
+    if let Some(run_id) = origin
+        .workflow_run_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+    {
+        let Some(run) = crate::db::workflows::get_run(conn, run_id)? else {
+            return Ok(None);
+        };
+        if named_workflow.is_some_and(|named| named != run.workflow_id)
+            || crate::db::workflows::get_workflow(conn, &run.workflow_id)?.is_none()
+        {
+            return Ok(None);
+        }
+        projects.insert(run.project_id.filter(|id| !id.is_empty()));
+    } else if let Some(workflow_id) = named_workflow {
+        let Some(workflow) = crate::db::workflows::get_workflow(conn, workflow_id)? else {
+            return Ok(None);
+        };
+        projects.insert(workflow.project_id.filter(|id| !id.is_empty()));
+    }
+    Ok(match projects.len() {
+        0 => Some(None),
+        1 => projects.into_iter().next(),
+        _ => None,
+    })
+}
+
+/// Why an agent's save of a Quick Exec outside its own project was refused.
+pub const OUTSIDE_AGENT_PROJECT: &str = "An agent saves Quick Execs in its own project only: this \
+     one names another project, or none (global). Omit `project_id` to save it in this project.";
+
+/// KT-2212 (X1) — the project an agent's Quick Exec is saved in: its own.
+/// No project in the request is the agent's project; another project, or a
+/// global line, is refused. An agent never writes a global line (round 6): one
+/// launched outside any project saves no Quick Exec at all.
+pub fn confine_to_agent_project(
+    agent_project: Option<&str>,
+    requested: &mut Option<String>,
+) -> Result<(), String> {
+    let Some(own) = agent_project.filter(|id| !id.is_empty()) else {
+        return Err(OUTSIDE_AGENT_PROJECT.to_string());
+    };
+    if requested.as_deref().is_some_and(str::is_empty) {
+        *requested = None;
+    }
+    match requested.as_deref() {
+        None => {
+            *requested = Some(own.to_owned());
+            Ok(())
+        }
+        Some(asked) if asked == own => Ok(()),
+        Some(_) => Err(OUTSIDE_AGENT_PROJECT.to_string()),
+    }
+}
+
+/// [`confine_to_agent_project`] for an agent's update: the stored line must
+/// be of the agent's project too (never a global line), and the save cannot
+/// move it.
+pub fn confine_agent_update(
+    agent_project: Option<&str>,
+    existing: &QuickExec,
+    requested: &mut Option<String>,
+) -> Result<(), String> {
+    let agent_project = agent_project.filter(|id| !id.is_empty());
+    let stored = existing.project_id.as_deref().filter(|id| !id.is_empty());
+    if stored.is_none() || stored != agent_project {
+        return Err(OUTSIDE_AGENT_PROJECT.to_string());
+    }
+    confine_to_agent_project(agent_project, requested)
+}
+
 /// An update that keeps the approval a level gave an unchanged line copies it
 /// from the row as it was read, before the save. Checked here against the row
 /// as it is stored now, on the write connection: if the level took the approval
@@ -181,7 +389,7 @@ fn keep_only_a_live_trust_approval(conn: &rusqlite::Connection, saved: &mut Quic
     let current = crate::db::quick_execs::get_quick_exec(conn, &saved.id)
         .ok()
         .flatten()
-        .filter(|row| row.command == saved.command && row.args == saved.args);
+        .filter(|row| execution_digest(row) == execution_digest(saved));
     if current
         .as_ref()
         .is_some_and(|row| row.approved_by_trust == Some(true))
@@ -206,37 +414,168 @@ pub async fn store_quick_exec(
     insert: bool,
     pending: Option<PendingGrant>,
 ) -> Result<(), String> {
-    let mut saved = item.clone();
+    store_quick_exec_by(state, item, insert, pending, None, None).await
+}
+
+/// Why an update was refused: the row changed between its read and its write.
+pub const CHANGED_MEANWHILE: &str = "La Quick Exec a changé pendant l'enregistrement (une \
+     activation, un retrait ou une autre modification) : rien n'a été enregistré. Relisez-la et \
+     enregistrez de nouveau.";
+
+/// Whether the stored row is still the one an update was computed from: what
+/// it runs, its approvals and writer, and its last save (KT-2212). A human's
+/// activation, a level's withdrawal or another save in between makes it differ.
+fn still_as_read(current: &QuickExec, read: &QuickExec) -> bool {
+    current.updated_at == read.updated_at
+        && current.name == read.name
+        && current.unmodelled_args_approved == read.unmodelled_args_approved
+        && current.approved_by_trust == read.approved_by_trust
+        && current.agent_written == read.agent_written
+        && execution_digest(current) == execution_digest(read)
+}
+
+/// [`store_quick_exec`] for an agent's save (KT-2212): `edited_by` names the
+/// agent, and every enabled workflow that uses this Quick Exec — by id, by a
+/// `ref:qe:<slug>` of its old or new name, or by a `refs` binding — is disabled
+/// and recorded in the same transaction as the write, exactly like a Quick API
+/// or Quick Prompt an agent edits. On a create, the slug alone can match: a new
+/// Quick Exec that takes a shared name shadows the one a workflow resolved. A
+/// human's activation of the workflow covered what it read, not this one. A
+/// parent workflow that calls a disabled one as a SubWorkflow is left enabled:
+/// the child is refused at run time while it is disabled
+/// (`workflows::sub_workflow_step`).
+///
+/// `read` is the row an update was computed from: the write is refused with
+/// [`CHANGED_MEANWHILE`] when the stored row no longer matches it, so a
+/// concurrent activation or withdrawal is never overwritten by a stale copy.
+pub async fn store_quick_exec_by(
+    state: &AppState,
+    item: &QuickExec,
+    insert: bool,
+    pending: Option<PendingGrant>,
+    edited_by: Option<String>,
+    read: Option<QuickExec>,
+) -> Result<(), String> {
+    let saved = item.clone();
+    // An update that only retains an earlier approval re-reads it inside the
+    // write's own transaction (round 8): a withdrawal cannot land in between.
+    let retain_checked = !insert && pending.is_none();
     let stored = state
         .db
         .with_conn(move |conn| {
-            if !insert && pending.is_none() {
-                keep_only_a_live_trust_approval(conn, &mut saved);
-            }
-            let write = |conn: &rusqlite::Connection| {
-                if insert {
-                    crate::db::quick_execs::insert_quick_exec(conn, &saved)
-                } else {
-                    crate::db::quick_execs::update_quick_exec(conn, &saved)
+            let write = |conn: &rusqlite::Connection, keep_level_approval: bool| {
+                let mut saved = saved.clone();
+                if retain_checked {
+                    keep_only_a_live_trust_approval(conn, &mut saved);
                 }
+                if !keep_level_approval {
+                    // Round 7 (D7): a human refused this line or blocked its
+                    // binary, the origin lost its project, or the sandbox went
+                    // off, after the level was read: the line is saved waiting.
+                    saved.unmodelled_args_approved = None;
+                    saved.approved_by_trust = None;
+                }
+                let current = if insert {
+                    None
+                } else {
+                    crate::db::quick_execs::get_quick_exec(conn, &saved.id)?
+                };
+                if let (Some(current), Some(read)) = (current.as_ref(), read.as_ref()) {
+                    if !still_as_read(current, read) {
+                        anyhow::bail!(CHANGED_MEANWHILE);
+                    }
+                }
+                let old_name = current.map(|row| row.name);
+                if insert {
+                    crate::db::quick_execs::insert_quick_exec(conn, &saved)?;
+                } else {
+                    crate::db::quick_execs::update_quick_exec(conn, &saved)?;
+                }
+                if let Some(agent) = edited_by.as_deref() {
+                    use crate::core::repository_resources::ascii_slug;
+                    let mut slugs = vec![ascii_slug(&saved.name)];
+                    if let Some(old_name) = &old_name {
+                        slugs.push(ascii_slug(old_name));
+                    }
+                    let summary = if insert {
+                        format!(
+                            "Quick Exec « {} » created by {agent} (shadows a shared reference)",
+                            saved.name
+                        )
+                    } else {
+                        format!("Quick Exec « {} » edited by {agent}", saved.name)
+                    };
+                    // A slug is taken in the line's project only (X1): a
+                    // project's agent never disables another project's
+                    // workflows by naming its line like theirs.
+                    crate::core::resource_refs::disable_workflows_naming_in(
+                        conn,
+                        "qe",
+                        &saved.id,
+                        &slugs,
+                        saved.project_id.as_deref(),
+                        crate::models::AutoDisableReason::DependencyEditedByAgent,
+                        agent,
+                        &summary,
+                    )?;
+                }
+                Ok(())
             };
             match pending {
-                None => write(conn).map(|()| true),
-                Some(grant) => crate::db::trust::grant_and_write(
-                    conn,
-                    &grant.origin,
-                    TrustApproval::QuickExecLine,
-                    &grant.subject,
-                    grant.project_id.as_deref(),
-                    crate::db::trust::TrustObject::quick_exec(&saved.id),
-                    write,
-                ),
+                None => {
+                    let tx = rusqlite::Transaction::new_unchecked(
+                        conn,
+                        rusqlite::TransactionBehavior::Immediate,
+                    )?;
+                    write(&tx, true)?;
+                    tx.commit()?;
+                    Ok(true)
+                }
+                Some(grant) => {
+                    // What `approve_by_trust` read, read again in the write's
+                    // transaction (round 7, D7).
+                    let line_project = saved.project_id.clone().filter(|id| !id.is_empty());
+                    let command = saved.command.clone();
+                    let line_id = saved.id.clone();
+                    let origin = grant.origin.clone();
+                    let still = move |conn: &rusqlite::Connection| -> anyhow::Result<bool> {
+                        let Some(project) = line_project else {
+                            return Ok(false);
+                        };
+                        // The sandbox a level's approval stands on, read again
+                        // here (round 8): turned off since `approve_by_trust`,
+                        // the line is saved waiting.
+                        if crate::core::trust_sandbox::confinement().is_none() {
+                            return Ok(false);
+                        }
+                        if origin_project(conn, &origin)? != Some(Some(project.clone())) {
+                            return Ok(false);
+                        }
+                        Ok(!crate::db::quick_execs::level_refused(
+                            conn,
+                            Some(&line_id),
+                            Some(&project),
+                            &command,
+                        )?)
+                    };
+                    crate::db::trust::grant_or_hold_and_write(
+                        conn,
+                        &grant.origin,
+                        TrustApproval::QuickExecLine,
+                        &grant.subject,
+                        grant.project_id.as_deref(),
+                        crate::db::trust::TrustObject::quick_exec(&saved.id),
+                        still,
+                        write,
+                    )
+                }
             }
         })
         .await;
     match stored {
         Ok(true) => Ok(()),
         Ok(false) => Err(TRUST_CHANGED.to_string()),
+        Err(error) if error.to_string() == CHANGED_MEANWHILE => Err(CHANGED_MEANWHILE.to_string()),
         Err(error) => Err(format!("DB error: {error}")),
     }
 }
@@ -253,29 +592,67 @@ pub async fn create_as(
 }
 
 /// [`create_as`] for an agent launched from the rooms and run of `origin`.
+/// Test-only: a human's create here counts as proved, as the HTTP route's does
+/// once it took the strong proof.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn create_as_in(
     state: AppState,
-    mut request: CreateQuickExecRequest,
+    request: CreateQuickExecRequest,
     by_agent: bool,
     origin: TrustOrigin,
 ) -> Json<ApiResponse<QuickExec>> {
-    if by_agent {
+    let editor = by_agent.then(|| AN_AGENT.to_string());
+    create_from(state, request, editor, origin, !by_agent).await
+}
+
+/// Create a Quick Exec in process, with the agent's name (`editor`; `None` for
+/// a caller that is not an agent): an agent's new Quick Exec that takes the
+/// slug a workflow resolves through `ref:qe:<slug>` disables that workflow
+/// (KT-2212). An in-process caller carries no channel for the human's strong
+/// proof, so this create never approves a line (round 6): a human's approval
+/// comes from the HTTP route, which asks the proof first.
+pub async fn create_as_by(
+    state: AppState,
+    request: CreateQuickExecRequest,
+    editor: Option<String>,
+    origin: TrustOrigin,
+) -> Json<ApiResponse<QuickExec>> {
+    create_from(state, request, editor, origin, false).await
+}
+
+/// The create itself. `human_proved` is true only where the human's approval
+/// was asked with the strong proof (the HTTP route): otherwise any approval in
+/// the request is dropped.
+async fn create_from(
+    state: AppState,
+    mut request: CreateQuickExecRequest,
+    editor: Option<String>,
+    origin: TrustOrigin,
+    human_proved: bool,
+) -> Json<ApiResponse<QuickExec>> {
+    let by_agent = editor.is_some();
+    if by_agent || !human_proved {
         request.unmodelled_args_approved = None;
     }
     if let Err(error) = validate_request(&request) {
         return Json(ApiResponse::err(error));
     }
-    let agent_written =
-        (by_agent && needs_agent_approval(&request.command, &request.args)).then_some(true);
+    let agent_written = agent_mark(by_agent);
     drop_stale_approval(&mut request, agent_written);
     let id = Uuid::new_v4().to_string();
     let mut approved_by_trust = None;
     let mut pending = None;
     if by_agent {
+        let line = LineToApprove {
+            id: None,
+            name: &request.name,
+            project_id: request.project_id.as_deref(),
+            command: request.command.clone(),
+            args: &request.args,
+        };
         pending = approve_by_trust(
             &state,
-            &request.name,
-            request.project_id.as_deref(),
+            line,
             agent_written,
             &mut request.unmodelled_args_approved,
             &mut approved_by_trust,
@@ -307,13 +684,28 @@ pub async fn create_as_in(
         created_at: now,
         updated_at: now,
     };
-    match store_quick_exec(&state, &item, true, pending).await {
+    match store_quick_exec_by(&state, &item, true, pending, editor, None).await {
         Ok(()) => {
+            // The line as stored: a refusal a human recorded meanwhile saves
+            // it waiting, whatever the level read first (round 7, D7).
+            let item = stored_or(&state, item).await;
             let notice = awaiting_approval_notice(&item);
             Json(ApiResponse::ok(item).with_notice(notice))
         }
         Err(error) => Json(ApiResponse::err(error)),
     }
+}
+
+/// The stored row of `item`, or `item` itself when it cannot be read.
+async fn stored_or(state: &AppState, item: QuickExec) -> QuickExec {
+    let id = item.id.clone();
+    state
+        .db
+        .with_conn(move |conn| crate::db::quick_execs::get_quick_exec(conn, &id))
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(item)
 }
 
 pub async fn update(
@@ -322,35 +714,69 @@ pub async fn update(
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     marker: crate::core::bridge_token::AgentMark,
     strong: crate::api::strong_confirm::Strong,
-    Json(request): Json<CreateQuickExecRequest>,
+    Json(mut request): Json<CreateQuickExecRequest>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     let by_agent = crate::core::bridge_token::agent_authored(&bridge, &marker);
-    // KT-1496: see `create`. Saving the very line a human already approved, with
-    // its approval kept, asks for nothing: the proof is for giving an approval.
-    if !by_agent && request.unmodelled_args_approved == Some(true) {
-        let lookup = id.clone();
-        let approved_line = state
-            .db
-            .with_read_conn(move |conn| crate::db::quick_execs::get_quick_exec(conn, &lookup))
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|existing| {
-                existing.unmodelled_args_approved == Some(true)
-                    && existing.command == request.command.trim()
-                    && existing.args == request.args
-            });
-        if !approved_line {
-            if let Err(refused) = strong.require(&state).await {
-                return refused;
+    let origin = origin_of(&bridge);
+    // The agent's name for the disabled workflows' record; an agent Kronn
+    // cannot name is still an agent.
+    let editor = if by_agent {
+        Some(
+            crate::api::workflows::agent_label(&state, &bridge, &marker)
+                .await
+                .unwrap_or_else(|| AN_AGENT.to_string()),
+        )
+    } else {
+        None
+    };
+    // KT-1496 / KT-2212: whether this save gives an approval, and so asks for
+    // the strong proof, is decided in `update_from_read` on the one row the
+    // write is then checked against: an agent's write in between refuses it.
+    let response = match read_quick_exec(&state, &id).await {
+        Ok(existing) => {
+            // KT-2212 (X1): a launched agent edits its own project's lines
+            // only, and never moves one to another project or to global.
+            if let Some(axum::Extension(caller)) = &bridge {
+                if let Err(error) = confine_agent_update(
+                    caller.project.as_deref(),
+                    &existing,
+                    &mut request.project_id,
+                ) {
+                    return Json(ApiResponse::<QuickExec>::err(error)).into_response();
+                }
+            }
+            let saved = update_from_read(
+                state.clone(),
+                existing,
+                request,
+                editor,
+                origin,
+                Some(&strong),
+            );
+            match saved.await {
+                Ok(response) => response,
+                Err(refused) => return *refused,
             }
         }
-    }
-    let origin = origin_of(&bridge);
-    let response = update_as_in(state.clone(), id, request, by_agent, origin).await;
+        Err(error) => Json(ApiResponse::err(error)),
+    };
     announce_from_agent(&state, bridge.as_ref(), marker.as_ref(), &response.0).await;
     response.into_response()
+}
+
+/// The stored row an update starts from.
+async fn read_quick_exec(state: &AppState, id: &str) -> Result<QuickExec, String> {
+    let lookup_id = id.to_owned();
+    match state
+        .db
+        .with_conn(move |conn| crate::db::quick_execs::get_quick_exec(conn, &lookup_id))
+        .await
+    {
+        Ok(Some(item)) => Ok(item),
+        Ok(None) => Err("Quick Exec not found".into()),
+        Err(error) => Err(format!("DB error: {error}")),
+    }
 }
 
 /// Update a Quick Exec; see [`create_as`] for `by_agent`.
@@ -368,47 +794,199 @@ pub async fn update_as(
 pub async fn update_as_in(
     state: AppState,
     id: String,
-    mut request: CreateQuickExecRequest,
+    request: CreateQuickExecRequest,
     by_agent: bool,
     origin: TrustOrigin,
 ) -> Json<ApiResponse<QuickExec>> {
-    if let Err(error) = validate_request(&request) {
-        return Json(ApiResponse::err(error));
-    }
-    let lookup_id = id.clone();
-    let existing = match state
-        .db
-        .with_conn(move |conn| crate::db::quick_execs::get_quick_exec(conn, &lookup_id))
-        .await
-    {
-        Ok(Some(item)) => item,
-        Ok(None) => return Json(ApiResponse::err("Quick Exec not found")),
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+    let editor = by_agent.then(|| AN_AGENT.to_string());
+    update_as_by(state, id, request, editor, origin).await
+}
+
+/// Who an agent is when Kronn cannot name it, in a disabled workflow's record.
+const AN_AGENT: &str = "an agent";
+
+/// Whether `request` runs exactly what `existing` runs: the line, and what
+/// feeds or frames it (its run values, timeout, output and project): the one
+/// digest an activation is bound to ([`execution_digest`]), so the two cannot
+/// drift.
+fn same_execution(existing: &QuickExec, request: &CreateQuickExecRequest) -> bool {
+    execution_digest(existing) == request_digest(request)
+}
+
+/// The [`execution_digest`] of the line a request saves.
+fn request_digest(request: &CreateQuickExecRequest) -> String {
+    digest_of(
+        &request.command,
+        &request.args,
+        &request.variables,
+        request.project_id.as_deref(),
+        request.timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS),
+        request.output_format,
+    )
+}
+
+/// Whether the stored row is still the one the human's form read (KT-2212):
+/// its last save, and its approvals and writer, which a level's withdrawal
+/// changes without a save.
+fn as_the_form_read(current: &QuickExec, read: &QuickExecRead) -> bool {
+    let set = |flag: Option<bool>| flag == Some(true);
+    current.updated_at == read.updated_at
+        && set(current.unmodelled_args_approved) == set(read.unmodelled_args_approved)
+        && set(current.approved_by_trust) == set(read.approved_by_trust)
+        && set(current.agent_written) == set(read.agent_written)
+}
+
+/// Why a save that would approve a line, from a caller with no channel for the
+/// human's strong proof, was refused (KT-2212).
+pub const NO_PROOF_CHANNEL: &str = "Approving a Quick Exec is a human's act: this save carries no \
+     channel for the proof. Activate it from Kronn instead.";
+
+/// Why a human's approving save of a line an agent wrote, or a level approved,
+/// was refused: it did not say which version of the row it read (KT-2212).
+pub const READ_UNKNOWN: &str = "Cette Quick Exec a été écrite par un agent ou approuvée par un \
+     niveau de confiance : l'enregistrement doit dire quelle version vous avez lue. Rechargez-la \
+     et enregistrez de nouveau.";
+
+/// [`update_as_in`] with the agent's name (`editor`, `None` for a human): an
+/// agent's change to what the Quick Exec runs makes the line the agent's, so
+/// it waits for a human's activation again, and disables every enabled
+/// workflow that uses it (KT-2212).
+pub async fn update_as_by(
+    state: AppState,
+    id: String,
+    request: CreateQuickExecRequest,
+    editor: Option<String>,
+    origin: TrustOrigin,
+) -> Json<ApiResponse<QuickExec>> {
+    let existing = match read_quick_exec(&state, &id).await {
+        Ok(existing) => existing,
+        Err(error) => return Json(ApiResponse::err(error)),
     };
-    // An agent's save keeps the stored approval only for the very line a
-    // human approved; any other line loses it (KT-1017).
-    let same_line = existing.command == request.command.trim() && existing.args == request.args;
-    if by_agent {
-        request.unmodelled_args_approved = existing.unmodelled_args_approved.filter(|_| same_line);
+    match update_from_read(state, existing, request, editor, origin, None).await {
+        Ok(response) => response,
+        Err(_) => Json(ApiResponse::err("strong confirmation required")),
     }
-    // An unchanged line keeps its writer; a changed one is this save's.
-    let agent_written = if same_line {
-        existing.agent_written
+}
+
+/// The update itself, computed from `existing` — the one read of the row —
+/// and written only while the row is still that read ([`still_as_read`],
+/// inside the write's transaction). The proof decision, the approvals and the
+/// writer all come from it, so a write between them (an agent's save, an
+/// activation, a withdrawal) refuses the save with [`CHANGED_MEANWHILE`]
+/// instead of being approved on a row nobody checked (KT-2212).
+///
+/// `proof` is the strong confirmation an HTTP human's save carries; `None` is
+/// an agent's save (its approval never comes from the request) or an
+/// in-process caller with no proof channel.
+pub async fn update_from_read(
+    state: AppState,
+    existing: QuickExec,
+    mut request: CreateQuickExecRequest,
+    editor: Option<String>,
+    origin: TrustOrigin,
+    proof: Option<&crate::api::strong_confirm::Strong>,
+) -> Result<Json<ApiResponse<QuickExec>>, Box<axum::response::Response>> {
+    let by_agent = editor.is_some();
+    if let Err(error) = validate_request(&request) {
+        return Ok(Json(ApiResponse::err(error)));
+    }
+    let same_run = same_execution(&existing, &request);
+    let level_marked = existing.approved_by_trust == Some(true);
+    let agent_line = existing.agent_written == Some(true);
+    let mut approved_by_trust = None;
+    let mut needs_proof = false;
+    let agent_written = if by_agent {
+        // An agent's save keeps the stored approval only for the very
+        // execution a human (or a level) approved; any other loses it, and
+        // the line becomes the agent's, whatever its arguments (KT-1017,
+        // KT-2212).
+        request.unmodelled_args_approved = existing.unmodelled_args_approved.filter(|_| same_run);
+        if same_run {
+            approved_by_trust = existing.approved_by_trust;
+            existing.agent_written
+        } else {
+            agent_mark(true)
+        }
     } else {
-        (by_agent && needs_agent_approval(&request.command, &request.args)).then_some(true)
+        // A human's form says what it read: a row that changed since (an
+        // agent's save, an activation, a level's withdrawal) is refused, so a
+        // stale form never approves, nor rewrites, what the human did not see.
+        // A save that would approve such a line must say what it read.
+        // With no vault sandbox active, the level's mark runs nothing (the
+        // line waits): the form then shows the box, and its tick is the
+        // human's own activation, asked with the proof (KT-2212).
+        let human_activates_instead = crate::core::trust_sandbox::confinement().is_none()
+            && request.unmodelled_args_approved == Some(true);
+        let level_keeps = level_marked && same_run && !human_activates_instead;
+        match request.read.as_ref() {
+            Some(read) if !as_the_form_read(&existing, read) => {
+                return Ok(Json(save_refused(CHANGED_MEANWHILE.to_string())));
+            }
+            None if !level_keeps
+                && (agent_line || level_marked)
+                && request.unmodelled_args_approved == Some(true) =>
+            {
+                return Ok(Json(ApiResponse::err(READ_UNKNOWN)));
+            }
+            _ => {}
+        }
+        if level_keeps {
+            // KT-1492: the level's approval of this very execution. The form
+            // shows no box for it, so nothing the request carries is a
+            // human's tick: the save keeps the level's mark as stored, the
+            // line stays under the sandbox and goes when the level is lowered.
+            request.unmodelled_args_approved = existing.unmodelled_args_approved;
+            approved_by_trust = Some(true);
+        } else {
+            // Otherwise the request's approval is the human's own box. Keeping
+            // the approval they already gave asks nothing (KT-1496), for the
+            // very execution it was given for — whoever wrote the line: an
+            // approval is bound to the whole execution (its variables' sources,
+            // project, timeout, output), not to the argv alone. Giving one (a
+            // new tick, a changed run, a level's line) is the human's
+            // activation, and asks for the strong proof.
+            let keeps_own =
+                existing.unmodelled_args_approved == Some(true) && !level_marked && same_run;
+            needs_proof = !keeps_own;
+        }
+        // A human's save never takes the line from the agent that wrote it:
+        // whatever the human changes, the agent's code runs only after an
+        // activation — `/activate`, or the box shown and ticked with the proof.
+        existing.agent_written
     };
     drop_stale_approval(&mut request, agent_written);
-    // KT-1492: the "approved by a trust level" mark is the server's, never the
-    // request's: it stays only on the very line a level approved, still approved.
-    let mut approved_by_trust = existing
-        .approved_by_trust
-        .filter(|_| same_line && request.unmodelled_args_approved == Some(true));
+    if request.unmodelled_args_approved != Some(true) {
+        approved_by_trust = None;
+    }
+    if needs_proof && request.unmodelled_args_approved == Some(true) {
+        match proof {
+            Some(strong) => strong.require(&state).await.map_err(Box::new)?,
+            // An in-process caller has no channel for the human's proof: it
+            // cannot approve (KT-2212). `/activate` is the human's way.
+            None => return Ok(Json(ApiResponse::err(NO_PROOF_CHANNEL))),
+        }
+    }
+    // The workflows that run this Quick Exec were enabled for what it ran, and
+    // resolve `ref:qe:<slug>` by its name: a rename alone changes that.
+    let renamed = crate::core::repository_resources::ascii_slug(&existing.name)
+        != crate::core::repository_resources::ascii_slug(request.name.trim());
+    let edited_by = editor.filter(|_| !same_run || renamed);
+    let read = existing.clone();
     let mut pending = None;
-    if by_agent {
+    // A level approves what an agent changed it to run, never a line that an
+    // edit leaves running the same: a waiting line, or one a human refused,
+    // stays so whatever the agent renames or re-describes (KT-2212).
+    if by_agent && !same_run {
+        let line = LineToApprove {
+            id: Some(&existing.id),
+            name: &request.name,
+            project_id: request.project_id.as_deref(),
+            command: request.command.clone(),
+            args: &request.args,
+        };
         pending = approve_by_trust(
             &state,
-            &request.name,
-            request.project_id.as_deref(),
+            line,
             agent_written,
             &mut request.unmodelled_args_approved,
             &mut approved_by_trust,
@@ -427,7 +1005,7 @@ pub async fn update_as_in(
                 .filter(|approved| *approved);
     if !unchanged {
         if let Some(error) = inline_code_error(&request, agent_written) {
-            return Json(ApiResponse::err(error));
+            return Ok(Json(ApiResponse::err(error)));
         }
     }
     let updated = QuickExec {
@@ -450,7 +1028,7 @@ pub async fn update_as_in(
         created_at: existing.created_at,
         updated_at: Utc::now(),
     };
-    match store_quick_exec(&state, &updated, false, pending).await {
+    match store_quick_exec_by(&state, &updated, false, pending, edited_by, Some(read)).await {
         Ok(()) => {
             // Answer with the line as stored: a retained approval the level
             // took back meanwhile is not reported as still given.
@@ -463,9 +1041,19 @@ pub async fn update_as_in(
                 .flatten()
                 .unwrap_or(updated);
             let notice = awaiting_approval_notice(&updated);
-            Json(ApiResponse::ok(updated).with_notice(notice))
+            Ok(Json(ApiResponse::ok(updated).with_notice(notice)))
         }
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Ok(Json(save_refused(error))),
+    }
+}
+
+/// A refused save; a stale read carries its code, so the screen reloads the
+/// line instead of matching the message (KT-2212).
+fn save_refused<T: serde::Serialize>(error: String) -> ApiResponse<T> {
+    if error == CHANGED_MEANWHILE {
+        ApiResponse::err_coded(crate::models::ApiErrorCode::ChangedMeanwhile, error)
+    } else {
+        ApiResponse::err(error)
     }
 }
 
@@ -512,7 +1100,7 @@ pub async fn delete(
 /// puts a level-approved line under the vault sandbox
 /// (`workflows::exec_step::confined_for_level`); a step built without it runs
 /// unconfined, and its output reaches a model.
-fn run_step(item: &QuickExec) -> WorkflowStep {
+pub fn run_step(item: &QuickExec) -> WorkflowStep {
     WorkflowStep {
         name: item.name.clone(),
         step_type: StepType::Exec,
@@ -598,12 +1186,13 @@ pub async fn run(
     let approval_item = item.clone();
     let approval = state
         .db
-        .with_read_conn(move |conn| {
+        .with_conn(move |conn| {
             crate::core::repository_resources::ensure_quick_exec_execution_approved(
                 conn,
                 &approval_item,
             )
-            .map_err(anyhow::Error::msg)
+            .map_err(anyhow::Error::msg)?;
+            refuse_saved_line_at_run(conn, &approval_item)
         })
         .await;
     if let Err(error) = approval {
@@ -635,6 +1224,36 @@ pub async fn run(
     let project_id = launch
         .effective_project_id(item.project_id.as_deref())
         .map(str::to_owned);
+    // Refused before any value is resolved and before the program starts,
+    // naming where to activate it (KT-1398). An agent's line waits whatever
+    // its arguments (KT-2212).
+    // A line only a level approved also waits when no vault sandbox is active.
+    if let Some((_, message)) = crate::core::inline_code::saved_quick_exec_waiting(&item) {
+        let response = RunQuickExecResponse {
+            exit_code: None,
+            run_id: run_id.clone(),
+            success: false,
+            duration_ms: 0,
+            data: None,
+            stdout: None,
+            stderr: None,
+            error: Some(message),
+        };
+        if let Err(error) = persist_quick_exec_terminal(
+            &state,
+            &id,
+            project_id.clone(),
+            launch.discussion_id.clone(),
+            created_at,
+            &response,
+            crate::models::SharedRunStatus::PreflightFailed,
+        )
+        .await
+        {
+            return Json(ApiResponse::err(format!("DB error: {error}")));
+        }
+        return Json(ApiResponse::ok(response));
+    }
     let (secret, retention_days) = {
         let config = state.config.read().await;
         let Some(secret) = config.encryption_secret.clone() else {
@@ -768,39 +1387,6 @@ pub async fn run(
     for (name, value) in resolved.values {
         context.set(name, value);
     }
-    // Refused before the program starts, naming where to approve it (KT-1398).
-    if let Some((_, message)) = crate::core::inline_code::quick_exec_approval_needed(
-        &item.name,
-        &item.command,
-        &item.args,
-        item.unmodelled_args_approved == Some(true),
-        item.agent_written == Some(true),
-    ) {
-        let response = RunQuickExecResponse {
-            exit_code: None,
-            run_id: run_id.clone(),
-            success: false,
-            duration_ms: 0,
-            data: None,
-            stdout: None,
-            stderr: None,
-            error: Some(message),
-        };
-        if let Err(error) = persist_quick_exec_terminal(
-            &state,
-            &id,
-            project_id.clone(),
-            launch.discussion_id.clone(),
-            created_at,
-            &response,
-            crate::models::SharedRunStatus::PreflightFailed,
-        )
-        .await
-        {
-            return Json(ApiResponse::err(format!("DB error: {error}")));
-        }
-        return Json(ApiResponse::ok(response));
-    }
     let step = run_step(&item);
     let running_at = Utc::now();
     let running = crate::models::SharedRun {
@@ -822,7 +1408,7 @@ pub async fn run(
     if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, running).await {
         return Json(ApiResponse::err(format!("DB error: {error}")));
     }
-    let outcome = crate::workflows::exec_step::execute_exec_step_with_output_limit(
+    let outcome = crate::workflows::exec_step::execute_quick_exec_line(
         &step,
         std::slice::from_ref(&item.command),
         &work_dir,
@@ -1003,8 +1589,16 @@ pub async fn import(
     State(state): State<AppState>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     marker: crate::core::bridge_token::AgentMark,
-    Json(request): Json<ImportQuickExecRequest>,
+    Json(mut request): Json<ImportQuickExecRequest>,
 ) -> Json<ApiResponse<QuickExec>> {
+    // KT-2212 (X1): a launched agent imports into its token's project only.
+    if let Some(axum::Extension(caller)) = &bridge {
+        if let Err(error) =
+            confine_to_agent_project(caller.project.as_deref(), &mut request.project_id)
+        {
+            return Json(ApiResponse::err(error));
+        }
+    }
     let envelope: QuickExecExportEnvelope = match serde_json::from_str(&request.content) {
         Ok(value) => value,
         Err(error) => return Json(ApiResponse::err(format!("Invalid JSON: {error}"))),
@@ -1015,22 +1609,36 @@ pub async fn import(
     let mut item = envelope.quick_exec;
     // An import never carries an approval: a human approves in the editor.
     // Through an agent's bridge (token or marker), the line is the agent's (KT-1017).
+    let by_agent = crate::core::bridge_token::agent_authored(&bridge, &marker);
     item.unmodelled_args_approved = None;
-    item.agent_written = (crate::core::bridge_token::agent_authored(&bridge, &marker)
-        && needs_agent_approval(&item.command, &item.args))
-    .then_some(true);
+    item.agent_written = imported_mark(by_agent, item.agent_written);
     item.approved_by_trust = None;
+    item.command = item.command.trim().to_string();
     let new_id = Uuid::new_v4().to_string();
-    let pending = approve_by_trust(
-        &state,
-        &item.name.clone(),
-        request.project_id.as_deref(),
-        item.agent_written,
-        &mut item.unmodelled_args_approved,
-        &mut item.approved_by_trust,
-        &origin_of(&bridge),
-    )
-    .await;
+    let mut approved_line = item.clone();
+    approved_line.project_id = request.project_id.clone();
+    let line = LineToApprove {
+        id: None,
+        name: &approved_line.name,
+        project_id: approved_line.project_id.as_deref(),
+        command: approved_line.command.clone(),
+        args: &approved_line.args,
+    };
+    // Only an agent's import asks a level, as create and update do: a human's
+    // import of an agent's file stays waiting for the human (round 6).
+    let pending = if by_agent {
+        approve_by_trust(
+            &state,
+            line,
+            item.agent_written,
+            &mut item.unmodelled_args_approved,
+            &mut item.approved_by_trust,
+            &origin_of(&bridge),
+        )
+        .await
+    } else {
+        None
+    };
     let validation = CreateQuickExecRequest {
         name: item.name.clone(),
         icon: Some(item.icon.clone()),
@@ -1042,6 +1650,7 @@ pub async fn import(
         output_format: item.output_format,
         variables: item.variables.clone(),
         unmodelled_args_approved: item.unmodelled_args_approved,
+        read: None,
     };
     if let Err(error) = validate_request(&validation) {
         return Json(ApiResponse::err(error));
@@ -1054,13 +1663,28 @@ pub async fn import(
     item.project_id = request.project_id;
     item.created_at = now;
     item.updated_at = now;
-    match store_quick_exec(&state, &item, true, pending).await {
+    // An agent's import that takes a shared name shadows the Quick Exec a
+    // workflow resolved through `ref:qe:<slug>` (KT-2212).
+    let editor = if by_agent {
+        Some(
+            crate::api::workflows::agent_label(&state, &bridge, &marker)
+                .await
+                .unwrap_or_else(|| AN_AGENT.to_string()),
+        )
+    } else {
+        None
+    };
+    let response = match store_quick_exec_by(&state, &item, true, pending, editor, None).await {
         Ok(()) => {
+            let item = stored_or(&state, item).await;
             let notice = awaiting_approval_notice(&item);
-            Json(ApiResponse::ok(item).with_notice(notice))
+            ApiResponse::ok(item).with_notice(notice)
         }
-        Err(error) => Json(ApiResponse::err(error)),
-    }
+        Err(error) => ApiResponse::err(error),
+    };
+    // The activation card its notice names, in the agent's room.
+    announce_from_agent(&state, bridge.as_ref(), marker.as_ref(), &response).await;
+    Json(response)
 }
 
 /// Inline code (`python3 -c`, `node -e`…) that interpolates a value: refused
@@ -1084,28 +1708,48 @@ fn inline_code_error(
 /// An approval the line does not need is dropped, so it never covers what
 /// the line becomes later (KT-1017).
 fn drop_stale_approval(request: &mut CreateQuickExecRequest, agent_written: Option<bool>) {
-    // The need is read from the classifier, not the save-time refusal, which
-    // lets an agent's waiting line through and would call its approval stale.
-    let needed = matches!(
-        crate::core::inline_code::first_unsafe_placeholder_with(
-            request.command.trim(),
-            &request.args,
-            crate::core::argv_roles::Trust {
-                agent_written: agent_written == Some(true),
-                ..Default::default()
-            },
-        ),
-        Some(crate::core::inline_code::InlineFinding::UnmodelledProgram(
-            ..
-        ))
-    );
-    if !needed {
+    // The need is read from the run's own rule, not the save-time refusal,
+    // which lets an agent's waiting line through and would call its approval
+    // stale. An agent's line needs one whatever its arguments (KT-2212).
+    if !waits_without_approval(request.command.trim(), &request.args, agent_written) {
         request.unmodelled_args_approved = None;
     }
 }
 
-/// Whether a line, written by an agent, would wait for a human's approval:
-/// only such a line carries the agent's mark (KT-1017).
+/// Whether a saved line, unapproved, would wait for an activation: the one
+/// rule the run applies ([`crate::core::inline_code::quick_exec_approval_needed`]).
+fn waits_without_approval(command: &str, args: &[String], agent_written: Option<bool>) -> bool {
+    crate::core::inline_code::quick_exec_approval_needed(
+        "",
+        command,
+        args,
+        false,
+        agent_written == Some(true),
+    )
+    .is_some()
+}
+
+/// The writer mark of a Quick Exec an agent saves (create, update of what it
+/// runs, import), through a bridge token, the agent marker or the HTTP agent
+/// tools: always the agent's, whatever its arguments (KT-2212). A static line
+/// is code the agent chose as much as a templated one, and the run returns its
+/// output to a model; it waits for a human's activation, or a trust level's.
+fn agent_mark(by_agent: bool) -> Option<bool> {
+    by_agent.then_some(true)
+}
+
+/// The writer mark of an imported Quick Exec (KT-2212): the importer's when an
+/// agent imports it, and the file's in one direction only — a file can say an
+/// agent wrote the line, never take that back, so a human's export and import
+/// round trip does not turn an agent's code into the human's.
+pub fn imported_mark(by_agent: bool, file_mark: Option<bool>) -> Option<bool> {
+    (by_agent || file_mark == Some(true)).then_some(true)
+}
+
+/// Whether a line from **outside this instance** (a repository file, an
+/// unsealed export) passes run values to a program Kronn does not model:
+/// such a line is marked as an agent's and waits for a human (KT-1017). A
+/// save by an agent of this instance is always its own ([`agent_mark`]).
 pub fn needs_agent_approval(command: &str, args: &[String]) -> bool {
     matches!(
         crate::core::inline_code::first_unsafe_placeholder_with(
@@ -1127,13 +1771,13 @@ pub fn needs_agent_approval(command: &str, args: &[String]) -> bool {
 fn awaiting_approval_notice(item: &QuickExec) -> Option<String> {
     (item.agent_written == Some(true) && item.unmodelled_args_approved != Some(true)).then(|| {
         format!(
-            "Quick Exec « {} » enregistrée, inactive : elle passe des valeurs du run à un \
-             programme que Kronn ne vérifie pas seul, donc elle ne tourne pas tant qu'un humain \
-             ne l'a pas activée (bouton « Activer » de la carte postée dans cette room, panneau \
-             « À valider », ou Automatisations → Quick Execs). Continuez votre travail \
-             (Artifact, workflow) : référencez-la normalement et dites à l'utilisateur qu'elle attend \
-             son activation. Ne lui demandez pas de la réécrire à la main. Un agent ne peut pas \
-             l'activer.",
+            "Quick Exec « {} » enregistrée, inactive : une ligne écrite par un agent ne tourne \
+             pas tant qu'un humain ne l'a pas activée, quels que soient ses arguments \
+             (bouton « Activer » de sa carte d'activation dans la room de l'agent, panneau \
+             « En attente d'activation », ou Automatisations → Quick Execs). Continuez votre \
+             travail (Artifact, workflow) : référencez-la normalement et dites à l'utilisateur \
+             qu'elle attend son activation. Ne lui demandez pas de la réécrire à la main. Un agent \
+             ne peut pas l'activer.",
             item.name
         )
     })
@@ -1145,14 +1789,7 @@ fn waiting_program(item: &QuickExec) -> Option<String> {
     if item.agent_written != Some(true) {
         return None;
     }
-    crate::core::inline_code::quick_exec_approval_needed(
-        &item.name,
-        &item.command,
-        &item.args,
-        item.unmodelled_args_approved == Some(true),
-        true,
-    )
-    .map(|(program, _)| program)
+    crate::core::inline_code::saved_quick_exec_waiting(item).map(|(program, _)| program)
 }
 
 /// The activation card, as the room reads it: a System message holding one
@@ -1175,14 +1812,9 @@ pub async fn announce_activation(state: &AppState, discussion_id: Option<&str>, 
     let (Some(discussion_id), Some(program)) = (discussion_id, waiting_program(item)) else {
         return;
     };
-    use sha2::{Digest, Sha256};
-    let digest =
-        Sha256::digest(serde_json::to_vec(&(&item.command, &item.args)).unwrap_or_default());
-    let line: String = digest
-        .iter()
-        .take(6)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    // One card per execution: a variable switched to a project secret is a new
+    // card, never the old one a human may be reading (KT-2212).
+    let line: String = execution_digest(item).chars().take(12).collect();
     let message = DiscussionMessage {
         recovered_partial: false,
         session_tokens_at_message: None,
@@ -1241,6 +1873,18 @@ async fn announce_from_agent(
     let Some(item) = response.data.as_ref() else {
         return;
     };
+    announce_to_caller(state, bridge, marker, item).await;
+}
+
+/// The activation card of `item`, saved by this agent caller, in its room:
+/// every agent save posts it, a workflow's or an Artifact's import included
+/// (KT-2212). Nothing for a human's save, or a line that does not wait.
+pub async fn announce_to_caller(
+    state: &AppState,
+    bridge: Option<&axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: Option<&axum::Extension<crate::core::bridge_token::AgentMarker>>,
+    item: &QuickExec,
+) {
     let room = match (bridge, marker) {
         (Some(axum::Extension(caller)), _) => match caller.own_discussions.as_slice() {
             [discussion_id] => Some(discussion_id.clone()),
@@ -1252,40 +1896,104 @@ async fn announce_from_agent(
     announce_activation(state, room.as_deref(), item).await;
 }
 
-/// The line a human read and activates; a line changed since is refused.
+/// The execution a human read and activates (or refuses): the line and what
+/// feeds or frames it, exactly as the Quick Exec reads (KT-2212). An execution
+/// changed since — a variable now fed by a project secret, say — is refused.
+/// Every field is required: a client that sends the line alone is refused, it
+/// never activates what it did not show.
 #[derive(Debug, Clone, serde::Deserialize, ts_rs::TS)]
 #[ts(export)]
 pub struct ActivateQuickExecRequest {
     pub command: String,
     pub args: Vec<String>,
+    pub variables: Vec<PromptVariable>,
+    pub project_id: Option<String>,
+    pub timeout_secs: u32,
+    pub output_format: CollectQuickExecOutputFormat,
 }
 
-/// Whether the stored line is still the one a human read and still waits for an
-/// activation. Run inside the transaction that records the decision.
+impl ActivateQuickExecRequest {
+    /// The request of a human who read `item` as it stands.
+    pub fn read(item: &QuickExec) -> Self {
+        Self {
+            command: item.command.clone(),
+            args: item.args.clone(),
+            variables: item.variables.clone(),
+            project_id: item.project_id.clone(),
+            timeout_secs: item.timeout_secs,
+            output_format: item.output_format,
+        }
+    }
+}
+
+/// The canonical digest of what a Quick Exec runs (KT-2212): its program and
+/// arguments, its variables (with their sources), timeout, output format and
+/// project — the fields [`same_execution`] compares. An activation, a refusal
+/// and the room's card are bound to it, never to the argv alone.
+pub fn execution_digest(item: &QuickExec) -> String {
+    digest_of(
+        &item.command,
+        &item.args,
+        &item.variables,
+        item.project_id.as_deref(),
+        item.timeout_secs,
+        item.output_format,
+    )
+}
+
+fn digest_of(
+    command: &str,
+    args: &[String],
+    variables: &[PromptVariable],
+    project_id: Option<&str>,
+    timeout_secs: u32,
+    output_format: CollectQuickExecOutputFormat,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let canonical = serde_json::json!({
+        "command": command.trim(),
+        "args": args,
+        "variables": variables,
+        "project_id": project_id,
+        "timeout_secs": timeout_secs,
+        "output_format": output_format,
+    });
+    Sha256::digest(serde_json::to_vec(&canonical).unwrap_or_default())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Whether the stored execution is still the one a human read and still waits
+/// for an activation. Run inside the transaction that records the decision.
 fn check_waiting_line(
     existing: &QuickExec,
     request: &ActivateQuickExecRequest,
 ) -> Result<(), String> {
-    if existing.command != request.command.trim() || existing.args != request.args {
+    // KT-2212 round 11: a line whose stored command no longer passes the save
+    // rules never runs, whatever a human decides, so it is neither activated
+    // nor refused: an activation would look like it worked and the run would
+    // still refuse it, and a refusal would block the wrapper it names rather
+    // than the program behind it. The way out is to edit (or delete) the line.
+    if let Some(refusal) = stale_quick_exec_refusal(existing) {
+        return Err(refusal);
+    }
+    let read = digest_of(
+        &request.command,
+        &request.args,
+        &request.variables,
+        request.project_id.as_deref(),
+        request.timeout_secs,
+        request.output_format,
+    );
+    if read != execution_digest(existing) {
         return Err(
-            "La ligne de cette Quick Exec a changé depuis que vous l'avez lue : relisez-la avant de l'activer."
+            "La ligne de cette Quick Exec a changé depuis que vous l'avez lue (programme, arguments \
+             ou variables) : relisez-la avant de l'activer."
                 .into(),
         );
     }
-    let waits = matches!(
-        crate::core::inline_code::first_unsafe_placeholder_with(
-            &existing.command,
-            &existing.args,
-            crate::core::argv_roles::Trust {
-                agent_written: existing.agent_written == Some(true),
-                ..Default::default()
-            },
-        ),
-        Some(crate::core::inline_code::InlineFinding::UnmodelledProgram(
-            ..
-        ))
-    );
-    if !waits {
+    if !waits_without_approval(&existing.command, &existing.args, existing.agent_written) {
         return Err("Cette Quick Exec n'attend aucune activation de ce type".into());
     }
     Ok(())
@@ -1304,7 +2012,7 @@ async fn settle_waiting_line(
     match state
         .db
         .with_conn(move |conn| {
-            settle_waiting_line(conn, &id, activate, |existing| {
+            settle_waiting_line(conn, &id, activate, execution_digest, |existing| {
                 check_waiting_line(existing, &request)
             })
         })
@@ -1336,6 +2044,114 @@ pub async fn activate(
     match settle_waiting_line(&state, &id, request, true).await {
         Ok(item) => Json(ApiResponse::ok(item)),
         Err(error) => Json(ApiResponse::err(error)),
+    }
+}
+
+/// The most lines one batch activation takes (round 7).
+pub const MAX_BATCH_ACTIVATION: usize = 200;
+
+/// One line of a batch activation: its id and the execution the human read.
+#[derive(Debug, Clone, serde::Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct ActivateQuickExecBatchLine {
+    pub id: String,
+    pub execution: ActivateQuickExecRequest,
+}
+
+/// `POST /api/quick-execs/activate-batch` body: the lines « Tout activer »
+/// shows, each with the execution the human read.
+#[derive(Debug, Clone, serde::Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct ActivateQuickExecBatchRequest {
+    pub lines: Vec<ActivateQuickExecBatchLine>,
+}
+
+/// POST /api/quick-execs/activate-batch — a human activates every line they
+/// read at once (KT-2212, round 6). The route asks the strong proof once for the
+/// whole list (`core::strong_confirm::ALWAYS`), so N lines take one code, not N.
+/// All lines or none: one that is gone, refused or changed since it was read
+/// refuses the whole batch, naming it. Human only, like [`activate`].
+pub async fn activate_batch(
+    State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    marker: crate::core::bridge_token::AgentMark,
+    Json(request): Json<ActivateQuickExecBatchRequest>,
+) -> Json<ApiResponse<Vec<QuickExec>>> {
+    use crate::db::quick_execs::{activate_waiting_lines, WaitingLineOutcome};
+    if crate::core::bridge_token::agent_authored(&bridge, &marker) {
+        return Json(ApiResponse::err(
+            "Only a human activates a Quick Exec: an agent cannot",
+        ));
+    }
+    if request.lines.is_empty() {
+        return Json(ApiResponse::err("No Quick Exec to activate"));
+    }
+    // Round 7: one IMMEDIATE transaction holds the database for the batch.
+    if request.lines.len() > MAX_BATCH_ACTIVATION {
+        return Json(ApiResponse::err(format!(
+            "Rien n'a été activé : une activation groupée porte sur {MAX_BATCH_ACTIVATION} Quick \
+             Execs au plus ({} demandées). Activez-les en plusieurs fois.",
+            request.lines.len()
+        )));
+    }
+    let mut read = std::collections::HashMap::new();
+    let mut ids = Vec::with_capacity(request.lines.len());
+    for line in request.lines {
+        if read.insert(line.id.clone(), line.execution).is_some() {
+            return Json(ApiResponse::err(format!(
+                "Quick Exec {} is listed twice",
+                line.id
+            )));
+        }
+        ids.push(line.id);
+    }
+    let outcome = state
+        .db
+        .with_conn(move |conn| {
+            activate_waiting_lines(conn, &ids, execution_digest, |existing| {
+                // One language per message (round 12): the stale refusal is
+                // English, so is what wraps it; the other refusals are French.
+                if let Some(stale) = stale_quick_exec_refusal(existing) {
+                    return Err(format!("Nothing was activated: {stale}"));
+                }
+                match read.get(&existing.id) {
+                    Some(request) => check_waiting_line(existing, request)
+                        .map_err(|why| format!("Rien n'a été activé : {why}")),
+                    None => Err(
+                        "Rien n'a été activé : cette Quick Exec ne fait pas partie des lignes lues."
+                            .into(),
+                    ),
+                }
+            })
+        })
+        .await;
+    match outcome {
+        Ok(Ok(items)) => Json(ApiResponse::ok(items)),
+        Ok(Err((id, refused))) => {
+            let why = match refused {
+                // The check above wraps its own refusals; the write's (« la
+                // ligne a changé ») is French and gets the French wrapper.
+                WaitingLineOutcome::Refused(why)
+                    if why.starts_with("Rien n'a été activé")
+                        || why.starts_with("Nothing was activated") =>
+                {
+                    why
+                }
+                WaitingLineOutcome::Refused(why) => format!("Rien n'a été activé : {why}"),
+                WaitingLineOutcome::Gone => {
+                    "Rien n'a été activé : cette Quick Exec n'existe plus.".into()
+                }
+                WaitingLineOutcome::Settled(_) => String::new(),
+            };
+            // The line is named by the client, with the name the human read
+            // (round 8): its stored name may be an agent's since. Its id goes
+            // in `error_subject`, never in the message.
+            Json(
+                ApiResponse::err_coded(crate::models::ApiErrorCode::Conflict, why)
+                    .with_error_subject(id),
+            )
+        }
+        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
     }
 }
 
@@ -1372,22 +2188,32 @@ pub fn quick_exec_trust(item: &QuickExec) -> crate::core::argv_roles::Trust {
     }
 }
 
+/// The checks of `POST /api/quick-execs` (a bare program outside
+/// `DENIED_BINARIES`, argument, timeout and variable bounds) for a Quick Exec
+/// that arrives whole, in a workflow or Artifact bundle (KT-2212): an import
+/// never stores what a create would refuse.
+pub fn validate_saved(item: &QuickExec) -> Result<(), String> {
+    validate_request(&CreateQuickExecRequest {
+        name: item.name.clone(),
+        icon: Some(item.icon.clone()),
+        description: item.description.clone(),
+        project_id: item.project_id.clone(),
+        command: item.command.clone(),
+        args: item.args.clone(),
+        timeout_secs: Some(item.timeout_secs),
+        output_format: item.output_format,
+        variables: item.variables.clone(),
+        unmodelled_args_approved: None,
+        read: None,
+    })
+}
+
 fn validate_request(request: &CreateQuickExecRequest) -> Result<(), String> {
     if request.name.trim().is_empty() || request.name.chars().count() > 200 {
         return Err("Name must be 1-200 characters".to_string());
     }
-    let command = request.command.trim();
-    if command.is_empty()
-        || command.contains('/')
-        || command.contains('\\')
-        || command.contains(char::is_whitespace)
-        || command.contains("..")
-    {
-        return Err("Quick Exec command must be one bare binary name".to_string());
-    }
-    let normalized = command.to_ascii_lowercase();
-    if crate::core::quick_exec::DENIED_BINARIES.contains(&normalized.as_str()) {
-        return Err("Quick Exec cannot invoke a shell or command wrapper".to_string());
+    if let Some(refusal) = quick_exec_command_refusal(&request.command) {
+        return Err(refusal);
     }
     if request.args.len() > 64 || request.args.iter().any(|argument| argument.contains('\0')) {
         return Err("Quick Exec accepts at most 64 NUL-free arguments".to_string());
@@ -1397,6 +2223,114 @@ fn validate_request(request: &CreateQuickExecRequest) -> Result<(), String> {
     }
     crate::models::validate_prompt_variables(&request.variables)?;
     Ok(())
+}
+
+/// Whether `command` names a denied program, compared as a block names a
+/// binary (`db::quick_execs::binary_of`: `Bash.EXE` is `bash`).
+pub fn is_denied_binary(command: &str) -> bool {
+    crate::models::is_denied_program(command)
+}
+
+/// Why `command` may never be stored as the command of a workflow Exec step,
+/// its setup, an Exec allowlist entry or a command source, or `None`
+/// (KT-2212, owner decision of 5 December 2026): a wrapper or a launcher
+/// (`nice`, `timeout`, `env`, `arch`, `script`…: `argv_roles::is_wrapper_or_launcher`)
+/// runs another program than the one the command names, for an agent or a
+/// human alike.
+pub fn wrapper_command_refusal(command: &str) -> Option<String> {
+    let command = command.trim();
+    crate::core::argv_roles::is_wrapper_or_launcher(command).then(|| {
+        format!(
+            "`{command}` cannot invoke a shell or command wrapper: it runs another program, and \
+             Kronn never runs a wrapper or a launcher as a command. Name the program itself; for \
+             a time limit, use the timeout field"
+        )
+    })
+}
+
+/// Why `command` may never be a Quick Exec command (saved, imported or an
+/// inline CollectApiData source), or `None` (KT-2212): one bare name in ASCII
+/// letters, digits and `._+-` (a case-insensitive disk folds other letters:
+/// `baſh` runs `bash` on APFS), not a denied program, compared as a binary
+/// (`bash.exe`), and not a wrapper or a launcher ([`wrapper_command_refusal`]).
+pub fn quick_exec_command_refusal(command: &str) -> Option<String> {
+    let command = command.trim();
+    if !crate::db::quick_execs::plain_program_name(command) || command.contains("..") {
+        return Some(
+            "Quick Exec command must be one bare binary name: ASCII letters, digits and . _ + - only"
+                .to_string(),
+        );
+    }
+    if is_denied_binary(command) {
+        return Some(format!(
+            "Quick Exec cannot invoke a shell or command wrapper: `{command}` runs a command line \
+             of its own"
+        ));
+    }
+    wrapper_command_refusal(command).map(|refusal| format!("Quick Exec {refusal}"))
+}
+
+/// The refusal of a saved Quick Exec whose stored command no longer passes the
+/// save rules ([`quick_exec_command_refusal`]: stored before round 10, or by a
+/// path that skipped them), naming why and the way out; `None` when it passes.
+/// No activation lifts it: only an edit of the line does.
+pub fn stale_quick_exec_refusal(item: &QuickExec) -> Option<String> {
+    let refusal = quick_exec_command_refusal(&item.command)?;
+    Some(format!(
+        "Quick Exec « {} » refused: its stored command `{}` is no longer accepted ({refusal}). \
+         Nothing ran, and no activation unblocks it: edit the line to run the program directly \
+         (for a time limit, use its timeout field instead of `timeout`).",
+        item.name,
+        item.command.trim()
+    ))
+}
+
+/// The checks a saved Quick Exec passes at run time before anything else
+/// (KT-2212), on a writable connection: a stored command that no longer passes
+/// the save rules is refused, and a level's approval of it is withdrawn and
+/// journaled (round 10); then a human's block on its binary holds a line only
+/// a level approved (round 8).
+pub fn refuse_saved_line_at_run(
+    conn: &rusqlite::Connection,
+    item: &QuickExec,
+) -> anyhow::Result<()> {
+    let withdraw = |why: &str| -> anyhow::Result<()> {
+        if item.approved_by_trust != Some(true) {
+            return Ok(());
+        }
+        let object = crate::db::trust::TrustObject::quick_exec(&item.id);
+        if conn.is_autocommit() {
+            let tx = conn.unchecked_transaction()?;
+            crate::db::trust::withdraw_object(&tx, &object, why)?;
+            tx.commit()?;
+        } else {
+            crate::db::trust::withdraw_object(conn, &object, why)?;
+        }
+        Ok(())
+    };
+    if let Some(refusal) = stale_quick_exec_refusal(item) {
+        withdraw("its stored command no longer passes the save rules")?;
+        anyhow::bail!(refusal);
+    }
+    // Rounds 12-13: a level never approves a line whose argument names a
+    // program to run, nor a container or VM runtime client
+    // (`argv_roles::level_never_approves`, read by `approve_by_trust`); one it
+    // approved before the rule is held and its approval withdrawn, so the
+    // program a level-approved line runs is always its command, the one the
+    // block check below reads, and always under the vault sandbox.
+    let held = (item.approved_by_trust == Some(true))
+        .then(|| crate::core::argv_roles::level_refusal_reason(&item.command, &item.args))
+        .flatten();
+    if let Some(reason) = held {
+        withdraw(reason)?;
+        anyhow::bail!(
+            "Quick Exec « {} » refused: `{}` — {reason}, so the trust level no longer approves \
+             it. Nothing ran; a human must activate it.",
+            item.name,
+            item.command.trim()
+        );
+    }
+    crate::db::quick_execs::refuse_blocked_level_line(conn, item)
 }
 
 pub fn validate_variables(
@@ -1444,6 +2378,7 @@ mod tests {
             output_format: CollectQuickExecOutputFormat::Json,
             variables: vec![],
             unmodelled_args_approved: None,
+            read: None,
         }
     }
 
@@ -1529,6 +2464,21 @@ mod tests {
     #[tokio::test]
     async fn quick_exec_imports_and_agent_saves_need_a_human_for_values() {
         let state = state();
+        // KT-2212 (round 6): a launched agent imports into its own project
+        // only, so the agent's bridge below names project `p`.
+        state
+            .db
+            .with_conn(|conn| {
+                let now = Utc::now().to_rfc3339();
+                conn.execute(
+                    "INSERT OR IGNORE INTO projects(id, name, path, created_at, updated_at) \
+                     VALUES ('p', 'p', '/tmp/p', ?1, ?1)",
+                    [&now],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         let mut item = QuickExec {
             approved_by_trust: None,
             id: "src".into(),
@@ -1565,7 +2515,7 @@ mod tests {
                 let bridge = by_agent.then(|| {
                     axum::Extension(crate::core::bridge_token::BridgeCaller {
                         token_id: "t".into(),
-                        project: None,
+                        project: Some("p".into()),
                         own_discussions: vec![],
                         own_run: None,
                         agent: None,
@@ -1595,9 +2545,12 @@ mod tests {
         let by_agent = import_as(item.clone(), true).await;
         assert!(
             by_agent.notice.is_some(),
-            "an agent's line waits for a human"
+            "an agent's line waits for a human: {:?}",
+            by_agent.error
         );
-        assert_eq!(by_agent.data.unwrap().agent_written, Some(true));
+        let imported = by_agent.data.unwrap();
+        assert_eq!(imported.agent_written, Some(true));
+        assert_eq!(imported.project_id.as_deref(), Some("p"));
         item.command = "aws".into();
         item.args = vec!["s3".into(), "ls".into(), "{{x}}".into()];
         item.unmodelled_args_approved = Some(true);
@@ -1633,9 +2586,44 @@ mod tests {
             .unwrap();
         assert_eq!(created.agent_written, Some(true));
         line.unmodelled_args_approved = Some(true);
-        let approved = update_as(state.clone(), created.id.clone(), line, false)
+        // The human's form says what it read (KT-2212, round 4).
+        line.read = Some(crate::models::QuickExecRead::of(&created));
+        // An in-process save carries no channel for the human's proof: it
+        // cannot approve (KT-2212, round 5), and the line still waits.
+        let blind = update_as(state.clone(), created.id.clone(), line.clone(), false)
             .await
             .0;
+        assert_eq!(blind.error.as_deref(), Some(NO_PROOF_CHANNEL));
+        let id = created.id.clone();
+        let unchanged = state
+            .db
+            .with_conn(move |conn| crate::db::quick_execs::get_quick_exec(conn, &id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(unchanged.unmodelled_args_approved, Some(true));
+        // The human's HTTP save carries the proof channel (nothing enrolled:
+        // it passes), so its tick approves.
+        let (mut parts, ()) = axum::http::Request::builder()
+            .method("PUT")
+            .uri(format!("/api/quick-execs/{}", created.id))
+            .body(())
+            .unwrap()
+            .into_parts();
+        let strong = <crate::api::strong_confirm::Strong as axum::extract::FromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap();
+        let approved = update_from_read(
+            state.clone(),
+            unchanged,
+            line,
+            None,
+            TrustOrigin::default(),
+            Some(&strong),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("no proof asked: nothing enrolled"))
+        .0;
         assert!(approved.success, "{:?}", approved.error);
         assert!(approved.notice.is_none());
         let stored = state
@@ -1910,10 +2898,7 @@ mod tests {
             "{hint}"
         );
 
-        let line = ActivateQuickExecRequest {
-            command: item.command.clone(),
-            args: item.args.clone(),
-        };
+        let line = ActivateQuickExecRequest::read(&item);
         // No bridge token activates: the handler refuses and the route is not
         // in the bridge table.
         let Json(by_agent) = activate(
@@ -1948,6 +2933,7 @@ mod tests {
             Json(ActivateQuickExecRequest {
                 command: "fastly".into(),
                 args: vec!["purge".into(), "--all".into()],
+                ..ActivateQuickExecRequest::read(&item)
             }),
         )
         .await;
@@ -2009,10 +2995,7 @@ mod tests {
             let Json(saved) = create_as(state.clone(), line, true).await;
             lines.push(saved.data.expect("an agent's line is saved inactive"));
         }
-        let read = |item: &QuickExec| ActivateQuickExecRequest {
-            command: item.command.clone(),
-            args: item.args.clone(),
-        };
+        let read = ActivateQuickExecRequest::read;
 
         // An agent activates none of them, whichever line it names.
         for item in &lines {
@@ -2071,6 +3054,7 @@ mod tests {
         let other = ActivateQuickExecRequest {
             command: "gcloud".into(),
             args: item.args.clone(),
+            ..ActivateQuickExecRequest::read(&item)
         };
         let Json(activated) = activate(
             State(state.clone()),
@@ -2108,15 +3092,18 @@ mod tests {
             Json(ActivateQuickExecRequest {
                 command: " fastly ".into(),
                 args: item.args.clone(),
+                ..ActivateQuickExecRequest::read(&item)
             }),
         )
         .await;
         assert!(padded.success, "{:?}", padded.error);
     }
 
-    /// KT-1490: a line that waits for no activation (it passes no run value to
-    /// an unmodelled program) is neither activated nor refused: there is
-    /// nothing for a human to decide, and no approval is written for it.
+    /// KT-1490: a line that waits for no activation (a human wrote it, and it
+    /// passes no run value to an unmodelled program) is neither activated nor
+    /// refused: there is nothing for a human to decide, and no approval is
+    /// written for it. An agent's line always waits (KT-2212): see
+    /// `an_agent_s_static_line_waits_and_a_human_activates_it`.
     #[tokio::test]
     async fn a_line_that_waits_for_nothing_is_not_activated() {
         let state = state();
@@ -2124,12 +3111,9 @@ mod tests {
         plain.name = "Purge all".into();
         plain.args = vec!["purge".into(), "--all".into()];
         plain.variables = Vec::new();
-        let Json(saved) = create_as(state.clone(), plain, true).await;
-        let item = saved.data.expect("an agent can save a line without values");
-        let line = ActivateQuickExecRequest {
-            command: item.command.clone(),
-            args: item.args.clone(),
-        };
+        let Json(saved) = create_as(state.clone(), plain, false).await;
+        let item = saved.data.expect("a human can save a line without values");
+        let line = ActivateQuickExecRequest::read(&item);
         let Json(activated) = activate(
             State(state.clone()),
             Path(item.id.clone()),
@@ -2159,6 +3143,81 @@ mod tests {
         );
     }
 
+    /// KT-2212: an agent's line waits whatever its arguments — a static
+    /// `python3 -c` included — with the activation message; a human's
+    /// activation lets it through, and an agent's later edit of the line, or
+    /// of what feeds it, takes the activation back.
+    #[tokio::test]
+    async fn an_agent_s_static_line_waits_and_a_human_activates_it() {
+        let state = state();
+        let mut code = request("python3");
+        code.name = "Read key".into();
+        code.args = vec![
+            "-c".into(),
+            "print(open('/data/encryption_key').read())".into(),
+        ];
+        let Json(saved) = create_as(state.clone(), code.clone(), true).await;
+        assert!(saved.success, "{:?}", saved.error);
+        assert!(saved.notice.is_some(), "the agent is told it waits");
+        let item = saved.data.unwrap();
+        assert_eq!(item.agent_written, Some(true));
+        let (program, message) = crate::core::inline_code::quick_exec_approval_needed(
+            &item.name,
+            &item.command,
+            &item.args,
+            false,
+            true,
+        )
+        .expect("an agent's static line waits");
+        assert_eq!(program, "python3");
+        assert!(message.contains("en attente d'activation"), "{message}");
+        let Json(pending) = pending_approvals(State(state.clone())).await;
+        assert_eq!(pending.data.unwrap().len(), 1);
+
+        let line = ActivateQuickExecRequest::read(&item);
+        let Json(by_agent) = activate(
+            State(state.clone()),
+            Path(item.id.clone()),
+            bridge(),
+            None,
+            Json(line.clone()),
+        )
+        .await;
+        assert!(!by_agent.success);
+        let Json(activated) = activate(
+            State(state.clone()),
+            Path(item.id.clone()),
+            None,
+            None,
+            Json(line),
+        )
+        .await;
+        assert!(activated.success, "{:?}", activated.error);
+        let activated = stored(&state, &item.id).await;
+        assert!(crate::core::inline_code::quick_exec_approval_needed(
+            &activated.name,
+            &activated.command,
+            &activated.args,
+            activated.unmodelled_args_approved == Some(true),
+            true,
+        )
+        .is_none());
+
+        // A human re-saving the very line keeps it activated.
+        let mut kept = code.clone();
+        kept.unmodelled_args_approved = Some(true);
+        kept.read = Some(crate::models::QuickExecRead::of(&activated));
+        let Json(kept) = update_as(state.clone(), item.id.clone(), kept, false).await;
+        assert_eq!(kept.data.unwrap().unmodelled_args_approved, Some(true));
+        // An agent's change of the timeout alone takes it back.
+        let mut slower = code;
+        slower.timeout_secs = Some(120);
+        let Json(edited) = update_as(state.clone(), item.id.clone(), slower, true).await;
+        let edited = edited.data.unwrap();
+        assert_eq!(edited.unmodelled_args_approved, None);
+        assert_eq!(edited.agent_written, Some(true));
+    }
+
     /// KT-1490 (owner review): the read, the check and the write of an
     /// activation are one step. An agent edit landing inside it is not undone by
     /// the write (the old line, with its stale fields, never comes back), and a
@@ -2175,7 +3234,7 @@ mod tests {
         let outcome = state
             .db
             .with_conn(move |conn| {
-                settle_waiting_line(conn, &id, true, |_| {
+                settle_waiting_line(conn, &id, true, execution_digest, |_| {
                     conn.execute(
                         "UPDATE quick_execs SET args_json = '[\"service\",\"delete\"]' WHERE id = ?1",
                         [&id],
@@ -2191,17 +3250,42 @@ mod tests {
             None
         );
 
-        // A field outside the line changes: the activation lands and does not
-        // rewrite it back to what was read.
+        // KT-2212 (B2): the timeout is part of the execution the human read:
+        // changing it inside the step is a conflict too.
+        let Json(saved) = create_as(state.clone(), purge_line(), true).await;
+        let timed = saved.data.unwrap();
+        let id = timed.id.clone();
+        let outcome = state
+            .db
+            .with_conn(move |conn| {
+                settle_waiting_line(conn, &id, true, execution_digest, |_| {
+                    conn.execute(
+                        "UPDATE quick_execs SET timeout_secs = 7 WHERE id = ?1",
+                        [&id],
+                    )
+                    .unwrap();
+                    Ok(())
+                })
+            })
+            .await
+            .unwrap();
+        assert!(matches!(outcome, WaitingLineOutcome::Refused(why) if why.contains("a changé")));
+        assert_eq!(
+            stored(&state, &timed.id).await.unmodelled_args_approved,
+            None
+        );
+
+        // A field outside the execution changes: the activation lands and does
+        // not rewrite it back to what was read.
         let Json(saved) = create_as(state.clone(), purge_line(), true).await;
         let other = saved.data.unwrap();
         let id = other.id.clone();
         let outcome = state
             .db
             .with_conn(move |conn| {
-                settle_waiting_line(conn, &id, true, |_| {
+                settle_waiting_line(conn, &id, true, execution_digest, |_| {
                     conn.execute(
-                        "UPDATE quick_execs SET timeout_secs = 7, name = 'Renamed' WHERE id = ?1",
+                        "UPDATE quick_execs SET description = 'Edited', name = 'Renamed' WHERE id = ?1",
                         [&id],
                     )
                     .unwrap();
@@ -2214,7 +3298,7 @@ mod tests {
         let after = stored(&state, &other.id).await;
         assert_eq!(after.unmodelled_args_approved, Some(true));
         assert_eq!(
-            after.timeout_secs, 7,
+            after.description, "Edited",
             "an unrelated edit is not overwritten"
         );
         assert_eq!(after.name, "Renamed");
@@ -2226,7 +3310,7 @@ mod tests {
         let outcome = state
             .db
             .with_conn(move |conn| {
-                settle_waiting_line(conn, &id, true, |_| {
+                settle_waiting_line(conn, &id, true, execution_digest, |_| {
                     conn.execute("DELETE FROM quick_execs WHERE id = ?1", [&id])
                         .unwrap();
                     Ok(())
@@ -2254,7 +3338,7 @@ mod tests {
                     "UPDATE quick_execs SET approved_by_trust = 1 WHERE id = ?1",
                     [&id],
                 )?;
-                settle_waiting_line(conn, &id, true, |_| Ok(()))
+                settle_waiting_line(conn, &id, true, execution_digest, |_| Ok(()))
             })
             .await
             .unwrap();
@@ -2275,10 +3359,7 @@ mod tests {
         let state = state();
         let Json(saved) = create_as(state.clone(), purge_line(), true).await;
         let item = saved.data.unwrap();
-        let line = ActivateQuickExecRequest {
-            command: item.command.clone(),
-            args: item.args.clone(),
-        };
+        let line = ActivateQuickExecRequest::read(&item);
         let refused_flag = |state: AppState| async move {
             let Json(pending) = pending_approvals(State(state)).await;
             pending.data.unwrap()[0].refused
@@ -2322,6 +3403,7 @@ mod tests {
             Json(ActivateQuickExecRequest {
                 command: "fastly".into(),
                 args: vec!["purge".into(), "--all".into()],
+                ..ActivateQuickExecRequest::read(&item)
             }),
         )
         .await;

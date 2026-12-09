@@ -190,3 +190,53 @@
   margin-top: var(--kr-sp-1);
   accent-color: var(--kr-accent);
 }
+
+/* KT-2212 — the variables a line receives, with where each value comes from.
+ * A project secret is named in the warning tone: it will reach the program. */
+.qe-activation-vars {
+  display: grid;
+  gap: var(--kr-sp-1);
+}
+.qe-activation-vars ul {
+  margin: 0;
+  /* Room for an outside bullet, so it stays inside a panel's padding. */
+  padding-left: var(--kr-sp-8);
+  list-style: disc;
+  color: var(--kr-text-secondary);
+}
+.qe-activation-vars li[data-source="project_env"] strong {
+  color: var(--kr-warning);
+  font-weight: 600;
+}
+
+/* KT-2212 — a block on a command a human refused from an agent: on a waiting
+   line's card, and in Settings' list of blocked commands. */
+.qe-activation-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-2);
+  padding: var(--kr-sp-3) var(--kr-sp-4);
+  border: 1px solid var(--kr-border-medium);
+  border-radius: var(--kr-r-sm);
+  background: var(--kr-bg-hover);
+}
+
+.qe-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-3);
+}
+
+.qe-blocks .trust-audit > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kr-sp-2) var(--kr-sp-3);
+}
+
+.qe-blocks .qe-activation-block {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}

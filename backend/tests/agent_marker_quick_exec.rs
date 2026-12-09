@@ -109,6 +109,19 @@ fn purge(approved: Option<bool>) -> Value {
     body
 }
 
+/// The execution a human read and activates (KT-2212): the line and what feeds
+/// or frames it, as the saved Quick Exec reads.
+fn execution_read(item: &Value) -> Value {
+    json!({
+        "command": item["command"],
+        "args": item["args"],
+        "variables": item["variables"],
+        "project_id": item["project_id"],
+        "timeout_secs": item["timeout_secs"],
+        "output_format": item["output_format"],
+    })
+}
+
 async fn cards_in_room(db: &kronn::db::Database) -> i64 {
     db.with_conn(|conn| {
         Ok(conn.query_row(
@@ -248,7 +261,7 @@ async fn a_marked_request_cannot_activate_even_with_the_operator_token() {
     )
     .await;
     let id = created["data"]["id"].as_str().unwrap().to_owned();
-    let line = json!({"command": "fastly", "args": ["purge", "--key", "{{surrogate_key}}"]});
+    let line = execution_read(&created["data"]);
     let path = format!("/api/quick-execs/{id}/activate");
 
     let refused = call(&app, &HOST_AGENT, "POST", &path, Some(line.clone())).await;
@@ -283,7 +296,7 @@ async fn a_marked_request_cannot_refuse_and_a_humans_refusal_survives_a_reload()
     )
     .await;
     let id = created["data"]["id"].as_str().unwrap().to_owned();
-    let line = json!({"command": "fastly", "args": ["purge", "--key", "{{surrogate_key}}"]});
+    let line = execution_read(&created["data"]);
     let path = format!("/api/quick-execs/{id}/refuse-activation");
     let refused_flag = |pending: &Value| pending["data"][0]["refused"].clone();
 
@@ -427,7 +440,15 @@ async fn a_room_header_that_is_not_an_id_posts_no_card_and_still_saves_inactive(
 #[tokio::test]
 async fn every_human_only_route_refuses_a_marked_request() {
     let (app, _db) = fixture().await;
-    let routes: [(&str, &str, Option<Value>, &str); 8] = [
+    let routes: [(&str, &str, Option<Value>, &str); 9] = [
+        // KT-2212 (round 8): a block a human's refusal set on a command is
+        // lifted by a human only.
+        (
+            "POST",
+            "/api/trust/quick-exec-blocks/lift",
+            Some(json!({"project_id": "some-project", "binary": "curl", "confirmed": true})),
+            "Only a human lifts a Quick Exec block",
+        ),
         (
             "POST",
             "/api/defaults/todo/install",

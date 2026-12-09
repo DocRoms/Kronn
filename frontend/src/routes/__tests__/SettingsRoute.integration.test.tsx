@@ -61,6 +61,9 @@ vi.mock('../../lib/api', async () => {
     discussions: {
       getRunning: vi.fn<typeof RealApi.discussions.getRunning>().mockResolvedValue([]),
     },
+    trust: {
+      quickExecBlocks: vi.fn<typeof RealApi.trust.quickExecBlocks>().mockResolvedValue([]),
+    },
     workflows: {
       autoDisabled: vi.fn<typeof RealApi.workflows.autoDisabled>().mockResolvedValue([]),
     },
