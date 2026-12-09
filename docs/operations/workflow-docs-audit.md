@@ -2,7 +2,7 @@
 
 Before launching an Agent step, Kronn records content fingerprints of regular
 files in the project's detected documentation directory (`docs/`, `doc/` or
-legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:1185-1216#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2849-2878#docs_before] The scope is Git-tracked files and non-ignored untracked files,
+legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:1185-1216#snapshot_docs] [src: file: backend/src/workflows/runner.rs:2879-2906#docs_before] The scope is Git-tracked files and non-ignored untracked files,
 enumerated with `git ls-files --cached --others --exclude-standard`; tracked
 files remain included even if an ignore pattern matches them. Non-Git projects
 remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:1109-1183#document_paths]

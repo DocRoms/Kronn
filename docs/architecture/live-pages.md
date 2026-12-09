@@ -158,20 +158,20 @@ keep calling the originals.
 [src: file: backend/src/core/export_report.rs:520-523#replace_pasted_ids_in_files]
 [src: file: backend/src/core/skill_bundle.rs:288-291#same_but_pasted]
 [src: file: backend/src/core/binding_bundle.rs:360-362#apply_decided]
-[src: file: backend/src/core/bridge_token.rs:1847-1850#ReadScope]
-[src: file: backend/src/core/bridge_token.rs:1876-1881#keeps_whole]
+[src: file: backend/src/core/bridge_token.rs:1848-1852#ReadScope]
+[src: file: backend/src/core/bridge_token.rs:1879-1884#keeps_whole]
 [src: file: backend/src/db/resource_identities.rs:85-85#CopyKind]
 [src: file: backend/src/db/resource_identities.rs:133-138#copy_is_live]
 [src: file: backend/src/db/resource_identities.rs:152-155#record_import_copy]
 [src: file: backend/src/db/resource_identities.rs:172-176#import_copies]
 [src: file: backend/src/api/artifact_portability.rs:210-212#export_bundle_without]
-[src: file: backend/src/api/artifact_portability/import.rs:476-479#remap_value_counted]
-[src: file: backend/src/api/artifact_portability/import.rs:971-974#identical]
+[src: file: backend/src/api/artifact_portability/import.rs:483-486#remap_value_counted]
+[src: file: backend/src/api/artifact_portability/import.rs:978-981#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:28-36#ExportCitedDialog]
 [src: file: frontend/src/pages/PagesPage.tsx:299-303#artifactRebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py:8779-8794#call_workflow_clone]
-[src: file: backend/src/api/artifact_portability/import.rs:734-736#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:1086-1088#digest]
+[src: file: backend/src/api/artifact_portability/import.rs:741-743#approved_quick_exec_ids]
+[src: file: backend/src/api/artifact_portability/import.rs:1093-1095#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:77-80#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
@@ -183,7 +183,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:144-148#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:1259#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1266#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts:327-346#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -208,7 +208,7 @@ cannot take the marker back fails the export with a message instead.
 [src: file: backend/src/core/export_secrets.rs:3972-4004#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
-[src: file: backend/src/api/artifact_portability/import.rs:442-446#remap_value]
+[src: file: backend/src/api/artifact_portability/import.rs:449-453#remap_value]
 
 `GET /api/pages/{id}/export`, `POST /api/pages/import/preview` and
 `POST /api/pages/import` retain the established Artifact API naming. Import requires
@@ -218,7 +218,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1236-1257#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:1562-1564#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1588-1590#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -358,7 +358,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:8515-8541#delete_run]
+[src: file: backend/src/api/workflows.rs:8929-8955#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -901,7 +901,7 @@ stored as the JSON value; if it does not parse, the step fails the same way.
 Other text is published as a string. The Exec output is scrubbed of the
 project's GitHub token before it reaches the run record or an Artifact.
 `[src: file: backend/src/workflows/exec_step.rs:61-63#MAX_PUBLISH_OUTPUT_BYTES]`
-`[src: file: backend/src/workflows/exec_step.rs:502-507#secrets]`
+`[src: file: backend/src/workflows/exec_step.rs:863-868#secrets]`
 `[src: file: backend/src/workflows/publish_page_step.rs:158-171#from_exec]`
 `[src: file: backend/src/workflows/publish_page_step.rs:186-232#exec_value]`
 
@@ -1076,9 +1076,9 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:20273-20462#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:21689-21731#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:21926-21968#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:20369-20558#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:21785-21827#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:22022-22064#task_worker_catalogue]
 [src: file: backend/src/api/orchestration.rs:21967-22037#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
@@ -1158,7 +1158,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:6219-6221#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:6610-6612#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1206,7 +1206,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:6413-6609#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:6828-7024#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
@@ -1419,9 +1419,9 @@ sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:208#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1583-1588#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:1622-1627#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
-[src: file: backend/src/api/artifact_portability/import.rs:1606-1610#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:1645-1649#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by
@@ -1477,8 +1477,8 @@ JSON parsing failures retain their respective diagnostics. The workflow history
 list deliberately omits outputs; expanding a run fetches its full detail and
 reports a failed detail read with a retry action. A focused navigation keeps
 the full run even when the compact list already contains its id.
-[src: file: backend/src/workflows/collect_api_data_step.rs:604-625#source_id]
-[src: file: backend/src/workflows/collect_api_data_step.rs:1075-1118#missing_required_api_keeps_its_alias_id_and_cause]
+[src: file: backend/src/workflows/collect_api_data_step.rs:674-695#source_id]
+[src: file: backend/src/workflows/collect_api_data_step.rs:1145-1188#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1238-1248#focusedRun]
 

@@ -61,7 +61,7 @@ discussion agent sets `discussions.no_agent` without pausing, removing, or
 hiding joined peers. The mode switch retires pending native dispatches in the
 same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
-[src: file: backend/src/db/discussions.rs:962-981#set_disc_no_agent_within_tx]
+[src: file: backend/src/db/discussions.rs:1013-1032#set_disc_no_agent_within_tx]
 [src: file: backend/src/db/agent_dispatch.rs:1036-1124#claim_with_limits]
 [src: file: backend/src/db/agent_dispatch.rs:1412-1430#mark_agent_started]
 
@@ -121,11 +121,11 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:13-26#QueuedMessage]
 [src: file: frontend/src/hooks/useMessageQueue.ts:162-258#processingDiscsRef]
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
-[src: file: backend/src/db/discussions.rs:1332-1352#insert_user_message_with_dispatches]
+[src: file: backend/src/db/discussions.rs:1382-1402#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:3610-3612#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:3661-3663#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1105-1113#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:3560-3822#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:3611-3873#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:126-171#federate_message_revision]
 [src: file: backend/src/api/ws.rs:1206-1214#resolved_targets]
@@ -163,14 +163,14 @@ reach the others; "parallel" keeps the fan-out above. A native reply's prose
 mention that launched nobody is annotated with its reason (already scheduled
 on the root turn, or no marker), computed from `message_targets`.
 [src: file: frontend/src/lib/agentDelegation.ts:62-149#detectDelegation]
-[src: file: backend/src/db/discussions.rs:1789-1833#native_agents_scheduled_for_root_turn]
+[src: file: backend/src/db/discussions.rs:1839-1883#native_agents_scheduled_for_root_turn]
 [src: file: backend/src/api/discussions/crud.rs:665-677#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:115-158#enqueue_dispatches_for_trigger]
 [src: file: backend/src/api/discussions/crud.rs:1175-1179#attach_discussion_participants]
 [src: file: backend/src/api/discussions/streaming.rs:2920-3032#independent_sibling_notice]
 [src: file: backend/src/api/discussions/streaming.rs:2354-2409#discussion_at_dispatch_trigger]
 [src: file: backend/src/api/discussions/streaming.rs:2747-2782#thread_under_trigger]
-[src: file: backend/src/db/discussions.rs:2042-2066#already_scheduled]
+[src: file: backend/src/db/discussions.rs:2092-2116#already_scheduled]
 
 ## Joined agent turn (MCP)
 
@@ -188,7 +188,7 @@ transaction. Exact CLI identities create no local runner: the addressed session
 receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
-[src: file: backend/src/db/discussions.rs:1570-1589#insert_message_with_targets_and_dispatches]
+[src: file: backend/src/db/discussions.rs:1620-1639#insert_message_with_targets_and_dispatches]
 [src: file: backend/src/api/disc_invite.rs:1739-1758#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in
@@ -244,7 +244,7 @@ dedupe key (execution workers, resume completions, human turns, question
 answers) are neither absorbed nor absorbing. Server-authored orchestration
 events post with zero dispatch; they do not queue a turn.
 [src: file: backend/src/db/agent_dispatch.rs:390-457#enqueue_coalescing_peer_wake]
-[src: file: backend/src/db/discussions.rs:1612-1690#insert_message_with_targets_and_dispatches_within_tx]
+[src: file: backend/src/db/discussions.rs:1662-1740#insert_message_with_targets_and_dispatches_within_tx]
 
 ## When a start is refused
 
@@ -331,7 +331,7 @@ the model its tier maps to.
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
   [src: file: backend/src/api/discussions/crud.rs:733-780#replace_message_targets]
-  [src: file: backend/src/api/discussions/runtime.rs:1041-1060#dispatch_target_tier]
+  [src: file: backend/src/api/discussions/runtime.rs:1069-1088#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.
 - `messages.target_agent` remains the first-target compatibility projection.
@@ -340,7 +340,7 @@ the model its tier maps to.
 - A backend restart resets a claimed durable job to pending for the boot drain.
 - A watchdog timeout is a completed failed attempt, not a restart. Its message
   names the elapsed deadline and offers an explicit retry.
-[src: file: backend/src/db/discussions.rs:1525-1568#insert_message_with_targeted_dispatch]
+[src: file: backend/src/db/discussions.rs:1575-1618#insert_message_with_targeted_dispatch]
   [src: file: backend/src/api/discussions/messaging.rs:115-158#enqueue_dispatches_for_trigger]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
 [src: file: backend/src/api/discussions/streaming.rs:764-780#timeout_notice]
