@@ -8,14 +8,14 @@ way to set the limit, so every principal-driven lane was capped at the SQL defau
 
 A task execution gets `max_review_rounds` rounds of `request_changes`. `N` allows `N` re-offers and
 escalates on the `N+1`-th (`new_rounds > max_review_rounds`).
-`[src: file: backend/src/db/orchestration.rs:5538-5634#commit_review_checkpoint]`
+`[src: file: backend/src/db/orchestration.rs:5570-5666#commit_review_checkpoint]`
 
 - **Integer:** 1 to 1000. `0` is refused at every boundary.
-  `[src: file: backend/src/models/setup.rs:900-921#parse_review_rounds_arg]`
+  `[src: file: backend/src/models/setup.rs:939-960#parse_review_rounds_arg]`
 - **Unlimited:** no cap. It is stored in the existing `NOT NULL INTEGER` columns as a **sentinel**,
   `UNLIMITED_REVIEW_ROUNDS = u32::MAX` (4294967295) — never `0`, so the `> max` comparison simply never
   fires and no migration is needed. APIs and the UI show it as `unlimited` / `∞`.
-  `[src: file: backend/src/models/setup.rs:896-898#UNLIMITED_REVIEW_ROUNDS]`
+  `[src: file: backend/src/models/setup.rs:935-937#UNLIMITED_REVIEW_ROUNDS]`
 
 Unlimited removes the **round** cap only. The escalations for real stalls (no delivery, watchdog,
 quota, integration failures) are unchanged. What it does not bound is a worker looping on a review that
@@ -51,7 +51,7 @@ defaults. `[src: file: backend/src/models/setup.rs:100-110#WorkersConfig]`
 | Surface | How |
 |---|---|
 | UI | Settings > Workers: current value, where it applies, number field, « Unlimited » checkbox with the token-burn warning |
-| API | `GET` / `POST /api/config/workers` (`POST` validates: 400 `validation` and the saved value is kept) `[src: file: backend/src/api/setup.rs:778-802#save_workers_config]` |
+| API | `GET` / `POST /api/config/workers` (`POST` validates: 400 `validation` and the saved value is kept) `[src: file: backend/src/api/setup.rs:789-813#save_workers_config]` |
 | MCP | `task_exec_prepare` answers `default_max_review_rounds` (an integer or `"unlimited"`); `task_exec_status` shows `review_rounds` as `used/limit` |
 
 ## Who uses it
@@ -72,7 +72,7 @@ touches an execution that exists.
 channels now refuse an argument the tool does not declare, naming it and listing the accepted ones:
 the Python bridge checks against its own `inputSchema` and the native tool layer against its catalogue.
 `[src: file: backend/scripts/disc-introspection-mcp.py:6185#_refuse_unknown_arguments]`
-`[src: file: backend/src/api/agent_tools.rs:1457#unknown_argument_refusal]`
+`[src: file: backend/src/api/agent_tools.rs:1457-1459#unknown_argument_refusal]`
 Note that `task_exec_prepare` does not declare `idempotency_key`: it belongs to the launch. It takes `base_rev`,
 to check the branch the launch will name.
 
@@ -97,14 +97,14 @@ The browser's « Extend rounds » button on the execution card calls
   A token that owns both rooms (a principal that adopted the child room) is refused as well; that principal
   extends from a token owning only the parent room, or from the UI.
 - The limit changes on that execution only, and the change is journaled (`review_rounds_extended`: actor,
-  reason, previous and new limit). `[src: file: backend/src/db/orchestration.rs:9013-9018#extend_review_rounds]`
+  reason, previous and new limit). `[src: file: backend/src/db/orchestration.rs:9045-9050#extend_review_rounds]`
 - At the cap but still `AwaitingReview`, extending is all it takes: the next `request_changes` is
   accepted instead of escalating.
 - An execution **the limit itself escalated** is also re-offered: the stored findings (the exhausted
   `request_changes` never delivered them) are posted to its worker's room, then it takes the ordinary
   reassignment to the *same* worker, unless the campaign's token budget is spent (see above). Only the
   LATEST entry into `Escalated` counts: a watchdog or quota stall after an older budget escalation is
-  extended but not re-offered. `[src: file: backend/src/api/orchestration.rs:23411-23416#extend_execution_review_rounds]`
+  extended but not re-offered. `[src: file: backend/src/api/orchestration.rs:23515-23520#extend_execution_review_rounds]`
 - Refused once the execution is Done, Failed or Cancelled, when it already has no cap, and without a reason.
 
 The escalation message posted to the principal names this option.

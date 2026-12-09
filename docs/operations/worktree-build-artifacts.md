@@ -315,7 +315,7 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/cmd.rs:395-404#sync_cmd_with]
 [src: file: backend/src/core/task_worker_env.rs:849]
 [src: file: backend/src/core/task_worker_lane_warm.rs:843]
-[src: file: backend/src/agents/runner.rs:15726-15735#agent_launch_priority]
+[src: file: backend/src/agents/runner.rs:15732-15741#agent_launch_priority]
 [src: file: backend/src/core/quick_exec.rs:665-689#build_command]
 [src: file: backend/src/workflows/steps.rs:1411]
 [src: file: backend/src/workflows/exec_step.rs:74-90#EXEC_STEP_PRIORITY]
@@ -516,7 +516,7 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_lane_warm.rs:2690-2702#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:644#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:332-383#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:15465-15514#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:15554-15603#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -1035,8 +1035,8 @@ load, not a performance guarantee.
 [src: file: backend/src/models/setup.rs:145-159#bash_max_timeout_min]
 [src: file: backend/src/models/setup.rs:364-371#effective_bash_timeouts_ms]
 [src: file: backend/src/core/task_worker_env.rs:1117-1127#apply_bash_timeouts]
-[src: file: backend/src/agents/runner.rs:16240-16242#apply_bash_timeouts]
-[src: file: backend/src/core/worktree.rs:5963-5964#set_bash_timeouts]
+[src: file: backend/src/agents/runner.rs:16246-16248#apply_bash_timeouts]
+[src: file: backend/src/core/worktree.rs:6014-6015#set_bash_timeouts]
 [src: file: backend/src/core/child_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11346-11356]
 [src: file: backend/src/core/task_worker_lane_warm.rs:872]
@@ -1094,9 +1094,9 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2750-2758#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:641-643#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:14793-14798#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:15647-15650#record_toolchain_smoke_check_on]
-[src: file: backend/src/db/orchestration.rs:8943#refusal_for]
+[src: file: backend/src/api/orchestration.rs:14882-14887#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:15736-15739#record_toolchain_smoke_check_on]
+[src: file: backend/src/db/orchestration.rs:8975#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
 
@@ -1315,9 +1315,9 @@ lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1253-1257#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1233-1242#exceeded]
-[src: file: backend/src/api/orchestration.rs:13980-13993#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:19091-19093#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:22431#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:14069-14082#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:19187-19189#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:22535#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2899-2999#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]

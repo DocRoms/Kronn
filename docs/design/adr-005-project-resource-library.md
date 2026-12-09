@@ -210,9 +210,9 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:127-134#validate_files]
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
-[src: file: backend/src/api/workflows.rs:1770-1842#pin_exec_script_files]
+[src: file: backend/src/api/workflows.rs:1790-1862#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1573-1610#carrying_repository]
-[src: file: backend/src/workflows/exec_step.rs:143-189#approved_script_child].
+[src: file: backend/src/workflows/exec_step.rs:195-241#approved_script_child].
 
 **Implementation note (KT-920, 0.15.0).** Templated step fields read the
 target project's profile as `{{project.<path>}}` (`project.*` is reserved).
@@ -238,7 +238,7 @@ lacks the key; a workflow that reads none is unaffected. A completed Full
 audit drafts a starter profile and stores it with the audit run, shown
 read-only with a Copy button in the audit view; it never writes into the
 checkout, and only a human publishes it
-[src: file: backend/src/core/lane_git.rs:101-105#default_branch_ref]
+[src: file: backend/src/core/lane_git.rs:106-110#default_branch_ref]
 [src: file: backend/src/core/project_profile.rs:203-254#schema_error]
 [src: file: backend/src/workflows/run_pins.rs:37#PROJECT_PROFILE]
 [src: file: backend/src/workflows/run_pins.rs:377-397#record_project_profile]
@@ -331,9 +331,9 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:5226-5253#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs:5606-5633#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
-  already does [src: file: backend/src/api/artifact_portability/import.rs:401-440#remap_html].
+  already does [src: file: backend/src/api/artifact_portability/import.rs:408-447#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,
   `prompt`, `skill`, `plugin`, `artifact`): the run's project first, then the
   global scope; in each scope the identity table, then the slug publication
