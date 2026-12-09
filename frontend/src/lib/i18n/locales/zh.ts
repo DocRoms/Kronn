@@ -907,6 +907,7 @@ const zh: TranslationDict = {
   "projects.repositoryResources.banner.writeDisabled.reason.kronn_path_is_file": "仓库根目录下有一个名为 kronn 的文件：无法创建 kronn/ 文件夹。",
   "projects.repositoryResources.banner.writeDisabled.reason.repository_read_only": "仓库为只读。",
   "projects.repositoryResources.banner.writeDisabled.reason.repository_unreadable": "找不到或无法读取仓库文件夹。",
+  "projects.repositoryResources.banner.writeDisabled.reason.repository_outside_mounts": "Kronn 只能读取此仓库：它位于 Docker 以可写方式挂载的文件夹之外。要发布到其中，请将其移到您的仓库文件夹，或将其父文件夹加入 KRONN_EXTRA_REPOS（Kronn 启动时读取）并重启 Kronn。",
   "projects.repositoryResources.transfer.selection.one": "已选择 {0} 项",
   "projects.repositoryResources.transfer.selection.other": "已选择 {0} 项",
   "projects.repositoryResources.transfer.pickPath": "使用哪个文件？",

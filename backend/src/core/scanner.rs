@@ -281,11 +281,109 @@ async fn read_git_branch(path: &Path) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// Where the container mounts the host home (`${HOME}:/host-home:ro`).
+fn host_home_mount() -> String {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(mount) = test_host_home_mount::get() {
+        return mount;
+    }
+    "/host-home".to_string()
+}
+
+/// A test stands a directory in for `/host-home`, which no test host can create.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_host_home_mount {
+    static MOUNT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    pub fn set(mount: Option<&std::path::Path>) {
+        *MOUNT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            mount.map(|mount| mount.display().to_string());
+    }
+
+    pub(super) fn get() -> Option<String> {
+        MOUNT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    static MOUNT_TABLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    /// The `/proc/self/mountinfo` text the write diagnosis reads instead.
+    pub fn set_mount_table(table: Option<String>) {
+        *MOUNT_TABLE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = table;
+    }
+
+    pub(super) fn mount_table() -> Option<String> {
+        MOUNT_TABLE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
+
+/// The container's mount table, `None` where there is none (macOS, Windows).
+fn mount_table() -> Option<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(table) = test_host_home_mount::mount_table() {
+        return Some(table);
+    }
+    std::fs::read_to_string("/proc/self/mountinfo").ok()
+}
+
+/// `path` below `prefix`, as the rest starting with `/` (or empty): a sibling
+/// such as `/home/alice_other` is not below `/home/alice`.
+fn below<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    let relative = path.strip_prefix(prefix)?;
+    (relative.is_empty() || relative.starts_with('/')).then_some(relative)
+}
+
+/// The mount holding `path` in a `/proc/self/mountinfo` table, the longest
+/// mount point above it, and whether it is read-only. `None` when none is.
+fn mount_at(mountinfo: &str, path: &Path) -> Option<(String, bool)> {
+    let unescape = |field: &str| {
+        field
+            .replace("\\040", " ")
+            .replace("\\011", "\t")
+            .replace("\\012", "\n")
+            .replace("\\134", "\\")
+    };
+    mountinfo
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split(' ').collect();
+            let mount_point = unescape(fields.get(4)?);
+            let options = fields.get(5)?;
+            // The mount's options, then the filesystem's, after the `-` separator.
+            let super_options = fields
+                .iter()
+                .position(|field| *field == "-")
+                .and_then(|separator| fields.get(separator + 3));
+            let read_only = [Some(options), super_options]
+                .into_iter()
+                .flatten()
+                .any(|options| options.split(',').any(|option| option == "ro"));
+            path.starts_with(&mount_point)
+                .then_some((mount_point, read_only))
+        })
+        .max_by_key(|(mount_point, _)| mount_point.len())
+}
+
+/// In Docker, whether this host path sits outside the read-write repository
+/// mounts: Kronn then sees it only through the read-only host home.
+pub fn outside_rw_perimeter(path: &str) -> bool {
+    diagnose_project_write_access(path).reason.as_deref() == Some("outside_rw_perimeter")
+}
+
 /// Convert a container mount path back to the original host path.
 /// e.g. /host-home/Repositories/foo -> /home/priol/Repositories/foo
 pub fn restore_host_path(path: &Path) -> String {
     let s = path.to_string_lossy();
-    if let Some(relative) = s.strip_prefix("/host-home") {
+    if let Some(relative) = below(&s, host_home_mount().as_str()) {
         if let Ok(host_home) = crate::core::child_env::var("KRONN_HOST_HOME") {
             return format!("{}{}", host_home, relative);
         }
@@ -329,8 +427,8 @@ pub fn resolve_host_path(path: &str) -> PathBuf {
     }
 
     for alias in &aliases {
-        if let Some(relative) = path.strip_prefix(alias) {
-            let mapped = PathBuf::from(format!("/host-home{}", relative));
+        if let Some(relative) = below(path, alias) {
+            let mapped = PathBuf::from(format!("{}{}", host_home_mount(), relative));
             if mapped.exists() {
                 tracing::debug!(target: "kronn::scanner",
                     "resolve_host_path({}): mapped via alias '{}' -> {}",
@@ -369,9 +467,25 @@ pub fn diagnose_project_write_access(path: &str) -> ProjectWriteAccess {
     let roots = writable_repo_roots();
     let in_docker = crate::core::child_env::var("KRONN_IN_DOCKER").as_deref() == Ok("1");
     if in_docker && !roots.is_empty() {
-        let writable = roots.iter().any(|root| {
+        let by_spelling = roots.iter().any(|root| {
             Path::new(path).starts_with(root) || resolved.starts_with(resolve_host_path(root))
         });
+        // A symlinked home (`/home/u` → `/data/u`) declares `/data/u/Repositories`
+        // for projects stored under `/home/u`: the mount table then says it. Only a
+        // read-write bind below the host home counts, never the container's own
+        // filesystem, where a write is lost with the container.
+        // Only a resolved path is matched: an unresolved one may still hold `..`.
+        let real = std::fs::canonicalize(&resolved).ok();
+        let home_mount = PathBuf::from(host_home_mount());
+        let home_mount = std::fs::canonicalize(&home_mount).unwrap_or(home_mount);
+        let by_mount = real
+            .zip(mount_table())
+            .and_then(|(real, table)| mount_at(&table, &real))
+            .is_some_and(|(point, read_only)| {
+                let point = Path::new(&point);
+                !read_only && point != home_mount && point.starts_with(&home_mount)
+            });
+        let writable = by_spelling || by_mount;
         return ProjectWriteAccess {
             status: if writable {
                 ProjectWriteAccessStatus::Writable
@@ -959,6 +1073,92 @@ mod tests {
     }
 
     // ─── restore_host_path ──────────────────────────────────────────────────
+
+    #[test]
+    fn the_deepest_mount_above_a_path_says_whether_it_is_read_only() {
+        let table = "\
+1 0 0:1 / / rw,relatime - overlay overlay rw
+2 1 0:2 /home/u /host-home ro,relatime - ext4 /dev/sda1 rw
+3 1 0:2 /data/u/Repositories /host-home/Repositories rw,relatime - ext4 /dev/sda1 rw
+4 1 0:2 /data/u/My\\040Repos /host-home/My\\040Repos rw,relatime - ext4 /dev/sda1 rw
+";
+        let at = |path: &str| mount_at(table, Path::new(path)).map(|(_, read_only)| read_only);
+        assert_eq!(at("/host-home/Repositories/x"), Some(false));
+        assert_eq!(at("/host-home/other/x"), Some(true));
+        assert_eq!(at("/host-home/Repositories2/x"), Some(true));
+        assert_eq!(at("/host-home/My Repos/x"), Some(false));
+        assert_eq!(at("/data/x"), Some(false));
+        let remounted = "1 0 0:1 / / rw - ext4 /dev/sda1 ro,errors=remount-ro\n";
+        assert_eq!(
+            mount_at(remounted, Path::new("/x")),
+            Some(("/".to_string(), true))
+        );
+        assert_eq!(mount_at("", Path::new("/x")), None);
+    }
+
+    /// The Claude round-2 case: `/home/u` is a symlink to `/data/u`, so the
+    /// declared folder reads `/data/u/Repositories` while projects are stored
+    /// under `/home/u`. The mount table still says the folder is writable.
+    #[test]
+    #[serial]
+    fn a_repository_on_a_read_write_mount_is_writable_whatever_spelling_declared_it() {
+        let mount = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(mount.path().join("Repositories/x")).unwrap();
+        std::fs::create_dir_all(mount.path().join("other/y")).unwrap();
+        let home = mount.path().canonicalize().unwrap();
+        let names = [
+            "KRONN_HOST_HOME",
+            "KRONN_IN_DOCKER",
+            "KRONN_REPOS_DIR",
+            "KRONN_EXTRA_REPOS",
+        ];
+        let saved = names.map(|name| (name, crate::core::child_env::var_os(name)));
+        crate::core::child_env::set_var("KRONN_HOST_HOME", "/home/u");
+        crate::core::child_env::set_var("KRONN_IN_DOCKER", "1");
+        crate::core::child_env::set_var("KRONN_REPOS_DIR", "/data/u/Repositories");
+        crate::core::child_env::remove_var("KRONN_EXTRA_REPOS");
+        test_host_home_mount::set(Some(mount.path()));
+        test_host_home_mount::set_mount_table(Some(format!(
+            "1 0 0:1 / / rw - overlay overlay rw\n2 1 0:2 /data/u {0} ro - ext4 /dev/sda1 rw\n3 1 0:2 /data/u/Repositories {0}/Repositories rw - ext4 /dev/sda1 rw\n",
+            home.display()
+        )));
+        let inside = diagnose_project_write_access("/home/u/Repositories/x");
+        let outside = diagnose_project_write_access("/home/u/other/y");
+        // The container's own filesystem is writable, and still outside.
+        let scratch = tempfile::tempdir().unwrap();
+        let container = diagnose_project_write_access(&scratch.path().display().to_string());
+        test_host_home_mount::set(None);
+        test_host_home_mount::set_mount_table(None);
+        for (name, value) in saved {
+            match value {
+                Some(value) => crate::core::child_env::set_var(name, value),
+                None => crate::core::child_env::remove_var(name),
+            }
+        }
+        assert_eq!(
+            inside.status,
+            ProjectWriteAccessStatus::Writable,
+            "{inside:?}"
+        );
+        assert_eq!(
+            outside.reason.as_deref(),
+            Some("outside_rw_perimeter"),
+            "{outside:?}"
+        );
+        assert_eq!(
+            container.reason.as_deref(),
+            Some("outside_rw_perimeter"),
+            "{container:?}"
+        );
+    }
+
+    #[test]
+    fn a_sibling_folder_is_not_below_the_home() {
+        assert_eq!(below("/home/alice/repo", "/home/alice"), Some("/repo"));
+        assert_eq!(below("/home/alice", "/home/alice"), Some(""));
+        assert_eq!(below("/home/alice_other/repo", "/home/alice"), None);
+        assert_eq!(below("/host-home_other/repo", "/host-home"), None);
+    }
 
     #[test]
     #[serial]

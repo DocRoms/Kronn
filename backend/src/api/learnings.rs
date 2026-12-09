@@ -440,7 +440,13 @@ pub async fn sync_learnings_doc(
         Ok(None) => return Json(ApiResponse::err("projet introuvable")),
         Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
     };
-    match crate::core::learning_doc::sync(std::path::Path::new(&project_path), enabled) {
+    if crate::core::scanner::outside_rw_perimeter(&project_path) {
+        return Json(ApiResponse::err(
+            "Kronn cannot write into this repository: it is outside the read-write mounts",
+        ));
+    }
+    let root = crate::core::scanner::resolve_host_path(&project_path);
+    match crate::core::learning_doc::sync(&root, enabled) {
         Ok(outcome) => Json(ApiResponse::ok(SyncDocResult {
             outcome: format!("{outcome:?}"),
             enabled,

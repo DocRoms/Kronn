@@ -630,7 +630,14 @@ pub async fn save_continual_learning_enabled(
         .unwrap_or_default();
     let mut synced = 0usize;
     for p in &projects {
-        match crate::core::learning_doc::sync(std::path::Path::new(&p.path), enabled) {
+        // A repository Kronn sees only read-only is left as it is.
+        if crate::core::scanner::outside_rw_perimeter(&p.path) {
+            continue;
+        }
+        match crate::core::learning_doc::sync(
+            &crate::core::scanner::resolve_host_path(&p.path),
+            enabled,
+        ) {
             Ok(crate::core::learning_doc::LearningDocOutcome::Inserted)
             | Ok(crate::core::learning_doc::LearningDocOutcome::Removed) => synced += 1,
             Ok(_) => {}

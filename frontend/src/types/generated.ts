@@ -10127,7 +10127,7 @@ export type RepositoryResourceSkill = { id: string, name: string, };
  * Why Kronn cannot write into a repository right now — a code the UI
  * translates, never a raw error message.
  */
-export type RepositoryWriteBlocker = "kronn_path_is_file" | "repository_read_only" | "repository_unreadable";
+export type RepositoryWriteBlocker = "kronn_path_is_file" | "repository_read_only" | "repository_unreadable" | "repository_outside_mounts";
 
 /**
  * A secret name a resource requires (`secret://NAME` in its file, listed in

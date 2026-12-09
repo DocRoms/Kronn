@@ -353,6 +353,9 @@ pub enum RepositoryWriteBlocker {
     RepositoryReadOnly,
     /// The repository root cannot be inspected (moved, unmounted…).
     RepositoryUnreadable,
+    /// In Docker, the repository sits outside the read-write mounts: Kronn
+    /// reads it through the read-only view of the host home.
+    RepositoryOutsideMounts,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

@@ -1422,6 +1422,23 @@ pub fn publish_side_effect_paths(root: &Path) -> Vec<String> {
     paths
 }
 
+/// [`can_write_repository`] for a registered project: in Docker a repository
+/// outside the read-write mounts is seen through the read-only host home, whose
+/// mode bits still read writable (#942).
+pub fn can_write_project_repository(
+    project_path: &str,
+    root: &Path,
+) -> (bool, Option<crate::models::RepositoryWriteBlocker>) {
+    let checked = can_write_repository(root);
+    if checked.0 && crate::core::scanner::outside_rw_perimeter(project_path) {
+        return (
+            false,
+            Some(crate::models::RepositoryWriteBlocker::RepositoryOutsideMounts),
+        );
+    }
+    checked
+}
+
 /// Whether a publish can write into this repository right now, and why not
 /// otherwise. Checked ahead of time so a write attempt never surfaces as a
 /// mid-publish error for a condition that was already knowable.

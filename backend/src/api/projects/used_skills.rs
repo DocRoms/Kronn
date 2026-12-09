@@ -43,7 +43,8 @@ fn with_sync_states(
     catalog: &[Skill],
     mut used: Vec<ProjectUsedSkill>,
 ) -> anyhow::Result<Vec<ProjectUsedSkill>> {
-    let root = Path::new(&project.path);
+    let root = crate::core::scanner::resolve_host_path(&project.path);
+    let root = root.as_path();
     let project_key = crate::db::resource_identities::project_key(conn, Some(&project.id))?;
     let lock = crate::core::repository_resources::load_lock(root)
         .ok()
@@ -138,7 +139,7 @@ pub async fn used_skills(
             for project in &projects {
                 let used = project_used_skills(
                     &project.id,
-                    Path::new(&project.path),
+                    &crate::core::scanner::resolve_host_path(&project.path),
                     references.get(&project.id).map_or(&[], Vec::as_slice),
                     &catalog,
                 );
@@ -178,7 +179,8 @@ pub async fn used_skill_file(
             let Some(project) = crate::db::projects::get_project(conn, &project_id)? else {
                 return Ok(None);
             };
-            let root = Path::new(&project.path);
+            let root = crate::core::scanner::resolve_host_path(&project.path);
+            let root = root.as_path();
             let references =
                 crate::db::project_skill_references::list_for_project(conn, &project_id)?;
             let uses_it =

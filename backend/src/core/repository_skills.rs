@@ -447,7 +447,8 @@ fn read_used_skill(
     let Some(project) = crate::db::projects::get_project(conn, project_id)? else {
         return Ok(Err(RepositorySkillProblem::ProjectGone));
     };
-    let root = Path::new(&project.path);
+    let root = crate::core::scanner::resolve_host_path(&project.path);
+    let root = root.as_path();
     let references = crate::db::project_skill_references::list_for_project(conn, project_id)?;
     let Some(used) = project_used_skills(project_id, root, &references, catalog)
         .into_iter()

@@ -27,8 +27,13 @@ pub async fn skill_migration_plan(
     let result = state
         .db
         .with_read_conn(move |conn| {
-            Ok(crate::db::projects::get_project(conn, &project_id)?
-                .map(|project| crate::core::skill_migration::plan(Path::new(&project.path))))
+            Ok(
+                crate::db::projects::get_project(conn, &project_id)?.map(|project| {
+                    crate::core::skill_migration::plan(&crate::core::scanner::resolve_host_path(
+                        &project.path,
+                    ))
+                }),
+            )
         })
         .await;
     match result {
@@ -131,8 +136,9 @@ fn migrate(
     let Some(project) = crate::db::projects::get_project(conn, project_id)? else {
         return Ok(None);
     };
-    let root = PathBuf::from(&project.path);
-    let (writable, _) = crate::core::repository_resources::can_write_repository(&root);
+    let root = crate::core::scanner::resolve_host_path(&project.path);
+    let (writable, _) =
+        crate::core::repository_resources::can_write_project_repository(&project.path, &root);
     if !writable {
         anyhow::bail!("the repository cannot be written to");
     }
