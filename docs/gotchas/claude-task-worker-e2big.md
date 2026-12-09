@@ -17,16 +17,16 @@ path does not exist is skipped with a warning: it has no worktree catalogue for
 the sandbox to enumerate. Any other unreadable Git root still fails closed with
 `claude_sandbox_catalogue_unreadable`, naming the project or linked repository
 (never its path).
-[src: file: backend/src/agents/runner.rs:14190-14220#ClaudeSandboxCatalogueReceipt]
-[src: file: backend/src/agents/runner.rs:14254-14303#claude_sandbox_catalogue_receipt]
-[src: file: backend/src/agents/runner.rs:14305-14334#claude_sandbox_catalogue_roots]
-[src: file: backend/src/agents/runner.rs:14336-14343#claude_task_worker_catalogue_preflight]
-[src: file: backend/src/api/orchestration.rs:17215-17225#worker_project_refusal]
+[src: file: backend/src/agents/runner.rs:14219-14249#ClaudeSandboxCatalogueReceipt]
+[src: file: backend/src/agents/runner.rs:14283-14332#claude_sandbox_catalogue_receipt]
+[src: file: backend/src/agents/runner.rs:14334-14363#claude_sandbox_catalogue_roots]
+[src: file: backend/src/agents/runner.rs:14365-14372#claude_task_worker_catalogue_preflight]
+[src: file: backend/src/api/orchestration.rs:17284-17294#worker_project_refusal]
 
 The worker remains fail-closed: sandbox availability is mandatory,
 unsandboxed commands are disabled, and the explicit write roots are the
 canonical managed task worktree and its lane's private Cargo target (see
-"Build and test policy" below). [src: file: backend/src/agents/runner.rs:14069-14105#claude_task_worker_settings]
+"Build and test policy" below). [src: file: backend/src/agents/runner.rs:14098-14134#claude_task_worker_settings]
 
 Regression coverage uses real synthetic Git common directories to exercise
 accepted and refused catalogue sizes, common-directory deduplication and

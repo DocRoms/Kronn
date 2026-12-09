@@ -35,9 +35,9 @@ tools are unchanged.
 [src: file: frontend/src/components/AgentInstructionSheets.tsx:257-257#DirectiveSheet]
 [src: file: frontend/src/lib/agentInstructions.ts:20-20#instructionsPath]
 [src: file: frontend/src/lib/agentInstructions.ts:33-33#INSTRUCTION_FAVORITES_STORAGE_KEYS]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2019#toggleSkillAttached]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2027#setProjectDefaultProfile]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1972-1973#handleSaveProfile]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2101#toggleSkillAttached]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2109#setProjectDefaultProfile]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2054-2055#handleSaveProfile]
 [src: file: frontend/src/lib/automationFilters.ts:100-100#UNSCOPED_AUTOMATION_KINDS]
 
 ## What links there
@@ -53,7 +53,7 @@ tools are unchanged.
   « Gérer » to the management place filtered on the project. « Dans le dépôt »
   keeps the repository's resources and their `.agents/skills` sync.
 
-[src: file: frontend/src/lib/routes.ts:464-464#legacyInstructionTab]
+[src: file: frontend/src/lib/routes.ts:465-466#legacyInstructionTab]
 [src: file: frontend/src/components/ProjectInstructionsPanel.tsx:28-28#ProjectInstructionsPanel]
 [src: file: frontend/src/lib/agentInstructions.ts:93-93#appliedSkills]
 

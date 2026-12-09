@@ -14,11 +14,11 @@ the usable-agent inputs supplied to the real UI consumers and assert the native
 
 Quick API and Quick Exec have no agent selector for their own execution. The
 Quick API form persists API plugin/config/endpoint fields and variables, while
-its create request has no agent field. [src: file: frontend/src/components/workflows/QuickApiForm.tsx:220-246#handleSave] [src: file: frontend/src/types/generated.ts:3464#CreateQuickApiRequest] Its direct-run handler sends only
-`{ variables }` to `quickApis.runQa`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2057-2067#handleLaunchQA] [src: file: frontend/src/types/generated.ts:10630-10641#RunQuickApiRequest]
+its create request has no agent field. [src: file: frontend/src/components/workflows/QuickApiForm.tsx:220-246#handleSave] [src: file: frontend/src/types/generated.ts:3484#CreateQuickApiRequest] Its direct-run handler sends only
+`{ variables }` to `quickApis.runQa`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2142-2152#handleLaunchQA] [src: file: frontend/src/types/generated.ts:10779-10790#RunQuickApiRequest]
 The Quick Exec form instead persists a command, arguments, timeout, output
-format, and variables; its create request likewise has no agent field. [src: file: frontend/src/components/workflows/QuickExecForm.tsx:46-66] [src: file: frontend/src/types/generated.ts:3466-3470#CreateQuickExecRequest] Its direct-run handler sends only
-`{ variables }` to `quickExecs.run`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2040-2045#handleRunQE] [src: file: frontend/src/types/generated.ts:10662#RunQuickExecRequest]
+format, and variables; its create request likewise has no agent field. [src: file: frontend/src/components/workflows/QuickExecForm.tsx:46-66] [src: file: frontend/src/types/generated.ts:3486-3490#CreateQuickExecRequest] Its direct-run handler sends only
+`{ variables }` to `quickExecs.run`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2125-2130#handleRunQE] [src: file: frontend/src/types/generated.ts:10806#RunQuickExecRequest]
 Therefore this task makes no QA/QE OpenCode-selection assertion; that absence
 comes from their UI/request/executor contracts, rather than from the `AgentType`
 enum.

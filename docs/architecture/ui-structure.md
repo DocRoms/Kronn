@@ -44,7 +44,7 @@ Views that take the whole window, outside the dashboard shell:
 
 A mosaic's members and layout are its query string; changing the layout
 rewrites the address in place. An invalid mosaic (fewer than two members)
-redirects to `/projects`. `[src: file: frontend/src/lib/routes.ts:618-629#STANDALONE_ROOT]`
+redirects to `/projects`. `[src: file: frontend/src/lib/routes.ts:627-638#STANDALONE_ROOT]`
 `[src: file: frontend/src/lib/discussion-mosaic-navigation.ts:7-17#discussionMosaicRoute]`
 `[src: file: frontend/src/routes/StandaloneDiscussionsMosaicRoute.tsx:7-19]`
 
@@ -66,7 +66,7 @@ the page has already scrolled: the route is told so in memory, for that one
 move only, never in the history entry, so a reload, Back or Forward to the
 entry is an arrival like any other.
 `[src: file: frontend/src/routes/SettingsRoute.tsx:56-75]`
-`[src: file: frontend/src/lib/routes.ts:351-359#settingsRedirectPath]`
+`[src: file: frontend/src/lib/routes.ts:353-361#settingsRedirectPath]`
 `[src: file: frontend/src/lib/revealWhenSettled.ts:32-93#revealWhenSettled]`
 `[src: file: frontend/src/lib/legacyRoutes.ts:11-49]`
 `[src: file: frontend/src/App.tsx:182-185#legacyHashToPath]`
@@ -334,10 +334,10 @@ long-lived right pane so their internal scroll areas remain stable.
 Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1988#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:3748-3749#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4257-4258#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4683-4684#DetailHeader]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1990#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:3816-3817#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4325-4326#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4751-4752#DetailHeader]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. The page passes `loadState` to the list shell, which shows its loader
@@ -346,7 +346,7 @@ asynchronous fleet loading cannot shift the page structure.
 `[src: file: frontend/src/components/ProjectList.tsx:462#loadState]`
 `[src: file: frontend/src/components/CollectionShell.tsx:770-771#loadState]`
 `[src: file: frontend/src/components/ProjectList.tsx:496-501#project-detail-loading]`
-`[src: file: frontend/src/routes/ProjectsRoute.tsx:37#projectsLoading]`
+`[src: file: frontend/src/routes/ProjectsRoute.tsx:50#projectsLoading]`
 
 **Task orchestration (0.11.0):** an actionable task in a discussion plan exposes
 **Run with an agent**. The launch dialog selects the worker/model/profile,
@@ -365,7 +365,7 @@ categories only temporarily.
 `[src: file: frontend/src/lib/automationNavigation.ts:35-41#writeAutomationLastVisit]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:213-223#readCollapsedAutomationSections]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:189-198#AUTOMATION_COLLAPSED_STORAGE_KEY]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:2873-2890#unfolded]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:2938-2955#unfolded]`
 Artifacts follows the same contract for its active Artifact and sidebar categories, including a safe
 fallback when a saved Artifact was removed.
 `[src: file: frontend/src/pages/PagesPage.tsx:95#PAGE_NAVIGATION_STORAGE_KEY]`
@@ -606,8 +606,8 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:7111-7143#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:7768-7782#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:7173-7205#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:7830-7844#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs:1711-1747#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

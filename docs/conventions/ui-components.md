@@ -234,7 +234,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `[src: file: frontend/src/lib/noticeSlot.ts:54#COMPOSER_NOTICES]`
   `[src: file: frontend/src/lib/noticeSlot.ts:64-72#rankNotices]`
   `[src: file: frontend/src/components/NoticeSlot.tsx:25#NoticeSlot]`
-  `[src: file: frontend/src/components/ThreadNotices.tsx:35#ThreadNotices]`
+  `[src: file: frontend/src/components/ThreadNotices.tsx:44#ThreadNotices]`
   `[src: file: frontend/src/components/ChatInput.tsx:1596#COMPOSER_NOTICES]`
 
 ## Header kinds (KT-1884)
@@ -475,8 +475,8 @@ the current theme. An entry's address is its tab plus the heading in the hash
 (`/config/design-system/components#ds-c-menu`). The old `/config#design-system`
 and the old `/config#ds-…` entry anchors still land on the right tab and entry:
 the table is `DESIGN_SYSTEM_ANCHOR_TABS`.
-`[src: file: frontend/src/lib/routes.ts:428#DESIGN_SYSTEM_ANCHOR_TABS]`
-`[src: file: frontend/src/lib/routes.ts:445#legacyDesignSystemLocation]`
+`[src: file: frontend/src/lib/routes.ts:425-430#DESIGN_SYSTEM_ANCHOR_TABS]`
+`[src: file: frontend/src/lib/routes.ts:441-447#legacyDesignSystemLocation]`
 The route is its own chunk, never preloaded, so Settings does not load the
 gallery.
 `[src: file: frontend/src/routes/lazyRoutes.ts:17#DesignSystemRoute]` Adding a component: add it to `UI_GALLERY_COMPONENTS`, a
@@ -498,7 +498,7 @@ list; a hint drawn inside a label is matched with it, never shown), its folds
 and the anchors inside it: it is the single source of the list, the
 section links, the redirects of the old `/config#…` anchors and the search.
 A new section, a moved one or a new setting starts there.
-`[src: file: frontend/src/lib/routes.ts:168#SETTINGS_SECTIONS]`
+`[src: file: frontend/src/lib/routes.ts:165-170#SETTINGS_SECTIONS]`
 
 - **The list** (`SettingsNav`, a `nav` named « Pages des réglages ») —
   `SearchField` on top, then the five sub-pages with their section count, the

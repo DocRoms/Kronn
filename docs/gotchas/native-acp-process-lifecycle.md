@@ -65,9 +65,9 @@ session-creation failures, and no longer discards its own cleanup error. A
 scripted transport counts its shutdowns, so "did this path clean up?" is
 asserted on all three outcomes rather than read off the source — and a failing
 cleanup never replaces the failure that caused it.
-[src: file: backend/src/agents/runner.rs:6884-6893#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:6884-6895#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:6884-6892#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:6919-6928#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:6919-6930#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:6919-6927#acp_start_failure]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:318-329#ScriptedTransport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:413-453#discovery_shuts_the_transport_down_when_initialize_fails]

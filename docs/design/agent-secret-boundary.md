@@ -296,7 +296,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   run the agent's save changed** [src: file: backend/src/api/quick_execs.rs:181-202#approve_by_trust].
   The run then puts the line under that sandbox, which closes the data dir and
   the container runtimes to it (KT-2295)
-  [src: file: backend/src/workflows/exec_step.rs:153#confined_for_level].
+  [src: file: backend/src/workflows/exec_step.rs:144-154#confined_for_level].
   The sandbox confines the line's own process, not a daemon it talks to: a
   container or VM runtime client (`docker run -v <data dir>:/x …`, `docker
   cp`, `kubectl cp`) has its daemon read any host path. So a level never
@@ -311,7 +311,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   At the spawn itself, a saved Quick Exec line a level approved that finds no
   sandbox is refused, never started unconfined: the sandbox is read once there,
   for the decision and the wrap
-  [src: file: backend/src/workflows/exec_step.rs:179-185#confined_quick_exec_line].
+  [src: file: backend/src/workflows/exec_step.rs:225-232#confined_quick_exec_line].
   A CollectApiData Exec source, saved or inline, is launched the same way
   [src: file: backend/src/workflows/collect_api_data_step.rs:278#execute_quick_exec_line],
   so an inline source a level approved also fails closed at the spawn without a
@@ -452,11 +452,11 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/core/argv_roles.rs:291-296#level_never_approves]
     [src: file: backend/src/api/quick_execs.rs:208#level_never_approves].
     The same holds for an agent's workflow Exec step, its setup and its inline
-    sources [src: file: backend/src/workflows/exec_step.rs:661-665#step_level_refusal_reason].
+    sources [src: file: backend/src/workflows/exec_step.rs:662-666#step_level_refusal_reason].
     A line or step a level approved before the rule is held at run, and the
     approval withdrawn and journaled
     [src: file: backend/src/api/quick_execs.rs:2322#level_refusal_reason]
-    [src: file: backend/src/workflows/exec_step.rs:677-681#level_argument_program_refusal].
+    [src: file: backend/src/workflows/exec_step.rs:678-682#level_argument_program_refusal].
     Round 13 reads the arguments as the program would: npm resolves an
     abbreviated or aliased subcommand (`npm exe curl` is `npm exec curl`)
     [src: file: backend/src/core/argv_roles.rs:2322-2326#npm_command]; pnpm runs a
@@ -754,12 +754,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     refused by the runner before it starts, on the main path and in
     `on_failure`; when only a level approved it, that approval is withdrawn and
     journaled, so the step shows again among those a human must look at
-    [src: file: backend/src/workflows/exec_step.rs:696-705#hold_stale_step]
-    [src: file: backend/src/workflows/exec_step.rs:620-622#stale_step_refusal].
+    [src: file: backend/src/workflows/exec_step.rs:697-706#hold_stale_step]
+    [src: file: backend/src/workflows/exec_step.rs:621-623#stale_step_refusal].
     A withdrawal that fails is logged only: the step is refused all the same.
     Readiness lists each stale command, the main command, the setup and every
     inline source, as a validation error with the `stale_command` reason
-    [src: file: backend/src/workflows/exec_step.rs:566-569#stale_phases]
+    [src: file: backend/src/workflows/exec_step.rs:567-570#stale_phases]
     [src: file: backend/src/workflows/readiness.rs:739#stale_phases], and
     never also as an approval to give: the approval findings of a stale phase
     are left out [src: file: backend/src/workflows/readiness.rs:824#stale_phase].
@@ -807,7 +807,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     the project's workflows [src: file: backend/src/db/quick_execs.rs:289#list_workflows],
     and the run checks the block again for a step or an inline source only a
     level approved, which covers a grant that won a race
-    [src: file: backend/src/workflows/exec_step.rs:532-536#level_block_refusal]
+    [src: file: backend/src/workflows/exec_step.rs:533-537#level_block_refusal]
     [src: file: backend/src/workflows/collect_api_data_step.rs:212#binary_block].
   - **Lifting.** With an authenticator enrolled, the lift dialog asks the code
     before its first request; a lift sent without a code is answered « code
