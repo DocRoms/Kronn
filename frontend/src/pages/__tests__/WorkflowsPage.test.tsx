@@ -3488,6 +3488,60 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     }));
   });
 
+  it('KT-2202 — an update from the repository rewrites the copy it names, in its own project, from its own file', async () => {
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Nightly', steps: [] } });
+    const origin = { project_id: 'p-alpha', path: 'automations/nightly/nightly.kronn-workflow.json' };
+    vi.mocked(projectsApi.repositoryBundleContent).mockResolvedValueOnce({ path: origin.path, content });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-nightly' }, connection_notes: [] });
+    await wrap(
+      <WorkflowsPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never, { id: 'p-beta', name: 'Beta' } as never]}
+        installedAgentTypes={[]} agentAccess={fullConfig}
+        pendingBundleImport={{ ...origin, update_copy: 'overwrite' }} onPendingBundleImportConsumed={vi.fn()} />,
+    );
+    const modal = (await screen.findByRole('heading', { name: 'Mettre à jour depuis le dépôt' })).closest('.wf-import-modal') as HTMLElement;
+    expect(within(modal).getByTestId('import-update-project')).toHaveTextContent('Alpha');
+    expect(within(modal).queryByRole('combobox')).not.toBeInTheDocument();
+    expect(within(modal).queryByRole('button', { name: /Choisir un autre fichier/ })).not.toBeInTheDocument();
+    expect(within(modal).getByTestId('import-disabled-note')).toHaveTextContent('La copie est réécrite');
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Mettre à jour la copie' }));
+    });
+    await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({
+      content, project_id: 'p-alpha', skill_choices: [], connection_choices: [], bundle_origin: origin, update_copy: 'overwrite',
+    }));
+  });
+
+  it('KT-2202 — the imported workflow stays open while the list that holds it is still on its way', async () => {
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Nightly', steps: [] } });
+    const origin = { project_id: 'p-alpha', path: 'automations/nightly/nightly.kronn-workflow.json' };
+    vi.mocked(projectsApi.repositoryBundleContent).mockResolvedValueOnce({ path: origin.path, content });
+    mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-nightly' }, connection_notes: [] });
+    mockWorkflowsApi.get.mockResolvedValue({
+      id: 'wf-nightly', name: 'Nightly', project_id: 'p-alpha',
+      trigger: { type: 'Manual' }, steps: [], actions: [], variables: [], enabled: false,
+      pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    });
+    await wrap(
+      <WorkflowsPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never]} installedAgentTypes={[]} agentAccess={fullConfig}
+        pendingBundleImport={origin} onPendingBundleImportConsumed={vi.fn()} />,
+    );
+    // The list that holds the copy comes back after the copy is opened.
+    const row = {
+      id: 'wf-nightly', name: 'Nightly', project_id: 'p-alpha', project_name: 'Alpha',
+      trigger_type: 'manual', step_count: 0, misconfigured_step_count: 0, unsafe_step_count: 0,
+      enabled: false, pinned: false, last_run: null, created_at: '2026-01-01T00:00:00Z',
+    } as WorkflowSummary;
+    mockWorkflowsApi.list.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve([row]), 80)));
+    const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('.wf-import-modal') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Importer' }));
+    });
+    const pane = await screen.findByTestId('workflow-detail-pane');
+    await waitFor(() => expect(pane).toHaveTextContent('Nightly'));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); });
+    expect(screen.getByTestId('workflow-detail-pane')).toHaveTextContent('Nightly');
+  });
+
   it('KT-2202 — a bundle imported into another project is a plain copy, and an odd-shaped one still opens', async () => {
     const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: { odd: 1 }, steps: {}, exec_allowlist: 'rm' } });
     const origin = { project_id: 'p-alpha', path: 'automations/odd/odd.kronn-workflow.json' };

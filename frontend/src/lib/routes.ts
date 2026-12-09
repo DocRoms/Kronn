@@ -7,7 +7,7 @@
  * sees, so the two are allowed to differ (`mcps` lives at `/plugins`).
  */
 
-import type { RepositoryBundleOrigin } from '../types/generated';
+import type { BundleCopyUpdate, RepositoryBundleOrigin } from '../types/generated';
 
 export type DashboardPage =
   | 'projects'
@@ -502,13 +502,17 @@ export const WORKFLOW_EDITOR_ROUTES = {
 } as const;
 
 /** What a navigation to Automation asks the page to do once, on arrival. */
+/** KT-2202 — a repository bundle to open in the import drawer. */
+export type BundleImportIntent = RepositoryBundleOrigin & { update_copy?: BundleCopyUpdate };
+
 export interface AutomationIntent {
   /** Open the creation wizard with this preset, bound to this project. */
   preset?: { presetId: string; projectId: string };
   /** Scroll to the Quick Prompt the address names and flash it (just improved). */
   highlightQuickPrompt?: boolean;
-  /** KT-2202 — open the import drawer on this repository bundle. */
-  importBundle?: RepositoryBundleOrigin;
+  /** KT-2202 — open the import drawer on this repository bundle, to load it
+   *  or, with `update_copy`, to rewrite the copy it was loaded as. */
+  importBundle?: BundleImportIntent;
 }
 
 // The path segment of each tab but the first, which is the page itself.
