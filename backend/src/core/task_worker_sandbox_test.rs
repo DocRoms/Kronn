@@ -1721,3 +1721,202 @@ fn a_root_or_temp_dir_reached_through_a_link_on_the_way_is_never_granted() {
     assert!(create_temp_dir(&dangling).is_err());
     assert!(std::fs::symlink_metadata(victim.join("new")).is_err());
 }
+
+// ── KT-2311: the Linux lane masks the host's runtimes ────────────────────
+
+fn mask_of(args: &[String], path: &Path) -> Option<usize> {
+    let path = path.to_string_lossy();
+    args.windows(3)
+        .position(|w| w[0] == "--ro-bind" && w[1] == "/dev/null" && w[2] == path)
+}
+
+fn tmpfs_of(args: &[String], path: &Path) -> Option<usize> {
+    let path = path.to_string_lossy();
+    args.windows(2)
+        .position(|w| w[0] == "--tmpfs" && w[1] == path)
+}
+
+#[test]
+fn a_lane_masks_every_runtime_channel_but_the_socket_it_was_given() {
+    use crate::core::trust_sandbox::RuntimeChannels;
+    let base = tempfile::tempdir().unwrap();
+    let root = real_path(base.path());
+    // The lane's own root: Linux puts the temp dir under `/tmp`, which a lane
+    // empties unless one of its roots binds it back.
+    let roots = [root.clone()];
+    let run = root.join("orb").join("run");
+    let colima = root.join("colima");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::create_dir_all(&colima).unwrap();
+    let (given, other, key) = (
+        root.join("docker.sock"),
+        root.join("other.sock"),
+        root.join("podman-machine-default"),
+    );
+    for file in [&given, &other, &key, &run.join("docker.sock")] {
+        std::fs::write(file, "").unwrap();
+    }
+    let runtimes = RuntimeChannels {
+        files: vec![given.clone(), other.clone(), key.clone()],
+        dirs: vec![colima.clone()],
+        ..Default::default()
+    };
+    let args = bubblewrap_args_masking(&roots, Some(&given), &[], &runtimes);
+    let net = args.iter().position(|arg| arg == "--unshare-net").unwrap();
+    for at in [
+        mask_of(&args, &other),
+        mask_of(&args, &key),
+        tmpfs_of(&args, &colima),
+    ] {
+        assert!(at.is_some_and(|at| at < net), "{args:?}");
+    }
+    assert!(
+        mask_of(&args, &given).is_none(),
+        "the given socket stays: {args:?}"
+    );
+    let bare = bubblewrap_args_masking(&roots, None, &[], &runtimes);
+    assert!(mask_of(&bare, &given).is_some(), "{bare:?}");
+
+    // A socket given inside a masked directory is bound back on top of it.
+    let inside = run.join("docker.sock");
+    let runtimes = RuntimeChannels {
+        files: vec![inside.clone()],
+        dirs: vec![run.clone()],
+        ..Default::default()
+    };
+    let args = bubblewrap_args_masking(&roots, Some(&inside), &[], &runtimes);
+    let text = inside.to_string_lossy().into_owned();
+    let bind = args
+        .windows(3)
+        .position(|w| w == ["--bind", text.as_str(), text.as_str()])
+        .expect("the socket is bound");
+    assert!(
+        tmpfs_of(&args, &run).is_some_and(|at| at < bind),
+        "{args:?}"
+    );
+}
+
+#[test]
+fn a_lane_masks_nothing_again_under_run_and_never_the_socket_it_was_given() {
+    use crate::core::trust_sandbox::RuntimeChannels;
+    let given = PathBuf::from("/h/u/.docker/run/docker.sock");
+    let runtimes = RuntimeChannels {
+        files: vec![
+            PathBuf::from("/run/docker.sock"),
+            given.clone(),
+            PathBuf::from("/h/u/.ssh/podman-machine-default"),
+            PathBuf::from("/tmp/.vbox-u-ipc/ipcd"),
+            PathBuf::from("/tmp/wt/lane/run/d.sock"),
+        ],
+        dirs: vec![
+            PathBuf::from("/run/podman"),
+            PathBuf::from("/h/u/.colima"),
+            PathBuf::from("/tmp/podman"),
+        ],
+        ..Default::default()
+    };
+    // `/tmp` is emptied too, but a writable root under it is bound back.
+    assert_eq!(
+        lane_runtime_channels(&runtimes, Some(&given), &[PathBuf::from("/tmp/wt/lane")]),
+        RuntimeChannels {
+            files: vec![
+                PathBuf::from("/h/u/.ssh/podman-machine-default"),
+                PathBuf::from("/tmp/wt/lane/run/d.sock"),
+            ],
+            dirs: vec![PathBuf::from("/h/u/.colima")],
+            ..Default::default()
+        }
+    );
+}
+
+/// The lane reads this host's channels: a `DOCKER_HOST` socket is masked unless
+/// it is the one the validation was given.
+#[test]
+#[serial_test::serial]
+fn a_lane_masks_this_host_s_runtime_channels() {
+    let base = tempfile::tempdir().unwrap();
+    let socket = real_path(base.path()).join("d.sock");
+    std::fs::write(&socket, "").unwrap();
+    let previous = crate::core::child_env::var("DOCKER_HOST").ok();
+    crate::core::child_env::set_var("DOCKER_HOST", format!("unix://{}", socket.display()));
+    // Inside a writable root: under `/tmp` (Linux), the lane binds it back.
+    let root = [real_path(base.path())];
+    let masked = bubblewrap_args_hiding(&root, None, &[]);
+    let given = bubblewrap_args_hiding(&root, Some(&socket), &[]);
+    match previous {
+        Some(value) => crate::core::child_env::set_var("DOCKER_HOST", value),
+        None => crate::core::child_env::remove_var("DOCKER_HOST"),
+    }
+    assert!(mask_of(&masked, &socket).is_some(), "{masked:?}");
+    assert!(mask_of(&given, &socket).is_none(), "{given:?}");
+}
+
+/// KT-2311 — the launcher probe hides no folder, so the block above a hidden one
+/// is run on its own: exactly the block a launch carries, over a path where
+/// nothing is, or one operation of it alone.
+#[test]
+fn the_ancestor_block_probe_is_the_block_a_launch_carries() {
+    use crate::core::trust_sandbox::{seatbelt_ancestor_rules, ANCESTOR_OPERATIONS};
+    let path = PathBuf::from(ANCESTOR_PROBE_PATH);
+    assert!(!path.exists());
+    let profile = ancestor_probe_profile(ANCESTOR_OPERATIONS);
+    assert_eq!(
+        profile,
+        format!(
+            "(version 1)\n(allow default)\n{}",
+            seatbelt_ancestor_rules(&[path])
+        )
+    );
+    assert!(
+        profile.contains("(deny file-write-unlink file-clone\n"),
+        "{profile}"
+    );
+    let alone = ancestor_probe_profile(&["file-clone"]);
+    assert!(alone.contains("(deny file-clone\n"), "{alone}");
+    assert!(!alone.contains("file-write-unlink"), "{alone}");
+}
+
+/// A macOS that does not know an operation of the block gets one error naming
+/// it; one that accepts the block, nothing. This host's accepts it.
+#[test]
+fn a_refused_ancestor_block_names_the_operation_this_macos_does_not_know() {
+    assert_eq!(ancestor_rules_refusal(|_| Ok(())), None);
+    let refusal = ancestor_rules_refusal(|profile| {
+        if profile.contains("file-clone") {
+            Err("unbound variable: file-clone".to_string())
+        } else {
+            Ok(())
+        }
+    })
+    .expect("refused");
+    assert!(refusal.contains("operation(s) file-clone,"), "{refusal}");
+    assert!(!refusal.contains("file-write-unlink"), "{refusal}");
+    assert!(
+        refusal.contains("unbound variable: file-clone"),
+        "{refusal}"
+    );
+    // Refused only together: the block is named whole.
+    let whole = ancestor_rules_refusal(|profile| {
+        if profile.contains("file-write-unlink file-clone") {
+            Err("refused".to_string())
+        } else {
+            Ok(())
+        }
+    })
+    .expect("refused");
+    assert!(
+        whole.contains("`(deny file-write-unlink file-clone …)`"),
+        "{whole}"
+    );
+    if Mechanism::usable_on_host() == Ok(Mechanism::Seatbelt) {
+        let real = ancestor_rules_refusal(|profile| {
+            let args = [
+                "-p".to_string(),
+                profile.to_string(),
+                "/usr/bin/true".to_string(),
+            ];
+            run_launcher(Mechanism::Seatbelt.launcher(), &args)
+        });
+        assert_eq!(real, None);
+    }
+}

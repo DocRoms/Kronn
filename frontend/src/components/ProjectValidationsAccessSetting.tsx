@@ -1,6 +1,8 @@
 // KT-1433 — how far a project's integration validations reach beyond the lane sandbox.
+// KT-2295 — and whether a trust level may open Docker to them.
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, ShieldAlert } from 'lucide-react';
+import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { projects as projectsApi } from '../lib/api';
 import { userError } from '../lib/userError';
 import type { ProjectValidationsAccess, ValidationsAccess } from '../types/generated';
@@ -28,18 +30,24 @@ export function ProjectValidationsAccessSetting({ projectId, t }: Props) {
     return () => { live = false; };
   }, [projectId]);
 
-  const apply = useCallback(async (access: ValidationsAccess) => {
+  // Two clicks before a re-render would send two requests: `saving` is stale.
+  const save = useAsyncGuard(async (request: () => Promise<ProjectValidationsAccess>) => {
     setSaving(true);
     setError(null);
     try {
-      setState(await projectsApi.setValidationsAccess(projectId, access));
+      setState(await request());
       setConfirmingFull(false);
     } catch (e) {
       setError(userError(e));
     } finally {
       setSaving(false);
     }
-  }, [projectId]);
+  });
+
+  const apply = useCallback(
+    (access: ValidationsAccess) => save(() => projectsApi.setValidationsAccess(projectId, access)),
+    [projectId, save],
+  );
 
   const choose = (access: ValidationsAccess) => {
     if (state?.access === access) return;
@@ -80,6 +88,24 @@ export function ProjectValidationsAccessSetting({ projectId, t }: Props) {
             ? <>{t('projects.validationsAccess.socket')} <code>{state.docker_socket}</code></>
             : t('projects.validationsAccess.noSocket', state.docker_error ?? '')}
         </p>
+      )}
+      {state && state.access === 'sandbox' && !confirmingFull && (
+        <label className="project-agent-files-option" data-selected={state.trust_docker}>
+          <input
+            type="checkbox"
+            checked={state.trust_docker}
+            disabled={saving}
+            onChange={event => {
+              const on = event.target.checked;
+              void save(() => projectsApi.setValidationsTrustDocker(projectId, on));
+            }}
+            data-testid="project-validations-trust-docker"
+          />
+          <span>
+            <strong>{t('projects.validationsAccess.trustDocker')}</strong>
+            <small>{t('projects.validationsAccess.trustDockerHint')}</small>
+          </span>
+        </label>
       )}
       {confirmingFull && (
         <div className="project-validations-access-warning" role="alertdialog" aria-labelledby={`validations-full-${projectId}`} data-testid="project-validations-access-full-warning">

@@ -193,27 +193,28 @@ impl ArtifactsReach {
 
     /// Seatbelt rules, to come after every other rule of the profile: the root
     /// neither read nor written, then each own directory readable (its writes
-    /// stay closed: an Agent step reads artifacts, it never writes there).
+    /// stay closed: an Agent step reads artifacts, it never writes there), and
+    /// no folder above the root renamed or cloned (KT-2311).
     pub fn seatbelt_rules(&self) -> String {
         let mut rules = String::from("(deny file-read* file-write*\n");
         for dir in both(&self.root) {
             rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(&dir)));
         }
         rules.push_str(")\n");
-        if self.own.is_empty() {
-            return rules;
+        if !self.own.is_empty() {
+            // The root itself must stay statable to reach what is inside it; its
+            // entries (the other runs' names) are not listed.
+            rules.push_str("(allow file-read-metadata\n");
+            for dir in both(&self.root) {
+                rules.push_str(&format!("  (literal {})\n", seatbelt_literal(&dir)));
+            }
+            rules.push_str(")\n(allow file-read*\n");
+            for own in &self.own {
+                rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(own)));
+            }
+            rules.push_str(")\n");
         }
-        // The root itself must stay statable to reach what is inside it; its
-        // entries (the other runs' names) are not listed.
-        rules.push_str("(allow file-read-metadata\n");
-        for dir in both(&self.root) {
-            rules.push_str(&format!("  (literal {})\n", seatbelt_literal(&dir)));
-        }
-        rules.push_str(")\n(allow file-read*\n");
-        for own in &self.own {
-            rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(own)));
-        }
-        rules.push_str(")\n");
+        rules.push_str(&trust_sandbox::seatbelt_ancestor_rules(&both(&self.root)));
         rules
     }
 

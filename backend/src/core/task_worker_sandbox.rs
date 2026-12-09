@@ -125,6 +125,7 @@ impl Mechanism {
         }
         self.check_usable()?;
         let _ = proven.set(());
+        self.diagnose_ancestor_rules();
         Ok(())
     }
 
@@ -148,37 +149,104 @@ impl Mechanism {
             Self::Bubblewrap => (bubblewrap_args(&[]), "true"),
         };
         args.push(true_program.to_string());
-        let route = ChildRoute::QuickExec;
-        let mut command = crate::core::cmd::sync_cmd(program, route);
-        command
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped());
-        crate::core::child_env::seal(&mut command, route, &[]);
-        let unusable = |why: String| {
-            format!(
-                "the sandbox launcher `{program}` is unusable on this host ({why}); \
-                 worker-written code is never run unconfined"
-            )
-        };
-        match command.output() {
-            Ok(output) if output.status.success() => Ok(()),
-            Ok(output) => {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let detail = stderr.lines().next().unwrap_or("").trim();
-                let status = output.status;
-                Err(unusable(if detail.is_empty() {
-                    format!("it exited with {status}")
-                } else {
-                    format!("it exited with {status}: {detail}")
-                }))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Err(unusable("it is not installed".to_string()))
-            }
-            Err(error) => Err(unusable(format!("it cannot be started: {error}"))),
+        run_launcher(program, &args)
+    }
+
+    /// KT-2311 — the profile [`Mechanism::check_usable`] runs hides no folder,
+    /// so it never compiles the block above a hidden one. Once per process,
+    /// that block is run on its own and a refusal logged, naming the operation
+    /// this macOS does not know. Nothing else changes: every launch that hides
+    /// a folder then still fails closed.
+    fn diagnose_ancestor_rules(self) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        if self != Self::Seatbelt {
+            return;
         }
+        ONCE.call_once(|| {
+            let refusal = ancestor_rules_refusal(|profile| {
+                let args = [
+                    "-p".to_string(),
+                    profile.to_string(),
+                    "/usr/bin/true".to_string(),
+                ];
+                run_launcher(self.launcher(), &args)
+            });
+            if let Some(refusal) = refusal {
+                tracing::error!("{refusal}");
+            }
+        });
+    }
+}
+
+/// The path [`ancestor_probe_profile`] closes: nothing is there.
+const ANCESTOR_PROBE_PATH: &str = "/nonexistent/kronn-ancestor-probe/hidden";
+
+/// A profile that only denies `operations` above [`ANCESTOR_PROBE_PATH`]; all
+/// of them is exactly the block a launch that hides a folder carries.
+fn ancestor_probe_profile(operations: &[&str]) -> String {
+    let block =
+        crate::core::trust_sandbox::seatbelt_ancestor_rules(&[PathBuf::from(ANCESTOR_PROBE_PATH)]);
+    let all = crate::core::trust_sandbox::ANCESTOR_OPERATIONS.join(" ");
+    let block = block.replacen(&all, &operations.join(" "), 1);
+    format!("(version 1)\n(allow default)\n{block}")
+}
+
+/// What to log when `check` refuses the block above a hidden folder: the
+/// operations it also refuses alone, else the block as a whole. `None` when
+/// the block is accepted.
+fn ancestor_rules_refusal(check: impl Fn(&str) -> Result<(), String>) -> Option<String> {
+    let operations = crate::core::trust_sandbox::ANCESTOR_OPERATIONS;
+    let refused = check(&ancestor_probe_profile(operations)).err()?;
+    let unknown: Vec<&str> = operations
+        .iter()
+        .copied()
+        .filter(|operation| check(&ancestor_probe_profile(&[operation])).is_err())
+        .collect();
+    let named = if unknown.is_empty() {
+        format!("the rule `(deny {} …)`", operations.join(" "))
+    } else {
+        format!("the Seatbelt operation(s) {}", unknown.join(", "))
+    };
+    Some(format!(
+        "this macOS refuses {named}, which keeps a folder above a hidden one from being \
+         renamed or cloned ({refused}): every launch that hides a folder fails closed \
+         until Kronn stops naming it"
+    ))
+}
+
+/// Runs the sandbox `program` with `args`: `Ok` when it exits 0, otherwise why
+/// not.
+fn run_launcher(program: &str, args: &[String]) -> Result<(), String> {
+    let route = ChildRoute::QuickExec;
+    let mut command = crate::core::cmd::sync_cmd(program, route);
+    command
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    crate::core::child_env::seal(&mut command, route, &[]);
+    let unusable = |why: String| {
+        format!(
+            "the sandbox launcher `{program}` is unusable on this host ({why}); \
+                 worker-written code is never run unconfined"
+        )
+    };
+    match command.output() {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let detail = stderr.lines().next().unwrap_or("").trim();
+            let status = output.status;
+            Err(unusable(if detail.is_empty() {
+                format!("it exited with {status}")
+            } else {
+                format!("it exited with {status}: {detail}")
+            }))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(unusable("it is not installed".to_string()))
+        }
+        Err(error) => Err(unusable(format!("it cannot be started: {error}"))),
     }
 }
 
@@ -410,6 +478,24 @@ pub fn bubblewrap_args_hiding(
     docker_socket: Option<&Path>,
     hidden: &[PathBuf],
 ) -> Vec<String> {
+    bubblewrap_args_masking(
+        writable,
+        docker_socket,
+        hidden,
+        &crate::core::trust_sandbox::runtime_channels(),
+    )
+}
+
+/// [`bubblewrap_args_hiding`] with the host's container and VM runtimes masked
+/// (KT-2311): a socket or key under the home is reached by path, and the empty
+/// network namespace does not cut it. The given `docker_socket` is bound back
+/// after the masks.
+pub fn bubblewrap_args_masking(
+    writable: &[PathBuf],
+    docker_socket: Option<&Path>,
+    hidden: &[PathBuf],
+    runtimes: &crate::core::trust_sandbox::RuntimeChannels,
+) -> Vec<String> {
     let mut args: Vec<String> = [
         "--ro-bind",
         "/",
@@ -431,6 +517,9 @@ pub fn bubblewrap_args_hiding(
         let root = root.to_string_lossy().into_owned();
         args.extend(["--bind".to_string(), root.clone(), root]);
     }
+    args.extend(crate::core::trust_sandbox::bubblewrap_runtime_args(
+        &lane_runtime_channels(runtimes, docker_socket, writable),
+    ));
     if let Some(socket) = docker_socket {
         let real = real_path(socket).to_string_lossy().into_owned();
         let at = socket.to_string_lossy().into_owned();
@@ -450,6 +539,49 @@ pub fn bubblewrap_args_hiding(
         .map(String::from),
     );
     args
+}
+
+/// The runtime channels a lane masks (KT-2311): all but the socket it was given,
+/// and none under `/run` or `/tmp`, which the lane already empties, unless a
+/// `writable` root binds it back.
+pub fn lane_runtime_channels(
+    runtimes: &crate::core::trust_sandbox::RuntimeChannels,
+    docker_socket: Option<&Path>,
+    writable: &[PathBuf],
+) -> crate::core::trust_sandbox::RuntimeChannels {
+    let given: Vec<PathBuf> = docker_socket
+        .map(|socket| vec![socket.to_path_buf(), real_path(socket)])
+        .unwrap_or_default();
+    let bound: Vec<PathBuf> = writable
+        .iter()
+        .flat_map(|root| [root.clone(), real_path(root)])
+        .collect();
+    let emptied = |path: &Path| {
+        let forms = [path.to_path_buf(), real_path(path)];
+        let bound_back = forms
+            .iter()
+            .any(|path| bound.iter().any(|root| path.starts_with(root)));
+        forms
+            .iter()
+            .any(|path| path.starts_with("/run") || (path.starts_with("/tmp") && !bound_back))
+    };
+    crate::core::trust_sandbox::RuntimeChannels {
+        files: runtimes
+            .files
+            .iter()
+            .filter(|file| !emptied(file))
+            .filter(|file| !given.contains(file) && !given.contains(&real_path(file)))
+            .cloned()
+            .collect(),
+        dirs: runtimes
+            .dirs
+            .iter()
+            .filter(|dir| !emptied(dir))
+            .cloned()
+            .collect(),
+        // The lane's root is read-only already.
+        read_only: Vec::new(),
+    }
 }
 
 /// Wrap `probe` so the OS sandbox runs it, with the lane's temp dir as its

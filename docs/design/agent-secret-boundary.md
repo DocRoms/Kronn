@@ -294,22 +294,24 @@ the user, outside the vault sandbox, with its output returned to the model.
   a grant, **only while the vault sandbox is active** (`trust_sandbox::confinement()`
   is `Some`), **only for a line of the level's own project**, and **only for a
   run the agent's save changed** [src: file: backend/src/api/quick_execs.rs:181-202#approve_by_trust].
-  The run then puts the line under that sandbox, which closes the data dir to it
-  [src: file: backend/src/workflows/exec_step.rs:134#confined_for_level].
+  The run then puts the line under that sandbox, which closes the data dir and
+  the container runtimes to it (KT-2295)
+  [src: file: backend/src/workflows/exec_step.rs:153#confined_for_level].
   The sandbox confines the line's own process, not a daemon it talks to: a
   container or VM runtime client (`docker run -v <data dir>:/x …`, `docker
   cp`, `kubectl cp`) has its daemon read any host path. So a level never
   approves a line whose command is such a client (KT-2212 round 13; see
-  « Runtime clients » below). That rule refuses runtime clients **by name**;
-  it does not keep a level-approved line away from the daemon. The vault
-  sandbox leaves Docker open by design [src: file: backend/src/core/trust_sandbox.rs:13-17],
-  so a daemon socket stays reachable through other programs a level may
-  approve: `curl --unix-socket /var/run/docker.sock …`, an interpreter,
-  `make`, `npm run`. This residual is under owner review (KT-2212 round 14).
+  « Runtime clients » below). That rule refuses runtime clients **by name**.
+  Since KT-2295 the sandbox of what a level grants also closes the runtimes'
+  own channels: another program a level approves (`curl --unix-socket
+  /var/run/docker.sock …`, an interpreter, `make`, `npm run`) no longer
+  reaches a daemon through a socket that list names. A daemon on TCP, or at a
+  socket nothing on the list names, stays reachable, and on Linux the masks
+  have limits: see « Runtime channels » below and the known residuals.
   At the spawn itself, a saved Quick Exec line a level approved that finds no
   sandbox is refused, never started unconfined: the sandbox is read once there,
   for the decision and the wrap
-  [src: file: backend/src/workflows/exec_step.rs:153#confined_quick_exec_line].
+  [src: file: backend/src/workflows/exec_step.rs:179-185#confined_quick_exec_line].
   A CollectApiData Exec source, saved or inline, is launched the same way
   [src: file: backend/src/workflows/collect_api_data_step.rs:278#execute_quick_exec_line],
   so an inline source a level approved also fails closed at the spawn without a
@@ -432,9 +434,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     It applies to a Quick Exec command on create, update and every import
     [src: file: backend/src/api/quick_execs.rs:2256#quick_exec_command_refusal],
     including the repository import, which now runs the whole create
-    validation [src: file: backend/src/api/projects/resources.rs:2230#validate_saved],
+    validation [src: file: backend/src/api/projects/resources.rs:2319#validate_saved],
     and a backup restore, which leaves out and names a line a create refuses
-    [src: file: backend/src/api/setup.rs:2971#validate_saved],
+    [src: file: backend/src/api/setup.rs:2978#validate_saved],
     and to a workflow's Exec command, setup command, allowlist entries and
     inline CollectApiData source commands, which all pass the allowlist rule
     [src: file: backend/src/api/workflows.rs:317#wrapper_command_refusal].
@@ -450,11 +452,11 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/core/argv_roles.rs:291-296#level_never_approves]
     [src: file: backend/src/api/quick_execs.rs:208#level_never_approves].
     The same holds for an agent's workflow Exec step, its setup and its inline
-    sources [src: file: backend/src/workflows/exec_step.rs:602-606#step_level_refusal_reason].
+    sources [src: file: backend/src/workflows/exec_step.rs:661-665#step_level_refusal_reason].
     A line or step a level approved before the rule is held at run, and the
     approval withdrawn and journaled
     [src: file: backend/src/api/quick_execs.rs:2322#level_refusal_reason]
-    [src: file: backend/src/workflows/exec_step.rs:618-622#level_argument_program_refusal].
+    [src: file: backend/src/workflows/exec_step.rs:677-681#level_argument_program_refusal].
     Round 13 reads the arguments as the program would: npm resolves an
     abbreviated or aliased subcommand (`npm exe curl` is `npm exec curl`)
     [src: file: backend/src/core/argv_roles.rs:2322-2326#npm_command]; pnpm runs a
@@ -566,7 +568,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     a read never returns, so the human's approval replaces the level's mark
     and a later revoke leaves it alone, as `/activate` does for a Quick Exec;
     a save that echoes or omits the mark keeps it the level's
-    [src: file: backend/src/api/workflows.rs:2660#human_replaces]. Since round
+    [src: file: backend/src/api/workflows.rs:2695#human_replaces]. Since round
     17 every human approval of a step asks for the strong proof `/activate`
     asks, as any human approval of a Quick Exec does (KT-1496), whoever wrote
     its lines, since a token-less caller on this machine counts as a human: a
@@ -574,11 +576,11 @@ the user, outside the vault sandbox, with its output returned to the model.
     list (same name, same lines). The tick of a waiting step, a re-approve
     after a revoke, a rename or copy, a move to the other list, a changed line
     and the replacement of a level's mark (round 15) all give one
-    [src: file: backend/src/api/workflows.rs:3907-3916#approval_needs_proof]. It
+    [src: file: backend/src/api/workflows.rs:3942-3951#approval_needs_proof]. It
     holds through `PUT /api/workflows/{id}`, the step PATCH, `POST
     /api/workflows` and the wizard's `POST /api/workflows/bundle/human` alike
     (all conditional routes)
-    [src: file: backend/src/api/workflows.rs:2934#creates_an_approval]; an
+    [src: file: backend/src/api/workflows.rs:2967-2969#creates_an_approval]; an
     echo save of an approved step, a revoke and an edit without the tick ask
     nothing. A deleted step added back, or an imported one (an import drops
     every approval it carries), is its saver's: its lines are a human's, as
@@ -586,7 +588,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     with run values waits for an approval that asks for the proof. A rename
     or a move to the other list leaves the agent's lines the agent's: an unchanged line is matched by its
     identity in any stored step of either list, not only by the step's name
-    [src: file: backend/src/api/workflows.rs:3929-3931#agent_line_in]. A save is
+    [src: file: backend/src/api/workflows.rs:3964-3966#agent_line_in]. A save is
     refused without the proof from any in-process caller too (an in-process
     create is one of Kronn's own templates, which carry no approval); at the
     write, the approvals are checked against the workflow as stored then, after
@@ -595,11 +597,137 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:4668-4688#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:4703-4723#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
-    `Strong::require` gives [src: file: backend/src/api/workflows.rs:3940-3943#as_proof_refusal].
+    `Strong::require` gives [src: file: backend/src/api/workflows.rs:3975-3978#as_proof_refusal].
     A runtime client no list knows is a residual, as an unlisted launcher is.
+  - **Runtime channels** (KT-2295, owner decision of 8 December 2026). A
+    client refused by name leaves the daemon itself reachable, so everything a
+    level grants (a Quick Exec line, an Exec step, a validation) runs under
+    `level_confinement`: the vault sandbox with the runtimes' channels closed
+    [src: file: backend/src/core/trust_sandbox.rs:1019-1021#level_confinement].
+    One function lists them, each as given, lexically normalized and
+    resolved [src: file: backend/src/core/trust_sandbox.rs:429-434#runtime_channels_of]:
+    - `DOCKER_HOST` and `CONTAINER_HOST` when they name a Unix socket
+      (`unix:///path` or Podman's `unix:/path`, in any case), and the socket of
+      every docker context. An endpoint is kept only when absolute, without a
+      NUL or a line break, and not an existing directory, so a planted
+      `unix:///Users/<u>` closes nothing
+      [src: file: backend/src/core/trust_sandbox.rs:527-529#unix_socket_of];
+    - the system daemons' fixed paths: `/var/run/docker.sock`, `/run/docker`,
+      the podman and containerd directories of `/run`, `/tmp/podman`,
+      Multipass, LXD, Incus and libvirt's sockets, Finch's VM and microk8s'
+      credentials;
+    - under the home: OrbStack's `run` and `ssh`, Docker Desktop's
+      `~/.docker/run`, data directory and Group Container, OrbStack's Group
+      Container, `~/.colima`, `~/.config/colima`, `~/.lima`, `~/.rd`, Rancher
+      Desktop's Lima home, the podman machine directories, `~/.kube` and
+      `~/.minikube`, and where a link in `~/.docker/run`, `~/.orbstack/run` or
+      `~/.rd` points;
+    - each machine key Podman names (`IdentityPath` in its machine configs,
+      `~/.ssh/<machine>`, `Identity` and a `unix:` URI in
+      `podman-connections.json`)
+      [src: file: backend/src/core/trust_sandbox.rs:615-620#podman_machine_channels];
+    - VirtualBox's `/tmp/.vbox-<user>-ipc`, and under `XDG_RUNTIME_DIR` and,
+      on Linux, `/run/user/<euid>`: rootless Docker, Podman, containerd and
+      libvirt;
+    - each file `KUBECONFIG` lists.
+
+    A variable that moves a store (`DOCKER_CONFIG`, `XDG_CONFIG_HOME`,
+    `XDG_DATA_HOME`, `COLIMA_HOME`, `LIMA_HOME`) adds a place and never
+    replaces the default, since a command may run without it; a relative value,
+    or one naming the home or a folder above it, is ignored. The docker contexts
+    and Podman's configs are files a command can write, so they are read
+    bounded: at most 1024 entries, each file opened without following a final
+    link nor blocking on a FIFO, a plain file of 64 KiB at most
+    [src: file: backend/src/core/trust_sandbox.rs:558-562#read_small_config].
+    Anything else fails closed: a folder it cannot list whole (a `chmod 000`, a
+    file in its place), a context or machine file it cannot read, a Podman
+    connections list past 1024 entries or that does not parse. The whole docker
+    config is then closed, or Podman's config with `~/.ssh`
+    [src: file: backend/src/core/trust_sandbox.rs:590-594#docker_context_sockets].
+    The contexts and Podman's configs are read-only to what a level grants, so
+    it can neither plant a context nor rename a machine's file to free its key.
+    A whole directory is closed where a runtime keeps its sockets and keys, so
+    on macOS a socket made after the sandbox started, and Lima's ssh control
+    sockets, are in it too. On macOS each one gets
+    `(deny network-outbound (remote unix-socket (path-literal …)))` (a
+    `subpath` for a directory) and a file deny, and every directory above them
+    an unlink and a clone deny
+    [src: file: backend/src/core/trust_sandbox.rs:708-713#seatbelt_runtime_rules].
+    Each form was proven on a real Seatbelt against a throwaway socket:
+    Seatbelt matches a socket by its resolved path, so the rule holds through a
+    symlink or a relative path and a rule on the link's own path does nothing;
+    `subpath` is accepted inside `remote unix-socket`; a file deny alone does
+    not refuse a connection, but it refuses renaming the socket away, which the
+    network rule alone let through; renaming a parent directory escaped both
+    until its unlink was denied, which also refuses a `RENAME_SWAP` in either
+    argument order and, unlike a write deny, leaves a chmod, a touch or a
+    `mkdir -p` through it; the file deny refuses a hard link (`link`) of a
+    closed socket or key and a clone (`clonefile`) of a closed key, and the
+    kernel clones no socket at all. On Linux bubblewrap binds `/dev/null` over each
+    existing socket and mounts an empty tmpfs over each existing directory,
+    resolved, after binding the contexts back read-only
+    [src: file: backend/src/core/trust_sandbox.rs:750-754#bubblewrap_runtime_args].
+    Those masks cover what exists when the command starts: a socket or a
+    directory created after it is not masked, a daemon that restarts and
+    recreates its socket detaches the mask, and an abstract-namespace socket
+    (`@…`) stays reachable, since the command keeps the host network
+    (`--share-net`).
+    An agent launch keeps the vault sandbox without them (`confinement`).
+    **One project setting reopens Docker, to validations only**:
+    « Docker for the validations a trust level runs », off by default, human
+    only (the `validations-access` route, gated like a destructive request and
+    absent from every bridge token). Off, Trusted no longer widens a validation
+    to Docker and Full access runs it with the runtimes closed; a human who
+    opened Docker to the project keeps it under Full access
+    [src: file: backend/src/api/orchestration.rs:9556#of_run]. A validation
+    that needed Docker is recognised as before, by the runtime's refusal at the
+    end of its output (KT-1433), Podman's « Cannot connect to Podman » too,
+    and is held with a message that names the setting and where to turn it on,
+    never sent back to the worker
+    [src: file: backend/src/api/orchestration.rs:9758-9760#DOCKER_HELD_FIX]. It is
+    held only where a sandbox closed Docker: the lane's for a Trusted
+    validation, which the vault protection does not turn off, and for Full
+    access the level's, which it does. With no sandbox on the host, neither
+    did, and a refusal is the daemon's own. A Quick Exec line and an Exec step
+    are never reopened: their wrap reads no project setting, and reads the
+    level's sandbox off the async workers, as a validation does.
+  - **Folders above what a sandbox hides** (KT-2311). Seatbelt matches paths,
+    so renaming a folder above a hidden one moved it to a path its deny did not
+    name: on a throwaway layout, `mv` of the parent then `cat` through the new
+    path read the key. An APFS clone of such a folder (`clonefile` of the
+    folder itself) copied the hidden one out whole, its key readable in the
+    copy. Every Seatbelt profile that hides a folder (an agent launch, Codex, a
+    worker lane, what a level grants, and the run artifacts root an agent
+    launch and Codex close
+    [src: file: backend/src/core/artifacts_reach.rs:194-198#seatbelt_rules]) now
+    also denies an unlink and a clone on each folder above it, as given and as
+    resolved, `/` excepted
+    [src: file: backend/src/core/trust_sandbox.rs:231-235#seatbelt_ancestor_rules].
+    On a real Seatbelt the unlink deny alone refused a `mv` and a
+    `RENAME_SWAP` of such a folder in either argument order, and a `mv` that
+    spells it in another case on APFS, and still let a chmod, a touch and a
+    `mkdir -p` through it; a full write deny also refused the chmod and the
+    touch. The clone deny refused a clone of each folder above, and still let
+    a file be cloned into one. A file can still be created, renamed or removed inside
+    such a folder, so an agent still writes in its project and in `TMPDIR` when
+    they share a parent with the data directory; what it can no longer do is
+    rename, remove or clone that folder itself (`~/Library/Application
+    Support`, `~/.config`, `~/Library/Caches`). On Linux the hidden folder is a
+    mount, which moves with a renamed parent, and no folder is cloned.
+  - **Runtime channels in a Linux lane** (KT-2311). A worker lane binds `/`
+    read-only in an empty network namespace, which leaves a Unix socket under
+    the home (Docker Desktop, Colima, Lima) reachable by path: a socket on a
+    read-only mount still accepts a connection. The lane now masks every
+    runtime channel the list above names, with the same tmpfs and `/dev/null`
+    binds, except those under `/run` and `/tmp`, which it already empties
+    (unless a writable root binds the path back), and the one socket a
+    validation was given Docker through, bound back after the masks
+    [src: file: backend/src/core/task_worker_sandbox.rs:544-547#lane_runtime_channels].
+    On macOS the lane already refuses every outbound connection but that
+    socket.
   - **Lines stored before the rule.** A saved Quick Exec whose stored command
     no longer passes these rules (a wrapper, a denied program, a non-ASCII
     name) is refused at run, naming why and that only an edit of the line
@@ -626,12 +754,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     refused by the runner before it starts, on the main path and in
     `on_failure`; when only a level approved it, that approval is withdrawn and
     journaled, so the step shows again among those a human must look at
-    [src: file: backend/src/workflows/exec_step.rs:637-646#hold_stale_step]
-    [src: file: backend/src/workflows/exec_step.rs:561-563#stale_step_refusal].
+    [src: file: backend/src/workflows/exec_step.rs:696-705#hold_stale_step]
+    [src: file: backend/src/workflows/exec_step.rs:620-622#stale_step_refusal].
     A withdrawal that fails is logged only: the step is refused all the same.
     Readiness lists each stale command, the main command, the setup and every
     inline source, as a validation error with the `stale_command` reason
-    [src: file: backend/src/workflows/exec_step.rs:507-510#stale_phases]
+    [src: file: backend/src/workflows/exec_step.rs:566-569#stale_phases]
     [src: file: backend/src/workflows/readiness.rs:739#stale_phases], and
     never also as an approval to give: the approval findings of a stale phase
     are left out [src: file: backend/src/workflows/readiness.rs:824#stale_phase].
@@ -639,7 +767,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     leaves it out of « Tout activer ». Round 13: `GET /unsafe-steps` leaves out
     the findings of a stale phase too, so the editor never offers
     « Approuver » for a line the run refuses all the same
-    [src: file: backend/src/api/workflows.rs:2338-2343#unsafe_steps_of]; a
+    [src: file: backend/src/api/workflows.rs:2373-2378#unsafe_steps_of]; a
     background job refuses a stale saved line first, and the list of lines an
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
@@ -651,11 +779,11 @@ the user, outside the vault sandbox, with its output returned to the model.
   - **A backup restore.** An archive this instance did not seal drops every
     approval and keeps the file's agent mark, as every other import does: a
     static agent line comes back the agent's and waiting, never a human's
-    active line [src: file: backend/src/api/setup.rs:2472#imported_mark]. A
+    active line [src: file: backend/src/api/setup.rs:2479#imported_mark]. A
     sealed archive keeps its approvals, but a level's mark only while this
     instance's journal still holds the grant behind it: the journal is not in
     the backup, and a mark without its grant would never be withdrawn by a
-    lowered level [src: file: backend/src/api/setup.rs:2488#keep_only_journaled_level_marks]
+    lowered level [src: file: backend/src/api/setup.rs:2489-2495#keep_only_journaled_level_marks]
     [src: file: backend/src/db/trust.rs:2068#has_active_grant].
   - **The refused line's own level approval.** Refusing a line takes back the
     level's approval of it and journals the withdrawal, so a line refused
@@ -672,14 +800,14 @@ the user, outside the vault sandbox, with its output returned to the model.
     skips a step whose command, setup command or inline CollectApiData source
     runs a binary blocked in the workflow's project: the step waits for a human
     [src: file: backend/src/db/quick_execs.rs:203#step_commands]
-    [src: file: backend/src/api/workflows.rs:2829#step_block]. The level never
+    [src: file: backend/src/api/workflows.rs:2864#step_block]. The level never
     approves a step of a workflow with no project, as it never approves a
-    global line [src: file: backend/src/api/workflows.rs:2818#is_none_or].
+    global line [src: file: backend/src/api/workflows.rs:2853#is_none_or].
     Recording a block also takes back the level's approval of such steps in
     the project's workflows [src: file: backend/src/db/quick_execs.rs:289#list_workflows],
     and the run checks the block again for a step or an inline source only a
     level approved, which covers a grant that won a race
-    [src: file: backend/src/workflows/exec_step.rs:473-477#level_block_refusal]
+    [src: file: backend/src/workflows/exec_step.rs:532-536#level_block_refusal]
     [src: file: backend/src/workflows/collect_api_data_step.rs:212#binary_block].
   - **Lifting.** With an authenticator enrolled, the lift dialog asks the code
     before its first request; a lift sent without a code is answered « code
@@ -694,7 +822,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   / `pnpm config set` is flagged since round 16, a file written by another
   program is not), an `awk` `system()`, `make`, `npm run` (a package.json script),
   a daemon socket reached by a program that is no runtime client (`curl
-  --unix-socket`, under owner review), and every interpreter
+  --unix-socket`: closed by the runtime channels, not by the block), and every interpreter
   (`python3 -c "subprocess.run(['curl', …])"` is a `python3` line) — and a
   versioned or differently named copy (`curl-8`, `python3.12`) is another
   binary. A launcher no list knows and the classifier does not model (a
@@ -754,7 +882,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   stored row with the same execution) is judged again, so a human's static line
   re-imported as one handing run values to a program Kronn does not model
   becomes the agent's (round 7)
-  [src: file: backend/src/api/projects/resources.rs:2212#imported_mark].
+  [src: file: backend/src/api/projects/resources.rs:2301#imported_mark].
 - Use an in-process save to approve. `create_as_by` and `update_as_by` carry no
   channel for the human's strong proof, so a save there never approves a line;
   the test-only `create_as_in` stands for an HTTP save that took the proof.
@@ -887,10 +1015,47 @@ too, and the next run reads it. Two cases are not covered:
   disable an agent edit triggers takes effect at the next run.
 
 *Known residuals.*
-- The vault sandbox hides the data dir only. The network and the Kronn API port
-  stay open to a level-approved line, so under Trusted it can
-  `curl 127.0.0.1:<port>`. The human-only routes refuse it for want of a TOTP
-  proof; loopback calls without a token are out of scope here (see above).
+- The vault sandbox hides the data dir and the runtime channels only. The
+  network and the Kronn API port stay open to a level-approved line, so under
+  Trusted it can `curl 127.0.0.1:<port>`. The human-only routes refuse it for
+  want of a TOTP proof; loopback calls without a token are out of scope here
+  (see above).
+- Accepted by the owner (KT-2295): a process started outside the sandbox on a
+  level-approved line's request still runs as the user. `launchctl` driven
+  through an interpreter (a Mach lookup the allow-by-default profile keeps),
+  `systemd-run --user`, LaunchServices `open`, AppleEvents (`osascript`), and
+  a tmux server already running (`tmux new-window`) each start a command
+  outside it.
+- Accepted by the owner on 09/12/2026 (KT-2295): a container daemon reached
+  over TCP (`DOCKER_HOST=tcp://localhost:2375`, a runtime listening on a port,
+  unauthenticated) is not a path and stays reachable. An unauthenticated TCP
+  daemon is a setup Docker itself warns against, and cutting localhost would
+  break every level-approved command that calls a local server. Kubernetes
+  stays closed through its credentials (`~/.kube`, `KUBECONFIG`, minikube,
+  microk8s), not through its port.
+- A socket at a path nothing on the runtime list names stays reachable. So
+  does one named only by a `DOCKER_HOST` or `CONTAINER_HOST` exported in a
+  shell rc file (`~/.zshrc`, `~/.bashrc`): the backend does not read those
+  files and its own environment does not carry the value, while a
+  level-approved command may read it or target the path directly. An agent
+  launch can still write the docker contexts and Podman's configs (only what a
+  level grants sees them read-only): a context or a connection it removes
+  takes its socket off the list for the commands after it.
+- On Linux the runtime masks are mounts made at the start of the command: a
+  socket or a directory created afterwards (a daemon started by socket
+  activation, a runtime started during a long Exec step) is not masked, a
+  daemon restart that recreates its socket detaches the mask, and an
+  abstract-namespace socket stays reachable through the host network the
+  command keeps (`--share-net`). The docker contexts are bound read-only only
+  when their folder exists at the start. Linux refuses a rename only of the
+  mount point itself, so the read-only bind of the docker contexts or of
+  Podman's configs moves with a renamed parent: a command that runs
+  `mv ~/.config ~/.config.x` (or renames the folder above
+  `~/.docker/contexts`) and recreates it without a machine file or a context
+  takes that key or socket off the list of the level commands after it. What
+  would close it: bind each folder above a read-only path onto itself,
+  outermost first, so that renaming one fails with `EBUSY`. It goes with
+  KT-2274, where bubblewrap really runs.
 - An activation approves an execution, not the files the program loads.
   `python3 tool.py`, `make` or `npm run x` read a file the agent can change
   afterwards in the repository, and the activation still holds. A human who

@@ -9229,6 +9229,11 @@ sync_status?: ProjectRepositoryResourceStatus, };
 
 export type ProjectValidationsAccess = { access: ValidationsAccess,
 /**
+ * KT-2295: a trust level may open Docker to these validations. Off by
+ * default: the daemon runs outside the sandbox and can mount Kronn's data.
+ */
+trust_docker: boolean,
+/**
  * The Docker socket a validation would reach on this host.
  */
 docker_socket?: string,
@@ -11561,7 +11566,15 @@ export type SetProjectLaneSeeds = { seeds: Array<string>,
  */
 confirm_secret_paths?: Array<string>, };
 
-export type SetProjectValidationsAccess = { access: ValidationsAccess, };
+export type SetProjectValidationsAccess = {
+/**
+ * Left as it is when absent.
+ */
+access?: ValidationsAccess,
+/**
+ * Left as it is when absent.
+ */
+trust_docker?: boolean, };
 
 export type SetRecoveryResponse = {
 /**

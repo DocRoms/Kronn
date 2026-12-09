@@ -124,10 +124,11 @@ fn isolated_exec_child(
 
 /// KT-1492 — the program and arguments a step starts. A line a trust level
 /// approved (not a human) runs under that level's OS sandbox, which closes
-/// Kronn's data directory to it (the network and the API port stay open). When
-/// the host has no sandbox, or the owner turned "Protect the Kronn vault from
-/// agents" off, it runs as it would for a human: a level refuses nothing for
-/// that. A saved Quick Exec line is the exception (KT-2212): with no sandbox a
+/// Kronn's data directory and, since KT-2295, the container and VM runtimes to
+/// it (the network and the API port stay open). When the host has no sandbox,
+/// or the owner turned "Protect the Kronn vault from agents" off, it runs as it
+/// would for a human: a level refuses nothing for that. A saved Quick Exec
+/// line is the exception (KT-2212): with no sandbox a
 /// level does not approve it, and one it approved earlier is refused before it
 /// gets here (`inline_code::saved_quick_exec_waiting`). Any other step is
 /// unchanged.
@@ -136,12 +137,25 @@ pub fn confined_for_level(
     program: &str,
     args: &[String],
 ) -> (String, Vec<String>) {
-    if step.exec_approved_by_trust == Some(true) {
-        if let Some(confinement) = crate::core::trust_sandbox::confinement() {
-            return confinement.wrap(program, args);
-        }
+    if step.exec_approved_by_trust != Some(true) {
+        return (program.to_string(), args.to_vec());
     }
-    (program.to_string(), args.to_vec())
+    wrapped_for_level(
+        program,
+        args,
+        crate::core::trust_sandbox::level_confinement(),
+    )
+}
+
+fn wrapped_for_level(
+    program: &str,
+    args: &[String],
+    level: Option<crate::core::trust_sandbox::LevelConfinement>,
+) -> (String, Vec<String>) {
+    match level {
+        Some(confinement) => confinement.wrap(program, args),
+        None => (program.to_string(), args.to_vec()),
+    }
 }
 
 /// [`confined_for_level`] for a saved Quick Exec line (KT-2212): a level
@@ -158,7 +172,21 @@ pub fn confined_quick_exec_line(
     if step.exec_approved_by_trust != Some(true) {
         return Ok((program.to_string(), args.to_vec()));
     }
-    match crate::core::trust_sandbox::confinement() {
+    quick_exec_line_under(
+        step,
+        program,
+        args,
+        crate::core::trust_sandbox::level_confinement(),
+    )
+}
+
+fn quick_exec_line_under(
+    step: &WorkflowStep,
+    program: &str,
+    args: &[String],
+    level: Option<crate::core::trust_sandbox::LevelConfinement>,
+) -> Result<(String, Vec<String>), String> {
+    match level {
         Some(confinement) => Ok(confinement.wrap(program, args)),
         None => {
             let missing = crate::core::trust_sandbox::vault_protection()
@@ -178,17 +206,30 @@ pub fn confined_quick_exec_line(
 
 /// The launch of `program`: a saved Quick Exec line fails closed without a
 /// sandbox ([`confined_quick_exec_line`]); any other step keeps KT-1492's
-/// [`confined_for_level`].
-fn launch_for(
+/// [`confined_for_level`]. The level's sandbox scans the runtimes' configs, so
+/// it is read off the async workers, as a validation's is.
+async fn launch_for(
     step: &WorkflowStep,
     program: &str,
     args: &[String],
     quick_exec_line: bool,
 ) -> Result<(String, Vec<String>), String> {
+    if step.exec_approved_by_trust != Some(true) {
+        return Ok((program.to_string(), args.to_vec()));
+    }
+    let level = tokio::task::spawn_blocking(crate::core::trust_sandbox::level_confinement)
+        .await
+        .map_err(|error| {
+            format!(
+                "`{}`: refused `{program}` — the vault sandbox could not be read ({error}). \
+                 Nothing was started.",
+                step.name
+            )
+        })?;
     if quick_exec_line {
-        confined_quick_exec_line(step, program, args)
+        quick_exec_line_under(step, program, args, level)
     } else {
-        Ok(confined_for_level(step, program, args))
+        Ok(wrapped_for_level(program, args, level))
     }
 }
 
@@ -1043,7 +1084,7 @@ async fn execute_exec_step_under(
             "executing setup phase"
         );
         let (setup_program, setup_launch_args) =
-            match launch_for(step, setup_cmd, &setup_args, output.quick_exec_line) {
+            match launch_for(step, setup_cmd, &setup_args, output.quick_exec_line).await {
                 Ok(launch) => launch,
                 Err(refusal) => return fail(step, start, refusal),
             };
@@ -1177,7 +1218,7 @@ async fn execute_exec_step_under(
         }
     }
     let (program, launch_args) =
-        match launch_for(step, raw_command, &rendered_args, output.quick_exec_line) {
+        match launch_for(step, raw_command, &rendered_args, output.quick_exec_line).await {
             Ok(launch) => launch,
             Err(refusal) => return fail(step, start, refusal),
         };
