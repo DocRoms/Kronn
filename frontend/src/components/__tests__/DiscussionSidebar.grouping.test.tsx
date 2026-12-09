@@ -211,12 +211,12 @@ describe('DiscussionSidebar — grouping', () => {
       {
         execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1',
         task_reference: 'KT-323', task_title: 'Wire orchestration UX',
-        parent_discussion_id: 'parent', sub_discussion_id: 'child', status: 'Working',
+        parent_discussion_id: 'parent', sub_discussion_id: 'child', status: 'Working', dispatch_job_id: null,
       },
       {
         execution_id: 'exec-orphan', orchestration_run_id: 'run-1', task_id: 'task-2',
         task_reference: 'KT-999', task_title: 'Missing parent',
-        parent_discussion_id: 'missing', sub_discussion_id: 'orphan', status: 'Interrupted',
+        parent_discussion_id: 'missing', sub_discussion_id: 'orphan', status: 'Interrupted', dispatch_job_id: null,
       },
     ];
 
@@ -263,7 +263,7 @@ describe('DiscussionSidebar — grouping', () => {
     const link = (id: string, parent: string, child: string): ExecutionDiscussionLink => ({
       execution_id: id, orchestration_run_id: 'run-1', task_id: `task-${id}`,
       task_reference: `KT-${id}`, task_title: `Task ${id}`,
-      parent_discussion_id: parent, sub_discussion_id: child, status: 'Working',
+      parent_discussion_id: parent, sub_discussion_id: child, status: 'Working', dispatch_job_id: null,
     });
 
     const { container } = render(
@@ -307,7 +307,7 @@ describe('DiscussionSidebar — grouping', () => {
     const link = (id: string, parent: string, child: string): ExecutionDiscussionLink => ({
       execution_id: id, orchestration_run_id: 'run-1', task_id: `task-${id}`,
       task_reference: `KT-${id}`, task_title: `Task ${id}`,
-      parent_discussion_id: parent, sub_discussion_id: child, status: 'Working',
+      parent_discussion_id: parent, sub_discussion_id: child, status: 'Working', dispatch_job_id: null,
     });
 
     const { container } = render(
@@ -353,7 +353,7 @@ describe('DiscussionSidebar — grouping', () => {
         executionLinks={[{
           execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1',
           task_reference: 'KT-1', task_title: 'Pinned task',
-          parent_discussion_id: 'parent', sub_discussion_id: 'child', status: 'Working',
+          parent_discussion_id: 'parent', sub_discussion_id: 'child', status: 'Working', dispatch_job_id: null,
         }]}
       />,
     );

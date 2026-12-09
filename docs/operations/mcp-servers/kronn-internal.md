@@ -626,7 +626,9 @@ without ever waiting on a background command (its shell tool cuts a command at
 integration hold (an Applying-origin checkpoint, a pending integration recovery
 decision, or an approved integration held on a coded cause) and for an
 `Interrupted` worker whose resume is pending: stopped at the run time limit, stopped
-after a stretch without output, or ended without delivering (resume it once). The
+after a stretch without output, or ended without delivering (resume it once).
+From the second completed or failed end in a row without a delivery (since the
+last delivery or reassignment), it returns `task_exec_reassign` instead. The
 principal may then call
 `task_exec_resume`, which uses the backend's guarded resume path: it rechecks
 the parent checkout and recorded SHAs, refuses dirty or unrelated states, and

@@ -2898,6 +2898,36 @@ pub struct UndeliveredDispatchInterruption {
     /// KT-1402 — why the worker's last `task_exec_deliver` was refused, when it
     /// was: the real cause behind a worker that "ended without delivery".
     pub delivery_refusal: Option<String>,
+    /// KT-2115 item 29 — how many times in a row the worker has now ended
+    /// without delivering, this end included (see [`undelivered_ends_in_a_row`]).
+    pub undelivered_in_a_row: u32,
+}
+
+/// KT-2115 item 29 — the worker's own undelivered ends since its last delivery or
+/// reassignment: stops by a person or by Kronn, and launches that never started, are not its.
+pub fn undelivered_ends_in_a_row(conn: &Connection, exec_id: &str) -> Result<u32> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM task_execution_events e \
+         WHERE e.task_execution_id = ?1 AND e.action = 'transition' \
+           AND e.to_status = 'Interrupted' \
+           AND (json_extract(e.changes_json, '$.reason') \
+                    LIKE 'worker\\_completed\\_without\\_delivery%' ESCAPE '\\' \
+                OR json_extract(e.changes_json, '$.reason') \
+                    LIKE 'worker\\_failed\\_without\\_delivery%' ESCAPE '\\') \
+           AND NOT EXISTS (SELECT 1 FROM agent_dispatch_jobs j \
+                           WHERE j.id = json_extract(e.changes_json, '$.dispatch_job_id') \
+                             AND (instr(COALESCE(j.last_error, ''), ?2) > 0 \
+                                  OR j.failure_kind IN ('launch_refused', 'launch_unavailable'))) \
+           AND e.rowid > COALESCE((SELECT MAX(rowid) FROM task_execution_events \
+                                    WHERE task_execution_id = ?1 \
+                                      AND (to_status = 'AwaitingReview' \
+                                           OR action = 'worker_reassigned')), 0)",
+        params![
+            exec_id,
+            crate::api::orchestration::PREVIOUS_WORKER_SESSION_ALIVE
+        ],
+        |row| row.get(0),
+    )?)
 }
 
 /// A native worker process may finish or fail without calling `task_exec_deliver`
@@ -2959,11 +2989,13 @@ pub fn interrupt_undelivered_execution_for_dispatch(
                  pending = 1, updated_at = excluded.updated_at",
             params![execution.id, reason, now],
         )?;
+        let undelivered_in_a_row = undelivered_ends_in_a_row(conn, &execution.id)?;
         Ok(Some(UndeliveredDispatchInterruption {
             execution_id: execution.id,
             parent_discussion_id: execution.parent_discussion_id,
             task_id: execution.task_id,
             delivery_refusal,
+            undelivered_in_a_row,
         }))
     })
 }
@@ -9263,7 +9295,7 @@ pub fn list_execution_discussion_links(
 ) -> Result<Vec<crate::models::ExecutionDiscussionLink>> {
     let mut statement = conn.prepare(
         "SELECT te.id, te.orchestration_run_id, te.task_id, t.task_number, t.title, \
-                te.parent_discussion_id, te.sub_discussion_id, te.status \
+                te.parent_discussion_id, te.sub_discussion_id, te.status, te.dispatch_job_id \
            FROM task_executions te \
            JOIN planning_tasks t ON t.id = te.task_id \
           WHERE te.sub_discussion_id IS NOT NULL \
@@ -9282,6 +9314,7 @@ pub fn list_execution_discussion_links(
                 sub_discussion_id: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
                 status: TaskExecutionStatus::from_str(&status)
                     .unwrap_or(TaskExecutionStatus::Interrupted),
+                dispatch_job_id: row.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

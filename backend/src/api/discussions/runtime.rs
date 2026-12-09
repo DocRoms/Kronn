@@ -254,6 +254,19 @@ pub(super) fn interrupt_undelivered_with_notice(
                         crate::db::agent_dispatch::get(transaction, job_id)?
                             .and_then(|job| job.last_error)
                             .is_some_and(|error| error.contains(PREVIOUS_WORKER_SESSION_ALIVE));
+                    // KT-2115 item 29 — "resume once" holds once: a worker that
+                    // ends without delivering again is not resumed again.
+                    let ends = interrupted.undelivered_in_a_row;
+                    let no_more_resume = format!(
+                        "Ce worker a fini {ends} fois de suite sans livrer depuis sa dernière livraison ou réaffectation : ne le reprenez plus. Réaffectez l'exécution (`task_exec_reassign`, dont le champ `reason` dit au nouveau worker ce qui a bloqué) ou annulez-la (`task_exec_cancel`)."
+                    );
+                    let resume_once = |instruction: &'static str| {
+                        if ends >= 2 {
+                            no_more_resume.clone()
+                        } else {
+                            instruction.to_string()
+                        }
+                    };
                     let (title, ended, instruction) = match cause {
                         UndeliveredCause::Failed | UndeliveredCause::TimedOut
                             if beside_a_previous_session =>
@@ -261,27 +274,42 @@ pub(super) fn interrupt_undelivered_with_notice(
                             (
                                 "Worker non démarré, sans livraison durable",
                                 "n'a pas démarré et n'a donc fait aucun appel à",
-                                "Une session précédente de ce worker n'a pas pu être arrêtée : l'avis « Worker non démarré » de cette discussion dit laquelle. Arrêtez ses processus, puis reprenez l'exécution (`task_exec_resume`) ; la réaffecter ne change rien.",
+                                "Une session précédente de ce worker n'a pas pu être arrêtée : l'avis « Worker non démarré » de cette discussion dit laquelle. Arrêtez ses processus, puis reprenez l'exécution (`task_exec_resume`) ; la réaffecter ne change rien.".to_string(),
                             )
                         }
                         UndeliveredCause::Failed | UndeliveredCause::TimedOut => (
                             "Worker échoué sans livraison durable",
                             "s'est terminé sans appel valide à",
-                            "Examinez l'erreur du dispatch dans la sous-discussion, puis réaffectez ou annulez explicitement l'exécution.",
+                            "Examinez l'erreur du dispatch dans la sous-discussion, puis réaffectez ou annulez explicitement l'exécution.".to_string(),
                         ),
                         UndeliveredCause::Completed => (
                             "Worker terminé sans livraison durable",
                             "s'est terminé sans appel valide à",
-                            "Relisez le bilan du worker dans la sous-discussion, puis reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), ou réaffectez-la / annulez-la explicitement.",
+                            resume_once("Relisez le bilan du worker dans la sous-discussion, puis reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), ou réaffectez-la / annulez-la explicitement."),
                         ),
                         UndeliveredCause::Stopped => (
                             "Worker arrêté sans livraison durable",
                             "a été arrêté avant tout appel valide à",
-                            "Reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), réaffectez-la (`task_exec_reassign`) ou annulez-la (`task_exec_cancel`).",
+                            resume_once("Reprenez l'exécution une fois (`task_exec_resume`, le worktree est conservé), réaffectez-la (`task_exec_reassign`) ou annulez-la (`task_exec_cancel`)."),
                         ),
                     };
+                    // KT-2115 item 22 — the cause opens the notice, before the
+                    // ids: a preview of the notice shows it.
+                    let cause_first = interrupted
+                        .delivery_refusal
+                        .as_deref()
+                        .map(|detail| {
+                            format!("Cause : la livraison du worker a été refusée — {detail}\n\n")
+                        })
+                        .unwrap_or_default();
+                    // KT-2115 item 22 — the refused tool calls are a cause too.
+                    let refused_first = if refused.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}\n", refused.trim_start())
+                    };
                     format!(
-                        "**{title}**\n\nLe dispatch `{job_id}` de la tâche `{task_id}` {ended} `task_exec_deliver`. L'exécution `{execution_id}` est maintenant `Interrupted` au lieu de rester faussement `Working`.{refused}{refusal} {instruction}"
+                        "**{title}**\n\n{cause_first}{refused_first}Le worker {ended} `task_exec_deliver` (dispatch `{job_id}`, tâche `{task_id}`). L'exécution `{execution_id}` est maintenant `Interrupted` au lieu de rester faussement `Working`. {instruction}"
                     )
                 }
             };
@@ -4544,6 +4572,296 @@ mod chain_render_tests {
         .unwrap();
     }
 
+    /// KT-2115 item 29 — the notice says to resume once, and means it: a worker
+    /// resumed after ending without a delivery that ends without one again is
+    /// not proposed for another resume.
+    #[tokio::test]
+    async fn kt2115_a_second_undelivered_end_in_a_row_no_longer_advises_a_resume() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            let execution_id = working_execution(conn, "j-once")?;
+            let settle = |job: &str| {
+                persist_dispatch_settlement(
+                    conn,
+                    job,
+                    "d-limit-child",
+                    None,
+                    crate::db::workflows::BatchChildOutcome::Success,
+                    None,
+                    None,
+                )
+            };
+            assert!(settle("j-once")?.changed);
+            resume_on(conn, &execution_id, "j-twice")?;
+            assert!(settle("j-twice")?.changed);
+
+            let notices = parent_notices(conn, "orch-worker-undelivered:")?;
+            assert_eq!(notices.len(), 2, "{notices:?}");
+            assert!(notices[0].1.contains("task_exec_resume"), "{notices:?}");
+            let second = &notices[1].1;
+            assert!(second.contains("2 fois de suite sans livrer"), "{second}");
+            assert!(second.contains("ne le reprenez plus"), "{second}");
+            assert!(!second.contains("task_exec_resume"), "{second}");
+            assert!(second.contains("task_exec_reassign"), "{second}");
+            // KT-2115 item 29 (review round 1) — task_exec_status agrees with
+            // the notice: no resume advised after the second end.
+            let detail = crate::api::orchestration::execution_detail(conn, &execution_id)?;
+            let next =
+                crate::api::orchestration::compact_next_action(&detail).expect("a next action");
+            assert_eq!(next.tool, Some("task_exec_reassign"), "{next:?}");
+            assert!(next.reason.contains("do not resume it again"), "{next:?}");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    /// The `j-…` dispatch of `execution_id` ends its turn without delivering.
+    fn complete_without_delivery(conn: &rusqlite::Connection, job: &str) -> anyhow::Result<()> {
+        let settled = persist_dispatch_settlement(
+            conn,
+            job,
+            "d-limit-child",
+            None,
+            crate::db::workflows::BatchChildOutcome::Success,
+            None,
+            None,
+        )?;
+        anyhow::ensure!(settled.changed, "the dispatch settles");
+        Ok(())
+    }
+
+    /// The notice of the last `orch-worker-undelivered` end, and the next action
+    /// task_exec_status gives for the execution now.
+    fn last_end_and_next_action(
+        conn: &rusqlite::Connection,
+        execution_id: &str,
+    ) -> anyhow::Result<(String, crate::api::orchestration::CompactNextAction)> {
+        let notices = parent_notices(conn, "orch-worker-undelivered:")?;
+        let last = notices.last().expect("an undelivered notice").1.clone();
+        let detail = crate::api::orchestration::execution_detail(conn, execution_id)?;
+        let next = crate::api::orchestration::compact_next_action(&detail).expect("a next action");
+        Ok((last, next))
+    }
+
+    /// KT-2115 item 29 (review rounds 1, 2) — stops by Kronn or by a person and
+    /// launches that never started do not count toward the resume bound.
+    #[tokio::test]
+    async fn kt2115_an_end_that_is_not_the_workers_does_not_count_toward_the_resume_bound() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            let execution_id = working_execution(conn, "j-limit")?;
+            // Kronn's time limit stops the first run; the principal resumes as told.
+            stop_at_the_limit_and_settle(conn, &execution_id, "j-limit")?;
+            resume_on(conn, &execution_id, "j-stopped")?;
+            // A person stops the resumed run (`stop_agent_dispatch`).
+            anyhow::ensure!(crate::db::agent_dispatch::cancel_for_discussion_by_id(
+                conn,
+                "d-limit-child",
+                "j-stopped"
+            )?);
+            super::park_stopped_worker(conn, "j-stopped", "d-limit-child");
+            anyhow::ensure!(
+                !parent_notices(conn, "orch-worker-stopped:")?.is_empty(),
+                "the Stop parks the execution"
+            );
+            resume_on(conn, &execution_id, "j-idle")?;
+            // Kronn's inactivity stop.
+            let limit = std::time::Duration::from_secs(20 * 60);
+            crate::api::worker_time_limit::record_stop(
+                conn,
+                &execution_id,
+                "j-idle",
+                crate::api::worker_time_limit::StopKind::Inactivity,
+                limit,
+                limit,
+                None,
+            )?;
+            let settled = persist_dispatch_settlement(
+                conn,
+                "j-idle",
+                "d-limit-child",
+                None,
+                crate::db::workflows::BatchChildOutcome::Failed,
+                Some("task worker stopped by Kronn"),
+                None,
+            )?;
+            anyhow::ensure!(settled.changed);
+            resume_on(conn, &execution_id, "j-not-started")?;
+            // A start refused beside a previous session of the worker.
+            let settled = persist_dispatch_settlement(
+                conn,
+                "j-not-started",
+                "d-limit-child",
+                None,
+                crate::db::workflows::BatchChildOutcome::Failed,
+                Some(&format!(
+                    "{}: dispatch j-limit",
+                    super::PREVIOUS_WORKER_SESSION_ALIVE
+                )),
+                None,
+            )?;
+            anyhow::ensure!(settled.changed);
+            // Launches refused or unavailable (agent CLI missing, provider down).
+            for (job, kind) in [
+                ("j-refused", "launch_refused"),
+                ("j-unavailable", "launch_unavailable"),
+            ] {
+                resume_on(conn, &execution_id, job)?;
+                let settled = persist_dispatch_settlement(
+                    conn,
+                    job,
+                    "d-limit-child",
+                    None,
+                    crate::db::workflows::BatchChildOutcome::Failed,
+                    Some(&format!("{kind}: the agent could not start")),
+                    Some(kind),
+                )?;
+                anyhow::ensure!(settled.changed);
+            }
+            resume_on(conn, &execution_id, "j-ended")?;
+            complete_without_delivery(conn, "j-ended")?;
+
+            assert_eq!(
+                crate::db::orchestration::undelivered_ends_in_a_row(conn, &execution_id)?,
+                1
+            );
+            let (notice, next) = last_end_and_next_action(conn, &execution_id)?;
+            assert!(
+                notice.contains("Worker terminé sans livraison durable"),
+                "{notice}"
+            );
+            assert!(!notice.contains("ne le reprenez plus"), "{notice}");
+            assert!(notice.contains("task_exec_resume"), "{notice}");
+            assert_eq!(next.tool, Some("task_exec_resume"), "{next:?}");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    /// KT-2115 item 29 (review round 1) — the bound restarts after a delivery
+    /// (the move to review) and after a reassignment: an end that follows one
+    /// is the first again.
+    #[tokio::test]
+    async fn kt2115_a_review_request_or_a_reassign_restarts_the_resume_bound() {
+        use crate::models::TaskExecutionStatus::{AwaitingReview, ChangesRequested, Working};
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            let execution_id = working_execution(conn, "j-1")?;
+            complete_without_delivery(conn, "j-1")?;
+            resume_on(conn, &execution_id, "j-2")?;
+            // The resumed worker delivers; the principal asks for changes.
+            for status in [AwaitingReview, ChangesRequested, Working] {
+                anyhow::ensure!(crate::db::orchestration::transition_execution(
+                    conn,
+                    &execution_id,
+                    status,
+                    &backend_actor(),
+                    serde_json::json!({}),
+                )?);
+            }
+            attach_claimed_dispatch(conn, &execution_id, "j-3")?;
+            complete_without_delivery(conn, "j-3")?;
+            let (notice, next) = last_end_and_next_action(conn, &execution_id)?;
+            assert!(
+                !notice.contains("ne le reprenez plus"),
+                "after a review: {notice}"
+            );
+            assert!(notice.contains("task_exec_resume"), "{notice}");
+            assert_eq!(next.tool, Some("task_exec_resume"), "{next:?}");
+
+            // A second end in a row is bounded again.
+            resume_on(conn, &execution_id, "j-4")?;
+            complete_without_delivery(conn, "j-4")?;
+            let (notice, _) = last_end_and_next_action(conn, &execution_id)?;
+            assert!(notice.contains("ne le reprenez plus"), "{notice}");
+
+            // The principal reassigns: the next end is the first again.
+            crate::db::orchestration::reassign_execution_worker(
+                conn,
+                &execution_id,
+                &crate::models::CampaignWorkerSelection {
+                    target: crate::models::MessageTarget::agent(crate::models::AgentType::Codex),
+                    model: None,
+                    profile_id: None,
+                },
+                "stuck twice on the same build",
+                &backend_actor(),
+            )?;
+            resume_on(conn, &execution_id, "j-5")?;
+            complete_without_delivery(conn, "j-5")?;
+            let (notice, next) = last_end_and_next_action(conn, &execution_id)?;
+            assert!(
+                !notice.contains("ne le reprenez plus"),
+                "after a reassign: {notice}"
+            );
+            assert_eq!(next.tool, Some("task_exec_resume"), "{next:?}");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    /// KT-2115 item 24 (review round 1) — a resume or a reassign is posted in
+    /// the worker's room, never in the parent room. The execution link the
+    /// parent room polls names the dispatch the execution is on, so the page
+    /// can tell a worker-end notice whose park is over.
+    #[tokio::test]
+    async fn kt2115_the_execution_link_names_the_dispatch_a_worker_end_notice_is_about() {
+        use crate::models::TaskExecutionStatus::{Interrupted, Working};
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            let link = |execution_id: &str| -> anyhow::Result<_> {
+                let links = crate::db::orchestration::list_execution_discussion_links(conn)?;
+                let link = links
+                    .into_iter()
+                    .find(|link| link.execution_id == execution_id)
+                    .ok_or_else(|| anyhow::anyhow!("the execution has a link"))?;
+                Ok((link.status, link.dispatch_job_id))
+            };
+            let execution_id = working_execution(conn, "j-1")?;
+            // The links list executions with a child room only.
+            conn.execute(
+                "UPDATE task_executions SET sub_discussion_id = 'd-limit-child' WHERE id = ?1",
+                [&execution_id],
+            )?;
+            complete_without_delivery(conn, "j-1")?;
+            let notices = parent_notices(conn, "orch-worker-undelivered:")?;
+            assert_eq!(
+                notices
+                    .iter()
+                    .map(|(id, _)| id.as_str())
+                    .collect::<Vec<_>>(),
+                [format!("orch-worker-undelivered:{execution_id}:j-1")],
+            );
+            assert_eq!(link(&execution_id)?, (Interrupted, Some("j-1".to_string())));
+
+            // Resumed: back to Working on another dispatch.
+            resume_on(conn, &execution_id, "j-2")?;
+            assert_eq!(link(&execution_id)?, (Working, Some("j-2".to_string())));
+
+            // Reassigned: the dispatch the notice names is no longer the execution's.
+            complete_without_delivery(conn, "j-2")?;
+            crate::db::orchestration::reassign_execution_worker(
+                conn,
+                &execution_id,
+                &crate::models::CampaignWorkerSelection {
+                    target: crate::models::MessageTarget::agent(crate::models::AgentType::Codex),
+                    model: None,
+                    profile_id: None,
+                },
+                "the build hangs",
+                &backend_actor(),
+            )?;
+            let (_, dispatch) = link(&execution_id)?;
+            assert_ne!(dispatch.as_deref(), Some("j-2"));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
     /// KT-2108 — each dispatch of one execution that ends without delivering
     /// posts its own notice, so the second failure wakes the principal too.
     #[tokio::test]
@@ -5888,6 +6206,32 @@ mod refused_tool_call_notice_tests {
     /// its turn is parked, and the principal reads the worker's reason in the room.
     #[tokio::test]
     async fn a_handed_back_worker_is_parked_with_its_reason_in_the_room() {
+        let (status, notice) = handed_back_worker_notice().await;
+        assert_eq!(status, crate::models::TaskExecutionStatus::Interrupted);
+        assert!(notice.contains("nothing to review"), "{notice}");
+        assert!(
+            notice.contains("«the build tools are missing here»"),
+            "{notice}"
+        );
+        assert!(notice.contains("task_exec_resume"), "{notice}");
+    }
+
+    /// KT-2115 item 22 — the cause of an "ended without delivery" notice opens
+    /// it, before the ids: a preview of the notice shows it.
+    #[tokio::test]
+    async fn kt2115_the_cause_opens_the_ended_without_delivery_notice() {
+        let (_, notice) = handed_back_worker_notice().await;
+        let preview: String = notice.chars().take(120).collect();
+        assert!(
+            preview.contains("Cause : la livraison du worker a été refusée — nothing to review"),
+            "{preview}"
+        );
+        assert!(notice.contains("dispatch `j-handed-back`"), "{notice}");
+    }
+
+    /// A worker whose empty hand-back was refused ends its turn: the parked
+    /// execution's status and the principal's notice.
+    async fn handed_back_worker_notice() -> (crate::models::TaskExecutionStatus, String) {
         const HAND_BACK: &str = "nothing to review: «the build tools are missing here» (the worker's reason). HEAD is still the execution's base `c0af606630` and none of the 2 Definition of Done items is met: recorded as a hand-back, not a delivery. The worker must not call `task_exec_deliver` again before it has committed work or met a DoD item; it ends its turn with one paragraph saying what blocks it or what it found, then Kronn parks the execution and tells the principal, who can resume or reassign it.";
         let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
         let execution_id = db
@@ -5941,13 +6285,7 @@ mod refused_tool_call_notice_tests {
             })
             .await
             .unwrap();
-        assert_eq!(status, crate::models::TaskExecutionStatus::Interrupted);
-        assert!(notice.contains("nothing to review"), "{notice}");
-        assert!(
-            notice.contains("«the build tools are missing here»"),
-            "{notice}"
-        );
-        assert!(notice.contains("task_exec_resume"), "{notice}");
+        (status, notice)
     }
 
     /// KT-1541 — through the real settlement: a worker that ends its turn on a
@@ -5955,6 +6293,31 @@ mod refused_tool_call_notice_tests {
     /// the refusal, not just "no delivery".
     #[tokio::test]
     async fn the_ended_without_delivery_notice_includes_the_refused_tool_calls() {
+        let notice = refused_worker_notice().await;
+        assert!(notice.contains("sans livraison durable"), "{notice}");
+        assert!(notice.contains(REFUSAL), "{notice}");
+    }
+
+    /// KT-2115 item 22 (review round 1) — the refused tool calls are a cause:
+    /// they come before the ids, right under the title.
+    #[tokio::test]
+    async fn kt2115_the_refused_tool_calls_come_before_the_ids() {
+        let notice = refused_worker_notice().await;
+        let refused = notice.find(REFUSAL).expect("the refusal is quoted");
+        let ids = notice
+            .find("(dispatch `j-refused`")
+            .expect("the dispatch is named");
+        assert!(refused < ids, "{notice}");
+        assert!(
+            notice.starts_with(
+                "**Worker terminé sans livraison durable**\n\nAppels d'outil refusés au worker"
+            ),
+            "{notice}"
+        );
+    }
+
+    /// The notice of a worker that ended its turn on a refused edit.
+    async fn refused_worker_notice() -> String {
         let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
         let execution_id = db
             .with_conn(|conn| {
@@ -5994,8 +6357,7 @@ mod refused_tool_call_notice_tests {
             })
             .await
             .unwrap();
-        assert!(notice.contains("sans livraison durable"), "{notice}");
-        assert!(notice.contains(REFUSAL), "{notice}");
+        notice
     }
 }
 

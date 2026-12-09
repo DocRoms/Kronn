@@ -5,7 +5,8 @@ import { I18nProvider } from '../../lib/I18nContext';
 import { expectOnePrimary } from '../../test/onePrimary';
 import { loadDraft } from '../../lib/chat-drafts';
 import { clearReplyDraft, loadReplyDraft } from '../../lib/chat-reply-drafts';
-import type { DiscussionMessage } from '../../types/generated';
+import type { DiscussionMessage, ExecutionDiscussionLink } from '../../types/generated';
+import type * as ApiModule from '../../lib/api';
 
 // Mock SpeechSynthesis API
 const mockCancel = vi.fn();
@@ -251,6 +252,7 @@ import {
   workflows as workflowsApi,
   externalApi as externalApiConnections,
   media,
+  orchestration as orchestrationApi,
   planning as planningApi,
   publicationCredentials,
   projects as projectsApi,
@@ -1293,6 +1295,191 @@ describe('DiscussionsPage', () => {
     await waitFor(() => expect(screen.getAllByTestId('orchestration-fold-marker').length).toBe(2));
     expect(await composerMoreItem("Afficher les messages d'orchestration")).toHaveAttribute('aria-checked', 'false');
     localStorage.removeItem('kronn:showOrchestrationMessages');
+  });
+
+  // KT-2115 item 24 — a worker-end notice its execution moved on from folds
+  // behind its details under its own title, never under the quota wording.
+  it('folds a settled worker-end notice under its own title, never « Quota rétabli »', async () => {
+    localStorage.removeItem('kronn:showOrchestrationMessages');
+    const base = { agent_type: null, tokens_used: 0, auth_mode: null, author_pseudo: 'Orchestrateur', kind: 'orchestration' as const };
+    const fullDisc: Discussion = {
+      ...makeListDiscussion('d-ended', 3),
+      messages: [
+        { id: 'main-1', role: 'User', channel: 'main', content: 'Human turn', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+        { id: 'orch-worker-undelivered:exec-1:job-1', role: 'User', channel: 'main', content: '**Worker terminé sans livraison durable**\n\nCause : la livraison du worker a été refusée — first end', timestamp: '2026-01-01T00:00:01Z', ...base },
+        { id: 'orch-worker-undelivered:exec-1:job-2', role: 'User', channel: 'main', content: '**Worker arrêté sans livraison durable**\n\nCause : second end', timestamp: '2026-01-01T00:00:02Z', ...base },
+      ],
+    };
+    vi.mocked(discussionsApi.get).mockResolvedValue(fullDisc);
+    await wrap(<DiscussionsPage
+      projects={[]} agents={[]} allDiscussions={[{ ...makeListDiscussion('d-ended', 3), messages: fullDisc.messages }]}
+      configLanguage="fr" agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+      onNavigate={noop} toast={toastFn} initialActiveDiscussionId="d-ended" {...liftedProps()}
+    />);
+
+    // The open notice asks for a decision: shown in full.
+    await waitFor(() => expect(screen.getAllByText(/second end/).length).toBeGreaterThan(0));
+    // The settled one folds behind its details, under its own title.
+    expect(screen.getAllByText('Worker terminé sans livraison durable').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/first end/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Voir les détails' })).toHaveLength(1);
+    expect(screen.queryByText('Quota rétabli · worker relancé')).not.toBeInTheDocument();
+  });
+
+  // KT-2115 item 24 (review round 1, point 6) — a resume is posted in the
+  // worker's room, never here: the execution links the page polls settle it.
+  it('folds a worker-end notice once its execution was resumed, though the room never hears of it', async () => {
+    localStorage.removeItem('kronn:showOrchestrationMessages');
+    const base = { agent_type: null, tokens_used: 0, auth_mode: null, author_pseudo: 'Orchestrateur', kind: 'orchestration' as const };
+    const fullDisc: Discussion = {
+      ...makeListDiscussion('d-resumed', 2),
+      messages: [
+        { id: 'main-1', role: 'User', channel: 'main', content: 'Human turn', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+        { id: 'orch-worker-undelivered:exec-1:job-1', role: 'User', channel: 'main', content: '**Worker terminé sans livraison durable**\n\nCause : resumed since', timestamp: '2026-01-01T00:00:01Z', ...base },
+      ],
+    };
+    const link = {
+      execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1', task_reference: 'KT-1',
+      task_title: 'Task', parent_discussion_id: 'd-resumed', sub_discussion_id: 'd-child',
+    };
+    vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([
+      { ...link, status: 'Working', dispatch_job_id: 'job-2' },
+    ]);
+    vi.mocked(discussionsApi.get).mockResolvedValue(fullDisc);
+    try {
+      await wrap(<DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[{ ...makeListDiscussion('d-resumed', 2), messages: fullDisc.messages }]}
+        configLanguage="fr" agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+        onNavigate={noop} toast={toastFn} initialActiveDiscussionId="d-resumed" {...liftedProps()}
+      />);
+
+      await waitFor(() => expect(screen.getAllByRole('button', { name: 'Voir les détails' })).toHaveLength(1));
+      expect(screen.getAllByText('Worker terminé sans livraison durable').length).toBeGreaterThan(0);
+      expect(screen.queryByText(/resumed since/)).not.toBeInTheDocument();
+    } finally {
+      vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([]);
+    }
+  });
+
+  // KT-2115 review round 4 — settled before its room opened: folded from the first render, its
+  // body never shown while the links poll is on its way.
+  it('never shows the body of a notice settled before its room opened', async () => {
+    localStorage.removeItem('kronn:showOrchestrationMessages');
+    const base = { agent_type: null, tokens_used: 0, auth_mode: null, author_pseudo: 'Orchestrateur', kind: 'orchestration' as const };
+    const fullDisc: Discussion = {
+      ...makeListDiscussion('d-settled', 2),
+      messages: [
+        { id: 'main-1', role: 'User', channel: 'main', content: 'Human turn', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+        { id: 'orch-worker-undelivered:exec-1:job-1', role: 'User', channel: 'main', content: '**Worker terminé sans livraison durable**\n\nCause : resumed long ago', timestamp: '2026-01-01T00:00:01Z', ...base },
+      ],
+    };
+    let answerLinks!: (links: ExecutionDiscussionLink[]) => void;
+    vi.mocked(orchestrationApi.discussionLinks).mockReturnValue(new Promise(resolve => { answerLinks = resolve; }));
+    vi.mocked(discussionsApi.get).mockResolvedValue(fullDisc);
+    let bodyShown = false;
+    const observer = new MutationObserver(() => {
+      if (document.body.textContent?.includes('resumed long ago')) bodyShown = true;
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    try {
+      await wrap(<DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[{ ...makeListDiscussion('d-settled', 2), messages: fullDisc.messages }]}
+        configLanguage="fr" agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+        onNavigate={noop} toast={toastFn} initialActiveDiscussionId="d-settled" {...liftedProps()}
+      />);
+      await waitFor(() => expect(screen.getAllByText('Worker terminé sans livraison durable').length).toBeGreaterThan(0));
+      await act(async () => {
+        answerLinks([{
+          execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1', task_reference: 'KT-1',
+          task_title: 'Task', parent_discussion_id: 'd-settled', sub_discussion_id: 'd-child',
+          status: 'Working', dispatch_job_id: 'job-2',
+        }]);
+      });
+      await waitFor(() => expect(screen.getAllByRole('button', { name: 'Voir les détails' })).toHaveLength(1));
+      expect(screen.queryByText(/resumed long ago/)).not.toBeInTheDocument();
+      expect(bodyShown).toBe(false);
+    } finally {
+      observer.disconnect();
+      vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([]);
+    }
+  });
+
+  // KT-2115 review round 5 — the real links call, its fetch never answering: the timeout fails
+  // the poll, and the notice it held folded opens.
+  it('opens a notice whose links poll never answers, once the poll times out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    localStorage.removeItem('kronn:showOrchestrationMessages');
+    const base = { agent_type: null, tokens_used: 0, auth_mode: null, author_pseudo: 'Orchestrateur', kind: 'orchestration' as const };
+    const fullDisc: Discussion = {
+      ...makeListDiscussion('d-hung', 2),
+      messages: [
+        { id: 'main-1', role: 'User', channel: 'main', content: 'Human turn', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+        { id: 'orch-worker-undelivered:exec-1:job-1', role: 'User', channel: 'main', content: '**Worker terminé sans livraison durable**\n\nCause : the poll hung', timestamp: '2026-01-01T00:00:01Z', ...base },
+      ],
+    };
+    const actual = await vi.importActual<typeof ApiModule>('../../lib/api');
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+    })));
+    vi.mocked(orchestrationApi.discussionLinks).mockImplementation(actual.orchestration.discussionLinks);
+    vi.mocked(discussionsApi.get).mockResolvedValue(fullDisc);
+    try {
+      await wrap(<DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[{ ...makeListDiscussion('d-hung', 2), messages: fullDisc.messages }]}
+        configLanguage="fr" agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+        onNavigate={noop} toast={toastFn} initialActiveDiscussionId="d-hung" {...liftedProps()}
+      />);
+      await waitFor(() => expect(screen.getAllByText('Worker terminé sans livraison durable').length).toBeGreaterThan(0));
+      expect(screen.queryByText(/the poll hung/)).not.toBeInTheDocument();
+
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      await waitFor(() => expect(screen.getAllByText(/the poll hung/).length).toBeGreaterThan(0));
+    } finally {
+      vi.mocked(orchestrationApi.discussionLinks).mockReset();
+      vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([]);
+      vi.useRealTimers();
+    }
+  });
+
+  // KT-2115 review round 3 — the transcript does not change: the next links poll alone folds it.
+  it('folds a worker-end notice on the links poll that first shows another dispatch', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    localStorage.removeItem('kronn:showOrchestrationMessages');
+    const base = { agent_type: null, tokens_used: 0, auth_mode: null, author_pseudo: 'Orchestrateur', kind: 'orchestration' as const };
+    const fullDisc: Discussion = {
+      ...makeListDiscussion('d-polled', 2),
+      messages: [
+        { id: 'main-1', role: 'User', channel: 'main', content: 'Human turn', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+        { id: 'orch-worker-undelivered:exec-1:job-1', role: 'User', channel: 'main', content: '**Worker terminé sans livraison durable**\n\nCause : resumed later', timestamp: '2026-01-01T00:00:01Z', ...base },
+      ],
+    };
+    const link = {
+      execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1', task_reference: 'KT-1',
+      task_title: 'Task', parent_discussion_id: 'd-polled', sub_discussion_id: 'd-child',
+    };
+    vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([
+      { ...link, status: 'Working', dispatch_job_id: 'job-1' },
+    ]);
+    vi.mocked(discussionsApi.get).mockResolvedValue(fullDisc);
+    try {
+      await wrap(<DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[{ ...makeListDiscussion('d-polled', 2), messages: fullDisc.messages }]}
+        configLanguage="fr" agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+        onNavigate={noop} toast={toastFn} initialActiveDiscussionId="d-polled" {...liftedProps()}
+      />);
+      // Still on its own dispatch: open, shown in full.
+      await waitFor(() => expect(screen.getAllByText(/resumed later/).length).toBeGreaterThan(0));
+
+      vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([
+        { ...link, status: 'Working', dispatch_job_id: 'job-2' },
+      ]);
+      await act(async () => { vi.advanceTimersByTime(5000); });
+      await waitFor(() => expect(screen.queryByText(/resumed later/)).not.toBeInTheDocument());
+      expect(screen.getAllByRole('button', { name: 'Voir les détails' })).toHaveLength(1);
+    } finally {
+      vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([]);
+      vi.useRealTimers();
+    }
   });
 
   it('shows notes and orchestration messages by default and keeps a stored choice for each', async () => {

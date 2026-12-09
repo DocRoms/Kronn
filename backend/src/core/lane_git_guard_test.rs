@@ -599,8 +599,10 @@ fn files_that_only_run_git_on_a_worktree_never_use_a_plain_git_command() {
 
 #[test]
 fn the_functions_that_run_git_on_a_worktree_never_use_a_plain_git_command() {
-    let lists: [(&str, &[&str]); 5] = [
+    let lists: [(&str, &[&str]); 6] = [
         ("core/docs_write_filter.rs", &["document_paths"]),
+        // KT-2115 — the delivery facts are read in the worker's worktree.
+        ("api/orchestration.rs", &["delivery_git_facts_from_repo"]),
         // KT-1727 — a lane's HEAD, cleanliness and untracked files before a seed clone.
         (
             "core/integration_seed.rs",
@@ -634,6 +636,7 @@ fn the_functions_that_run_git_on_a_worktree_never_use_a_plain_git_command() {
                 // and with a submodule of it by the re-provisioning.
                 "resolve_commit",
                 "is_ancestor",
+                "has_own_commit_since",
                 "task_submodule_head",
                 // KT-2084 — a discussion delete runs git in the worktree, its
                 // submodules and the repository an agent may have configured.
@@ -684,15 +687,30 @@ fn the_functions_that_run_git_on_a_worktree_never_use_a_plain_git_command() {
             ],
         ),
     ];
-    for (file, functions) in lists {
-        let text = source(file);
-        let text = production(&text);
-        for name in functions {
-            let offenders = plain_git(function(&text, name));
+    let texts: Vec<String> = lists
+        .iter()
+        .map(|(file, _)| production(&source(file)))
+        .collect();
+    // KT-2115 — a helper of any guarded file reaches git the same way, called by name or path.
+    let mut helpers: Vec<&str> = texts
+        .iter()
+        .flat_map(|text| plain_git_helpers(text))
+        .collect();
+    helpers.sort_unstable();
+    helpers.dedup();
+    for ((file, functions), text) in lists.iter().zip(&texts) {
+        for name in *functions {
+            let offenders = plain_git(function(text, name));
             assert!(
                 offenders.is_empty(),
                 "{file}: `{name}` runs git on a worker's worktree with a plain git command; use \
                  crate::core::lane_git::git: {offenders:#?}"
+            );
+            let reached = called(function(text, name), &helpers);
+            assert!(
+                reached.is_empty(),
+                "{file}: `{name}` runs git on a worker's worktree through a plain git command \
+                 of {reached:?}; use crate::core::lane_git::git"
             );
         }
     }
@@ -807,4 +825,85 @@ fn the_guard_sees_a_plain_command_and_an_explained_one() {
     let sample = "fn a() {\n    let c = git_cmd();\n}\nfn b() {\n    // lane-git-allow: the owner's checkout\n    let c = git_cmd();\n}\n";
     assert_eq!(plain_git(function(sample, "a")).len(), 1);
     assert!(plain_git(function(sample, "b")).is_empty());
+}
+
+/// The name a function signature line declares (`pub(crate)`, `async`, generic or indented).
+fn declared_name(line: &str) -> Option<&str> {
+    let mut rest = line.trim_start();
+    if let Some(scoped) = rest.strip_prefix("pub(") {
+        rest = scoped.split_once(") ")?.1;
+    } else if let Some(public) = rest.strip_prefix("pub ") {
+        rest = public;
+    }
+    for qualifier in ["const ", "async ", "unsafe "] {
+        rest = rest.strip_prefix(qualifier).unwrap_or(rest);
+    }
+    let rest = rest.strip_prefix("fn ")?;
+    let name = &rest[..rest.find(['(', '<'])?];
+    (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(name)
+}
+
+/// The functions of `text` that start a plain git command, explained or not.
+fn plain_git_helpers(text: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let Some(name) = declared_name(line) else {
+            continue;
+        };
+        // Its text, to the closing brace at its own indentation; a one-line body or a
+        // declaration is that line.
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let rest = &text[start..];
+        let end = if line.trim_end().ends_with([';', '}']) {
+            line.len()
+        } else {
+            let close = format!("\n{indent}}}\n");
+            rest.find(&close)
+                .map_or(rest.len(), |end| end + close.len())
+        };
+        let body = &rest[..end];
+        if !plain_git(body).is_empty() || explained_git(body) > 0 {
+            names.push(name);
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// The `helpers` that the code of `body` (its comments left out) calls.
+fn called<'a>(body: &str, helpers: &[&'a str]) -> Vec<&'a str> {
+    let code: String = body
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    helpers
+        .iter()
+        .copied()
+        .filter(|name| {
+            code.match_indices(&format!("{name}(")).any(|(at, _)| {
+                let before = &code[..at];
+                starts_identifier(&code, at) && !before.ends_with('.') && !before.ends_with("fn ")
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn the_guard_sees_a_call_to_a_plain_git_helper() {
+    // Helpers in another file: crate-visible, generic, and an indented method.
+    let other = "pub(crate) fn owner() {\n    // lane-git-allow: the owner's checkout\n    let c = git_cmd();\n}\npub fn generic<T>(t: T) {\n    let c = git_cmd();\n}\nimpl X {\n    async fn method(&self) {\n        let c = git_cmd();\n    }\n    fn clean(&self) {}\n}\n";
+    let helpers = plain_git_helpers(other);
+    assert_eq!(helpers, ["generic", "method", "owner"]);
+    let lane = "fn lane() {\n    // owner() runs plain git\n    let a = self.owner();\n    let b = worktree::owner();\n    let c = generic(1);\n}\n";
+    assert_eq!(
+        called(function(lane, "lane"), &helpers),
+        ["generic", "owner"]
+    );
+    let method_only = "fn lane() {\n    // owner() runs plain git\n    let a = self.owner();\n}\n";
+    assert!(called(function(method_only, "lane"), &helpers).is_empty());
 }

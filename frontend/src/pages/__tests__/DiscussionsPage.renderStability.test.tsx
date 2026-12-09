@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, act, cleanup } from '@testing-library/react';
+import { render, screen, act, cleanup, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 import type * as MessageBubbleModule from '../../components/MessageBubble';
+import type * as OrchestrationFoldModule from '../../lib/orchestrationFold';
 
 // Mock SpeechSynthesis API
 const mockCancel = vi.fn();
@@ -35,6 +36,19 @@ vi.mock('../../components/MessageBubble', async importOriginal => {
     return createElement(actual.MessageBubble, props);
   });
   return { ...actual, MessageBubble: Counted };
+});
+
+// Counts the message list's rebuilds: each one folds the orchestration runs again.
+const foldRuns = vi.hoisted(() => ({ calls: 0 }));
+vi.mock('../../lib/orchestrationFold', async importOriginal => {
+  const actual = await importOriginal<typeof OrchestrationFoldModule>();
+  return {
+    ...actual,
+    foldOrchestrationRuns: (...args: Parameters<typeof actual.foldOrchestrationRuns>) => {
+      foldRuns.calls += 1;
+      return actual.foldOrchestrationRuns(...args);
+    },
+  };
 });
 
 vi.mock('../../lib/api', () => ({
@@ -218,6 +232,7 @@ vi.mock('../../hooks/useWebSocket', () => ({
 
 import {
   discussions as discussionsApi,
+  orchestration as orchestrationApi,
   planning as planningApi,
   projects as projectsApi,
   runsApi,
@@ -225,7 +240,7 @@ import {
 import { DiscussionsPage } from '../DiscussionsPage';
 import { useWebSocket } from '../../hooks/useWebSocket';
 import { discardImportantDraft } from '../../lib/importantMessageDraft';
-import type { Discussion, WsMessage } from '../../types/generated';
+import type { Discussion, ExecutionDiscussionLink, WsMessage } from '../../types/generated';
 import type { ToastFn } from '../../hooks/useToast';
 
 const noop = () => {};
@@ -377,6 +392,60 @@ describe('DiscussionsPage render stability', () => {
       await act(async () => { vi.advanceTimersByTime(5_000); });
       expect(await screen.findByText('new reply')).toBeInTheDocument();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // KT-2115 review round 4 — the links poll changes another execution: same folded notices,
+  // no rebuild; the notice's own execution moving on still folds it.
+  it('keeps the message list when the links poll changes another execution only', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const link = (execution: string, dispatch: string, status: string) => ({
+      execution_id: execution, orchestration_run_id: 'run-1', task_id: `task-${execution}`,
+      task_reference: 'KT-1', task_title: 'Task', parent_discussion_id: 'd-links',
+      sub_discussion_id: `child-${execution}`, status, dispatch_job_id: dispatch,
+    }) as ExecutionDiscussionLink;
+    try {
+      const fullDisc: Discussion = {
+        ...makeListDiscussion('d-links', 2),
+        messages: [
+          { id: 'l1', role: 'User', channel: 'main', content: 'links question', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+          { id: 'orch-worker-undelivered:exec-1:job-1', role: 'User', channel: 'main', content: '**Worker terminé sans livraison durable**\n\nCause : still on job-1', agent_type: null, timestamp: '2026-01-01T00:00:01Z', tokens_used: 0, auth_mode: null, author_pseudo: 'Orchestrateur', kind: 'orchestration' },
+        ],
+      };
+      vi.mocked(discussionsApi.poll).mockReset();
+      vi.mocked(discussionsApi.poll)
+        .mockResolvedValueOnce({ revision: 'rev-1', detail: fullDisc } as never)
+        .mockResolvedValue({ revision: 'rev-1', detail: null } as never);
+      vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([
+        link('exec-1', 'job-1', 'Working'), link('exec-9', 'job-9', 'Working'),
+      ]);
+      const props = {
+        projects: [], agents: [], allDiscussions: [makeListDiscussion('d-links', 2)], configLanguage: 'fr',
+        agentAccess: null, refetchDiscussions: noop, refetchProjects: noop, toast: toastFn,
+        initialActiveDiscussionId: 'd-links', ...liftedProps(),
+      };
+      await wrap(<DiscussionsPage {...props} onNavigate={() => {}} />);
+      expect(await screen.findByText(/still on job-1/)).toBeInTheDocument();
+      await act(async () => { vi.advanceTimersByTime(5_000); });
+      const rebuilds = foldRuns.calls;
+
+      vi.mocked(orchestrationApi.discussionLinks).mockClear();
+      vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([
+        link('exec-1', 'job-1', 'Working'), link('exec-9', 'job-9', 'AwaitingReview'),
+      ]);
+      await act(async () => { vi.advanceTimersByTime(5_000); });
+      expect(vi.mocked(orchestrationApi.discussionLinks)).toHaveBeenCalled();
+      expect(foldRuns.calls).toBe(rebuilds);
+      expect(screen.getByText(/still on job-1/)).toBeInTheDocument();
+
+      vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([
+        link('exec-1', 'job-2', 'Working'), link('exec-9', 'job-9', 'AwaitingReview'),
+      ]);
+      await act(async () => { vi.advanceTimersByTime(5_000); });
+      await waitFor(() => expect(screen.queryByText(/still on job-1/)).not.toBeInTheDocument());
+    } finally {
+      vi.mocked(orchestrationApi.discussionLinks).mockResolvedValue([]);
       vi.useRealTimers();
     }
   });

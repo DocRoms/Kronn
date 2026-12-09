@@ -320,8 +320,9 @@ fn a_patch_only_stop_is_named_as_such() {
     assert!(note.contains(TIME_LIMIT_EVENT), "{note}");
 }
 
-/// A claimed dispatch `id` of the room `d-child`, as the run loop holds it.
-fn claimed_dispatch(conn: &Connection, id: &str) {
+/// A claimed dispatch `id` of the room `d-child`, as the run loop holds it, run
+/// by the worker of `exec`.
+fn claimed_dispatch(conn: &Connection, exec: &str, id: &str) {
     let now = chrono::Utc::now().to_rfc3339();
     conn.execute(
         "INSERT OR IGNORE INTO discussions (id, title, created_at, updated_at) \
@@ -353,6 +354,7 @@ fn claimed_dispatch(conn: &Connection, id: &str) {
     crate::db::agent_dispatch::claim(conn, id)
         .unwrap()
         .expect("the dispatch is claimable");
+    crate::db::orchestration::attach_execution_dispatch(conn, exec, id).unwrap();
 }
 
 /// KT-2037 — the stop the limit recorded for a dispatch is read back with what
@@ -360,7 +362,7 @@ fn claimed_dispatch(conn: &Connection, id: &str) {
 #[test]
 fn a_limit_stop_is_read_back_for_its_dispatch() {
     let (conn, exec) = seeded_execution();
-    claimed_dispatch(&conn, "dispatch-1");
+    claimed_dispatch(&conn, &exec, "dispatch-1");
     assert_eq!(
         limit_stop_of_dispatch(&conn, "dispatch-1").unwrap(),
         None,
@@ -397,12 +399,59 @@ fn a_limit_stop_is_read_back_for_its_dispatch() {
     );
 }
 
+/// KT-2115 item 21 — the stop of a dispatch is looked up in its execution's
+/// journal through the per-execution index, never by scanning every event of
+/// every execution (14 ms on 26 500 rows, for each failed dispatch).
+#[test]
+fn kt2115_the_limit_stop_lookup_does_not_scan_the_whole_journal() {
+    let (conn, _exec) = seeded_execution();
+    let mut plan = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {LIMIT_STOP_OF_DISPATCH_SQL}"))
+        .unwrap();
+    let details: Vec<String> = plan
+        .query_map(rusqlite::params!["dispatch-1", TIME_LIMIT_EVENT], |row| {
+            row.get::<_, String>(3)
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        details
+            .iter()
+            .any(|step| step.contains("idx_task_execution_events_exec")),
+        "{details:?}"
+    );
+    assert!(
+        !details.iter().any(|step| step.starts_with("SCAN e")),
+        "{details:?}"
+    );
+}
+
+/// KT-2115 item 21 — the stop is read in the journal of the execution the
+/// dispatch runs: a journal row that only names the dispatch is not enough.
+#[test]
+fn kt2115_a_stop_is_read_in_the_journal_of_the_dispatchs_execution() {
+    let (conn, exec) = seeded_execution();
+    claimed_dispatch(&conn, &exec, "dispatch-1");
+    stop_event(&conn, &exec, None);
+    assert!(limit_stop_of_dispatch(&conn, "dispatch-1")
+        .unwrap()
+        .is_some());
+
+    conn.execute(
+        "UPDATE task_executions SET dispatch_job_id = NULL WHERE id = ?1",
+        [&exec],
+    )
+    .unwrap();
+    assert_eq!(limit_stop_of_dispatch(&conn, "dispatch-1").unwrap(), None);
+}
+
 /// KT-2107 — a stop of the inactivity limit is read back as that kind; a stop
 /// recorded before kinds existed is a time-limit stop.
 #[test]
 fn an_inactivity_stop_is_read_back_with_its_kind() {
     let (conn, exec) = seeded_execution();
-    claimed_dispatch(&conn, "dispatch-1");
+    claimed_dispatch(&conn, &exec, "dispatch-1");
     record_stop(
         &conn,
         &exec,
@@ -493,7 +542,7 @@ fn the_handoff_names_an_inactivity_stop_as_such() {
 #[test]
 fn a_stop_of_an_earlier_claim_is_not_this_runs_stop() {
     let (conn, exec) = seeded_execution();
-    claimed_dispatch(&conn, "dispatch-1");
+    claimed_dispatch(&conn, &exec, "dispatch-1");
     stop_event(&conn, &exec, None);
     assert!(limit_stop_of_dispatch(&conn, "dispatch-1")
         .unwrap()
