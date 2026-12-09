@@ -13,11 +13,21 @@
 //! Everything else stays open, as it is in the owner's terminal: project
 //! databases, the network, **the Kronn API port** (the agents' MCP bridge and
 //! the owner's Quick Exec scripts go through it; the human-only routes are
-//! protected by the TOTP proof, not by the network), Docker, other
-//! repositories and the credentials of third-party CLIs (`~/.aws`, `gh`). The
-//! risk panel says so. (KT-1656: an *agent* launch also loses the login files
-//! of the other agents, and a sandboxed one the shared credential stores of the
-//! home: [`crate::core::home_credentials`].)
+//! protected by the TOTP proof, not by the network), other repositories and
+//! the credentials of third-party CLIs (`~/.aws`, `gh`). The risk panel says
+//! so. (KT-1656: an *agent* launch also loses the login files of the other
+//! agents, and a sandboxed one the shared credential stores of the home:
+//! [`crate::core::home_credentials`].)
+//!
+//! KT-2295 — what a level grants also loses the container and VM runtimes
+//! ([`RuntimeChannels`], [`level_confinement`]): their daemon runs outside the
+//! sandbox and can mount the data directory into a container. An agent launch
+//! keeps them ([`confinement`]); a project's setting reopens Docker to its
+//! validations only.
+//!
+//! KT-2311 — on macOS every profile that hides a directory also refuses an
+//! unlink on each directory above it ([`seatbelt_ancestor_rules`]): renaming
+//! one would move the hidden directory to a path no rule names.
 //!
 //! macOS uses a Seatbelt profile (`sandbox-exec`, allow by default, one deny).
 //! Linux uses bubblewrap: the data directory is replaced by an empty tmpfs and
@@ -74,8 +84,9 @@ fn protected_from(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = dirs
         .into_iter()
         .flat_map(|dir| {
-            let real = real_path(&dir);
-            [dir, real]
+            // `real_path` stops at a `..` under a missing folder: normalized too.
+            let lexical = lexical_normalize(&dir);
+            [real_path(&dir), real_path(&lexical), lexical, dir]
         })
         .collect();
     all.sort();
@@ -91,6 +102,13 @@ pub fn seatbelt_profile(protected: &[PathBuf]) -> String {
     profile
 }
 
+/// [`seatbelt_profile`] with the runtime channels closed too (KT-2295).
+pub fn seatbelt_profile_closing(protected: &[PathBuf], runtimes: &RuntimeChannels) -> String {
+    let mut profile = seatbelt_profile(protected);
+    profile.push_str(&seatbelt_runtime_rules(runtimes));
+    profile
+}
+
 /// The `bwrap` arguments: the host filesystem as it is, each existing
 /// protected directory replaced by an empty tmpfs (what a command writes there
 /// dies with it), and the host network kept.
@@ -99,6 +117,12 @@ pub fn seatbelt_profile(protected: &[PathBuf]) -> String {
 /// host's `/proc` stays mounted, and `/proc/<backend pid>/root/<data dir>/…`
 /// walks around the tmpfs (same uid, so the kernel allows it).
 pub fn bubblewrap_args(protected: &[PathBuf]) -> Vec<String> {
+    bubblewrap_args_closing(protected, &RuntimeChannels::default())
+}
+
+/// [`bubblewrap_args`] with the runtime channels masked too (KT-2295), after
+/// the data directory and before the namespace flags.
+pub fn bubblewrap_args_closing(protected: &[PathBuf], runtimes: &RuntimeChannels) -> Vec<String> {
     let mut args: Vec<String> = [
         "--bind",
         "/",
@@ -114,6 +138,7 @@ pub fn bubblewrap_args(protected: &[PathBuf]) -> Vec<String> {
     .map(String::from)
     .collect();
     args.extend(bubblewrap_hide_args(protected));
+    args.extend(bubblewrap_runtime_args(runtimes));
     args.extend(
         ["--share-net", "--die-with-parent", "--new-session", "--"]
             .into_iter()
@@ -180,7 +205,575 @@ pub fn seatbelt_hide_rules(protected: &[PathBuf]) -> String {
         rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
     }
     rules.push_str(")\n");
+    rules.push_str(&seatbelt_ancestor_rules(protected));
     rules
+}
+
+/// KT-2311 — every directory above `paths`, as given and as resolved, `/`
+/// excepted, once each.
+pub fn ancestors_of(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut above: Vec<PathBuf> = paths
+        .iter()
+        .flat_map(|path| [path.clone(), real_path(path)])
+        .flat_map(|path| {
+            path.ancestors()
+                .skip(1)
+                .map(Path::to_path_buf)
+                .collect::<Vec<_>>()
+        })
+        .filter(|dir| dir.parent().is_some())
+        .collect();
+    above.sort();
+    above.dedup();
+    above
+}
+
+/// The Seatbelt operations [`seatbelt_ancestor_rules`] denies.
+pub const ANCESTOR_OPERATIONS: &[&str] = &["file-write-unlink", "file-clone"];
+
+/// KT-2311 — an unlink and a clone deny on each directory above `paths`.
+/// Seatbelt matches paths, so renaming or swapping one would move what they
+/// close to a path no rule names, and an APFS clone of one copies them out
+/// whole; a chmod, a touch, a `mkdir -p` and any file inside still work.
+pub fn seatbelt_ancestor_rules(paths: &[PathBuf]) -> String {
+    let ancestors = ancestors_of(paths);
+    if ancestors.is_empty() {
+        return String::new();
+    }
+    let mut rules = format!("(deny {}\n", ANCESTOR_OPERATIONS.join(" "));
+    for dir in ancestors {
+        rules.push_str(&format!("  (literal {})\n", seatbelt_literal(&dir)));
+    }
+    rules.push_str(")\n");
+    rules
+}
+
+/// KT-2295 — the ways to a container or VM runtime that a path can close: a
+/// daemon socket (the daemon runs outside the sandbox and mounts any host path
+/// into a container), the ssh keys of a VM that mounts the home, and a
+/// Kubernetes cluster's credentials (a hostPath pod mounts the host too). Each
+/// as given and as resolved. A `tcp://` daemon is not a path: it stays
+/// reachable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuntimeChannels {
+    /// A daemon socket, a VM's ssh key or a kubeconfig, closed by name.
+    pub files: Vec<PathBuf>,
+    /// A directory of runtime sockets or keys, closed whole: on macOS a socket
+    /// made after the sandbox started is in it too.
+    pub dirs: Vec<PathBuf>,
+    /// Read but never written: the docker contexts and Podman's configs, which
+    /// this list is read from.
+    pub read_only: Vec<PathBuf>,
+}
+
+impl RuntimeChannels {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.dirs.is_empty() && self.read_only.is_empty()
+    }
+
+    fn all(&self) -> Vec<PathBuf> {
+        self.files
+            .iter()
+            .chain(&self.dirs)
+            .chain(&self.read_only)
+            .cloned()
+            .collect()
+    }
+}
+
+/// Where this host's runtimes keep their channels, as this process sees it.
+/// A variable that moves a store adds a place: the default stays, since a
+/// command may run without the variable.
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeHost {
+    pub home: Option<PathBuf>,
+    pub docker_host: Option<String>,
+    pub container_host: Option<String>,
+    /// `DOCKER_CONFIG`, read with `~/.docker`.
+    pub docker_config: Option<PathBuf>,
+    pub tmp_dir: Option<PathBuf>,
+    pub xdg_runtime_dir: Option<PathBuf>,
+    pub xdg_data_home: Option<PathBuf>,
+    pub xdg_config_home: Option<PathBuf>,
+    pub colima_home: Option<PathBuf>,
+    pub lima_home: Option<PathBuf>,
+    /// Every file `KUBECONFIG` lists.
+    pub kubeconfig: Vec<PathBuf>,
+    /// The login name: VirtualBox keeps its sockets in `/tmp/.vbox-<user>-ipc`.
+    pub user: Option<String>,
+    /// Linux: `/run/user/<euid>`, where rootless runtimes live when this
+    /// process has no `XDG_RUNTIME_DIR`.
+    pub user_run_dir: Option<PathBuf>,
+}
+
+impl RuntimeHost {
+    pub fn of_this_process() -> Self {
+        let text = |name: &str| {
+            crate::core::child_env::var(name)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        };
+        let path = |name: &str| text(name).and_then(|value| absolute_path(&value));
+        let kubeconfig = text("KUBECONFIG")
+            .map(|list| {
+                std::env::split_paths(&list)
+                    .filter_map(|path| absolute_path(&path.to_string_lossy()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            home: host_home(),
+            docker_host: text("DOCKER_HOST"),
+            container_host: text("CONTAINER_HOST"),
+            docker_config: path("DOCKER_CONFIG"),
+            tmp_dir: Some(path("TMPDIR").unwrap_or_else(std::env::temp_dir)),
+            xdg_runtime_dir: path("XDG_RUNTIME_DIR"),
+            xdg_data_home: path("XDG_DATA_HOME"),
+            xdg_config_home: path("XDG_CONFIG_HOME"),
+            colima_home: path("COLIMA_HOME"),
+            lima_home: path("LIMA_HOME"),
+            kubeconfig,
+            user: text("USER").or_else(|| text("LOGNAME")),
+            user_run_dir: user_run_dir(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn user_run_dir() -> Option<PathBuf> {
+    // SAFETY: geteuid has no precondition and cannot fail.
+    Some(PathBuf::from(format!("/run/user/{}", unsafe {
+        libc::geteuid()
+    })))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn user_run_dir() -> Option<PathBuf> {
+    None
+}
+
+/// `value` as an absolute path, lexically normalized. A relative path is
+/// relative to a working directory not known here; a NUL or a line break
+/// would break the sandbox's own arguments.
+fn absolute_path(value: &str) -> Option<PathBuf> {
+    if value.contains(['\0', '\n', '\r']) {
+        return None;
+    }
+    let path = Path::new(value);
+    path.is_absolute().then(|| lexical_normalize(path))
+}
+
+/// A socket, key or file named by a variable or a config: absolute, and not
+/// `/` nor an existing directory (a planted `unix:///Users/<u>` must not
+/// close the home).
+fn named_file(value: &str) -> Option<PathBuf> {
+    absolute_path(value).filter(|path| path.parent().is_some() && !path.is_dir())
+}
+
+/// The system daemons' sockets, at their fixed paths: Docker, Multipass, LXD,
+/// Incus, libvirt.
+const SYSTEM_RUNTIME_SOCKETS: &[&str] = &[
+    "/var/run/docker.sock",
+    "/run/docker.sock",
+    "/var/run/multipass_socket",
+    "/var/snap/multipass/common/multipass_socket",
+    "/var/snap/lxd/common/lxd/unix.socket",
+    "/var/lib/lxd/unix.socket",
+    "/var/lib/incus/unix.socket",
+    "/var/run/libvirt/libvirt-sock",
+];
+/// Podman, containerd and Docker's runtime state, Podman's machine sockets in
+/// `/tmp`, Finch's VM and microk8s' credentials.
+const SYSTEM_RUNTIME_DIRS: &[&str] = &[
+    "/run/podman",
+    "/var/run/podman",
+    "/run/containerd",
+    "/var/run/containerd",
+    "/run/docker",
+    "/tmp/podman",
+    "/Applications/Finch/lima/data",
+    "/var/snap/microk8s/current/credentials",
+];
+/// Under the home: OrbStack, Docker Desktop (macOS and Linux), Colima and Lima
+/// (sockets, ssh control sockets and keys), Rancher Desktop, Kubernetes.
+const HOME_RUNTIME_DIRS: &[&str] = &[
+    ".orbstack/run",
+    ".orbstack/ssh",
+    ".docker/run",
+    ".docker/desktop",
+    "Library/Containers/com.docker.docker/Data",
+    "Library/Group Containers/group.com.docker",
+    "Library/Group Containers/HUAQ24HBR6.dev.orbstack",
+    ".colima",
+    ".lima",
+    ".rd",
+    "Library/Application Support/rancher-desktop/lima",
+    ".kube",
+    ".minikube",
+];
+/// Podman 4's default machine key.
+const HOME_RUNTIME_FILES: &[&str] = &[".ssh/podman-machine-default"];
+/// Folders whose links point at a runtime's socket elsewhere.
+const HOME_LINKED_SOCKET_DIRS: &[&str] = &[".docker/run", ".orbstack/run", ".rd"];
+/// The names those links usually have, read even when a folder overflows.
+const LINKED_SOCKET_NAMES: &[&str] = &["docker.sock", "docker-cli.sock", "podman.sock"];
+/// Under `XDG_RUNTIME_DIR`: rootless Podman, Docker, containerd and libvirt.
+const USER_RUNTIME_DIRS: &[&str] = &["podman", "docker", "containerd-rootless", "libvirt"];
+/// The entries a runtime's config folder is read for, at most.
+const RUNTIME_SCAN_ENTRIES_MAX: usize = 1024;
+/// The size of a runtime's config file read, at most.
+const RUNTIME_CONFIG_BYTES_MAX: u64 = 64 * 1024;
+
+/// The runtime channels of this host ([`runtime_channels_of`]).
+pub fn runtime_channels() -> RuntimeChannels {
+    runtime_channels_of(&RuntimeHost::of_this_process())
+}
+
+/// The runtime channels of `host`: `DOCKER_HOST` and `CONTAINER_HOST` when
+/// they name a Unix socket, the socket of every docker context, the system
+/// daemons' fixed paths, the runtimes and Kubernetes credentials of the home,
+/// the podman machines' keys and sockets and, under the user's runtime
+/// directory, the rootless runtimes.
+pub fn runtime_channels_of(host: &RuntimeHost) -> RuntimeChannels {
+    let mut files: Vec<PathBuf> = SYSTEM_RUNTIME_SOCKETS.iter().map(PathBuf::from).collect();
+    let mut dirs: Vec<PathBuf> = SYSTEM_RUNTIME_DIRS.iter().map(PathBuf::from).collect();
+    let mut read_only = Vec::new();
+    for endpoint in [&host.docker_host, &host.container_host]
+        .into_iter()
+        .flatten()
+    {
+        files.extend(unix_socket_of(endpoint));
+    }
+    let home = host.home.as_deref();
+    // A variable never moves a store onto the home or above it.
+    let moved = |path: &&PathBuf| {
+        path.parent().is_some() && !home.is_some_and(|home| home.starts_with(path))
+    };
+    let with_default = |default: &str, moved_to: &Option<PathBuf>| -> Vec<PathBuf> {
+        home.map(|home| home.join(default))
+            .into_iter()
+            .chain(moved_to.iter().filter(moved).cloned())
+            .collect()
+    };
+    for config in with_default(".docker", &host.docker_config) {
+        let contexts = config.join("contexts");
+        match docker_context_sockets(&contexts) {
+            Some(sockets) => files.extend(sockets),
+            // Fails closed: what it could not read may name a socket.
+            None => dirs.push(config.clone()),
+        }
+        read_only.push(contexts);
+    }
+    for config in with_default(".config", &host.xdg_config_home) {
+        dirs.push(config.join("colima"));
+        read_only.push(config.join("containers"));
+        match podman_machine_channels(&config, home) {
+            Some(found) => files.extend(found),
+            None => {
+                dirs.push(config.join("containers"));
+                dirs.extend(home.map(|home| home.join(".ssh")));
+            }
+        }
+    }
+    for data in with_default(".local/share", &host.xdg_data_home) {
+        dirs.push(data.join("containers/podman/machine"));
+        dirs.push(data.join("rancher-desktop/lima"));
+    }
+    if let Some(home) = home {
+        dirs.extend(HOME_RUNTIME_DIRS.iter().map(|dir| home.join(dir)));
+        files.extend(HOME_RUNTIME_FILES.iter().map(|file| home.join(file)));
+        for dir in HOME_LINKED_SOCKET_DIRS {
+            files.extend(link_targets(&home.join(dir)));
+        }
+    }
+    dirs.extend(
+        [&host.colima_home, &host.lima_home]
+            .into_iter()
+            .flatten()
+            .filter(moved)
+            .cloned(),
+    );
+    files.extend(
+        host.kubeconfig
+            .iter()
+            .filter(moved)
+            .filter(|path| !path.is_dir())
+            .cloned(),
+    );
+    if let Some(tmp) = &host.tmp_dir {
+        dirs.push(tmp.join("podman"));
+    }
+    let users = host.user.clone().into_iter().chain(
+        home.and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned()),
+    );
+    for user in users.filter(|user| !user.is_empty() && !user.contains(['/', '\0', '\n'])) {
+        dirs.push(PathBuf::from(format!("/tmp/.vbox-{user}-ipc")));
+    }
+    for runtime in [&host.xdg_runtime_dir, &host.user_run_dir]
+        .into_iter()
+        .flatten()
+    {
+        files.push(runtime.join("docker.sock"));
+        dirs.extend(USER_RUNTIME_DIRS.iter().map(|dir| runtime.join(dir)));
+    }
+    RuntimeChannels {
+        files: protected_from(files),
+        dirs: protected_from(dirs),
+        read_only: protected_from(read_only),
+    }
+}
+
+/// The socket a `unix:` endpoint names (`unix:///path`, or Podman's
+/// `unix:/path`, in any case); `tcp://`, `ssh://` and the rest name none.
+fn unix_socket_of(endpoint: &str) -> Option<PathBuf> {
+    let endpoint = endpoint.trim();
+    let scheme = endpoint.get(..5)?;
+    if !scheme.eq_ignore_ascii_case("unix:") {
+        return None;
+    }
+    let rest = &endpoint[5..];
+    named_file(rest.strip_prefix("//").unwrap_or(rest))
+}
+
+/// The entries of `dir`: none when it does not exist, `None` when it holds
+/// more than [`RUNTIME_SCAN_ENTRIES_MAX`] or cannot be read whole (a `chmod
+/// 000`, a file in its place would otherwise hide what it names).
+fn bounded_entries(dir: &Path) -> Option<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        found.push(entry.ok()?.path());
+        if found.len() > RUNTIME_SCAN_ENTRIES_MAX {
+            return None;
+        }
+    }
+    Some(found)
+}
+
+/// A runtime's config file, opened without following a link in its last
+/// component nor blocking on a FIFO. `Ok(None)` when there is none, `Err` when
+/// it is not a plain file of at most [`RUNTIME_CONFIG_BYTES_MAX`]: a command
+/// may have written it, to hang or blind this scan.
+fn read_small_config(path: &Path) -> Result<Option<Vec<u8>>, ()> {
+    use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    match file.metadata() {
+        Ok(meta) if meta.is_file() && meta.len() <= RUNTIME_CONFIG_BYTES_MAX => {}
+        _ => return Err(()),
+    }
+    let mut bytes = Vec::new();
+    file.take(RUNTIME_CONFIG_BYTES_MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ())?;
+    if bytes.len() as u64 > RUNTIME_CONFIG_BYTES_MAX {
+        return Err(());
+    }
+    Ok(Some(bytes))
+}
+
+/// The Unix sockets the docker contexts under `contexts` point at
+/// (`meta/*/meta.json`, `Endpoints.docker.Host`). `None` when the folder holds
+/// more entries than a docker config does, or a context that is not a small
+/// plain file: the caller then closes the whole config.
+fn docker_context_sockets(contexts: &Path) -> Option<Vec<PathBuf>> {
+    let mut sockets = Vec::new();
+    for context in bounded_entries(&contexts.join("meta"))? {
+        if !context.is_dir() {
+            continue;
+        }
+        let Some(bytes) = read_small_config(&context.join("meta.json")).ok()? else {
+            continue;
+        };
+        let host = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|meta| {
+                meta.pointer("/Endpoints/docker/Host")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(unix_socket_of)
+            });
+        sockets.extend(host);
+    }
+    Some(sockets)
+}
+
+/// The ssh keys and sockets Podman names under the config folder `config`:
+/// each machine's `IdentityPath` (`containers/podman/machine/*/*.json`) and
+/// `~/.ssh/<machine>`, where Podman 4 puts it, then each connection's
+/// `Identity` and `unix:` URI (`containers/podman-connections.json`). `None`
+/// as for [`docker_context_sockets`].
+fn podman_machine_channels(config: &Path, home: Option<&Path>) -> Option<Vec<PathBuf>> {
+    use serde_json::Value;
+    let podman = config.join("containers");
+    let mut found = Vec::new();
+    let mut read = 0;
+    for provider in bounded_entries(&podman.join("podman/machine"))? {
+        if !provider.is_dir() {
+            continue;
+        }
+        for machine in bounded_entries(&provider)? {
+            read += 1;
+            if read > RUNTIME_SCAN_ENTRIES_MAX {
+                return None;
+            }
+            if machine.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let name = machine.file_stem().map(Path::new);
+            if let (Some(home), Some(name)) = (home, name) {
+                if matches!(
+                    name.components().next(),
+                    Some(std::path::Component::Normal(_))
+                ) && name.components().count() == 1
+                {
+                    found.extend(named_file(&home.join(".ssh").join(name).to_string_lossy()));
+                }
+            }
+            let Some(bytes) = read_small_config(&machine).ok()? else {
+                continue;
+            };
+            if let Ok(json) = serde_json::from_slice::<Value>(&bytes) {
+                for pointer in ["/IdentityPath", "/SSH/IdentityPath"] {
+                    found.extend(
+                        json.pointer(pointer)
+                            .and_then(Value::as_str)
+                            .and_then(named_file),
+                    );
+                }
+            }
+        }
+    }
+    if let Some(bytes) = read_small_config(&podman.join("podman-connections.json")).ok()? {
+        // An unreadable list or a long one could hide a connection: fails closed.
+        let json = if bytes.trim_ascii().is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice::<Value>(&bytes).ok()?
+        };
+        let connections = json
+            .pointer("/Connection/Connections")
+            .and_then(Value::as_object);
+        if connections.is_some_and(|all| all.len() > RUNTIME_SCAN_ENTRIES_MAX) {
+            return None;
+        }
+        for connection in connections.into_iter().flat_map(|all| all.values()) {
+            found.extend(
+                connection
+                    .get("Identity")
+                    .and_then(Value::as_str)
+                    .and_then(named_file),
+            );
+            found.extend(
+                connection
+                    .get("URI")
+                    .and_then(Value::as_str)
+                    .and_then(unix_socket_of),
+            );
+        }
+    }
+    Some(found)
+}
+
+/// Where the links directly in `dir` point, when not at a directory: a
+/// runtime's socket linked from a folder this list closes to one it does not.
+fn link_targets(dir: &Path) -> Vec<PathBuf> {
+    let links = bounded_entries(dir).unwrap_or_else(|| {
+        LINKED_SOCKET_NAMES
+            .iter()
+            .map(|name| dir.join(name))
+            .collect()
+    });
+    links
+        .into_iter()
+        .filter_map(|link| std::fs::read_link(&link).ok())
+        .filter_map(|target| named_file(&dir.join(target).to_string_lossy()))
+        .collect()
+}
+
+/// The Seatbelt rules that close `runtimes` (KT-2295), appended after every
+/// allow. Seatbelt matches a socket by its resolved path, so a rename of the
+/// socket or of a directory above it would reach the daemon by a path no rule
+/// names: the file deny refuses the first, the unlink deny on each parent the
+/// second. Unlink alone also refuses a swap, and leaves chmod, mkdir and touch.
+pub fn seatbelt_runtime_rules(runtimes: &RuntimeChannels) -> String {
+    let mut rules = String::new();
+    // An empty deny would close every connection: each block only with entries.
+    if !runtimes.files.is_empty() || !runtimes.dirs.is_empty() {
+        rules.push_str("(deny network-outbound\n");
+        for file in &runtimes.files {
+            rules.push_str(&format!(
+                "  (remote unix-socket (path-literal {}))\n",
+                seatbelt_literal(file)
+            ));
+        }
+        for dir in &runtimes.dirs {
+            rules.push_str(&format!(
+                "  (remote unix-socket (subpath {}))\n",
+                seatbelt_literal(dir)
+            ));
+        }
+        rules.push_str(")\n(deny file-read* file-write*\n");
+        for file in &runtimes.files {
+            rules.push_str(&format!("  (literal {})\n", seatbelt_literal(file)));
+        }
+        for dir in &runtimes.dirs {
+            rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
+        }
+        rules.push_str(")\n");
+    }
+    if !runtimes.read_only.is_empty() {
+        rules.push_str("(deny file-write*\n");
+        for dir in &runtimes.read_only {
+            rules.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
+        }
+        rules.push_str(")\n");
+    }
+    rules.push_str(&seatbelt_ancestor_rules(&runtimes.all()));
+    rules
+}
+
+/// The `bwrap` mounts that close `runtimes` (KT-2295): each existing
+/// read-only folder bound back read-only, then `/dev/null` over each existing
+/// socket or key and an empty tmpfs over each existing directory, each
+/// resolved. A file inside a masked directory is already gone.
+pub fn bubblewrap_runtime_args(runtimes: &RuntimeChannels) -> Vec<String> {
+    let dirs = bubblewrap_mount_points(&runtimes.dirs);
+    let files: Vec<PathBuf> = runtimes
+        .files
+        .iter()
+        .filter(|file| {
+            let real = real_path(file);
+            !dirs.iter().any(|dir| real.starts_with(dir))
+        })
+        .cloned()
+        .collect();
+    let mut args = Vec::new();
+    // First: a mask over a folder that holds one stays on top.
+    for dir in bubblewrap_mount_points(&runtimes.read_only) {
+        args.extend(["--ro-bind".to_string(), dir.clone(), dir]);
+    }
+    for dir in dirs {
+        args.extend(["--tmpfs".to_string(), dir]);
+    }
+    for file in bubblewrap_file_mask_points(&files) {
+        args.extend(["--ro-bind".to_string(), "/dev/null".to_string(), file]);
+    }
+    args
 }
 
 /// Whether an argument names the data directory or a directory containing it:
@@ -411,15 +1004,22 @@ pub fn vault_protection() -> VaultProtection {
     host_mechanism().map_or_else(VaultProtection::Unavailable, |_| VaultProtection::Active)
 }
 
-/// The sandbox of what a level grants, or `None` when the command must run
-/// unconfined (the setting is off, or the host has no sandbox): a level never
-/// refuses anything because the vault cannot be protected.
+/// The vault sandbox, or `None` when the command must run unconfined (the
+/// setting is off, or the host has no sandbox): a level never refuses anything
+/// because the vault cannot be protected. An agent launch runs under it as it
+/// is; a command a level grants takes [`level_confinement`].
 pub fn confinement() -> Option<LevelConfinement> {
     if !protect_vault_setting() {
         return None;
     }
     let mechanism = host_mechanism().ok()?;
     Some(LevelConfinement::with(mechanism, protected_dirs()))
+}
+
+/// KT-2295 — the sandbox of what a level grants (a Quick Exec line, an Exec
+/// step, a validation): [`confinement`] with the runtime channels closed too.
+pub fn level_confinement() -> Option<LevelConfinement> {
+    confinement().map(|confinement| confinement.closing_runtimes(runtime_channels()))
 }
 
 /// [`confinement`] whatever the "protect the vault" setting says (KT-1656): with
@@ -466,6 +1066,8 @@ fn host_mechanism() -> Result<Mechanism, String> {
 pub struct LevelConfinement {
     mechanism: Mechanism,
     protected: Vec<PathBuf>,
+    /// KT-2295: closed for what a level grants, empty for an agent launch.
+    runtimes: RuntimeChannels,
 }
 
 impl LevelConfinement {
@@ -473,6 +1075,7 @@ impl LevelConfinement {
         Self {
             mechanism,
             protected,
+            runtimes: RuntimeChannels::default(),
         }
     }
 
@@ -482,6 +1085,16 @@ impl LevelConfinement {
 
     pub fn protected(&self) -> &[PathBuf] {
         &self.protected
+    }
+
+    pub fn runtimes(&self) -> &RuntimeChannels {
+        &self.runtimes
+    }
+
+    /// This confinement with `runtimes` closed as well (KT-2295).
+    pub fn closing_runtimes(mut self, runtimes: RuntimeChannels) -> Self {
+        self.runtimes = runtimes;
+        self
     }
 
     /// This confinement with `more` hidden as well (KT-1656: the credential
@@ -494,14 +1107,18 @@ impl LevelConfinement {
         Self {
             mechanism: self.mechanism,
             protected,
+            runtimes: self.runtimes.clone(),
         }
     }
 
     /// `program args` behind the sandbox launcher. Pure: nothing is started.
     pub fn wrap(&self, program: &str, args: &[String]) -> (String, Vec<String>) {
         let mut wrapped = match self.mechanism {
-            Mechanism::Seatbelt => vec!["-p".to_string(), seatbelt_profile(&self.protected)],
-            Mechanism::Bubblewrap => bubblewrap_args(&self.protected),
+            Mechanism::Seatbelt => vec![
+                "-p".to_string(),
+                seatbelt_profile_closing(&self.protected, &self.runtimes),
+            ],
+            Mechanism::Bubblewrap => bubblewrap_args_closing(&self.protected, &self.runtimes),
         };
         wrapped.push(program.to_string());
         wrapped.extend(args.iter().cloned());

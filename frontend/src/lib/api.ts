@@ -1187,6 +1187,9 @@ export const projects = {
     api<ProjectValidationsAccess>('GET', `/projects/${encodeURIComponent(id)}/validations-access`),
   setValidationsAccess: (id: string, access: ValidationsAccess) =>
     api<ProjectValidationsAccess>('PUT', `/projects/${encodeURIComponent(id)}/validations-access`, { access }),
+  /** KT-2295 — whether a trust level may open Docker to this project's validations. */
+  setValidationsTrustDocker: (id: string, trustDocker: boolean) =>
+    api<ProjectValidationsAccess>('PUT', `/projects/${encodeURIComponent(id)}/validations-access`, { trust_docker: trustDocker }),
   /** KT-1750 — what the repository says about who commits and whether to sign off, and what Kronn commits with. */
   commitPolicy: (id: string) =>
     api<ProjectCommitPolicy>('GET', `/projects/${encodeURIComponent(id)}/commit-policy`),

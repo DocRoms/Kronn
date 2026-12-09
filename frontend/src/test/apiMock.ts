@@ -233,8 +233,9 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       get: resolve(null),
       agentFiles: resolve({ policy: 'repo' }),
       setAgentFiles: resolve({ policy: 'repo' }),
-  validationsAccess: resolve({ access: 'sandbox' }),
-  setValidationsAccess: resolve({ access: 'sandbox' }),
+  validationsAccess: resolve({ access: 'sandbox', trust_docker: false }),
+  setValidationsAccess: resolve({ access: 'sandbox', trust_docker: false }),
+  setValidationsTrustDocker: resolve({ access: 'sandbox', trust_docker: false }),
       commitPolicy: resolve({
         settings: { signoff: 'auto' },
         detected: { name: 'Dev', email: 'dev@corp.example', identity_source: 'repository', signoff: false, signoff_source: 'default' },

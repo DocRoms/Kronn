@@ -152,15 +152,22 @@ describe('TrustLevelControl', () => {
 
     const reachable = within(screen.getByTestId('trust-reachable')).getAllByRole('listitem');
     const reachableText = reachable.map(item => item.textContent).join(' ');
-    expect(reachableText).toMatch(/Docker/);
     // The network and Kronn's own API stay open: the MCP bridge goes through it.
     expect(reachableText).toMatch(/réseau/);
     expect(reachableText).toMatch(/API de Kronn/);
-    expect(reachable).toHaveLength(6);
-    // Only Kronn's data directory is closed.
+    // KT-2295: Docker is no longer reachable by what a level approves.
+    expect(reachableText).not.toMatch(/Docker/);
+    expect(reachable).toHaveLength(5);
+    // Kronn's data directory and the container runtimes are closed; only the
+    // project's setting reopens Docker, to its validations.
     const closed = within(screen.getByTestId('trust-closed')).getAllByRole('listitem');
-    expect(closed).toHaveLength(1);
+    expect(closed).toHaveLength(2);
     expect(closed[0].textContent).toMatch(/clé de chiffrement/);
+    expect(closed[1].textContent).toMatch(/Docker.*Podman.*Kubernetes/);
+    expect(closed[1].textContent).toMatch(/« Docker pour les validations d'un niveau de confiance »/);
+    const docker = screen.getByTestId('trust-effects').querySelector('[data-approval="validations_docker"]');
+    expect(docker?.textContent).toMatch(/dans un projet qui l'autorise/);
+    expect(docker?.textContent).toMatch(/désactivé par défaut/);
     expect(screen.getByTestId('trust-closed').textContent).not.toMatch(/port d'API|réseau est fermé/);
     expect(screen.getByTestId('trust-never').textContent)
       .not.toMatch(/jamais lisibles|never readable|nunca son legibles/i);

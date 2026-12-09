@@ -9477,6 +9477,9 @@ struct ValidationReach {
     /// KT-1492: the reach above was widened by a trust level, not by a human:
     /// the validation runs under the level's sandbox, away from Kronn's data.
     by_trust: Option<crate::models::TrustApproval>,
+    /// KT-2295: a level reached for this validation and Docker stays closed to
+    /// it: the project's setting is off and no human opened Docker.
+    docker_held: bool,
 }
 
 /// The project's access, widened to Docker by a grant on the discussion; a grant
@@ -9532,8 +9535,11 @@ pub enum ValidationReachLaunch {
     /// KT-1492: the host, reached because a trust level said so (Full access).
     /// The command runs as the user, with Kronn's data directory closed to it
     /// (`core::trust_sandbox`) when the host has a sandbox and the owner kept
-    /// the vault protection on.
+    /// the vault protection on; since KT-2295 the container runtimes too.
     TrustHost,
+    /// KT-2295: [`Self::TrustHost`] with the runtimes left open: the project's
+    /// setting or a human opened Docker to its validations.
+    TrustHostWithDocker,
 }
 
 /// Why a validation could not run, as the human fixes it.
@@ -9551,11 +9557,14 @@ impl ValidationReach {
         use crate::models::ValidationsAccess;
         let project = project_id.map(str::to_string);
         let discussion = discussion_id.to_string();
-        let (access, by_trust) = db
+        let (access, by_trust, docker_held) = db
             .with_conn(move |conn| {
-                let access = match &project {
-                    Some(id) => crate::db::projects::validations_access(conn, id)?,
-                    None => ValidationsAccess::Sandbox,
+                let (access, trust_docker) = match &project {
+                    Some(id) => (
+                        crate::db::projects::validations_access(conn, id)?,
+                        crate::db::projects::validations_trust_docker(conn, id)?,
+                    ),
+                    None => (ValidationsAccess::Sandbox, false),
                 };
                 let granted = crate::db::projects::discussion_capability_granted(
                     conn,
@@ -9568,8 +9577,14 @@ impl ValidationReach {
                 let trust = crate::db::trust::effective(conn, &origin)?;
                 let (widened, approval) = widened_by_trust(access, trust.level);
                 let Some(approval) = approval else {
-                    return Ok((access, None));
+                    return Ok((access, None, false));
                 };
+                // KT-2295: a level never opens Docker on its own; the project's
+                // setting does, or a human who opened it already.
+                let docker_open = trust_docker || access == ValidationsAccess::Docker;
+                if approval == crate::models::TrustApproval::ValidationsDocker && !docker_open {
+                    return Ok((access, None, true));
+                }
                 // Fails closed: with no sandbox on this host the level grants
                 // nothing, and the reach stays what the project gave.
                 let granted = crate::db::trust::grant(
@@ -9581,12 +9596,24 @@ impl ValidationReach {
                     None,
                 )?;
                 Ok(match granted {
-                    Some(_) => (widened, Some(approval)),
-                    None => (access, None),
+                    Some(_) => (widened, Some(approval), !docker_open),
+                    None => (access, None, false),
                 })
             })
             .await
-            .unwrap_or((ValidationsAccess::Sandbox, None));
+            .unwrap_or((ValidationsAccess::Sandbox, None, false));
+        // Held only where something closed Docker: the level's sandbox for the
+        // host (`level_confinement`, off with the vault protection), the lane's
+        // for a sandboxed validation; otherwise a refusal is the daemon's own.
+        // Asked only when held: on a host without one, the probe reruns each time.
+        let closed = || {
+            if by_trust == Some(crate::models::TrustApproval::ValidationsUnconfined) {
+                crate::core::trust_sandbox::confinement().is_some()
+            } else {
+                crate::core::trust_sandbox::host_sandbox().is_ok()
+            }
+        };
+        let docker_held = docker_held && closed();
         let socket = if access == ValidationsAccess::Docker {
             Some(
                 tokio::task::spawn_blocking(crate::core::task_worker_sandbox::host_docker_socket)
@@ -9600,6 +9627,7 @@ impl ValidationReach {
             access,
             socket,
             by_trust,
+            docker_held,
         }
     }
 
@@ -9607,8 +9635,13 @@ impl ValidationReach {
         use crate::models::TrustApproval;
         use crate::models::ValidationsAccess;
         match (self.access, &self.socket, self.by_trust) {
-            (ValidationsAccess::Full, _, Some(TrustApproval::ValidationsUnconfined)) => {
+            (ValidationsAccess::Full, _, Some(TrustApproval::ValidationsUnconfined))
+                if self.docker_held =>
+            {
                 ValidationReachLaunch::TrustHost
+            }
+            (ValidationsAccess::Full, _, Some(TrustApproval::ValidationsUnconfined)) => {
+                ValidationReachLaunch::TrustHostWithDocker
             }
             (ValidationsAccess::Full, _, _) => ValidationReachLaunch::Host,
             (ValidationsAccess::Docker, Some(Ok(path)), Some(TrustApproval::ValidationsDocker)) => {
@@ -9622,7 +9655,7 @@ impl ValidationReach {
     }
 
     fn environment_cause(&self, failure: &ValidationFailure) -> Option<EnvironmentCause> {
-        environment_cause(self.access, self.socket.as_ref(), failure)
+        environment_cause_held(self.access, self.socket.as_ref(), self.docker_held, failure)
     }
 }
 
@@ -9636,6 +9669,10 @@ const DOCKER_REFUSALS: &[&str] = &[
     "failed to connect to the docker api",
     "cannot connect to the docker daemon",
 ];
+
+/// How Podman says the same, read only when Docker was held (KT-2295): its
+/// socket is closed with Docker's.
+const PODMAN_REFUSALS: &[&str] = &["cannot connect to podman"];
 
 /// Output of a test runner that ran and failed: the worker's to fix, even when
 /// its log also mentions Docker (lower-cased).
@@ -9715,6 +9752,22 @@ pub fn environment_cause(
     socket: Option<&Result<std::path::PathBuf, String>>,
     failure: &ValidationFailure,
 ) -> Option<EnvironmentCause> {
+    environment_cause_held(access, socket, false, failure)
+}
+
+/// KT-2295 — why Docker stays closed to a validation a trust level reached,
+/// and where the human reopens it. No elevation card: the setting is the way.
+pub const DOCKER_HELD_FIX: &str = "Docker reste fermé à cette validation : un niveau de confiance l'a lancée, et le réglage « Docker pour les validations d'un niveau de confiance » de ce projet est désactivé. Il l'est par défaut, car un démon de conteneurs tourne hors du bac à sable et peut monter le dossier de données de Kronn (clés, base) dans un conteneur. Si ces validations ont besoin de Docker, activez-le dans Projets → ce projet → Vue d'ensemble → « Accès des validations d'intégration », puis reprenez l'intégration.";
+
+/// [`environment_cause`], knowing whether Docker was held from a level's reach
+/// (KT-2295): its refusal then names the project's setting, whatever the
+/// runtime's own wording.
+pub fn environment_cause_held(
+    access: crate::models::ValidationsAccess,
+    socket: Option<&Result<std::path::PathBuf, String>>,
+    docker_held: bool,
+    failure: &ValidationFailure,
+) -> Option<EnvironmentCause> {
     use crate::models::ValidationsAccess;
     let output = failure.output.to_ascii_lowercase();
     if failure.exit_code.is_none() && output.trim_start().starts_with("refused:") {
@@ -9736,14 +9789,23 @@ pub fn environment_cause(
         .take(DOCKER_REFUSAL_TAIL_LINES)
         .collect();
     let test_failed = test_runner_failed(&failure.output, &output);
-    let Some(refusal) = tail
-        .iter()
-        .find(|line| DOCKER_REFUSALS.iter().any(|refusal| line.contains(refusal)))
-    else {
+    let podman = if docker_held { PODMAN_REFUSALS } else { &[] };
+    let Some(refusal) = tail.iter().find(|line| {
+        DOCKER_REFUSALS
+            .iter()
+            .chain(podman)
+            .any(|refusal| line.contains(refusal))
+    }) else {
         return lane_environment_cause(failure.exit_code, &tail, test_failed);
     };
     if test_failed {
         return None;
+    }
+    if docker_held {
+        return Some(EnvironmentCause {
+            fix: DOCKER_HELD_FIX.to_string(),
+            docker_elevation: false,
+        });
     }
     let denied =
         refusal.contains("permission denied") || refusal.contains("operation not permitted");
@@ -10039,8 +10101,10 @@ async fn run_one_validation_reaching(
     let launch = tokio::task::spawn_blocking(move || launch_for_reach(reach, &launch_cwd))
         .await
         .unwrap_or_else(|error| Err(format!("the sandbox check did not complete: {error}")));
-    if matches!(&reach_for_guard, ValidationReachLaunch::TrustDocker(_))
-        && crate::core::trust_sandbox::protect_vault_setting()
+    if matches!(
+        &reach_for_guard,
+        ValidationReachLaunch::TrustDocker(_) | ValidationReachLaunch::TrustHostWithDocker
+    ) && crate::core::trust_sandbox::protect_vault_setting()
     {
         // A Docker volume naming Kronn's data directory (or a parent) would hand
         // the daemon's root view of it to a container: refused before it runs.
@@ -10087,7 +10151,12 @@ fn launch_for_reach(
         }
         // As the user. Under the vault sandbox when the host has one and the
         // owner kept the protection on, otherwise with the backend's rights.
+        // The runtimes stay closed unless the project or a human opened Docker.
         ValidationReachLaunch::TrustHost => {
+            LaneOnly::for_worktree(cwd, crate::core::trust_sandbox::level_confinement())
+                .map(ValidationLaunch::InLane)
+        }
+        ValidationReachLaunch::TrustHostWithDocker => {
             LaneOnly::for_worktree(cwd, crate::core::trust_sandbox::confinement())
                 .map(ValidationLaunch::InLane)
         }

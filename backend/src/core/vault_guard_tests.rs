@@ -166,7 +166,10 @@ fn a_replaced_codex_read_only_sandbox_writes_only_tmp_and_codex_home() {
     // Not the worktree, which only workspace-write may write.
     assert!(!allowed.contains("/work/tree"), "{allowed}");
     // The data directory is denied on top; the network is not mentioned.
-    assert!(profile.ends_with("(deny file-read* file-write*\n  (subpath \"/data/kronn\")\n)\n"));
+    assert!(profile.ends_with(
+        "(deny file-read* file-write*\n  (subpath \"/data/kronn\")\n)\n\
+         (deny file-write-unlink file-clone\n  (literal \"/data\")\n)\n"
+    ));
     assert!(!profile.contains("network"));
 }
 
@@ -181,7 +184,9 @@ fn a_replaced_codex_workspace_write_sandbox_adds_the_worktree_but_not_its_git_di
         .find("(deny file-write*\n  (subpath \"/work/tree/.git\")")
         .expect("the .git dir stays read-only");
     assert!(allow_at < git_at);
-    assert!(profile.ends_with("(subpath \"/data/kronn\")\n)\n"));
+    assert!(profile.ends_with(
+        "(subpath \"/data/kronn\")\n)\n(deny file-write-unlink file-clone\n  (literal \"/data\")\n)\n"
+    ));
 }
 
 #[test]

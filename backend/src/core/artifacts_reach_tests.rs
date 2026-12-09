@@ -166,6 +166,20 @@ fn seatbelt_without_a_grant_only_denies() {
     assert!(!rules.contains("(allow"), "{rules}");
 }
 
+/// KT-2311 — a folder above the root, renamed or cloned, would carry the other
+/// runs out of these rules: each gets the unlink and clone deny, granted or not.
+#[test]
+fn seatbelt_denies_renaming_or_cloning_a_folder_above_the_root() {
+    let (_temp, root) = root_with_two_runs();
+    let above = trust_sandbox::seatbelt_ancestor_rules(std::slice::from_ref(&root));
+    let parent = format!("(literal {})", seatbelt_literal(root.parent().unwrap()));
+    assert!(above.contains(&parent), "{above}");
+    for granted in [Vec::new(), grant(&root.join(OWN))] {
+        let rules = ArtifactsReach::new(root.clone(), &granted).seatbelt_rules();
+        assert!(rules.ends_with(&above), "{rules}");
+    }
+}
+
 #[test]
 fn bubblewrap_covers_the_root_and_binds_the_own_run_back_read_only() {
     let (_temp, root) = root_with_two_runs();

@@ -692,6 +692,7 @@ fn backend_messages_shown_to_a_person_say_vous() {
     }
     // Integration-hold fixes shown in the principal room.
     messages.push(crate::api::orchestration::CHILD_WORKTREE_FIX.to_string());
+    messages.push(crate::api::orchestration::DOCKER_HELD_FIX.to_string());
     let failure =
         |exit_code: Option<i32>, output: &str| crate::api::orchestration::ValidationFailure {
             command: "make test".into(),

@@ -127,6 +127,28 @@ pub fn validations_access(
         .unwrap_or_default())
 }
 
+/// KT-2295 — whether a trust level may open Docker to this project's
+/// validations. Off by default, and for an unknown project.
+pub fn validations_trust_docker(conn: &Connection, project_id: &str) -> Result<bool> {
+    let value: Option<bool> = conn
+        .query_row(
+            "SELECT validations_trust_docker FROM projects WHERE id = ?1",
+            params![project_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value.unwrap_or(false))
+}
+
+/// Returns false when the project does not exist.
+pub fn set_validations_trust_docker(conn: &Connection, project_id: &str, on: bool) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE projects SET validations_trust_docker = ?2 WHERE id = ?1",
+        params![project_id, on],
+    )?;
+    Ok(changed > 0)
+}
+
 /// Returns false when the project does not exist.
 pub fn set_validations_access(
     conn: &Connection,

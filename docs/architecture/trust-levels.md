@@ -169,7 +169,7 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
 | `quick_exec_line` | Trusted | `api::quick_execs::approve_by_trust` (create, update, import by an agent) |
 | `exec_step_line` | Trusted | `api::workflows::approve_exec_steps_by_trust` (agent create/update, bridge and native tools) |
 | `room_scope_read`, `room_scope_plan` | Trusted | `db::discussion_scope::file_request_with_trust` (a request for a registered project; a request already pending for it is decided the same way, as asked, when the owner raised the level after the card was filed) |
-| `validations_docker` | Trusted | `api::orchestration::ValidationReach::of_run` (`widened_by_trust`) |
+| `validations_docker` | Trusted | `api::orchestration::ValidationReach::of_run` (`widened_by_trust`), only in a project whose « Docker for the validations a trust level runs » is on (KT-2295) |
 | `validations_unconfined` | Full | same |
 | `code_write_other_project` | Full | `db::discussion_scope::file_request_with_trust` (a room's `code` request on a registered project, KT-1491: the checkout is opened writable; its credentials stay closed) |
 | `host_access` | Full | **no gate yet** |
@@ -189,10 +189,12 @@ change Kronn itself.**
 
 | | Closed | Open |
 |---|---|---|
-| **Data** | the data directory and `KRONN_BACKUP_DIR` (read and write) | project databases, other repositories, the credentials of other CLIs (`~/.aws`, `gh`) |
-| **Network** | nothing | the whole network, **including the Kronn API port**; Docker (host root) |
+| **Data** | the data directory and `KRONN_BACKUP_DIR` (read and write); the ssh keys of the VM runtimes (KT-2295) | project databases, other repositories, the credentials of other CLIs (`~/.aws`, `gh`) |
+| **Network** | the Unix sockets of the container and VM runtimes: Docker, Podman, containerd, OrbStack, Colima, Lima, Rancher Desktop (KT-2295) | the whole TCP network, **including the Kronn API port** |
 
-The sandbox hides **only the data directory**. It does not close the Kronn API
+The sandbox hides the data directory and, since KT-2295, the runtimes whose
+daemon would mount it into a container (`level_confinement`; an agent launch
+keeps them, see agent-secret-boundary.md §4.6b). It does not close the Kronn API
 port and does not cut the network: the agents' MCP bridge and the owner's Quick
 Exec scripts go through that port, and a level must not make anything that works
 today stop working. The human-only routes are protected by the TOTP proof, not by
@@ -216,16 +218,18 @@ reaches the route and is refused for want of a code (see below).
   a symlinked alias (a linked `$HOME`, a `KRONN_DATA_DIR` through a link) would
   leave the real directory readable. Landlock was not used: it cannot hide one
   directory and keep the rest.
-  [src: file: backend/src/core/trust_sandbox.rs:86-90#seatbelt_profile]
+  [src: file: backend/src/core/trust_sandbox.rs:92-96#seatbelt_profile]
 - What is confined: an Exec step or a Quick Exec a level approved (the
   `approved_by_trust` mark, `workflows::exec_step::confined_for_level`), a
-  validation a level opened to the host (`ValidationReachLaunch::TrustHost`),
-  and a validation a level opened to Docker (`TrustDocker`: the lane sandbox
+  validation a level opened to the host (`ValidationReachLaunch::TrustHost`, the
+  runtimes closed; `TrustHostWithDocker` where the project's setting or a human
+  opened Docker), and a validation a level opened to Docker, only where the
+  project's setting allows it (`TrustDocker`: the lane sandbox
   stays, the data directory is closed to it, and an argument that names the data
   directory or a parent as a volume is refused, `argv_reaches_protected`; every
   source is compared as written **and** with its symlinks resolved, so a worktree
   link to the data directory is caught).
-  [src: file: backend/src/api/orchestration.rs:10072-10095#launch_for_reach]
+  [src: file: backend/src/api/orchestration.rs:10117-10140#launch_for_reach]
 - A human's approval is not marked and runs as before. A mark survives only on the
   very lines a level approved: an edit of the line, or a request that forges the
   mark, drops it (`mark_line_writers`, `update_as_in`).
@@ -265,7 +269,7 @@ panel repeats it, and a raise while the vault is unprotected needs its own
 acknowledgement: the PUT answers 400 unless `acknowledged_vault_unprotected` is
 true, and the panel adds a checkbox for it. The raise still needs the TOTP proof
 when an authenticator is enrolled.
-[src: file: backend/src/core/trust_sandbox.rs:405-412#vault_protection]
+[src: file: backend/src/core/trust_sandbox.rs:658-665#vault_protection]
 
 ## Raising a level needs a proof an agent cannot produce
 
@@ -799,7 +803,11 @@ naming the global setting with a link to `/config#settings-trust`.
   `a_docker_volume_written_with_a_tilde_a_variable_or_a_relative_link_is_caught`,
   `a_docker_volume_that_reaches_the_data_dir_through_a_symlink_is_caught`,
   `a_docker_argument_that_names_the_data_dir_or_a_parent_is_caught` (glued forms),
-  `a_docker_volume_glued_to_a_group_of_short_flags_is_caught`.
+  `a_docker_volume_glued_to_a_group_of_short_flags_is_caught`. This guard only
+  matters where Docker is open to a level's validation: the project's « Docker
+  for the validations a trust level runs » setting, off by default, or a human
+  who opened it. Elsewhere the runtime sockets are closed (KT-2295), so neither a
+  script nor a compose file reaches the daemon.
 - On macOS the encryption key also has a keychain copy; the sandbox does not
   block the keychain (it would break `gh`), the OS asks for approval instead.
 - With the vault protection unavailable or off, a level-granted command can read

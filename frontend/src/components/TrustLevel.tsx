@@ -89,10 +89,11 @@ const levelLabel = (t: (key: string) => string, level: TrustLevel) => t(`trust.l
 
 /** What stays reachable by what a level approves (it is the owner's machine). */
 const REACHABLE = [
-  'projectDatabases', 'network', 'kronnApi', 'docker', 'otherRepositories', 'cliCredentials',
+  'projectDatabases', 'network', 'kronnApi', 'otherRepositories', 'cliCredentials',
 ] as const;
-/** What the OS sandbox closes to every command a level approves. */
-const CLOSED = ['kronnData'] as const;
+/** What the OS sandbox closes to every command a level approves (KT-2295: the
+ *  container and VM runtimes too, unless a project reopens Docker). */
+const CLOSED = ['kronnData', 'runtimes'] as const;
 
 /** The sentence naming the missing vault protection, or null when it holds. */
 const vaultGap = (t: (key: string, ...args: string[]) => string, sandbox: TrustOverview['sandbox']) => {

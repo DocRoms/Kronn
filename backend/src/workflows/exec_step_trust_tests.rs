@@ -32,6 +32,37 @@ fn only_a_step_a_level_approved_is_wrapped_in_the_sandbox() {
     assert!(launch.len() > 3, "the sandbox's own arguments come first");
 }
 
+/// KT-2295 — an Exec step and a Quick Exec line a level approved lose the
+/// container and VM runtimes, always: no project setting reopens them (the
+/// wrap reads none), unlike a validation's.
+#[test]
+#[serial]
+fn a_level_approved_step_or_quick_exec_line_never_reaches_a_runtime_socket() {
+    use crate::core::trust_sandbox::{
+        bubblewrap_args_closing, protected_dirs, runtime_channels, seatbelt_profile_closing,
+    };
+    let args = vec!["s3".to_string()];
+    let (_, step_launch) = confined_for_level(&step("aws", &["s3"], true), "aws", &args);
+    let (_, line_launch) =
+        confined_quick_exec_line(&step("aws", &["s3"], true), "aws", &args).unwrap();
+    let closed = match Mechanism::of_host().unwrap() {
+        Mechanism::Seatbelt => vec![
+            "-p".to_string(),
+            seatbelt_profile_closing(&protected_dirs(), &runtime_channels()),
+        ],
+        Mechanism::Bubblewrap => bubblewrap_args_closing(&protected_dirs(), &runtime_channels()),
+    };
+    for launch in [&step_launch, &line_launch] {
+        assert_eq!(launch[..closed.len()], closed[..]);
+        assert_eq!(&launch[closed.len()..], ["aws", "s3"]);
+    }
+    if Mechanism::of_host() == Some(Mechanism::Seatbelt) {
+        assert!(
+            step_launch[1].contains("(remote unix-socket (path-literal \"/var/run/docker.sock\"))")
+        );
+    }
+}
+
 fn run_touch(marker: &std::path::Path, dir: &std::path::Path) -> StepOutcome {
     let step = step("touch", &[marker.to_str().unwrap()], true);
     tokio::runtime::Builder::new_current_thread()
