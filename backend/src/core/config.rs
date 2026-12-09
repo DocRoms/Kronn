@@ -24,10 +24,24 @@ pub fn config_dir() -> Result<PathBuf> {
     // merely lives under `deps/` keeps the real directory.
     if crate::core::test_mode::on() || MARKED_TEST_BINARY.load(std::sync::atomic::Ordering::SeqCst)
     {
-        return Ok(std::env::temp_dir().join(format!("kronn-test-data-{}", std::process::id())));
+        return Ok(test_data_dir());
     }
 
     default_config_dir().context("Cannot determine config directory")
+}
+
+/// A test process's own data directory. A pid alone is reused across runs, and
+/// an earlier process's leftovers would be read as this one's (KT-2306).
+pub fn test_data_dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_nanos())
+            .unwrap_or_default();
+        std::env::temp_dir().join(format!("kronn-test-data-{}-{started}", std::process::id()))
+    })
+    .clone()
 }
 
 /// The platform data directory an instance uses when `KRONN_DATA_DIR` is unset.
@@ -1927,9 +1941,12 @@ full_access = true
         if let Some(value) = previous {
             crate::core::child_env::set_var("KRONN_DATA_DIR", value);
         }
-        assert_eq!(
-            dir.unwrap(),
-            std::env::temp_dir().join(format!("kronn-test-data-{}", std::process::id()))
+        let dir = dir.unwrap();
+        assert_eq!(dir, test_data_dir());
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with(&format!("kronn-test-data-{}-", std::process::id())),
+            "{name}"
         );
     }
 
