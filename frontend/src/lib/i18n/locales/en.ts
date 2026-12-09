@@ -910,6 +910,7 @@ const en: TranslationDict = {
   'projects.repositoryResources.banner.writeDisabled.reason.kronn_path_is_file': 'A file named kronn sits at the repository root: the kronn/ folder cannot be created.',
   'projects.repositoryResources.banner.writeDisabled.reason.repository_read_only': 'The repository is read-only.',
   'projects.repositoryResources.banner.writeDisabled.reason.repository_unreadable': 'The repository folder cannot be found or read.',
+  'projects.repositoryResources.banner.writeDisabled.reason.repository_outside_mounts': 'Kronn only reads this repository: it sits outside the folders Docker mounts for writing. To publish into it, move it into your repositories folder, or add its parent folder to KRONN_EXTRA_REPOS (read when Kronn starts) and restart Kronn.',
   'projects.repositoryResources.transfer.selection.one': '{0} selected item',
   'projects.repositoryResources.transfer.selection.other': '{0} selected items',
   'projects.repositoryResources.transfer.pickPath': 'Which file?',

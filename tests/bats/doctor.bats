@@ -23,6 +23,17 @@ teardown() {
     assert_success
 }
 
+@test "_path_under_root sees a project under a symlinked home as inside its real root" {
+    mkdir -p "$TEST_TMPDIR/data/u/Repositories/x" "$TEST_TMPDIR/data/u/other"
+    ln -s "$TEST_TMPDIR/data/u" "$TEST_TMPDIR/home-u"
+    local root
+    root=$(cd "$TEST_TMPDIR/data/u/Repositories" && pwd -P)
+    run _path_under_root "$TEST_TMPDIR/home-u/Repositories/x" "$root"
+    assert_success
+    run _path_under_root "$TEST_TMPDIR/home-u/other" "$root"
+    assert_failure
+}
+
 @test "doctor reports a visible read-only project and missing secrets together" {
     local primary="$TEST_TMPDIR/repos"
     local outside="$TEST_TMPDIR/Acme_Front"

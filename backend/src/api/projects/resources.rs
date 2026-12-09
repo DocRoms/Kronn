@@ -1268,7 +1268,7 @@ pub async fn repository_resources(
             // read: the rows of the other projects are not touched at all.
             let seeds = project_seeds(conn, &project_id)?;
 
-            let root = PathBuf::from(&project.path);
+            let root = crate::core::scanner::resolve_host_path(&project.path);
             let side_effects = crate::core::repository_resources::publish_side_effect_paths(&root);
             let dates = crate::core::repository_resources::RepositoryFileDates::read(
                 &root,
@@ -1531,7 +1531,10 @@ pub async fn repository_resources(
             resources.sort_by_key(|resource| resource.name.to_lowercase());
             link_resources(&mut resources, &link_sources);
             let (can_write_repository, can_write_repository_reason) =
-                crate::core::repository_resources::can_write_repository(&root);
+                crate::core::repository_resources::can_write_project_repository(
+                    &project.path,
+                    &root,
+                );
             let uncommitted_managed_paths =
                 crate::core::repository_resources::uncommitted_managed_paths(
                     &root,
@@ -1745,7 +1748,7 @@ pub async fn repository_resource_comparison(
                 return Ok(None);
             };
             let project_key = crate::db::resource_identities::project_key(conn, Some(&project_id))?;
-            let root = PathBuf::from(&project.path);
+            let root = crate::core::scanner::resolve_host_path(&project.path);
             let lock =
                 crate::core::repository_resources::load_lock(&root).map_err(anyhow::Error::msg)?;
             if query.kind == ProjectRepositoryResourceKind::Skill {
@@ -2257,6 +2260,13 @@ fn publish_one(
 ) -> anyhow::Result<ProjectRepositoryResourceMutation> {
     let project = crate::db::projects::get_project(conn, project_id)?
         .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
+    let root = crate::core::scanner::resolve_host_path(&project.path);
+    // Refused before any write: a read-only mount would fail mid-publish.
+    if let (false, reason) =
+        crate::core::repository_resources::can_write_project_repository(&project.path, &root)
+    {
+        anyhow::bail!("Kronn cannot write into this repository ({reason:?})");
+    }
     let project_key = crate::db::resource_identities::project_key(conn, Some(project_id))?;
     let identity = crate::db::resource_identities::find_by_target(
         conn,
@@ -2318,7 +2328,7 @@ fn publish_one(
     let rendered =
         render_database_resource(conn, request.kind, &request.id, &slug, skill_updated_at)?;
     let entry = crate::core::repository_resources::publish(
-        Path::new(&project.path),
+        &root,
         &project_key,
         rendered,
         request.overwrite_repository_changes,
@@ -2405,7 +2415,8 @@ pub async fn import_repository_resource(
             let project = crate::db::projects::get_project(conn, &project_id)?
                 .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
             let project_key = crate::db::resource_identities::project_key(conn, Some(&project_id))?;
-            let root = Path::new(&project.path);
+            let root = crate::core::scanner::resolve_host_path(&project.path);
+            let root = root.as_path();
             let lock = crate::core::repository_resources::load_lock(root)
                 .map_err(anyhow::Error::msg)?
                 .ok_or_else(|| anyhow::anyhow!("kronn/kronn.lock not found"))?;
@@ -2606,7 +2617,8 @@ pub async fn use_native_skill(
         .with_conn(move |conn| {
             let project = crate::db::projects::get_project(conn, &project_id)?
                 .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
-            let root = Path::new(&project.path);
+            let root = crate::core::scanner::resolve_host_path(&project.path);
+            let root = root.as_path();
             let (slug, skill) = read_native_skill(root, &request.relative_path)?;
             crate::db::project_skill_references::upsert(
                 conn,
@@ -2652,7 +2664,8 @@ pub async fn copy_native_skill(
         .with_conn(move |conn| {
             let project = crate::db::projects::get_project(conn, &project_id)?
                 .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
-            let root = Path::new(&project.path);
+            let root = crate::core::scanner::resolve_host_path(&project.path);
+            let root = root.as_path();
             let (slug, skill) = read_native_skill(root, &request.relative_path)?;
             let project_key = crate::db::resource_identities::project_key(conn, Some(&project_id))?;
             let existing_id = crate::db::resource_identities::lookup(
@@ -3331,6 +3344,91 @@ mod tests {
             .0
             .data
             .expect("listing succeeds")
+    }
+
+    /// #942 — in Docker a repository outside the read-write mounts is seen only
+    /// through the read-only host home: the panel reads it there.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_repository_seen_only_through_the_host_home_mount_lists_its_resources() {
+        let state = test_state();
+        let mount = tempfile::tempdir().unwrap();
+        write_native_skill(
+            &mount.path().join("my_repo"),
+            ".agents/skills",
+            "review",
+            "Review",
+            "Body.",
+        );
+        /// Puts the process back as it was, a failed assertion included.
+        struct Restore([(&'static str, Option<std::ffi::OsString>); 3]);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                crate::core::scanner::test_host_home_mount::set(None);
+                crate::core::scanner::test_host_home_mount::set_mount_table(None);
+                for (name, value) in &self.0 {
+                    match value {
+                        Some(value) => crate::core::child_env::set_var(name, value),
+                        None => crate::core::child_env::remove_var(name),
+                    }
+                }
+            }
+        }
+        let _restore = Restore(
+            ["KRONN_HOST_HOME", "KRONN_IN_DOCKER", "KRONN_REPOS_DIR"]
+                .map(|name| (name, crate::core::child_env::var_os(name))),
+        );
+        crate::core::child_env::set_var("KRONN_HOST_HOME", "/home/someone");
+        // Docker, with the read-write repositories mounted elsewhere.
+        crate::core::child_env::set_var("KRONN_IN_DOCKER", "1");
+        crate::core::child_env::set_var("KRONN_REPOS_DIR", "/home/someone/repositories");
+        crate::core::scanner::test_host_home_mount::set(Some(mount.path()));
+        // The host home is a read-only bind; the declared repositories folder
+        // is mounted elsewhere.
+        let home = mount.path().canonicalize().unwrap();
+        crate::core::scanner::test_host_home_mount::set_mount_table(Some(format!(
+            "1 0 0:1 / / rw - overlay overlay rw\n2 1 0:2 /home/someone {} ro - ext4 /dev/sda1 rw\n",
+            home.display()
+        )));
+        // The project as registered: its host path, absent in the container.
+        let project = mk_project("p-host", Path::new("/home/someone/my_repo"));
+        seed_project(&state, project).await;
+
+        let listed = list_resources(&state, "p-host").await;
+        // A publish is refused before it writes anything.
+        let published = state
+            .db
+            .with_conn(|conn| {
+                Ok(publish_one(
+                    conn,
+                    "p-host",
+                    PublishProjectRepositoryResourceRequest {
+                        kind: ProjectRepositoryResourceKind::Workflow,
+                        id: "any".into(),
+                        overwrite_repository_changes: false,
+                    },
+                )
+                .map(|_| ())
+                .map_err(|error| error.to_string()))
+            })
+            .await
+            .unwrap();
+
+        let roots: Vec<_> = listed
+            .skill_roots
+            .iter()
+            .map(|root| root.path.as_str())
+            .collect();
+        assert_eq!(roots, vec![".agents/skills"], "{listed:?}");
+        // Read-only for Kronn, and said so: not « unreadable », not writable.
+        assert!(!listed.can_write_repository);
+        assert_eq!(
+            listed.can_write_repository_reason,
+            Some(crate::models::RepositoryWriteBlocker::RepositoryOutsideMounts),
+        );
+        let refused = published.unwrap_err();
+        assert!(refused.contains("RepositoryOutsideMounts"), "{refused}");
+        assert!(!mount.path().join("my_repo/kronn").exists());
     }
 
     #[tokio::test]

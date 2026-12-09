@@ -910,6 +910,7 @@ const fr: TranslationDict = {
   'projects.repositoryResources.banner.writeDisabled.reason.kronn_path_is_file': 'Un fichier kronn occupe la racine du dépôt : le dossier kronn/ ne peut pas être créé.',
   'projects.repositoryResources.banner.writeDisabled.reason.repository_read_only': 'Le dépôt est en lecture seule.',
   'projects.repositoryResources.banner.writeDisabled.reason.repository_unreadable': 'Le dossier du dépôt est introuvable ou illisible.',
+  'projects.repositoryResources.banner.writeDisabled.reason.repository_outside_mounts': 'Kronn ne fait que lire ce dépôt : il se trouve hors des dossiers que Docker monte en écriture. Pour y publier, déplacez-le dans votre dossier de dépôts, ou ajoutez son dossier parent à KRONN_EXTRA_REPOS (lu au démarrage de Kronn) puis redémarrez Kronn.',
   'projects.repositoryResources.transfer.selection.one': '{0} élément sélectionné',
   'projects.repositoryResources.transfer.selection.other': '{0} éléments sélectionnés',
   'projects.repositoryResources.transfer.pickPath': 'Quel fichier ?',

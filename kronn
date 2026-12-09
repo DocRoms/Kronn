@@ -780,7 +780,13 @@ _kronn_env_value() {
 
 _path_under_root() {
     local path="${1%/}" root="${2%/}"
-    [[ "$path" == "$root" || "$path" == "$root"/* ]]
+    # Resolved spellings too: a symlinked home stores projects under /home/u
+    # while the repositories folder was declared as /data/u/Repositories.
+    local real_path real_root
+    real_path=$(cd -- "$path" 2>/dev/null && pwd -P) || real_path="$path"
+    real_root=$(cd -- "$root" 2>/dev/null && pwd -P) || real_root="$root"
+    [[ "$path" == "$root" || "$path" == "$root"/* ||
+        "$real_path" == "$real_root" || "$real_path" == "$real_root"/* ]]
 }
 
 _doctor_project_paths() {

@@ -1283,6 +1283,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
       ['kronn_path_is_file'],
       ['repository_read_only'],
       ['repository_unreadable'],
+      ['repository_outside_mounts'],
     ] as const)('words %s from its code, never from a raw error', async reason => {
       await show(listing({ can_write_repository: false, can_write_repository_reason: reason }));
 

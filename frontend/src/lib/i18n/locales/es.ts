@@ -910,6 +910,7 @@ const es: TranslationDict = {
   'projects.repositoryResources.banner.writeDisabled.reason.kronn_path_is_file': 'Un archivo llamado kronn ocupa la raíz del repositorio: no se puede crear la carpeta kronn/.',
   'projects.repositoryResources.banner.writeDisabled.reason.repository_read_only': 'El repositorio es de solo lectura.',
   'projects.repositoryResources.banner.writeDisabled.reason.repository_unreadable': 'No se encuentra o no se puede leer la carpeta del repositorio.',
+  'projects.repositoryResources.banner.writeDisabled.reason.repository_outside_mounts': 'Kronn solo lee este repositorio: está fuera de las carpetas que Docker monta con escritura. Para publicar en él, muévalo a su carpeta de repositorios, o añada su carpeta padre a KRONN_EXTRA_REPOS (se lee al iniciar Kronn) y reinicie Kronn.',
   'projects.repositoryResources.transfer.selection.one': '{0} elemento seleccionado',
   'projects.repositoryResources.transfer.selection.other': '{0} elementos seleccionados',
   'projects.repositoryResources.transfer.pickPath': '¿Qué archivo?',

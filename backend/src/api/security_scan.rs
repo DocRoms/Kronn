@@ -941,7 +941,8 @@ fn all_skill_statuses((projects, references): SkillSources) -> Vec<SkillSecurity
     let mut statuses: Vec<SkillSecurityStatus> = skills.iter().map(catalog_skill_status).collect();
     let catalog = crate::core::repository_skills::catalog_ids_by_slug_of(&skills);
     for project in projects {
-        let root = Path::new(&project.path);
+        let root = crate::core::scanner::resolve_host_path(&project.path);
+        let root = root.as_path();
         let used = crate::core::repository_skills::project_used_skills(
             &project.id,
             root,
