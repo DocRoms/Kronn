@@ -123,7 +123,17 @@ fn ensure_bare(dir: &Path) -> Result<(), String> {
             String::from_utf8_lossy(&init.stderr).trim()
         ));
     }
-    match std::fs::rename(&staging, dir) {
+    let mut result = std::fs::rename(&staging, dir);
+    if result.is_err() && dir.is_dir() && !dir.join("HEAD").is_file() {
+        // KT-2306 — a mirror without HEAD is a broken cache (a temp cleaner
+        // empties files and keeps folders): set it aside, then publish ours.
+        let broken = staging.with_extension("broken");
+        if std::fs::rename(dir, &broken).is_ok() {
+            let _ = std::fs::remove_dir_all(&broken);
+        }
+        result = std::fs::rename(&staging, dir);
+    }
+    match result {
         Ok(()) => Ok(()),
         // Another process published `dir` first: its repository is as good as ours.
         Err(_) if dir.join("HEAD").is_file() => {
@@ -350,6 +360,25 @@ mod tests {
             ],
         );
         git(dir, &["rev-parse", "HEAD"])
+    }
+
+    #[test]
+    fn a_mirror_emptied_of_its_files_is_rebuilt() {
+        let data = tempfile::tempdir().unwrap();
+        let scan = scan_dir(data.path());
+        // What a temp cleaner leaves of a repository: its folders, no file.
+        for folder in ["hooks", "info", "objects/info", "objects/pack"] {
+            std::fs::create_dir_all(scan.join(folder)).unwrap();
+        }
+        ensure_bare(&scan).unwrap();
+        assert!(scan.join("HEAD").is_file());
+        git(&scan, &["rev-parse", "--is-bare-repository"]);
+        let leftovers: Vec<_> = std::fs::read_dir(scan.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".init-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 
     /// A work repository with one commit on `main` and a bare "remote" cloned

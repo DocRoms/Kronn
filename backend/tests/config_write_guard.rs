@@ -26,9 +26,7 @@ fn an_integration_binary_never_reads_the_real_data_directory() {
         kronn::core::child_env::set_var("KRONN_DATA_DIR", value);
     }
     let dir = dir.unwrap();
-    assert_eq!(
-        dir,
-        std::env::temp_dir().join(format!("kronn-test-data-{}", std::process::id()))
-    );
+    assert_eq!(dir, kronn::core::config::test_data_dir());
+    assert!(dir.starts_with(std::env::temp_dir()));
     assert_ne!(Some(dir), kronn::core::config::default_config_dir());
 }
