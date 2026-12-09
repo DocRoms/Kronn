@@ -4210,6 +4210,55 @@ pub fn native_launch_reach(
     }
 }
 
+/// KT-2300 — the read policy a launch gives its room: which one holds the
+/// projects the room opens. Every agent the room plan opens a checkout for
+/// must land on a policy that takes it (`room_launch_matrix_test`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoomReadPolicy {
+    /// Claude Code in its OS sandbox: the room's checkouts inside it.
+    ClaudeSandbox,
+    /// Codex under Kronn's workspace-write profile (KT-2103).
+    CodexProfile,
+    /// A native runtime held to the roots of Kronn's permission broker.
+    Broker,
+    /// An HTTP agent: its file tools rebuild the room's roots at each call (KT-2297).
+    HttpTools,
+    /// Claude Code's directory rules; refuses any other agent.
+    ClaudeRules,
+    /// No project opened, nothing to hold.
+    Unopened,
+}
+
+pub fn room_read_policy(
+    agent: &AgentType,
+    task_worker: bool,
+    access: Option<&crate::core::access::EffectiveAccess>,
+    has_checkouts: bool,
+) -> RoomReadPolicy {
+    use crate::core::access::Confinement;
+    let confinement = access.map(|access| access.confinement);
+    if *agent == AgentType::ClaudeCode
+        && !task_worker
+        && confinement == Some(Confinement::ClaudeSandbox)
+    {
+        RoomReadPolicy::ClaudeSandbox
+    } else if codex_room_confined(agent, task_worker, access) {
+        RoomReadPolicy::CodexProfile
+    } else if requires_explicit_full_access(agent)
+        && !task_worker
+        // No access decision: the session's own project only, as before KT-2103.
+        && matches!(confinement, Some(Confinement::Broker | Confinement::None))
+    {
+        RoomReadPolicy::Broker
+    } else if !has_checkouts {
+        RoomReadPolicy::Unopened
+    } else if is_http_chat_agent(agent) {
+        RoomReadPolicy::HttpTools
+    } else {
+        RoomReadPolicy::ClaudeRules
+    }
+}
+
 /// KT-2103 — whether a launch is a Codex room turn carried by Kronn's
 /// workspace-write profile: the access decision says so, and it is no task worker.
 pub fn codex_room_confined(
@@ -4446,29 +4495,15 @@ pub async fn start_agent_classified(
             "read_only_repos is a workflow Agent policy, not a task-worker override",
         ));
     }
-    let confined_room = *config.agent_type == AgentType::ClaudeCode
-        && config.task_worker_context.is_none()
-        && config.access.is_some_and(|access| {
-            access.confinement == crate::core::access::Confinement::ClaudeSandbox
-        });
-    // KT-2103 — a Codex room launch confined by Kronn's profile: the room's own
-    // repository and the opened `code` projects are written inside it.
-    let confined_codex = codex_room_confined(
+    let policy = room_read_policy(
         config.agent_type,
         config.task_worker_context.is_some(),
         config.access,
+        !config.room_checkouts.is_empty(),
     );
-    // KT-2103 — a native runtime is limited by Kronn's permission broker to the
-    // roots its access level opens; `None` for a launch with no access decision
-    // (the session's own project only, as before).
-    let native_room = native
-        && config.task_worker_context.is_none()
-        && config.access.is_some_and(|access| {
-            matches!(
-                access.confinement,
-                crate::core::access::Confinement::Broker | crate::core::access::Confinement::None
-            )
-        });
+    let confined_room = policy == RoomReadPolicy::ClaudeSandbox;
+    let confined_codex = policy == RoomReadPolicy::CodexProfile;
+    let native_room = policy == RoomReadPolicy::Broker;
     let broker_roots = if native_room {
         let unlimited = config
             .access
@@ -4574,13 +4609,7 @@ pub async fn start_agent_classified(
             .map_err(|error| format!("room policy resolution failed: {error}"))?
             .map_err(StartFailure::refused)?,
         )
-    } else if !config.room_checkouts.is_empty()
-        && !confined_codex
-        && !native_room
-        // KT-2297 — an HTTP agent spawns no process to confine: its file tools
-        // rebuild the room's roots at each call (`agent_tools::http_roots`).
-        && !is_http_chat_agent(config.agent_type)
-    {
+    } else if policy == RoomReadPolicy::ClaudeRules {
         if has_read_only_paths {
             return Err(StartFailure::refused(
                 "room checkouts and read_only_repos are separate read policies",

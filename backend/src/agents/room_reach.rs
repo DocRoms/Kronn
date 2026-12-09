@@ -644,6 +644,31 @@ pub struct HttpRoomAccess {
     pub registered: Option<Vec<std::path::PathBuf>>,
 }
 
+/// KT-2300 — what a room launch's plan reads from its own project's
+/// confinement: Accès complet, and whether Kronn's profile or broker carries
+/// the opened checkouts (the rule `plan_with` opens them by).
+pub fn launch_flags(confinement: crate::core::access::Confinement) -> (bool, bool) {
+    use crate::core::access::Confinement;
+    (
+        confinement == Confinement::None,
+        matches!(
+            confinement,
+            Confinement::KronnCodexProfile | Confinement::Broker
+        ),
+    )
+}
+
+/// The plan an HTTP agent's file tools follow: Kronn's own tools carry the
+/// launch, as a broker does for a native one.
+pub fn http_plan(
+    agent: &crate::models::AgentType,
+    work_dir: &std::path::Path,
+    every_project: bool,
+    reach: RoomReach,
+) -> RoomReachPlan {
+    plan_with(agent, Some(work_dir), every_project, true, reach)
+}
+
 /// The access of an HTTP agent's turn in `discussion_id`, whose own repository is
 /// `work_dir`. `None` where no level applies: no project, or a task worker room.
 pub fn http_room_access(
@@ -680,8 +705,7 @@ pub fn http_room_access(
     let every = crate::core::access_launch::discussion_access(agent, level.clone(), false, &[own])
         .every_project;
     let reach = crate::db::discussion_scope::room_reach(conn, discussion_id)?;
-    // `true`: Kronn's own tools carry the launch, as a broker does for a native one.
-    let plan = plan_with(agent, Some(work_dir), every, true, reach);
+    let plan = http_plan(agent, work_dir, every, reach);
     let access = crate::core::access_launch::discussion_access(
         agent,
         level,
@@ -3700,3 +3724,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, unix))] // check_platform refuses Windows: room checkouts open only on macOS and Linux
+#[path = "room_launch_matrix_test.rs"]
+mod room_launch_matrix_test;

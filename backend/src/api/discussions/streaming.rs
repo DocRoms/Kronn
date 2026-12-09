@@ -4650,19 +4650,14 @@ pub(super) async fn make_agent_stream_inner(
     // No decision: a failed read is Standard, and a native agent's switch is only
     // its enable, never Accès complet.
     let full_access = match (own_confinement, levelless_full) {
-        (Some(confinement), _) => confinement == crate::core::access::Confinement::None,
+        (Some(confinement), _) => crate::agents::room_reach::launch_flags(confinement).0,
         (None, Some(lifted)) => lifted,
         (None, None) if level_unread || native_agent => false,
         (None, None) => full_access,
     };
     // Kronn's Codex profile, or a native agent held to the broker's roots.
-    let codex_confined = matches!(
-        own_confinement,
-        Some(
-            crate::core::access::Confinement::KronnCodexProfile
-                | crate::core::access::Confinement::Broker
-        )
-    );
+    let codex_confined = own_confinement
+        .is_some_and(|confinement| crate::agents::room_reach::launch_flags(confinement).1);
     // KT-2103 — an HTTP agent's file tools follow the room's access too: the same
     // decision the executor reads at each call.
     let http_room_plan = if runner::is_http_chat_agent(&agent_type)
