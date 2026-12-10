@@ -8482,12 +8482,13 @@ async fn orchestrator_return_resume_route_authenticates_and_replays_exact_rotati
     let task_reference = state.db.with_conn(move |conn| {
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
-            "INSERT INTO discussions(id, title, created_at, updated_at) VALUES ('return-http-parent', 'return', ?1, ?1)",
-            [&now],
-        )?;
-        conn.execute(
             "INSERT INTO projects(id, name, path, created_at, updated_at) VALUES ('return-http-project', 'return', ?1, ?2, ?2)",
             rusqlite::params![repo_path, now],
+        )?;
+        // The principal room works in its task's project (KT-2352).
+        conn.execute(
+            "INSERT INTO discussions(id, title, project_id, created_at, updated_at) VALUES ('return-http-parent', 'return', 'return-http-project', ?1, ?1)",
+            [&now],
         )?;
         conn.execute(
             "INSERT INTO discussion_sessions(id, disc_id, agent_type, session_id, role, status, joined_at, resume_token_hash) \

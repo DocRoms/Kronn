@@ -6765,3 +6765,184 @@ async fn a_cited_workflow_the_token_sees_but_that_names_a_config_it_does_not_is_
     assert_eq!(status, 200, "{file}");
     assert_eq!(file["referenced_workflows"][0]["id"], CALLS, "{file}");
 }
+
+async fn grant_room_a(
+    db: &Arc<kronn::db::Database>,
+    access: kronn::models::discussion_scope::ScopeAccess,
+) {
+    db.with_conn(move |conn| {
+        kronn::db::discussion_scope::grant(
+            conn,
+            "room-a",
+            Some("p2"),
+            access,
+            kronn::models::discussion_scope::ScopeGrantSource::Link,
+            "romu",
+        )
+    })
+    .await
+    .unwrap();
+}
+
+fn refused_by_the_bridge(status: u16, response: &Value) -> bool {
+    status == 403 && response.to_string().contains("token")
+}
+
+/// KT-2352 — a room launches a task worker on another project only through a
+/// code grant on it: a plan grant plans its tasks, never runs them.
+#[tokio::test]
+async fn a_room_launches_another_project_s_task_only_with_a_code_grant() {
+    use kronn::models::discussion_scope::ScopeAccess;
+    let (app, _repos, db) = fixture_with_db().await;
+    let agent = bridge_for("room-a");
+    let launch = |app: Router, token: String| async move {
+        call(
+            &app,
+            "POST",
+            "/api/orchestration/tool/launch",
+            Some(&token),
+            Some(json!({"task_id": "task-b", "parent_discussion_id": "room-a"})),
+        )
+        .await
+    };
+    let (status, response) = launch(app.clone(), agent.value().to_owned()).await;
+    assert_eq!(status, 403, "no grant: {response}");
+    grant_room_a(&db, ScopeAccess::Plan).await;
+    let (status, response) = launch(app.clone(), agent.value().to_owned()).await;
+    assert_eq!(status, 403, "a plan grant: {response}");
+    grant_room_a(&db, ScopeAccess::Code).await;
+    let (status, response) = launch(app.clone(), agent.value().to_owned()).await;
+    assert_ne!(status, 403, "a code grant reaches the launch: {response}");
+
+    // Only the launch: the grant opens no other effect on the project.
+    let (status, response) = call(
+        &app,
+        "POST",
+        "/api/quick-execs/qe-b/run",
+        Some(agent.value()),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 403, "{response}");
+    // A task worker of the room takes none of its grants.
+    let worker = mint(BridgeScope {
+        discussion_ids: vec!["room-a".into()],
+        task_execution_id: Some("exec-a".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let (status, response) = launch(app.clone(), worker.value().to_owned()).await;
+    assert_eq!(status, 403, "{response}");
+}
+
+/// KT-2352 — a worker launched on project B from a room of project A is bound
+/// by its own worker room (B): its execution resides with the room (A), which
+/// would otherwise make every call of its token a project conflict.
+#[tokio::test]
+async fn a_worker_on_a_granted_project_is_bound_by_its_own_room() {
+    let (app, _repos, db) = fixture_with_db().await;
+    db.with_conn(|conn| {
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO discussions(id, title, project_id, created_at, updated_at) \
+             VALUES ('worker-b', 'worker-b', 'p2', ?1, ?1)",
+            [&now],
+        )?;
+        conn.execute(
+            "INSERT INTO planning_tasks(id, task_number, title, created_at, updated_at) \
+             VALUES ('task-x', 9010, 'task-x', ?1, ?1)",
+            [&now],
+        )?;
+        conn.execute(
+            "INSERT INTO planning_task_projects(task_id, project_id) VALUES ('task-x', 'p2')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO orchestration_runs(id, discussion_id, project_id, created_at, updated_at) \
+             VALUES ('orch-x', 'room-a', 'p2', ?1, ?1)",
+            [&now],
+        )?;
+        conn.execute(
+            "INSERT INTO task_executions(id, orchestration_run_id, task_id, parent_discussion_id, \
+             sub_discussion_id, created_at, updated_at) \
+             VALUES ('exec-x', 'orch-x', 'task-x', 'room-a', 'worker-b', ?1, ?1)",
+            [&now],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let worker = mint(BridgeScope {
+        discussion_ids: vec!["worker-b".into()],
+        task_execution_id: Some("exec-x".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/planning/tasks/task-b",
+        Some(worker.value()),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "its own project's task: {response}");
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/planning/tasks/task-a",
+        Some(worker.value()),
+        None,
+    )
+    .await;
+    assert_eq!(status, 403, "never the room's project: {response}");
+
+    // The exemption is the worker's own execution only: a room of B naming
+    // an execution of A is still a conflict.
+    let foreign = mint(BridgeScope {
+        discussion_ids: vec!["room-b".into()],
+        task_execution_id: Some("exec-a".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/planning/tasks/task-b",
+        Some(foreign.value()),
+        None,
+    )
+    .await;
+    assert!(
+        refused_by_the_bridge(status, &response) || status == 401,
+        "{status} {response}"
+    );
+    // A worker room moved out of the run's project binds nothing through it.
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE discussions SET project_id = NULL WHERE id = 'worker-b'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let moved = mint(BridgeScope {
+        discussion_ids: vec!["worker-b".into()],
+        task_execution_id: Some("exec-x".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/planning/tasks/task-x",
+        Some(moved.value()),
+        None,
+    )
+    .await;
+    assert!(
+        refused_by_the_bridge(status, &response) || status == 401,
+        "{status} {response}"
+    );
+}

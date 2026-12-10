@@ -2100,6 +2100,20 @@ fn effect_allowed(
     if reach.granted.full {
         return true;
     }
+    // KT-2352 — a code grant is the human's word that the room may change the
+    // project: the room launches a task worker there, which runs as that
+    // project's worker. Only the launch, and only a task of granted projects.
+    if route.pattern == "/api/orchestration/tool/launch" && kind == Kind::Task {
+        if let (Residence::Projects(projects), Some(own)) = (place, bound) {
+            if !projects.is_empty()
+                && projects
+                    .iter()
+                    .all(|project| project == own || reach.granted.code.contains(project))
+            {
+                return true;
+            }
+        }
+    }
     if let Some(project) = bound {
         if matches!(
             place,
@@ -2568,6 +2582,12 @@ pub fn resolve_scope_project(
         (Kind::Run, scope.workflow_run_id.as_deref()),
     ] {
         let Some(id) = id else { continue };
+        // KT-2352 — a worker on a project its room holds a code grant on is
+        // bound by its own discussion (the task's project); its execution
+        // resides with the principal room, in another project.
+        if kind == Kind::Execution && worker_owns_its_execution(conn, scope, id)? {
+            continue;
+        }
         match residence(conn, kind, id)? {
             Some(Residence::Projects(projects)) if projects.len() == 1 => {
                 seen.push(projects.into_iter().next());
@@ -2583,6 +2603,43 @@ pub fn resolve_scope_project(
         return Ok(ScopeBinding::Conflict);
     }
     Ok(ScopeBinding::Bound(first))
+}
+
+/// Whether `execution_id` is the execution whose worker discussion the scope
+/// owns: that discussion, not the principal room, gives the worker its project.
+fn worker_owns_its_execution(
+    conn: &rusqlite::Connection,
+    scope: &BridgeScope,
+    execution_id: &str,
+) -> anyhow::Result<bool> {
+    let Some(execution) =
+        (crate::core::uplink::required::<crate::core::uplink::TaskExecutionLookup>()?.0)(
+            conn,
+            execution_id,
+            crate::core::uplink::ExecutionOf::Reference,
+        )?
+    else {
+        return Ok(false);
+    };
+    let Some(child) = execution
+        .sub_discussion_id
+        .as_ref()
+        .filter(|child| execution.id == execution_id && scope.discussion_ids.contains(child))
+    else {
+        return Ok(false);
+    };
+    // Only while the worker room still sits in the run's project: a room moved
+    // elsewhere binds nothing through this exemption.
+    use rusqlite::OptionalExtension;
+    let same: Option<bool> = conn
+        .query_row(
+            "SELECT COALESCE(d.project_id = r.project_id, 0) \
+             FROM discussions d, orchestration_runs r WHERE d.id = ?1 AND r.id = ?2",
+            rusqlite::params![child, execution.orchestration_run_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(same == Some(true))
 }
 
 /// Discussions some routes reach through a credential instead of an id (an

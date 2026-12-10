@@ -155,9 +155,11 @@ async fn grant_checked(
 ) -> Reply<DiscussionProjectGrant> {
     let granted_by = human(&state).await;
     let expected = request.expected_fingerprint;
+    let room = discussion_id.clone();
     match state
         .db
         .with_conn(move |conn| {
+            let before = code_projects(conn, &discussion_id)?;
             if let Some(expected) = expected {
                 let current = discussion_scope::scope_of(conn, &discussion_id)?
                     .ok_or_else(|| ScopeError::NotFound("discussion not found".into()))?;
@@ -169,20 +171,53 @@ async fn grant_checked(
                     .into());
                 }
             }
-            discussion_scope::grant(
+            let grant = discussion_scope::grant(
                 conn,
                 &discussion_id,
                 project.as_deref(),
                 request.access,
                 source,
                 &granted_by,
-            )
+            )?;
+            let lost = lost_code(conn, &discussion_id, &before)?;
+            Ok((grant, lost))
         })
         .await
     {
-        Ok(grant) => (StatusCode::OK, Json(ApiResponse::ok(grant))),
+        Ok((grant, lost)) => {
+            if lost {
+                stop_what_lost_code(&state, &room).await;
+            }
+            (StatusCode::OK, Json(ApiResponse::ok(grant)))
+        }
         Err(error) => failure(error),
     }
+}
+
+/// The projects the room edits through a code grant now.
+fn code_projects(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+) -> anyhow::Result<std::collections::HashSet<String>> {
+    Ok(discussion_scope::granted_projects(conn, &[discussion_id.to_string()])?.code)
+}
+
+/// Whether a project of `before` is no longer under a code grant: a weaker
+/// grant replaced it, or it was revoked.
+fn lost_code(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+    before: &std::collections::HashSet<String>,
+) -> anyhow::Result<bool> {
+    let now = code_projects(conn, discussion_id)?;
+    Ok(before.iter().any(|project| !now.contains(project)))
+}
+
+/// KT-2352 — a room that lost code access to a project, however it lost it,
+/// stops the turn that holds its checkout open and its task workers there.
+async fn stop_what_lost_code(state: &AppState, room: &str) {
+    crate::api::discussions::stop_running_turn(state, room).await;
+    crate::api::orchestration::stop_workers_the_room_lost(state, room).await;
 }
 
 /// POST /api/discussions/{id}/scope/grants/{grant_id}/revoke
@@ -216,7 +251,7 @@ pub async fn revoke(
     {
         Ok((scope, was_code)) => {
             if was_code {
-                crate::api::discussions::stop_running_turn(&state, &room).await;
+                stop_what_lost_code(&state, &room).await;
             }
             (StatusCode::OK, Json(ApiResponse::ok(scope)))
         }
@@ -231,16 +266,26 @@ async fn decide(
     approve: Option<ScopeAccess>,
 ) -> Reply<DiscussionScope> {
     let decided_by = human(&state).await;
+    let room = discussion_id.clone();
     match state
         .db
         .with_conn(move |conn| {
+            let before = code_projects(conn, &discussion_id)?;
             discussion_scope::decide(conn, &discussion_id, &request_id, approve, &decided_by)?;
-            discussion_scope::scope_of(conn, &discussion_id)?
-                .ok_or_else(|| ScopeError::NotFound("discussion not found".into()).into())
+            let lost = lost_code(conn, &discussion_id, &before)?;
+            let scope = discussion_scope::scope_of(conn, &discussion_id)?.ok_or_else(|| {
+                anyhow::Error::from(ScopeError::NotFound("discussion not found".into()))
+            })?;
+            Ok((scope, lost))
         })
         .await
     {
-        Ok(scope) => (StatusCode::OK, Json(ApiResponse::ok(scope))),
+        Ok((scope, lost)) => {
+            if lost {
+                stop_what_lost_code(&state, &room).await;
+            }
+            (StatusCode::OK, Json(ApiResponse::ok(scope)))
+        }
         Err(error) => failure(error),
     }
 }

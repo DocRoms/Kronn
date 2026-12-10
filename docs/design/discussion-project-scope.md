@@ -91,9 +91,23 @@ request body.
   validates the remaining entries again, and a run that pinned the validated
   revision loses the withdrawn project on its next call.
 - Nothing else gives a step another project.
-- Worker launches are unchanged: a task of another project is never executed
-  from a token that only holds a grant on it. A worker runs with its task
-  project's credentials, which a planning grant must never hand out.
+- Worker launches (KT-2352, owner decision of 10/12/2026): a room runs task
+  workers on its own project, and on a project it holds an active **`code`**
+  grant on, never through `read` or `plan`. A worker runs with its task
+  project's credentials, so the code grant is what hands them out; Accès
+  complet grants code on request, and stays the human's decision. The worker
+  is that project's worker: its lane, its validations as the project set them
+  (the room's Docker elevation and trust level widen only the room's own
+  project), its base branch named at launch (a room campaign's branch belongs
+  to the campaign's project), and integration into its branch. The room stays
+  the principal: status, review, reassign and cancel. The worker's token is
+  bound by its own worker room, never by the principal's project, and takes
+  none of the room's grants. Revoking the grant, or lowering the level that
+  gave it, cancels the room's live workers there, and integration checks the
+  grant again before it moves the branch. A room without a project reaches
+  a project's task the same way, through a code grant on it; a campaign it
+  started without a project keeps launching as before, the human having
+  named each task's project there.
 
 ## A room without a project: the general resources (KT-1346)
 

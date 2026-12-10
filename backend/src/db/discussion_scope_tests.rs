@@ -1024,7 +1024,7 @@ fn a_code_grant_is_a_planning_grant_that_also_names_the_checkout() {
         )
         .unwrap();
     assert!(
-        line.contains("granted code (the agent edits its checkout like its own) access to p2"),
+        line.contains("granted code (the agent edits its checkout like its own, and the room may run task workers there with that project's credentials) access to p2"),
         "{line}"
     );
     // Replacing it with plan takes the checkout back; the journal keeps both.

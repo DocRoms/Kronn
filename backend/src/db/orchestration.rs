@@ -1596,6 +1596,55 @@ pub fn get_orchestration_run(conn: &Connection, id: &str) -> Result<Option<Orche
     .map_err(Into::into)
 }
 
+/// KT-2352 — where an execution's worker works: its run's project, else its
+/// worker room's (bound to the task's project at launch).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionReach {
+    pub execution_id: String,
+    pub project_id: Option<String>,
+    /// The run names no project: a campaign of a room that had none.
+    pub run_without_project: bool,
+}
+
+const EXECUTION_REACH: &str = "SELECT te.id, COALESCE(r.project_id, w.project_id), \
+     r.project_id IS NULL FROM task_executions te \
+     JOIN orchestration_runs r ON r.id = te.orchestration_run_id \
+     LEFT JOIN discussions w ON w.id = te.sub_discussion_id";
+
+fn execution_reach_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExecutionReach> {
+    Ok(ExecutionReach {
+        execution_id: row.get(0)?,
+        project_id: row.get(1)?,
+        run_without_project: row.get(2)?,
+    })
+}
+
+/// KT-2352 — the live executions a room runs, with where each works.
+pub fn live_executions_of_room(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<Vec<ExecutionReach>> {
+    let mut statement = conn.prepare(&format!(
+        "{EXECUTION_REACH} WHERE te.parent_discussion_id = ?1 \
+           AND te.status NOT IN ('Done', 'Failed', 'Cancelled')"
+    ))?;
+    let rows = statement
+        .query_map(params![discussion_id], execution_reach_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// KT-2352 — where one execution's worker works.
+pub fn execution_reach(conn: &Connection, execution_id: &str) -> Result<Option<ExecutionReach>> {
+    conn.query_row(
+        &format!("{EXECUTION_REACH} WHERE te.id = ?1"),
+        params![execution_id],
+        execution_reach_row,
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
 pub fn get_active_campaign_for_discussion(
     conn: &Connection,
     discussion_id: &str,
@@ -1978,14 +2027,16 @@ pub fn campaign_task_candidates(
                 format!("{} active blocker(s)", relation.active_blockers.len()),
             ));
         }
+        // KT-2352 — the task's own projects: the rooms planning it add theirs.
+        let task_projects = crate::db::planning::worker_projects_of(conn, &relation.task)?;
         if let Some(project_id) = run.project_id.as_deref() {
-            if relation.task.project_ids.as_slice() != [project_id] {
+            if task_projects.as_slice() != [project_id] {
                 reasons.push(candidate_reason(
                     "out_of_scope",
                     "task does not belong exclusively to the campaign project",
                 ));
             }
-        } else if relation.task.project_ids.len() != 1 {
+        } else if task_projects.len() != 1 {
             reasons.push(candidate_reason(
                 "project_ambiguous",
                 "task must belong to exactly one project",

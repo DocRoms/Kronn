@@ -5411,6 +5411,57 @@ where
 }
 
 /// The integration of an approved execution, its worker's sessions checked.
+/// KT-2352 — whether a room still runs the worker of `reach`. A campaign that
+/// names no project, in a room without one, runs where the human named each
+/// task; every other worker needs the room's own project or a code grant.
+fn room_keeps_worker(
+    conn: &rusqlite::Connection,
+    room: &str,
+    room_project: Option<&str>,
+    reach: &crate::db::orchestration::ExecutionReach,
+) -> anyhow::Result<bool> {
+    if reach.run_without_project && room_project.is_none() {
+        return Ok(true);
+    }
+    let Some(project) = reach.project_id.as_deref() else {
+        return Ok(false);
+    };
+    crate::db::discussion_scope::room_runs_workers_on(conn, room, room_project, project)
+}
+
+/// KT-2352 — whether the principal room still runs this execution's worker.
+async fn room_still_runs_workers(
+    db: &Database,
+    execution: &TaskExecution,
+) -> Result<bool, ProvisionError> {
+    let (room, execution_id) = (execution.parent_discussion_id.clone(), execution.id.clone());
+    db.with_read_conn(move |conn| {
+        let Some(principal) = crate::db::discussions::get_discussion(conn, &room)? else {
+            return Ok(false);
+        };
+        let Some(reach) = crate::db::orchestration::execution_reach(conn, &execution_id)? else {
+            return Ok(false);
+        };
+        room_keeps_worker(conn, &room, principal.project_id.as_deref(), &reach)
+    })
+    .await
+    .map_err(|error| ProvisionError::Internal(error.to_string()))
+}
+
+async fn hold_lost_project(
+    db: &Database,
+    exec_id: &str,
+) -> Result<IntegrationOutcome, ProvisionError> {
+    hold_integration(
+        db,
+        exec_id,
+        BlockedReasonCode::IntegrationRefused,
+        "project_scope: the room no longer holds a code grant on this task's project".into(),
+        "Grant the room code access to the project again, then resume the execution; or cancel it.",
+    )
+    .await
+}
+
 async fn integrate_approved(
     db: &Database,
     exec_id: &str,
@@ -5444,6 +5495,13 @@ async fn integrate_approved(
             reason: "orchestration run vanished".into(),
         });
     };
+    // KT-2352 — the grant that let the room run a worker on this project may
+    // be gone since: never move the branch of a project the room lost.
+    if execution.status == TaskExecutionStatus::Approved
+        && !room_still_runs_workers(db, &execution).await?
+    {
+        return hold_lost_project(db, exec_id).await;
+    }
     if execution.status != TaskExecutionStatus::Approved {
         // The final DB checkpoint precedes physical cleanup. A crash in that
         // narrow gap re-enters with Done: finish the idempotent managed cleanup
@@ -5807,6 +5865,11 @@ async fn validate_and_apply(
             return Ok(IntegrationOutcome::SentBack {
                 reason: report.reason,
             });
+        }
+        // KT-2352 — once more right before the branch moves: validations take
+        // minutes, and a revoke meanwhile may not have stopped this execution.
+        if !room_still_runs_workers(db, execution).await? {
+            return hold_lost_project(db, exec_id).await;
         }
         checkpoint(
             db,
@@ -7485,7 +7548,7 @@ pub async fn reclaim_finished_worktrees_for_launch(
             let Some(task) = crate::db::planning::get_task(conn, &task_reference)? else {
                 return Ok(None);
             };
-            match task.summary.project_ids.as_slice() {
+            match crate::db::planning::worker_projects(conn, &task)?.as_slice() {
                 [project_id] => crate::db::projects::get_project(conn, project_id),
                 _ => Ok(None),
             }
@@ -9566,6 +9629,14 @@ impl ValidationReach {
                     ),
                     None => (ValidationsAccess::Sandbox, false),
                 };
+                // KT-2352 — a room's elevations and trust level widen its own
+                // project's validations; a worker on a granted project runs
+                // that project's validations as the project set them.
+                let room_project = crate::db::discussions::get_discussion(conn, &discussion)?
+                    .and_then(|room| room.project_id);
+                if project.is_some() && room_project != project {
+                    return Ok((access, None, false));
+                }
                 let granted = crate::db::projects::discussion_capability_granted(
                     conn,
                     &discussion,
@@ -13738,6 +13809,7 @@ fn build_review_findings_message(
 pub fn resolve_launch_target(
     conn: &rusqlite::Connection,
     parent_discussion_id: &str,
+    project_id: &str,
     repo_path: &std::path::Path,
     project_roots: &[std::path::PathBuf],
     base_rev: Option<&str>,
@@ -13745,10 +13817,17 @@ pub fn resolve_launch_target(
     let requested = base_rev.map(str::trim).filter(|rev| !rev.is_empty());
     let declared = match requested {
         Some(rev) => Some(rev.to_string()),
+        // KT-2352 — the room's campaign declares a branch of its own project;
+        // a task of another project names its base with `base_rev`.
         None => crate::db::orchestration::get_active_campaign_for_discussion(
             conn,
             parent_discussion_id,
         )?
+        .filter(|run| {
+            run.project_id
+                .as_deref()
+                .is_none_or(|own| own == project_id)
+        })
         .and_then(|run| run.target_branch)
         .filter(|branch| !branch.trim().is_empty()),
     };
@@ -13789,6 +13868,7 @@ pub fn integration_target_preparation(
     let Err(message) = resolve_launch_target(
         conn,
         &preparation.parent_discussion_id,
+        &project_id,
         &repo,
         &roots,
         base_rev,
@@ -13916,7 +13996,8 @@ fn begin_provisioning(
     }
 
     // Project + repo path — needed by every proceed path.
-    let project_id = match task.summary.project_ids.as_slice() {
+    let worker_projects = crate::db::planning::worker_projects(conn, &task)?;
+    let project_id = match worker_projects.as_slice() {
         [one] => one.clone(),
         [] => {
             return Ok(Err(ProvisionError::NotLaunchable(
@@ -13937,6 +14018,36 @@ fn begin_provisioning(
             )))
         }
     };
+    // KT-2352 — the authoritative boundary: the principal room's own project,
+    // or one it holds a code grant on, whatever the caller; a replay or a
+    // resume too, since the grant may be gone since the first attempt.
+    {
+        let parent = crate::db::discussions::get_discussion(conn, parent_discussion_id)?;
+        // A campaign started without a project (a room without one) keeps the
+        // launches it had: the human named each task's project there.
+        let projectless_campaign = match campaign {
+            Some(campaign) => {
+                crate::db::orchestration::get_orchestration_run(conn, &campaign.run_id)?
+                    .is_some_and(|run| run.project_id.is_none())
+            }
+            None => false,
+        };
+        let reachable = match parent.as_ref() {
+            Some(parent) if parent.project_id.is_none() && projectless_campaign => true,
+            Some(parent) => crate::db::discussion_scope::room_runs_workers_on(
+                conn,
+                &parent.id,
+                parent.project_id.as_deref(),
+                &project_id,
+            )?,
+            None => false,
+        };
+        if !reachable {
+            return Ok(Err(ProvisionError::NotLaunchable(
+                "project_scope: task project is neither the principal discussion's project nor one it holds a code grant on".into(),
+            )));
+        }
+    }
     if !is_replay {
         if let Some(reason) = worker_project_refusal_naming_finished(conn, worker, &project) {
             return Ok(Err(ProvisionError::NotLaunchable(format!(
@@ -13974,6 +14085,7 @@ fn begin_provisioning(
         match resolve_launch_target(
             conn,
             parent_discussion_id,
+            &project_id,
             std::path::Path::new(&repo_path),
             &project_managed_roots(&project),
             target_branch,
@@ -17596,12 +17708,18 @@ pub fn prepare_task_execution(
             format!("task has {active_blockers} active blocker(s)"),
         ));
     }
-    let project_id = match task.summary.project_ids.as_slice() {
+    let worker_projects = crate::db::planning::worker_projects(conn, &task)?;
+    let project_id = match worker_projects.as_slice() {
         [project_id] => {
-            if parent.project_id.as_deref() != Some(project_id.as_str()) {
+            if !crate::db::discussion_scope::room_runs_workers_on(
+                conn,
+                &parent.id,
+                parent.project_id.as_deref(),
+                project_id,
+            )? {
                 reasons.push(preparation_reason(
                     "project_scope",
-                    "task project does not match the principal discussion project",
+                    "task project is neither the principal discussion's project nor one it holds a code grant on (ask with room_scope, access code)",
                 ));
             }
             match crate::db::projects::get_project(conn, project_id)? {
@@ -17782,7 +17900,9 @@ pub async fn create_campaign(
             let input = crate::models::OrchestrationRunInput {
                 kind: crate::models::OrchestrationRunKind::Campaign,
                 discussion_id: request.discussion_id,
-                project_id: request.project_id,
+                // KT-2352 — a room with a project runs its campaigns in a
+                // project: only a room without one leaves it unnamed.
+                project_id: request.project_id.or_else(|| room.project_id.clone()),
                 target_workspace_id: request.target_workspace_id,
                 target_branch: Some(target_branch),
                 max_review_rounds,
@@ -18177,8 +18297,9 @@ pub fn execution_detail(
     )?);
     let progress = execution_progress(conn, &lineage.execution)?;
     let last_delivery_refusal = crate::db::orchestration::latest_delivery_refusal(conn, exec_id)?;
+    let worker_projects = crate::db::planning::worker_projects(conn, &task)?;
     let integration_target = run.target_branch.as_deref().and_then(|branch| {
-        let [project_id] = task.summary.project_ids.as_slice() else {
+        let [project_id] = worker_projects.as_slice() else {
             return None;
         };
         let project = crate::db::projects::get_project(conn, project_id)
@@ -19780,6 +19901,51 @@ fn cancelled_task_status_note(status: PlanningTaskStatus) -> String {
              status=todo) before task_exec_prepare, or leave it if the work is integrated",
             other.as_str()
         ),
+    }
+}
+
+/// KT-2352 — once a room loses its code access to a project (a revoke, a
+/// lowered level), its task workers there stop: they ran on that grant.
+pub async fn stop_workers_the_room_lost(state: &AppState, room: &str) {
+    let id = room.to_string();
+    let lost = state
+        .db
+        .with_conn(move |conn| {
+            let own =
+                crate::db::discussions::get_discussion(conn, &id)?.and_then(|room| room.project_id);
+            let mut lost = Vec::new();
+            for reach in crate::db::orchestration::live_executions_of_room(conn, &id)? {
+                if !room_keeps_worker(conn, &id, own.as_deref(), &reach)? {
+                    lost.push(reach.execution_id);
+                }
+            }
+            Ok(lost)
+        })
+        .await;
+    let lost = match lost {
+        Ok(lost) => lost,
+        Err(error) => {
+            tracing::error!(
+                room,
+                ?error,
+                "cannot list the workers a room lost access to"
+            );
+            return;
+        }
+    };
+    for execution in lost {
+        let Json(reply) = cancel_execution(
+            State(state.clone()),
+            Path(execution.clone()),
+            Json(CancelExecutionRequest {
+                reason: "the room's code access to this project was withdrawn".into(),
+                cleanup_policy: None,
+            }),
+        )
+        .await;
+        if !reply.success {
+            tracing::warn!(execution, error = ?reply.error, "worker on a withdrawn project not stopped");
+        }
     }
 }
 
