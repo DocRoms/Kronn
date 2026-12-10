@@ -76,19 +76,19 @@ The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_worksp
 | `git_commit` | Commit named files, only for the active native worker in its task worktree |
 
 Plus Kronn's internal catalogue — plan and task tools, `qa_list`/`qa_run`, and `api_call`
-against configured REST plugins [src: file: backend/src/api/agent_tools.rs:605-1126#build_tool_catalogue].
+against configured REST plugins [src: file: backend/src/api/agent_tools.rs:604-1125#build_tool_catalogue].
 
 And, since 0.13.0, media generation: `media_generate` and `media_job_status`
-[src: file: backend/src/api/agent_tools.rs:1268-1363#orchestration_tool_catalogue]. These sit in the orchestration
+[src: file: backend/src/api/agent_tools.rs:1270-1365#orchestration_tool_catalogue]. These sit in the orchestration
 catalogue, so an HTTP agent replying in a discussion has them, and a bounded worker keeps
 them — they are deliberately absent from the principal-only list a worker room strips
-[src: file: backend/src/api/agent_tools.rs:1620-1673#NOT_FOR_A_WORKER].
+[src: file: backend/src/api/agent_tools.rs:1622-1675#NOT_FOR_A_WORKER].
 
 Since 0.15.3 a Workflow Agent step on an HTTP or local agent (Ollama, LiteLLM, OpenRouter…)
 has these two tools as well, and **only** these two: every other orchestration tool
 (`agent_list`, `task_exec_*`, `agent_job_start`, `agent_schedule_wake`…) stays out of its
 catalogue and is refused when named
-[src: file: backend/src/api/agent_tools.rs:1591-1618#workflow_tool_catalogue]. The step runs the
+[src: file: backend/src/api/agent_tools.rs:1593-1620#workflow_tool_catalogue]. The step runs the
 very same handler as a discussion — one body, so the validation, the request guard, the
 connection resolution and the idempotency key cannot drift
 [src: file: backend/src/api/agent_media_tools.rs:58-72#generate_media] — and differs only in where
@@ -181,7 +181,7 @@ implementation detail:
   `..` or by symlink. The root is the discussion's `managed` workspace row (else its first
   declared row) when it has one, otherwise the path of the project the discussion belongs
   to; a workflow step has no discussion and resolves straight to its project's path
-  [src: file: backend/src/api/agent_tools.rs:3512-3579#workspace_root]. The project fallback is the common
+  [src: file: backend/src/api/agent_tools.rs:3539-3606#workspace_root]. The project fallback is the common
   case, not the exception: a workspace row is only created by orchestration, so on
   2026-08-19 just 16 of 395 discussions had one. Requiring such a row before granting the
   file tools was the original bug — the path was reachable all along.
@@ -226,7 +226,7 @@ So the boundary today is **not** "HTTP agents cannot write". It is:
 
 The one mutating git tool, `git_commit`, belongs to the active native worker in its managed
 task worktree: its handler refuses every other caller
-`[src: file: backend/src/api/agent_tools.rs:3882-3930#git_commit]`, and since KT-2316 only a
+`[src: file: backend/src/api/agent_tools.rs:3909-3957#git_commit]`, and since KT-2316 only a
 worker run is offered it. Offered to an ordinary `@ollama` in a room, it was refused on every
 call, and the model then claimed another agent's commit or prepared task executions to get
 one. A room's HTTP agent writes; the next CLI agent, or the human, commits.
@@ -331,7 +331,7 @@ setting `KRONN_TIERED_TOOLS=1` starts with the core tools and an index of the
 `pages`, `media`, `delegation`, `edit` and `automations` families. `tools_load` adds a family
 for the remainder of the run. Bounded workers cannot expand their catalogue.
 [src: file: backend/src/api/agent_tools.rs:428-508#TOOL_FAMILIES]
-[src: file: backend/src/api/agent_tools.rs:2760-2768#tools_load]
+[src: file: backend/src/api/agent_tools.rs:2787-2795#tools_load]
 
 The native dispatcher now routes `tools_load` correctly. Earlier benchmarks used
 a substitute dispatcher and their claimed savings did not validate this path.
@@ -389,7 +389,7 @@ No `web_fetch` (it would send the model off the project), no `git_commit` (the
 audit never commits), no plan, REST-plugin or discussion tools. A call to any
 other name is refused before a handler sees it, and so is a write to the
 target document of another step of the chain (the consolidation step excepted)
-[src: file: backend/src/api/agent_tools.rs:1872-1886#AUDIT_TOOLS]
+[src: file: backend/src/api/agent_tools.rs:1874-1888#AUDIT_TOOLS]
 [src: file: backend/src/api/agent_tools.rs:279-311#foreign_step_target_refusal].
 
 **What the audit prompt says about other repos (KT-926).** An audit's file tools
@@ -459,8 +459,8 @@ shipping it. Three things changed:
   is accepted as its `path`. An empty or malformed value is refused with a working
   example before anything is sent. The declaration says why: a large response is
   shortened and cannot be re-read whole
-  [src: file: backend/src/api/agent_tools.rs:955-983#extract]
-  [src: file: backend/src/api/agent_tools.rs:5159-5183#api_call_extract].
+  [src: file: backend/src/api/agent_tools.rs:957-985#extract]
+  [src: file: backend/src/api/agent_tools.rs:5198-5222#api_call_extract].
 - **A shortened API result says what it holds.** Its `shape` lists the response's
   keys (small flat objects such as `meta` and `links` by value, so the paging is
   visible), the path and length of the main list, and the keys of one element down
@@ -546,7 +546,7 @@ Cron and Tracker drafts default to concurrency 1. The existing workflow HTTP
 handlers validate steps, references, allowlists and stored command bindings.
 [src: file: backend/src/api/agent_workflow_tools.rs:63-120#draft_patch]
 [src: file: backend/src/api/agent_workflow_tools.rs:217-219#enabled]
-[src: file: backend/src/api/workflows.rs:3290-3350#validate_step_references]
+[src: file: backend/src/api/workflows.rs:3490-3550#validate_step_references]
 
 The canonical schema lives in `workflow_step_schema.json`. MCP reads the complete
 contract from `GET /api/workflows/step-schema`; native agents receive the same
