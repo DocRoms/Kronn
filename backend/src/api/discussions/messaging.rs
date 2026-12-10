@@ -312,7 +312,53 @@ pub async fn canonical_targets(
             targets.push(canonical);
         }
     }
+    fold_the_principal_named_by_its_connection(&mut targets, &discussion, &connections);
     Ok(targets)
+}
+
+/// KT-2347 — the principal named by its own connection (« @litellm » in a
+/// LiteLLM room) is the principal: one run, not a second one through the
+/// connection. The connection is the room's, or, for a room with none, the
+/// only one serving its agent; another connection of that agent stays a
+/// target of its own.
+fn fold_the_principal_named_by_its_connection(
+    targets: &mut Vec<MessageTarget>,
+    discussion: &crate::models::Discussion,
+    connections: &[crate::models::ExternalApiConnection],
+) {
+    let Some(principal) = targets
+        .iter()
+        .position(|target| target.kind == MessageTargetKind::DiscussionAgent)
+    else {
+        return;
+    };
+    let serving: Vec<&str> = connections
+        .iter()
+        .filter(|connection| {
+            crate::db::external_api_connections::target_for_connection(connection).agent_type
+                == discussion.agent
+        })
+        .map(|connection| connection.id.as_str())
+        .collect();
+    let is_the_principal = |target: &MessageTarget| {
+        target.kind == MessageTargetKind::Agent
+            && target.agent_type == discussion.agent
+            && match (
+                target.connection_id.as_deref(),
+                discussion.connection_id.as_deref(),
+            ) {
+                (Some(own), Some(room)) => own == room,
+                (Some(own), None) => serving == [own],
+                (None, room) => room.is_none(),
+            }
+    };
+    if targets[principal].tier.is_none() {
+        targets[principal].tier = targets
+            .iter()
+            .find(|target| is_the_principal(target))
+            .and_then(|target| target.tier);
+    }
+    targets.retain(|target| !is_the_principal(target));
 }
 
 /// The composer's `proseOnly`: quotations and blockquotes cite agents, they
@@ -2471,6 +2517,71 @@ mod tests {
             discussion_agent_target.connection_id.as_deref(),
             Some("conn-groq")
         );
+    }
+
+    /// KT-2347 — « @litellm » in a LiteLLM room names the principal: one run.
+    /// Another LiteLLM connection named beside it still runs on its own.
+    #[tokio::test]
+    async fn the_principal_named_by_its_connection_alias_runs_once() {
+        let disc = "d-principal-alias";
+        let state = make_state_with_disc(disc).await;
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO external_api_connections
+                     (id, display_name, mention_alias, endpoint, credential_slug, origin_preset)
+                     VALUES ('conn-litellm', 'LiteLLM', 'litellm', 'http://127.0.0.1:4000', 'conn-litellm', 'litellm')",
+                    [],
+                )?;
+                crate::db::discussions::update_discussion_agent(conn, disc, &AgentType::LiteLlm)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let alias = MessageTarget {
+            connection_id: Some("conn-litellm".into()),
+            ..MessageTarget::agent(AgentType::LiteLlm)
+        };
+        let requested = vec![
+            MessageTarget::agent(AgentType::Ollama).with_tier(ModelTier::Default),
+            MessageTarget::discussion_agent(AgentType::LiteLlm),
+            alias.clone(),
+        ];
+
+        let targets = canonical_targets(&state, disc, requested.clone(), false)
+            .await
+            .unwrap();
+        assert_eq!(
+            targets
+                .iter()
+                .map(|target| (target.kind, target.agent_type.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (MessageTargetKind::Agent, AgentType::Ollama),
+                (MessageTargetKind::DiscussionAgent, AgentType::LiteLlm),
+            ]
+        );
+
+        // A second LiteLLM connection is another endpoint: the alias of the
+        // first is no longer the room's own by elimination, so both run.
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO external_api_connections
+                     (id, display_name, mention_alias, endpoint, credential_slug, origin_preset)
+                     VALUES ('conn-litellm-2', 'LiteLLM 2', 'litellm2', 'http://127.0.0.1:4001', 'conn-litellm-2', 'litellm')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let targets = canonical_targets(&state, disc, requested, false)
+            .await
+            .unwrap();
+        assert_eq!(targets.len(), 3, "{targets:?}");
     }
 
     async fn response_body_to_string(response: Response) -> String {
