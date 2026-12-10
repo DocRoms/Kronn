@@ -463,13 +463,12 @@ pub const TOOL_FAMILIES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "edit",
-        "change files in the workspace and commit: `write_file`, `edit_file`, `edit_lines`, `insert_after_line`, `git_commit`",
+        "change files in the workspace: `write_file`, `edit_file`, `edit_lines`, `insert_after_line`",
         &[
             "write_file",
             "edit_file",
             "edit_lines",
             "insert_after_line",
-            "git_commit",
         ],
     ),
     (
@@ -1788,6 +1787,9 @@ impl ToolExecutor for KronnToolExecutor {
             if self.worker_room {
                 return worker_room_catalogue(catalogue);
             }
+            // Only the active worker in its task worktree may commit (KT-2316):
+            // offered here, the tool is refused on every call.
+            catalogue.retain(|tool| tool["function"]["name"] != "git_commit");
             // a discussion run may start on the core plus the index.
             return if tiered_tools_enabled() {
                 tiered(catalogue)

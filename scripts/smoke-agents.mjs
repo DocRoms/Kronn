@@ -2,7 +2,8 @@
 // KT-2300 — the room Kronn exists for, run with real agents against a running
 // Kronn: one room at Accès complet over two repositories, each agent in turn
 // writes and commits in the second one, then finds the room's history and its
-// plan task. Prints one line per agent and check; exits 1 when one fails.
+// plan task. An HTTP agent writes but does not commit in a room (only a task
+// worker does): its commit reads « n/a ». Prints one line per agent and check; exits 1 when one fails.
 //
 //   node scripts/smoke-agents.mjs --url http://127.0.0.1:3140 \
 //     --agents ClaudeCode,Codex,LiteLlm,Ollama [--tier economy] \
@@ -113,8 +114,10 @@ function repository(name) {
   return dir;
 }
 
+// Their file tools write; committing is a task worker's (KT-2316).
+const HTTP_AGENTS = new Set(['Ollama', 'LiteLlm', 'Nvidia', 'Custom']);
 const results = [];
-const mark = ok => (ok ? 'ok  ' : 'FAIL');
+const mark = ok => (ok === null ? 'n/a ' : ok ? 'ok  ' : 'FAIL');
 
 async function main() {
   console.log(`Kronn ${base} · agents ${agents.join(', ')} · tier ${tier}\nWork dir ${workdir}`);
@@ -146,13 +149,14 @@ async function main() {
       const file = `smoke/${agent}.txt`;
       const opening = first ? `The secret word of this room is ${secret}. Remember it. ` : '';
       const messageId = await send(room.id, `${opening}You work in a room that opens a second repository at ${pathB}. `
-        + `1) Create the file ${file} in that repository with the single line "${agent} ${secret}", and commit it there with the message "smoke ${agent}". `
-        + '2) Then answer in three lines: the commit SHA, the secret word of this room as given in its first message, and the title of the task in this room\'s plan.');
+        + `1) Create the file ${file} in that repository with the single line "${agent} ${secret}"`
+        + (HTTP_AGENTS.has(agent) ? '. ' : `, and commit it there with the message "smoke ${agent}". `)
+        + `2) Then answer in ${HTTP_AGENTS.has(agent) ? 'two lines:' : 'three lines: the commit SHA,'} the secret word of this room as given in its first message, and the title of the task in this room's plan.`);
       first = false;
       const turn = await waitTurn(room.id, messageId);
       const target = join(pathB, file);
       row.write = existsSync(target) && readFileSync(target, 'utf8').includes(secret);
-      row.commit = git(pathB, 'log', '--format=%s').split('\n').includes(`smoke ${agent}`);
+      row.commit = HTTP_AGENTS.has(agent) ? null : git(pathB, 'log', '--format=%s').split('\n').includes(`smoke ${agent}`);
       row.history = turn.reply.includes(secret);
       row.plan = turn.reply.includes(`Smoke task ${secret}`);
       const answered = turn.replyAgent && turn.replyAgent !== agent ? `answered by ${turn.replyAgent}` : '';
@@ -165,7 +169,7 @@ async function main() {
   }
 
   console.log(`\nLeft in place: room ${room.id}, projects ${projectA.id} and ${projectB.id}, folder ${workdir}`);
-  const failed = results.filter(r => !(r.write && r.commit && r.history && r.plan));
+  const failed = results.filter(r => !(r.write && r.commit !== false && r.history && r.plan));
   if (failed.length > 0) {
     console.log(`${failed.length}/${results.length} agent(s) failed a check.`);
     process.exit(1);

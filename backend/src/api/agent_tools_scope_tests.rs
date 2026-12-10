@@ -781,6 +781,32 @@ async fn a_worker_or_a_step_is_told_room_scope_is_not_theirs() {
     assert!(!direct.ok, "{}", direct.content);
 }
 
+/// KT-2316 — a room agent offered `git_commit` was refused on every call, then
+/// claimed another agent's commit or prepared task executions to get one.
+#[tokio::test]
+async fn only_a_worker_is_offered_git_commit() {
+    let World { state, .. } = two_projects().await;
+    let offered = |executor: &Arc<dyn ToolExecutor>| {
+        executor
+            .catalogue()
+            .iter()
+            .any(|tool| tool["function"]["name"] == "git_commit")
+    };
+    assert!(!offered(&room_agent(&state, "room-a")));
+    assert!(!crate::api::agent_tools::declarations_for_family("edit")
+        .iter()
+        .any(|tool| tool["function"]["name"] == "git_commit"));
+    let worker = KronnToolExecutor::arc_for_worker_room(
+        state.clone(),
+        Some("room-a".into()),
+        AgentType::Ollama,
+        None,
+        None,
+        None,
+    );
+    assert!(offered(&worker));
+}
+
 #[test]
 fn a_project_refusal_names_the_way_out_for_its_caller() {
     use crate::core::bridge_token::{project_refusal, BridgeScope};
