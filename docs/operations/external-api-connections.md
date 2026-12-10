@@ -166,7 +166,7 @@ identity source once the detailed discussion is loaded. OpenAI-compatible
 usage markers are also counted for `Custom`, so OpenRouter token totals follow
 the same per-turn aggregation as LiteLLM and NVIDIA.
 [src: file: frontend/src/lib/externalAgentIdentity.ts:81-107#discussionConnectionId]
-[src: file: backend/src/agents/runner.rs:16722-16750#ollama_tokens]
+[src: file: backend/src/agents/runner.rs:16761-16789#ollama_tokens]
 
 Aliases are unique without regard to case. If an alias is already owned by
 another connection, create or update fails instead of silently routing to the
@@ -224,7 +224,7 @@ above is the only UI. The `/api/lite-llm/*` backend routes (`health`, `models`,
 `test` is the one route that writes the legacy `agents.lite_llm.base_url` and the
 `litellm` key; `health` is also called in-process by the orchestrator. Dropping
 them is a separate decision about that legacy configuration, not dead-code
-cleanup. [src: file: backend/src/lib.rs:2173-2183]
+cleanup. [src: file: backend/src/lib.rs:2181-2191]
 
 After upgrading, verify both migrated cards, run their connection tests and
 confirm the intended models for all three tiers before using them.
