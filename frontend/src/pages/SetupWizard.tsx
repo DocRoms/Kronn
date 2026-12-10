@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { Fragment, useState, useEffect, useRef, useCallback } from 'react';
 import { setup as setupApi, agents as agentsApi, projects as projectsApi } from '../lib/api';
 import type { SetupStatus, AgentDetection, DetectedRepo } from '../types/generated';
 import { useT } from '../lib/I18nContext';
@@ -11,6 +11,7 @@ import { Button } from '../components/ui/Button';
 import { FolderPicker } from '../components/setup/FolderPicker';
 import { AccessLevelControl } from '../components/AccessLevel';
 import { isNativeAgent, supportsAccessLevel } from '../lib/agentFullAccess';
+import { agentSetupStage, isUsable } from '../lib/constants';
 import { agentsSettingsPath } from '../lib/serverReason';
 import './SetupWizard.css';
 
@@ -58,7 +59,11 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
     initialStatus?.scan_paths_explored ?? []
   );
 
-  const installedCount = agents.filter(a => a.installed || a.runtime_available).length;
+  // KT-2337 — an agent counts once it can run: a connection without its key does not.
+  const installedCount = agents.filter(isUsable).length;
+  // KT-2337 — the agents this machine has first; the ones to install after, under their own heading.
+  const orderedAgents = (['ready', 'finish', 'install'] as const)
+    .flatMap(state => agents.filter(agent => agentSetupStage(agent) === state));
   const accessAgents = agents.filter(a =>
     (a.installed || a.runtime_available) && a.enabled && supportsAccessLevel(a.agent_type));
   const nativeAgents = accessAgents.filter(a => isNativeAgent(a.agent_type));
@@ -283,8 +288,12 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
               )}
 
               <div className="setup-agent-list">
-                {agents.map((agent) => (
-                  <div key={agent.name} className="setup-agent-row" data-disabled={agent.installed && !agent.enabled}>
+                {orderedAgents.map((agent, index) => (
+                  <Fragment key={agent.name}>
+                  {agentSetupStage(agent) === 'install' && (index === 0 || agentSetupStage(orderedAgents[index - 1]) !== 'install') && (
+                    <p className="setup-agent-group" data-testid="setup-agents-to-install">{t('config.agentsToInstallTitle')}</p>
+                  )}
+                  <div className="setup-agent-row" data-agent-type={agent.agent_type} data-disabled={agent.installed && !agent.enabled}>
                     <div className={`dot ${
                       agent.auth_ready === false && agent.enabled
                         ? 'dot-warn'
@@ -387,6 +396,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                       )}
                     </div>
                   </div>
+                  </Fragment>
                 ))}
               </div>
 

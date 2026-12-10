@@ -361,6 +361,13 @@ describe('SettingsPage', () => {
     expect(document.getElementById('settings-database')?.textContent).toContain('Base de données');
   });
 
+  it('counts only the agents that can run: a key still missing is not ready (KT-2337)', async () => {
+    const keyless = { ...sampleAgent, name: 'NVIDIA', agent_type: 'Nvidia' as const, auth_ready: false };
+    const absent = { ...sampleAgent, name: 'Kiro', agent_type: 'Kiro' as const, installed: false, runtime_available: false };
+    await wrap(<SettingsPage {...defaultProps} agents={[sampleAgent, keyless, absent]} />);
+    expect(document.querySelector('.set-page-summary')?.textContent).toContain('1 agent prêt');
+  });
+
   it('keeps the page header and marks the current sub-page in the list (KT-1923)', async () => {
     await wrap(<SettingsPage {...defaultProps} agents={[sampleAgent]} />);
 
@@ -368,7 +375,7 @@ describe('SettingsPage', () => {
     expect(nav).toBeTruthy();
     expect(document.querySelector('.set-layout')).toBeTruthy();
     expect(document.body.textContent).toContain('Centre de contrôle');
-    expect(document.body.textContent).toContain('1/1 agent actif');
+    expect(document.body.textContent).toContain('1 agent prêt');
     expect(document.body.textContent).toContain('1 racine scannée');
 
     const you = screen.getByTestId('settings-subpage-you');

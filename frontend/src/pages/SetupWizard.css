@@ -140,6 +140,16 @@
   margin-bottom: var(--kr-sp-4);
 }
 
+/* KT-2337 — the heading between the agents this machine has and the ones to install. */
+.setup-agent-group {
+  margin: var(--kr-sp-4) 0 0;
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .setup-agent-row {
   display: flex;
   align-items: center;

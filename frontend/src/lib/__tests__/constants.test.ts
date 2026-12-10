@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { AGENT_COLORS, AGENT_LABELS, AGENT_MENTIONS, ALL_AGENT_TYPES, MODEL_TIER_ICONS, agentColor, agentTextColor, agentMentionColors, mentionedAgents, getProjectGroup, isHiddenPath, isUsable, isValidationDisc, isBriefingDisc, isBootstrapDisc, agentSupportsIntrospection, isTrackerMcp, TRACKER_MCP_NEEDLES, parseRepoUrl, buildOldestIssueRequest, inferTrackerSlugFromRepoUrl, RTK_APPLICABLE, isRtkActive, modelForAgentTier, isAgentRestricted } from '../constants';
+import { AGENT_COLORS, AGENT_LABELS, AGENT_MENTIONS, ALL_AGENT_TYPES, MODEL_TIER_ICONS, agentColor, agentTextColor, agentMentionColors, mentionedAgents, getProjectGroup, isHiddenPath, isUsable, agentSetupStage, isValidationDisc, isBriefingDisc, isBootstrapDisc, agentSupportsIntrospection, isTrackerMcp, TRACKER_MCP_NEEDLES, parseRepoUrl, buildOldestIssueRequest, inferTrackerSlugFromRepoUrl, RTK_APPLICABLE, isRtkActive, modelForAgentTier, isAgentRestricted } from '../constants';
 import { requiresFullAccessToRun } from '../agentFullAccess';
 
 describe('constants', () => {
@@ -344,6 +344,16 @@ describe('constants', () => {
       expect(isHiddenPath('')).toBe(false);
       expect(isHiddenPath('.')).toBe(true);
       expect(isHiddenPath('..')).toBe(true);
+    });
+  });
+
+  describe('agentSetupStage() (KT-2337)', () => {
+    it('reads an agent as ready, to finish or to install', () => {
+      expect(agentSetupStage({ installed: true, runtime_available: false })).toBe('ready');
+      expect(agentSetupStage({ installed: false, runtime_available: true })).toBe('ready');
+      expect(agentSetupStage({ installed: true, runtime_available: false, auth_ready: false })).toBe('finish');
+      expect(agentSetupStage({ installed: false, runtime_available: false, auth_ready: false })).toBe('install');
+      expect(agentSetupStage({ installed: false, runtime_available: false })).toBe('install');
     });
   });
 

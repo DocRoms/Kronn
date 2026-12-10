@@ -119,7 +119,7 @@
     },
     "zh": {
       "agent": {
-        "智能体": 176
+        "智能体": 174
       },
       "credentials": {
         "凭证": 11
@@ -1820,8 +1820,6 @@
       "config.agentHandoffToggle": ["7fd83673","term:agent:智能体"],
       "config.agentHandoffUnlimitedWarning": ["93d1ac0a","term:agent:智能体"],
       "config.agentSkillsGroupHint": ["c607259d","term:agent:智能体","term:settings:配置"],
-      "config.agentSummary.one": ["9c9a0d41","term:agent:智能体"],
-      "config.agentSummary.other": ["9c9a0d41","term:agent:智能体"],
       "config.agents": ["a8dba199","term:agent:智能体"],
       "config.agentsAndSkills": ["8e4199f9","term:agent:智能体"],
       "config.agentsHint": ["d2287c02","term:agent:智能体"],

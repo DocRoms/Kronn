@@ -885,7 +885,7 @@ describe('AgentsSection — configurable mention colors', () => {
     const eventSpy = vi.fn();
     window.addEventListener('kronn:agent-mention-colors-changed', eventSpy);
     const { refetchAgentAccess, toastFn } = renderSection({
-      agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex' })],
+      agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: true, enabled: true })],
     });
 
     fireEvent.change(screen.getByTestId('mention-color-Codex'), {
@@ -907,7 +907,7 @@ describe('AgentsSection — configurable mention colors', () => {
   it('restores the displayed color when persistence fails', async () => {
     setAgentMentionColorMock.mockRejectedValueOnce(new Error('offline'));
     const { toastFn } = renderSection({
-      agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex' })],
+      agents: [makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: true, enabled: true })],
     });
     const input = screen.getByTestId<HTMLInputElement>('mention-color-Codex');
     expect(input.value).toBe('#10a37f');
@@ -972,7 +972,7 @@ describe('AgentsSection — runtime-available rendering', () => {
 
   it('shows the resolved installed command and its version', () => {
     renderSection({ agents: [makeAgent({
-      name: 'AgentCodex', agent_type: 'Codex', path: '/Users/u/.local/bin/codex', version: '0.154.0',
+      name: 'AgentCodex', agent_type: 'Codex', installed: true, path: '/Users/u/.local/bin/codex', version: '0.154.0',
     })] });
     expect(screen.getByText('/Users/u/.local/bin/codex')).toBeTruthy();
     expect(screen.getByText('v0.154.0')).toBeTruthy();
@@ -991,16 +991,15 @@ describe('AgentsSection — runtime-available rendering', () => {
     expect(screen.queryByText('config.agentFallbackUnavailable')).toBeNull();
   });
 
-  it('shows an unknown version and unsuccessful fallback check explicitly', () => {
+  it('lists an agent whose npx check failed to install, not as a card (KT-2337)', () => {
     renderSection({ agents: [makeAgent({
       name: 'AgentCodex', agent_type: 'Codex', installed: false, runtime_available: false,
-      path: null, version: null,
+      path: null, version: null, install_command: 'npm install -g @openai/codex',
       fallback_command: ['npx', '--yes', '@openai/codex'],
     })] });
-    expect(screen.getByText('npx --yes @openai/codex')).toBeTruthy();
-    expect(screen.getByText(/config.agentVersionUnknown/)).toBeTruthy();
-    expect(screen.getByText(/config.agentFallbackUnavailable/)).toBeTruthy();
-    expect(screen.getByText(/agentRuntimeWarning.npxFallback/)).toBeTruthy();
+    expect(screen.getByTestId('agent-install-row-Codex')).toHaveTextContent('npm install -g @openai/codex');
+    expect(document.querySelector('.set-agent-row[data-agent-type="Codex"]')).toBeNull();
+    expect(screen.queryByText(/agentRuntimeWarning.npxFallback/)).toBeNull();
   });
 
   it('names the CLI copy Kronn runs and the one it shadows', () => {
@@ -1396,5 +1395,107 @@ describe('AgentsSection — per-mode fallback rows', () => {
     fireEvent.click(screen.getByTestId(`${row('ClaudeCode', 'standard')}-menu-Codex-standard`));
     expect(await screen.findByTestId(`${row('ClaudeCode', 'standard')}-refused`)).toHaveTextContent('fallback.refused');
     expect(refetchAgentAccess).not.toHaveBeenCalled();
+  });
+});
+
+// KT-2337 — a fresh install must not read as if every agent were there.
+describe('AgentsSection — ready, to finish and to install', () => {
+  const missing = (agent_type: AgentType, name: string) => makeAgent({
+    agent_type, name, enabled: true, install_command: `install ${name}`,
+  });
+
+  it('lists every missing CLI as one line to install, open, with no card and no ready agent', () => {
+    // A local model that answers does not fold the list: no command-line agent is there yet.
+    renderSection({ agents: [
+      missing('ClaudeCode', 'Claude Code'), missing('Codex', 'Codex'), missing('Kiro', 'Kiro'),
+      makeAgent({ agent_type: 'Ollama', name: 'Ollama', runtime_available: true, enabled: true }),
+    ] });
+
+    const list = screen.getByTestId('agent-install-list') as HTMLDetailsElement;
+    expect(list.open).toBe(true);
+    for (const type of ['ClaudeCode', 'Codex', 'Kiro']) {
+      expect(screen.getByTestId(`agent-install-row-${type}`)).toHaveTextContent(`config.agentPitch.${type}`);
+      expect(document.querySelector(`.set-agent-row[data-agent-type="${type}"]`)).toBeNull();
+    }
+    expect(screen.getByTestId('agent-install-row-Kiro')).toHaveTextContent('install Kiro');
+    expect(screen.getByTestId('agent-cli-none-ready')).toHaveTextContent('config.agentsNoneReady');
+    expect(screen.getByTestId('agent-ready-count')).toHaveTextContent(/^config\.agentReadyCount\.(one|other):1$/);
+  });
+
+  it('gives a ready agent its full card, one awaiting sign-in only its step, and folds the install list', () => {
+    renderSection({ agents: [
+      makeAgent({ agent_type: 'Codex', name: 'Codex', installed: true, enabled: true }),
+      makeAgent({ agent_type: 'GeminiCli', name: 'Gemini CLI', installed: true, enabled: true, auth_ready: false }),
+      missing('Kiro', 'Kiro'),
+    ] });
+
+    expect(screen.getByTestId('agent-models-Codex')).toBeTruthy();
+    expect(screen.getByTestId('agent-status-GeminiCli')).toHaveAttribute('data-state', 'auth-required');
+    expect(screen.queryByTestId('agent-models-GeminiCli')).toBeNull();
+    expect((screen.getByTestId('agent-install-list') as HTMLDetailsElement).open).toBe(false);
+    expect(screen.queryByTestId('agent-install-row-Codex')).toBeNull();
+    expect(screen.queryByTestId('agent-cli-none-ready')).toBeNull();
+    expect(screen.getByTestId('agent-ready-count')).toHaveTextContent('config.agentReadyCount.one:1');
+  });
+
+  it('keeps the way to finish an agent awaiting its sign-in: its configure button and its command', () => {
+    renderSection({ agents: [makeAgent({
+      agent_type: 'GeminiCli', name: 'Gemini CLI', installed: true, enabled: true, auth_ready: false,
+      auth_setup_command: 'gemini',
+    })] });
+    expect(screen.getByTestId('agent-configure-GeminiCli')).toBeTruthy();
+    expect(screen.getByText('gemini')).toBeTruthy();
+  });
+
+  it('disables Install on a line to install under Docker', () => {
+    renderSection({ agents: [missing('Kiro', 'Kiro')], inDocker: true });
+    expect(screen.getByTestId('agent-install-Kiro')).toBeDisabled();
+  });
+
+  it('keeps the list open when the first agent lands, and opens it on a line an address names', () => {
+    const { rerender } = renderSection({ agents: [missing('Codex', 'Codex'), missing('Kiro', 'Kiro')] });
+    expect((screen.getByTestId('agent-install-list') as HTMLDetailsElement).open).toBe(true);
+    const props = {
+      agentAccess: null, configLanguage: 'fr', refetchAgents: vi.fn(), refetchAgentAccess: vi.fn(), toast: vi.fn(), t,
+    };
+    rerender(<AgentsSection {...props} agents={[
+      makeAgent({ agent_type: 'Codex', name: 'Codex', installed: true, enabled: true }), missing('Kiro', 'Kiro'),
+    ]} />);
+    expect((screen.getByTestId('agent-install-list') as HTMLDetailsElement).open).toBe(true);
+    cleanup();
+
+    renderSection({
+      agents: [makeAgent({ agent_type: 'Codex', name: 'Codex', installed: true, enabled: true }), missing('Kiro', 'Kiro')],
+      revealAgent: { agentType: 'Kiro', token: 1 },
+    });
+    expect((screen.getByTestId('agent-install-list') as HTMLDetailsElement).open).toBe(true);
+    expect(document.getElementById('agent-config-Kiro')).toBe(screen.getByTestId('agent-install-row-Kiro'));
+  });
+
+  it('says why the collaboration grid is empty when no agent can run', async () => {
+    getServerConfigMock.mockResolvedValue({
+      default_model_tier: 'default', default_summary_strategy: 'Off',
+      agent_handoffs_enabled: true, agent_handoff_paid_limit: 1, agent_handoff_paid_unlimited: false,
+      agent_handoff_blocked_agents: [], host: 'localhost', port: 3140,
+    });
+    renderSection({ agents: [missing('Kiro', 'Kiro')] });
+    expect(await screen.findByTestId('agent-handoff-targets-none')).toHaveTextContent('config.agentHandoffTargetsNone');
+  });
+
+  it('offers only the agents that can run for collaboration, keeping the saved choice of the others', async () => {
+    getServerConfigMock.mockResolvedValue({
+      default_model_tier: 'default', default_summary_strategy: 'Off',
+      agent_handoffs_enabled: true, agent_handoff_paid_limit: 1, agent_handoff_paid_unlimited: false,
+      agent_handoff_blocked_agents: [], host: 'localhost', port: 3140,
+    });
+    renderSection({ agents: [
+      makeAgent({ agent_type: 'Codex', name: 'Codex', installed: true, enabled: true }),
+      makeAgent({ agent_type: 'GeminiCli', name: 'Gemini CLI', installed: true, enabled: true, auth_ready: false }),
+      missing('Kiro', 'Kiro'),
+    ] });
+
+    const section = await screen.findByTestId('agent-handoff-section');
+    const targets = section.querySelectorAll('.set-agent-handoff-target');
+    expect(Array.from(targets, target => target.textContent)).toEqual([expect.stringContaining('Codex')]);
   });
 });

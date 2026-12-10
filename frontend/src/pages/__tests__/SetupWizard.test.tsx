@@ -192,6 +192,31 @@ describe('SetupWizard — step 0 (agents detection)', () => {
     expect(document.body.textContent).toContain('runtime disponible — via npx');
   });
 
+  it('does not count a connection without its key as a detected agent (KT-2337)', async () => {
+    vi.mocked(agentsApi.detect).mockResolvedValue([
+      makeAgent({ name: 'NVIDIA', agent_type: 'Nvidia', installed: true, runtime_available: true, auth_ready: false }),
+      makeAgent({ name: 'Kiro', agent_type: 'Kiro', installed: false, runtime_available: false }),
+    ]);
+
+    await wrap(<SetupWizard initialStatus={null} onComplete={vi.fn()} />);
+
+    expect(document.body.textContent).toContain('Aucun agent détecté');
+  });
+
+  it('lists the agents this machine has first, then the ones to install under their heading (KT-2337)', async () => {
+    vi.mocked(agentsApi.detect).mockResolvedValue([
+      makeAgent({ name: 'Kiro', agent_type: 'Kiro', installed: false, runtime_available: false }),
+      makeAgent({ name: 'Gemini CLI', agent_type: 'GeminiCli', installed: true, auth_ready: false }),
+      makeAgent({ name: 'Codex', agent_type: 'Codex', installed: true }),
+    ]);
+
+    await wrap(<SetupWizard initialStatus={null} onComplete={vi.fn()} />);
+
+    const order = Array.from(document.body.querySelectorAll('[data-agent-type], [data-testid="setup-agents-to-install"]'),
+      node => node.getAttribute('data-agent-type') ?? 'heading');
+    expect(order).toEqual(['Codex', 'GeminiCli', 'heading', 'Kiro']);
+  });
+
   it('offers no Install for a server answering elsewhere, and does not call it npx (KT-2336)', async () => {
     vi.mocked(agentsApi.detect).mockResolvedValue([makeAgent({
       name: 'Ollama', agent_type: 'Ollama', path: null, version: '0.40.21',

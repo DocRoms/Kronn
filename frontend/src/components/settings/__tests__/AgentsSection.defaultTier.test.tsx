@@ -41,7 +41,7 @@ const HANDOFF_AGENTS = [{
   agent_type: 'Codex',
   name: 'Codex',
   origin: 'openai',
-  installed: false,
+  installed: true,
   runtime_available: false,
   enabled: true,
   auth_ready: true,
@@ -339,6 +339,35 @@ describe('AgentsSection — bounded agent handoffs', () => {
     expect(screen.queryByTestId('agent-handoff-details')).toBeNull();
     expect(section.querySelector('.set-agent-handoff-target')).toBeNull();
     expect(screen.queryByText('config.agentHandoffCliTitle')).toBeNull();
+  });
+
+  it('keeps the saved choice of an agent it no longer offers when another is toggled (KT-2337)', async () => {
+    getServerConfigMock.mockResolvedValue({
+      default_model_tier: 'default', default_summary_strategy: 'Off',
+      agent_handoffs_enabled: true, agent_handoff_paid_limit: 1, agent_handoff_paid_unlimited: false,
+      agent_handoff_blocked_agents: ['Kiro'], host: 'localhost', port: 3140,
+    });
+    setServerConfigMock.mockResolvedValue(undefined);
+    const kiro = { ...HANDOFF_AGENTS[0], agent_type: 'Kiro', name: 'Kiro', origin: 'aws', installed: false } as AgentDetection;
+    render(
+      <AgentsSection
+        agents={[...HANDOFF_AGENTS, kiro]}
+        agentAccess={null}
+        configLanguage="fr"
+        refetchAgents={vi.fn()}
+        refetchAgentAccess={vi.fn()}
+        toast={vi.fn()}
+        t={t}
+      />,
+    );
+
+    const section = await screen.findByTestId('agent-handoff-section');
+    const targets = section.querySelectorAll<HTMLButtonElement>('.set-agent-handoff-target');
+    expect(targets).toHaveLength(1);
+    fireEvent.click(targets[0]);
+    await waitFor(() => {
+      expect(setServerConfigMock).toHaveBeenCalledWith({ agent_handoff_blocked_agents: ['Kiro', 'Codex'] });
+    });
   });
 
   it('supports an explicit unlimited warning and per-agent blocking', async () => {

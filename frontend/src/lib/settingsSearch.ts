@@ -34,8 +34,6 @@ export type SettingsSearchHit =
 export interface SettingsSearchAgent {
   agent_type: string;
   name: string;
-  /** Its row can be opened (it is installed, or its runtime answers). */
-  configurable: boolean;
 }
 
 export interface SettingsSearchOptions {
@@ -53,10 +51,11 @@ export function normalizeSettingsText(text: string): string {
 /** The agents the Agents section shows as connections, not rows (KT-339). */
 const CONNECTION_AGENTS: readonly string[] = ['LiteLlm', 'Nvidia'];
 
-/** The anchor an agent's name leads to: its row, or the local models for the local agent. */
+/** The anchor an agent's name leads to: its card or its line to install (KT-2337),
+ *  or the local models for the local agent. */
 export function settingsAgentAnchor(agent: SettingsSearchAgent): string {
   if (agent.agent_type === 'Ollama') return 'settings-local-models';
-  return agent.configurable ? `agent-config-${agent.agent_type}` : 'settings-agent-config';
+  return `agent-config-${agent.agent_type}`;
 }
 
 const fieldKeys = (field: SettingsFieldDef): { label: string; also: readonly string[] } =>
