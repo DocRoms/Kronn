@@ -807,6 +807,28 @@ async fn only_a_worker_is_offered_git_commit() {
     assert!(offered(&worker));
 }
 
+/// KT-2317 — told only « relative to the workspace root », a model asked to
+/// write in an opened repository wrote in the room's own.
+#[test]
+fn every_file_path_says_an_opened_project_takes_an_absolute_path() {
+    let mut checked = 0;
+    for tool in crate::api::agent_tools::full_discussion_catalogue() {
+        let Some(path) = tool["function"]["parameters"]["properties"].get("path") else {
+            continue;
+        };
+        let description = path["description"].as_str().unwrap_or_default();
+        if description.contains("workspace root") {
+            checked += 1;
+            assert!(
+                description.contains("absolute inside a project your context opens for you"),
+                "{}: {description}",
+                tool["function"]["name"]
+            );
+        }
+    }
+    assert!(checked >= 6, "{checked}");
+}
+
 #[test]
 fn a_project_refusal_names_the_way_out_for_its_caller() {
     use crate::core::bridge_token::{project_refusal, BridgeScope};
