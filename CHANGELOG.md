@@ -82,6 +82,9 @@ Release notes for 0.9.3 and earlier are available in the
   (high) and GHSA-qm7q-q8h9-jg8q (moderate): two ways around
   `SAFE_FOR_TEMPLATES`, where a template expression reassembles when the
   sanitized output is parsed again.
+- Dependencies: `protobufjs` 7.6.6, pulled in by onnxruntime-web for the
+  voice features, for GHSA-vr58-973w-rrxh (moderate): `Any.fromObject`
+  recursed without bound on a crafted nested message.
 ### Added
 
 - Workflows: a Claude Code Agent step can drive the owner's Chrome through
