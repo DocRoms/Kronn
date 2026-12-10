@@ -141,7 +141,16 @@ Mention the saved alias, such as `@nvidia` or `@company-proxy`, in the message.
 Kronn resolves named connection mentions before canonicalizing the requested
 agent targets, and carries the exact connection identifier in that target.
 [src: file: backend/src/db/external_api_connections.rs:251-285#target_for_connection]
-[src: file: backend/src/api/discussions/messaging.rs:571-603#resolve_connection_mentions]
+[src: file: backend/src/api/discussions/messaging.rs:647-690#resolve_connection_mentions]
+
+A message sent with no `targets`, as an API client does, also starts the room's own
+agents its text names: `@claude @ollama @nvidia` in a Claude Code room with Ollama
+attached reaches the three, in that order, as the composer would send them. Like the
+composer, it starts nothing for an alias in Markdown code, a quotation or a blockquote, or
+one naming an agent outside the room. Naming only the room's own agent, or writing in a
+room whose agent is off, keeps the untargeted path: the principal, or the joined sessions
+(KT-2319).
+[src: file: backend/src/api/discussions/messaging.rs:343-376#named_room_agents]
 
 The new-discussion form merges configured OpenRouter/Other aliases with native
 agent aliases. Each alias exposes its Economy, Default and Reasoning model in

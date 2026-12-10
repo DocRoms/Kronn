@@ -315,6 +315,67 @@ pub async fn canonical_targets(
     Ok(targets)
 }
 
+/// The composer's `proseOnly`: quotations and blockquotes cite agents, they
+/// never call them (`frontend/src/lib/messageTargets.ts`).
+fn without_quotations(content: &str) -> String {
+    static QUOTED: std::sync::OnceLock<Vec<regex_lite::Regex>> = std::sync::OnceLock::new();
+    let patterns = QUOTED.get_or_init(|| {
+        [
+            r"(?m)^[ \t]*>[^\n]*(?:\n|$)",
+            r#""[\s\S]*?(?:"|$)"#,
+            r"“[\s\S]*?(?:”|$)",
+            r"«[\s\S]*?(?:»|$)",
+            r"(^|[\s(\[{,:;])'[\s\S]*?(?:'|$)",
+        ]
+        .iter()
+        .map(|pattern| regex_lite::Regex::new(pattern).expect("static pattern"))
+        .collect()
+    });
+    let mut prose = crate::core::anti_halluc::strip_inline_code(
+        &crate::core::anti_halluc::strip_fenced_code(content),
+    );
+    for pattern in patterns {
+        prose = pattern.replace_all(&prose, " ").into_owned();
+    }
+    prose
+}
+
+/// KT-2319 — the room agents a text-only message names, in textual order, as
+/// the composer would target them: an API client that sends no `targets` is
+/// otherwise heard only through its connection aliases. Empty when the text
+/// names no one but the principal, or in a room whose agent is off: both keep
+/// the untargeted path (the principal, or the joined sessions) they had.
+pub fn named_room_agents(
+    content: &str,
+    principal: &AgentType,
+    participants: &[AgentType],
+    no_agent: bool,
+) -> Vec<MessageTarget> {
+    if no_agent {
+        return Vec::new();
+    }
+    let named: Vec<MessageTarget> =
+        crate::agents::agent_mentions_in_prose(&without_quotations(content))
+            .into_iter()
+            .filter_map(|agent| {
+                if agent == *principal {
+                    Some(MessageTarget::discussion_agent(agent))
+                } else {
+                    participants
+                        .contains(&agent)
+                        .then(|| MessageTarget::agent(agent).with_tier(ModelTier::Default))
+                }
+            })
+            .collect();
+    if named
+        .iter()
+        .all(|target| target.kind == MessageTargetKind::DiscussionAgent)
+    {
+        return Vec::new();
+    }
+    named
+}
+
 /// Drops the requested targets that no longer exist in the discussion: a CLI
 /// session that left, or a connection that was deleted. Returns what is left
 /// and how many were dropped. Used by retry, which resends a turn whose
@@ -562,21 +623,36 @@ pub async fn send_message(
         req.target_agents.clone(),
         req.target_agent.clone(),
     );
+    let text_only = requested_targets.is_empty() && !req.target_all;
     let content = req.content.clone();
-    let connection_targets = match state
+    let did = id.clone();
+    let (named_targets, connection_targets) = match state
         .db
         .with_conn(move |conn| {
             let connections = crate::db::external_api_connections::list(conn)?;
-            Ok(
+            let mut named = Vec::new();
+            if text_only {
+                if let Some(discussion) = crate::db::discussions::get_discussion(conn, &did)? {
+                    let no_agent = crate::db::discussions::disc_is_no_agent(conn, &did)?;
+                    named = named_room_agents(
+                        &content,
+                        &discussion.agent,
+                        &discussion.participants,
+                        no_agent,
+                    );
+                }
+            }
+            Ok((
+                named,
                 crate::db::external_api_connections::resolve_connection_mentions(
                     &content,
                     &connections,
                 ),
-            )
+            ))
         })
         .await
     {
-        Ok(targets) => targets,
+        Ok(resolved) => resolved,
         Err(error) => {
             return sse_events(vec![Event::default().event("error").data(
                 serde_json::json!({ "error": format!("Failed to resolve connection aliases: {error}") })
@@ -584,6 +660,9 @@ pub async fn send_message(
             )]);
         }
     };
+    if text_only {
+        requested_targets = named_targets;
+    }
     crate::db::external_api_connections::merge_connection_mention_targets(
         &mut requested_targets,
         connection_targets,
@@ -1802,6 +1881,68 @@ mod tests {
     use tokio::sync::RwLock;
 
     #[test]
+    fn a_text_only_message_targets_the_room_agents_it_names_in_order() {
+        let participants = [AgentType::Ollama, AgentType::Nvidia];
+        let connection = MessageTarget {
+            connection_id: Some("nvidia-conn".into()),
+            ..MessageTarget::agent(AgentType::Nvidia)
+        };
+        let mut targets = named_room_agents(
+            "@claude @ollama @nvidia @codex each of you, `@gemini` is code",
+            &AgentType::ClaudeCode,
+            &participants,
+            false,
+        );
+        crate::db::external_api_connections::merge_connection_mention_targets(
+            &mut targets,
+            vec![connection.clone()],
+        );
+        assert_eq!(
+            targets,
+            vec![
+                MessageTarget::discussion_agent(AgentType::ClaudeCode),
+                MessageTarget::agent(AgentType::Ollama).with_tier(ModelTier::Default),
+                MessageTarget {
+                    tier: Some(ModelTier::Default),
+                    ..connection
+                },
+            ]
+        );
+        for (text, no_agent, why) in [
+            (
+                "@claude @ollama",
+                true,
+                "a room whose agent is off keeps its joined sessions",
+            ),
+            (
+                "@claude, over to you",
+                false,
+                "the principal alone keeps the untargeted path",
+            ),
+            (
+                "> @ollama said so\nthoughts?",
+                false,
+                "a blockquote cites, it does not call",
+            ),
+            (
+                "the label \"@ollama\" is wrong",
+                false,
+                "a quotation cites, it does not call",
+            ),
+            (
+                "« @nvidia » est cité",
+                false,
+                "a French quotation cites too",
+            ),
+        ] {
+            assert!(
+                named_room_agents(text, &AgentType::ClaudeCode, &participants, no_agent).is_empty(),
+                "{why}: {text}"
+            );
+        }
+    }
+
+    #[test]
     fn plural_message_targets_create_independent_native_dispatches() {
         let targets = vec![
             MessageTarget::discussion_agent(AgentType::Codex).with_tier(ModelTier::Economy),
@@ -2591,6 +2732,61 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(counts, (1, 1));
+    }
+
+    #[tokio::test]
+    async fn a_text_only_message_starts_every_room_agent_it_names() {
+        let disc = "d-text-mentions";
+        let state = make_state_with_disc(disc).await;
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::discussions::update_discussion_participants(
+                    conn,
+                    disc,
+                    &[AgentType::Ollama],
+                )
+            })
+            .await
+            .unwrap();
+        let client_message_id = "0b7f3a52-2f0e-4c71-9a0e-5e3f9d1c2b47";
+        let response = send_message(
+            State(state.clone()),
+            Path(disc.to_string()),
+            Json(SendMessageRequest {
+                content: "@claude @ollama each of you, write your file".into(),
+                channel: MessageChannel::Main,
+                targets: vec![],
+                target_all: false,
+                target_agents: vec![],
+                target_agent: None,
+                client_message_id: Some(client_message_id.into()),
+                defer_dispatch: true,
+                reply_to_message_id: None,
+                publication_grant: None,
+                publication_proof: None,
+                assistant_secrets: Default::default(),
+            }),
+        )
+        .await;
+        assert!(sse_body_to_string(response)
+            .await
+            .contains("event: accepted"));
+
+        let started = state
+            .db
+            .with_conn(move |conn| {
+                crate::db::agent_dispatch::list_active_for_discussion(
+                    conn,
+                    disc,
+                    &AgentType::ClaudeCode,
+                )
+            })
+            .await
+            .unwrap();
+        let mut agents: Vec<AgentType> = started.into_iter().map(|job| job.agent_type).collect();
+        agents.sort_by_key(|agent| format!("{agent:?}"));
+        assert_eq!(agents, vec![AgentType::ClaudeCode, AgentType::Ollama]);
     }
 
     #[tokio::test]
