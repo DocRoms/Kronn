@@ -653,8 +653,8 @@ docs-reanchor:
 	if [ -z "$$base" ]; then echo "docs-reanchor: no target-branch merge-base found; re-anchoring unique #symbol moves only (pass BASE=<rev> for the Git line map)" >&2; fi; \
 	cd backend && KRONN_DOCS_REANCHOR="$(or $(DOCS),all)" KRONN_DOCS_REANCHOR_BASE="$$base" cargo test --workspace --lib core::docs_citations::tests::docs_citations_resolve_in_the_repo -- --nocapture
 
-# KT-2300 — one room at Accès complet over two repositories, each agent writes,
-# commits and finds the room's history and plan (real agents, real tokens).
+# KT-2300 — one room at Accès complet over two repositories, each agent writes
+# (a CLI agent also commits) and finds the room's history and plan (real agents).
 #   make smoke-agents URL=http://127.0.0.1:3140 AGENTS=ClaudeCode,Codex,LiteLlm,Ollama
 smoke-agents:
 	@node scripts/smoke-agents.mjs --url "$(or $(URL),http://127.0.0.1:3140)" --agents "$(or $(AGENTS),ClaudeCode)" --tier "$(or $(TIER),economy)"

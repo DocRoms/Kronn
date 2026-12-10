@@ -3489,8 +3489,10 @@ pub fn http_agent_tools_notice(has_tools: bool) -> &'static str {
          `search_text` and `read_file` read it, `git_status`, `git_diff` and \
          `git_log` read its repository, and `web_fetch` retrieves an http(s) \
          URL server-side. Changing a file (`write_file`, `edit_file`, \
-         `edit_lines`, `insert_after_line`) and committing it (`git_commit`) \
-         come with the `edit` family, which you load when the task needs them. \
+         `edit_lines`, `insert_after_line`) comes with the `edit` family, which \
+         you load when the task needs it. Committing (`git_commit`) is declared \
+         only to a task delivery run; elsewhere, say what you changed and the \
+         human or a CLI agent commits it. \
          Every tool carries its own description: read it instead of \
          assuming what it does or what it needs. Never claim to have read, \
          edited or written a file you did not obtain through those tools, and \

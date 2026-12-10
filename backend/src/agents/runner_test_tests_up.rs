@@ -4182,6 +4182,14 @@ fn tools_notice_matches_whether_tools_were_actually_declared() {
         "a declared git_commit must be named, or the model will not call it: {with}"
     );
     assert!(
+        with.contains(
+            "declared \
+         only to a task delivery run"
+        ) || with.contains("Committing (`git_commit`) is declared"),
+        "since KT-2316 only a delivery run is offered git_commit; the `edit` \
+             family no longer brings it: {with}"
+    );
+    assert!(
         !with.contains("no commit"),
         "declaring git_commit while the prose still says 'no commit' is the exact \
              KT-338 contradiction: {with}"
