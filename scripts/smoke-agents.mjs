@@ -11,6 +11,9 @@
 //
 // Env: KRONN_TOKEN (bearer, only when the server asks for one),
 //      KRONN_CONFIRM (authenticator code, only when one is enrolled).
+// A code is single use, and two steps need one when an authenticator is
+// enrolled: KRONN_CONFIRM serves the first, and the script asks for the next
+// on stdin (wait for the authenticator to show a new code).
 // It deletes nothing: the room, the two projects and their folders stay, and
 // their ids and paths are printed at the end.
 import { execFileSync } from 'node:child_process';
@@ -18,6 +21,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { createInterface } from 'node:readline';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((pairs, arg, i, all) => {
@@ -32,14 +36,28 @@ const timeoutMs = Number(args['timeout-min'] ?? 15) * 60_000;
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const workdir = resolve((args.workdir ?? join(homedir(), 'kronn-smoke')).replace(/^~/, homedir()), stamp);
 const secret = `smoke-${randomUUID().slice(0, 8)}`;
-const confirm = process.env.KRONN_CONFIRM;
-
 const headers = { 'Content-Type': 'application/json' };
 if (process.env.KRONN_TOKEN) headers.Authorization = `Bearer ${process.env.KRONN_TOKEN}`;
-if (confirm) headers['X-Kronn-Confirm'] = confirm;
 
-async function api(method, path, body) {
-  const response = await fetch(`${base}/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+// One code per protected step: the server spends a code on the first call that
+// presents it, so one sent on every request leaves the next step refused.
+let firstCode = process.env.KRONN_CONFIRM;
+let stdin;
+let stdinLines;
+async function codeFor(step) {
+  if (firstCode === undefined) return undefined;
+  if (firstCode) { const code = firstCode; firstCode = ''; return code; }
+  stdin ??= createInterface({ input: process.stdin });
+  stdinLines ??= stdin[Symbol.asyncIterator]();
+  console.log(`Authenticator code for ${step} (a new one, the last is spent):`);
+  const { value, done } = await stdinLines.next();
+  if (done || !value.trim()) throw new Error(`no authenticator code for ${step}`);
+  return value.trim();
+}
+
+async function api(method, path, body, code) {
+  const callHeaders = code ? { ...headers, 'X-Kronn-Confirm': code } : headers;
+  const response = await fetch(`${base}/api${path}`, { method, headers: callHeaders, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await response.text();
   let json;
   try { json = JSON.parse(text); } catch { throw new Error(`${method} ${path}: HTTP ${response.status} ${text.slice(0, 200)}`); }
@@ -130,10 +148,13 @@ async function main() {
     title: `[Recette 0.15.4] smoke-agents ${stamp}`,
     agent: agents[0], project_id: projectA.id, initial_prompt: '', language: 'en', tier,
   });
-  await api('POST', `/discussions/${room.id}/scope/grants`, { project_id: projectB.id, access: 'code', ...(confirm ? { kronn_confirm: confirm } : {}) });
+  const grantCode = await codeFor('opening the second repository');
+  await api('POST', `/discussions/${room.id}/scope/grants`, { project_id: projectB.id, access: 'code' }, grantCode);
+  const levelCode = await codeFor('Accès complet');
   await api('PUT', `/trust/rooms/${room.id}`, {
-    level: 'full', acknowledged_risks: true, acknowledged_vault_unprotected: true, ...(confirm ? { proof: confirm } : {}),
+    level: 'full', acknowledged_risks: true, acknowledged_vault_unprotected: true, ...(levelCode ? { proof: levelCode } : {}),
   });
+  stdin?.close();
   const task = await api('POST', '/planning/tasks', {
     title: `Smoke task ${secret}`, discussion_id: room.id, status: 'todo', idempotency_key: `smoke-${stamp}`,
   });
