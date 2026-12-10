@@ -40,6 +40,7 @@ pub mod embed_origins;
 pub mod endpoint_reachability;
 pub mod env;
 pub mod execution_variables;
+pub mod ollama_endpoint;
 /// [`kronn_redact::core::export_secrets`], read on the models of this crate.
 pub mod export_secrets {
     use crate::models::{QuickApi, QuickExec, QuickPrompt, Workflow};

@@ -23,6 +23,11 @@ interface Props {
   inDocker?: boolean;
 }
 
+/** Runnable with nothing here to start: a server answering elsewhere, such as an
+ *  Ollama on another machine (KT-2336). An npx runtime names its command. */
+const servedElsewhere = (agent: AgentDetection) =>
+  !agent.installed && agent.runtime_available && !agent.fallback_command?.length;
+
 export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Props) {
   const { t, tp } = useT();
 
@@ -283,7 +288,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                     <div className={`dot ${
                       agent.auth_ready === false && agent.enabled
                         ? 'dot-warn'
-                        : agent.installed
+                        : agent.installed || servedElsewhere(agent)
                           ? (agent.enabled ? 'dot-on' : 'dot-off')
                           : agent.runtime_available
                             ? 'dot-warn'
@@ -307,7 +312,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                       ) : agent.runtime_available ? (
                         <div className="setup-agent-meta">
                           <span style={{ color: 'var(--kr-success)' }}>{t('setup.runtimeOk')}</span>
-                          <span className="text-ghost text-xs"> — {t('setup.viaNpx')}</span>
+                          <span className="text-ghost text-xs"> — {t(servedElsewhere(agent) ? 'setup.viaServer' : 'setup.viaNpx')}</span>
                         </div>
                       ) : (
                         <div className="setup-agent-meta">
@@ -366,7 +371,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                           {agent.enabled ? t('setup.enabled') : t('setup.disabled')}
                         </button>
                       )}
-                      {!agent.installed && (
+                      {!agent.installed && !servedElsewhere(agent) && (
                         <button
                           className="btn btn-accent btn-sm"
                           onClick={() => handleInstallAgent(agent)}

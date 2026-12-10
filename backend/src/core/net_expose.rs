@@ -14,11 +14,7 @@ use std::sync::OnceLock;
 /// (backend `main.rs`, desktop `main.rs`) right after it resolves the bind host.
 static BOUND_HOST: OnceLock<String> = OnceLock::new();
 
-/// True when `host` is a bind-all address — i.e. the instance is reachable from
-/// other machines (LAN / Tailscale), not just localhost.
-pub fn is_exposed_host(host: &str) -> bool {
-    host == "0.0.0.0" || host == "::"
-}
+pub use crate::core::ollama_endpoint::is_exposed_host;
 
 /// Record the host the server bound at boot. Idempotent (first write wins).
 pub fn record_bound_host(host: &str) {

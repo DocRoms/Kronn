@@ -1185,9 +1185,56 @@ fn detect_runtime_warning(agent_type: &AgentType) -> Option<String> {
     None
 }
 
+/// KT-2336 — Ollama is a server: with no binary here it may still run on
+/// another machine, in a container or as an app whose CLI is not on PATH.
+/// The endpoint the runner uses answering is what makes it runnable.
+async fn probe_ollama_server(base: &str) -> RuntimeProbe {
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(1500))
+        .build()
+    else {
+        return RuntimeProbe::default();
+    };
+    let Ok(response) = client
+        .get(format!("{}/api/version", base.trim_end_matches('/')))
+        .send()
+        .await
+    else {
+        return RuntimeProbe::default();
+    };
+    if !response.status().is_success() {
+        return RuntimeProbe::default();
+    }
+    // Ollama names its version: any other 200 on that port is not Ollama.
+    let Some(version) = response
+        .json::<serde_json::Value>()
+        .await
+        .ok()
+        .and_then(|body| body["version"].as_str().map(str::to_owned))
+        .filter(|version| !version.trim().is_empty())
+    else {
+        return RuntimeProbe::default();
+    };
+    RuntimeProbe {
+        available: true,
+        command: Vec::new(),
+        version: Some(version),
+    }
+}
+
 /// Probe whether an agent is runnable via npx/uvx, with caching.
 /// Uses the same fallback path as the runner: `npx --yes <pkg> --version`.
 async fn probe_runtime(def: &AgentDef) -> RuntimeProbe {
+    if def.agent_type == AgentType::Ollama {
+        // A test sees an Ollama only at an endpoint it set, never the
+        // machine's own (KT-1189).
+        if crate::core::cmd::real_agents_forbidden()
+            && crate::core::child_env::var("OLLAMA_HOST").is_err()
+        {
+            return RuntimeProbe::default();
+        }
+        return probe_ollama_server(&crate::core::ollama_endpoint::ollama_base_url()).await;
+    }
     let npx_pkg = match def.agent_type {
         AgentType::ClaudeCode => Some("@anthropic-ai/claude-code"),
         AgentType::Codex => Some("@openai/codex"),
@@ -1198,7 +1245,7 @@ async fn probe_runtime(def: &AgentDef) -> RuntimeProbe {
         // Remote HTTP endpoint: nothing to run locally (KT-337).
         AgentType::Nvidia => None,
         AgentType::Kiro => None,    // Native binary, no npx package
-        AgentType::Ollama => None,  // Native binary, own installer
+        AgentType::Ollama => None,  // A server: probed above
         AgentType::LiteLlm => None, // uv tool, not npx
         AgentType::Custom => None,
     };
@@ -1727,6 +1774,99 @@ pub async fn uninstall_agent(agent_type: &AgentType) -> Result<String> {
 mod tests {
     use super::*;
     use serial_test::serial;
+
+    /// KT-2336 — detection of an Ollama with no binary here: runnable through
+    /// the endpoint `OLLAMA_HOST` names, with nothing to spawn. Without that
+    /// variable a test never reaches the machine's own Ollama (KT-1189).
+    #[tokio::test]
+    #[serial]
+    async fn detection_finds_an_ollama_served_elsewhere_and_never_the_machines_own_in_a_test() {
+        struct RestoreHost(Option<String>);
+        impl Drop for RestoreHost {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(value) => crate::core::child_env::set_var("OLLAMA_HOST", value),
+                    None => crate::core::child_env::remove_var("OLLAMA_HOST"),
+                }
+            }
+        }
+        let _restore = RestoreHost(crate::core::child_env::var("OLLAMA_HOST").ok());
+        let fixture = AgentDef {
+            name: "Ollama fixture",
+            agent_type: AgentType::Ollama,
+            binary: "kronn-kt2336-missing-ollama",
+            origin: "test",
+            install_cmd: "",
+        };
+        assert!(crate::core::cmd::real_agents_forbidden());
+
+        crate::core::child_env::remove_var("OLLAMA_HOST");
+        let unset = detect_agent(&fixture).await;
+        assert!(!unset.installed);
+        assert!(
+            !unset.runtime_available,
+            "the machine's own Ollama is out of a test's reach"
+        );
+
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/version"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"version": "0.40.21"})),
+            )
+            .mount(&server)
+            .await;
+        crate::core::child_env::set_var("OLLAMA_HOST", server.uri());
+        let served = detect_agent(&fixture).await;
+        assert!(!served.installed, "installed still means a binary here");
+        assert!(served.runtime_available);
+        assert_eq!(served.fallback_command, None, "nothing to spawn");
+        assert_eq!(served.version.as_deref(), Some("0.40.21"));
+    }
+
+    /// KT-2336 — an Ollama answering elsewhere is runnable without a binary
+    /// here; one that does not answer is not.
+    #[tokio::test]
+    async fn an_ollama_server_that_answers_is_runnable_without_a_local_binary() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/version"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"version": "0.21.0"})),
+            )
+            .mount(&server)
+            .await;
+        let up = probe_ollama_server(&server.uri()).await;
+        assert!(up.available);
+        assert!(up.command.is_empty(), "nothing to spawn: it is a server");
+        assert_eq!(up.version.as_deref(), Some("0.21.0"));
+
+        let refusing = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/version"))
+            .respond_with(wiremock::ResponseTemplate::new(404))
+            .mount(&refusing)
+            .await;
+        assert!(!probe_ollama_server(&refusing.uri()).await.available);
+
+        // Something else answering 200 on that port is not Ollama.
+        let other = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/version"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("ok"))
+            .mount(&other)
+            .await;
+        assert!(!probe_ollama_server(&other.uri()).await.available);
+
+        // wiremock pools a dropped server, still listening: free a port instead.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .unwrap()
+            .port();
+        assert!(
+            !probe_ollama_server(&format!("http://127.0.0.1:{port}"))
+                .await
+                .available
+        );
+    }
 
     #[test]
     #[serial]

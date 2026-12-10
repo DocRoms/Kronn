@@ -15,23 +15,7 @@ pub fn resolve_base_url_pub(explicit: Option<&str>) -> String {
     explicit.map(str::to_owned).unwrap_or_else(ollama_base_url)
 }
 
-/// Resolve the Ollama API base URL.
-/// Priority: OLLAMA_HOST env var > Docker heuristic > localhost.
-pub fn ollama_base_url() -> String {
-    if let Ok(host) = crate::core::child_env::var("OLLAMA_HOST") {
-        if !host.is_empty() && !crate::core::net_expose::is_exposed_host(&host) {
-            if host.starts_with("http://") || host.starts_with("https://") {
-                return host;
-            }
-            return format!("http://{}", host);
-        }
-    }
-    if crate::core::env::is_docker() {
-        "http://host.docker.internal:11434".to_string()
-    } else {
-        "http://localhost:11434".to_string()
-    }
-}
+pub use crate::core::ollama_endpoint::ollama_base_url;
 
 /// Detect the host environment for contextual error messages.
 pub(super) fn detect_context() -> &'static str {
