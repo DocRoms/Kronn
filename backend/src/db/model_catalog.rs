@@ -691,14 +691,21 @@ pub fn reconcile_listing(
                     "UPDATE model_catalog_entries SET catalog_listing = ?1 WHERE id = ?2",
                     params![listed.then_some("listed"), entry.id],
                 )?;
-                if !listed
-                    && matches!(
-                        entry.provenance,
-                        ModelProvenance::Live | ModelProvenance::Cached
-                    )
-                {
+                // KT-2318 — Ollama lists what is installed, so a seeded tier
+                // model it does not list cannot run: it stays visible, flagged.
+                let refuted = match entry.provenance {
+                    ModelProvenance::Live | ModelProvenance::Cached => true,
+                    ModelProvenance::Migrated => *agent_type == AgentType::Ollama,
+                    _ => false,
+                };
+                let listed_as_latest = *agent_type == AgentType::Ollama
+                    && !entry.model_id.contains(':')
+                    && discovered_ids.contains(format!("{}:latest", entry.model_id).as_str());
+                if !listed && !listed_as_latest && refuted {
                     conn.execute(
-                        "UPDATE model_catalog_entries SET provenance = 'cached', availability = 'unavailable', \
+                        "UPDATE model_catalog_entries SET \
+                         provenance = CASE WHEN provenance = 'migrated' THEN 'migrated' ELSE 'cached' END, \
+                         availability = 'unavailable', \
                          unavailable_reason = 'disappeared', unavailable_detail = ?1, last_checked_at = ?2, \
                          updated_at = ?2 WHERE id = ?3",
                         params![DISAPPEARED_DETAIL, now, entry.id],

@@ -28,7 +28,18 @@ Manual display names become aliases on promotion; existing aliases, tier,
 cost and privacy overlays are preserved.
 [src: file: backend/src/core/model_catalog/mod.rs:753-804#refresh_ollama_catalog_at]
 [src: file: backend/src/db/model_catalog.rs:569-743#reconcile_live]
-[src: file: backend/src/db/model_catalog.rs:745-774#record_refresh_failure]
+[src: file: backend/src/db/model_catalog.rs:751-780#record_refresh_failure]
+
+A seeded tier model that a successful Ollama listing does not show is refuted
+too, keeping its `migrated` provenance. Ollama lists what is installed, so a
+fresh install's `qwen3:8b` that was never pulled makes the tier ask for a
+replacement rather than launch. Other runtimes keep their seeds available,
+since a listing there is no proof of absence (KT-2318).
+[src: file: backend/src/db/model_catalog.rs:694-704#refuted]
+A launch that still names a model Ollama lacks is refused as not pulled,
+with `ollama pull <model>` and the installed models. Before KT-2318, a failed
+`/api/show` left the portable window, and the run was refused as a prompt too long.
+[src: file: backend/src/agents/runner.rs:7938-7958#ollama_missing_model_error]
 
 The installed-inventory endpoint intentionally retains its compatibility
 response of an empty list after discovery failure. That response is not a

@@ -1876,6 +1876,25 @@ fn lite_llm_model_unreachable_summary(language: &str, model: &str, status: Optio
     }
 }
 
+/// KT-2318 — the sentence an Ollama user reads when the tier's model is not
+/// pulled: the command that fixes it, or the setting that picks another.
+fn ollama_model_not_pulled_summary(language: &str, model: &str) -> String {
+    match language {
+        "fr" => format!(
+            "Ollama n'a pas le modèle « {model} ». Lancez `ollama pull {model}`, ou choisissez un modèle installé dans Réglages › Agents et modèles › Ollama."
+        ),
+        "es" => format!(
+            "Ollama no tiene el modelo «{model}». Ejecuta `ollama pull {model}` o elige un modelo instalado en Ajustes › Agentes y modelos › Ollama."
+        ),
+        "zh" => format!(
+            "Ollama 没有模型“{model}”。请运行 `ollama pull {model}`，或在 设置 › 代理与模型 › Ollama 中选择已安装的模型。"
+        ),
+        _ => format!(
+            "Ollama does not have model “{model}”. Run `ollama pull {model}`, or choose an installed model in Settings › Agents and models › Ollama."
+        ),
+    }
+}
+
 /// A model-routing failure is useful to operators in full, but dumping a
 /// nested LiteLLM/Vertex JSON body into the transcript makes the discussion
 /// unreadable. Keep the raw diagnostic in a machine-readable System event so
@@ -1906,8 +1925,15 @@ fn agent_start_error_content(
     if !is_model_error && !matches!(agent_type, AgentType::LiteLlm | AgentType::Ollama) {
         return None;
     }
+    let missing_ollama_model = (*agent_type == AgentType::Ollama
+        && status == Some(404)
+        && error.contains(crate::agents::runner::OLLAMA_NOT_PULLED))
+    .then_some(model)
+    .flatten();
     let summary = if let Some(model) = unreachable_lite_llm_model {
         lite_llm_model_unreachable_summary(language, model, status)
+    } else if let Some(model) = missing_ollama_model {
+        ollama_model_not_pulled_summary(language, model)
     } else if is_model_error {
         let status = status.expect("model error has an HTTP status");
         let model = model.expect("model error has an attempted model");
@@ -8768,6 +8794,22 @@ mod agent_lifecycle_tests {
         .map(|content| {
             serde_json::from_str(content.strip_prefix("[kronn:agent-error]\n").unwrap()).unwrap()
         })
+    }
+
+    #[test]
+    fn a_model_ollama_does_not_have_reads_as_not_pulled_not_as_a_long_prompt() {
+        let raw = "Ollama error 404: model “qwen3:8b” is not pulled on this Ollama \
+                   (installed: gemma3:12b). Run `ollama pull qwen3:8b`, or choose an \
+                   installed model for this tier.";
+        let payload = error_event(AgentType::Ollama, "qwen3:8b", "fr", raw)
+            .expect("a missing model is a structured model error");
+        let summary = payload["summary"].as_str().unwrap();
+        assert!(
+            summary.contains("ollama pull qwen3:8b") && summary.contains("Réglages"),
+            "{summary}"
+        );
+        assert!(!summary.contains("région"), "{summary}");
+        assert_eq!(payload["detail"], raw);
     }
 
     #[test]
