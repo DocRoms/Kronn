@@ -1168,7 +1168,8 @@ fn build_tool_definitions() -> Vec<Value> {
             "function": {
                 "name": "read_file",
                 "description": "Read a text file from this discussion's workspace. The path is \
-                                relative to the workspace root; it cannot escape it. \
+                                relative to the workspace root, or absolute inside a project \
+                                your context opens for you; it reaches nothing else. \
                                 `found` is false when the file does not exist; `text` is then \
                                 empty because there was nothing to read, not because the file is \
                                 empty. `truncated` tells you when the file was longer than the \
@@ -1189,7 +1190,7 @@ fn build_tool_definitions() -> Vec<Value> {
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Path relative to the workspace root, e.g. `src/main.rs`.",
+                            "description": "Path relative to the workspace root, or absolute inside a project your context opens for you, e.g. `src/main.rs`.",
                         },
                         "offset": {
                             "type": "integer",
@@ -1225,7 +1226,7 @@ fn build_tool_definitions() -> Vec<Value> {
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Path relative to the workspace root.",
+                            "description": "Path relative to the workspace root, or absolute inside a project your context opens for you.",
                         },
                         "content": { "type": "string", "description": "Full file content." },
                         "expected_sha256": {
@@ -1270,7 +1271,7 @@ fn build_tool_definitions() -> Vec<Value> {
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Path relative to the workspace root, e.g. `src/main.rs`. \
+                            "description": "Path relative to the workspace root, or absolute inside a project your context opens for you, e.g. `src/main.rs`. \
                                             The file must already exist.",
                         },
                         "old_string": {
@@ -1323,7 +1324,7 @@ fn build_tool_definitions() -> Vec<Value> {
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Path relative to the workspace root."
+                            "description": "Path relative to the workspace root, or absolute inside a project your context opens for you."
                         },
                         "start_line": {
                             "type": "integer",
@@ -1362,7 +1363,7 @@ fn build_tool_definitions() -> Vec<Value> {
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Path relative to the workspace root."
+                            "description": "Path relative to the workspace root, or absolute inside a project your context opens for you."
                         },
                         "anchor_line": {
                             "type": "integer",
@@ -1397,7 +1398,7 @@ fn build_tool_definitions() -> Vec<Value> {
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Directory relative to the workspace root; omit for the root.",
+                            "description": "Directory relative to the workspace root, or absolute inside a project your context opens for you; omit for the root.",
                         },
                         "recursive": {
                             "type": "boolean",
@@ -1502,7 +1503,7 @@ fn build_tool_definitions() -> Vec<Value> {
                         },
                         "path": {
                             "type": "string",
-                            "description": "Limit the diff to this path, relative to the workspace root.",
+                            "description": "Limit the diff to this path, relative to the workspace root, or absolute inside a project your context opens for you.",
                         },
                     },
                     "required": [],
@@ -1521,7 +1522,7 @@ fn build_tool_definitions() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "limit": { "type": "integer", "description": "How many commits (1-100)." },
-                         "path": { "type": "string", "description": "Optional path to restrict the history to the commits touching it." },
+                         "path": { "type": "string", "description": "Optional path to restrict the history to the commits touching it, relative to the workspace root, or absolute inside a project your context opens for you." },
                     },
                     "required": [],
                     },
