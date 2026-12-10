@@ -5,8 +5,10 @@
 //! no request is touched. With one, a protected request (`core::strong_confirm`)
 //! must carry a proof, whoever sends it and wherever it comes from, loopback
 //! included. The code is the proof on every channel:
-//! - the `X-Kronn-Confirm` header or a `kronn_confirm` body field (a script, a
-//!   CLI, an agent the owner gave the code to);
+//! - the `X-Kronn-Confirm` header (a script, a CLI, an agent the owner gave
+//!   the code to), or a `kronn_confirm` body field on the routes the gate
+//!   itself protects: a handler that asks on its own ([`Strong::require`])
+//!   reads the headers only (KT-2348);
 //! - an `X-Kronn-Grant` header: a single-use grant bound to one call, minted
 //!   by `POST /api/trust/grants` from a code (what the screen does after the
 //!   dialog, and what a browser download needs);
