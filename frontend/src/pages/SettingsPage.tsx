@@ -19,6 +19,7 @@ import { ApiCallLogsPage } from './ApiCallLogsPage';
 import { config as configApi, skills as skillsApi, profiles as profilesApi, directives as directivesApi, health as healthApi } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import { useT } from '../lib/I18nContext';
+import { isUsable } from '../lib/constants';
 import { UI_LOCALES } from '../lib/i18n';
 import type { AgentDetection, AgentsConfig, Project } from '../types/generated';
 import type { ToastFn } from '../hooks/useToast';
@@ -1583,7 +1584,6 @@ export function SettingsPage({
   const searchAgents: SettingsSearchAgent[] = agents.map(agent => ({
     agent_type: agent.agent_type,
     name: agent.name,
-    configurable: agent.installed || agent.runtime_available,
   }));
 
   return (
@@ -1605,7 +1605,7 @@ export function SettingsPage({
           <div className="set-page-summary" aria-label={t('config.summary')}>
             <span className="set-summary-chip">
               <Cpu size={13} />
-              {tp('config.agentSummary', agents.length, agents.filter(agent => agent.installed && agent.enabled).length)}
+              {tp('config.agentSummary', agents.filter(isUsable).length)}
             </span>
             <span className="set-summary-chip">
               <FolderSearch size={13} />

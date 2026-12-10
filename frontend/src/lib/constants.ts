@@ -300,6 +300,16 @@ export const isUsable = (a: {
   auth_ready?: boolean;
 }) => (a.installed || a.runtime_available) && a.enabled && a.auth_ready !== false;
 
+/** KT-2337 — where an agent stands for the person setting Kronn up: ready to run,
+ *  present but waiting for its sign-in or key, or not on this machine at all. */
+export type AgentSetupStage = 'ready' | 'finish' | 'install';
+export const agentSetupStage = (a: {
+  installed: boolean;
+  runtime_available: boolean;
+  auth_ready?: boolean;
+}): AgentSetupStage =>
+  !(a.installed || a.runtime_available) ? 'install' : a.auth_ready === false ? 'finish' : 'ready';
+
 /** Whether a room's composer must be disabled because its agent is unavailable.
  *  `nativeModeDisabled` is the header's room-scoped mode: a human/CLI-only room
  *  needs no installed provider. A `Custom` agent is an external HTTP connection

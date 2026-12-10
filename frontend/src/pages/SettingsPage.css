@@ -2289,6 +2289,118 @@
   }
 }
 
+/* KT-2337 — no CLI ready yet: one sentence where the cards would be. */
+.set-agent-none-ready {
+  margin: 0 var(--kr-sp-5) var(--kr-sp-4);
+  padding: var(--kr-sp-3) var(--kr-sp-4);
+  border: 1px dashed var(--kr-border-light);
+  border-radius: var(--kr-r-md);
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-fs-sm);
+}
+
+/* KT-2337 — the CLIs that are not on this machine: one compact line each. */
+.set-agent-install-list {
+  margin: 0 var(--kr-sp-5) var(--kr-sp-5);
+  border: 1px solid var(--kr-border-light);
+  border-radius: var(--kr-r-md);
+  background: var(--kr-bg-subtle);
+}
+.set-agent-install-list > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--kr-sp-1) var(--kr-sp-2);
+  padding: var(--kr-sp-3) var(--kr-sp-4);
+  cursor: pointer;
+  color: var(--kr-text-primary);
+  font-size: var(--kr-fs-sm);
+}
+.set-agent-install-list > summary::-webkit-details-marker {
+  display: none;
+}
+.set-agent-install-list > summary {
+  list-style: none;
+}
+.set-agent-install-chevron {
+  align-self: center;
+  color: var(--kr-text-muted);
+  transition: transform var(--kr-duration-fast) ease;
+}
+.set-agent-install-list[open] .set-agent-install-chevron {
+  transform: rotate(90deg);
+}
+.set-agent-install-hint {
+  margin: 0;
+  padding: 0 var(--kr-sp-4) var(--kr-sp-3);
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-xs);
+}
+.set-agent-install-count {
+  padding: 0 var(--kr-sp-2);
+  border-radius: var(--kr-r-full);
+  background: var(--kr-bg-hover);
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-fs-2xs);
+}
+.set-agent-install-list > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--kr-border-ghost);
+}
+.set-agent-install-row {
+  display: grid;
+  grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--kr-sp-2) var(--kr-sp-4);
+  padding: var(--kr-sp-2) var(--kr-sp-4);
+}
+.set-agent-install-row + .set-agent-install-row {
+  border-top: 1px solid var(--kr-border-ghost);
+}
+.set-agent-install-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  min-width: 0;
+  color: var(--kr-text-primary);
+  font-size: var(--kr-fs-sm);
+}
+.set-agent-install-pitch {
+  min-width: 0;
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-xs);
+}
+.set-agent-install-command {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-1);
+  min-width: 0;
+}
+.set-agent-install-command code {
+  overflow: hidden;
+  max-width: 22rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 899px) {
+  .set-agent-install-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .set-agent-install-pitch,
+  .set-agent-install-command {
+    grid-column: 1 / -1;
+  }
+  .set-agent-install-command code {
+    max-width: 100%;
+  }
+  .set-agent-install-row .set-agent-install-btn {
+    grid-row: 1;
+    grid-column: 2;
+  }
+}
+
 /* The grid owns the spacing now; the row keeping its own bottom margin left a
    ragged gap between the two columns. */
 .set-agent-mode-grid .set-agent-row {
