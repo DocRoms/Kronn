@@ -499,6 +499,33 @@ fn rebalance_priority_band(
     Ok(())
 }
 
+/// KT-2352 — the projects a task worker runs on: the task's own, when it names
+/// any. A task's listed projects also count the rooms that plan it, so a task of
+/// another project, planned in a room, would read as both and run nowhere.
+pub fn worker_projects(
+    conn: &Connection,
+    task: &crate::models::PlanningTaskDetail,
+) -> Result<Vec<String>> {
+    worker_projects_of(conn, &task.summary)
+}
+
+/// [`worker_projects`] from a task summary.
+pub fn worker_projects_of(
+    conn: &Connection,
+    task: &crate::models::PlanningTaskSummary,
+) -> Result<Vec<String>> {
+    let own = load_string_list(
+        conn,
+        "SELECT project_id FROM planning_task_projects WHERE task_id = ?1 ORDER BY project_id",
+        &task.id,
+    )?;
+    Ok(if own.is_empty() {
+        task.project_ids.clone()
+    } else {
+        own
+    })
+}
+
 fn replace_projects(conn: &Connection, task_id: &str, project_ids: &[String]) -> Result<()> {
     conn.execute(
         "DELETE FROM planning_task_projects WHERE task_id = ?1",

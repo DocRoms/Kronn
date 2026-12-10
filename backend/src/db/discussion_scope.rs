@@ -121,6 +121,25 @@ pub fn granted_projects(conn: &Connection, discussion_ids: &[String]) -> Result<
     Ok(granted)
 }
 
+/// KT-2352 — a room runs task workers on its own project, and on a project
+/// it holds an active `code` grant on: the human's word (or the Full trust
+/// level's) that the room may change that project; a `read` or `plan` grant
+/// launches nothing. A room without a project reaches a project the same way,
+/// through a code grant on it.
+pub fn room_runs_workers_on(
+    conn: &Connection,
+    discussion_id: &str,
+    room_project_id: Option<&str>,
+    project_id: &str,
+) -> Result<bool> {
+    if room_project_id == Some(project_id) {
+        return Ok(true);
+    }
+    Ok(granted_projects(conn, &[discussion_id.to_string()])?
+        .code
+        .contains(project_id))
+}
+
 /// A registered project a room reaches through an active grant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReachedProject {
@@ -628,7 +647,7 @@ fn grant_receipt(
         (ScopeGrantSource::General, _) => "write",
         (_, ScopeAccess::Read) => "read",
         (_, ScopeAccess::Plan) => "plan (planning in Kronn's tools; its files stay read-only)",
-        (_, ScopeAccess::Code) => "code (the agent edits its checkout like its own)",
+        (_, ScopeAccess::Code) => "code (the agent edits its checkout like its own, and the room may run task workers there with that project's credentials)",
     };
     receipt(
         conn,

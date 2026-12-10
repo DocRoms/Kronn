@@ -43646,3 +43646,375 @@ async fn kt2239_the_held_approval_notice_redacts_a_credential_of_its_reason() {
         );
     }
 }
+
+/// KT-2352 — a room on project A, its plan holding a task of project B.
+async fn seed_room_with_task_of_another_project(
+    db: &Database,
+    repo_a: &Path,
+    repo_b: &Path,
+) -> String {
+    let mut project_a = test_project("proj-a", &repo_a.to_string_lossy());
+    project_a.name = "docs-api".into();
+    let mut project_b = test_project("proj-b", &repo_b.to_string_lossy());
+    project_b.name = "docs-sdk".into();
+    let room = plain_discussion("room-a", "proj-a");
+    db.with_conn(move |conn| {
+        crate::db::projects::insert_project(conn, &project_a)?;
+        crate::db::projects::insert_project(conn, &project_b)?;
+        crate::db::discussions::insert_discussion(conn, &room)?;
+        let reference = create_todo_task(conn, "proj-b", "Document the endpoint in the SDK")
+            .summary
+            .reference;
+        crate::db::planning::link_discussion(
+            conn,
+            &reference,
+            &crate::models::LinkPlanningDiscussionRequest {
+                discussion_id: "room-a".into(),
+                placement: Default::default(),
+                is_primary: true,
+                position: None,
+                actor: test_actor(),
+            },
+        )?;
+        Ok(reference)
+    })
+    .await
+    .unwrap()
+}
+
+async fn grant_room(
+    db: &Database,
+    project: &str,
+    access: crate::models::discussion_scope::ScopeAccess,
+) -> String {
+    let project = project.to_owned();
+    db.with_conn(move |conn| {
+        Ok(crate::db::discussion_scope::grant(
+            conn,
+            "room-a",
+            Some(&project),
+            access,
+            crate::models::discussion_scope::ScopeGrantSource::Link,
+            "human",
+        )?
+        .id)
+    })
+    .await
+    .unwrap()
+}
+
+fn has_project_scope(preparation: &crate::models::TaskExecutionPreparation) -> bool {
+    preparation
+        .reasons
+        .iter()
+        .any(|reason| reason.code == "project_scope")
+}
+
+#[tokio::test]
+async fn a_room_runs_a_worker_on_a_project_only_through_a_code_grant() {
+    use crate::models::discussion_scope::ScopeAccess;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    let prepare = |db: std::sync::Arc<Database>, task: String| async move {
+        db.with_conn(move |conn| prepare_task_execution(conn, &task, "room-a", &native_worker()))
+            .await
+            .unwrap()
+    };
+    let launch = |db: std::sync::Arc<Database>, task: String, key: &'static str| async move {
+        provision_single_task_execution(
+            &db,
+            ProvisionInput {
+                task_reference: task,
+                parent_discussion_id: "room-a".into(),
+                worker: native_worker(),
+                base_rev: Some("main".into()),
+                idempotency_key: Some(key.into()),
+            },
+        )
+        .await
+    };
+
+    // No grant, then a plan grant: the room plans B's tasks, never runs them.
+    assert!(has_project_scope(&prepare(db.clone(), task.clone()).await));
+    let refused = launch(db.clone(), task.clone(), "no-grant")
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("project_scope"),
+        "{refused:?}"
+    );
+    grant_room(&db, "proj-b", ScopeAccess::Plan).await;
+    assert!(has_project_scope(&prepare(db.clone(), task.clone()).await));
+    let refused = launch(db.clone(), task.clone(), "plan-grant")
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("project_scope"),
+        "{refused:?}"
+    );
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM task_executions").await, 0);
+
+    // A code grant: B's worker, in B's repository, reporting to the room.
+    grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    let preparation = prepare(db.clone(), task.clone()).await;
+    assert!(preparation.launchable, "{:#?}", preparation.reasons);
+    let execution = launch(db.clone(), task.clone(), "code-grant")
+        .await
+        .expect("a code grant launches the worker");
+    assert_eq!(execution.parent_discussion_id, "room-a");
+    let (run_id, child) = (
+        execution.orchestration_run_id.clone(),
+        execution.sub_discussion_id.clone().expect("worker room"),
+    );
+    let (run_project, child_project, lane) = db
+        .with_conn(move |conn| {
+            let run = crate::db::orchestration::get_orchestration_run(conn, &run_id)?.unwrap();
+            let child = crate::db::discussions::get_discussion(conn, &child)?.unwrap();
+            Ok((run.project_id, child.project_id, run.target_branch))
+        })
+        .await
+        .unwrap();
+    assert_eq!(run_project.as_deref(), Some("proj-b"));
+    assert_eq!(child_project.as_deref(), Some("proj-b"));
+    assert_eq!(lane.as_deref(), Some("main"));
+}
+
+#[tokio::test]
+async fn revoking_the_code_grant_stops_the_rooms_worker_on_that_project() {
+    use crate::models::discussion_scope::ScopeAccess;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    let grant = grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    let execution = provision_single_task_execution(
+        &db,
+        ProvisionInput {
+            task_reference: task,
+            parent_discussion_id: "room-a".into(),
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("revoke".into()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::Working
+    );
+
+    let state = state_for(&db);
+    let _ = crate::api::discussion_scope::revoke(
+        axum::extract::State(state),
+        axum::extract::Path(("room-a".to_string(), grant)),
+        axum::Json(
+            crate::models::discussion_scope::RevokeDiscussionProjectRequest { reason: None },
+        ),
+    )
+    .await;
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::Cancelled,
+        "the room lost the project, so did its worker"
+    );
+}
+
+#[tokio::test]
+async fn a_worker_whose_run_names_no_project_is_judged_where_it_works() {
+    use crate::models::discussion_scope::ScopeAccess;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    let grant = grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    let execution = provision_single_task_execution(
+        &db,
+        ProvisionInput {
+            task_reference: task,
+            parent_discussion_id: "room-a".into(),
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("unnamed".into()),
+        },
+    )
+    .await
+    .unwrap();
+    // A run that names no project, in a room that has one: its worker still
+    // works in B, through the grant.
+    let id = execution.id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE orchestration_runs SET project_id = NULL
+              WHERE id = (SELECT orchestration_run_id FROM task_executions WHERE id = ?1)",
+            [&id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let _ = crate::api::discussion_scope::revoke(
+        axum::extract::State(state_for(&db)),
+        axum::extract::Path(("room-a".to_string(), grant)),
+        axum::Json(
+            crate::models::discussion_scope::RevokeDiscussionProjectRequest { reason: None },
+        ),
+    )
+    .await;
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn an_approved_delivery_on_a_project_the_room_lost_is_held_not_integrated() {
+    use crate::models::discussion_scope::ScopeAccess;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    let grant = grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    let execution = provision_single_task_execution(
+        &db,
+        ProvisionInput {
+            task_reference: task,
+            parent_discussion_id: "room-a".into(),
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("held".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let (id, grant_id) = (execution.id.clone(), grant);
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET status = 'Approved' WHERE id = ?1",
+            [&id],
+        )?;
+        // Revoked straight in the store: no running worker is stopped, as when
+        // the approval and the revoke cross.
+        conn.execute(
+            "UPDATE discussion_project_grants SET revoked_at = datetime('now') WHERE id = ?1",
+            [&grant_id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let main_before = git(repo_b.path(), &["rev-parse", "main"]).stdout;
+    let outcome = run_integration(&db, &execution.id).await.unwrap();
+    match outcome {
+        IntegrationOutcome::Refused { reason } => {
+            assert!(reason.contains("project_scope"), "{reason}")
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert_eq!(
+        git(repo_b.path(), &["rev-parse", "main"]).stdout,
+        main_before
+    );
+}
+
+#[tokio::test]
+async fn a_weaker_grant_replacing_the_code_grant_stops_the_rooms_worker_on_that_project() {
+    use crate::models::discussion_scope::ScopeAccess;
+    use axum::extract::FromRequestParts;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    let execution = provision_single_task_execution(
+        &db,
+        ProvisionInput {
+            task_reference: task,
+            parent_discussion_id: "room-a".into(),
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("narrowed".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let (mut parts, ()) = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/discussions/room-a/scope/grants")
+        .body(())
+        .unwrap()
+        .into_parts();
+    let strong = crate::api::strong_confirm::Strong::from_request_parts(&mut parts, &())
+        .await
+        .unwrap();
+    let request: crate::models::discussion_scope::GrantDiscussionProjectRequest =
+        serde_json::from_value(serde_json::json!({"project_id": "proj-b", "access": "plan"}))
+            .unwrap();
+    let response = crate::api::discussion_scope::grant(
+        axum::extract::State(state_for(&db)),
+        axum::extract::Path("room-a".to_string()),
+        strong,
+        axum::Json(request),
+    )
+    .await;
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    assert_eq!(
+        exec_of(&db, &execution.id).await.status,
+        TaskExecutionStatus::Cancelled,
+        "plan in place of code: the worker on that project stops"
+    );
+}
+
+#[tokio::test]
+async fn a_room_without_a_project_runs_no_project_s_worker() {
+    use crate::models::discussion_scope::{ScopeAccess, ScopeGrantSource};
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE discussions SET project_id = NULL WHERE id = 'room-a'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let launch = |key: &'static str| {
+        let (db, task) = (db.clone(), task.clone());
+        async move {
+            provision_single_task_execution(
+                &db,
+                ProvisionInput {
+                    task_reference: task,
+                    parent_discussion_id: "room-a".into(),
+                    worker: native_worker(),
+                    base_rev: Some("main".into()),
+                    idempotency_key: Some(key.into()),
+                },
+            )
+            .await
+        }
+    };
+    let refused = launch("none").await.unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("project_scope"),
+        "{refused:?}"
+    );
+    // Nor can it be given a project to reach: the grant itself is refused.
+    let granted = db
+        .with_conn(|conn| {
+            crate::db::discussion_scope::grant(
+                conn,
+                "room-a",
+                Some("proj-b"),
+                ScopeAccess::Code,
+                ScopeGrantSource::Link,
+                "human",
+            )
+        })
+        .await;
+    assert!(granted.is_err());
+    let refused = launch("again").await.unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("project_scope"),
+        "{refused:?}"
+    );
+}

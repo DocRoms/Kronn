@@ -759,6 +759,7 @@ async fn put_scope(
 async fn stop_turns_losing_code(state: &AppState, withdrawn: &[trust::Withdrawn]) {
     for room in trust::rooms_losing_code(withdrawn) {
         crate::api::discussions::stop_running_turn(state, &room).await;
+        crate::api::orchestration::stop_workers_the_room_lost(state, &room).await;
     }
 }
 
