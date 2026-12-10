@@ -7925,6 +7925,38 @@ pub async fn ollama_model_profile(base: &str, model: &str) -> Option<OllamaModel
 /// An Ollama server's `(major, minor)`, or `None` when it did not say.
 type OllamaVersion = Option<(u64, u64)>;
 
+/// The words of Kronn's own refusal of a model Ollama lacks (KT-2318).
+pub const OLLAMA_NOT_PULLED: &str = "is not pulled on this Ollama";
+
+/// Whether an `/api/tags` listing holds `model`; a bare name means `:latest`.
+pub fn ollama_lists_model(installed: &[String], model: &str) -> bool {
+    installed
+        .iter()
+        .any(|name| name == model || (!model.contains(':') && *name == format!("{model}:latest")))
+}
+
+/// KT-2318 — a model Ollama does not have was refused as a prompt too long for
+/// the portable window. When Ollama answers its listing without the model, the
+/// launch is refused as a missing model instead, with the installed ones.
+pub async fn ollama_missing_model_error(base: &str, model: &str) -> Option<String> {
+    let tags = crate::core::model_catalog::ollama_discovery::discover(base)
+        .await
+        .ok()?;
+    let installed: Vec<String> = tags.into_iter().map(|tag| tag.name).collect();
+    if ollama_lists_model(&installed, model) {
+        return None;
+    }
+    let choices = if installed.is_empty() {
+        "none is installed".to_string()
+    } else {
+        format!("installed: {}", installed.join(", "))
+    };
+    Some(format!(
+        "Ollama error 404: model “{model}” {OLLAMA_NOT_PULLED} ({choices}). \
+         Run `ollama pull {model}`, or choose an installed model for this tier."
+    ))
+}
+
 /// What each pulled model weighs, from `/api/tags`, cached per endpoint. The
 /// window a machine can hold depends on it, and `/api/show` does not carry it.
 pub async fn ollama_model_size_bytes(base: &str, model: &str) -> Option<u64> {
@@ -10578,6 +10610,11 @@ pub async fn start_ollama_http_with_idle(
             // a user who pulled qwen3:32b gets its real window instead of a silent 8K
             // truncation. Env override still wins for experts.
             let model_profile = ollama_model_profile(&base, model).await;
+            if model_profile.is_none() {
+                if let Some(missing) = ollama_missing_model_error(&base, model).await {
+                    return Err(missing);
+                }
+            }
             let model_limit = model_profile
                 .as_ref()
                 .and_then(|profile| profile.context_length);

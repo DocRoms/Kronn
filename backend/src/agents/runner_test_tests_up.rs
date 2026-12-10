@@ -14203,6 +14203,72 @@ async fn a_persistently_unreachable_show_gives_up_after_a_bounded_number_of_trie
     // not silently reduced to a single try either.
 }
 
+#[tokio::test]
+#[serial]
+async fn a_model_ollama_does_not_have_is_refused_as_not_pulled() {
+    // KT-2318 — the portable window used to refuse it as a prompt too long.
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/show"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/tags"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "models": [{"name": "gemma3:12b", "size": 1, "modified_at": "2026-12-01T00:00:00Z"}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let error = match start_ollama_http(
+        &AgentType::Ollama,
+        &"x".repeat(80_000),
+        "",
+        "kt2318-absent:8b",
+        None,
+        Some(&server.uri()),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    {
+        Ok(_) => panic!("a model Ollama does not have must not start"),
+        Err(error) => error,
+    };
+    assert!(
+        error.starts_with("Ollama error 404:")
+            && error.contains("ollama pull kt2318-absent:8b")
+            && error.contains("gemma3:12b"),
+        "{error}"
+    );
+    assert!(!error.contains("context window"), "{error}");
+}
+
+#[test]
+fn an_ollama_listing_names_a_bare_model_by_its_latest_tag() {
+    let installed = ["llama3:latest".to_string(), "qwen3:8b".to_string()];
+    assert!(ollama_lists_model(&installed, "llama3"));
+    assert!(ollama_lists_model(&installed, "qwen3:8b"));
+    assert!(!ollama_lists_model(&installed, "qwen3"));
+    assert!(!ollama_lists_model(&installed, "llama3:8b"));
+}
+
 // ─── 0.8.11 — zero-config ctx cap: model-derived, env override wins ──────
 #[test]
 fn resolve_ctx_cap_env_wins_then_model_then_default() {

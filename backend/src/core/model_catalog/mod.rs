@@ -2364,6 +2364,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_ollama_listing_without_the_seeded_tier_model_makes_the_tier_unlaunchable() {
+        // KT-2318 — a fresh install seeds qwen3:8b; Ollama lists only what is
+        // pulled, so its absence refutes the seed and the tier asks for another.
+        let db = test_db();
+        let target = db::agent_runtime_target_id(&AgentType::Ollama);
+        let listing = |model_id: &str| DiscoveredModel {
+            model_id: model_id.into(),
+            display_name: model_id.into(),
+            resolved_model: None,
+            description: None,
+            capabilities: vec!["chat".into()],
+            reasoning_modes: vec![],
+            default_reasoning_mode: None,
+        };
+        let (gemma, qwen) = (listing("gemma3:12b"), listing("qwen3:8b"));
+        let target_for_seed = target.clone();
+        db.with_conn(move |conn| {
+            db::insert_migrated_seed(
+                conn,
+                &AgentType::Ollama,
+                "qwen3:8b",
+                "Qwen3 8B",
+                Some(ModelTier::Economy),
+                &[],
+                &[],
+            )?;
+            db::reconcile_live(conn, &target_for_seed, &AgentType::Ollama, &[gemma])
+        })
+        .await
+        .unwrap();
+
+        let failure = preflight_check(&db, None, AgentType::Ollama, ModelTier::Economy, None, None)
+            .await
+            .expect("a seed Ollama does not list must not launch");
+        assert_eq!(failure.model_id.as_deref(), Some("qwen3:8b"));
+        assert_eq!(failure.reason, ModelUnavailableReason::Disappeared);
+        assert_eq!(failure.recommended_action, "choose_replacement");
+
+        // A bare seeded name is what Ollama lists as `:latest`: still served.
+        let target_for_bare = db::agent_runtime_target_id(&AgentType::Ollama);
+        let bare = db
+            .with_conn(move |conn| {
+                db::insert_migrated_seed(
+                    conn,
+                    &AgentType::Ollama,
+                    "llama3.2",
+                    "Llama 3.2",
+                    Some(ModelTier::Reasoning),
+                    &[],
+                    &[],
+                )?;
+                db::reconcile_live(
+                    conn,
+                    &target_for_bare,
+                    &AgentType::Ollama,
+                    &[DiscoveredModel {
+                        model_id: "llama3.2:latest".into(),
+                        display_name: "llama3.2:latest".into(),
+                        resolved_model: None,
+                        description: None,
+                        capabilities: vec!["chat".into()],
+                        reasoning_modes: vec![],
+                        default_reasoning_mode: None,
+                    }],
+                )?;
+                Ok(db::list_for_target(conn, &target_for_bare)?
+                    .into_iter()
+                    .find(|entry| entry.model_id == "llama3.2")
+                    .map(|entry| entry.availability))
+            })
+            .await
+            .unwrap();
+        assert_eq!(bare, Some(crate::models::ModelAvailability::Available));
+
+        // Pulled later, the next listing makes it launchable again.
+        db.with_conn(move |conn| db::reconcile_live(conn, &target, &AgentType::Ollama, &[qwen]))
+            .await
+            .unwrap();
+        assert!(
+            preflight_check(&db, None, AgentType::Ollama, ModelTier::Economy, None, None)
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn preflight_check_blocks_known_unavailable_model() {
         let db = test_db();
         db.with_conn(|conn| {
