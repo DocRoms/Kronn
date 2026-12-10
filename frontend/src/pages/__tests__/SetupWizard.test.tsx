@@ -179,6 +179,7 @@ describe('SetupWizard — step 0 (agents detection)', () => {
       name: 'Codex', agent_type: 'Codex',
       installed: false, runtime_available: true,
       install_command: 'npm install -g @openai/codex',
+      fallback_command: ['npx', '--yes', '@openai/codex'],
     });
     vi.mocked(agentsApi.detect).mockResolvedValue([agent]);
 
@@ -191,11 +192,28 @@ describe('SetupWizard — step 0 (agents detection)', () => {
     expect(document.body.textContent).toContain('runtime disponible — via npx');
   });
 
+  it('offers no Install for a server answering elsewhere, and does not call it npx (KT-2336)', async () => {
+    vi.mocked(agentsApi.detect).mockResolvedValue([makeAgent({
+      name: 'Ollama', agent_type: 'Ollama', path: null, version: '0.40.21',
+      installed: false, runtime_available: true,
+      install_command: 'brew install ollama',
+    })]);
+
+    await wrap(<SetupWizard initialStatus={null} onComplete={vi.fn()} />);
+
+    const buttons = Array.from(document.body.querySelectorAll('button'));
+    expect(buttons.some(b => b.textContent?.includes('Installer'))).toBe(false);
+    expect(document.body.textContent).toContain('runtime disponible — serveur joignable, rien à installer ici');
+    expect(document.body.textContent).not.toContain('via npx');
+    expect(document.body.querySelector('.dot-on')).toBeTruthy();
+  });
+
   it('under Docker: disables Install and shows the host-CLI note', async () => {
     const agent = makeAgent({
       name: 'Codex', agent_type: 'Codex',
       installed: false, runtime_available: true,
       install_command: 'npm install -g @openai/codex',
+      fallback_command: ['npx', '--yes', '@openai/codex'],
     });
     vi.mocked(agentsApi.detect).mockResolvedValue([agent]);
 

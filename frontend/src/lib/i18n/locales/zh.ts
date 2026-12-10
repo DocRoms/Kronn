@@ -8045,6 +8045,7 @@ const zh: TranslationDict = {
   "setup.reposFound.other": "找到 {0} 个 Git 仓库。",
   "setup.runtimeOk": "运行时可用",
   "setup.viaNpx": "通过 npx",
+  "setup.viaServer": "服务器可访问，此处无需安装",
   "setup.aiConfigCount.one": "{0} 个 AI 文件",
   "setup.aiConfigCount.other": "{0} 个 AI 文件",
   "setup.hiddenRepos.one": "+ {0} 隐藏",

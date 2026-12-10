@@ -41,6 +41,17 @@ with `ollama pull <model>` and the installed models. Before KT-2318, a failed
 `/api/show` left the portable window, and the run was refused as a prompt too long.
 [src: file: backend/src/agents/runner.rs:7938-7958#ollama_missing_model_error]
 
+An Ollama Kronn does not run itself (on another machine, in a container, or an
+app whose CLI is not on Kronn's PATH) has no binary to detect. Detection then
+asks the endpoint the runner uses (`/api/version`): one that answers is
+runnable, so its rooms keep their composer. Before KT-2336 such an Ollama was
+shown as disabled or uninstalled, with the composer locked, although it served.
+Only an answer naming a version counts. The setup wizard reads such an agent as
+« server reachable », with nothing to install. A test reaches an Ollama only at
+an endpoint it set in `OLLAMA_HOST`, never the machine's own (KT-1189).
+[src: file: backend/src/agents/mod.rs:1190-1222#probe_ollama_server]
+[src: file: backend/src/core/ollama_endpoint.rs:12-26#ollama_base_url]
+
 The installed-inventory endpoint intentionally retains its compatibility
 response of an empty list after discovery failure. That response is not a
 successful empty catalogue: the durable refresh log records the normalized

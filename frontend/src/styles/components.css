@@ -425,6 +425,10 @@ select.input option {
 .dot-off {
   background: var(--kr-text-ghost);
 }
+.dot-warn {
+  background: var(--kr-warning);
+  box-shadow: 0 0 6px rgba(var(--kr-warning-rgb), 0.4);
+}
 
 /* ── Hint text ──────────────────────────────────────────────────────────── */
 .hint {
