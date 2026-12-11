@@ -1,0 +1,165 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const mocks = vi.hoisted(() => ({
+  publication: vi.fn(),
+  publish: vi.fn(),
+}));
+
+vi.mock('../../lib/api', () => ({
+  discussions: mocks,
+}));
+
+vi.mock('../../lib/I18nContext', () => ({
+  useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({
+    t: (key: string, ...args: (string | number)[]) =>
+      args.length > 0 ? `${key}:${args.join('/')}` : key,
+  }),
+}));
+
+import { PublishCard } from '../PublishCard';
+
+const repository = (project_id: string, branch: string, problem: string | null = null) => ({
+  project_id,
+  project_name: project_id,
+  branch,
+  base: 'main',
+  commits_ahead: 2,
+  files_changed: 1,
+  insertions: 3,
+  deletions: 1,
+  provider: 'github',
+  pushed: false,
+  tip: `tip-${project_id}`,
+  request_url: null,
+  tasks: [{ reference: 'KT-1', title: 'Document the endpoint' }],
+  problem,
+});
+
+describe('PublishCard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('publishes the kept repositories only, never one with a problem', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [
+        repository('docs-api', 'docs/doc-42'),
+        repository('docs-sdk', 'docs/doc-42'),
+        repository('docs-site', 'docs/doc-42', 'nothing_ahead'),
+      ],
+    });
+    mocks.publish.mockResolvedValue([
+      { project_id: 'docs-api', project_name: 'docs-api', branch: 'docs/doc-42', outcome: 'opened', request_url: 'https://github.com/o/docs-api/pull/7', detail: 'into main' },
+    ]);
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    await screen.findByText('publish.problem.nothing_ahead');
+    const boxes = screen.getAllByRole('checkbox');
+    expect(boxes[2]).toBeDisabled();
+    fireEvent.click(boxes[1]);
+    fireEvent.click(screen.getByTestId('publish-card-submit'));
+    await waitFor(() => expect(mocks.publish).toHaveBeenCalledWith('room', {
+      repositories: [{ project_id: 'docs-api', branch: 'docs/doc-42', tip: 'tip-docs-api' }],
+      draft: false,
+    }));
+    expect(await screen.findByText('https://github.com/o/docs-api/pull/7')).toBeInTheDocument();
+  });
+
+  it('says there is nothing to publish', async () => {
+    mocks.publication.mockResolvedValue({ discussion_id: 'room', fingerprint: 'fp', repositories: [] });
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    expect(await screen.findByText('publish.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('publish-card-submit')).toBeNull();
+  });
+
+  it('only says so when a newer state replaced the card', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'newer',
+      repositories: [repository('docs-api', 'docs/doc-42')],
+    });
+    render(<PublishCard discussionId="room" cardFingerprint="older" />);
+    expect(await screen.findAllByText('publish.superseded')).not.toHaveLength(0);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByTestId('publish-card-submit')).toBeNull();
+  });
+
+  it('offers a retry after a refusal and never links a non-https address', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [repository('docs-api', 'docs/doc-42')],
+    });
+    mocks.publish.mockResolvedValue([
+      { project_id: 'docs-api', project_name: 'docs-api', branch: 'docs/doc-42', outcome: 'refused', request_url: 'javascript:alert(1)', detail: 'branch_moved' },
+    ]);
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    fireEvent.click(await screen.findByTestId('publish-card-submit'));
+    expect(await screen.findByText('publish.problem.branch_moved')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).toBeNull();
+    fireEvent.click(screen.getByTestId('publish-card-retry'));
+    await waitFor(() => expect(mocks.publication).toHaveBeenCalledTimes(2));
+  });
+
+  it('leaves a published repository unticked and keeps the others in reach', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [
+        { ...repository('docs-api', 'docs/doc-42'), request_url: 'https://github.com/o/docs-api/pull/7' },
+        repository('docs-sdk', 'docs/doc-42'),
+        repository('docs-site', 'docs/doc-42'),
+      ],
+    });
+    mocks.publish.mockResolvedValue([
+      { project_id: 'docs-sdk', project_name: 'docs-sdk', branch: 'docs/doc-42', outcome: 'opened', request_url: 'https://github.com/o/docs-sdk/pull/8', detail: 'into main' },
+    ]);
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    const boxes = await screen.findAllByRole('checkbox');
+    expect(boxes[0]).not.toBeChecked();
+    fireEvent.click(boxes[2]);
+    fireEvent.click(screen.getByTestId('publish-card-submit'));
+    await waitFor(() => expect(mocks.publish).toHaveBeenCalledWith('room', {
+      repositories: [{ project_id: 'docs-sdk', branch: 'docs/doc-42', tip: 'tip-docs-sdk' }],
+      draft: false,
+    }));
+    fireEvent.click(await screen.findByTestId('publish-card-more'));
+    await waitFor(() => expect(mocks.publication).toHaveBeenCalledTimes(2));
+  });
+
+  it('is done once the rest is published, a repository published earlier included', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [
+        { ...repository('docs-api', 'docs/doc-42'), request_url: 'https://github.com/o/docs-api/pull/7' },
+        repository('docs-sdk', 'docs/doc-42'),
+      ],
+    });
+    mocks.publish.mockResolvedValue([
+      { project_id: 'docs-sdk', project_name: 'docs-sdk', branch: 'docs/doc-42', outcome: 'opened', request_url: 'https://github.com/o/docs-sdk/pull/8', detail: 'into main' },
+    ]);
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    fireEvent.click(await screen.findByTestId('publish-card-submit'));
+    expect(await screen.findByText('publish.state.done')).toBeInTheDocument();
+    expect(screen.queryByTestId('publish-card-more')).toBeNull();
+  });
+
+  it('says the branches are pushed and their requests still to open where Kronn cannot open them', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [repository('docs-api', 'docs/doc-42')],
+    });
+    mocks.publish.mockResolvedValue([
+      { project_id: 'docs-api', project_name: 'docs-api', branch: 'docs/doc-42', outcome: 'pushed_only', request_url: null, detail: 'unsupported_forge' },
+    ]);
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    fireEvent.click(await screen.findByTestId('publish-card-submit'));
+    expect(await screen.findByText('publish.state.pushed')).toBeInTheDocument();
+    expect(screen.getByText('publish.problem.unsupported_forge')).toBeInTheDocument();
+    expect(screen.queryByText('publish.state.done')).toBeNull();
+  });
+});

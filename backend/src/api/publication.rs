@@ -1,0 +1,719 @@
+//! KT-2353 — « Publier N PR »: what a room's task workers integrated, one
+//! branch per repository, and the human's act that pushes each branch and opens
+//! its pull request. The act is a human's only: it asks for the strong
+//! confirmation and no bridge token reaches it. It does not re-check the
+//! room's code grants (KT-2352): those bound what the room's workers may do;
+//! publishing what they integrated is the human's own decision.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+use axum::{
+    extract::{Path, State},
+    Json,
+};
+
+use crate::api::orchestration::orchestrator_message;
+use crate::core::room_lang::RoomLang;
+use crate::core::scanner;
+use crate::db::planning::RoomAwaitingMerge;
+use crate::models::{
+    ApiErrorCode, ApiResponse, PlanningActor, PlanningActorKind, PublicationRepository,
+    PublicationTask, PublishRequest, PublishResult, RoomPublication,
+};
+use crate::AppState;
+
+/// The message id prefix of the publication card Kronn posts in a room: the
+/// card renders only on these, never on a fence an agent wrote.
+pub const PUBLISH_CARD_PREFIX: &str = "kronn-publish:";
+
+/// One repository's tasks, as the room's workers integrated them.
+struct Group {
+    project_id: String,
+    project_name: String,
+    /// `None` when the tasks cannot be placed in a repository (`problem` says why).
+    repo: Option<PathBuf>,
+    branch: String,
+    tasks: Vec<RoomAwaitingMerge>,
+    problem: Option<&'static str>,
+}
+
+fn git_text(repo: &FsPath, args: &[&str]) -> Option<String> {
+    crate::core::lane_git::git_output(repo, args)
+        .map(|out| String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// `N files changed, I insertions(+), D deletions(-)`, any part absent.
+fn shortstat(text: &str) -> (u32, u32, u32) {
+    let mut counts = (0, 0, 0);
+    for part in text.split(',') {
+        let mut words = part.split_whitespace();
+        let (Some(number), Some(word)) = (words.next(), words.next()) else {
+            continue;
+        };
+        let Ok(number) = number.parse::<u32>() else {
+            continue;
+        };
+        if word.starts_with("file") {
+            counts.0 = number;
+        } else if word.starts_with("insertion") {
+            counts.1 = number;
+        } else if word.starts_with("deletion") {
+            counts.2 = number;
+        }
+    }
+    counts
+}
+
+/// What a room's publication stands for: each task at its integrated commit.
+fn fingerprint(tasks: &[RoomAwaitingMerge]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut parts: Vec<String> = tasks
+        .iter()
+        .map(|task| format!("{}@{}", task.task_id, task.sha))
+        .collect();
+    parts.sort();
+    Sha256::digest(parts.join("\n").as_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// What one group gives on the card, read from its repository.
+fn describe(group: &Group) -> PublicationRepository {
+    let mut described = PublicationRepository {
+        project_id: group.project_id.clone(),
+        project_name: group.project_name.clone(),
+        branch: group.branch.clone(),
+        base: None,
+        commits_ahead: 0,
+        files_changed: 0,
+        insertions: 0,
+        deletions: 0,
+        provider: "other".into(),
+        pushed: false,
+        tip: None,
+        request_url: group
+            .tasks
+            .iter()
+            .filter_map(|task| task.published_url.clone())
+            .find(|url| url.starts_with("https://")),
+        tasks: group
+            .tasks
+            .iter()
+            .map(|task| PublicationTask {
+                reference: task.reference.clone(),
+                title: task.title.clone(),
+            })
+            .collect(),
+        problem: group.problem.map(str::to_string),
+    };
+    let Some(repo) = group.repo.as_deref() else {
+        return described;
+    };
+    let base_ref = crate::core::lane_git::default_branch_ref(repo);
+    described.base = base_ref.as_deref().map(|full| {
+        full.strip_prefix("refs/heads/")
+            .or_else(|| full.strip_prefix("refs/remotes/origin/"))
+            .unwrap_or(full)
+            .to_string()
+    });
+    let head_ref = format!("refs/heads/{}", group.branch);
+    let local_tip = git_text(repo, &["rev-parse", "--verify", "--quiet", &head_ref]);
+    let remote_tip = git_text(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/remotes/origin/{}", group.branch),
+        ],
+    );
+    if let (Some(base_ref), Some(_)) = (&base_ref, &local_tip) {
+        described.commits_ahead = git_text(
+            repo,
+            &["rev-list", "--count", &format!("{base_ref}..{head_ref}")],
+        )
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(0);
+        (
+            described.files_changed,
+            described.insertions,
+            described.deletions,
+        ) = git_text(
+            repo,
+            &["diff", "--shortstat", &format!("{base_ref}...{head_ref}")],
+        )
+        .map(|text| shortstat(&text))
+        .unwrap_or_default();
+    }
+    described.provider = match crate::api::git_ops::detect_provider(repo) {
+        "github" => "github",
+        "gitlab" => "gitlab",
+        _ => "other",
+    }
+    .into();
+    described.pushed = local_tip.is_some() && local_tip == remote_tip;
+    // The branch must stand where one of the room's integrations left it:
+    // a commit added since then is not what the workers delivered. A branch
+    // another room's workers also integrate into reads as moved here: what
+    // this room would push is not only its own work.
+    // Every task it lists must be in it too: a task whose commit left the
+    // branch would be published, then closed by the merge, without its work.
+    let integrated = local_tip.as_ref().is_some_and(|tip| {
+        group.tasks.iter().any(|task| &task.sha == tip)
+            && group.tasks.iter().all(|task| {
+                crate::core::lane_git::git_output(
+                    repo,
+                    &["merge-base", "--is-ancestor", &task.sha, tip],
+                )
+                .is_some()
+            })
+    });
+    described.problem = described.problem.or(if local_tip.is_none() {
+        Some("branch_missing".into())
+    } else if described.base.is_none() {
+        Some("no_default_branch".into())
+    } else if described.base.as_deref() == Some(group.branch.as_str()) {
+        Some("default_branch".into())
+    } else if described.commits_ahead == 0 {
+        Some("nothing_ahead".into())
+    } else if !integrated {
+        Some("branch_moved".into())
+    } else {
+        None
+    });
+    described.tip = local_tip;
+    described
+}
+
+/// The room's awaiting-merge tasks, grouped by repository and branch.
+async fn groups(
+    state: &AppState,
+    discussion_id: &str,
+) -> anyhow::Result<Option<(Vec<Group>, String)>> {
+    let id = discussion_id.to_string();
+    state
+        .db
+        .with_read_conn(move |conn| {
+            if crate::db::discussions::get_discussion(conn, &id)?.is_none() {
+                return Ok(None);
+            }
+            let tasks = crate::db::planning::room_awaiting_merge(conn, &id)?;
+            let fingerprint = fingerprint(&tasks);
+            let reaches = crate::db::orchestration::live_executions_of_room(conn, &id)?;
+            // A live worker that cannot be placed may be working anywhere.
+            let live_anywhere = reaches.iter().any(|reach| reach.project_id.is_none());
+            let live: HashSet<String> = reaches
+                .into_iter()
+                .filter_map(|reach| reach.project_id)
+                .collect();
+            let mut grouped: BTreeMap<(Option<String>, String), Vec<RoomAwaitingMerge>> =
+                BTreeMap::new();
+            for task in tasks {
+                grouped
+                    .entry((task.project_id.clone(), task.branch.clone()))
+                    .or_default()
+                    .push(task);
+            }
+            let mut groups = Vec::with_capacity(grouped.len());
+            for ((project_id, branch), tasks) in grouped {
+                let project = match &project_id {
+                    Some(project_id) => crate::db::projects::get_project(conn, project_id)?,
+                    None => None,
+                };
+                let problem = match (&project_id, &project) {
+                    (None, _) => Some("unplaced"),
+                    (Some(_), None) => Some("project_missing"),
+                    (Some(project_id), Some(_)) if live_anywhere || live.contains(project_id) => {
+                        Some("worker_live")
+                    }
+                    _ => None,
+                };
+                groups.push(Group {
+                    project_id: project_id.unwrap_or_default(),
+                    project_name: project
+                        .as_ref()
+                        .map(|project| project.name.clone())
+                        .unwrap_or_default(),
+                    repo: project.map(|project| scanner::resolve_host_path(&project.path)),
+                    branch,
+                    tasks,
+                    problem,
+                });
+            }
+            Ok(Some((groups, fingerprint)))
+        })
+        .await
+}
+
+async fn describe_all(groups: Vec<Group>) -> Vec<(Group, PublicationRepository)> {
+    tokio::task::spawn_blocking(move || {
+        groups
+            .into_iter()
+            .map(|group| {
+                let described = describe(&group);
+                (group, described)
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// GET /api/discussions/{id}/publication
+pub async fn get_publication(
+    State(state): State<AppState>,
+    Path(discussion_id): Path<String>,
+) -> Json<ApiResponse<RoomPublication>> {
+    match groups(&state, &discussion_id).await {
+        Ok(Some((groups, fingerprint))) => Json(ApiResponse::ok(RoomPublication {
+            discussion_id,
+            repositories: describe_all(groups)
+                .await
+                .into_iter()
+                .map(|(_, described)| described)
+                .collect(),
+            fingerprint,
+        })),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::NotFound,
+            "discussion not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            error.to_string(),
+        )),
+    }
+}
+
+fn request_title(room_title: &str, tasks: &[RoomAwaitingMerge]) -> String {
+    match tasks {
+        [one] => format!("{} ({})", one.title, one.reference),
+        _ => {
+            let references: Vec<&str> = tasks.iter().map(|task| task.reference.as_str()).collect();
+            format!("{room_title} ({})", references.join(", "))
+        }
+    }
+}
+
+fn request_body(room_title: &str, tasks: &[RoomAwaitingMerge]) -> String {
+    let mut body = String::new();
+    for task in tasks {
+        body.push_str(&format!("- {} — {}\n", task.reference, task.title));
+    }
+    body.push_str(&format!(
+        "\nIntegrated by Kronn task workers from the room « {room_title} », reviewed there before this request."
+    ));
+    body
+}
+
+fn result_of(
+    group: &Group,
+    outcome: &str,
+    request_url: Option<String>,
+    detail: String,
+) -> PublishResult {
+    PublishResult {
+        project_id: group.project_id.clone(),
+        project_name: group.project_name.clone(),
+        branch: group.branch.clone(),
+        outcome: outcome.to_string(),
+        request_url: request_url.filter(|url| url.starts_with("https://")),
+        detail,
+    }
+}
+
+/// Push the commit the human read to its branch and open the branch's
+/// request. Blocking (git, forge CLI). Every text it returns is scrubbed.
+fn publish_one(
+    group: &Group,
+    described: &PublicationRepository,
+    room_title: &str,
+    draft: bool,
+    github_env: &[(String, String)],
+) -> PublishResult {
+    let result = |outcome: &str, request_url: Option<String>, detail: String| {
+        result_of(group, outcome, request_url, detail)
+    };
+    let (Some(repo), Some(base), Some(tip), None) = (
+        group.repo.as_deref(),
+        described.base.clone(),
+        described.tip.as_deref(),
+        described.problem.as_deref(),
+    ) else {
+        return result(
+            "refused",
+            None,
+            described
+                .problem
+                .clone()
+                .unwrap_or_else(|| "unplaced".into()),
+        );
+    };
+    let scrub = |text: &str| crate::api::git_ops::scrub_command_text(text, github_env);
+    match crate::api::git_ops::run_git_push_branch_at(repo, github_env, &group.branch, Some(tip)) {
+        Ok(push) if push.success => {}
+        Ok(push) => {
+            return result(
+                "failed",
+                None,
+                format!("push refused: {}", scrub(&push.message)),
+            )
+        }
+        Err(error) => return result("failed", None, format!("push failed: {}", scrub(&error))),
+    }
+    match crate::api::git_ops::run_create_pr_for_branch(
+        repo,
+        &request_title(room_title, &group.tasks),
+        &request_body(room_title, &group.tasks),
+        &base,
+        &group.branch,
+        draft,
+        github_env,
+    ) {
+        Ok(crate::api::git_ops::ForgeRequest::Opened(url)) => result("opened", url, base),
+        Ok(crate::api::git_ops::ForgeRequest::AlreadyOpen(url)) => result(
+            "already_open",
+            url.or_else(|| described.request_url.clone()),
+            base,
+        ),
+        // Pushed where the human can open the request: a code each screen words.
+        Ok(crate::api::git_ops::ForgeRequest::Unsupported { .. }) => {
+            result("pushed_only", None, "unsupported_forge".into())
+        }
+        Err(error) => result("failed", None, format!("branch pushed; {}", scrub(&error))),
+    }
+}
+
+fn result_line(lang: RoomLang, result: &PublishResult) -> String {
+    let detail = result.detail.as_str();
+    let what = match (result.outcome.as_str(), lang) {
+        ("opened", RoomLang::Fr) => format!("PR ouverte vers `{detail}`"),
+        ("opened", RoomLang::En) => format!("request opened into `{detail}`"),
+        ("already_open", RoomLang::Fr) => format!("PR déjà ouverte vers `{detail}`"),
+        ("already_open", RoomLang::En) => format!("request already open into `{detail}`"),
+        ("pushed_only", RoomLang::Fr) => {
+            "branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur elle".into()
+        }
+        ("pushed_only", RoomLang::En) => {
+            "branch pushed; the forge is neither GitHub nor GitLab, open the request there".into()
+        }
+        ("refused", RoomLang::Fr) => format!("non publiée (`{detail}`)"),
+        ("refused", RoomLang::En) => format!("not published (`{detail}`)"),
+        (_, RoomLang::Fr) => format!("échec : {detail}"),
+        (_, RoomLang::En) => format!("failed: {detail}"),
+    };
+    let link = result
+        .request_url
+        .as_deref()
+        .map(|url| format!(" — {url}"))
+        .unwrap_or_default();
+    format!(
+        "- **{}** `{}` : {what}{link}",
+        result.project_name, result.branch
+    )
+}
+
+/// The rooms publishing now: one publication at a time per room.
+fn publishing() -> &'static Mutex<HashSet<String>> {
+    static PUBLISHING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    PUBLISHING.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct PublishingRoom(String);
+
+impl PublishingRoom {
+    fn take(room: &str) -> Option<Self> {
+        let mut rooms = publishing()
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rooms
+            .insert(room.to_string())
+            .then(|| Self(room.to_string()))
+    }
+}
+
+impl Drop for PublishingRoom {
+    fn drop(&mut self) {
+        publishing()
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&self.0);
+    }
+}
+
+async fn human(state: &AppState) -> String {
+    state
+        .config
+        .read()
+        .await
+        .server
+        .pseudo
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| "human".into())
+}
+
+/// POST /api/discussions/{id}/publication/publish — human only (strong
+/// confirmation, no bridge route). Each kept repository must be one the room's
+/// publication lists now, at the tip the human read: the body names a choice,
+/// never a branch or a commit to push.
+pub async fn publish(
+    State(state): State<AppState>,
+    Path(discussion_id): Path<String>,
+    Json(request): Json<PublishRequest>,
+) -> Json<ApiResponse<Vec<PublishResult>>> {
+    if request.repositories.is_empty() {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::Validation,
+            "no repository to publish",
+        ));
+    }
+    let Some(publishing) = PublishingRoom::take(&discussion_id) else {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::Conflict,
+            "this room is already publishing",
+        ));
+    };
+    // Detached: a client that leaves mid-way never frees the room while its
+    // pushes still run; the lock goes with the task.
+    match tokio::spawn(run_publication(state, discussion_id, request, publishing)).await {
+        Ok(reply) => reply,
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            format!("publication stopped: {error}"),
+        )),
+    }
+}
+
+async fn run_publication(
+    state: AppState,
+    discussion_id: String,
+    request: PublishRequest,
+    _publishing: PublishingRoom,
+) -> Json<ApiResponse<Vec<PublishResult>>> {
+    let groups = match groups(&state, &discussion_id).await {
+        Ok(Some((groups, _))) => groups,
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::NotFound,
+                "discussion not found",
+            ))
+        }
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                error.to_string(),
+            ))
+        }
+    };
+    let id = discussion_id.clone();
+    let room = state
+        .db
+        .with_read_conn(move |conn| crate::db::discussions::get_discussion(conn, &id))
+        .await
+        .ok()
+        .flatten();
+    let (room_title, lang) = room
+        .map(|room| (room.title, RoomLang::from_code(&room.language)))
+        .unwrap_or_default();
+
+    let described = describe_all(groups).await;
+    let mut seen = HashSet::new();
+    let mut results = Vec::new();
+    for target in &request.repositories {
+        if !seen.insert((target.project_id.clone(), target.branch.clone())) {
+            continue;
+        }
+        let Some((group, repository)) = described.iter().find(|(group, _)| {
+            group.project_id == target.project_id && group.branch == target.branch
+        }) else {
+            results.push(PublishResult {
+                project_id: target.project_id.clone(),
+                project_name: String::new(),
+                branch: target.branch.clone(),
+                outcome: "refused".into(),
+                request_url: None,
+                detail: "not_listed".into(),
+            });
+            continue;
+        };
+        if repository.tip.as_deref() != Some(target.tip.as_str()) {
+            results.push(result_of(group, "refused", None, "branch_moved".into()));
+            continue;
+        }
+        let github_env =
+            crate::core::github_connection::env_for_launch(Some(&group.project_id)).await;
+        let published = {
+            let (group, repository, title) = (
+                Group {
+                    project_id: group.project_id.clone(),
+                    project_name: group.project_name.clone(),
+                    repo: group.repo.clone(),
+                    branch: group.branch.clone(),
+                    tasks: group.tasks.clone(),
+                    problem: group.problem,
+                },
+                repository.clone(),
+                room_title.clone(),
+            );
+            let draft = request.draft;
+            tokio::task::spawn_blocking(move || {
+                publish_one(&group, &repository, &title, draft, &github_env)
+            })
+            .await
+        };
+        let published = match published {
+            Ok(published) => published,
+            Err(error) => result_of(
+                group,
+                "failed",
+                None,
+                format!("publication stopped: {error}"),
+            ),
+        };
+        if let Some(url) = published.request_url.clone() {
+            let tasks: Vec<String> = group
+                .tasks
+                .iter()
+                .map(|task| task.task_id.clone())
+                .collect();
+            let by = human(&state).await;
+            let label = if repository.provider == "gitlab" {
+                "MR"
+            } else {
+                "PR"
+            }
+            .to_string();
+            let branch = group.branch.clone();
+            let recorded = state
+                .db
+                .with_conn(move |conn| {
+                    let actor = PlanningActor {
+                        kind: PlanningActorKind::Human,
+                        id: Some(by),
+                        session_id: None,
+                        source_message_id: None,
+                        token_declared: false,
+                    };
+                    for task in &tasks {
+                        crate::db::planning::record_published_request(
+                            conn, task, &label, &url, &branch, &actor,
+                        )?;
+                    }
+                    Ok(())
+                })
+                .await;
+            if let Err(error) = recorded {
+                tracing::warn!(%error, "published request not recorded on its tasks");
+            }
+        }
+        results.push(published);
+    }
+
+    let lines: Vec<String> = results
+        .iter()
+        .map(|result| result_line(lang, result))
+        .collect();
+    let content = format!("**Publication**\n\n{}", lines.join("\n"));
+    let room = discussion_id.clone();
+    let posted = state
+        .db
+        .with_conn(move |conn| {
+            crate::db::discussions::insert_message(
+                conn,
+                &room,
+                &orchestrator_message(format!("kronn-published:{}", uuid::Uuid::new_v4()), content),
+            )?;
+            Ok(())
+        })
+        .await;
+    if let Err(error) = posted {
+        tracing::warn!(%error, "publication result not posted in the room");
+    }
+    Json(ApiResponse::ok(results))
+}
+
+/// Post the « Publier N PR » card in the room, unless one already stands for
+/// the same integrated state. Returns whether a card was posted.
+pub fn post_publish_card(conn: &rusqlite::Connection, discussion_id: &str) -> anyhow::Result<bool> {
+    let Some(room) = crate::db::discussions::get_discussion(conn, discussion_id)? else {
+        return Ok(false);
+    };
+    let tasks = crate::db::planning::room_awaiting_merge(conn, discussion_id)?;
+    if tasks.is_empty() {
+        return Ok(false);
+    }
+    let id = format!(
+        "{PUBLISH_CARD_PREFIX}{discussion_id}:{}",
+        fingerprint(&tasks)
+    );
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
+        [&id],
+        |row| row.get(0),
+    )?;
+    if exists {
+        return Ok(false);
+    }
+    let lang = RoomLang::from_code(&room.language);
+    let content = format!(
+        "**{}**\n\n```kronn-publish\n{}\n```",
+        lang.pick(
+            "Prêt à publier : une PR par dépôt",
+            "Ready to publish: one request per repository"
+        ),
+        serde_json::json!({"version": 1, "discussion_id": discussion_id})
+    );
+    crate::db::discussions::insert_message(
+        conn,
+        discussion_id,
+        &orchestrator_message(id, content),
+    )?;
+    Ok(true)
+}
+
+/// KT-2353 — the merge sweep's pass: every room with work awaiting its merge
+/// and no live worker gets its card, whatever ended its last execution.
+pub async fn offer_cards_to_idle_rooms(db: &crate::db::Database) {
+    let offered = db
+        .with_conn(|conn| {
+            for room in crate::db::planning::rooms_with_awaiting_merge(conn)? {
+                if crate::db::orchestration::live_executions_of_room(conn, &room)?.is_empty() {
+                    post_publish_card(conn, &room)?;
+                }
+            }
+            Ok(())
+        })
+        .await;
+    if let Err(error) = offered {
+        tracing::warn!(%error, "merge sweep could not offer publication cards");
+    }
+}
+
+/// POST /api/discussions/{id}/publication/card — post the card now.
+pub async fn request_card(
+    State(state): State<AppState>,
+    Path(discussion_id): Path<String>,
+) -> Json<ApiResponse<bool>> {
+    match state
+        .db
+        .with_conn(move |conn| post_publish_card(conn, &discussion_id))
+        .await
+    {
+        Ok(posted) => Json(ApiResponse::ok(posted)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            error.to_string(),
+        )),
+    }
+}
+
+#[cfg(test)]
+#[path = "publication_tests.rs"]
+mod tests;

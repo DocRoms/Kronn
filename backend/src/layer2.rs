@@ -44,6 +44,7 @@ pub mod api {
     pub mod ollama;
     pub mod orchestration;
     pub mod planning;
+    pub mod publication;
     pub mod quick_apis;
     pub mod quick_execs;
     pub mod quick_prompts;

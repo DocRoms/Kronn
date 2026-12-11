@@ -24,6 +24,7 @@ import { useLocalIdentity } from '../lib/localIdentity';
 import { MatrixText } from './MatrixText';
 import { DocPreview } from './DocPreview';
 import { DocDataExport } from './DocDataExport';
+import { PublishCard } from './PublishCard';
 import { PlanningActionCard } from './PlanningActionCard';
 import { requiresUserAction } from '../lib/orchestrationFold';
 import { DiscussionQuestionCard } from './DiscussionQuestionCard';
@@ -42,7 +43,7 @@ import { MermaidDiagram } from './MermaidDiagram';
 import remarkGfm from 'remark-gfm';
 import remarkEmoji from 'remark-emoji';
 import '../pages/DiscussionsPage.css';
-import type { DiscussionMessage, SessionContinuity, AgentType, QuickPrompt, ContextFile, SourceCheck, MessageTarget, DiscussionAction, WorkflowStepIdentity, ModelTier } from '../types/generated';
+import type { DiscussionMessage, MessageKind, SessionContinuity, AgentType, QuickPrompt, ContextFile, SourceCheck, MessageTarget, DiscussionAction, WorkflowStepIdentity, ModelTier } from '../types/generated';
 import { MessageAttachments } from './MessageAttachments';
 import { Message } from './Message';
 import type { MessageActionSet } from './messageKinds';
@@ -1180,6 +1181,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                         discussionId={discussionId}
                         // A card finds its durable row by this message's id.
                         sourceMessageId={msg.id}
+                        sourceMessageKind={msg.kind}
                         onOpenSettingsSection={openSettingsSection}
                       />
                     </MentionDiscussionAgentContext.Provider>
@@ -2108,6 +2110,8 @@ const LargeMessageFallback = memo(({ content }: { content: string }) => {
 interface MarkdownRenderContextValue {
   discussionId?: string;
   sourceMessageId?: string;
+  /** Only Kronn's own (`orchestration`) messages render its action cards. */
+  sourceMessageKind?: MessageKind;
   sources?: SourceCheck[];
   proposalFenceLines: number[];
   questionFenceLines: number[];
@@ -2145,7 +2149,7 @@ function MarkdownPre({ children, node }: {
   children?: ReactNode;
   node?: { position?: { start?: { line?: number } } };
 }) {
-  const { discussionId, sourceMessageId, proposalFenceLines, questionFenceLines, onOpenSettingsSection } = useContext(MarkdownRenderContext);
+  const { discussionId, sourceMessageId, sourceMessageKind, proposalFenceLines, questionFenceLines, onOpenSettingsSection } = useContext(MarkdownRenderContext);
   if (discussionId) {
     // ReactMarkdown supplies <pre><code>…</code></pre>; inspect the child's
     // language class without treating an arbitrary ReactNode as an element.
@@ -2184,6 +2188,18 @@ function MarkdownPre({ children, node }: {
           sourceMessageId={sourceMessageId}
           fenceIndex={fenceIndex !== undefined && fenceIndex >= 0 ? fenceIndex : undefined}
           onOpenSettingsSection={onOpenSettingsSection}
+        />
+      );
+    }
+    // KT-2353 — only on the card Kronn posts itself: an agent's fence of the
+    // same name stays code.
+    if (className.includes('language-kronn-publish') && sourceMessageId?.startsWith('kronn-publish:')
+      && sourceMessageKind === 'orchestration') {
+      return (
+        <PublishCard
+          key={JSON.stringify([discussionId, sourceMessageId])}
+          discussionId={discussionId}
+          cardFingerprint={sourceMessageId.slice(sourceMessageId.lastIndexOf(':') + 1)}
         />
       );
     }
@@ -2228,6 +2244,7 @@ export const MarkdownContent = memo(({
   content,
   discussionId,
   sourceMessageId,
+  sourceMessageKind,
   agentMentions = false,
   sources,
   onOpenSettingsSection,
@@ -2235,6 +2252,7 @@ export const MarkdownContent = memo(({
   content: string;
   discussionId?: string;
   sourceMessageId?: string;
+  sourceMessageKind?: MessageKind;
   agentMentions?: boolean;
   /** The backend's citation verdicts; refreshes must not remount forms. */
   sources?: SourceCheck[];
@@ -2258,8 +2276,8 @@ export const MarkdownContent = memo(({
   }, [content]);
 
   const renderContext = useMemo(() => ({
-    discussionId, sourceMessageId, sources, proposalFenceLines, questionFenceLines, onOpenSettingsSection,
-  }), [discussionId, sourceMessageId, sources, proposalFenceLines, questionFenceLines, onOpenSettingsSection]);
+    discussionId, sourceMessageId, sourceMessageKind, sources, proposalFenceLines, questionFenceLines, onOpenSettingsSection,
+  }), [discussionId, sourceMessageId, sourceMessageKind, sources, proposalFenceLines, questionFenceLines, onOpenSettingsSection]);
 
   // Parsing every message up front is what made a 2 170-message room freeze on
   // open. Start as text, upgrade to markdown as soon as the message is near the
@@ -2363,6 +2381,7 @@ export const MessageBody = memo(({
   content,
   discussionId,
   sourceMessageId,
+  sourceMessageKind,
   agentMentions = false,
   sources,
   onOpenSettingsSection,
@@ -2370,6 +2389,7 @@ export const MessageBody = memo(({
   content: string;
   discussionId?: string;
   sourceMessageId?: string;
+  sourceMessageKind?: MessageKind;
   agentMentions?: boolean;
   sources?: SourceCheck[];
   onOpenSettingsSection?: (sectionId: string) => void;
@@ -2381,6 +2401,7 @@ export const MessageBody = memo(({
         content={content}
         discussionId={discussionId}
         sourceMessageId={sourceMessageId}
+        sourceMessageKind={sourceMessageKind}
         agentMentions={agentMentions}
         sources={sources}
         onOpenSettingsSection={onOpenSettingsSection}
@@ -2399,6 +2420,7 @@ export const MessageBody = memo(({
                     content={s.body}
                     discussionId={discussionId}
                     sourceMessageId={sourceMessageId}
+                    sourceMessageKind={sourceMessageKind}
                     agentMentions={agentMentions}
                     sources={sources}
                     onOpenSettingsSection={onOpenSettingsSection}
@@ -2414,12 +2436,14 @@ const MentionAwareMessageBody = memo(({
   content,
   discussionId,
   sourceMessageId,
+  sourceMessageKind,
   sources,
   onOpenSettingsSection,
 }: {
   content: string;
   discussionId?: string;
   sourceMessageId?: string;
+  sourceMessageKind?: MessageKind;
   sources?: SourceCheck[];
   onOpenSettingsSection?: (sectionId: string) => void;
 }) => {
@@ -2428,6 +2452,7 @@ const MentionAwareMessageBody = memo(({
       content={content}
       discussionId={discussionId}
       sourceMessageId={sourceMessageId}
+      sourceMessageKind={sourceMessageKind}
       agentMentions
       sources={sources}
       onOpenSettingsSection={onOpenSettingsSection}

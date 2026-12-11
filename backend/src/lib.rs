@@ -3322,6 +3322,18 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             post(api::disc_git::disc_create_pr),
         )
         .route(
+            "/api/discussions/{id}/publication",
+            get(api::publication::get_publication),
+        )
+        .route(
+            "/api/discussions/{id}/publication/publish",
+            post(api::publication::publish),
+        )
+        .route(
+            "/api/discussions/{id}/publication/card",
+            post(api::publication::request_card),
+        )
+        .route(
             "/api/discussions/{id}/pr-template",
             get(api::disc_git::disc_pr_template),
         )

@@ -1,0 +1,263 @@
+use super::*;
+
+#[test]
+fn shortstat_reads_every_part_and_tolerates_missing_ones() {
+    assert_eq!(
+        shortstat(" 3 files changed, 10 insertions(+), 2 deletions(-)"),
+        (3, 10, 2)
+    );
+    assert_eq!(shortstat(" 1 file changed, 1 insertion(+)"), (1, 1, 0));
+    assert_eq!(shortstat(""), (0, 0, 0));
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = crate::core::cmd::git_cmd()
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A repository whose `docs/kt-1` branch is one commit ahead of `main`, and
+/// its bare origin, which only has `main`.
+fn repository_with_branch() -> (tempfile::TempDir, tempfile::TempDir) {
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["init", "--bare", "-q", "-b", "main"]);
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "user.email", "kronn@example.invalid"]);
+    git(dir, &["config", "user.name", "Kronn"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(dir.join("README.md"), "# Docs\n").unwrap();
+    git(dir, &["add", "README.md"]);
+    git(dir, &["commit", "-q", "-m", "init"]);
+    git(
+        dir,
+        &["remote", "add", "origin", origin.path().to_str().unwrap()],
+    );
+    git(dir, &["push", "-q", "origin", "main"]);
+    git(dir, &["checkout", "-q", "-b", "docs/kt-1"]);
+    std::fs::write(dir.join("README.md"), "# Docs\n\nThe endpoint.\n").unwrap();
+    git(dir, &["commit", "-q", "-am", "document the endpoint"]);
+    git(dir, &["checkout", "-q", "main"]);
+    (repo, origin)
+}
+
+fn tip_of(repo: &std::path::Path, branch: &str) -> String {
+    git_text(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .unwrap_or_default()
+}
+
+/// The room's one task, integrated at `branch`'s current tip.
+fn group_of(repo: &std::path::Path, branch: &str, published_url: Option<String>) -> Group {
+    Group {
+        project_id: "proj-docs".into(),
+        project_name: "docs".into(),
+        repo: Some(repo.to_path_buf()),
+        branch: branch.into(),
+        tasks: vec![RoomAwaitingMerge {
+            task_id: "task-1".into(),
+            reference: "KT-1".into(),
+            title: "Document the endpoint".into(),
+            branch: branch.into(),
+            sha: tip_of(repo, branch),
+            project_id: Some("proj-docs".into()),
+            published_url,
+        }],
+        problem: None,
+    }
+}
+
+#[test]
+fn a_branch_ahead_is_described_and_a_missing_or_empty_one_is_refused() {
+    let (repo, _origin) = repository_with_branch();
+    let described = describe(&group_of(repo.path(), "docs/kt-1", None));
+    assert_eq!(described.base.as_deref(), Some("main"));
+    assert_eq!((described.commits_ahead, described.files_changed), (1, 1));
+    assert_eq!(described.provider, "other");
+    assert!(!described.pushed);
+    assert_eq!(described.problem, None);
+
+    let missing = describe(&group_of(repo.path(), "docs/gone", None));
+    assert_eq!(missing.problem.as_deref(), Some("branch_missing"));
+    let default = describe(&group_of(repo.path(), "main", None));
+    assert_eq!(default.problem.as_deref(), Some("default_branch"));
+}
+
+#[test]
+fn an_unsupported_forge_gets_the_branch_pushed_and_no_request() {
+    let (repo, origin) = repository_with_branch();
+    let group = group_of(repo.path(), "docs/kt-1", None);
+    let described = describe(&group);
+    let result = publish_one(&group, &described, "Room", false, &[]);
+    assert_eq!(
+        (result.outcome.as_str(), result.detail.as_str()),
+        ("pushed_only", "unsupported_forge")
+    );
+    assert_eq!(result.request_url, None);
+    // The remote's location never shows a credential, and the branch reached it.
+    let pushed = crate::core::cmd::git_cmd()
+        .args(["rev-parse", "--verify", "--quiet", "refs/heads/docs/kt-1"])
+        .current_dir(origin.path())
+        .output()
+        .unwrap();
+    assert!(pushed.status.success());
+    assert!(describe(&group).pushed);
+}
+
+#[test]
+fn only_a_request_kronn_recorded_shows_and_the_forge_still_decides() {
+    let (repo, _origin) = repository_with_branch();
+    let url = "https://github.com/o/docs/pull/7".to_string();
+    let group = group_of(repo.path(), "docs/kt-1", Some(url.clone()));
+    let described = describe(&group);
+    assert_eq!(described.request_url.as_deref(), Some(url.as_str()));
+    // A recorded request never skips the forge: it says whether one is open.
+    let result = publish_one(&group, &described, "Room", false, &[]);
+    assert_eq!(result.outcome, "pushed_only");
+    let odd = describe(&group_of(
+        repo.path(),
+        "docs/kt-1",
+        Some("javascript:alert(1)//pull/7".into()),
+    ));
+    assert_eq!(odd.request_url, None);
+}
+
+#[test]
+fn a_branch_that_moved_since_its_integration_is_not_pushed() {
+    let (repo, origin) = repository_with_branch();
+    let group = group_of(repo.path(), "docs/kt-1", None);
+    git(repo.path(), &["checkout", "-q", "docs/kt-1"]);
+    std::fs::write(repo.path().join("EXTRA.md"), "not delivered\n").unwrap();
+    git(repo.path(), &["add", "EXTRA.md"]);
+    git(
+        repo.path(),
+        &["commit", "-q", "-m", "added after the integration"],
+    );
+    git(repo.path(), &["checkout", "-q", "main"]);
+    let described = describe(&group);
+    assert_eq!(described.problem.as_deref(), Some("branch_moved"));
+    assert_eq!(
+        publish_one(&group, &described, "Room", false, &[]).outcome,
+        "refused"
+    );
+    let pushed = crate::core::cmd::git_cmd()
+        .args(["rev-parse", "--verify", "--quiet", "refs/heads/docs/kt-1"])
+        .current_dir(origin.path())
+        .output()
+        .unwrap();
+    assert!(!pushed.status.success());
+}
+
+#[test]
+fn command_text_reaches_the_room_without_credentials() {
+    let env = vec![("GH_TOKEN".to_string(), "ghp_secretvalue123".to_string())];
+    let text = crate::api::git_ops::scrub_command_text(
+        "fatal: https://x-access-token:ghp_secretvalue123@github.com/o/r.git denied; token ghp_secretvalue123",
+        &env,
+    );
+    assert!(!text.contains("ghp_secretvalue123"), "{text}");
+}
+
+#[test]
+fn a_repository_with_a_problem_is_never_pushed() {
+    let (repo, origin) = repository_with_branch();
+    let group = group_of(repo.path(), "main", None);
+    let described = describe(&group);
+    let result = publish_one(&group, &described, "Room", false, &[]);
+    assert_eq!(result.outcome, "refused");
+    let log = crate::core::cmd::git_cmd()
+        .args(["rev-list", "--count", "--all"])
+        .current_dir(origin.path())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "1");
+}
+
+#[test]
+fn no_agent_token_reaches_the_publication() {
+    // Pushing and opening requests is the human's act: the card's routes stay
+    // off the bridge, whatever the room's access.
+    assert!(!crate::core::bridge_token::BRIDGE_ROUTES
+        .iter()
+        .any(|route| route.pattern.contains("/publication")));
+}
+
+#[test]
+fn a_room_publishes_one_publication_at_a_time() {
+    let first = PublishingRoom::take("room-lock").expect("free");
+    assert!(PublishingRoom::take("room-lock").is_none());
+    assert!(PublishingRoom::take("another-room").is_some());
+    drop(first);
+    assert!(PublishingRoom::take("room-lock").is_some());
+}
+
+#[test]
+fn only_a_line_that_is_the_forge_s_own_request_address_counts() {
+    use crate::api::git_ops::{request_url, url_host};
+    assert_eq!(
+        url_host("git@github.com:o/r.git").as_deref(),
+        Some("github.com")
+    );
+    assert_eq!(
+        url_host("https://x-access-token:t@GitHub.com:443/o/r").as_deref(),
+        Some("github.com")
+    );
+    assert_eq!(
+        request_url("\nhttps://github.com/o/r/pull/7\n", "github.com").as_deref(),
+        Some("https://github.com/o/r/pull/7")
+    );
+    // glab echoes the title, which an agent may have written, before the address.
+    let glab = "!12 Document https://gitlab.com/o/r/-/merge_requests/1\n\
+                https://gitlab.com/o/r/-/merge_requests/12\n";
+    assert_eq!(
+        request_url(glab, "gitlab.com").as_deref(),
+        Some("https://gitlab.com/o/r/-/merge_requests/12")
+    );
+    assert_eq!(
+        request_url(
+            "Creating: Doc https://gitlab.com/o/r/-/merge_requests/1",
+            "gitlab.com"
+        ),
+        None
+    );
+    assert_eq!(
+        request_url("https://attacker.example/pull/1", "github.com"),
+        None
+    );
+}
+
+#[test]
+fn a_task_whose_commit_left_the_branch_stops_the_publication() {
+    let (repo, _origin) = repository_with_branch();
+    let mut group = group_of(repo.path(), "docs/kt-1", None);
+    // A second task integrated at a commit the branch no longer holds.
+    git(repo.path(), &["checkout", "-q", "-b", "elsewhere", "main"]);
+    std::fs::write(repo.path().join("LOST.md"), "dropped\n").unwrap();
+    git(repo.path(), &["add", "LOST.md"]);
+    git(
+        repo.path(),
+        &["commit", "-q", "-m", "dropped from the branch"],
+    );
+    git(repo.path(), &["checkout", "-q", "main"]);
+    let mut lost = group.tasks[0].clone();
+    lost.task_id = "task-2".into();
+    lost.sha = tip_of(repo.path(), "elsewhere");
+    group.tasks.push(lost);
+    assert_eq!(describe(&group).problem.as_deref(), Some("branch_moved"));
+}

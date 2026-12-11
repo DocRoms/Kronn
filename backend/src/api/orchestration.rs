@@ -6065,7 +6065,27 @@ async fn land_integration(
         }
     }
     advance_campaign_after_integration(db, run).await;
+    if !into_default {
+        offer_publication_when_idle(db, &execution.parent_discussion_id).await;
+    }
     Ok(IntegrationOutcome::Integrated { sha: integrated })
+}
+
+/// KT-2353 — once the room's last live worker has landed on a feature branch,
+/// the room gets its « Publier N PR » card (deduplicated by what it lists).
+pub async fn offer_publication_when_idle(db: &Database, room: &str) {
+    let room = room.to_string();
+    let posted = db
+        .with_conn(move |conn| {
+            if !crate::db::orchestration::live_executions_of_room(conn, &room)?.is_empty() {
+                return Ok(false);
+            }
+            crate::api::publication::post_publish_card(conn, &room)
+        })
+        .await;
+    if let Err(error) = posted {
+        tracing::warn!(error = ?error, "could not offer the room its publication card");
+    }
 }
 
 /// KT-1727 — rebuild the integration branch's seed at its new tip in the
@@ -6331,6 +6351,7 @@ pub fn start_merge_sweep(state: AppState) {
                 let repo = scanner::resolve_host_path(&project.path);
                 close_merged_awaiting_tasks(&state.db, &project.id, &repo, true).await;
             }
+            crate::api::publication::offer_cards_to_idle_rooms(&state.db).await;
         }
     });
 }

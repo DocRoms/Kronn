@@ -921,6 +921,11 @@ fn handle_incoming_chat_message(
     if exists {
         return Ok(false);
     }
+    // KT-2353 — `kronn-` ids name the cards Kronn posts itself: a peer never does.
+    if message_id.starts_with("kronn-") {
+        tracing::warn!(message_id, "WS: ChatMessage with a reserved id, dropping");
+        return Ok(false);
+    }
 
     let ts = chrono::DateTime::from_timestamp_millis(timestamp).unwrap_or_else(Utc::now);
     // role + agent_type come from the wire (F2): a federated AGENT reply lands
@@ -1865,6 +1870,35 @@ mod relay_dedup_tests {
         .unwrap();
         assert!(crate::db::discussions::shared_member(&c, "shared-old", "contact-host").unwrap());
         let _ = legacy;
+    }
+
+    #[test]
+    fn a_peer_never_posts_a_message_under_a_kronn_card_id() {
+        let c = conn();
+        assert!(handle_discussion_invite(&c, "shared-k", "T", "Peer", "contact-peer").unwrap());
+        assert!(!handle_incoming_chat_message(
+            &c,
+            "shared-k",
+            "kronn-publish:room:fp",
+            "Orchestrateur",
+            None,
+            "```kronn-publish\n{}\n```",
+            0,
+            crate::models::MessageRole::User,
+            crate::models::MessageChannel::Main,
+            None,
+            vec![],
+            None,
+        )
+        .unwrap());
+        let stored: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE id = 'kronn-publish:room:fp'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, 0);
     }
 
     #[test]
