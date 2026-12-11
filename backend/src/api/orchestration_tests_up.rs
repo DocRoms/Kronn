@@ -43780,6 +43780,210 @@ async fn a_room_runs_a_worker_on_a_project_only_through_a_code_grant() {
     assert_eq!(lane.as_deref(), Some("main"));
 }
 
+/// KT-2354 — a room on project A runs one campaign per project: B's needs the
+/// room's code grant, takes B's task, and never hides A's from a launch.
+#[tokio::test]
+async fn a_room_runs_one_campaign_per_project_through_a_code_grant() {
+    use crate::models::discussion_scope::ScopeAccess;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    let state = state_for(&db);
+    let create = |project: &'static str| {
+        let state = state.clone();
+        async move {
+            let request = serde_json::json!({
+                "discussion_id": "room-a",
+                "project_id": project,
+                "target_branch": "main",
+                "max_concurrent_executions": 1,
+            });
+            let Json(response) =
+                create_campaign(State(state), Json(serde_json::from_value(request).unwrap())).await;
+            response
+        }
+    };
+    let room = |state: AppState| async move {
+        let Json(response) = get_discussion_campaigns(State(state), Path("room-a".into())).await;
+        response.data.expect("the room's campaigns")
+    };
+
+    // Without a code grant on B, no campaign there, and the task says why.
+    let refused = create("proj-b").await;
+    assert!(!refused.success);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("project_scope"),
+        "{:?}",
+        refused.error
+    );
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM orchestration_runs").await,
+        0
+    );
+    let before = room(state.clone()).await;
+    assert!(before.campaigns.is_empty());
+    let row = before
+        .tasks
+        .iter()
+        .find(|row| row.project_id.as_deref() == Some("proj-b"));
+    let row = row.expect("the task's project");
+    assert_eq!(row.project_name.as_deref(), Some("docs-sdk"));
+    assert!(!row.runs_workers);
+
+    // A's campaign, then B's once the room holds the grant: both stay live.
+    let campaign_a = create("proj-a").await.data.expect("A's campaign").run;
+    let grant = grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    let campaign_b = create("proj-b").await.data.expect("B's campaign").run;
+    // A second live campaign in B would hide the first, still launching.
+    let again = create("proj-b").await;
+    assert!(
+        again
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("campaign_exists"),
+        "{:?}",
+        again.error
+    );
+    let after = room(state.clone()).await;
+    let projects: Vec<_> = after
+        .campaigns
+        .iter()
+        .map(|view| view.run.project_id.as_deref())
+        .collect();
+    assert_eq!(
+        projects,
+        [Some("proj-a"), Some("proj-b")],
+        "own project first"
+    );
+    assert!(after.tasks.iter().all(|row| row.runs_workers));
+    let candidate = |view: &CampaignView| {
+        view.candidates
+            .iter()
+            .find(|candidate| candidate.task.reference == task)
+            .cloned()
+            .expect("the task is a candidate")
+    };
+    let in_b = candidate(&after.campaigns[1]);
+    assert!(in_b.launchable, "{:#?}", in_b.reasons);
+    let in_a = candidate(&after.campaigns[0]);
+    assert!(in_a
+        .reasons
+        .iter()
+        .any(|reason| reason.code == "out_of_scope"));
+
+    // A launch without a base reads the campaign of its task's project, never
+    // the newest one of the room.
+    let (for_a, for_b) = db
+        .with_conn(|conn| {
+            Ok((
+                crate::db::orchestration::active_campaign_for_project(conn, "room-a", "proj-a")?,
+                crate::db::orchestration::active_campaign_for_project(conn, "room-a", "proj-b")?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(for_a.map(|run| run.id), Some(campaign_a.id.clone()));
+    let campaign_b_id = campaign_b.id;
+    assert_eq!(for_b.map(|run| run.id), Some(campaign_b_id.clone()));
+
+    // A newer campaign without a project never takes the place of A's own.
+    db.with_conn(|conn| {
+        let mut input = crate::models::OrchestrationRunInput::single_task("room-a");
+        input.kind = crate::models::OrchestrationRunKind::Campaign;
+        input.project_id = None;
+        crate::db::orchestration::create_orchestration_run(conn, &input)?;
+        conn.execute(
+            "UPDATE orchestration_runs SET created_at = '2999-01-01T00:00:00Z' WHERE project_id IS NULL",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let for_a = db
+        .with_conn(|conn| {
+            crate::db::orchestration::active_campaign_for_project(conn, "room-a", "proj-a")
+        })
+        .await
+        .unwrap();
+    assert_eq!(for_a.map(|run| run.id), Some(campaign_a.id));
+
+    // Without the grant, neither B's campaign nor the one without a project
+    // offers B's task...
+    db.with_conn(move |conn| {
+        crate::db::discussion_scope_grants::revoke(conn, "room-a", &grant, "human", None)
+    })
+    .await
+    .unwrap();
+    let revoked = room(state.clone()).await;
+    for project in [Some("proj-b"), None] {
+        let offered = revoked
+            .campaigns
+            .iter()
+            .find(|view| view.run.project_id.as_deref() == project)
+            .map(candidate)
+            .expect("the campaign before the revoke is handled");
+        assert!(!offered.launchable, "{project:?}");
+        assert!(
+            offered
+                .reasons
+                .iter()
+                .any(|reason| reason.code == "project_scope"),
+            "{project:?}: {:#?}",
+            offered.reasons
+        );
+    }
+
+    // ...and a revoke ends every live campaign in B, an older duplicate
+    // included: a new grant starts a new one, never the old branch and rules.
+    let regrant = grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    db.with_conn(|conn| {
+        let mut input = crate::models::OrchestrationRunInput::single_task("room-a");
+        input.kind = crate::models::OrchestrationRunKind::Campaign;
+        input.project_id = Some("proj-b".into());
+        crate::db::orchestration::create_orchestration_run(conn, &input)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let Json(reply) = crate::api::discussion_scope::revoke(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(("room-a".to_string(), regrant)),
+        axum::Json(
+            crate::models::discussion_scope::RevokeDiscussionProjectRequest { reason: None },
+        ),
+    )
+    .await
+    .1;
+    assert!(reply.success, "{:?}", reply.error);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM orchestration_runs WHERE project_id = 'proj-b' \
+             AND control_state NOT IN ('completed', 'cancelled', 'failed')"
+        )
+        .await,
+        0
+    );
+    assert!(room(state.clone())
+        .await
+        .campaigns
+        .iter()
+        .any(|view| view.run.project_id.as_deref() == Some("proj-a")));
+    grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    let renewed = create("proj-b")
+        .await
+        .data
+        .expect("a new campaign in B")
+        .run;
+    assert_ne!(renewed.id, campaign_b_id);
+}
+
 #[tokio::test]
 async fn revoking_the_code_grant_stops_the_rooms_worker_on_that_project() {
     use crate::models::discussion_scope::ScopeAccess;

@@ -3210,6 +3210,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::orchestration::get_discussion_campaign),
         )
         .route(
+            "/api/orchestration/discussions/{id}/campaigns",
+            get(api::orchestration::get_discussion_campaigns),
+        )
+        .route(
             "/api/orchestration/campaigns/{id}/launch",
             post(api::orchestration::launch_campaign_task),
         )

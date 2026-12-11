@@ -6,6 +6,7 @@ import {
   config as configApi,
   orchestration,
   profiles,
+  projects as projectsApi,
   type CampaignView,
 } from '../lib/api';
 import { useT } from '../lib/I18nContext';
@@ -35,8 +36,11 @@ interface Props {
   open: boolean;
   discussionId: string;
   projectId: string | null;
+  /** KT-2354 — named in the header when the task works outside the room's project. */
+  projectName?: string | null;
   taskReference: string;
   defaultAgent: AgentType;
+  /** The branch a new campaign targets; null reads the project's default branch. */
   defaultBranch?: string | null;
   workspaces: DiscussionWorkspace[];
   campaign: CampaignView | null;
@@ -61,6 +65,7 @@ export function TaskLaunchDialog({
 function TaskLaunchDialogContent({
   discussionId,
   projectId,
+  projectName,
   taskReference,
   defaultAgent,
   defaultBranch,
@@ -82,7 +87,15 @@ function TaskLaunchDialogContent({
   );
   const [model, setModel] = useState(selected?.model ?? '');
   const [profileId, setProfileId] = useState(selected?.profile_id ?? '');
-  const [branch, setBranch] = useState(campaign?.run.target_branch ?? defaultBranch ?? 'main');
+  // KT-2354 — a new campaign in another project targets that project's own
+  // default branch, read from it; never the room's, never a guess.
+  const branchFromProject = !campaign && defaultBranch === null && Boolean(projectId);
+  const [branch, setBranch] = useState(
+    campaign?.run.target_branch ?? defaultBranch ?? (branchFromProject ? '' : 'main'),
+  );
+  const branchTouched = useRef(false);
+  const [branchUnknown, setBranchUnknown] = useState(false);
+  const [branchLoading, setBranchLoading] = useState(branchFromProject);
   const [workspaceId, setWorkspaceId] = useState(campaign?.run.target_workspace_id ?? '');
   // KT-1345 — a new run starts from Settings > Workers (loaded below); an existing
   // campaign keeps its own. Either way the human can still change it for this run.
@@ -121,6 +134,25 @@ function TaskLaunchDialogContent({
       });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!branchFromProject || !projectId) return undefined;
+    let active = true;
+    projectsApi.gitBranches(projectId)
+      .then(result => {
+        if (!active || branchTouched.current) return;
+        const found = result.default_branch?.trim() ?? '';
+        setBranch(found);
+        setBranchUnknown(!found);
+      })
+      .catch(() => {
+        if (active && !branchTouched.current) setBranchUnknown(true);
+      })
+      .finally(() => {
+        if (active) setBranchLoading(false);
+      });
+    return () => { active = false; };
+  }, [branchFromProject, projectId]);
 
   useEffect(() => {
     if (campaign) return undefined;
@@ -253,7 +285,7 @@ function TaskLaunchDialogContent({
         <header>
           <div>
             <h3 id="orch-launch-title">{t('orch.config.title')}</h3>
-            <span>{taskReference}</span>
+            <span>{projectName ? `${taskReference} · ${projectName}` : taskReference}</span>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy} aria-label={t('common.close')}>
             <X size={15} />
@@ -299,8 +331,22 @@ function TaskLaunchDialogContent({
           </label>
           <label>
             <span>{t('orch.config.targetBranch')}</span>
-            <input value={branch} disabled={policyLocked} onChange={event => setBranch(event.target.value)} />
+            <input
+              value={branch}
+              disabled={policyLocked}
+              placeholder={branchLoading ? t('common.loading') : undefined}
+              data-testid="launch-target-branch"
+              onChange={event => {
+                branchTouched.current = true;
+                setBranch(event.target.value);
+              }}
+            />
           </label>
+          {branchUnknown && !branch.trim() && (
+            <p className="orch-policy-note" role="status" data-testid="launch-branch-unknown">
+              {t('orch.config.branchUnknown', projectName ?? '')}
+            </p>
+          )}
           <label>
             <span>{t('orch.config.gitStrategy')}</span>
             <select value="two_phase_ff_only" disabled>

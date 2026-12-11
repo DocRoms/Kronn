@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   decideProposalItem: vi.fn(),
   discussion: vi.fn(),
   workspaces: vi.fn(),
-  discussionCampaign: vi.fn(),
+  discussionCampaigns: vi.fn(),
   discussionLinks: vi.fn(),
   execution: vi.fn(),
   createCampaign: vi.fn(),
@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   detectAgents: vi.fn(),
   profiles: vi.fn(),
   catalog: vi.fn(),
+  gitBranches: vi.fn(),
 }));
 
 vi.mock('../../lib/api', () => buildApiMock({
@@ -39,7 +40,7 @@ vi.mock('../../lib/api', () => buildApiMock({
     participants: mocks.participants,
   },
   orchestration: {
-    discussionCampaign: mocks.discussionCampaign,
+    discussionCampaigns: mocks.discussionCampaigns,
     discussionLinks: mocks.discussionLinks,
     execution: mocks.execution,
     createCampaign: mocks.createCampaign,
@@ -50,6 +51,7 @@ vi.mock('../../lib/api', () => buildApiMock({
     reviewExecution: mocks.reviewExecution,
   },
   agents: { detect: mocks.detectAgents },
+  projects: { gitBranches: mocks.gitBranches },
   profiles: { list: mocks.profiles },
   modelCatalogApi: { list: mocks.catalog as never },
 }));
@@ -69,6 +71,9 @@ import type {
   PlanningTaskDetail,
   PlanningTaskSummary,
 } from '../../types/generated';
+
+/** KT-2354 — a room's campaigns as the server lists them: these views, no task projects. */
+const roomOf = (view: unknown) => ({ campaigns: view ? [view] : [], tasks: [], project_names: {} }) as never;
 
 function task(overrides: Partial<PlanningTaskSummary> = {}): PlanningTaskSummary {
   return {
@@ -158,7 +163,7 @@ describe('DiscussionPlanPanel', () => {
     });
     mocks.workspaces.mockResolvedValue([]);
     mocks.participants.mockResolvedValue([]);
-    mocks.discussionCampaign.mockResolvedValue(null);
+    mocks.discussionCampaigns.mockResolvedValue(roomOf(null));
     mocks.discussionLinks.mockResolvedValue([]);
     mocks.detectAgents.mockResolvedValue([]);
     mocks.profiles.mockResolvedValue([]);
@@ -357,7 +362,7 @@ describe('DiscussionPlanPanel', () => {
   });
 
   it('mounts campaign launch controls in the real discussion plan', async () => {
-    mocks.discussionCampaign.mockResolvedValue({
+    mocks.discussionCampaigns.mockResolvedValue(roomOf({
       run: {
         id: 'run-1',
         status: 'active',
@@ -380,7 +385,7 @@ describe('DiscussionPlanPanel', () => {
         ready_tasks: 1,
         actions: [],
       },
-    });
+    }));
 
     render(
       <DiscussionPlanPanel
@@ -395,7 +400,7 @@ describe('DiscussionPlanPanel', () => {
   });
 
   it('shows one solid button, Launch with an agent, for a launchable task (KT-1899)', async () => {
-    mocks.discussionCampaign.mockResolvedValue({
+    mocks.discussionCampaigns.mockResolvedValue(roomOf({
       run: {
         id: 'run-1', status: 'active', target_branch: 'main', allowed_agents: ['Codex'],
         validations: [], max_review_rounds: 3,
@@ -404,7 +409,7 @@ describe('DiscussionPlanPanel', () => {
       principal_attention: {
         active_executions: 0, cli_executions: 0, awaiting_review: 0, awaiting_human: 0, ready_tasks: 1, actions: [],
       },
-    });
+    }));
     const { container } = render(
       <DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" onClose={vi.fn()} toast={vi.fn()} />,
     );
@@ -415,6 +420,179 @@ describe('DiscussionPlanPanel', () => {
     expectOnePrimary('orch.launch', panel);
     // Quick create stays available, but neutral.
     expect(screen.getByRole('button', { name: 'planning.createAction' })).not.toHaveAttribute('data-variant', 'primary');
+  });
+
+  describe('a task of another project (KT-2354)', () => {
+    const idle = {
+      active_executions: 0, cli_executions: 0, awaiting_review: 0, awaiting_human: 0, ready_tasks: 0, actions: [],
+    };
+    const sdkTask = { id: 'task-b', reference: 'KT-2', title: 'Document the SDK' };
+    // The room's own campaign, in project A: it lists B's task as out of its scope.
+    const campaignA = {
+      run: {
+        id: 'run-a', project_id: 'proj-a', status: 'active', target_branch: 'main',
+        allowed_agents: ['Codex'], validations: [], max_review_rounds: 3,
+      },
+      candidates: [{
+        task: task(sdkTask), plan_position: 0, launchable: false,
+        reasons: [{ code: 'out_of_scope', detail: 'task does not belong exclusively to the campaign project' }],
+      }],
+      principal_attention: idle,
+    };
+    const roomWith = (runsWorkers: boolean) => ({
+      campaigns: [campaignA],
+      tasks: [{ task_id: 'task-b', project_id: 'proj-b', project_name: 'docs-sdk', runs_workers: runsWorkers }],
+      project_names: { 'proj-a': 'docs-api' },
+    }) as never;
+
+    beforeEach(() => {
+      mocks.discussion.mockResolvedValue({
+        id: 'disc-1', project_id: 'proj-a', title: 'Test', agent: 'Codex',
+        language: 'fr', participants: [], messages: [], message_count: 0,
+      });
+      mocks.discussionPlan.mockResolvedValue(plan({
+        primary_objective: null,
+        active: [relation(sdkTask)],
+      }));
+      mocks.get.mockResolvedValue(detail(sdkTask));
+    });
+
+    it('launches it in a new campaign of its project, on that project\'s default branch', async () => {
+      mocks.discussionCampaigns.mockResolvedValue(roomWith(true));
+      mocks.gitBranches.mockResolvedValue({ current_branch: 'feature', default_branch: 'develop', branches: [] });
+      mocks.createCampaign.mockResolvedValue({
+        run: { id: 'run-b', project_id: 'proj-b', target_branch: 'develop', allowed_agents: ['Codex'], validations: [] },
+        candidates: [], principal_attention: idle,
+      });
+      mocks.launch.mockResolvedValue({ execution: { id: 'exec-b' } });
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-b" onClose={vi.fn()} toast={vi.fn()} />);
+
+      // A's campaign does not list B's task as refused: it launches elsewhere.
+      fireEvent.click(await screen.findByRole('button', { name: 'orch.launch' }));
+      expect(screen.queryByTestId('orch-reasons-KT-2')).toBeNull();
+      const dialog = screen.getByRole('dialog', { name: 'orch.config.title' });
+      expect(within(dialog).getByText('KT-2 · docs-sdk')).toBeInTheDocument();
+      await waitFor(() => expect(within(dialog).getByTestId('launch-target-branch')).toHaveValue('develop'));
+      expect(mocks.gitBranches).toHaveBeenCalledWith('proj-b');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'orch.launch' }));
+
+      await waitFor(() => expect(mocks.launch).toHaveBeenCalled());
+      expect(mocks.createCampaign).toHaveBeenCalledWith(expect.objectContaining({
+        discussion_id: 'disc-1', project_id: 'proj-b', target_branch: 'develop',
+      }));
+      expect(mocks.launch.mock.calls[0][0]).toBe('run-b');
+      expect(mocks.launch.mock.calls[0][1]).toBe('KT-2');
+    });
+
+    it('launches it in its project\'s campaign when the room already runs one there', async () => {
+      const campaignB = {
+        run: { ...campaignA.run, id: 'run-b', project_id: 'proj-b', target_branch: 'develop' },
+        candidates: [{ task: task(sdkTask), plan_position: 0, launchable: true, reasons: [] }],
+        principal_attention: idle,
+      };
+      mocks.discussionCampaigns.mockResolvedValue({
+        campaigns: [campaignA, campaignB],
+        tasks: [{ task_id: 'task-b', project_id: 'proj-b', project_name: 'docs-sdk', runs_workers: true }],
+        project_names: { 'proj-a': 'docs-api', 'proj-b': 'docs-sdk' },
+      });
+      mocks.launch.mockResolvedValue({ execution: { id: 'exec-b' } });
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-b" onClose={vi.fn()} toast={vi.fn()} />);
+
+      // Two campaigns: B's names its project (A's has nothing to launch).
+      expect(await screen.findByTestId('orch-campaign-project')).toHaveTextContent('docs-sdk');
+      fireEvent.click(screen.getByTestId('orch-launch-KT-2'));
+      const dialog = screen.getByRole('dialog', { name: 'orch.config.title' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'orch.launch' }));
+
+      await waitFor(() => expect(mocks.launch).toHaveBeenCalled());
+      expect(mocks.createCampaign).not.toHaveBeenCalled();
+      expect(mocks.launch.mock.calls[0][0]).toBe('run-b');
+    });
+
+    it('says where to open the project when the room holds no code grant on it', async () => {
+      mocks.discussionCampaigns.mockResolvedValue(roomWith(false));
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-b" onClose={vi.fn()} toast={vi.fn()} />);
+
+      expect(await screen.findByTestId('plan-launch-no-code-grant'))
+        .toHaveTextContent('orch.launch.noCodeGrant:docs-sdk');
+      expect(screen.queryByRole('button', { name: 'orch.launch' })).toBeNull();
+    });
+
+    it('names the project of a lone campaign that works outside the room\'s project', async () => {
+      const campaignB = {
+        run: { ...campaignA.run, id: 'run-b', project_id: 'proj-b', target_branch: 'develop' },
+        candidates: [{ task: task(sdkTask), plan_position: 0, launchable: true, reasons: [] }],
+        principal_attention: idle,
+      };
+      mocks.discussionCampaigns.mockResolvedValue({
+        campaigns: [campaignB],
+        tasks: [{ task_id: 'task-b', project_id: 'proj-b', project_name: 'docs-sdk', runs_workers: true }],
+        project_names: { 'proj-b': 'docs-sdk' },
+      });
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-b" onClose={vi.fn()} toast={vi.fn()} />);
+
+      expect(await screen.findByTestId('orch-campaign-project')).toHaveTextContent('docs-sdk');
+    });
+
+    it('says where to open the project even while its campaign is still listed', async () => {
+      const campaignB = {
+        run: { ...campaignA.run, id: 'run-b', project_id: 'proj-b', target_branch: 'develop' },
+        candidates: [{
+          task: task(sdkTask), plan_position: 0, launchable: false,
+          reasons: [{ code: 'project_scope', detail: 'the room no longer holds a code grant on the campaign\'s project' }],
+        }],
+        principal_attention: idle,
+      };
+      mocks.discussionCampaigns.mockResolvedValue({
+        campaigns: [campaignA, campaignB],
+        tasks: [{ task_id: 'task-b', project_id: 'proj-b', project_name: 'docs-sdk', runs_workers: false }],
+        project_names: { 'proj-a': 'docs-api', 'proj-b': 'docs-sdk' },
+      });
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-b" onClose={vi.fn()} toast={vi.fn()} />);
+
+      expect(await screen.findByTestId('plan-launch-no-code-grant'))
+        .toHaveTextContent('orch.launch.noCodeGrant:docs-sdk');
+      expect(screen.queryByRole('button', { name: 'orch.launch' })).toBeNull();
+    });
+
+    it('does not blame a missing grant for a task with no single project', async () => {
+      mocks.discussionCampaigns.mockResolvedValue({
+        campaigns: [],
+        tasks: [{ task_id: 'task-b', project_id: null, project_name: null, runs_workers: false }],
+        project_names: {},
+      });
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-b" onClose={vi.fn()} toast={vi.fn()} />);
+
+      expect(await screen.findByRole('button', { name: 'orch.launch' })).toBeInTheDocument();
+      expect(screen.queryByTestId('plan-launch-no-code-grant')).toBeNull();
+    });
+
+    it('prefers its project\'s own campaign to one without a project, as the server does', async () => {
+      const unnamed = {
+        run: { ...campaignA.run, id: 'run-unnamed', project_id: null },
+        candidates: [{ task: task(sdkTask), plan_position: 0, launchable: true, reasons: [] }],
+        principal_attention: idle,
+      };
+      const campaignB = {
+        run: { ...campaignA.run, id: 'run-b', project_id: 'proj-b', target_branch: 'develop' },
+        candidates: [{ task: task(sdkTask), plan_position: 0, launchable: true, reasons: [] }],
+        principal_attention: idle,
+      };
+      mocks.discussionCampaigns.mockResolvedValue({
+        campaigns: [unnamed, campaignB],
+        tasks: [{ task_id: 'task-b', project_id: 'proj-b', project_name: 'docs-sdk', runs_workers: true }],
+        project_names: { 'proj-b': 'docs-sdk' },
+      });
+      mocks.launch.mockResolvedValue({ execution: { id: 'exec-b' } });
+      render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-b" onClose={vi.fn()} toast={vi.fn()} />);
+
+      fireEvent.click((await screen.findAllByTestId('orch-launch-KT-2'))[0]);
+      const dialog = screen.getByRole('dialog', { name: 'orch.config.title' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'orch.launch' }));
+
+      await waitFor(() => expect(mocks.launch).toHaveBeenCalled());
+      expect(mocks.launch.mock.calls[0][0]).toBe('run-b');
+    });
   });
 
   it('requires one explicit principal proof per DoD before approval', async () => {
@@ -597,7 +775,7 @@ describe('DiscussionPlanPanel', () => {
   });
 
   it('searches reassignment targets and clears the previous model only after selecting a new target', async () => {
-    mocks.discussionCampaign.mockResolvedValue({ run: { allowed_agents: ['Codex', 'OpenCode'] }, candidates: [], principal_attention: {} });
+    mocks.discussionCampaigns.mockResolvedValue(roomOf({ run: { allowed_agents: ['Codex', 'OpenCode'] }, candidates: [], principal_attention: {} }));
     mocks.discussionLinks.mockResolvedValue([{
       execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1', task_reference: 'KT-1',
       task_title: 'Build the panel', parent_discussion_id: 'disc-1', sub_discussion_id: null, status: 'Working',
@@ -629,7 +807,7 @@ describe('DiscussionPlanPanel', () => {
   });
 
   it('extends an escalated execution at its review-round limit from the panel (KT-1345)', async () => {
-    mocks.discussionCampaign.mockResolvedValue({ run: { allowed_agents: ['Codex'] }, candidates: [], principal_attention: {} });
+    mocks.discussionCampaigns.mockResolvedValue(roomOf({ run: { allowed_agents: ['Codex'] }, candidates: [], principal_attention: {} }));
     mocks.discussionLinks.mockResolvedValue([{
       execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1', task_reference: 'KT-1',
       task_title: 'Build the panel', parent_discussion_id: 'disc-1', sub_discussion_id: null, status: 'Escalated',
@@ -655,7 +833,7 @@ describe('DiscussionPlanPanel', () => {
   });
 
   it('keeps a reassignment model override when its target is not changed', async () => {
-    mocks.discussionCampaign.mockResolvedValue({ run: { allowed_agents: ['Codex'] }, candidates: [], principal_attention: {} });
+    mocks.discussionCampaigns.mockResolvedValue(roomOf({ run: { allowed_agents: ['Codex'] }, candidates: [], principal_attention: {} }));
     mocks.discussionLinks.mockResolvedValue([{
       execution_id: 'exec-1', orchestration_run_id: 'run-1', task_id: 'task-1', task_reference: 'KT-1',
       task_title: 'Build the panel', parent_discussion_id: 'disc-1', sub_discussion_id: null, status: 'Working',

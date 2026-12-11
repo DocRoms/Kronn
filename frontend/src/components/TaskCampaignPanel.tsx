@@ -9,13 +9,15 @@ interface Props {
   /** Called with the task reference the user chose to launch. */
   onLaunch: (taskReference: string) => void;
   busyTaskReference?: string | null;
+  /** KT-2354 — named when the room runs campaigns in several projects. */
+  projectName?: string | null;
 }
 
 /**
  * The campaign surface on a discussion's plan: which tasks can be launched right
  * now, why the others cannot, and what the principal currently owes.
  */
-export function TaskCampaignPanel({ view, onLaunch, busyTaskReference }: Props) {
+export function TaskCampaignPanel({ view, onLaunch, busyTaskReference, projectName }: Props) {
   const { t, tp } = useT();
   const runId = view?.run.id ?? '';
   // Read once on mount: the stored answer is about this campaign, and re-reading
@@ -39,7 +41,11 @@ export function TaskCampaignPanel({ view, onLaunch, busyTaskReference }: Props) 
     if (runId) writeCollapsed(runId, next);
   };
 
-  const candidates = view?.candidates ?? [];
+  // KT-2354 — a task of another project launches in that project's campaign:
+  // listing it here as refused would point at the wrong one.
+  const candidates = (view?.candidates ?? [])
+    .filter(candidate => !candidate.reasons.some(reason => reason.code === 'out_of_scope'));
+  const bodyId = `orch-campaign-body-${runId}`;
   const launchable = candidates.filter(c => c.launchable);
   const attention = view?.principal_attention;
   const run = view?.run;
@@ -76,14 +82,15 @@ export function TaskCampaignPanel({ view, onLaunch, busyTaskReference }: Props) 
         className="orch-campaign-toggle"
         data-testid="orch-campaign-toggle"
         aria-expanded={!collapsed}
-        aria-controls="orch-campaign-body"
+        aria-controls={bodyId}
         onClick={toggle}
       >
         {collapsed ? t('orch.expand') : t('orch.collapse')}
       </button>
 
       {collapsed ? null : (
-      <div id="orch-campaign-body">
+      <div id={bodyId}>
+      {projectName && <p className="orch-campaign-project" data-testid="orch-campaign-project">{projectName}</p>}
       {rules && (
         <p className="orch-campaign-rules" data-testid="orch-campaign-rules">
           {rules}

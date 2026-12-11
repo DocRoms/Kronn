@@ -23,7 +23,8 @@ import {
   Target,
   X,
 } from 'lucide-react';
-import { discussions as discussionApi, orchestration, planning, type CampaignView } from '../lib/api';
+import { discussions as discussionApi, orchestration, planning, type CampaignView, type RoomTaskProject } from '../lib/api';
+import { campaignForTask } from '../lib/roomCampaigns';
 import { listAllPlanningTasks } from '../lib/planningPages';
 import { useT } from '../lib/I18nContext';
 import { useIsMobile } from '../hooks/useMediaQuery';
@@ -394,14 +395,28 @@ function PlanningPageView({
   const [launch, setLaunch] = useState<TaskLaunch | null>(null);
   const [launchLoading, setLaunchLoading] = useState(false);
   const launchDiscussion = launch ? discussions.find(item => item.id === launch.discussionId) : undefined;
+  // A room without a project keeps one campaign without one (see the plan panel).
+  const roomProjectId = launchDiscussion?.project_id ?? null;
+  const launchProjectId = roomProjectId ? launch?.project?.project_id ?? roomProjectId : null;
+  const launchElsewhere = roomProjectId !== null && launchProjectId !== roomProjectId;
+  // Only the checkouts of the project the task launches in.
+  const launchWorkspaces = launchProjectId
+    ? (launch?.workspaces ?? []).filter(workspace => workspace.project_id === launchProjectId)
+    : launch?.workspaces ?? [];
   const handToAgent = async (task: PlanningTaskDetail, discussionId: string) => {
     setLaunchLoading(true);
     try {
-      const [campaign, workspaces] = await Promise.all([
-        orchestration.discussionCampaign(discussionId),
+      const [room, workspaces] = await Promise.all([
+        orchestration.discussionCampaigns(discussionId),
         discussionApi.workspaces(discussionId),
       ]);
-      setLaunch({ taskId: task.id, taskReference: task.reference, discussionId, campaign, workspaces });
+      // KT-2354 — the campaign of the task's own project, or a new one there.
+      const { campaign, project } = campaignForTask(room, task.id);
+      if (project?.project_id && !project.runs_workers) {
+        toast(t('orch.launch.noCodeGrant', project.project_name ?? ''), 'error');
+        return;
+      }
+      setLaunch({ taskId: task.id, taskReference: task.reference, discussionId, campaign, project, workspaces });
     } catch (cause) {
       toast(userError(cause), 'error');
     } finally {
@@ -860,11 +875,12 @@ function PlanningPageView({
       <TaskLaunchDialog
         open={launch !== null}
         discussionId={launch?.discussionId ?? ''}
-        projectId={launchDiscussion?.project_id ?? null}
+        projectId={launchProjectId}
+        projectName={launchElsewhere ? launch?.project?.project_name ?? null : null}
         taskReference={launch?.taskReference ?? ''}
         defaultAgent={launchDiscussion?.agent ?? 'Codex'}
-        defaultBranch={launch?.workspaces[0]?.branch ?? 'main'}
-        workspaces={launch?.workspaces ?? []}
+        defaultBranch={launchElsewhere ? null : launchWorkspaces[0]?.branch ?? 'main'}
+        workspaces={launchWorkspaces}
         campaign={launch?.campaign ?? null}
         onClose={() => setLaunch(null)}
         onLaunched={() => {
@@ -884,6 +900,7 @@ interface TaskLaunch {
   taskReference: string;
   discussionId: string;
   campaign: CampaignView | null;
+  project: RoomTaskProject | null;
   workspaces: DiscussionWorkspace[];
 }
 

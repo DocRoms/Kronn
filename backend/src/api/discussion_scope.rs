@@ -180,6 +180,9 @@ async fn grant_checked(
                 &granted_by,
             )?;
             let lost = lost_code(conn, &discussion_id, &before)?;
+            if lost {
+                crate::db::orchestration::end_campaigns_the_room_lost(conn, &discussion_id)?;
+            }
             Ok((grant, lost))
         })
         .await
@@ -243,6 +246,10 @@ pub async fn revoke(
                 &revoked_by,
                 request.reason.as_deref(),
             )?;
+            // Under the same lock as the revoke: no launch slips in between.
+            if was_code {
+                crate::db::orchestration::end_campaigns_the_room_lost(conn, &discussion_id)?;
+            }
             let scope = discussion_scope::scope_of(conn, &discussion_id)?
                 .ok_or_else(|| ScopeError::NotFound("discussion not found".into()))?;
             Ok((scope, was_code))
@@ -273,6 +280,9 @@ async fn decide(
             let before = code_projects(conn, &discussion_id)?;
             discussion_scope::decide(conn, &discussion_id, &request_id, approve, &decided_by)?;
             let lost = lost_code(conn, &discussion_id, &before)?;
+            if lost {
+                crate::db::orchestration::end_campaigns_the_room_lost(conn, &discussion_id)?;
+            }
             let scope = discussion_scope::scope_of(conn, &discussion_id)?.ok_or_else(|| {
                 anyhow::Error::from(ScopeError::NotFound("discussion not found".into()))
             })?;

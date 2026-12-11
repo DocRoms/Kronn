@@ -38,6 +38,25 @@ describe('TaskCampaignPanel', () => {
     expect(screen.queryByTestId('orch-campaign')).toBeNull();
   });
 
+  it('leaves a task of another project to that project\'s campaign, and names its own (KT-2354)', () => {
+    wrap(
+      <TaskCampaignPanel
+        view={view({ candidates: [
+          candidate({ reference: 'KT-1' }),
+          candidate({
+            reference: 'KT-2', launchable: false,
+            reasons: [{ code: 'out_of_scope', detail: 'task does not belong exclusively to the campaign project' }],
+          }),
+        ] })}
+        onLaunch={vi.fn()}
+        projectName="docs-api"
+      />
+    );
+    expect(screen.getByTestId('orch-launch-KT-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('orch-candidate-KT-2')).toBeNull();
+    expect(screen.getByTestId('orch-campaign-project')).toHaveTextContent('docs-api');
+  });
+
   it('renders nothing at all before the campaign is loaded', () => {
     wrap(<TaskCampaignPanel view={null} onLaunch={vi.fn()} />);
     expect(screen.queryByTestId('orch-campaign')).toBeNull();

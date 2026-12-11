@@ -5833,6 +5833,8 @@ const es: TranslationDict = {
   'orch.config.workspace': 'Espacio de trabajo',
   'orch.config.projectWorkspace': 'Espacio de trabajo del proyecto',
   'orch.config.targetBranch': 'Rama de destino',
+  'orch.config.branchUnknown': 'No se pudo leer la rama por defecto de {0}: indique la rama en la que integrar.',
+  'orch.launch.noCodeGrant': '{0} no está abierto en modificación a esta discusión: ábralo en Acceso › Proyectos abiertos a esta discusión › Modificación y lance la tarea.',
   'orch.config.gitStrategy': 'Estrategia Git',
   'orch.config.twoPhase': 'Validar y después solo fast-forward',
   'orch.config.reviewRounds': 'Máximo de rondas de revisión',

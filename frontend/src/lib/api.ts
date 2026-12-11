@@ -4106,6 +4106,24 @@ export interface CampaignView {
   principal_attention: PrincipalAttention;
 }
 
+/** KT-2354 — where a plan task's worker would work, as the launch decides it. */
+export interface RoomTaskProject {
+  task_id: string;
+  /** Its one project; null when it has none or several. */
+  project_id: string | null;
+  project_name: string | null;
+  /** The room may run a worker there: its own project or a code grant on it. */
+  runs_workers: boolean;
+}
+
+/** KT-2354 — a room's live campaigns, one per project, its own first. */
+export interface RoomCampaigns {
+  campaigns: CampaignView[];
+  tasks: RoomTaskProject[];
+  /** The name of each project a campaign works in. */
+  project_names: Record<string, string>;
+}
+
 export interface CreateCampaignRequest {
   discussion_id: string;
   project_id?: string | null;
@@ -4146,6 +4164,8 @@ export const orchestration = {
   campaign: (runId: string) => api<CampaignView>('GET', `/orchestration/campaigns/${runId}`),
   discussionCampaign: (discussionId: string) =>
     api<CampaignView | null>('GET', `/orchestration/discussions/${discussionId}/campaign`),
+  discussionCampaigns: (discussionId: string) =>
+    api<RoomCampaigns>('GET', `/orchestration/discussions/${discussionId}/campaigns`),
   createCampaign: (request: CreateCampaignRequest) =>
     api<CampaignView>('POST', '/orchestration/campaigns', request),
   launch: (

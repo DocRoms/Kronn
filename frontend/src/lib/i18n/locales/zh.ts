@@ -5800,6 +5800,8 @@ const zh: TranslationDict = {
   "orch.config.workspace": "工作区",
   "orch.config.projectWorkspace": "项目工作区",
   "orch.config.targetBranch": "目标分支",
+  "orch.config.branchUnknown": "无法读取 {0} 的默认分支：请输入要集成到的分支。",
+  "orch.launch.noCodeGrant": "{0} 未以修改权限向此讨论开放：请在 访问权限 › 向此讨论开放的项目 › 修改 中开放它，然后再启动该任务。",
   "orch.config.gitStrategy": "Git 策略",
   "orch.config.twoPhase": "验证后仅快进合并",
   "orch.config.reviewRounds": "最大审阅轮次",

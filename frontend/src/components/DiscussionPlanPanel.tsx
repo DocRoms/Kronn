@@ -27,7 +27,7 @@ import {
   discussions,
   orchestration,
   planning,
-  type CampaignView,
+  type RoomCampaigns,
 } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
@@ -44,6 +44,7 @@ import { StopExecutionDialog, type ExecutionDecision } from './ExecutionDecision
 import { allowedActions, isTerminalExecution } from '../lib/orch-actions';
 import { ExtendReviewRoundsForm } from './ExtendReviewRoundsForm';
 import { TaskLaunchDialog } from './TaskLaunchDialog';
+import { campaignForTask } from '../lib/roomCampaigns';
 import { orchestrationResolution } from './taskLaunchResolution';
 import { AgentSwitchPicker } from './AgentSwitchPicker';
 import { ModelCatalogPicker } from './ModelCatalogPicker';
@@ -120,7 +121,7 @@ export function DiscussionPlanPanel({
   const [detailLoading, setDetailLoading] = useState(false);
   const [dodSavingIndex, setDodSavingIndex] = useState<number | null>(null);
   const [dodEvidenceIndex, setDodEvidenceIndex] = useState<number | null>(null);
-  const [campaign, setCampaign] = useState<CampaignView | null>(null);
+  const [campaigns, setCampaigns] = useState<RoomCampaigns | null>(null);
   const [executionLinks, setExecutionLinks] = useState<ExecutionDiscussionLink[]>([]);
   const [executionDetail, setExecutionDetail] = useState<TaskExecutionDetail | null>(null);
   const [discussion, setDiscussion] = useState<Discussion | null>(null);
@@ -150,11 +151,11 @@ export function DiscussionPlanPanel({
 
   const readPlan = useCallback(async () => {
     const selectedId = selectedTaskIdRef.current;
-    const [next, nextDetail, nextProposals, nextCampaign, nextLinks, nextDiscussion, nextWorkspaces] = await Promise.all([
+    const [next, nextDetail, nextProposals, nextCampaigns, nextLinks, nextDiscussion, nextWorkspaces] = await Promise.all([
       planning.discussionPlan(discussionId),
       selectedId ? planning.get(selectedId) : Promise.resolve(null),
       planning.proposals(discussionId),
-      orchestration.discussionCampaign(discussionId),
+      orchestration.discussionCampaigns(discussionId),
       orchestration.discussionLinks(),
       discussions.get(discussionId),
       discussions.workspaces(discussionId),
@@ -163,7 +164,7 @@ export function DiscussionPlanPanel({
       next,
       nextDetail,
       nextProposals,
-      nextCampaign,
+      nextCampaigns,
       nextLinks,
       nextDiscussion,
       nextWorkspaces,
@@ -174,7 +175,7 @@ export function DiscussionPlanPanel({
   const applyPlan = useCallback((result: Awaited<ReturnType<typeof readPlan>>) => {
     setPlan(result.next);
     setProposalInbox(result.nextProposals);
-    setCampaign(result.nextCampaign);
+    setCampaigns(result.nextCampaigns);
     setExecutionLinks(result.nextLinks.filter(link => link.parent_discussion_id === discussionId));
     setDiscussion(result.nextDiscussion);
     setWorkspaces(result.nextWorkspaces);
@@ -283,9 +284,31 @@ export function DiscussionPlanPanel({
     if (!selectedTask) return null;
     return [...executionLinks].reverse().find(link => link.task_id === selectedTask.id) ?? null;
   }, [executionLinks, selectedTask]);
+  // KT-2354 — a task launches in the campaign of its own project.
+  const selectedTaskId = selectedTask?.id ?? '';
+  const selectedLaunch = useMemo(() => campaignForTask(campaigns, selectedTaskId), [campaigns, selectedTaskId]);
+  const selectedCampaign = selectedLaunch.campaign;
+  const selectedProject = selectedLaunch.project;
   const selectedCandidate = selectedTask
-    ? campaign?.candidates.find(candidate => candidate.task.id === selectedTask.id) ?? null
+    ? selectedCampaign?.candidates.find(candidate => candidate.task.id === selectedTask.id) ?? null
     : null;
+  // A task the room may not run a worker on says why and where to ask.
+  // A task with no single project is refused at launch with its own reason.
+  const selectedOutOfReach = Boolean(selectedProject?.project_id) && !selectedProject?.runs_workers;
+  // The task being launched: its campaign, else a new one in its project, on
+  // that project's base branch. A room without a project keeps one campaign
+  // without one, where each task names its project.
+  const launchTaskId = launchTaskReference
+    ? [...relationByTaskId.values()].find(relation => relation.task.reference === launchTaskReference)?.task.id ?? ''
+    : '';
+  const launchTarget = campaignForTask(campaigns, launchTaskId);
+  const roomProjectId = discussion?.project_id ?? null;
+  const launchProjectId = roomProjectId ? launchTarget.project?.project_id ?? roomProjectId : null;
+  const launchElsewhere = roomProjectId !== null && launchProjectId !== roomProjectId;
+  // Only the checkouts of the project the task launches in.
+  const launchWorkspaces = launchProjectId
+    ? workspaces.filter(workspace => workspace.project_id === launchProjectId)
+    : workspaces;
   // Jumping to a worker's discussion used to require opening the execution
   // detail first. The row itself is where someone scanning the plan asks the
   // question, so the shortcut belongs there. Last link wins: a re-run leaves
@@ -436,9 +459,9 @@ export function DiscussionPlanPanel({
     ));
   };
   const reassignAgents = useMemo(() => Array.from(new Set([
-    ...(campaign?.run.allowed_agents ?? []),
+    ...(selectedCampaign?.run.allowed_agents ?? []),
     discussion?.agent ?? 'Codex',
-  ])), [campaign?.run.allowed_agents, discussion?.agent]);
+  ])), [selectedCampaign?.run.allowed_agents, discussion?.agent]);
   const selectReassignAgent = async (next: AgentType) => {
     if (next === reassignAgent) return;
     setReassignAgent(next);
@@ -884,11 +907,18 @@ export function DiscussionPlanPanel({
               ))}
             </section>
           )}
-          <TaskCampaignPanel
-            view={campaign}
-            onLaunch={setLaunchTaskReference}
-            busyTaskReference={launchTaskReference}
-          />
+          {(campaigns?.campaigns.length ? campaigns.campaigns : [null]).map(view => (
+            <TaskCampaignPanel
+              key={view?.run.id ?? 'none'}
+              view={view}
+              onLaunch={setLaunchTaskReference}
+              busyTaskReference={launchTaskReference}
+              projectName={view?.run.project_id && campaigns
+                && (campaigns.campaigns.length > 1 || view.run.project_id !== roomProjectId)
+                ? campaigns.project_names[view.run.project_id] ?? null
+                : null}
+            />
+          ))}
           {plan && plan.primary_objective && (
             <section className="plan-primary">
               <button type="button" onClick={() => setPrimaryOpen(value => !value)}>
@@ -1093,10 +1123,15 @@ export function DiscussionPlanPanel({
             {selectedTask.description && <TaskDescription value={selectedTask.description} />}
             {(!selectedExecutionLink || isTerminalExecution(selectedExecutionLink.status)) && (
               <div className="plan-orch-launch">
-                {(selectedCandidate?.launchable || (!campaign && selectedRelation?.actionable)) && (
+                {(selectedCandidate?.launchable || (!selectedCampaign && !selectedOutOfReach && selectedRelation?.actionable)) && (
                   <Button variant="primary" onClick={() => setLaunchTaskReference(selectedTask.reference)}>
                     {t('orch.launch')}
                   </Button>
+                )}
+                {selectedOutOfReach && selectedRelation?.actionable && (
+                  <p className="orch-campaign-reasons" role="status" data-testid="plan-launch-no-code-grant">
+                    {t('orch.launch.noCodeGrant', selectedProject?.project_name ?? '')}
+                  </p>
                 )}
                 {selectedCandidate && !selectedCandidate.launchable && (
                   <ul className="orch-campaign-reasons" role="status">
@@ -1390,15 +1425,15 @@ export function DiscussionPlanPanel({
       <TaskLaunchDialog
         open={launchTaskReference !== null}
         discussionId={discussionId}
-        projectId={discussion?.project_id ?? null}
+        projectId={launchProjectId}
+        projectName={launchElsewhere ? launchTarget.project?.project_name ?? null : null}
         taskReference={launchTaskReference ?? ''}
         defaultAgent={discussion?.agent ?? 'Codex'}
-        defaultBranch={workspaces[0]?.branch ?? 'main'}
-        workspaces={workspaces}
-        campaign={campaign}
+        defaultBranch={launchElsewhere ? null : launchWorkspaces[0]?.branch ?? 'main'}
+        workspaces={launchWorkspaces}
+        campaign={launchTarget.campaign}
         onClose={() => setLaunchTaskReference(null)}
-        onLaunched={(_executionId, nextCampaign) => {
-          setCampaign(nextCampaign);
+        onLaunched={() => {
           setLaunchTaskReference(null);
           void refresh(true);
         }}

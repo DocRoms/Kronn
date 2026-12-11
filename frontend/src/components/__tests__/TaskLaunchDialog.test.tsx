@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   launch: vi.fn(),
   catalog: vi.fn(),
   workers: vi.fn(),
+  gitBranches: vi.fn(),
 }));
 
 vi.mock('../../lib/api', () => buildApiMock({
@@ -20,6 +21,7 @@ vi.mock('../../lib/api', () => buildApiMock({
   },
   modelCatalogApi: { list: mocks.catalog as never },
   config: { getWorkers: mocks.workers as never },
+  projects: { gitBranches: mocks.gitBranches as never },
 }));
 
 vi.mock('../../lib/I18nContext', () => ({
@@ -72,6 +74,26 @@ describe('TaskLaunchDialog', () => {
     render(<TaskLaunchDialog {...props} />);
     return props;
   };
+
+  it('says so, and guesses no branch, when another project\'s default branch cannot be read (KT-2354)', async () => {
+    mocks.gitBranches.mockRejectedValue(new Error('not a git repository'));
+    renderDialog({ projectId: 'proj-b', projectName: 'docs-sdk', defaultBranch: null });
+
+    expect(await screen.findByTestId('launch-branch-unknown')).toHaveTextContent('orch.config.branchUnknown');
+    expect(screen.getByTestId('launch-target-branch')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'orch.launch' })).toBeDisabled();
+    fireEvent.change(screen.getByTestId('launch-target-branch'), { target: { value: 'develop' } });
+    expect(screen.queryByTestId('launch-branch-unknown')).toBeNull();
+    expect(screen.getByRole('button', { name: 'orch.launch' })).toBeEnabled();
+  });
+
+  it('says so too when the project names no default branch', async () => {
+    mocks.gitBranches.mockResolvedValue({ current_branch: '', default_branch: '', branches: [] });
+    renderDialog({ projectId: 'proj-b', projectName: 'docs-sdk', defaultBranch: null });
+
+    expect(await screen.findByTestId('launch-branch-unknown')).toHaveTextContent('orch.config.branchUnknown');
+    expect(screen.getByRole('button', { name: 'orch.launch' })).toBeDisabled();
+  });
 
   it('creates one campaign and launches once even after a double click', async () => {
     const props = renderDialog();

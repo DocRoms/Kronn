@@ -1663,6 +1663,85 @@ pub fn get_active_campaign_for_discussion(
     .map_err(Into::into)
 }
 
+/// KT-2354 — a room runs one campaign per project: the newest live one of each,
+/// newest first.
+pub fn active_campaigns_for_discussion(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<Vec<OrchestrationRun>> {
+    let mut statement = conn.prepare(&format!(
+        "SELECT {RUN_COLS} FROM orchestration_runs \
+         WHERE discussion_id = ?1 AND kind = 'campaign' \
+           AND control_state NOT IN ('completed', 'cancelled', 'failed') \
+         ORDER BY created_at DESC, rowid DESC"
+    ))?;
+    let runs = statement
+        .query_map(params![discussion_id], row_to_run)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(runs
+        .into_iter()
+        .filter(|run| seen.insert(run.project_id.clone()))
+        .collect())
+}
+
+/// KT-2354 — the room's live campaign that works in `project_id`: its own,
+/// else one started without a project.
+pub fn active_campaign_for_project(
+    conn: &Connection,
+    discussion_id: &str,
+    project_id: &str,
+) -> Result<Option<OrchestrationRun>> {
+    let campaigns = active_campaigns_for_discussion(conn, discussion_id)?;
+    let own = campaigns
+        .iter()
+        .position(|run| run.project_id.as_deref() == Some(project_id))
+        .or_else(|| campaigns.iter().position(|run| run.project_id.is_none()));
+    Ok(own.map(|index| campaigns[index].clone()))
+}
+
+/// KT-2354 — ends every live campaign of the room in a project it can no
+/// longer run workers on, duplicates included: a later grant starts a new one,
+/// never resumes the old branch and rules.
+pub fn end_campaigns_the_room_lost(conn: &Connection, discussion_id: &str) -> Result<()> {
+    let own = crate::db::discussions::get_discussion(conn, discussion_id)?
+        .and_then(|room| room.project_id);
+    let mut statement = conn.prepare(
+        "SELECT id, project_id FROM orchestration_runs \
+         WHERE discussion_id = ?1 AND kind = 'campaign' AND project_id IS NOT NULL \
+           AND control_state NOT IN ('completed', 'cancelled', 'failed')",
+    )?;
+    let live = statement
+        .query_map([discussion_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let actor = OrchestrationActor {
+        kind: PlanningActorKind::Backend,
+        id: Some("scope-withdrawn".to_string()),
+        session_id: None,
+        source_message_id: None,
+        token_declared: false,
+    };
+    for (run_id, project) in live {
+        if !crate::db::discussion_scope::room_runs_workers_on(
+            conn,
+            discussion_id,
+            own.as_deref(),
+            &project,
+        )? {
+            set_orchestration_control_state(
+                conn,
+                &run_id,
+                OrchestrationControlState::Cancelled,
+                Some("the room's code access to this project was withdrawn"),
+                &actor,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn record_run_event(
     conn: &Connection,
     run_id: &str,
@@ -1994,9 +2073,29 @@ pub fn campaign_task_candidates(
         |row| row.get(0),
     )?;
 
+    // KT-2354 — a campaign in a project the room lost its code grant on
+    // launches nothing there: say so rather than offer a launch refused later.
+    let room_project = crate::db::discussions::get_discussion(conn, &run.discussion_id)?
+        .and_then(|room| room.project_id);
+    let reaches_project = match run.project_id.as_deref() {
+        Some(project) => crate::db::discussion_scope::room_runs_workers_on(
+            conn,
+            &run.discussion_id,
+            room_project.as_deref(),
+            project,
+        )?,
+        None => true,
+    };
+
     let mut candidates = Vec::with_capacity(plan.active.len() + plan.later.len());
     for relation in plan.active.iter().chain(plan.later.iter()) {
         let mut reasons = Vec::new();
+        if !reaches_project {
+            reasons.push(candidate_reason(
+                "project_scope",
+                "the room no longer holds a code grant on the campaign's project",
+            ));
+        }
         if run.kind != OrchestrationRunKind::Campaign {
             reasons.push(candidate_reason("not_campaign", "run is not a campaign"));
         }
@@ -2040,6 +2139,20 @@ pub fn campaign_task_candidates(
             reasons.push(candidate_reason(
                 "project_ambiguous",
                 "task must belong to exactly one project",
+            ));
+        } else if room_project.is_some()
+            && !crate::db::discussion_scope::room_runs_workers_on(
+                conn,
+                &run.discussion_id,
+                room_project.as_deref(),
+                &task_projects[0],
+            )?
+        {
+            // A campaign without a project, in a room that has one, launches
+            // only where the room may run a worker.
+            reasons.push(candidate_reason(
+                "project_scope",
+                "the room holds no code grant on the task's project",
             ));
         }
         if let Some(task) = crate::db::planning::get_task(conn, &relation.task.id)? {

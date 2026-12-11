@@ -98,8 +98,12 @@ request body.
   complet grants code on request, and stays the human's decision. The worker
   is that project's worker: its lane, its validations as the project set them
   (the room's Docker elevation and trust level widen only the room's own
-  project), its base branch named at launch (a room campaign's branch belongs
-  to the campaign's project), and integration into its branch. The room stays
+  project), its base branch named at launch or by the room's campaign in that
+  project, and integration into its branch. A room runs one campaign per
+  project (KT-2354): each targets its own project's branch, a live one per
+  project, a launch without a base reads the one of its task's project,
+  starting one in another project takes the same code grant, and losing that
+  grant ends it, so a new grant starts a new campaign. The room stays
   the principal: status, review, reassign and cancel. The worker's token is
   bound by its own worker room, never by the principal's project, and takes
   none of the room's grants. Revoking the grant, or lowering the level that

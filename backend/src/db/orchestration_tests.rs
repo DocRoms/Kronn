@@ -36,9 +36,11 @@ fn setup() -> Connection {
         [],
     )
     .unwrap();
+    // The principal room works in its campaigns' project (KT-2354: a room
+    // runs workers only there, or where it holds a code grant).
     conn.execute(
-        "INSERT OR IGNORE INTO discussions (id, title, created_at, updated_at) \
-         VALUES (?1, 'D', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        "INSERT OR IGNORE INTO discussions (id, title, project_id, created_at, updated_at) \
+         VALUES (?1, 'D', 'p1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
         params![DISC],
     )
     .unwrap();
