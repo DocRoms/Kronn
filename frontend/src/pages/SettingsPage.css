@@ -1270,14 +1270,15 @@
   padding: 1px var(--kr-sp-3);
   border-radius: var(--kr-r-sm);
   background: rgba(var(--kr-warning-rgb), 0.12);
-  color: var(--kr-warning);
+  color: var(--kr-warning-ink);
   border: 1px solid transparent;
   cursor: pointer;
 }
+/* KT-2373 — 0.16, not 0.2: the dark text stays at 4.5:1 on the hover tint. */
 .set-compression-update-pill:hover,
 .set-compression-update-pill:focus-visible {
   border-color: rgba(var(--kr-warning-rgb), 0.4);
-  background: rgba(var(--kr-warning-rgb), 0.2);
+  background: rgba(var(--kr-warning-rgb), 0.16);
 }
 .set-compression-update-pill[data-unconfirmed] {
   border-style: dashed;

@@ -346,6 +346,25 @@ async function openRoute(page: Page, route: PageRoute): Promise<void> {
       };
       await request.fulfill({ json: { success: true, data: report, error: null } });
     });
+    // KT-2373 — the RTK update pill shows only where RTK is installed and
+    // behind, never on CI: an installed, outdated RTK puts it under axe.
+    await page.route('**/api/agents', async request => {
+      if (request.request().method() !== 'GET') return request.fallback();
+      const response = await request.fetch();
+      const body = await response.json() as { data?: Array<{ rtk_available: boolean }> };
+      for (const agent of body.data ?? []) agent.rtk_available = true;
+      await request.fulfill({ response, json: body });
+    });
+    await page.route('**/api/rtk/version', async request => {
+      const response = await request.fetch();
+      const body = await response.json() as { data?: Record<string, unknown> };
+      body.data = {
+        ...body.data,
+        available: true, installed: '0.30.0', latest_known: '0.37.2',
+        check_error: null, update_available: true, update_command: 'brew upgrade rtk',
+      };
+      await request.fulfill({ response, json: body });
+    });
   }
   await page.goto('/');
   const nav = page.locator(`[data-tour-id="${route.navTourId}"]`);
@@ -429,6 +448,7 @@ test.describe('a11y — axe-core scans main pages, fails on serious/critical', (
         test(`${label} has no serious/critical a11y violations`, async ({ page }) => {
           await openRoute(page, route);
           await showSettingsSubPage(page, subPage);
+          if (subPage === 'agents') await expect(page.getByTestId('rtk-update-pill')).toBeVisible();
           const { violations } = await scanPage(page, route.excludeSelectors);
           await checkAgainstBaseline(route.name, violations, label);
         });

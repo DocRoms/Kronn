@@ -529,6 +529,8 @@
   --kr-diff-added-text: #166534;
   --kr-diff-removed-text: #991b1b;
   --kr-diff-changed-text: #854d0e;
+  /* KT-2373 — warning text on a warning tint: the 800 step holds 4.5:1. */
+  --kr-warning-ink: #92400e;
   /* KT-1936 — agent names as text: the brand colour darkened to 4.5:1 on
      every opaque surface of the three light themes. */
   --kr-agent-claude-text: #9f553b;
@@ -553,6 +555,7 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 :root {
   --kr-accent-ink: var(--kr-accent); /* dark themes: the accent is readable everywhere */
+  --kr-warning-ink: var(--kr-warning);
 }
 
 *:focus-visible {
