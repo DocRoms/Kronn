@@ -2408,6 +2408,135 @@ pub struct AwaitingMergeTask {
     pub link_urls: Vec<String>,
 }
 
+/// KT-2353 — one task a room's worker integrated into a non-default branch,
+/// waiting for that branch to be merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomAwaitingMerge {
+    pub task_id: String,
+    pub reference: String,
+    pub title: String,
+    pub branch: String,
+    pub sha: String,
+    /// Where the integrating worker worked: its run's project, else its worker
+    /// room's, never the task's project list as it reads now.
+    pub project_id: Option<String>,
+    /// The request Kronn itself opened for it, if any (never a link an agent wrote).
+    pub published_url: Option<String>,
+}
+
+/// KT-2353 — the tasks this room's own workers integrated and that await a
+/// merge, in plan order. A task linked to the room but integrated elsewhere
+/// is not the room's to publish.
+pub fn room_awaiting_merge(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<Vec<RoomAwaitingMerge>> {
+    let mut statement = conn.prepare(
+        "SELECT t.id, t.awaiting_merge_branch, t.awaiting_merge_sha,
+                (SELECT COALESCE(r.project_id, w.project_id) FROM task_executions te
+                   JOIN orchestration_runs r ON r.id = te.orchestration_run_id
+                   LEFT JOIN discussions w ON w.id = te.sub_discussion_id
+                  WHERE te.task_id = t.id AND te.integrated_sha = t.awaiting_merge_sha
+                    AND te.parent_discussion_id = ?1
+                  ORDER BY te.updated_at DESC LIMIT 1),
+                (SELECT json_extract(e.changes_json, '$.url') FROM planning_task_events e
+                  WHERE e.task_id = t.id AND e.action = 'request_published'
+                    AND json_extract(e.changes_json, '$.branch') = t.awaiting_merge_branch
+                  ORDER BY e.created_at DESC LIMIT 1)
+           FROM planning_tasks t
+          WHERE t.status = 'in_progress'
+            AND t.awaiting_merge_branch IS NOT NULL AND t.awaiting_merge_sha IS NOT NULL
+            AND EXISTS(SELECT 1 FROM task_executions te
+                        WHERE te.task_id = t.id AND te.integrated_sha = t.awaiting_merge_sha
+                          AND te.parent_discussion_id = ?1)
+          ORDER BY t.task_number",
+    )?;
+    let rows = statement
+        .query_map([discussion_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut tasks = Vec::with_capacity(rows.len());
+    for (id, branch, sha, project_id, published_url) in rows {
+        let Some(detail) = get_task(conn, &id)? else {
+            continue;
+        };
+        tasks.push(RoomAwaitingMerge {
+            task_id: id,
+            reference: detail.summary.reference.clone(),
+            title: detail.summary.title.clone(),
+            branch,
+            sha,
+            project_id,
+            published_url,
+        });
+    }
+    Ok(tasks)
+}
+
+/// KT-2353 — record the request Kronn opened for a task's branch: a link the
+/// merge sweep reads to close the task once merged, and a `request_published`
+/// event, the only provenance the publication trusts.
+pub fn record_published_request(
+    conn: &Connection,
+    task_id: &str,
+    label: &str,
+    url: &str,
+    branch: &str,
+    actor: &PlanningActor,
+) -> Result<()> {
+    let transaction = NestableTx::begin(conn)?;
+    let known: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM planning_task_links WHERE task_id = ?1 AND url = ?2)",
+        params![task_id, url],
+        |row| row.get(0),
+    )?;
+    if !known {
+        let position: i64 = transaction.query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM planning_task_links WHERE task_id = ?1",
+            [task_id],
+            |row| row.get(0),
+        )?;
+        transaction.execute(
+            "INSERT INTO planning_task_links (id, task_id, label, url, position)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![Uuid::new_v4().to_string(), task_id, label, url, position],
+        )?;
+    }
+    insert_event(
+        &transaction,
+        task_id,
+        "request_published",
+        actor,
+        serde_json::json!({"label": label, "url": url, "branch": branch}),
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// KT-2353 — the rooms whose own workers integrated a task still awaiting its
+/// merge, for the merge sweep to offer each its publication card. An archived
+/// room is left alone.
+pub fn rooms_with_awaiting_merge(conn: &Connection) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT DISTINCT te.parent_discussion_id FROM task_executions te
+           JOIN planning_tasks t ON t.id = te.task_id
+           JOIN discussions d ON d.id = te.parent_discussion_id
+          WHERE t.status = 'in_progress' AND t.awaiting_merge_branch IS NOT NULL
+            AND te.integrated_sha = t.awaiting_merge_sha AND d.archived = 0",
+    )?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// KT-1519 — the tasks of `project_id` integrated into a non-default branch.
 pub fn list_awaiting_merge(conn: &Connection, project_id: &str) -> Result<Vec<AwaitingMergeTask>> {
     let mut statement = conn.prepare(

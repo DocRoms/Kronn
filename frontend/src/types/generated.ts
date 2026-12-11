@@ -9493,9 +9493,46 @@ needs_fork: boolean,
 steps: Array<PublicationStep>, };
 
 /**
+ * KT-2353 — one repository a room may publish: the branch its workers
+ * integrated into, compared with the project's default branch.
+ */
+export type PublicationRepository = { project_id: string, project_name: string, branch: string,
+/**
+ * The default branch the request targets; `None` when none resolves.
+ */
+base: string | null, commits_ahead: number, files_changed: number, insertions: number, deletions: number,
+/**
+ * `github`, `gitlab`, or `other` (pushed, no request opened).
+ */
+provider: string,
+/**
+ * origin already holds the branch at its local tip.
+ */
+pushed: boolean,
+/**
+ * The branch's tip as read now: publishing pushes exactly this commit.
+ */
+tip: string | null,
+/**
+ * The request Kronn opened for this branch earlier, if any.
+ */
+request_url: string | null, tasks: Array<PublicationTask>,
+/**
+ * Why it cannot be published now, as a code: `unplaced`,
+ * `project_missing`, `branch_missing`, `no_default_branch`,
+ * `default_branch`, `nothing_ahead`, `branch_moved` or `worker_live`.
+ */
+problem: string | null, };
+
+/**
  * One action of a publication.
  */
 export type PublicationStep = { "action": "fork_repo", repo: string, } | { "action": "push", repo: string, branch: string, } | { "action": "open_pull_request", repo: string, base: string, head: string, };
+
+/**
+ * KT-2353 — a task of a room's publication: integrated, awaiting its merge.
+ */
+export type PublicationTask = { reference: string, title: string, };
 
 export type PublishLivePageRequest = { workflow_id?: string | null, workflow_run_id?: string | null, writes: Array<LivePageWrite>, };
 
@@ -9529,6 +9566,33 @@ export type PublishProjectRepositoryResourceRequest = { kind: ProjectRepositoryR
  * Required when the repository side also moved since the baseline.
  */
 overwrite_repository_changes?: boolean, };
+
+export type PublishRequest = { repositories: Array<PublishTarget>,
+/**
+ * Open the requests as drafts.
+ */
+draft?: boolean, };
+
+/**
+ * KT-2353 — what publishing one repository did.
+ */
+export type PublishResult = { project_id: string, project_name: string, branch: string,
+/**
+ * `opened`, `already_open` (the detail is then the base branch),
+ * `pushed_only` (detail `unsupported_forge`), `refused` (nothing pushed;
+ * the detail is then a problem code, or `not_listed`) or `failed` (the
+ * detail is the scrubbed error).
+ */
+outcome: string, request_url: string | null, detail: string, };
+
+/**
+ * KT-2353 — one repository the human kept on the card.
+ */
+export type PublishTarget = { project_id: string, branch: string,
+/**
+ * The tip the human read on the card; a branch that moved since is refused.
+ */
+tip: string, };
 
 export type PullComfyUiModelRequest = { suggestion: string, };
 
@@ -10611,6 +10675,16 @@ project_id?: string | null,
 all?: boolean, };
 
 export type RoomAgentCodeAccess = { agent: AgentType, edit: CodeEdit, };
+
+/**
+ * KT-2353 — what a room has to publish.
+ */
+export type RoomPublication = { discussion_id: string, repositories: Array<PublicationRepository>,
+/**
+ * What the repositories stand for now; a card posted for another state
+ * is superseded.
+ */
+fingerprint: string, };
 
 export type RotateAdminRequest = {
 /**

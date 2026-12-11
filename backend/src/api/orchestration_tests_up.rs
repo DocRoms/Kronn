@@ -44018,3 +44018,185 @@ async fn a_room_without_a_project_runs_no_project_s_worker() {
         "{refused:?}"
     );
 }
+
+#[tokio::test]
+async fn the_publish_card_waits_for_the_rooms_last_worker_and_is_posted_once_per_state() {
+    use crate::models::discussion_scope::ScopeAccess;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    provision_single_task_execution(
+        &db,
+        ProvisionInput {
+            task_reference: task.clone(),
+            parent_discussion_id: "room-a".into(),
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("publish".into()),
+        },
+    )
+    .await
+    .expect("launched");
+    let awaiting = |sha: &'static str| {
+        let (db, task) = (db.clone(), task.clone());
+        async move {
+            db.with_conn(move |conn| {
+                let id = crate::db::planning::lookup_task_id(conn, &task)?.expect("task");
+                conn.execute(
+                    "UPDATE planning_tasks SET status = 'in_progress',
+                        awaiting_merge_branch = 'docs/kt', awaiting_merge_sha = ?2
+                      WHERE id = ?1",
+                    rusqlite::params![id, sha],
+                )?;
+                conn.execute(
+                    "UPDATE task_executions SET integrated_sha = ?2 WHERE task_id = ?1",
+                    rusqlite::params![id, sha],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let cards = || {
+        let db = db.clone();
+        async move {
+            db.with_read_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT COUNT(*) FROM messages WHERE id LIKE 'kronn-publish:room-a:%'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    awaiting("sha-1").await;
+    offer_publication_when_idle(&db, "room-a").await;
+    assert_eq!(cards().await, 0, "a live worker holds the card back");
+
+    db.with_conn(|conn| {
+        conn.execute("UPDATE task_executions SET status = 'Done'", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    offer_publication_when_idle(&db, "room-a").await;
+    offer_publication_when_idle(&db, "room-a").await;
+    assert_eq!(cards().await, 1, "one card for one state");
+    awaiting("sha-2").await;
+    offer_publication_when_idle(&db, "room-a").await;
+    assert_eq!(cards().await, 2, "a new integrated commit asks again");
+}
+
+#[tokio::test]
+async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
+    use crate::models::discussion_scope::ScopeAccess;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    provision_single_task_execution(
+        &db,
+        ProvisionInput {
+            task_reference: task.clone(),
+            parent_discussion_id: "room-a".into(),
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("publish-api".into()),
+        },
+    )
+    .await
+    .unwrap();
+    git(repo_b.path(), &["checkout", "-q", "-b", "docs/kt"]);
+    std::fs::write(repo_b.path().join("API.md"), "the endpoint\n").unwrap();
+    git(repo_b.path(), &["add", "API.md"]);
+    git(
+        repo_b.path(),
+        &["commit", "-q", "-m", "document the endpoint"],
+    );
+    git(repo_b.path(), &["checkout", "-q", "main"]);
+    let tip = git_rev(repo_b.path(), "docs/kt");
+    let integrated = tip.clone();
+    db.with_conn(move |conn| {
+        let id = crate::db::planning::lookup_task_id(conn, &task)?.expect("task");
+        conn.execute(
+            "UPDATE planning_tasks SET status = 'in_progress',
+                awaiting_merge_branch = 'docs/kt', awaiting_merge_sha = ?2 WHERE id = ?1",
+            rusqlite::params![id, integrated],
+        )?;
+        conn.execute(
+            "UPDATE task_executions SET status = 'Done', integrated_sha = ?2 WHERE task_id = ?1",
+            rusqlite::params![id, integrated],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let state = state_for(&db);
+    let publication = crate::api::publication::get_publication(
+        axum::extract::State(state.clone()),
+        axum::extract::Path("room-a".to_string()),
+    )
+    .await
+    .0
+    .data
+    .expect("publication");
+    let [repository] = publication.repositories.as_slice() else {
+        panic!("one repository: {:?}", publication.repositories);
+    };
+    assert_eq!(
+        (
+            repository.project_id.as_str(),
+            repository.tip.as_deref(),
+            repository.problem.as_deref()
+        ),
+        ("proj-b", Some(tip.as_str()), None)
+    );
+
+    let results = crate::api::publication::publish(
+        axum::extract::State(state),
+        axum::extract::Path("room-a".to_string()),
+        axum::Json(crate::models::PublishRequest {
+            repositories: vec![
+                crate::models::PublishTarget {
+                    project_id: "proj-b".into(),
+                    branch: "docs/kt".into(),
+                    tip: "0".repeat(40),
+                },
+                crate::models::PublishTarget {
+                    project_id: "proj-a".into(),
+                    branch: "docs/kt".into(),
+                    tip: tip.clone(),
+                },
+            ],
+            draft: false,
+        }),
+    )
+    .await
+    .0
+    .data
+    .expect("results");
+    let outcomes: Vec<(&str, &str)> = results
+        .iter()
+        .map(|result| (result.outcome.as_str(), result.detail.as_str()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        vec![("refused", "branch_moved"), ("refused", "not_listed")]
+    );
+    let posted: i64 = db
+        .with_read_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE id LIKE 'kronn-published:%'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(posted, 1);
+}

@@ -1,6 +1,7 @@
 import type { AcceptAuditStepResponse, ActivateQuickExecBatchLine, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, LiftQuickExecBinaryBlockRequest, QuickExecBinaryBlock, QuickExecPendingApproval } from '../types/generated';
 import type { BriefingDetectedDoc, BriefingDocsAnswers, BriefingProjectAnswers, BriefingProjectRules, CrossAuditEstimate, LinkedRepoDocStatus, SavedBriefing } from '../types/generated';
 import type { ActivityOverview, WorkerConnectivity, WorkersConfig } from '../types/generated';
+import type { PublishRequest, PublishResult, RoomPublication } from '../types/generated';
 import type { BackupInventory, BackupPurgeItem, CompactNowResult, DatabaseDiskReport, RetentionProgress } from '../types/generated';
 import type { ComfyUiConfig, ComfyUiStatus, ExternalApiConnection, SetComfyUiSlotsRequest, SetComfyUiSettingsRequest, SetComfyUiModelFamilyRequest } from '../types/generated';
 import type {
@@ -2468,6 +2469,11 @@ export const discussions = {
     api<{ url: string }>('POST', `/discussions/${id}/git-pr`, { ...req, workspace_id: workspaceId }),
   prTemplate: (id: string, workspaceId?: string) =>
     api<{ template: string; source: string }>('GET', `/discussions/${id}/pr-template${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ''}`),
+  // KT-2353 — the room's « Publier N PR » card.
+  publication: (id: string) => api<RoomPublication>('GET', `/discussions/${id}/publication`),
+  publish: (id: string, req: PublishRequest) =>
+    api<PublishResult[]>('POST', `/discussions/${id}/publication/publish`, req),
+  requestPublishCard: (id: string) => api<boolean>('POST', `/discussions/${id}/publication/card`, {}),
   exec: (id: string, command: string, workspaceId?: string) =>
     api<{ stdout: string; stderr: string; exit_code: number }>('POST', `/discussions/${id}/exec`, { command, workspace_id: workspaceId }),
   worktreeUnlock: (id: string) => api<string>('POST', `/discussions/${id}/worktree-unlock`, {}),

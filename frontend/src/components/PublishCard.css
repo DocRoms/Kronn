@@ -1,0 +1,112 @@
+/* KT-2353 — the shell is ThreadCard's; the body lists one repository a line. */
+.ui-thread-card.publish-card {
+  width: 100%;
+  max-width: 720px;
+}
+
+.publish-card__intro,
+.publish-card__empty {
+  margin: 0 0 var(--kr-sp-2);
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-fs-sm);
+}
+
+/* Inside a message's Markdown, whose own list indent would otherwise win. */
+.ui-thread-card.publish-card .publish-card__list {
+  display: grid;
+  gap: var(--kr-sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.publish-card__repository,
+.publish-card__result {
+  display: grid;
+  gap: var(--kr-sp-1);
+  padding: var(--kr-sp-2) var(--kr-sp-3);
+  border: 1px solid var(--kr-border-subtle);
+  border-radius: var(--kr-r-sm);
+  background: var(--kr-bg-subtle);
+  min-width: 0;
+}
+
+.publish-card__repository[data-blocked] {
+  opacity: 0.7;
+}
+
+.publish-card__choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.publish-card__name {
+  color: var(--kr-text-primary);
+  font-weight: 600;
+}
+
+.publish-card__branch {
+  font-family: var(--kr-font-mono);
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.publish-card__facts,
+.publish-card__tasks,
+.publish-card__detail {
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.publish-card__plus { color: var(--kr-success); }
+.publish-card__minus { color: var(--kr-danger); }
+
+.publish-card__problem,
+.publish-card__error {
+  color: var(--kr-error);
+  font-size: var(--kr-fs-xs);
+}
+
+.publish-card__result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--kr-sp-2);
+}
+
+.publish-card__result .publish-card__link,
+.publish-card__result .publish-card__detail {
+  flex-basis: 100%;
+}
+
+.publish-card__result[data-outcome='failed'] .publish-card__outcome {
+  color: var(--kr-error);
+}
+
+.publish-card__link {
+  color: var(--kr-accent);
+  font-size: var(--kr-fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.publish-card__draft {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  margin-top: var(--kr-sp-2);
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-fs-sm);
+}
+
+.publish-card__loading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-1);
+  color: var(--kr-text-muted);
+}

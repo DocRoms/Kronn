@@ -41,6 +41,8 @@ const HUMAN_GATE_ID = /^orch-campaign-gate:[^:]*:[^:]*:awaiting:/;
  * provider quota, disk pressure, a refused integration, a worker that left
  * without delivering or was stopped before it did (by a person, or at the run
  * time limit), a review waiting too long. */
+/** KT-2353 — the « Publier N PR » card: the human publishes, or not. */
+const PUBLISH_CARD_ID = /^kronn-publish:/;
 const HUMAN_DECISION_ID = /^(orch-escalation|provider-quota-escalation|orch-disk-pressure|orch-integration-refused|orch-worker-undelivered|orch-worker-stopped|orch-worker-timed-out|orch-principal-timeout):/;
 
 /** KT-1664 — an exhausted-quota escalation (`provider-quota-escalation:{job}`)
@@ -200,6 +202,7 @@ export function requiresUserAction(
 ): boolean {
   return QUESTION_FENCE.test(message.content)
     || HUMAN_GATE_ID.test(message.id)
+    || PUBLISH_CARD_ID.test(message.id)
     || (HUMAN_DECISION_ID.test(message.id) && !resolved.has(message.id))
     || hasActions(message.id);
 }

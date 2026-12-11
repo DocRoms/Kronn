@@ -92,6 +92,9 @@ pub const ALWAYS: &[(&str, &str)] = &[
     // The panel Approve is the gate a repository-held Quick Exec (or workflow,
     // skill, …) passes before Kronn runs it: the same act as an activation.
     ("POST", "/api/projects/{id}/repository-resources/approve"),
+    // KT-2353 — « Publier N PR »: the room's branches leave the machine, with
+    // each project's credentials, and a request opens on the forge.
+    ("POST", "/api/discussions/{id}/publication/publish"),
 ];
 
 /// The route the owner may release from the strong confirmation with

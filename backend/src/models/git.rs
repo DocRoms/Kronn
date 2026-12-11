@@ -325,3 +325,86 @@ pub struct ExecResponse {
     pub stderr: String,
     pub exit_code: i32,
 }
+
+/// KT-2353 — a task of a room's publication: integrated, awaiting its merge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PublicationTask {
+    pub reference: String,
+    pub title: String,
+}
+
+/// KT-2353 — one repository a room may publish: the branch its workers
+/// integrated into, compared with the project's default branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PublicationRepository {
+    pub project_id: String,
+    pub project_name: String,
+    pub branch: String,
+    /// The default branch the request targets; `None` when none resolves.
+    pub base: Option<String>,
+    pub commits_ahead: u32,
+    pub files_changed: u32,
+    pub insertions: u32,
+    pub deletions: u32,
+    /// `github`, `gitlab`, or `other` (pushed, no request opened).
+    pub provider: String,
+    /// origin already holds the branch at its local tip.
+    pub pushed: bool,
+    /// The branch's tip as read now: publishing pushes exactly this commit.
+    pub tip: Option<String>,
+    /// The request Kronn opened for this branch earlier, if any.
+    pub request_url: Option<String>,
+    pub tasks: Vec<PublicationTask>,
+    /// Why it cannot be published now, as a code: `unplaced`,
+    /// `project_missing`, `branch_missing`, `no_default_branch`,
+    /// `default_branch`, `nothing_ahead`, `branch_moved` or `worker_live`.
+    pub problem: Option<String>,
+}
+
+/// KT-2353 — what a room has to publish.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct RoomPublication {
+    pub discussion_id: String,
+    pub repositories: Vec<PublicationRepository>,
+    /// What the repositories stand for now; a card posted for another state
+    /// is superseded.
+    pub fingerprint: String,
+}
+
+/// KT-2353 — one repository the human kept on the card.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct PublishTarget {
+    pub project_id: String,
+    pub branch: String,
+    /// The tip the human read on the card; a branch that moved since is refused.
+    pub tip: String,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct PublishRequest {
+    pub repositories: Vec<PublishTarget>,
+    /// Open the requests as drafts.
+    #[serde(default)]
+    pub draft: bool,
+}
+
+/// KT-2353 — what publishing one repository did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PublishResult {
+    pub project_id: String,
+    pub project_name: String,
+    pub branch: String,
+    /// `opened`, `already_open` (the detail is then the base branch),
+    /// `pushed_only` (detail `unsupported_forge`), `refused` (nothing pushed;
+    /// the detail is then a problem code, or `not_listed`) or `failed` (the
+    /// detail is the scrubbed error).
+    pub outcome: String,
+    pub request_url: Option<String>,
+    pub detail: String,
+}

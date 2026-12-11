@@ -1818,6 +1818,15 @@ pub fn authenticated_push_command(
     branch: &str,
     token: &str,
 ) -> Result<std::process::Command, String> {
+    authenticated_push_refspec(repo_path, https_url, &branch_refspec(branch), token)
+}
+
+fn authenticated_push_refspec(
+    repo_path: &Path,
+    https_url: &str,
+    refspec: &str,
+    token: &str,
+) -> Result<std::process::Command, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let header = format!(
         "Authorization: Basic {}",
@@ -1838,7 +1847,7 @@ pub fn authenticated_push_command(
         "-u",
         "--end-of-options",
         https_url,
-        &branch_refspec(branch),
+        refspec,
     ])
     .env("GIT_CONFIG_COUNT", "1")
     .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraHeader")
@@ -1881,7 +1890,40 @@ pub fn run_git_push_own_branch(
     // Read from the checkout: a name git would take as an option is never pushed (KT-2084).
     crate::core::lane_git::check_branch_name(&branch)?;
     check_own_branch(&branch, own_branch)?;
+    run_git_push_branch(repo_path, github_env, &branch)
+}
 
+/// Push the local branch `branch` to origin's branch of the same name, whatever
+/// the checkout's HEAD (KT-2353): a room's publication pushes the branch its
+/// workers integrated into, which no checkout needs to hold.
+pub fn run_git_push_branch(
+    repo_path: &Path,
+    github_env: &[(String, String)],
+    branch: &str,
+) -> Result<GitPushResponse, String> {
+    run_git_push_branch_at(repo_path, github_env, branch, None)
+}
+
+/// [`run_git_push_branch`] pushing exactly `commit` (a full object id) to the
+/// branch, so what lands on the remote is what the human read, never a tip
+/// that moved since (KT-2353).
+pub fn run_git_push_branch_at(
+    repo_path: &Path,
+    github_env: &[(String, String)],
+    branch: &str,
+    commit: Option<&str>,
+) -> Result<GitPushResponse, String> {
+    crate::core::lane_git::check_branch_name(branch)?;
+    let refspec = match commit {
+        Some(commit)
+            if matches!(commit.len(), 40 | 64)
+                && commit.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            format!("{commit}:refs/heads/{branch}")
+        }
+        Some(_) => return Err("not a full commit id".to_string()),
+        None => branch_refspec(branch),
+    };
     let token = github_env
         .iter()
         .find(|(name, value)| name == "GH_TOKEN" && !value.is_empty())
@@ -1900,17 +1942,11 @@ pub fn run_git_push_own_branch(
     };
 
     let mut cmd = match authenticated {
-        Some((url, token)) => authenticated_push_command(repo_path, &url, &branch, token)?,
+        Some((url, token)) => authenticated_push_refspec(repo_path, &url, &refspec, token)?,
         None => {
             // The user's own credentials (SSH agent, credential helper).
             let mut cmd = crate::core::lane_git::git_keeping_owner_hooks(repo_path)?;
-            cmd.args([
-                "push",
-                "-u",
-                "--end-of-options",
-                "origin",
-                &branch_refspec(&branch),
-            ]);
+            cmd.args(["push", "-u", "--end-of-options", "origin", &refspec]);
             cmd
         }
     };
@@ -2380,6 +2416,159 @@ pub fn run_create_pr(
     let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
     forget_pr_urls(repo_path);
     Ok(url)
+}
+
+/// What opening a branch's pull request gave (KT-2353).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForgeRequest {
+    /// Opened now; its URL when the CLI printed one.
+    Opened(Option<String>),
+    /// One was already open for this branch: reported, never duplicated. glab
+    /// does not print its URL.
+    AlreadyOpen(Option<String>),
+    /// The remote is neither GitHub nor GitLab: Kronn has no CLI to open one.
+    Unsupported { remote: String },
+}
+
+/// A forge CLI's or git's text as a room may read it: credentials in URLs and
+/// the values of the environment the command ran with are masked (KT-2353).
+pub fn scrub_command_text(text: &str, env: &[(String, String)]) -> String {
+    let mut text = crate::core::secret_scrub::redact_url_credentials(text);
+    for (_, value) in env {
+        if value.len() >= 8 {
+            text = text.replace(value.as_str(), "[redacted]");
+        }
+    }
+    text
+}
+
+/// The host a remote or web URL names: `https://user@host:port/…`,
+/// `ssh://git@host/…` or scp-like `git@host:path`, lowercased.
+pub fn url_host(url: &str) -> Option<String> {
+    let rest = ["https://", "http://", "ssh://"]
+        .iter()
+        .find_map(|scheme| url.strip_prefix(scheme));
+    let authority = match rest {
+        Some(rest) => rest.split('/').next()?,
+        None => url.split_once(':')?.0,
+    };
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = host.split(':').next()?.trim().to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+/// The pull or merge request URL a forge CLI printed (KT-2353): a line that is
+/// only that URL, on the remote's own host, the last one first. The CLIs also
+/// echo the title and body, which an agent may have written, so a URL inside
+/// a longer line is never taken.
+pub fn request_url(text: &str, remote_host: &str) -> Option<String> {
+    text.lines().rev().map(str::trim).find_map(|line| {
+        let is_request = is_request_address(line) && url_host(line).as_deref() == Some(remote_host);
+        is_request.then(|| line.to_string())
+    })
+}
+
+/// Open the pull request of `head` into `base` without checking `head` out
+/// (KT-2353): the branch is named to the forge CLI, which never reads HEAD.
+/// The branch must already be pushed.
+pub fn run_create_pr_for_branch(
+    repo_path: &Path,
+    title: &str,
+    body: &str,
+    base: &str,
+    head: &str,
+    draft: bool,
+    github_env: &[(String, String)],
+) -> Result<ForgeRequest, String> {
+    crate::core::lane_git::check_branch_name(base)?;
+    crate::core::lane_git::check_branch_name(head)?;
+    let provider = detect_provider(repo_path);
+    let remote = crate::core::lane_git::git_or_refuse(repo_path)
+        .args(["remote", "get-url", "origin"])
+        .current_dir(repo_path)
+        .bounded_output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .unwrap_or_default();
+    if provider == "unknown" {
+        return Ok(ForgeRequest::Unsupported {
+            remote: crate::core::secret_scrub::redact_url_credentials(&remote),
+        });
+    }
+    let host = url_host(&remote).unwrap_or_default();
+    let program = if provider == "gitlab" { "glab" } else { "gh" };
+    let mut args = forge_create_args(provider, title, body, base, Some(head));
+    if draft {
+        args.push("--draft");
+    }
+    let output = host_cli_command(program, repo_path, github_env)
+        .args(args)
+        .bounded_output_within(push_timeout())
+        .map_err(|e| forge_error(program, &e))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    forget_pr_urls(repo_path);
+    if output.status.success() {
+        return Ok(ForgeRequest::Opened(request_url(&stdout, &host).or_else(
+            || request_of_branch(program, repo_path, head, github_env),
+        )));
+    }
+    if stderr.contains("already exists") {
+        return Ok(ForgeRequest::AlreadyOpen(
+            request_url(&stderr, &host)
+                .or_else(|| request_url(&stdout, &host))
+                .or_else(|| request_of_branch(program, repo_path, head, github_env)),
+        ));
+    }
+    Err(format!(
+        "{program} could not open the request: {}",
+        scrub_command_text(stderr.trim(), github_env)
+    ))
+}
+
+/// The URL of the open request whose source branch is `head`, asked to the
+/// forge CLI when its create output did not print one (glab never does for a
+/// duplicate). Listed by source branch, never `view <head>`, which would read
+/// a branch named `123` as request 123. The forge's API gives the address
+/// apart from any title, so only its shape is checked: an SSH remote's host
+/// is often not the web host.
+fn request_of_branch(
+    program: &str,
+    repo_path: &Path,
+    head: &str,
+    github_env: &[(String, String)],
+) -> Option<String> {
+    let args: Vec<&str> = if program == "glab" {
+        vec!["mr", "list", "--source-branch", head, "--output", "json"]
+    } else {
+        vec![
+            "pr", "list", "--head", head, "--state", "open", "--json", "url",
+        ]
+    };
+    let output = host_cli_command(program, repo_path, github_env)
+        .args(args)
+        .bounded_output_within(push_timeout())
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let listed: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let key = if program == "glab" { "web_url" } else { "url" };
+    let [one] = listed.as_array()?.as_slice() else {
+        return None;
+    };
+    let url = one.get(key)?.as_str()?;
+    is_request_address(url).then(|| url.to_string())
+}
+
+/// A pull or merge request's web address: https, no whitespace, its path.
+pub fn is_request_address(url: &str) -> bool {
+    url.starts_with("https://")
+        && !url.contains(char::is_whitespace)
+        && (url.contains("/pull/") || url.contains("/merge_requests/"))
 }
 
 /// The `glab mr create` / `gh pr create` arguments. `head` names the source branch outright
