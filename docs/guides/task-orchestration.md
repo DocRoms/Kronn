@@ -58,7 +58,8 @@ never `main` by default:
 
 - **The target is explicit or declared.** A launch takes the branch from
   `base_rev`. Without one it takes the integration branch its room declares: the
-  `target_branch` of the room's active campaign (for example `integ/0.15.x`).
+  `target_branch` (for example `integ/0.15.x`) of the room's live campaign in
+  the task's project, since a room runs one campaign per project.
   With neither, the launch is refused with `integration_target_undeclared`; it
   does not fall back to `main`.
 - **The checkout holding the target must be Kronn's.** A target checked out
@@ -223,9 +224,9 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:16231#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:16285-16308#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:13338-13362#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration.rs:16360#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:16414-16437#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:13430-13454#publish_accepted_delivery_or_warn]
 [src: file: backend/src/api/orchestration_tests_up.rs:26021-26131#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
@@ -258,7 +259,7 @@ The activity clock default is 20 minutes
 (`KRONN_TASK_ACTIVITY_TIMEOUT_SECS`, or the campaign's resilience policy, which
 wins). A tool call in flight (a cold build run by the worker itself) is activity
 up to `KRONN_TASK_TOOL_IN_FLIGHT_CAP_SECS` (2 h by default).
-[src: file: backend/src/db/orchestration.rs:9349-9354#DEFAULT_ACTIVITY_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:9513-9518#DEFAULT_ACTIVITY_TIMEOUT_SECS]
 
 **Queue deadline.** An execution queued longer than the queue deadline is
 reported, never interrupted: the principal room receives one orchestration
@@ -269,8 +270,8 @@ deadline is 6 hours by default and is set host-wide with
 `KRONN_TASK_QUEUE_TIMEOUT_SECS` (a positive number of seconds; an unusable value
 falls back to the default). It counts from the creation of the queued dispatch.
 A resumed execution queues a new dispatch and gets its own deadline.
-[src: file: backend/src/db/orchestration.rs:9377-9380#DEFAULT_QUEUE_TIMEOUT_SECS]
-[src: file: backend/src/db/orchestration.rs:9388-9390#queue_wait_reported]
+[src: file: backend/src/db/orchestration.rs:9541-9544#DEFAULT_QUEUE_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:9552-9554#queue_wait_reported]
 
 ### Highlight a message without changing the task
 
@@ -692,7 +693,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:20153#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:20471#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the
@@ -732,7 +733,7 @@ for the mechanism.
 | Target branch moved | Refresh/relaunch against the new target; Kronn will not overwrite it. |
 | Dirty target worktree | Intentionally preserve or commit changes in the selected target branch's checkout, then retry integration. Do not move unrelated files from another checkout. |
 | Target checked out in several worktrees, or not a local branch | Leave at most one checkout of the pinned local target branch, and make sure the target is a branch, not a tag or SHA, before retrying; Kronn does not choose or switch a branch for you. |
-| `integration_target_undeclared`, `integration_target_owner_checkout` or `integration_target_foreign_worktree` at preflight or launch | Name an integration branch (`base_rev`) or declare one on the room's campaign, and pick one that is checked out nowhere or in a Kronn-owned worktree. Kronn never integrates into the owner's checkout or defaults to `main`. |
+| `integration_target_undeclared`, `integration_target_owner_checkout` or `integration_target_foreign_worktree` at preflight or launch | Name an integration branch (`base_rev`) or declare one on the room's campaign in that project, and pick one that is checked out nowhere or in a Kronn-owned worktree. Kronn never integrates into the owner's checkout or defaults to `main`. |
 | `integration_target_busy_worktree` at integration | The named run still uses the worktree that holds the target. Let it finish (or cancel it), then resume the integration; nothing was moved. |
 | `integration_target_foreign_worktree` for a worktree Kronn itself created elsewhere | Add its parent folder to Settings > Workers > Managed worktree folders (or to the project's workspace settings). |
 | Missing workspace | Restore/register the project workspace; do not edit execution rows manually. |

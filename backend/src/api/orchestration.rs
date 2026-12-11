@@ -13838,17 +13838,13 @@ pub fn resolve_launch_target(
     let requested = base_rev.map(str::trim).filter(|rev| !rev.is_empty());
     let declared = match requested {
         Some(rev) => Some(rev.to_string()),
-        // KT-2352 — the room's campaign declares a branch of its own project;
-        // a task of another project names its base with `base_rev`.
-        None => crate::db::orchestration::get_active_campaign_for_discussion(
+        // KT-2354 — the room's campaign in the task's project declares it: a
+        // newer campaign of another project never hides it.
+        None => crate::db::orchestration::active_campaign_for_project(
             conn,
             parent_discussion_id,
+            project_id,
         )?
-        .filter(|run| {
-            run.project_id
-                .as_deref()
-                .is_none_or(|own| own == project_id)
-        })
         .and_then(|run| run.target_branch)
         .filter(|branch| !branch.trim().is_empty()),
     };
@@ -17913,6 +17909,27 @@ pub async fn create_campaign(
                     crate::db::discussions::disc_is_no_agent(&tx, &discussion_id)?,
                 ),
             };
+            // KT-2354 — a campaign in another project needs the room's code
+            // grant there, as each of its launches will.
+            let project_id = request.project_id.or_else(|| room.project_id.clone());
+            if let Some(project) = project_id.as_deref() {
+                if !crate::db::discussion_scope::room_runs_workers_on(
+                    &tx,
+                    &discussion_id,
+                    room.project_id.as_deref(),
+                    project,
+                )? {
+                    bail!("project_scope: the room holds no code grant on the campaign's project");
+                }
+            }
+            // One live campaign per project: a second would hide the first,
+            // which would go on launching with its own branch and rules.
+            if crate::db::orchestration::active_campaigns_for_discussion(&tx, &discussion_id)?
+                .iter()
+                .any(|run| run.project_id == project_id)
+            {
+                bail!("campaign_exists: the room already runs a live campaign in this project");
+            }
             let announcement = crate::core::contribution::room_announcement(
                 &target_branch,
                 &rounds_text,
@@ -17923,7 +17940,7 @@ pub async fn create_campaign(
                 discussion_id: request.discussion_id,
                 // KT-2352 — a room with a project runs its campaigns in a
                 // project: only a room without one leaves it unnamed.
-                project_id: request.project_id.or_else(|| room.project_id.clone()),
+                project_id,
                 target_workspace_id: request.target_workspace_id,
                 target_branch: Some(target_branch),
                 max_review_rounds,
@@ -17958,10 +17975,15 @@ pub async fn create_campaign(
         .await;
     match result {
         Ok(view) => Json(ApiResponse::ok(view)),
-        Err(error) => Json(ApiResponse::err_coded(
-            ApiErrorCode::Validation,
-            error.to_string(),
-        )),
+        Err(error) => {
+            let message = error.to_string();
+            let code = if message.starts_with("campaign_exists:") {
+                ApiErrorCode::Conflict
+            } else {
+                ApiErrorCode::Validation
+            };
+            Json(ApiResponse::err_coded(code, message))
+        }
     }
 }
 
@@ -17999,6 +18021,101 @@ pub async fn get_discussion_campaign(
         .await;
     match result {
         Ok(view) => Json(ApiResponse::ok(view)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            error.to_string(),
+        )),
+    }
+}
+
+/// KT-2354 — where one plan task's worker would work, as the launch decides it.
+#[derive(Serialize)]
+pub struct RoomTaskProject {
+    pub task_id: String,
+    /// The task's one project; none when it has none or several.
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
+    /// The room may run a worker there: its own project, a code grant on it,
+    /// or any project for a room without one (its campaign names none).
+    pub runs_workers: bool,
+}
+
+/// KT-2354 — a room's live campaigns, one per project, and the project of
+/// each plan task, so a launch picks or starts the campaign of the task's own.
+#[derive(Serialize)]
+pub struct RoomCampaigns {
+    pub campaigns: Vec<CampaignView>,
+    pub tasks: Vec<RoomTaskProject>,
+    /// The name of each project a campaign works in.
+    pub project_names: std::collections::BTreeMap<String, String>,
+}
+
+pub async fn get_discussion_campaigns(
+    State(state): State<AppState>,
+    Path(discussion_id): Path<String>,
+) -> Json<ApiResponse<RoomCampaigns>> {
+    let result = state
+        .db
+        .with_conn(move |conn| {
+            let Some(room) = crate::db::discussions::get_discussion(conn, &discussion_id)? else {
+                return Ok(None);
+            };
+            let mut runs =
+                crate::db::orchestration::active_campaigns_for_discussion(conn, &discussion_id)?;
+            // The room's own project first, as the plan reads it.
+            runs.sort_by_key(|run| run.project_id != room.project_id);
+            let campaigns = runs
+                .iter()
+                .map(|run| campaign_view(conn, &run.id))
+                .collect::<Result<Vec<_>>>()?;
+            let mut project_names = std::collections::BTreeMap::new();
+            for project in runs.iter().filter_map(|run| run.project_id.as_deref()) {
+                if let Some(found) = crate::db::projects::get_project(conn, project)? {
+                    project_names.insert(project.to_string(), found.name);
+                }
+            }
+            let plan = crate::db::planning::get_discussion_plan(conn, &discussion_id)?;
+            let mut tasks = Vec::with_capacity(plan.active.len() + plan.later.len());
+            for relation in plan.active.iter().chain(plan.later.iter()) {
+                let project_id =
+                    match crate::db::planning::worker_projects_of(conn, &relation.task)?.as_slice()
+                    {
+                        [one] => Some(one.clone()),
+                        _ => None,
+                    };
+                let (project_name, runs_workers) = match project_id.as_deref() {
+                    Some(project) => (
+                        crate::db::projects::get_project(conn, project)?.map(|found| found.name),
+                        room.project_id.is_none()
+                            || crate::db::discussion_scope::room_runs_workers_on(
+                                conn,
+                                &discussion_id,
+                                room.project_id.as_deref(),
+                                project,
+                            )?,
+                    ),
+                    None => (None, false),
+                };
+                tasks.push(RoomTaskProject {
+                    task_id: relation.task.id.clone(),
+                    project_id,
+                    project_name,
+                    runs_workers,
+                });
+            }
+            Ok(Some(RoomCampaigns {
+                campaigns,
+                tasks,
+                project_names,
+            }))
+        })
+        .await;
+    match result {
+        Ok(Some(view)) => Json(ApiResponse::ok(view)),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::NotFound,
+            "discussion not found",
+        )),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::Internal,
             error.to_string(),
@@ -19967,6 +20084,20 @@ pub async fn stop_workers_the_room_lost(state: &AppState, room: &str) {
         if !reply.success {
             tracing::warn!(execution, error = ?reply.error, "worker on a withdrawn project not stopped");
         }
+    }
+    // KT-2354 — its campaigns there end too (a scope change already ended them
+    // in its own transaction; this covers the other callers).
+    let id = room.to_string();
+    if let Err(error) = state
+        .db
+        .with_conn(move |conn| crate::db::orchestration::end_campaigns_the_room_lost(conn, &id))
+        .await
+    {
+        tracing::error!(
+            room,
+            ?error,
+            "cannot end the campaigns a room lost access to"
+        );
     }
 }
 

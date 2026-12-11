@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   updateDod: vi.fn(),
 }));
 const launchMocks = vi.hoisted(() => ({
-  discussionCampaign: vi.fn(),
+  discussionCampaigns: vi.fn(),
   workspaces: vi.fn(),
   discussionLinks: vi.fn().mockResolvedValue([]),
 }));
@@ -26,7 +26,7 @@ vi.mock('../../lib/api', () => buildApiMock({
     discussionPlan: vi.fn(),
     changes: vi.fn(),
   } as never,
-  orchestration: { discussionCampaign: launchMocks.discussionCampaign as never, discussionLinks: launchMocks.discussionLinks as never },
+  orchestration: { discussionCampaigns: launchMocks.discussionCampaigns as never, discussionLinks: launchMocks.discussionLinks as never },
   discussions: { workspaces: launchMocks.workspaces as never },
 }));
 
@@ -42,6 +42,9 @@ import { PlanningPage } from '../PlanningPage';
 import { expectOnePrimary } from '../../test/onePrimary';
 import { MAX_PLANNING_PAGES } from '../../lib/planningPages';
 import type { Discussion, JsonValue, PlanningTaskDetail, PlanningTaskEvent, PlanningTaskListResponse, PlanningTaskSummary, Project } from '../../types/generated';
+
+/** KT-2354 — a room's campaigns as the server lists them: these views, no task projects. */
+const roomOf = (view: unknown) => ({ campaigns: view ? [view] : [], tasks: [], project_names: {} }) as never;
 
 function summary(overrides: Partial<PlanningTaskSummary> = {}): PlanningTaskSummary {
   return {
@@ -139,7 +142,7 @@ describe('PlanningPage', () => {
     mocks.get.mockResolvedValue(detail());
     mocks.update.mockImplementation(async (_id, patch) => detail({ ...summary(), ...patch }));
     mocks.removeBlocker.mockResolvedValue(detail());
-    launchMocks.discussionCampaign.mockResolvedValue(null);
+    launchMocks.discussionCampaigns.mockResolvedValue(roomOf(null));
     launchMocks.workspaces.mockResolvedValue([]);
   });
 
@@ -1453,9 +1456,9 @@ describe('PlanningPage', () => {
   });
 
   describe('the task header: its status step and "Hand to an agent" (KT-1901)', () => {
-    async function openTask(task: PlanningTaskDetail, discussions: Discussion[] = []) {
+    async function openTask(task: PlanningTaskDetail, discussions: Discussion[] = [], toast = vi.fn()) {
       mocks.get.mockResolvedValue(task);
-      render(<PlanningPage initialSelectedTaskId="task-1" projects={[]} discussions={discussions} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+      render(<PlanningPage initialSelectedTaskId="task-1" projects={[]} discussions={discussions} toast={toast} onNavigateDiscussion={vi.fn()} />);
       await screen.findByRole('heading', { level: 1, name: task.title });
       const panel = screen.getByRole('complementary', { name: 'planning.taskActions' });
       return { panel, actions: panel.querySelector<HTMLElement>('.ui-header-actions')! };
@@ -1603,8 +1606,25 @@ describe('PlanningPage', () => {
       fireEvent.click(within(actions).getByRole('button', { name: 'planning.handToAgent' }));
       const dialog = await screen.findByRole('dialog', { name: 'orch.config.title' });
       expect(dialog).toHaveTextContent('KT-1');
-      expect(launchMocks.discussionCampaign).toHaveBeenCalledWith('disc-7');
+      expect(launchMocks.discussionCampaigns).toHaveBeenCalledWith('disc-7');
       expect(launchMocks.workspaces).toHaveBeenCalledWith('disc-7');
+    });
+
+    it('refuses with where to open the project when the room holds no code grant on the task\'s (KT-2354)', async () => {
+      launchMocks.discussionCampaigns.mockResolvedValue({
+        campaigns: [],
+        tasks: [{ task_id: 'task-1', project_id: 'project-2', project_name: 'docs-sdk', runs_workers: false }],
+        project_names: {},
+      });
+      const toast = vi.fn();
+      const { actions } = await openTask(
+        detail(summary({ discussion_ids: ['disc-7'] })),
+        [discussion('disc-7', 'Runtime upgrade')],
+        toast,
+      );
+      fireEvent.click(within(actions).getByRole('button', { name: 'planning.handToAgent' }));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith('orch.launch.noCodeGrant:docs-sdk', 'error'));
+      expect(screen.queryByRole('dialog', { name: 'orch.config.title' })).toBeNull();
     });
 
     it('asks which discussion when several are linked, listed by title', async () => {
@@ -1617,7 +1637,7 @@ describe('PlanningPage', () => {
       expect(items.map(item => item.textContent)).toEqual(['Runtime upgrade', 'Security review']);
       fireEvent.click(items[1]);
       expect(await screen.findByRole('dialog', { name: 'orch.config.title' })).toBeInTheDocument();
-      expect(launchMocks.discussionCampaign).toHaveBeenCalledWith('disc-8');
+      expect(launchMocks.discussionCampaigns).toHaveBeenCalledWith('disc-8');
     });
 
     it('without a linked discussion, says why it cannot hand over and leads to the link control', async () => {
@@ -1627,7 +1647,7 @@ describe('PlanningPage', () => {
       expect(hand).not.toBeDisabled();
       expect(hand).toHaveAccessibleDescription('planning.handToAgentNeedsDiscussion');
       fireEvent.click(hand);
-      expect(launchMocks.discussionCampaign).not.toHaveBeenCalled();
+      expect(launchMocks.discussionCampaigns).not.toHaveBeenCalled();
       expect(screen.queryByRole('dialog')).toBeNull();
 
       const header = panel.querySelector<HTMLElement>('.ui-detail-header')!;

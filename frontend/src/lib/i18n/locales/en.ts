@@ -5844,6 +5844,8 @@ const en: TranslationDict = {
   'orch.config.workspace': 'Workspace',
   'orch.config.projectWorkspace': 'Project workspace',
   'orch.config.targetBranch': 'Target branch',
+  'orch.config.branchUnknown': 'The default branch of {0} could not be read: enter the branch to integrate into.',
+  'orch.launch.noCodeGrant': '{0} is not opened for editing to this discussion: open it in Access › Projects opened to this discussion › Edit, then launch the task.',
   'orch.config.gitStrategy': 'Git strategy',
   'orch.config.twoPhase': 'Validate, then fast-forward only',
   'orch.config.reviewRounds': 'Maximum review rounds',

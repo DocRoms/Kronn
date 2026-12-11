@@ -231,6 +231,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     projects: {
       list: resolve([]),
       get: resolve(null),
+      gitBranches: resolve({ current_branch: 'main', default_branch: 'main', branches: [] }),
       agentFiles: resolve({ policy: 'repo' }),
       setAgentFiles: resolve({ policy: 'repo' }),
   validationsAccess: resolve({ access: 'sandbox', trust_docker: false }),
@@ -840,6 +841,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
         },
       }),
       discussionCampaign: resolve(null),
+      discussionCampaigns: resolve({ campaigns: [], tasks: [], project_names: {} }),
       createCampaign: resolve({
         run: { id: 'run-mock', status: 'active' },
         candidates: [],

@@ -1643,3 +1643,20 @@ fn own_routes_name_only_discussion_targets() {
         }
     }
 }
+
+/// KT-2354 — a room's agent cannot move its room off its project: that would
+/// end the human's campaigns there and stop their workers.
+#[test]
+fn a_bridge_token_cannot_change_its_rooms_project() {
+    let patch = route("PATCH", "/api/discussions/{id}");
+    for bound in [Some("p1"), None] {
+        for value in [json!(""), json!(null), json!("p2")] {
+            let refused = prepare_body(patch, bound, Some(&json!({ "project_id": value })));
+            assert!(refused.is_err(), "{bound:?} {value}");
+            let mut reach = Reach::bound_only(bound);
+            reach.granted.full = true;
+            let refused = prepare_body_in(patch, &reach, Some(&json!({ "project_id": value })));
+            assert!(refused.is_err(), "Accès complet {bound:?} {value}");
+        }
+    }
+}

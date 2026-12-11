@@ -1093,6 +1093,7 @@ pub async fn update(
 
     let review_id = id.clone();
     let archiving = archived == Some(true);
+    let moves_project = project_id.is_some();
     let updated = state
         .db
         .with_conn(move |conn| {
@@ -1113,6 +1114,11 @@ pub async fn update(
                 pinned,
                 pid_update,
             )?;
+            // KT-2354 — a room moved off a project keeps no campaign there
+            // without a code grant on it.
+            if pid_update.is_some() {
+                crate::db::orchestration::end_campaigns_the_room_lost(conn, &id)?;
+            }
             if let Some(ref ids) = skill_ids {
                 updated =
                     crate::db::discussions::update_discussion_skill_ids(conn, &id, ids)? || updated;
@@ -1206,6 +1212,10 @@ pub async fn update(
             // KT-1645 — a review that is archived is over: give its worktree back.
             if archiving {
                 release_review_worktree(&state.db, &review_id).await;
+            }
+            // KT-2354 — its workers on a project it no longer reaches stop.
+            if moves_project {
+                crate::api::orchestration::stop_workers_the_room_lost(&state, &review_id).await;
             }
             Json(ApiResponse::ok(()))
         }
