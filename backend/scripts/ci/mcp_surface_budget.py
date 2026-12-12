@@ -199,7 +199,9 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # KT-2209: `qp_run` and `qp_batch_run` take the launch's isolation and base
 # branch, paid for inside their own descriptions: ceiling lowered by 25 B
 # (84_206 -> 84_181), not raised.
-CATALOGUE_MAX_BYTES = 84_181
+# KT-2387: `task_exec_prepare` and `task_exec_launch` take `create_from`, paid
+# for inside their own declarations: ceiling lowered by 4 B (84_181 -> 84_177).
+CATALOGUE_MAX_BYTES = 84_177
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is

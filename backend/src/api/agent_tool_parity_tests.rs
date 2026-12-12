@@ -512,7 +512,7 @@ fn task_exec_prepare_takes_the_integration_branch_on_both_sides() {
         "the bridge's manual lacks: {SENTENCE}"
     );
     assert!(
-        script.contains("for optional in (\"base_rev\", \"validations\"):"),
+        script.contains("for optional in (\"base_rev\", \"create_from\", \"validations\"):"),
         "the bridge's preflight does not forward `base_rev`"
     );
 }

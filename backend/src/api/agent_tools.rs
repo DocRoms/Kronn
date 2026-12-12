@@ -1376,6 +1376,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "worker_scope": worker_scope_schema.clone(),
                 "validations": validations_schema("Optional: the gates you will launch with. A command that could never run (shell syntax, a binary off the allowlist) makes launchable false, with the form that runs."),
                 "base_rev": {"type": "string", "description": "Optional: the integration branch you will launch with. A branch checked out in the owner's working checkout or in a worktree Kronn does not own makes launchable false. Absent: the room's declared integration branch is checked."},
+                "create_from": {"type": "string", "description": "Optional: a local branch to create base_rev from when it does not exist yet, in this room's project or one it holds a code grant on."},
                 "max_review_rounds": max_review_rounds_schema()
             }),
             json!(["task_reference", "worker", "worker_scope_intent"]),
@@ -1389,6 +1390,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "worker_scope_intent": {"type": "string", "enum": ["generic", "scoped"], "description": "Must exactly match the preflighted scope intent."},
                 "worker_scope": worker_scope_schema,
                 "base_rev": {"type": "string", "description": "The integration branch: the task branch is cut from it and integrates back into it. Absent: the room's declared integration branch (its campaign target); with none declared the launch is refused, it never defaults to `main`. A branch checked out in the owner's working checkout is refused."},
+                "create_from": {"type": "string", "description": "As preflighted: creates base_rev from this local branch when it does not exist."},
                 "idempotency_key": {"type": "string"},
                 "validations": validations_schema("Principal-owned mechanical gates run on the candidate before integration. Never read from the worker's own manifest. Refused at launch when a command could never run."),
                 "max_review_rounds": max_review_rounds_schema(),
@@ -2900,6 +2902,7 @@ impl KronnToolExecutor {
                 };
                 let parent = discussion_id;
                 let base_rev = required_string(call, "base_rev");
+                let create_from = required_string(call, "create_from");
                 crate::api::orchestration::reclaim_finished_worktrees_for_launch(
                     &self.state.db,
                     &task_reference,
@@ -2920,6 +2923,7 @@ impl KronnToolExecutor {
                             conn,
                             &mut preparation,
                             base_rev.as_deref(),
+                            create_from.as_deref(),
                         )?;
                         preparation.warnings.extend(full_suite_warnings);
                         preparation.default_max_review_rounds =
@@ -3027,6 +3031,21 @@ impl KronnToolExecutor {
                     Ok(None) => Vec::new(),
                     Err(error) => return fail(call, error),
                 };
+                // Created last: every other launch input is accepted by now.
+                if let Some(from) = required_string(call, "create_from") {
+                    if let Err(reason) =
+                        crate::api::orchestration::create_requested_integration_branch(
+                            &self.state.db,
+                            &discussion_id,
+                            preparation.project_id.as_deref(),
+                            required_string(call, "base_rev").as_deref(),
+                            &from,
+                        )
+                        .await
+                    {
+                        return fail(call, format!("integration_target_create_refused: {reason}"));
+                    }
+                }
                 match crate::api::orchestration::provision_single_task_execution_with_options(
                     &self.state,
                     crate::api::orchestration::ProvisionInput {
@@ -4743,7 +4762,7 @@ fn merged_definition<T: serde::Serialize, R: serde::de::DeserializeOwned>(
 const ROOM_SCOPE_NOT_HERE: &str = "room_scope is for a room's own agent. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a worker reaches its task's project only.";
 
 /// Both reaches, as an agent needs them (KT-1341).
-pub const ROOM_SCOPE_MANUAL: &str = "A room has one primary project: its working directory, where what it creates lands, and, below Accès complet, the only project whose API configs and credentials it may use. A human may also grant the room other projects: read (tasks, rooms, runs, pages), plan (planning only: create and edit tasks there, `project_ids` naming it; its files stay read-only; formerly called write) or code (plan, and you edit that project's checkout like your own: one project, never every project, and never its secrets (`.env*`, keys, `.mcp.json`, MCP configs), its Git config and hooks or its agent settings; Claude Code edits it, and so does Codex running with full access; any other launch is told in its room context what stops it and never works on a copy instead), or every project in read or plan. room_scope() returns the grants, the pending requests, the journal and `requestable`: the names of the registered projects not granted that you may ask for (the prompt never names them). In the journal, a revoked grant with a null `project_id` and a source of `link` or `request` names a project this room no longer reaches. When a call is refused as outside this room's project, ask with room_scope({project, access, reason}): it files a request the human approves, narrows or declines in the room, and grants nothing by itself, unless the human set this room, its workflow or the instance to Trusted or Full access: then a request on a registered project comes back `granted_by_trust` and is journalled. Otherwise do not wait or retry, continue with what you can do. A grant never opens another project's credentials to you, never runs its workflows (Accès complet does), and never reaches a workflow step or a worker posting in the room. A code grant also lets you launch task workers on that project's tasks (task_exec_prepare, then task_exec_launch with `base_rev` naming that project's branch): each runs as that project's worker, with its credentials and effects (its workflows, Quick APIs), and delivers to this room; losing the grant cancels them. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a room at Accès complet reads and writes every project's resources and the general ones, its credentials and effects included (Kronn's own settings and other rooms' discussions stay closed); below it, a room without a project writes general resources only through a « General · write » grant. A human raises a room in its Détails › Accès. Full doctrine: tool_manual({tool: \"workflow-architect\", section: \"Reach\"}).";
+pub const ROOM_SCOPE_MANUAL: &str = "A room has one primary project: its working directory, where what it creates lands, and, below Accès complet, the only project whose API configs and credentials it may use. A human may also grant the room other projects: read (tasks, rooms, runs, pages), plan (planning only: create and edit tasks there, `project_ids` naming it; its files stay read-only; formerly called write) or code (plan, and you edit that project's checkout like your own: one project, never every project, and never its secrets (`.env*`, keys, `.mcp.json`, MCP configs), its Git config and hooks or its agent settings; Claude Code edits it, and so does Codex running with full access; any other launch is told in its room context what stops it and never works on a copy instead), or every project in read or plan. room_scope() returns the grants, the pending requests, the journal and `requestable`: the names of the registered projects not granted that you may ask for (the prompt never names them). In the journal, a revoked grant with a null `project_id` and a source of `link` or `request` names a project this room no longer reaches. When a call is refused as outside this room's project, ask with room_scope({project, access, reason}): it files a request the human approves, narrows or declines in the room, and grants nothing by itself, unless the human set this room, its workflow or the instance to Trusted or Full access: then a request on a registered project comes back `granted_by_trust` and is journalled. Otherwise do not wait or retry, continue with what you can do. A grant never opens another project's credentials to you, never runs its workflows (Accès complet does), and never reaches a workflow step or a worker posting in the room. A code grant also lets you launch task workers on that project's tasks (task_exec_prepare, then task_exec_launch with `base_rev` naming that project's branch; `create_from` has Kronn create that branch when it does not exist, which your sandbox cannot): each runs as that project's worker, with its credentials and effects (its workflows, Quick APIs), and delivers to this room; losing the grant cancels them. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a room at Accès complet reads and writes every project's resources and the general ones, its credentials and effects included (Kronn's own settings and other rooms' discussions stay closed); below it, a room without a project writes general resources only through a « General · write » grant. A human raises a room in its Détails › Accès. Full doctrine: tool_manual({tool: \"workflow-architect\", section: \"Reach\"}).";
 
 /// Version reading, shared word for word with the bridge's manuals (KT-1341).
 pub const SKILL_GET_MANUAL: &str = "skill_get({skill_id}) returns the skill whole; a custom skill adds `versions`: version_index, created_at and current, newest first, without bodies. skill_get({skill_id: `custom-x@N`}) returns version N whole. Builtin skills have no versions. `security` is the deterministic scan of what was returned: `report.state` is blocked, flagged, no_signal or unscanned (no_signal is not a guarantee, and no state means safe), `report.findings` give the rule, the place and the depth, never the decoded content (`payload_withheld`: a person reads it on the skill page), and `hash` identifies the version scanned. `custom-x@N` in the skill_ids of a step, a Quick Prompt or a discussion loads that version, frozen; the bare id follows every edit, and saving refuses a version that does not exist. A project's skill and its versions are read only where that project is in reach. Restoring a version is a human action, in the skill's version history. Pinning and shadow runs: tool_manual({tool: \"workflow-architect\", section: \"Versions and shadow runs\"}).";
@@ -4871,7 +4890,13 @@ fn tool_manual(name: Option<&str>, section: Option<&str>) -> Value {
              `integration_target_owner_checkout` or `integration_target_foreign_worktree`: \
              integration writes into the checkout that holds the branch. With no `base_rev` \
              and no declared branch the answer carries an `integration_target_undeclared` \
-             warning, and task_exec_launch refuses: it never defaults to `main`.\n\n\
+             warning, and task_exec_launch refuses: it never defaults to `main`. A `base_rev` \
+             that does not exist yet can be created by Kronn: pass `create_from` (an existing \
+             local branch, usually `main`) to prepare and launch. Only in the room's project or \
+             one it holds a code grant on, and a plain name (letters, digits, `._-/`, no `refs/` \
+             prefix) no other ref holds; the preflight warns \
+             `integration_target_created_at_launch`, the launch creates it without checking it \
+             out and tells the room.\n\n\
              **Review rounds** — `max_review_rounds` (prepare and launch) is the number of \
              `request_changes` rounds before the execution escalates: an integer from 1 to 1000 \
              or `\"unlimited\"` (no cap; a looping review burns tokens until a stall or a \

@@ -1250,7 +1250,7 @@ const EXPLAINED_GIT_ALLOWED: &[(&str, usize)] = &[
     ("core/lane_git.rs", 8),
     ("core/lane_git_snapshot.rs", 4),
     ("core/repository_bundles.rs", 2),
-    ("core/worktree.rs", 2),
+    ("core/worktree.rs", 3),
     ("workflows/gate_checkpoint.rs", 1),
     ("workflows/workspace.rs", 1),
 ];

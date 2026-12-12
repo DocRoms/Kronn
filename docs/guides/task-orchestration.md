@@ -62,6 +62,16 @@ never `main` by default:
   the task's project, since a room runs one campaign per project.
   With neither, the launch is refused with `integration_target_undeclared`; it
   does not fall back to `main`.
+- **Kronn can create the target.** A `base_rev` that does not exist yet is
+  created when prepare and launch also pass `create_from`, an existing local
+  branch: only in the room's project or one it holds a code grant on, with a
+  plain name (letters, digits and `._-/`, no ref prefix, no pseudo-ref) that no
+  other ref, symbolic ref or unborn checkout already holds. The preflight warns
+  `integration_target_created_at_launch`; the launch creates the ref once every
+  other launch input is accepted, only if it is still absent, runs none of the
+  repository's hooks, checks nothing out and posts a line in the room. A launch
+  refused after that point leaves the branch. An agent's sandbox cannot create a
+  branch in a granted project's checkout, so this is how it gets one.
 - **The checkout holding the target must be Kronn's.** A target checked out
   nowhere is advanced by a ref compare-and-swap that touches no checkout. One
   checked out in a Kronn-owned worktree is advanced inside it. A worktree is
@@ -224,8 +234,8 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:16360#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:16414-16437#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:16510#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:16564-16587#parent_milestones]
 [src: file: backend/src/api/orchestration.rs:13430-13454#publish_accepted_delivery_or_warn]
 [src: file: backend/src/api/orchestration_tests_up.rs:26021-26131#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
@@ -304,9 +314,9 @@ delivery manifest and diff, then choose one of:
   worktree, these checks followed by `git merge --ff-only` are not an atomic
   compare-and-swap transaction; a target no worktree has checked out advances
   by a `git update-ref` compare-and-swap instead.
-  [src: file: backend/src/core/worktree.rs:5354-5382#write_backup_ref]
-  [src: file: backend/src/core/worktree.rs:6158-6178#fast_forward_target_to]
-  [src: file: backend/src/core/worktree.rs:6125-6178#update_ref_target_to]
+  [src: file: backend/src/core/worktree.rs:5637-5665#write_backup_ref]
+  [src: file: backend/src/core/worktree.rs:6443-6463#fast_forward_target_to]
+  [src: file: backend/src/core/worktree.rs:6388-6441#update_ref_target_to]
 - **Request changes** — enter concrete feedback. The same worker, discussion,
   branch and worktree resume for the next bounded review round.
 
@@ -320,7 +330,7 @@ files in the one checkout stop the operation without switching or overwriting
 another checkout. Unrelated changes in the registered project's
 main checkout do not block a clean target in another worktree. See
 [`pinned-target-worktree.md`](../testing/pinned-target-worktree.md).
-[src: file: backend/src/core/worktree.rs:5775-5782#integration_target]
+[src: file: backend/src/core/worktree.rs:6058-6065#integration_target]
 
 Worker-written DoD claims, a checked box in the live Planning task and a
 principal approval without attempt-scoped evidence are all insufficient. This
@@ -369,8 +379,8 @@ integration branch stays green on the strict `docs_citations_resolve_in_the_repo
 test without a release-time sweep. A citation the lane breaks for good (symbol
 removed or renamed) is the lane's to fix; the worker brief says so. The merge a
 worker finishes with `task_exec_commit` runs the same settlement.
-[src: file: backend/src/core/worktree.rs:5397-5501#build_candidate_detailed]
-[src: file: backend/src/core/worktree.rs:5418-5481#settle_branch_docs]
+[src: file: backend/src/core/worktree.rs:5680-5784#build_candidate_detailed]
+[src: file: backend/src/core/worktree.rs:5904-5967#settle_branch_docs]
 [src: file: backend/src/core/docs_citations/merge.rs:318-334#resolve_anchor_only_conflicts]
 [src: file: backend/src/core/docs_citations/merge.rs:766-826#newly_unresolved]
 [src: file: backend/src/api/delivery_publication.rs:91-123#citations_settled_point]
@@ -693,7 +703,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:20471#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:20621#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the
@@ -734,6 +744,7 @@ for the mechanism.
 | Dirty target worktree | Intentionally preserve or commit changes in the selected target branch's checkout, then retry integration. Do not move unrelated files from another checkout. |
 | Target checked out in several worktrees, or not a local branch | Leave at most one checkout of the pinned local target branch, and make sure the target is a branch, not a tag or SHA, before retrying; Kronn does not choose or switch a branch for you. |
 | `integration_target_undeclared`, `integration_target_owner_checkout` or `integration_target_foreign_worktree` at preflight or launch | Name an integration branch (`base_rev`) or declare one on the room's campaign in that project, and pick one that is checked out nowhere or in a Kronn-owned worktree. Kronn never integrates into the owner's checkout or defaults to `main`. |
+| `integration_target_create_refused` at preflight or launch | `create_from` needs `base_rev`, a plain branch name no other ref holds, an existing local source branch, and a project the room runs workers on (its own, or a code grant). |
 | `integration_target_busy_worktree` at integration | The named run still uses the worktree that holds the target. Let it finish (or cancel it), then resume the integration; nothing was moved. |
 | `integration_target_foreign_worktree` for a worktree Kronn itself created elsewhere | Add its parent folder to Settings > Workers > Managed worktree folders (or to the project's workspace settings). |
 | Missing workspace | Restore/register the project workspace; do not edit execution rows manually. |

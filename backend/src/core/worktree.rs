@@ -5258,6 +5258,302 @@ pub fn resolve_local_branch(repo_path: &Path, rev: &str) -> Result<String, Strin
     Ok(branch.to_string())
 }
 
+/// KT-2387 — what creating the integration branch `branch` from the local branch
+/// `from` would do: nothing when it exists, else the commit it would start at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IntegrationBranchPlan {
+    Exists,
+    Create { from: String, commit: String },
+}
+
+/// A plain branch name, as a principal writes it: ASCII letters, digits and
+/// `._-/`; no first component naming a kind of ref (`refs`, `tags`, `notes`,
+/// `stash`, …); nothing git could read as a pseudo-ref, a `.git` file or an
+/// object id, whatever its case; and git's ref-name rules (no `..`, no
+/// component starting with `.` or ending with `.lock`, no empty component).
+pub fn plain_branch_name(name: &str) -> Result<&str, String> {
+    let refuse = |why: &str| Err(format!("'{name}' is not a plain branch name: {why}"));
+    if name.is_empty() || name.len() > 200 {
+        return refuse("empty or too long");
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
+    {
+        return refuse("only letters, digits and . _ - / are allowed");
+    }
+    if name.starts_with('-') || name.ends_with('/') || name.ends_with('.') {
+        return refuse("it starts with '-' or ends with '/' or '.'");
+    }
+    // A first component git reads as a kind of ref (`refs/<name>` wins over a
+    // branch in short-name lookup) would let another ref shadow the branch.
+    let first = name.split('/').next().unwrap_or(name).to_ascii_lowercase();
+    if [
+        "refs",
+        "heads",
+        "tags",
+        "remotes",
+        "stash",
+        "notes",
+        "bisect",
+        "replace",
+        "original",
+        "rewritten",
+        "worktree",
+        "prefetch",
+    ]
+    .contains(&first.as_str())
+    {
+        return refuse("name the branch without a ref prefix");
+    }
+    if name.contains("..")
+        || name.split('/').any(|part| {
+            part.is_empty()
+                || part.starts_with('.')
+                || part.ends_with('.')
+                || part.to_ascii_lowercase().ends_with(".lock")
+        })
+    {
+        return refuse("git refuses this ref name");
+    }
+    // git reads `.git/<NAME>` files (`ORIG_HEAD`, `MERGE_MSG`, …) as refs, and
+    // a hex string as an abbreviated object id.
+    let upper = first.to_ascii_uppercase();
+    if upper == "HEAD"
+        || upper.ends_with("_HEAD")
+        || upper.ends_with("_MSG")
+        || upper.ends_with("EDITMSG")
+        || ["AUTO_MERGE", "MERGE_MODE", "INDEX", "OBJECTS"].contains(&upper.as_str())
+        || name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b == b'_' || b == b'-')
+        || (name.len() >= 4 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return refuse("git could read it as a pseudo-ref or an object id");
+    }
+    Ok(name)
+}
+
+/// git in a project checkout a room may edit: no hook, filter, monitor or lazy
+/// fetch its configuration names runs, and the run is time-bounded.
+fn checkout_git(repo_path: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    // lane-git-allow: a project's registered checkout, with every driver its configuration names off.
+    let mut command = crate::core::cmd::agent_touched_git_cmd(repo_path)
+        .ok_or_else(|| "this project's git configuration cannot be read safely".to_string())?;
+    command
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .arg("-C")
+        .arg(repo_path)
+        .args(args);
+    bounded(command, args.first().copied().unwrap_or("git"))
+}
+
+/// Checks `branch` (a plain name that is a new branch, or an existing one) and
+/// `from` (an existing local branch pointing at a commit) without writing
+/// anything. Refused: a name that is a symbolic ref, resolves to another ref,
+/// is the unborn branch of a checkout, or would sit below a branch or on a
+/// linked path (the ref file of a checked-out branch is the one place in
+/// `.git` a room may write, so a link there could steer the write elsewhere).
+pub fn plan_integration_branch(
+    repo_path: &Path,
+    branch: &str,
+    from: &str,
+) -> Result<IntegrationBranchPlan, String> {
+    let branch = plain_branch_name(branch.trim())?;
+    let from = plain_branch_name(from.trim())?;
+    let not_a_branch = || format!("create_from '{from}' is not a local branch of this project");
+    let full_from = format!("refs/heads/{from}");
+    if checkout_git(repo_path, &["symbolic-ref", "-q", &full_from])?
+        .status
+        .success()
+    {
+        return Err(not_a_branch());
+    }
+    // Listed as stored, so `Main` is not taken for a loose `main`.
+    let source = checkout_git(
+        repo_path,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            &full_from,
+        ],
+    )?;
+    let listing = String::from_utf8_lossy(&source.stdout).into_owned();
+    let commit = listing
+        .lines()
+        .find_map(|line| line.strip_suffix(&format!(" {full_from}")))
+        .unwrap_or_default()
+        .to_string();
+    if !source.status.success() || !is_object_id(&commit) {
+        return Err(not_a_branch());
+    }
+    let kind = checkout_git(repo_path, &["cat-file", "-t", &commit])?;
+    if String::from_utf8_lossy(&kind.stdout).trim() != "commit" {
+        return Err(format!("create_from '{from}' does not point at a commit"));
+    }
+    let full = format!("refs/heads/{branch}");
+    if checkout_git(repo_path, &["symbolic-ref", "-q", &full])?
+        .status
+        .success()
+    {
+        return Err(format!("'{branch}' is a symbolic ref"));
+    }
+    let listed = checkout_git(repo_path, &["for-each-ref", "--format=%(refname)", &full])?;
+    if String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .any(|line| line == full)
+    {
+        return Ok(IntegrationBranchPlan::Exists);
+    }
+    if checkout_git(
+        repo_path,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            branch,
+        ],
+    )?
+    .status
+    .success()
+    {
+        return Err(format!("'{branch}' already names another ref here"));
+    }
+    // On a case-insensitive file system `Feat2/x` is written through the ref
+    // path of `feat2`: every comparison ignores case.
+    let worktrees = checkout_git(repo_path, &["worktree", "list", "--porcelain", "-z"])?;
+    let branches = checkout_git(
+        repo_path,
+        &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"],
+    )?;
+    if !worktrees.status.success() || !branches.status.success() {
+        return Err("the project's checkouts and branches cannot be listed".into());
+    }
+    let listing = String::from_utf8_lossy(&worktrees.stdout).into_owned();
+    let names = String::from_utf8_lossy(&branches.stdout).into_owned();
+    let taken: Vec<&str> = listing
+        .split('\0')
+        .filter_map(|field| field.strip_prefix("branch refs/heads/"))
+        .chain(names.lines())
+        .collect();
+    let lower = branch.to_ascii_lowercase();
+    for other in &taken {
+        let other = other.to_ascii_lowercase();
+        if other == lower {
+            return Err(format!(
+                "'{branch}' is a checkout's unborn branch or differs from a branch only in case"
+            ));
+        }
+        if lower.starts_with(&format!("{other}/")) || other.starts_with(&format!("{lower}/")) {
+            return Err(format!("'{branch}' would nest with the branch '{other}'"));
+        }
+    }
+    refuse_git_dir_name(repo_path, branch)?;
+    refuse_linked_ref_path(repo_path, branch)?;
+    Ok(IntegrationBranchPlan::Create {
+        from: from.to_string(),
+        commit,
+    })
+}
+
+/// Refuses a name whose first component is, whatever its case, an entry of the
+/// git directory or of the common one: git reads `.git/<name>` as a ref before
+/// `refs/heads/<name>`, and a room may write some of those files.
+fn refuse_git_dir_name(repo_path: &Path, branch: &str) -> Result<(), String> {
+    let first = branch.split('/').next().unwrap_or(branch);
+    for flag in ["--git-dir", "--git-common-dir"] {
+        let out = checkout_git(repo_path, &["rev-parse", flag])?;
+        if !out.status.success() {
+            return Err("the project's git directory cannot be found".into());
+        }
+        let dir = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+        let dir = if dir.is_absolute() {
+            dir
+        } else {
+            repo_path.join(dir)
+        };
+        let entries = std::fs::read_dir(&dir)
+            .map_err(|error| format!("the project's git directory cannot be read: {error}"))?;
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(first)
+            {
+                return Err(format!("'{branch}' names a file of the git directory"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuses when a directory or file on the path of `refs/heads/<branch>` or of
+/// its reflog is a symbolic link.
+fn refuse_linked_ref_path(repo_path: &Path, branch: &str) -> Result<(), String> {
+    let out = checkout_git(repo_path, &["rev-parse", "--git-common-dir"])?;
+    if !out.status.success() {
+        return Err("the project's git directory cannot be found".into());
+    }
+    let common = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let common = if common.is_absolute() {
+        common
+    } else {
+        repo_path.join(common)
+    };
+    for root in ["refs/heads", "logs/refs/heads"] {
+        let mut path = common.clone();
+        let parts = root.split('/').chain(branch.split('/'));
+        for part in parts {
+            path.push(part);
+            if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                return Err(format!("'{branch}' has a linked path in the git directory"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_object_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Creates `refs/heads/<branch>` at `commit` only if no such ref exists yet
+/// (an empty old value makes git refuse an existing ref; `--no-deref` keeps a
+/// symbolic ref from redirecting the write): nothing is checked out and no ref
+/// moves.
+pub fn create_integration_branch(
+    repo_path: &Path,
+    branch: &str,
+    commit: &str,
+) -> Result<(), String> {
+    let branch = plain_branch_name(branch.trim())?;
+    if !is_object_id(commit) {
+        return Err(format!("'{commit}' is not a full object id"));
+    }
+    refuse_linked_ref_path(repo_path, branch)?;
+    let full = format!("refs/heads/{branch}");
+    let out = checkout_git(
+        repo_path,
+        &[
+            "update-ref",
+            "--no-deref",
+            "-m",
+            "kronn: integration branch (KT-2387)",
+            &full,
+            commit,
+            "",
+        ],
+    )?;
+    if !out.status.success() {
+        return Err(format!(
+            "cannot create branch '{branch}': {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
 /// Every worktree that has the local branch `target` checked out, with the
 /// resolved branch name. Integration needs exactly one of them.
 pub fn target_branch_checkouts(
