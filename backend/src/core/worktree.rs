@@ -5245,14 +5245,21 @@ pub fn resolve_local_branch(repo_path: &Path, rev: &str) -> Result<String, Strin
     let trimmed = rev.trim();
     let branch = trimmed.strip_prefix("refs/heads/").unwrap_or(trimmed);
     let full_ref = format!("refs/heads/{branch}");
+    // `for-each-ref` names the ref as stored: on a case-insensitive file system
+    // `show-ref` would also accept `Main` for `main`, and the checkout holding
+    // `main` would then go unseen by the owner-checkout check.
     let out = crate::core::cmd::git_cmd()
-        .args(["show-ref", "--verify", "--quiet", &full_ref])
+        .args(["for-each-ref", "--format=%(refname)", &full_ref])
         .current_dir(repo_path)
         .output()
-        .map_err(|e| format!("git show-ref failed: {e}"))?;
-    if !out.status.success() {
+        .map_err(|e| format!("git for-each-ref failed: {e}"))?;
+    if !out.status.success()
+        || !String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|line| line == full_ref)
+    {
         return Err(format!(
-            "integration target '{rev}' is not a local branch; use a branch name, not a tag or SHA"
+            "integration target '{rev}' is not a local branch (names are case-sensitive); use a branch name, not a tag or SHA"
         ));
     }
     Ok(branch.to_string())
@@ -11807,6 +11814,8 @@ mod tests {
         );
         assert!(resolve_local_branch(repo.path(), &sha).is_err());
         assert!(resolve_local_branch(repo.path(), "HEAD").is_err());
+        // A case variant is refused even where the file system would find it.
+        assert!(resolve_local_branch(repo.path(), "Main").is_err());
         assert!(resolve_local_branch(repo.path(), "no/such/branch").is_err());
     }
 
