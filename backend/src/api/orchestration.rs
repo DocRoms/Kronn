@@ -13866,6 +13866,108 @@ pub fn resolve_launch_target(
     }
 }
 
+/// KT-2387 — the checkout in which a room may have Kronn create an integration
+/// branch: only a project the room runs workers on (its own, or one it holds a
+/// code grant on). A refusal says why.
+pub fn integration_branch_checkout(
+    conn: &rusqlite::Connection,
+    parent_discussion_id: &str,
+    project_id: &str,
+) -> Result<Result<std::path::PathBuf, String>> {
+    let Some(parent) = crate::db::discussions::get_discussion(conn, parent_discussion_id)? else {
+        return Ok(Err("the room does not exist".into()));
+    };
+    if !crate::db::discussion_scope::room_runs_workers_on(
+        conn,
+        &parent.id,
+        parent.project_id.as_deref(),
+        project_id,
+    )? {
+        return Ok(Err(
+            "the room may create branches only in its own project or one it holds a code grant on"
+                .into(),
+        ));
+    }
+    let Some(project) = crate::db::projects::get_project(conn, project_id)? else {
+        return Ok(Err("the task's project no longer exists".into()));
+    };
+    Ok(Ok(scanner::resolve_host_path(&project.path)))
+}
+
+/// `create_from` as given: an empty string is no request.
+pub fn requested_create_from(create_from: Option<&str>) -> Option<&str> {
+    create_from.map(str::trim).filter(|from| !from.is_empty())
+}
+
+/// KT-2387 — creates the integration branch a launch's `create_from` asks for,
+/// once every other launch input has been accepted, and tells the room. An
+/// existing branch, or one a concurrent launch just created, is left as it is.
+/// A launch refused after this point leaves the branch, unchecked out.
+pub async fn create_requested_integration_branch(
+    db: &Database,
+    parent_discussion_id: &str,
+    project_id: Option<&str>,
+    base_rev: Option<&str>,
+    create_from: &str,
+) -> Result<(), String> {
+    let (Some(project_id), Some(branch)) = (project_id, base_rev) else {
+        return Err("create_from needs base_rev and a task of one project".into());
+    };
+    let branch = worktree::plain_branch_name(branch.trim())?.to_string();
+    let (parent, project) = (parent_discussion_id.to_string(), project_id.to_string());
+    let repo = db
+        .with_conn(move |conn| integration_branch_checkout(conn, &parent, &project))
+        .await
+        .map_err(|error| error.to_string())??;
+    let (checkout, target, source) = (repo, branch.clone(), create_from.to_string());
+    let created = tokio::task::spawn_blocking(move || {
+        match worktree::plan_integration_branch(&checkout, &target, &source)? {
+            worktree::IntegrationBranchPlan::Exists => Ok(None),
+            worktree::IntegrationBranchPlan::Create { from, commit } => {
+                match worktree::create_integration_branch(&checkout, &target, &commit) {
+                    Ok(()) => Ok(Some((from, commit))),
+                    // A concurrent launch may have created it in between.
+                    Err(error) => {
+                        match worktree::plan_integration_branch(&checkout, &target, &source) {
+                            Ok(worktree::IntegrationBranchPlan::Exists) => Ok(None),
+                            _ => Err(error),
+                        }
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|error| format!("branch creation did not finish: {error}"))??;
+    let Some((from, commit)) = created else {
+        return Ok(());
+    };
+    let (room, project, body) = (
+        parent_discussion_id.to_string(),
+        project_id.to_string(),
+        format!(
+            "Kronn created the integration branch '{branch}' from '{from}' ({}) at this room's request, without checking it out",
+            commit.get(..12).unwrap_or(&commit)
+        ),
+    );
+    let notice = db
+        .with_conn(move |conn| {
+            let name = crate::db::projects::get_project(conn, &project)?
+                .map_or(project, |project| project.name);
+            crate::db::discussion_scope_grants::receipt(
+                conn,
+                &room,
+                uuid::Uuid::new_v4().to_string(),
+                format!("{body}, in {name}"),
+            )
+        })
+        .await;
+    if let Err(error) = notice {
+        tracing::warn!("KT-2387: the branch notice was not posted: {error}");
+    }
+    Ok(())
+}
+
 /// KT-1688 — the integration-target check of the preflight. A named or declared
 /// target that would be refused makes the task not launchable; with neither, the
 /// preflight only warns, since `base_rev` is still given at launch.
@@ -13873,10 +13975,58 @@ pub fn integration_target_preparation(
     conn: &rusqlite::Connection,
     preparation: &mut crate::models::TaskExecutionPreparation,
     base_rev: Option<&str>,
+    create_from: Option<&str>,
 ) -> Result<()> {
+    let create_from = requested_create_from(create_from);
     let Some(project_id) = preparation.project_id.clone() else {
+        if create_from.is_some() {
+            preparation.launchable = false;
+            preparation.reasons.push(preparation_reason(
+                "integration_target_create_refused",
+                "create_from needs a task of one project",
+            ));
+        }
         return Ok(());
     };
+    if let Some(from) = create_from {
+        let Some(branch) = base_rev else {
+            preparation.launchable = false;
+            preparation.reasons.push(preparation_reason(
+                "integration_target_create_refused",
+                "create_from needs base_rev: the branch to create",
+            ));
+            return Ok(());
+        };
+        let parent = preparation.parent_discussion_id.clone();
+        let plan = integration_branch_checkout(conn, &parent, &project_id)?
+            .and_then(|repo| worktree::plan_integration_branch(&repo, branch, from));
+        match plan {
+            Err(detail) => {
+                preparation.launchable = false;
+                preparation.reasons.push(preparation_reason(
+                    "integration_target_create_refused",
+                    detail,
+                ));
+                return Ok(());
+            }
+            Ok(worktree::IntegrationBranchPlan::Create { from, commit }) => {
+                preparation.warnings.push(preparation_reason(
+                    "integration_target_created_at_launch",
+                    format!(
+                        "the launch creates '{branch}' from '{from}' ({}), not checked out",
+                        commit.get(..12).unwrap_or(&commit)
+                    ),
+                ));
+                return Ok(());
+            }
+            Ok(worktree::IntegrationBranchPlan::Exists) => {
+                preparation.warnings.push(preparation_reason(
+                    "integration_target_exists",
+                    format!("'{branch}' already exists: the launch uses it as it is"),
+                ));
+            }
+        }
+    }
     let Some(project) = crate::db::projects::get_project(conn, &project_id)? else {
         return Ok(());
     };
@@ -21018,6 +21168,10 @@ pub struct TaskExecPrepareRequest {
     /// integration. Absent: the room's declared integration branch is checked.
     #[serde(default)]
     pub base_rev: Option<String>,
+    /// KT-2387 — a local branch to create `base_rev` from when it does not
+    /// exist: the preflight says what the launch will create.
+    #[serde(default)]
+    pub create_from: Option<String>,
     /// KT-1345 — checked like at launch, so a bad value refuses the preflight.
     #[serde(default, deserialize_with = "explicit_review_rounds")]
     pub max_review_rounds: Option<serde_json::Value>,
@@ -21045,6 +21199,9 @@ pub struct TaskExecLaunchRequest {
     pub worker: MessageTarget,
     #[serde(default)]
     pub base_rev: Option<String>,
+    /// KT-2387 — creates `base_rev` from this local branch when it does not exist.
+    #[serde(default)]
+    pub create_from: Option<String>,
     #[serde(default)]
     pub idempotency_key: Option<String>,
     /// Principal-owned mechanical gates persisted on the implicit run.
@@ -22481,6 +22638,7 @@ pub async fn task_exec_prepare(
     let task = request.task_reference.trim().to_string();
     let worker = request.worker;
     let base_rev = request.base_rev.clone();
+    let create_from = request.create_from.clone();
     let scope_refusal = worker_scope_refusal(&worker, request.worker_scope.as_ref());
     let validations_refusal = validations_refusal(&request.validations);
     let full_suite_warnings = full_suite_validation_warnings(&request.validations);
@@ -22503,7 +22661,12 @@ pub async fn task_exec_prepare(
                 bail!(PRINCIPAL_ROOM_REFUSAL);
             }
             let mut preparation = prepare_task_execution(conn, &task, &parent, &worker)?;
-            integration_target_preparation(conn, &mut preparation, base_rev.as_deref())?;
+            integration_target_preparation(
+                conn,
+                &mut preparation,
+                base_rev.as_deref(),
+                create_from.as_deref(),
+            )?;
             preparation.warnings.extend(catalog_warning);
             preparation.warnings.extend(full_suite_warnings);
             preparation.default_max_review_rounds =
@@ -22606,8 +22769,8 @@ pub async fn task_exec_launch(
             })
             .await
     };
-    match preflight {
-        Ok(preparation) if preparation.launchable => {}
+    let task_project = match preflight {
+        Ok(preparation) if preparation.launchable => preparation.project_id,
         Ok(preparation) => {
             return Json(ApiResponse::err_coded(
                 ApiErrorCode::Validation,
@@ -22622,6 +22785,30 @@ pub async fn task_exec_launch(
             return Json(ApiResponse::err_coded(
                 ApiErrorCode::NotFound,
                 error.to_string(),
+            ));
+        }
+    };
+    if let Some(from) = requested_create_from(request.create_from.as_deref()) {
+        // The branch is created last: a launch input refused below it would
+        // leave a branch for a launch that never ran.
+        if let Err(reason) = validate_new_validation_specs(&request.validations) {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Validation,
+                format!("invalid validations: {reason}"),
+            ));
+        }
+        if let Err(reason) = create_requested_integration_branch(
+            &state.db,
+            &parent,
+            task_project.as_deref(),
+            request.base_rev.as_deref(),
+            from,
+        )
+        .await
+        {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Validation,
+                format!("integration_target_create_refused: {reason}"),
             ));
         }
     }

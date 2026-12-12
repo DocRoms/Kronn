@@ -952,21 +952,19 @@ TOOLS = [
                 "task_reference": {"type": "string", "description": "KT-### or task UUID."},
                 "worker": {
                     "type": "object",
-                    "description": "Typed MessageTarget; exact transport shapes are in tool_manual.",
+                    "description": "Typed MessageTarget; shapes in tool_manual.",
                 },
                 "worker_scope_intent": {
                     "type": "string",
                     "enum": ["generic", "scoped"],
-                    "description": (
-                        "Required sentinel: scoped with worker_scope, "
-                        "generic only when no mechanical scope is intended."
-                    ),
+                    "description": "scoped needs worker_scope; generic means no mechanical scope.",
                 },
                 "worker_scope": {
                     "type": "object",
                     "description": "Required when the intent is scoped.",
                 },
                 "base_rev": {"type": "string", "description": "Branch you will launch with."},
+                "create_from": {"type": "string"},
                 "validations": {
                     "type": "array",
                     "items": {"type": "object"},
@@ -979,8 +977,8 @@ TOOLS = [
     {
         "name": "task_exec_launch",
         "description": (
-            "Launch the accepted preflight into its durable child room and pinned worktree. "
-            "Keep worker/scope unchanged; reuse idempotency_key on retry. MUST first read "
+            "Launch the accepted preflight (durable child room, pinned worktree). "
+            "Keep worker/scope; reuse idempotency_key on retry. MUST first read "
             "tool_manual({tool: \"task_exec_prepare\"})."
         ),
         "inputSchema": {
@@ -1001,6 +999,7 @@ TOOLS = [
                     "description": "As preflighted.",
                 },
                 "base_rev": {"type": "string", "description": "Integration branch."},
+                "create_from": {"type": "string"},
                 "idempotency_key": {"type": "string"},
                 "validations": {
                     "type": "array",
@@ -6277,7 +6276,7 @@ def call_task_exec_prepare(args):
     }
     if worker_scope is not None:
         body["worker_scope"] = worker_scope
-    for optional in ("base_rev", "validations"):
+    for optional in ("base_rev", "create_from", "validations"):
         if args.get(optional) is not None:
             body[optional] = args[optional]
     _forward_review_rounds(args, body)
@@ -6302,7 +6301,9 @@ def call_task_exec_launch(args):
         "worker_scope_intent": scope_intent,
         **_task_exec_principal("task_exec_launch"),
     }
-    for optional in ("base_rev", "idempotency_key", "validations", "quota_fallback_agents"):
+    for optional in (
+        "base_rev", "create_from", "idempotency_key", "validations", "quota_fallback_agents",
+    ):
         if args.get(optional) is not None:
             body[optional] = args[optional]
     _forward_review_rounds(args, body)
@@ -10424,7 +10425,13 @@ TOOL_MANUALS = {
         "`integration_target_foreign_worktree`: integration writes into the checkout that holds "
         "the branch. With no `base_rev` and no declared branch the answer carries an "
         "`integration_target_undeclared` warning, and "
-        "task_exec_launch refuses: it never defaults to `main`.\n\n"
+        "task_exec_launch refuses: it never defaults to `main`. A `base_rev` that does not "
+        "exist yet can be created by Kronn: pass `create_from` (an existing local branch, "
+        "usually `main`) to prepare and launch. Only in the room's project or one it holds a "
+        "code grant on, and a plain name (letters, digits, `._-/`, no `refs/` prefix) no other "
+        "ref holds; the preflight warns `integration_target_created_at_launch`, the "
+        "launch creates it without checking it out and tells the room. Your sandbox cannot "
+        "create a branch in a granted project: use this instead.\n\n"
         "Launch may persist principal-owned `validations: [{command, quick_exec_id?, "
         "timeout_secs?}]`; never copy gates from the worker manifest. Reuse one idempotency key "
         "if the launch response is lost.\n\n"

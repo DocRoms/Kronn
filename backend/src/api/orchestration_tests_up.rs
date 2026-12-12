@@ -11877,7 +11877,7 @@ async fn the_preflight_refuses_an_owners_checkout_and_warns_when_no_branch_is_de
             db.with_conn(move |conn| {
                 let mut preparation =
                     prepare_task_execution(conn, &task_ref, &parent_id, &native_worker())?;
-                integration_target_preparation(conn, &mut preparation, base_rev)?;
+                integration_target_preparation(conn, &mut preparation, base_rev, None)?;
                 Ok(preparation)
             })
             .await
@@ -43645,6 +43645,209 @@ async fn kt2239_the_held_approval_notice_redacts_a_credential_of_its_reason() {
             "the token is stored in the {name}: {text}"
         );
     }
+}
+
+/// KT-2387 — Kronn creates a room's integration branch where its sandbox cannot.
+#[tokio::test]
+async fn kronn_creates_the_integration_branch_only_where_the_room_runs_workers() {
+    use crate::models::discussion_scope::ScopeAccess;
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    let prepare = |base_rev: Option<&'static str>, create_from: Option<&'static str>| {
+        let (task, db) = (task.clone(), db.clone());
+        async move {
+            db.with_conn(move |conn| {
+                let mut preparation =
+                    prepare_task_execution(conn, &task, "room-a", &native_worker())?;
+                integration_target_preparation(conn, &mut preparation, base_rev, create_from)?;
+                Ok(preparation)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let refused = |preparation: &crate::models::TaskExecutionPreparation| {
+        preparation
+            .reasons
+            .iter()
+            .any(|reason| reason.code == "integration_target_create_refused")
+    };
+    let create = |branch: &'static str, from: &'static str| {
+        let db = db.clone();
+        async move {
+            create_requested_integration_branch(&db, "room-a", Some("proj-b"), Some(branch), from)
+                .await
+        }
+    };
+    let repo = repo_b.path();
+    let exists = |branch: &str| {
+        git(
+            repo,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ],
+        )
+        .status
+        .success()
+    };
+    let refs = || {
+        String::from_utf8_lossy(&git(repo, &["for-each-ref", "--format=%(refname)"]).stdout)
+            .into_owned()
+    };
+    let notices = || {
+        count(
+            &db,
+            "SELECT COUNT(*) FROM messages WHERE discussion_id = 'room-a' AND role = 'System' \
+             AND target_agent IS NULL \
+             AND content LIKE '[kronn-scope: Kronn created the integration branch%'",
+        )
+    };
+
+    // Without a code grant on B, Kronn creates nothing there.
+    assert!(refused(&prepare(Some("docs/doc-42"), Some("main")).await));
+    assert!(create("docs/doc-42", "main").await.is_err());
+    grant_room(&db, "proj-b", ScopeAccess::Read).await;
+    assert!(
+        create("docs/doc-42", "main").await.is_err(),
+        "read is not code"
+    );
+    assert!(!exists("docs/doc-42"));
+
+    // With it, the preflight says what the launch creates, and writes nothing.
+    grant_room(&db, "proj-b", ScopeAccess::Code).await;
+    let planned = prepare(Some("docs/doc-42"), Some("main")).await;
+    assert!(!refused(&planned), "{:?}", planned.reasons);
+    assert!(planned
+        .warnings
+        .iter()
+        .any(|warning| warning.code == "integration_target_created_at_launch"));
+    assert!(!exists("docs/doc-42"));
+
+    // A name that is not plain or that git reads as another ref, a missing
+    // source or no base_rev refuse, and no ref is written.
+    let main = git_rev(repo, "main");
+    git(repo, &["tag", "v1"]);
+    git(repo, &["update-ref", "ORIG_HEAD", &main]);
+    std::fs::write(
+        repo.join(".git/refs/heads/alias"),
+        "ref: refs/tags/planted\n",
+    )
+    .unwrap();
+    git(
+        repo,
+        &["symbolic-ref", "refs/heads/linked", "refs/heads/main"],
+    );
+    // A directory link where a branch's ref file would be (a room may write the
+    // ref file of its checked-out branch) would steer `feat2/v7` into tags.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../tags", repo.join(".git/refs/heads/feat2")).unwrap();
+    let before = refs();
+    for (base_rev, from) in [
+        (Some("bad..name"), "main"),
+        (Some("HEAD"), "main"),
+        (Some("ORIG_HEAD"), "main"),
+        (Some("fetch_head"), "main"),
+        (Some("MERGE_MSG"), "main"),
+        (Some("cafe"), "main"),
+        (Some("stash"), "main"),
+        (Some("notes/x"), "main"),
+        (Some("main/v7"), "main"),
+        (Some("Main/v7"), "main"),
+        (Some("main.LOCK/x"), "main"),
+        (Some("HEAD.LOCK"), "main"),
+        (Some("index.LOCK"), "main"),
+        (Some("commit_editmsg"), "main"),
+        (Some("Index"), "main"),
+        (Some("logs/x"), "main"),
+        (Some("feat2/v7"), "main"),
+        (Some("docs/doc-42"), "linked"),
+        (Some("docs/doc-42"), "Main"),
+        (Some("commit_editmsg/x"), "main"),
+        (Some("merge_msg/x"), "main"),
+        (Some("feat.lock./x"), "main"),
+        (Some("@"), "main"),
+        (Some("-x"), "main"),
+        (Some("refs/heads/-x"), "main"),
+        (Some("refs/heads/x"), "main"),
+        (Some("tags/v1"), "main"),
+        (Some("v1"), "main"),
+        (Some("a]b"), "main"),
+        (Some("alias"), "main"),
+        (Some("docs/doc-42"), "nope"),
+        (Some("docs/doc-42"), "-x"),
+        (None, "main"),
+    ] {
+        assert!(
+            refused(&prepare(base_rev, Some(from)).await),
+            "{base_rev:?} from {from}"
+        );
+        if let Some(branch) = base_rev {
+            assert!(create(branch, from).await.is_err(), "{branch} from {from}");
+        }
+    }
+    // The write itself never follows a symbolic ref.
+    assert!(crate::core::worktree::create_integration_branch(repo, "alias", &main).is_err());
+    assert_eq!(refs(), before, "a refused name writes no ref");
+    assert!(!repo.join(".git/refs/tags/v7").exists());
+    std::fs::remove_file(repo.join(".git/refs/heads/feat2")).unwrap();
+
+    // No program the checkout's configuration names runs.
+    let marker = repo.join("hook-ran");
+    let hook = repo.join(".git/hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    // The launch creates it at the source's commit, checks nothing out, says so
+    // in a line that dispatches no agent.
+    let dispatches = count(&db, "SELECT COUNT(*) FROM agent_dispatch_jobs").await;
+    create("docs/doc-42", "main").await.unwrap();
+    assert_eq!(git_rev(repo, "docs/doc-42"), main);
+    assert!(!marker.exists(), "the repository's hook ran");
+    let head = git(repo, &["symbolic-ref", "--short", "HEAD"]);
+    assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), "main");
+    assert_eq!(notices().await, 1);
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM agent_dispatch_jobs").await,
+        dispatches
+    );
+
+    // An existing branch is never moved, and nothing new is said.
+    std::fs::write(repo.join("NEXT.md"), "next").unwrap();
+    git(repo, &["add", "NEXT.md"]);
+    git(repo, &["commit", "-m", "next"]);
+    create("docs/doc-42", "main").await.unwrap();
+    assert_eq!(git_rev(repo, "docs/doc-42"), main);
+    assert_eq!(notices().await, 1);
+    // A concurrent creation between plan and write is refused by git itself.
+    let next = git_rev(repo, "main");
+    assert!(crate::core::worktree::create_integration_branch(repo, "docs/doc-42", &next).is_err());
+    assert_eq!(git_rev(repo, "docs/doc-42"), main);
+    // A case variant of an existing branch is neither used nor created.
+    assert!(refused(&prepare(Some("Docs/doc-42"), Some("main")).await));
+    let again = prepare(Some("docs/doc-42"), Some("main")).await;
+    assert!(again
+        .warnings
+        .iter()
+        .any(|warning| warning.code == "integration_target_exists"));
+
+    // The unborn branch of a checkout is never given a commit.
+    git(repo, &["checkout", "-q", "--orphan", "wip"]);
+    assert!(refused(&prepare(Some("wip"), Some("main")).await));
+    assert!(create("wip", "main").await.is_err());
+    // On a case-insensitive file system `Wip` would give `wip` its commit.
+    assert!(refused(&prepare(Some("Wip"), Some("main")).await));
+    assert!(create("Wip", "main").await.is_err());
+    assert!(!exists("wip"));
+    assert!(!exists("Wip"));
 }
 
 /// KT-2352 — a room on project A, its plan holding a task of project B.
