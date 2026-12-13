@@ -5325,6 +5325,52 @@ async fn approved_execution_with_commit(
     (execution, task_ref, child)
 }
 
+/// KT-2393 — git reads a short name as a tag before a branch: a tag named
+/// like the target must not become the worker's base or the integration tip.
+#[tokio::test]
+async fn a_tag_named_like_the_target_branch_never_stands_for_it() {
+    let repo = init_repo();
+    std::fs::write(repo.path().join("later.txt"), "later").unwrap();
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-m", "second"]);
+    assert!(git(repo.path(), &["tag", "main", "HEAD~1"])
+        .status
+        .success());
+    let branch_tip = git_rev(repo.path(), "refs/heads/main");
+    let tag_tip = git_rev(repo.path(), "refs/tags/main");
+    assert_ne!(branch_tip, tag_tip);
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, _) = approved_execution_with_commit(
+        &db,
+        repo.path(),
+        "tag-shadows-target",
+        "worker.txt",
+        "validated",
+        vec![],
+    )
+    .await;
+    assert_eq!(execution.base_sha.as_deref(), Some(branch_tip.as_str()));
+
+    let outcome = run_integration(&db, &execution.id).await.unwrap();
+    let IntegrationOutcome::Integrated { sha } = outcome else {
+        panic!("the branch, not the tag, is integrated into: {outcome:?}");
+    };
+    assert_eq!(git_rev(repo.path(), "refs/heads/main"), sha);
+    // Built on the branch at once, not on the tag and then rebuilt.
+    assert_eq!(
+        exec_of(&db, &execution.id)
+            .await
+            .candidate_target_sha
+            .as_deref(),
+        Some(branch_tip.as_str())
+    );
+    assert_eq!(
+        event_count(&db, &execution.id, "integration_reanchored").await,
+        0
+    );
+    assert_eq!(git_rev(repo.path(), "refs/tags/main"), tag_tip);
+}
+
 #[tokio::test]
 async fn refused_integration_on_a_doubly_checked_out_target_is_held_and_announced() {
     let repo = init_repo();

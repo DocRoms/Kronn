@@ -6086,7 +6086,8 @@ pub fn integration_target(repo_path: &Path, target: &str) -> Result<IntegrationT
 
 /// The real tip of the target branch, read from its ref rather than from any
 /// checkout's HEAD (identical for a checked-out branch, and the only source
-/// when nothing has it checked out).
+/// when nothing has it checked out). Never by its short name: git would read a
+/// tag or a `.git/<NAME>` file of that name first (KT-2393).
 pub fn integration_target_tip(repo_path: &Path, target: &str) -> Result<String, String> {
     let branch = resolve_local_branch(repo_path, target)?;
     resolve_commit(repo_path, &format!("refs/heads/{branch}"))

@@ -237,7 +237,7 @@ Kronn derives one fixed-layout report; replay does not produce another.
 [src: file: backend/src/api/orchestration.rs:16510#has_room_publication]
 [src: file: backend/src/api/orchestration.rs:16564-16587#parent_milestones]
 [src: file: backend/src/api/orchestration.rs:13430-13454#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:26021-26131#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration_tests_up.rs:26069-26179#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
