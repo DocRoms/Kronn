@@ -884,7 +884,6 @@ async fn git_status_names_no_credential() {
 // Argon round 2 RED — `./ src` was checked as the file ` src`, then trimmed
 // to the folder `src` and committed with what lies below it.
 #[tokio::test]
-#[cfg(unix)]
 async fn a_room_commit_never_trims_a_checked_path_into_another() {
     let rooms = rooms().await;
     identify(&rooms.own);
@@ -964,7 +963,7 @@ async fn git_status_reads_a_short_rename_source_and_still_names_no_credential() 
 // Argon round 3 YELLOW — a worker's `./"src` settled on the file `"src`, which
 // git unquoted into the folder `src`, committing what lies below it.
 #[test]
-#[cfg(unix)]
+#[cfg(unix)] // a file named `"src`, which cannot exist on Windows
 fn a_worker_commit_refuses_a_path_git_would_unquote_after_settling() {
     let repo = tempfile::tempdir().unwrap();
     git_ok(repo.path(), &["init", "-q"]);
