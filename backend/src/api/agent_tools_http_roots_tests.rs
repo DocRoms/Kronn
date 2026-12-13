@@ -419,7 +419,7 @@ fn identify(repo: &std::path::Path) {
 }
 
 fn last_subject(repo: &std::path::Path) -> Option<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::core::cmd::sync_cmd("git", crate::core::child_env::ChildRoute::Tool)
         .arg("-C")
         .arg(repo)
         .args(["log", "-1", "--format=%s"])
@@ -653,7 +653,7 @@ async fn a_room_commit_names_files_never_a_folder() {
     )
     .await;
     assert!(file.ok, "{}", file.content);
-    let tracked = std::process::Command::new("git")
+    let tracked = crate::core::cmd::sync_cmd("git", crate::core::child_env::ChildRoute::Tool)
         .arg("-C")
         .arg(&rooms.own)
         .args(["ls-files"])
@@ -681,7 +681,7 @@ async fn a_room_commit_never_finishes_a_merge_in_progress() {
     };
     git(&["add", "src/lib.rs"]);
     git(&["commit", "-q", "-m", "base"]);
-    let head = std::process::Command::new("git")
+    let head = crate::core::cmd::sync_cmd("git", crate::core::child_env::ChildRoute::Tool)
         .arg("-C")
         .arg(&rooms.own)
         .args(["rev-parse", "HEAD"])
@@ -717,7 +717,7 @@ fn git_ok(repo: &std::path::Path, args: &[&str]) {
 }
 
 fn tracked(repo: &std::path::Path) -> String {
-    let out = std::process::Command::new("git")
+    let out = crate::core::cmd::sync_cmd("git", crate::core::child_env::ChildRoute::Tool)
         .arg("-C")
         .arg(repo)
         .args(["ls-files"])
