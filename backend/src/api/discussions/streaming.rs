@@ -134,13 +134,14 @@ pub async fn native_http_tools_for_discussion(
             worker_execution.and_then(|execution| execution.worker_scope),
         )
     } else {
-        crate::api::agent_tools::KronnToolExecutor::arc(
+        crate::api::agent_tools::KronnToolExecutor::arc_for_room(
             state.clone(),
             disc_id,
             agent_type.clone(),
             source_message_id,
             source_dispatch_job_id,
         )
+        .await
     };
     Ok(Some(tools))
 }

@@ -61,7 +61,7 @@ that may be hosted by a third party.
 
 ## What they have
 
-The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_workspace_tools.rs:1562-1576#TOOL_NAMES]:
+The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_workspace_tools.rs:1651-1665#TOOL_NAMES]:
 
 | Tool | Purpose |
 |---|---|
@@ -72,23 +72,23 @@ The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_worksp
 | `list_files` | List a directory, optionally recursive |
 | `find_files` | Glob search inside the workspace |
 | `search_text` | Search file contents for a literal string |
-| `git_status`, `git_diff`, `git_log` | Read the workspace repository |
-| `git_commit` | Commit named files, only for the active native worker in its task worktree |
+| `git_status`, `git_diff`, `git_log` | Read the workspace repository, or another opened one given a `path`; `git_status` names no credential file |
+| `git_commit` | Commit named files: the active native worker in its task worktree, or a room at Accès complet |
 
 Plus Kronn's internal catalogue — plan and task tools, `qa_list`/`qa_run`, and `api_call`
-against configured REST plugins [src: file: backend/src/api/agent_tools.rs:604-1125#build_tool_catalogue].
+against configured REST plugins [src: file: backend/src/api/agent_tools.rs:638-1159#build_tool_catalogue].
 
 And, since 0.13.0, media generation: `media_generate` and `media_job_status`
-[src: file: backend/src/api/agent_tools.rs:1270-1365#orchestration_tool_catalogue]. These sit in the orchestration
+[src: file: backend/src/api/agent_tools.rs:1304-1399#orchestration_tool_catalogue]. These sit in the orchestration
 catalogue, so an HTTP agent replying in a discussion has them, and a bounded worker keeps
 them — they are deliberately absent from the principal-only list a worker room strips
-[src: file: backend/src/api/agent_tools.rs:1622-1675#NOT_FOR_A_WORKER].
+[src: file: backend/src/api/agent_tools.rs:1656-1709#NOT_FOR_A_WORKER].
 
 Since 0.15.3 a Workflow Agent step on an HTTP or local agent (Ollama, LiteLLM, OpenRouter…)
 has these two tools as well, and **only** these two: every other orchestration tool
 (`agent_list`, `task_exec_*`, `agent_job_start`, `agent_schedule_wake`…) stays out of its
 catalogue and is refused when named
-[src: file: backend/src/api/agent_tools.rs:1593-1620#workflow_tool_catalogue]. The step runs the
+[src: file: backend/src/api/agent_tools.rs:1627-1654#workflow_tool_catalogue]. The step runs the
 very same handler as a discussion — one body, so the validation, the request guard, the
 connection resolution and the idempotency key cannot drift
 [src: file: backend/src/api/agent_media_tools.rs:58-72#generate_media] — and differs only in where
@@ -181,7 +181,7 @@ implementation detail:
   `..` or by symlink. The root is the discussion's `managed` workspace row (else its first
   declared row) when it has one, otherwise the path of the project the discussion belongs
   to; a workflow step has no discussion and resolves straight to its project's path
-  [src: file: backend/src/api/agent_tools.rs:3539-3606#workspace_root]. The project fallback is the common
+  [src: file: backend/src/api/agent_tools.rs:3599-3666#workspace_root]. The project fallback is the common
   case, not the exception: a workspace row is only created by orchestration, so on
   2026-08-19 just 16 of 395 discussions had one. Requiring such a row before granting the
   file tools was the original bug — the path was reachable all along.
@@ -194,16 +194,17 @@ implementation detail:
   concluding from one. Walks are capped at 20 000 entries and say so
   [src: file: backend/src/api/agent_workspace_tools.rs:56-61#MAX_WALK_ENTRIES].
 - **Git is read-only, with one narrow exception.** Status, diff and log read the repository;
-  `git_commit` commits explicitly named files, and only for the exact active native worker in
-  its managed task worktree. Nothing amends, checks out or pushes.
+  `git_commit` commits explicitly named files, for the exact active native worker in its
+  managed task worktree, or for a room's agent at Accès complet. Nothing amends, checks out or
+  pushes.
 
 ## What they do not have, and why
 
 - **No shell.** No arbitrary command execution, so no test runs, no build, no package
   manager. This is the load-bearing exclusion: a shell is a second runtime, and the CLI path
   already has one that works.
-- **No mutating git outside a task execution.** No checkout, branch, merge or push; a commit
-  only through `git_commit`, as above.
+- **No mutating git beyond a commit.** No checkout, branch, merge or push; a commit only
+  through `git_commit`, as above.
 - **No MCP servers.** See above — structurally unreachable, not merely disabled.
 - **No filesystem outside the workspace.** Including no absolute paths.
 
@@ -224,12 +225,22 @@ So the boundary today is **not** "HTTP agents cannot write". It is:
 > history. They may not **execute** anything — no shell, no mutating git — and therefore
 > cannot verify their own work.
 
-The one mutating git tool, `git_commit`, belongs to the active native worker in its managed
-task worktree: its handler refuses every other caller
-`[src: file: backend/src/api/agent_tools.rs:3909-3957#git_commit]`, and since KT-2316 only a
-worker run is offered it. Offered to an ordinary `@ollama` in a room, it was refused on every
-call, and the model then claimed another agent's commit or prepared task executions to get
-one. A room's HTTP agent writes; the next CLI agent, or the human, commits.
+The one mutating git tool, `git_commit`, has two callers
+`[src: file: backend/src/api/agent_tools.rs:3969-4073#git_commit]`:
+
+- the active native worker in its managed task worktree;
+- since KT-2400, a room's agent when the room is at Accès complet. The run is offered the tool
+  only when it launches at that level, and every call reads the level again. One call commits
+  named regular files, never a folder or a link, of one repository: the room's own or another
+  it may write. Git reads each path exactly as checked, never as a pattern, and a gone path is
+  the deletion of one tracked file. The commit lands on its current branch, with that project's worker hook policy, and
+  never while a merge, rebase, cherry-pick or revert is in progress there
+  `[src: file: backend/src/api/agent_tools.rs:4264-4358#commit_in_room]`.
+
+Below Accès complet the tool is neither offered nor run (KT-2316): offered to an ordinary
+`@ollama` that could not use it, the model claimed another agent's commit or prepared task
+executions to get one. There, a room's HTTP agent writes, and the next CLI agent or the human
+commits.
 
 Recording the move matters because the earlier wording still circulates in task descriptions
 written before that date. Where a document says "implementation stays with CLI agents", read
@@ -330,8 +341,8 @@ HTTP discussion agents receive the full native catalogue by default. Explicitly
 setting `KRONN_TIERED_TOOLS=1` starts with the core tools and an index of the
 `pages`, `media`, `delegation`, `edit` and `automations` families. `tools_load` adds a family
 for the remainder of the run. Bounded workers cannot expand their catalogue.
-[src: file: backend/src/api/agent_tools.rs:428-508#TOOL_FAMILIES]
-[src: file: backend/src/api/agent_tools.rs:2787-2795#tools_load]
+[src: file: backend/src/api/agent_tools.rs:462-542#TOOL_FAMILIES]
+[src: file: backend/src/api/agent_tools.rs:2823-2831#tools_load]
 
 The native dispatcher now routes `tools_load` correctly. Earlier benchmarks used
 a substitute dispatcher and their claimed savings did not validate this path.
@@ -376,7 +387,7 @@ agent is spawned exactly as before. An HTTP agent gets a
 `KronnToolExecutor::audit_arc_for_step`, scoped to the project directory the pipeline
 already resolved (`resolve_host_path`, so it is right inside a container) rather
 than a workspace row or a project looked up by id
-[src: file: backend/src/api/agent_tools.rs:338-361#audit_arc_for_step]. The bounds are KT-338's, unchanged:
+[src: file: backend/src/api/agent_tools.rs:371-394#audit_arc_for_step]. The bounds are KT-338's, unchanged:
 every path is canonicalised against that root and refused when it leaves it, by
 `..`, by an absolute path or by a symlink; there is no shell; a truncated read
 says so.
@@ -384,13 +395,13 @@ says so.
 **What the audit's tools are.** Narrower than a workflow Agent step's:
 `read_file`, `list_files`, `find_files`, `search_text`, `git_status`, `git_diff`,
 `git_log` to read, and `write_file`, `edit_file`, `edit_lines`,
-`insert_after_line` to write [src: file: backend/src/api/agent_tools.rs:379-396#AUDIT_TOOLS].
+`insert_after_line` to write [src: file: backend/src/api/agent_tools.rs:413-430#AUDIT_TOOLS].
 No `web_fetch` (it would send the model off the project), no `git_commit` (the
 audit never commits), no plan, REST-plugin or discussion tools. A call to any
 other name is refused before a handler sees it, and so is a write to the
 target document of another step of the chain (the consolidation step excepted)
-[src: file: backend/src/api/agent_tools.rs:1874-1888#AUDIT_TOOLS]
-[src: file: backend/src/api/agent_tools.rs:279-311#foreign_step_target_refusal].
+[src: file: backend/src/api/agent_tools.rs:413-427#AUDIT_TOOLS]
+[src: file: backend/src/api/agent_tools.rs:317-349#foreign_step_target_refusal].
 
 **What the audit prompt says about other repos (KT-926).** An audit's file tools
 cannot leave the project, and the prompt goes to the model provider. It used to
@@ -459,8 +470,8 @@ shipping it. Three things changed:
   is accepted as its `path`. An empty or malformed value is refused with a working
   example before anything is sent. The declaration says why: a large response is
   shortened and cannot be re-read whole
-  [src: file: backend/src/api/agent_tools.rs:957-985#extract]
-  [src: file: backend/src/api/agent_tools.rs:5198-5222#api_call_extract].
+  [src: file: backend/src/api/agent_tools.rs:991-1019#extract]
+  [src: file: backend/src/api/agent_tools.rs:5371-5395#api_call_extract].
 - **A shortened API result says what it holds.** Its `shape` lists the response's
   keys (small flat objects such as `meta` and `links` by value, so the paging is
   visible), the path and length of the main list, and the keys of one element down

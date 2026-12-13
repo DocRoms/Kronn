@@ -1362,9 +1362,37 @@ fn refuse_new_embedded_repository(
 /// hooks and `.git` pointer are not the user's.
 fn git_in(repo_path: &Path, worker: bool) -> Result<std::process::Command, String> {
     if worker {
-        return crate::core::lane_git::git(repo_path);
+        // A named path is that path: `*` or `:(glob)` would take files no check saw (KT-2400).
+        let mut git = crate::core::lane_git::git(repo_path)?;
+        git.env("GIT_LITERAL_PATHSPECS", "1");
+        return Ok(git);
     }
     crate::core::lane_git::git_keeping_owner_hooks(repo_path)
+}
+
+/// Whether git tracks exactly the file `relative` in `repo_path`, not a folder of
+/// files: a gone path then commits one deletion (KT-2400).
+pub fn is_one_tracked_file(repo_path: &Path, relative: &str) -> bool {
+    let Ok(output) = git_in(repo_path, true).and_then(|mut git| {
+        git.args(["ls-files", "-s", "-z", "--", relative])
+            .bounded_output()
+            .map_err(|error| error.to_string())
+    }) else {
+        return false;
+    };
+    // `<mode> <sha> <stage>\t<path>\0`, a file's mode: never a submodule (160000).
+    let listed = String::from_utf8_lossy(&output.stdout);
+    let Some((meta, path)) = listed
+        .strip_suffix('\0')
+        .filter(|entry| !entry.contains('\0'))
+        .and_then(|entry| entry.split_once('\t'))
+    else {
+        return false;
+    };
+    output.status.success()
+        && path == relative.replace('\\', "/")
+        && meta.starts_with("100")
+        && meta.ends_with(" 0")
 }
 
 /// Run `git commit <commit_args>` as the project's commit identity and return
@@ -1533,6 +1561,34 @@ fn commit_explicit_paths(
     Ok(GitCommitResponse {
         hash,
         message: message.to_string(),
+    })
+}
+
+/// The merge, rebase, cherry-pick or revert a person left unfinished in
+/// `repo_path`, if any (KT-2400).
+pub fn operation_in_progress(repo_path: &Path) -> Option<&'static str> {
+    let git_path = |name: &str| {
+        crate::core::lane_git::git(repo_path)
+            .and_then(|mut git| {
+                git.args(["rev-parse", "--git-path", name])
+                    .bounded_output()
+                    .map_err(|error| error.to_string())
+            })
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| repo_path.join(String::from_utf8_lossy(&output.stdout).trim()))
+    };
+    [
+        ("MERGE_HEAD", "merge"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ]
+    .into_iter()
+    .find_map(|(name, operation)| match git_path(name) {
+        Some(path) => path.try_exists().unwrap_or(true).then_some(operation),
+        None => Some("git operation that could not be ruled out"),
     })
 }
 

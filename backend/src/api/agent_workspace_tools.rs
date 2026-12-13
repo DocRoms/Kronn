@@ -682,21 +682,48 @@ pub fn git_status_payload(root: &Path) -> Result<Value, String> {
     let branch = git_read(root, &["rev-parse", "--abbrev-ref", "HEAD"])?
         .trim()
         .to_string();
+    // `-z`: raw names, never C-quoted; `.`: this folder, not a parent repository's;
+    // no renames: a source outside this folder would be named.
     let status = git_read(
         root,
-        &["status", "--porcelain=v1", "--untracked-files=normal"],
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=normal",
+            "--",
+            ".",
+        ],
     )?;
-    let entries: Vec<Value> = status
-        .lines()
-        .filter(|line| line.len() > 3)
-        .map(|line| {
-            json!({
-                // Porcelain v1: two status chars, then the path.
-                "state": line[..2].trim().to_string(),
-                "path": line[3..].to_string(),
-            })
-        })
-        .collect();
+    let mut records = status.split('\0');
+    let mut entries: Vec<Value> = Vec::new();
+    while let Some(record) = records.next() {
+        // Porcelain v1: two status chars, a space, the path; a rename or copy
+        // (in either column) is followed by its source path, of any length.
+        let (Some(code), Some(path)) = (record.get(..2), record.get(3..)) else {
+            continue;
+        };
+        if path.is_empty() {
+            continue;
+        }
+        let state = code.trim();
+        let from = code.contains(['R', 'C']).then(|| records.next()).flatten();
+        // A credential file is never named, as in `list_files` (KT-2400).
+        if std::iter::once(path)
+            .chain(from)
+            .any(|name| crate::acp::secret_files::is_secret_path(Path::new(name)))
+        {
+            continue;
+        }
+        entries.push(json!({
+            "state": state,
+            "path": match from {
+                Some(from) => format!("{from} -> {path}"),
+                None => path.to_string(),
+            },
+        }));
+    }
     Ok(json!({
         "branch": branch,
         "changed_count": entries.len(),
@@ -911,6 +938,29 @@ pub fn git_commit_payload_with_hooks(
     data_dir_lock: Option<&std::fs::File>,
     hooks: WorkerCommitHooks,
 ) -> Result<Value, String> {
+    commit_payload(root, files, message, data_dir_lock, hooks, false)
+}
+
+/// [`git_commit_payload_with_hooks`] for a room (KT-2400), whose paths were
+/// checked already: each must still settle where it was checked, and a merge
+/// someone else started is never finished, even one begun after the check.
+pub fn git_commit_payload_outside_a_merge(
+    root: &Path,
+    files: &[String],
+    message: &str,
+    hooks: WorkerCommitHooks,
+) -> Result<Value, String> {
+    commit_payload(root, files, message, None, hooks, true)
+}
+
+fn commit_payload(
+    root: &Path,
+    files: &[String],
+    message: &str,
+    data_dir_lock: Option<&std::fs::File>,
+    hooks: WorkerCommitHooks,
+    room: bool,
+) -> Result<Value, String> {
     let (message, removed_trailers) = strip_identity_trailers(message);
     let message = message.as_str();
     if message.is_empty() {
@@ -931,9 +981,21 @@ pub fn git_commit_payload_with_hooks(
         .map_err(|_| Refusal::NoWorkspace.message())?;
     let mut normalized = BTreeSet::new();
     for requested in files {
-        let requested = requested.trim();
-        if requested.is_empty() {
+        if requested.trim().is_empty() {
             return Err("refused: commit paths cannot be empty".into());
+        }
+        // Checked as given: a path trimmed after the checks would be another path.
+        if requested.trim() != requested {
+            return Err(format!(
+                "refused: `{requested}` starts or ends with a space; name the path exactly"
+            ));
+        }
+        // Git's quotes are stripped before staging: a quoted name would be checked
+        // as one file and committed as another (KT-2400).
+        if requested.starts_with('"') || requested.ends_with('"') {
+            return Err(format!(
+                "refused: `{requested}` is quoted; name the path without quotes"
+            ));
         }
         let resolved = resolve_in_workspace(&canonical_root, requested)
             .map_err(|refusal| refusal.message())?;
@@ -943,12 +1005,32 @@ pub fn git_commit_payload_with_hooks(
         if relative.as_os_str().is_empty() {
             return Err("refused: commit paths must name files, not the workspace root".into());
         }
-        normalized.insert(relative.to_string_lossy().to_string());
+        let relative = relative.to_string_lossy().to_string();
+        // Git unquotes and trims what it is given: the settled path, not only the
+        // requested one, must stay itself.
+        if relative.trim() != relative || relative.starts_with('"') || relative.ends_with('"') {
+            return Err(format!(
+                "refused: `{requested}` settles on `{relative}`, which git would read as another path"
+            ));
+        }
+        // A room's path settles where its check settled it; a folder swapped for a
+        // link since would move it.
+        if room && relative != *requested {
+            return Err(format!(
+                "refused: `{requested}` no longer settles where it was checked (`{relative}`)"
+            ));
+        }
+        normalized.insert(relative);
     }
     let normalized: Vec<String> = normalized.into_iter().collect();
     // Git refuses a path-limited commit while a merge is unfinished. Finish the
     // merge with both parents rather than leave the worker to erase MERGE_HEAD.
     let finishing_merge = crate::api::git_ops::merge_in_progress(&canonical_root);
+    if finishing_merge && room {
+        return Err(
+            "refused: a merge is in progress here; the person who started it finishes it".into(),
+        );
+    }
     let committed = if finishing_merge {
         crate::api::git_ops::run_git_merge_commit_for_worker(
             &canonical_root,
@@ -1481,7 +1563,16 @@ fn build_tool_definitions() -> Vec<Value> {
                 "description": "Current branch and the list of changed files in this workspace. \
                                 Call it before reviewing work so you know WHAT changed instead of \
                                 asking for it. Read-only.",
-                "parameters": { "type": "object", "properties": {}, "required": [] },
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Another opened repository; default this one.",
+                        },
+                    },
+                    "required": [],
+                },
             },
         }),
         json!({
@@ -1532,10 +1623,9 @@ fn build_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "git_commit",
-                "description": "Commit explicitly named changed files in the managed task \
-                                worktree. Use this after edits and before task_exec_deliver. \
-                                Kronn refuses this tool outside the exact active task execution; \
-                                it cannot amend, checkout or push.",
+                "description": "Commit named changed files on the current branch: a worker's \
+                                task worktree before task_exec_deliver, or one repository per \
+                                call in a room at Accès complet. It cannot amend, checkout or push.",
                 "parameters": {
                     "type": "object",
                     "properties": {
