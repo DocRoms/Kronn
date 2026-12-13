@@ -9,7 +9,13 @@ use crate::agents::tools::ToolCall;
 
 /// Tools whose `path` is checked against the roots; the rest stay in the own root.
 const WRITE_TOOLS: [&str; 4] = ["write_file", "edit_file", "edit_lines", "insert_after_line"];
-const READ_TOOLS: [&str; 4] = ["read_file", "list_files", "git_diff", "git_log"];
+const READ_TOOLS: [&str; 5] = [
+    "read_file",
+    "list_files",
+    "git_status",
+    "git_diff",
+    "git_log",
+];
 /// Tools that walk from their glob's literal folder, with the field holding it.
 const SEARCH_TOOLS: [(&str, &str); 2] = [("search_text", "path_glob"), ("find_files", "pattern")];
 
@@ -20,6 +26,8 @@ pub struct HttpRoots {
     pub roots: Vec<BrokerRoot>,
     /// Accès complet: the agents' instruction files are editable too.
     pub instructions_open: bool,
+    /// Accès complet in a room: `git_commit` commits in a root it may write (KT-2400).
+    pub commit_open: bool,
 }
 
 /// A path settled inside one root, relative to it.
@@ -68,9 +76,42 @@ impl HttpRoots {
             }
         }
         Self {
+            commit_open: registered.is_some() && !roots.is_empty(),
             roots,
             instructions_open: registered.is_some(),
         }
+    }
+
+    /// Settle every file of one commit: they must all be writable in one root.
+    /// Returns that root and the paths relative to it.
+    pub fn resolve_commit(&self, files: &[String]) -> Result<(PathBuf, Vec<String>), String> {
+        let mut target: Option<(PathBuf, String)> = None;
+        let mut relative = Vec::with_capacity(files.len());
+        for file in files {
+            let resolved = self
+                .resolve(file.trim(), true)
+                .map_err(|refusal| refusal.message())?;
+            // `git add <folder>` would take what lies below it, which no check saw.
+            if resolved.root.join(&resolved.relative).is_dir() {
+                return Err(format!(
+                    "refused: `{file}` is a folder; name each file to commit"
+                ));
+            }
+            match &target {
+                Some((root, first)) if *root != resolved.root => {
+                    return Err(format!(
+                        "refused: one commit is one repository; `{first}` is in {} and `{file}` in {}. Commit each repository with its own git_commit call.",
+                        root.display(),
+                        resolved.root.display()
+                    ))
+                }
+                Some(_) => {}
+                None => target = Some((resolved.root.clone(), file.clone())),
+            }
+            relative.push(resolved.relative);
+        }
+        let (root, _) = target.ok_or("refused: `files` must name at least one path".to_string())?;
+        Ok((root, relative))
     }
 
     /// Settle `requested` (relative to the own root, or absolute) for a read or,
@@ -207,6 +248,7 @@ pub fn single_root(root: &Path, instructions_open: bool) -> HttpRoots {
             })
             .unwrap_or_default(),
         instructions_open,
+        commit_open: false,
     }
 }
 
@@ -652,6 +694,7 @@ mod tests {
         let closed = HttpRoots {
             roots: Vec::new(),
             instructions_open: false,
+            commit_open: false,
         };
         assert_eq!(closed.scope_call(&none), Err(Refusal::NoWorkspace));
     }

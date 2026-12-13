@@ -400,3 +400,585 @@ async fn the_single_root_refuses_a_link_to_a_credential_file() {
         assert_eq!(found.content["count"], 0, "{name}: {}", found.content);
     }
 }
+
+// KT-2400 — at Accès complet a room's HTTP agent commits what it wrote, one
+// repository per call; below it, git_commit is neither offered nor run.
+fn identify(repo: &std::path::Path) {
+    for (key, value) in [
+        ("user.name", "Kronn test"),
+        ("user.email", "test@localhost"),
+    ] {
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["config", key, value])
+            .status()
+            .unwrap()
+            .success());
+    }
+}
+
+fn last_subject(repo: &std::path::Path) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["log", "-1", "--format=%s"])
+        .output()
+        .unwrap();
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+async fn room_turn(rooms: &Rooms) -> std::sync::Arc<dyn ToolExecutor> {
+    KronnToolExecutor::arc_for_room(
+        rooms.state.clone(),
+        Some("room-a".into()),
+        AgentType::Ollama,
+        None,
+        None,
+    )
+    .await
+}
+
+fn offers_commit(agent: &std::sync::Arc<dyn ToolExecutor>) -> bool {
+    agent
+        .catalogue()
+        .iter()
+        .any(|tool| tool["function"]["name"] == "git_commit")
+}
+
+async fn exec(
+    agent: &std::sync::Arc<dyn ToolExecutor>,
+    name: &str,
+    arguments: Value,
+) -> ToolOutcome {
+    agent
+        .execute(&ToolCall {
+            id: name.into(),
+            name: name.into(),
+            arguments,
+        })
+        .await
+}
+
+#[tokio::test]
+async fn full_access_commits_in_the_own_repository_and_in_an_opened_one() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    identify(&rooms.other);
+    set_room(&rooms, TrustLevel::Full, Some(("b", "code"))).await;
+    let agent = room_turn(&rooms).await;
+    assert!(offers_commit(&agent));
+    std::fs::write(rooms.own.join("notes.md"), "own\n").unwrap();
+    std::fs::write(rooms.other.join("notes.md"), "other\n").unwrap();
+    let own = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["notes.md"], "message": "own notes"}),
+    )
+    .await;
+    assert!(own.ok, "{}", own.content);
+    assert_eq!(
+        own.content["repository"],
+        rooms.own.to_string_lossy().as_ref()
+    );
+    let other = exec(
+        &agent,
+        "git_commit",
+        json!({"files": [rooms.other.join("notes.md")], "message": "other notes"}),
+    )
+    .await;
+    assert!(other.ok, "{}", other.content);
+    assert_eq!(last_subject(&rooms.own).as_deref(), Some("own notes"));
+    assert_eq!(last_subject(&rooms.other).as_deref(), Some("other notes"));
+    // Only the named file: the rest of the work tree stays uncommitted.
+    let status = exec(
+        &agent,
+        "git_status",
+        json!({"path": rooms.other.join("src")}),
+    )
+    .await;
+    assert!(status.ok, "{}", status.content);
+    assert_eq!(
+        status.content["repository"],
+        rooms.other.to_string_lossy().as_ref()
+    );
+    assert!(status.content["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|change| change["path"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("src"))));
+}
+
+#[tokio::test]
+async fn below_full_access_git_commit_is_neither_offered_nor_run() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    for level in [TrustLevel::Standard, TrustLevel::Trusted] {
+        set_room(&rooms, level, Some(("b", "code"))).await;
+        let agent = room_turn(&rooms).await;
+        assert!(!offers_commit(&agent), "{level:?}");
+        std::fs::write(rooms.own.join("notes.md"), "own\n").unwrap();
+        let forged = exec(
+            &agent,
+            "git_commit",
+            json!({"files": ["notes.md"], "message": "forged"}),
+        )
+        .await;
+        assert!(!forged.ok, "{level:?}: {}", forged.content);
+        assert_eq!(last_subject(&rooms.own), None, "{level:?}");
+    }
+    // Launched at Accès complet, lowered before the call: the call is refused.
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    assert!(offers_commit(&agent));
+    set_room(&rooms, TrustLevel::Standard, None).await;
+    let lowered = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["notes.md"], "message": "late"}),
+    )
+    .await;
+    assert!(!lowered.ok, "{}", lowered.content);
+    assert_eq!(last_subject(&rooms.own), None);
+}
+
+#[tokio::test]
+async fn a_room_commit_refuses_two_repositories_a_read_grant_and_a_credential() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    identify(&rooms.other);
+    std::fs::write(rooms.own.join("notes.md"), "own\n").unwrap();
+    std::fs::write(rooms.other.join("notes.md"), "other\n").unwrap();
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    let both = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["notes.md", rooms.other.join("notes.md")], "message": "both"}),
+    )
+    .await;
+    assert!(!both.ok, "{}", both.content);
+    assert!(
+        both.content
+            .to_string()
+            .contains("one commit is one repository"),
+        "{}",
+        both.content
+    );
+    let secret = exec(
+        &agent,
+        "git_commit",
+        json!({"files": [".env"], "message": "secret"}),
+    )
+    .await;
+    assert!(!secret.ok, "{}", secret.content);
+    let stray = tempfile::tempdir().unwrap();
+    let outside = exec(
+        &agent,
+        "git_commit",
+        json!({"files": [stray.path().join("x.md")], "message": "outside"}),
+    )
+    .await;
+    assert!(!outside.ok, "{}", outside.content);
+    set_room(&rooms, TrustLevel::Full, Some(("b", "read"))).await;
+    let read = exec(
+        &agent,
+        "git_commit",
+        json!({"files": [rooms.other.join("notes.md")], "message": "read grant"}),
+    )
+    .await;
+    assert!(!read.ok, "{}", read.content);
+    assert_eq!(last_subject(&rooms.own), None);
+    assert_eq!(last_subject(&rooms.other), None);
+}
+
+// Review RED 1 — a run never offered git_commit (a debate round, or launched
+// below Accès complet) commits nothing, even once the room is at Accès complet.
+#[tokio::test]
+async fn a_run_not_offered_git_commit_commits_nothing_at_full_access() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    std::fs::write(rooms.own.join("notes.md"), "own\n").unwrap();
+    set_room(&rooms, TrustLevel::Standard, None).await;
+    let launched_below = room_turn(&rooms).await;
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let debate_round = KronnToolExecutor::arc(
+        rooms.state.clone(),
+        Some("room-a".into()),
+        AgentType::Ollama,
+        None,
+        None,
+    );
+    for agent in [&launched_below, &debate_round] {
+        assert!(!offers_commit(agent));
+        let forged = exec(
+            agent,
+            "git_commit",
+            json!({"files": ["notes.md"], "message": "forged"}),
+        )
+        .await;
+        assert!(!forged.ok, "{}", forged.content);
+    }
+    assert_eq!(last_subject(&rooms.own), None);
+}
+
+// Review RED 2 — a folder would commit what lies below it, a credential included.
+#[tokio::test]
+async fn a_room_commit_names_files_never_a_folder() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    std::fs::create_dir_all(rooms.own.join("apps/api")).unwrap();
+    std::fs::write(rooms.own.join("apps/api/.env.local"), "TOKEN=x\n").unwrap();
+    std::fs::write(rooms.own.join("apps/api/main.rs"), "fn main() {}\n").unwrap();
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    for folder in ["apps", "apps/api", "."] {
+        let refused = exec(
+            &agent,
+            "git_commit",
+            json!({"files": [folder], "message": "folder"}),
+        )
+        .await;
+        assert!(!refused.ok, "{folder}: {}", refused.content);
+    }
+    assert_eq!(last_subject(&rooms.own), None);
+    let file = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["apps/api/main.rs"], "message": "main"}),
+    )
+    .await;
+    assert!(file.ok, "{}", file.content);
+    let tracked = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&rooms.own)
+        .args(["ls-files"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&tracked.stdout).trim(),
+        "apps/api/main.rs"
+    );
+}
+
+// Review YELLOW 1 — a human's unfinished merge is theirs to finish.
+#[tokio::test]
+async fn a_room_commit_never_finishes_a_merge_in_progress() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&rooms.own)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    };
+    git(&["add", "src/lib.rs"]);
+    git(&["commit", "-q", "-m", "base"]);
+    let head = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&rooms.own)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    std::fs::write(rooms.own.join(".git/MERGE_HEAD"), &head.stdout).unwrap();
+    std::fs::write(rooms.own.join("notes.md"), "own\n").unwrap();
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    let refused = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["notes.md"], "message": "during merge"}),
+    )
+    .await;
+    assert!(!refused.ok, "{}", refused.content);
+    assert!(
+        refused.content.to_string().contains("merge is in progress"),
+        "{}",
+        refused.content
+    );
+    assert_eq!(last_subject(&rooms.own).as_deref(), Some("base"));
+}
+
+fn git_ok(repo: &std::path::Path, args: &[&str]) {
+    assert!(std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .status()
+        .unwrap()
+        .success());
+}
+
+fn tracked(repo: &std::path::Path) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["ls-files"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+// Review round 2 RED — git read a named path as a pattern: a file named `*`
+// committed every file of the repository, a credential included.
+#[tokio::test]
+#[cfg(unix)] // Windows has no file named `*`
+async fn a_room_commit_takes_a_path_literally_never_as_a_pattern() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    std::fs::create_dir_all(rooms.own.join("apps/api")).unwrap();
+    std::fs::write(rooms.own.join("apps/api/.env.local"), "TOKEN=x\n").unwrap();
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    let star = exec(
+        &agent,
+        "write_file",
+        json!({"path": "*", "content": "star\n"}),
+    )
+    .await;
+    assert!(star.ok, "{}", star.content);
+    let committed = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["*"], "message": "star"}),
+    )
+    .await;
+    assert!(committed.ok, "{}", committed.content);
+    assert_eq!(tracked(&rooms.own), "*");
+    for magic in [":(glob)**", ":/", "apps/*"] {
+        let refused = exec(
+            &agent,
+            "git_commit",
+            json!({"files": [magic], "message": "magic"}),
+        )
+        .await;
+        assert!(!refused.ok, "{magic}: {}", refused.content);
+    }
+    assert_eq!(tracked(&rooms.own), "*");
+}
+
+// Review round 2 YELLOW — a deleted folder would commit the deletion of every
+// tracked file below it.
+#[tokio::test]
+async fn a_room_commit_deletes_one_tracked_file_never_a_folder() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    git_ok(&rooms.own, &["add", "src/lib.rs"]);
+    git_ok(&rooms.own, &["commit", "-q", "-m", "base"]);
+    std::fs::write(rooms.own.join("notes.md"), "own\n").unwrap();
+    std::fs::remove_dir_all(rooms.own.join("src")).unwrap();
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    let folder = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["src", "notes.md"], "message": "folder"}),
+    )
+    .await;
+    assert!(!folder.ok, "{}", folder.content);
+    assert_eq!(last_subject(&rooms.own).as_deref(), Some("base"));
+    let file = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["src/lib.rs"], "message": "drop lib"}),
+    )
+    .await;
+    assert!(file.ok, "{}", file.content);
+    assert_eq!(tracked(&rooms.own), "");
+}
+
+// Argon round 1 RED — git strips the quotes of a quoted name after the checks.
+#[tokio::test]
+async fn a_room_commit_refuses_a_quoted_path() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    // A file really named `".env"` passes every check, then git would commit `.env`.
+    #[cfg(unix)]
+    std::fs::write(rooms.own.join("\".env\""), "decoy\n").unwrap();
+    for quoted in ["\".\"", "\".env\"", "\"src\""] {
+        let refused = exec(
+            &agent,
+            "git_commit",
+            json!({"files": [quoted], "message": "quoted"}),
+        )
+        .await;
+        assert!(!refused.ok, "{quoted}: {}", refused.content);
+    }
+    assert_eq!(tracked(&rooms.own), "");
+}
+
+// Argon round 1 YELLOW — a rebase or a pick left unfinished is the person's too.
+#[tokio::test]
+async fn a_room_commit_never_lands_in_a_rebase_or_a_pick() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    git_ok(&rooms.own, &["add", "src/lib.rs"]);
+    git_ok(&rooms.own, &["commit", "-q", "-m", "base"]);
+    std::fs::write(rooms.own.join("notes.md"), "own\n").unwrap();
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    for (marker, operation) in [
+        ("rebase-merge", "rebase"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ] {
+        let at = rooms.own.join(".git").join(marker);
+        if marker == "rebase-merge" {
+            std::fs::create_dir(&at).unwrap();
+        } else {
+            std::fs::write(&at, "0000000000000000000000000000000000000000\n").unwrap();
+        }
+        let refused = exec(
+            &agent,
+            "git_commit",
+            json!({"files": ["notes.md"], "message": "during"}),
+        )
+        .await;
+        assert!(
+            refused.content.to_string().contains(operation),
+            "{marker}: {}",
+            refused.content
+        );
+        assert!(!refused.ok);
+        if at.is_dir() {
+            std::fs::remove_dir(&at).unwrap()
+        } else {
+            std::fs::remove_file(&at).unwrap()
+        }
+    }
+    assert_eq!(last_subject(&rooms.own).as_deref(), Some("base"));
+    let file = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["notes.md"], "message": "after"}),
+    )
+    .await;
+    assert!(file.ok, "{}", file.content);
+}
+
+// Argon round 1 YELLOW — git_status names no credential, as list_files.
+#[tokio::test]
+async fn git_status_names_no_credential() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    git_ok(&rooms.own, &["add", "CLAUDE.md"]);
+    git_ok(&rooms.own, &["commit", "-q", "-m", "base"]);
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    let status = exec(&agent, "git_status", json!({})).await;
+    assert!(status.ok, "{}", status.content);
+    let shown = status.content.to_string();
+    assert!(shown.contains("src/"), "{shown}");
+    assert!(!shown.contains(".env"), "{shown}");
+}
+
+// Argon round 2 RED — `./ src` was checked as the file ` src`, then trimmed
+// to the folder `src` and committed with what lies below it.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_room_commit_never_trims_a_checked_path_into_another() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    std::fs::write(rooms.own.join("src/.env.local"), "TOKEN=x\n").unwrap();
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    let decoy = exec(
+        &agent,
+        "write_file",
+        json!({"path": " src", "content": "decoy\n"}),
+    )
+    .await;
+    assert!(decoy.ok, "{}", decoy.content);
+    for spaced in ["./ src", " src"] {
+        let refused = exec(
+            &agent,
+            "git_commit",
+            json!({"files": [spaced], "message": "spaced"}),
+        )
+        .await;
+        assert!(!refused.ok, "{spaced:?}: {}", refused.content);
+    }
+    assert_eq!(tracked(&rooms.own), "");
+}
+
+// Argon round 3 RED — a rename whose source is 1-3 bytes long shifted the
+// NUL records: the next entry became its source and `.env` was named. Renames
+// are now reported as a deletion and an addition (round 4: a source outside
+// the opened folder is never named).
+#[tokio::test]
+async fn git_status_reads_a_short_rename_source_and_still_names_no_credential() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    std::fs::write(rooms.own.join("a"), "a\n").unwrap();
+    std::fs::write(rooms.own.join("aé"), "b\n").unwrap();
+    git_ok(&rooms.own, &["add", "a", "aé"]);
+    git_ok(&rooms.own, &["commit", "-q", "-m", "base"]);
+    git_ok(&rooms.own, &["mv", "a", "b.txt"]);
+    git_ok(&rooms.own, &["mv", "aé", "c.txt"]);
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    let status = exec(&agent, "git_status", json!({})).await;
+    assert!(status.ok, "{}", status.content);
+    let shown = status.content.to_string();
+    let mut changes: Vec<(String, String)> = status.content["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| {
+            (
+                change["state"].as_str().unwrap().to_string(),
+                change["path"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    changes.sort();
+    let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        list.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    };
+    // `.env`, `src/` and `CLAUDE.md` of the fixture: the credential is not named.
+    assert_eq!(
+        changes,
+        pairs(&[
+            ("??", "CLAUDE.md"),
+            ("??", "src/"),
+            ("A", "b.txt"),
+            ("A", "c.txt"),
+            ("D", "a"),
+            ("D", "aé"),
+        ]),
+        "{shown}"
+    );
+}
+
+// Argon round 3 YELLOW — a worker's `./"src` settled on the file `"src`, which
+// git unquoted into the folder `src`, committing what lies below it.
+#[test]
+#[cfg(unix)]
+fn a_worker_commit_refuses_a_path_git_would_unquote_after_settling() {
+    let repo = tempfile::tempdir().unwrap();
+    git_ok(repo.path(), &["init", "-q"]);
+    identify(repo.path());
+    std::fs::create_dir(repo.path().join("src")).unwrap();
+    std::fs::write(repo.path().join("src/notes.md"), "below\n").unwrap();
+    std::fs::write(repo.path().join("\"src"), "decoy\n").unwrap();
+    let refused = crate::api::agent_workspace_tools::git_commit_payload_with_hooks(
+        repo.path(),
+        &["./\"src".to_string()],
+        "decoy",
+        None,
+        Default::default(),
+    );
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(tracked(repo.path()), "");
+}

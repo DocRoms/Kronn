@@ -117,6 +117,9 @@ pub struct KronnToolExecutor {
     /// The room an HTTP Agent step with a `room_id` is a member of (KT-1244).
     /// Its presence is what adds the room tools to the step's catalogue.
     step_room: Option<crate::workflows::step_room::StepRoomMember>,
+    /// The room was at Accès complet when this run launched, so `git_commit` is
+    /// offered; each call re-reads the level (KT-2400).
+    room_commit: bool,
 }
 
 impl KronnToolExecutor {
@@ -138,6 +141,7 @@ impl KronnToolExecutor {
             bridge_token: Default::default(),
             step_media: Default::default(),
             step_room: None,
+            room_commit: false,
         }
     }
 
@@ -167,7 +171,34 @@ impl KronnToolExecutor {
             bridge_token: Default::default(),
             step_media: Default::default(),
             step_room: None,
+            room_commit: false,
         })
+    }
+
+    /// [`Self::arc`] for a room turn: at Accès complet the run is offered
+    /// `git_commit` in the repositories it may write (KT-2400).
+    pub async fn arc_for_room(
+        state: AppState,
+        disc_id: Option<String>,
+        actor_type: AgentType,
+        source_message_id: Option<String>,
+        source_dispatch_job_id: Option<String>,
+    ) -> std::sync::Arc<dyn ToolExecutor> {
+        let mut executor = Self::new(state, disc_id);
+        executor.actor_id = crate::api::disc_helpers::agent_display_name(&actor_type);
+        executor.actor_type = Some(actor_type);
+        executor.source_message_id = source_message_id;
+        executor.source_dispatch_job_id = source_dispatch_job_id;
+        executor.room_commit = executor.room_commit_open().await;
+        std::sync::Arc::new(executor)
+    }
+
+    /// Whether this room turn may commit now: its roots say Accès complet.
+    async fn room_commit_open(&self) -> bool {
+        let Some(root) = self.workspace_root().await else {
+            return false;
+        };
+        matches!(self.http_roots(&root).await, Ok(Some(roots)) if roots.commit_open)
     }
 
     /// Same run, but inside a worker's execution room: the catalogue is cut
@@ -199,6 +230,7 @@ impl KronnToolExecutor {
             bridge_token: Default::default(),
             step_media: Default::default(),
             step_room: None,
+            room_commit: false,
         })
     }
 
@@ -278,6 +310,7 @@ impl KronnToolExecutor {
                 dry_run,
             },
             step_room: None,
+            room_commit: false,
         }
     }
 
@@ -359,6 +392,7 @@ impl KronnToolExecutor {
             bridge_token: Default::default(),
             step_media: Default::default(),
             step_room: None,
+            room_commit: false,
         })
     }
 }
@@ -1789,9 +1823,11 @@ impl ToolExecutor for KronnToolExecutor {
             if self.worker_room {
                 return worker_room_catalogue(catalogue);
             }
-            // Only the active worker in its task worktree may commit (KT-2316):
-            // offered here, the tool is refused on every call.
-            catalogue.retain(|tool| tool["function"]["name"] != "git_commit");
+            // Outside a worker, only a room at Accès complet commits (KT-2316,
+            // KT-2400): offered anywhere else, the tool is refused on every call.
+            if !self.room_commit {
+                catalogue.retain(|tool| tool["function"]["name"] != "git_commit");
+            }
             // a discussion run may start on the core plus the index.
             return if tiered_tools_enabled() {
                 tiered(catalogue)
@@ -3904,6 +3940,11 @@ impl KronnToolExecutor {
                 Err(message) => fail(call, message),
             },
             "git_status" => match ws::git_status_payload(&root) {
+                // Named, so a status asked of another repository says whose it is.
+                Ok(mut payload) if scoped.is_some() => {
+                    payload["repository"] = Value::String(root.to_string_lossy().into_owned());
+                    ok(call, payload)
+                }
                 Ok(payload) => ok(call, payload),
                 Err(message) => fail(call, message),
             },
@@ -3977,6 +4018,15 @@ impl KronnToolExecutor {
                         Ok(Some((execution.base_sha, hooks)))
                     })
                     .await;
+                // A room turn offered the tool at launch, still at Accès complet, with
+                // no task execution in this folder (KT-2400).
+                if matches!(authorised, Ok(None))
+                    && self.room_commit
+                    && roots.commit_open
+                    && !self.worker_room
+                {
+                    return self.commit_in_room(call, &roots).await;
+                }
                 // The pinned base the doc citations are compared with (KT-1721).
                 let Ok(Some((base_sha, hooks))) = authorised else {
                     return fail(
@@ -4209,6 +4259,102 @@ impl KronnToolExecutor {
         .await
         .map(Some)
         .map_err(|error| unread(error.to_string()))
+    }
+
+    /// KT-2400 — `git_commit` in a room at Accès complet: the files must all be
+    /// writable in one root, and Kronn commits them there on the current branch
+    /// with that project's commit identity and worker hook policy. No push.
+    async fn commit_in_room(
+        &self,
+        call: &ToolCall,
+        roots: &crate::api::agent_workspace_tools::roots::HttpRoots,
+    ) -> ToolOutcome {
+        use crate::api::agent_workspace_tools as ws;
+        let Some(files) = call.arguments["files"].as_array() else {
+            return fail(call, "missing array field `files`");
+        };
+        let files: Option<Vec<String>> = files
+            .iter()
+            .map(|value| value.as_str().map(str::to_string))
+            .collect();
+        let Some(files) = files else {
+            return fail(call, "every `files` entry must be a string");
+        };
+        let Some(message) = call.arguments["message"].as_str() else {
+            return fail(call, "missing required field `message`");
+        };
+        if files.len() > 100 {
+            return fail(call, "refused: at most 100 files per commit");
+        }
+        let (repository, relative) = match roots.resolve_commit(&files) {
+            Ok(settled) => settled,
+            Err(message) => return fail(call, message),
+        };
+        let own_project = self.effective_project_id().await;
+        let own = roots
+            .roots
+            .iter()
+            .find(|root| root.own)
+            .map(|root| root.path.clone());
+        let target = repository.clone();
+        let hooks = self
+            .state
+            .db
+            .with_read_conn(move |conn| {
+                // The project at that path; the room's own for its own workspace.
+                let project_id = crate::db::projects::list_projects(conn)?
+                    .into_iter()
+                    .find(|project| {
+                        std::path::Path::new(&project.path)
+                            .canonicalize()
+                            .is_ok_and(|path| path == target)
+                    })
+                    .map(|project| project.id)
+                    .or(own_project.filter(|_| own.as_deref() == Some(target.as_path())));
+                Ok(crate::db::projects::worker_commit_hooks(
+                    conn,
+                    project_id.as_deref(),
+                ))
+            })
+            .await
+            .unwrap_or_default();
+        let message = message.to_string();
+        let at = repository.clone();
+        let committed = tokio::task::spawn_blocking(move || {
+            // Finishing a human's merge, rebase or pick would commit paths the
+            // agent may not write; checked right before staging.
+            if let Some(operation) = crate::api::git_ops::operation_in_progress(&at) {
+                return Err(format!(
+                    "refused: a {operation} is in progress in {}; the person who started it finishes it",
+                    at.display()
+                ));
+            }
+            // Checked again right before staging: only a regular file, or the
+            // deletion of one tracked file. A folder or a link would take more.
+            if let Some(path) = relative.iter().find(|path| {
+                match std::fs::symlink_metadata(at.join(path)) {
+                    Ok(meta) => !meta.is_file(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        !crate::api::git_ops::is_one_tracked_file(&at, path)
+                    }
+                    Err(_) => true,
+                }
+            }) {
+                return Err(format!(
+                    "refused: `{path}` is neither a regular file nor a tracked file that was deleted"
+                ));
+            }
+            ws::git_commit_payload_outside_a_merge(&at, &relative, &message, hooks)
+        })
+        .await;
+        match committed {
+            Ok(Ok(mut payload)) => {
+                payload["repository"] = Value::String(repository.to_string_lossy().into_owned());
+                ok(call, payload)
+            }
+            Ok(Err(message)) => fail(call, message),
+            Err(error) => fail(call, format!("git_commit task failed: {error}")),
+        }
     }
 
     /// This run as an API broker caller: the identity the runner bound at
