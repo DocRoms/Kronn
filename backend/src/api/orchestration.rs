@@ -1970,7 +1970,7 @@ fn integration_recovery_decision(
         ),
         (Some(project_path), Some(target)) => {
             let repo = scanner::resolve_host_path(project_path);
-            let tip = worktree::resolve_commit(&repo, target).ok();
+            let tip = worktree::integration_target_tip(&repo, target).ok();
             // A target no worktree has checked out has nothing to be dirty:
             // only an unreadable or ambiguous target is an unknown state.
             let checkout = worktree::integration_target(&repo, target);
@@ -3816,7 +3816,7 @@ async fn provision_task_execution_inner(
     // ── Phase B — pin the base commit (git). Nothing external created yet, so a
     // failure only marks the execution resumable. ──
     let base_rev = prepared.target_branch.clone();
-    let base_sha = match worktree::resolve_commit(&repo_path, &base_rev) {
+    let base_sha = match worktree::integration_target_tip(&repo_path, &base_rev) {
         Ok(sha) => sha,
         Err(e) => {
             mark_blocked(
@@ -5665,7 +5665,7 @@ async fn integrate_approved(
     }
 
     // ── Anchor: pin the tip the candidate is built on ──
-    let target_sha = match worktree::resolve_commit(&repo_path, &target_branch) {
+    let target_sha = match worktree::integration_target_tip(&repo_path, &target_branch) {
         Ok(sha) => sha,
         Err(e) => {
             return hold_integration(
@@ -5879,7 +5879,7 @@ async fn validate_and_apply(
         .await?;
 
         // ── Phase 2: advance the parent, fast-forward only ──
-        let tip = match worktree::resolve_commit(repo, target_branch) {
+        let tip = match worktree::integration_target_tip(repo, target_branch) {
             Ok(tip) => tip,
             Err(error) => {
                 let fix =
@@ -5908,7 +5908,7 @@ async fn validate_and_apply(
                     return land_integration(db, execution, run, repo, child_path, integrated).await
                 }
                 // A concurrent integration can still land between the check and the merge.
-                Err(error) => match worktree::resolve_commit(repo, target_branch) {
+                Err(error) => match worktree::integration_target_tip(repo, target_branch) {
                     Ok(moved) if moved != candidate.target_sha => moved,
                     _ => {
                         let (code, fix) = apply_refusal_fix(repo, target_branch);
@@ -6438,7 +6438,7 @@ where
     // keeps its pending decision, a claimed Applying one parks in Blocked.
     let backup_ref = match action {
         ExecutionRecoveryAction::RebuildCandidate => {
-            let target_sha = worktree::resolve_commit(&repo, target_branch)
+            let target_sha = worktree::integration_target_tip(&repo, target_branch)
                 .map_err(|error| internal(format!("cannot resolve recovery target: {error}")))?;
             if let Err(error) = worktree::resolve_commit(child, "HEAD") {
                 return hold_integration(
@@ -19262,8 +19262,8 @@ pub async fn resume_blocked_apply(
             dirty.len()
         )));
     }
-    let tip =
-        worktree::resolve_commit(&repo, &target).map_err(ProvisionError::CheckpointRefused)?;
+    let tip = worktree::integration_target_tip(&repo, &target)
+        .map_err(ProvisionError::CheckpointRefused)?;
     let action = match crate::models::saga_resume_action(
         TaskExecutionStatus::Applying,
         execution.candidate_target_sha.as_deref(),
