@@ -257,11 +257,12 @@ describe('SourceCodeViewer', () => {
         <SourceCodeViewer projectId="project-1" initialPath="compose.yaml" initialLine={3} />,
       );
 
+      // The class lands with the content; the scroll follows in an effect.
       await waitFor(() => {
         expect(container.querySelector('[data-line="3"]')?.classList.contains('source-line--target')).toBe(true);
+        expect(scrolled).toHaveBeenCalled();
       });
       expect(container.querySelectorAll('.source-line--target')).toHaveLength(1);
-      expect(scrolled).toHaveBeenCalled();
     } finally {
       Element.prototype.scrollIntoView = original;
     }
