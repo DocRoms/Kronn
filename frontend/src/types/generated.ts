@@ -12325,7 +12325,7 @@ export type SharedRun = { id: string, kind: SharedRunKind, source_id: string, pr
 
 export type SharedRunKind = "quick_prompt" | "quick_api" | "quick_exec" | "workflow" | "media";
 
-export type SharedRunStatus = "preflight_failed" | "queued" | "running" | "success" | "failed" | "cancelled" | "timeout";
+export type SharedRunStatus = "preflight_failed" | "queued" | "running" | "success" | "failed" | "cancelled" | "timeout" | "stopped_by_guard";
 
 /**
  * A pending line as the review showed it, named by its `approval_hash`.

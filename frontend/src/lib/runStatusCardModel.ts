@@ -14,6 +14,8 @@ export type RunStatusCardStatus =
   | 'failed'
   | 'cancelled'
   | 'timeout'
+  // A run stopped on purpose by a guard (`on_result` Guard, run guard): not a timeout.
+  | 'stopped_by_guard'
   // KT-811 — waiting for a provider quota reset: not a failure.
   | 'quota';
 
@@ -98,7 +100,7 @@ export function workflowRunStatusCardModel(run: {
     Partial: 'partial',
     Failed: 'failed',
     Cancelled: 'cancelled',
-    StoppedByGuard: 'timeout',
+    StoppedByGuard: 'stopped_by_guard',
     Interrupted: 'failed',
     WaitingApproval: 'running',
     WaitingQuota: 'quota',
