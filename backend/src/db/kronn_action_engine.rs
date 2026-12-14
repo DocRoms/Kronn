@@ -183,7 +183,11 @@ pub fn reconcile(
     let next = match run.status {
         SharedRunStatus::Queued | SharedRunStatus::Running => DiscussionActionState::Running,
         SharedRunStatus::Success => DiscussionActionState::Succeeded,
-        SharedRunStatus::Failed | SharedRunStatus::Timeout => DiscussionActionState::Failed,
+        // A guard stop keeps the state it had when it read `timeout`: an
+        // action has no "stopped on purpose" state, and its diagnostic says why.
+        SharedRunStatus::Failed | SharedRunStatus::Timeout | SharedRunStatus::StoppedByGuard => {
+            DiscussionActionState::Failed
+        }
         SharedRunStatus::Cancelled => DiscussionActionState::Cancelled,
         SharedRunStatus::PreflightFailed => DiscussionActionState::PreflightFailed,
     };

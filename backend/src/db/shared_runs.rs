@@ -21,6 +21,7 @@ fn status(v: &SharedRunStatus) -> &'static str {
         SharedRunStatus::Failed => "failed",
         SharedRunStatus::Cancelled => "cancelled",
         SharedRunStatus::Timeout => "timeout",
+        SharedRunStatus::StoppedByGuard => "stopped_by_guard",
     }
 }
 fn parse_kind(v: String) -> rusqlite::Result<SharedRunKind> {
@@ -46,6 +47,7 @@ fn parse_status(v: String) -> rusqlite::Result<SharedRunStatus> {
         "failed" => Ok(SharedRunStatus::Failed),
         "cancelled" => Ok(SharedRunStatus::Cancelled),
         "timeout" => Ok(SharedRunStatus::Timeout),
+        "stopped_by_guard" => Ok(SharedRunStatus::StoppedByGuard),
         _ => Err(rusqlite::Error::FromSqlConversionFailure(
             4,
             rusqlite::types::Type::Text,
@@ -300,7 +302,7 @@ pub fn sync_workflow(conn: &Connection, run: &crate::models::WorkflowRun) -> Res
             SharedRunStatus::Success
         }
         crate::models::RunStatus::Cancelled => SharedRunStatus::Cancelled,
-        crate::models::RunStatus::StoppedByGuard => SharedRunStatus::Timeout,
+        crate::models::RunStatus::StoppedByGuard => SharedRunStatus::StoppedByGuard,
         crate::models::RunStatus::Partial
         | crate::models::RunStatus::Failed
         | crate::models::RunStatus::Interrupted => SharedRunStatus::Failed,
