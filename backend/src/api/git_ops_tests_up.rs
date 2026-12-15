@@ -1929,6 +1929,27 @@ fn a_commit_of_unchanged_files_is_refused_by_name_and_an_amend_still_rewords() {
 }
 
 #[test]
+#[cfg(unix)]
+fn unchanged_paths_are_refused_before_git_commit_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = make_test_repo("unchanged-hook");
+    let path = repo.path();
+    repo_git(path, &["config", "core.hooksPath", ".git/hooks"]);
+    let hook = path.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\ntouch .git/commit-attempted\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let marker = path.join(".git/commit-attempted");
+    let refused = run_git_commit(path, &["init.txt".into()], "empty", false, false).unwrap_err();
+    assert!(!marker.exists(), "git commit ran for an unchanged path");
+    assert!(refused.contains(&path.display().to_string()), "{refused}");
+    assert!(refused.contains("no change"), "{refused}");
+
+    // A real change must exercise the same hook, or the absence proves nothing.
+    commit_file(path, "init.txt");
+    assert!(marker.exists(), "the control commit did not run the hook");
+}
+
+#[test]
 #[cfg(unix)] // the hook is made executable with chmod
 fn a_commit_git_refuses_without_a_word_reports_its_exit_code() {
     use std::os::unix::fs::PermissionsExt;

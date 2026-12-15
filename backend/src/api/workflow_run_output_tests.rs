@@ -300,12 +300,27 @@ async fn run_history_keeps_the_resume_cursor_private_and_the_stop_visible() {
     assert_eq!(interrupted["step_results"][0]["status"], "Success");
     assert_eq!(interrupted["step_results"][1]["status"], "Interrupted");
     assert!(interrupted["step_results"][1]["terminal_stop"].is_string());
+    let (run, card) = app
+        .db
+        .with_conn(|c| {
+            Ok((
+                crate::db::workflows::get_run(c, "stale")?,
+                crate::db::shared_runs::get(c, "stale")?,
+            ))
+        })
+        .await
+        .unwrap();
+    let run = run.expect("interrupted run");
+    assert_eq!(
+        run.step_results[1].status,
+        crate::models::RunStatus::Running
+    );
+    let card = card
+        .and_then(|card| card.result)
+        .expect("shared run result");
+    assert!(card["progress"]["current_label"].is_null());
+    assert_eq!(card["steps"][1]["status"], "Interrupted");
     app.db.with_conn(|c| {
-        let run = crate::db::workflows::get_run(c, "stale")?.unwrap();
-        assert_eq!(run.step_results[1].status, crate::models::RunStatus::Running);
-        let card = crate::db::shared_runs::get(c, "stale")?.unwrap().result.unwrap();
-        assert!(card["progress"]["current_label"].is_null());
-        assert_eq!(card["steps"][1]["status"], "Interrupted");
         // An older version settled this run without updating the step.
         c.execute("UPDATE workflow_runs SET status='Failed',
           step_results_json=json_set(step_results_json,'$[#-1].terminal_stop','Settled by run retention: interrupted and never resumed; worktree missing.') WHERE id='stale'", [])?;
