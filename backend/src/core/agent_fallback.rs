@@ -214,6 +214,17 @@ pub fn announced_reset(error: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>>
     crate::workflows::quota_wait::announced_reset(error, now)
 }
 
+/// KT-2218 — Claude's session-limit refusal announcing a reset six hours after
+/// `now`: a fixed `resets 11:59pm` read as a near reset (a wait, no fallback) late in the UTC day.
+#[cfg(any(test, feature = "test-support"))]
+pub fn claude_limit_from(now: DateTime<Utc>) -> String {
+    let reset = now + Duration::hours(6);
+    format!(
+        "You've hit your limit · resets {} (UTC)",
+        reset.format("%-I:%M%P")
+    )
+}
+
 // ─── Capabilities ────────────────────────────────────────────────────────
 
 /// What a turn needs from whoever runs it.

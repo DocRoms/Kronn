@@ -1929,7 +1929,7 @@ fn a_commit_of_unchanged_files_is_refused_by_name_and_an_amend_still_rewords() {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(unix)] // the pre-commit hook needs a POSIX shell and executable permission bits
 fn unchanged_paths_are_refused_before_git_commit_runs() {
     use std::os::unix::fs::PermissionsExt;
     let repo = make_test_repo("unchanged-hook");

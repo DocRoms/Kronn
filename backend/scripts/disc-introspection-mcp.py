@@ -1561,9 +1561,9 @@ TOOLS = [
     {
         "name": "page_list",
         "description": (
-            "List Artifacts (all, or one project's): id, title, slug, "
-            "project_id, data_revision, timestamps. Reuse a matching page_id "
-            "before authoring PublishPageData; several workflows may feed one Artifact."
+            "List Artifacts, optionally by project_id. "
+            "Check matches with page_get. "
+            "Multiple workflows can reuse a page_id for PublishPageData."
         ),
         "inputSchema": {
             "type": "object",
@@ -1573,9 +1573,9 @@ TOOLS = [
     {
         "name": "page_get",
         "description": (
-            "Fetch an Artifact by id or slug: current HTML revision, datasets, "
-            "retained points and workflow steps targeting it. Read before "
-            "editing the HTML or wiring a workflow."
+            "Read by id or slug before editing or linking. "
+            "Returns HTML revision, "
+            "datasets, retained points and linked workflows and discussions."
         ),
         "inputSchema": {
             "type": "object",
@@ -1588,11 +1588,11 @@ TOOLS = [
     {
         "name": "page_create",
         "description": (
-            "Create a sandboxed Artifact and its first immutable HTML revision. "
-            "Call `page_list` first. Data arrives through `window.KronnPageData` "
-            "and `kronn:page-data`; use the returned id in PublishPageData. Scope "
-            "inherits a bound discussion's; host CLIs may create standalone Artifacts. "
-            "Inline QP/QA/QE/Workflow buttons: `tool_manual({tool: \"page_create\"})`."
+            "Call page_list first. Create a sandboxed HTML Artifact with permission. "
+            "Inherits the room's project. Host CLIs can create standalone pages. "
+            "Use its id in PublishPageData. "
+            "For data and action buttons see "
+            "tool_manual({tool: \"page_create\"})."
         ),
         "inputSchema": {
             "type": "object",
