@@ -375,6 +375,12 @@ below it by the coarse RAM band, nothing being known of the model) or
 A ceiling is not necessarily the `num_ctx` sent for one short,
 tool-free prompt: Kronn may request less. A run that declares tools requests the
 ceiling up front because tool results grow the conversation after model load.
+For a tool-free step or shadow, Kronn estimates the prompt at three bytes
+per token from the serialized messages, counting each image at a fixed cost.
+The answer gets the remaining space, up to 32,768 tokens by default. A step
+or shadow can set its own `max_tokens`. The estimate varies in accuracy by
+model and language. Ollama reports the measured input as `prompt_eval_count`.
+[src: file: backend/src/agents/runner.rs:8186-8220#fit_ollama_num_ctx_for]
 The dedicated `kronn::ollama` event records the requested `num_ctx`, trained
 window and resolution origin. The portable fallback is also announced in the
 run output; it must never look like a fact about the model.

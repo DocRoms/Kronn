@@ -288,15 +288,15 @@ pub fn worker_exploration_boundary(
 /// gemma4:12b-mlx). Budgeted at 3.5, between the measurement and the prose
 /// ratio, so a tokenizer that behaves worse than both still has room.
 ///
-/// Charging them at the prose 3.0 overstated a full catalogue by ~31 %, which
-/// is not academic: it refused an 83 KB catalogue as needing 34 065 tokens
-/// against a 32 768 ceiling, when the real prompt came back at 21 962.
+/// At 3.0 bytes per token an 83 KB catalogue was estimated at 34 065 tokens,
+/// over the 32 768 ceiling. Ollama measured only 21 962.
 const CATALOGUE_BYTES_PER_TOKEN: u64 = 7;
 const CATALOGUE_BYTES_PER_TOKEN_SCALE: u64 = 2;
+const HISTORY_BYTES_PER_TOKEN: u64 = 3;
 
 pub fn estimated_chat_history_tokens(body: &serde_json::Value) -> u64 {
     let wire_bytes = super::vision::messages_wire_len(body) as u64;
-    let mut estimate = (wire_bytes / 3) + 2048;
+    let mut estimate = wire_bytes / HISTORY_BYTES_PER_TOKEN + REPLY_HEADROOM_TOKENS;
     for field in ["tools", "format"] {
         if let Some(value) = body.get(field) {
             let bytes = value.to_string().len() as u64;
@@ -8186,18 +8186,18 @@ pub fn fit_ollama_num_ctx(body: &mut serde_json::Value, ctx_cap: u64) {
 pub fn fit_ollama_num_ctx_for(body: &mut serde_json::Value, ctx_cap: u64, requested: Option<u64>) {
     let messages = super::vision::messages_wire_len(body);
     let tools = reachable_tools_bytes(body);
-    let prompt = prompt_tokens_without_reply(messages, tools);
     let ceiling = ctx_cap.max(OLLAMA_NUM_CTX_FLOOR);
-    // A request without tools is the answer itself: it reserves room for a long
-    // one, from what the window leaves. With tools, the reply is a short call or
-    // a summary, so the old headroom stays.
     let tool_free = body["tools"].as_array().is_none_or(Vec::is_empty);
-    let reply = match (tool_free, requested) {
-        (true, Some(requested)) => requested,
-        (true, None) => tool_free_reply_reserve(ceiling, prompt),
-        (false, _) => REPLY_HEADROOM_TOKENS,
+    // The prose ratio left too little room for both measured shadows (KT-2289).
+    let (prompt, reply) = if tool_free {
+        let prompt = (messages as u64).div_ceil(HISTORY_BYTES_PER_TOKEN);
+        let reply = requested.unwrap_or_else(|| tool_free_reply_reserve(ceiling, prompt));
+        (prompt, reply)
+    } else {
+        let prompt = prompt_tokens_without_reply(messages, tools);
+        (prompt, REPLY_HEADROOM_TOKENS)
     };
-    let est = prompt + reply;
+    let est = prompt.saturating_add(reply);
     if est > ceiling {
         tracing::warn!(
             target: "kronn::agent::context",
@@ -8262,11 +8262,11 @@ fn tool_free_reply_reserve(ceiling: u64, prompt: u64) -> u64 {
 }
 
 /// Output budget of a tool-free reply: what the window leaves after the prompt
-/// (`room`), bounded to [FLOOR, LONG_ANSWER_REPLY_MAX_TOKENS] and kept below the
+/// (`room`), bounded to [1, LONG_ANSWER_REPLY_MAX_TOKENS] and kept below the
 /// window. The operator's KRONN_OLLAMA_NUM_PREDICT still wins when set.
 pub fn ollama_reply_predict(num_ctx: u64, room: u64) -> Option<i64> {
     let budget = room
-        .clamp(OLLAMA_NUM_PREDICT_FLOOR, LONG_ANSWER_REPLY_MAX_TOKENS)
+        .clamp(1, LONG_ANSWER_REPLY_MAX_TOKENS)
         .min(num_ctx.saturating_sub(1)) as i64;
     num_predict_or(
         crate::core::child_env::var("KRONN_OLLAMA_NUM_PREDICT").ok(),
