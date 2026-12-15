@@ -3949,6 +3949,14 @@ fn launch_change(
     if !plugin_launch::needs_approval_of(&server, args, &keys, after, synced) {
         return Ok(false);
     }
+    // A masked replay already became None. Treat a full list containing a
+    // secret as a replacement even on an exact match, so neither the proof
+    // request nor the resulting review reveals whether it matched (KT-2343).
+    if let (Some(sent), McpTransport::Stdio { command, .. }) = (args_override, &server.transport) {
+        if secret_args(Some(command), sent).contains(&true) {
+            return Ok(true);
+        }
+    }
     Ok(match (&before, &req.env) {
         (Some(old), new) => {
             let new = new.as_ref().unwrap_or(old);

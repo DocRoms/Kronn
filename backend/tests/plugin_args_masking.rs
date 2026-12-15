@@ -90,6 +90,10 @@ fn general_config(id: &str, server_id: &str, args_override: Option<Vec<String>>)
 /// config's override, and one remote plugin with credentials in its address.
 /// The configs are in « Général », the reach of a room without a project.
 async fn fixture(operator_token: bool) -> (Router, Arc<kronn::db::Database>) {
+    fixture_with_key(operator_token, kronn::core::crypto::generate_secret()).await
+}
+
+async fn fixture_with_key(operator_token: bool, key: String) -> (Router, Arc<kronn::db::Database>) {
     let db = Arc::new(kronn::db::Database::open_in_memory().unwrap());
     db.with_conn(|conn| {
         let now = chrono::Utc::now().to_rfc3339();
@@ -127,7 +131,7 @@ async fn fixture(operator_token: bool) -> (Router, Arc<kronn::db::Database>) {
     .await
     .unwrap();
     let mut config = kronn::core::config::default_config();
-    config.encryption_secret = Some(kronn::core::crypto::generate_secret());
+    config.encryption_secret = Some(key);
     config.server.auth_strict_localhost = false;
     if operator_token {
         config.server.auth_enabled = true;
@@ -879,7 +883,8 @@ async fn a_bundle_without_a_secret_is_still_skipped_as_equivalent() {
 #[tokio::test]
 async fn a_probe_never_names_a_secret_command() {
     const COMMAND: &str = "kronn-kt2343-absent --api-key supersecretcmd";
-    let (app, db) = fixture(false).await;
+    let key = kronn::core::crypto::generate_secret();
+    let (app, db) = fixture_with_key(false, key.clone()).await;
     db.with_conn(|conn| {
         let launch = McpTransport::Stdio {
             command: COMMAND.into(),
@@ -896,6 +901,35 @@ async fn a_probe_never_names_a_secret_command() {
             ProbeDiagnosticCode::CliMissing,
             &format!("`{COMMAND}` is not installed on this machine"),
         )
+    })
+    .await
+    .unwrap();
+    let (_, pending) = call(
+        &app,
+        &OWNER_AT_THE_MACHINE,
+        "POST",
+        "/api/mcps/configs/cfg-cmd/probe",
+        None,
+    )
+    .await;
+    assert!(!pending.to_string().contains("supersecretcmd"), "{pending}");
+    let (_, overview) = call(&app, &OWNER_AT_THE_MACHINE, "GET", "/api/mcps", None).await;
+    let probes = &config(&overview, "cfg-cmd")["last_probes"];
+    assert!(
+        probes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|probe| { probe["access"] == "mcp" && probe["code"] == "launch_unapproved" }),
+        "{probes}"
+    );
+
+    // Only an approved launch reaches the missing-program diagnostic.
+    db.with_conn(move |conn| {
+        assert!(kronn::db::mcps::approve_current_launch(
+            conn, "cfg-cmd", &key
+        )?);
+        Ok(())
     })
     .await
     .unwrap();
