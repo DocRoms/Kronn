@@ -1313,13 +1313,13 @@ in that slot ends), so the queue never spends it. The warm-up beacon (KT-2226,
 see `docs/gotchas/lane-warm-up-stall.md`) allows the `gate_wait` step and a
 lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
-[src: file: backend/src/core/task_worker_lane_warm.rs:1253-1257#slot_wait]
-[src: file: backend/src/core/task_worker_lane_warm.rs:1233-1242#exceeded]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1252-1256#slot_wait]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1232-1241#exceeded]
 [src: file: backend/src/api/orchestration.rs:14453-14466#park_lane_wait_exceeded]
 [src: file: backend/src/api/orchestration.rs:19724#LaneWaitExceeded]
 [src: file: backend/src/api/orchestration.rs:23185#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
-[src: file: backend/src/core/task_worker_lane_warm.rs:2899-2999#refresh_newest]
+[src: file: backend/src/core/task_worker_lane_warm.rs:2898-2998#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
 [src: file: backend/src/api/orchestration.rs:4604#WaitExceeded]
 

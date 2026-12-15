@@ -1,11 +1,8 @@
 use super::test_support::*;
 use super::*;
 use crate::core::background_priority::Priority;
-use crate::core::project_toolchains::CargoMetadata;
 use crate::core::task_worker_env::ProcessProbeRunner;
-use crate::core::task_worker_env::Provisioned;
 
-use std::sync::Mutex;
 use std::time::Duration;
 
 // ── The policy ───────────────────────────────────────────────────────────
