@@ -882,6 +882,11 @@ async fn a_cli_agents_prompt_carries_the_headless_no_popup_note() {
         .1;
     assert!(!body.contains('\n'), "the note is one line: {body}");
     assert!(body.contains("no permission popup"));
+    assert!(body.contains("Never ask for approval"));
+    assert!(body.contains("Do not retry or bypass"));
+    assert!(body.contains("Complete independent deliverables"));
+    assert!(body.contains("optional source is missing, label assumptions"));
+    assert!(body.contains("required input is missing, mark only the dependent work BLOCKED"));
 }
 
 /// A server command that exists on this host: the registry leaves out

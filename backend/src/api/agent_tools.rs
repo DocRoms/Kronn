@@ -2427,7 +2427,11 @@ impl ToolExecutor for KronnToolExecutor {
                         variables,
                         workflow_run_id: self.workflow_run_id.clone(),
                         agent: Some(self.actor_id.clone()),
-                        launch: None,
+                        launch: Some(crate::core::launch_context::LaunchContext {
+                            discussion_id: self.disc_id.clone(),
+                            project_id,
+                            ..Default::default()
+                        }),
                         caller: Some(self.api_caller().await),
                     }),
                 )

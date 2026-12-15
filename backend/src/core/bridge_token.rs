@@ -196,6 +196,18 @@ pub struct BridgeCaller {
 }
 
 impl BridgeCaller {
+    /// Prefer the room the agent represents. A worker can also have one
+    /// unambiguous room. Never guess between multiple discussions.
+    pub fn launch_discussion(&self) -> Option<&str> {
+        match (
+            self.room_agent_of.as_slice(),
+            self.own_discussions.as_slice(),
+        ) {
+            ([room], _) | ([], [room]) => Some(room),
+            _ => None,
+        }
+    }
+
     /// This launch as an API broker caller.
     pub fn api_caller(&self) -> crate::core::api_access::ApiCaller {
         crate::core::api_access::ApiCaller::Agent {

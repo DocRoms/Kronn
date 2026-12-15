@@ -447,6 +447,13 @@ pub fn broker_caller(
     }
 }
 
+// Scoped to the integration test's request future. Production builds
+// cannot opt into loopback, including via headers or request fields.
+#[cfg(feature = "test-support")]
+tokio::task_local! {
+    pub static QA_TEST_POLICY: crate::workflows::api_call_executor::SecurityPolicy;
+}
+
 /// POST /api/quick-apis/:id/run
 ///
 /// Standalone execution of a saved QuickApi. The user passes values for
@@ -463,11 +470,15 @@ pub async fn run_qa(
 ) -> Json<ApiResponse<RunQuickApiResponse>> {
     let mut launch = req.launch.clone().unwrap_or_default();
     let api_caller = broker_caller(&bridge, &marker, req.caller.as_ref());
+    // KT-2424: full access changes what may run, never who launched it.
+    if let Some(axum::Extension(caller)) = &bridge {
+        launch.project_id = caller.project.clone();
+        launch.discussion_id = caller.launch_discussion().map(str::to_owned);
+    }
     // A Kronn-launched agent runs a shared Quick API for its own project only,
     // with a config that project can see (never the config's own project);
     // at Accès complet, as its owner would (KT-2286).
     if let Some(axum::Extension(caller)) = bridge.as_ref().filter(|caller| !caller.0.full_access) {
-        launch.project_id = caller.project.clone();
         if let Err(refusal) = crate::api::agent_api::config_visible_to(
             &state,
             None,
@@ -481,25 +492,6 @@ pub async fn run_qa(
     }
     let run_id = Uuid::new_v4().to_string();
     let created_at = Utc::now();
-    let queued = crate::models::SharedRun {
-        exec_details: None,
-        id: run_id.clone(),
-        kind: crate::models::SharedRunKind::QuickApi,
-        source_id: id.clone(),
-        project_id: None,
-        discussion_id: launch.discussion_id.clone(),
-        status: crate::models::SharedRunStatus::Queued,
-        started_at: None,
-        finished_at: None,
-        duration_ms: None,
-        result: None,
-        diagnostic: None,
-        created_at,
-        updated_at: created_at,
-    };
-    if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, queued).await {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
-    }
     let qa_id = id.clone();
     let qa = match state
         .db
@@ -518,7 +510,7 @@ pub async fn run_qa(
             if let Err(error) = persist_quick_api_terminal(
                 &state,
                 &id,
-                None,
+                launch.project_id.clone(),
                 launch.discussion_id.clone(),
                 created_at,
                 &response,
@@ -532,6 +524,32 @@ pub async fn run_qa(
         }
         Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
     };
+    // A GLOBAL Quick API launched from a project-scoped discussion resolves
+    // that project's environment/broker config exactly like one declared on
+    // the project directly (KT-476 LaunchContext).
+    let shared_project_id = launch
+        .effective_project_id(qa.project_id.as_deref())
+        .map(str::to_owned);
+
+    let queued = crate::models::SharedRun {
+        exec_details: None,
+        id: run_id.clone(),
+        kind: crate::models::SharedRunKind::QuickApi,
+        source_id: id.clone(),
+        project_id: shared_project_id.clone(),
+        discussion_id: launch.discussion_id.clone(),
+        status: crate::models::SharedRunStatus::Queued,
+        started_at: None,
+        finished_at: None,
+        duration_ms: None,
+        result: None,
+        diagnostic: None,
+        created_at,
+        updated_at: created_at,
+    };
+    if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, queued).await {
+        return Json(ApiResponse::err(format!("DB error: {error}")));
+    }
     let approval_api = qa.clone();
     if let Err(error) = state
         .db
@@ -554,7 +572,7 @@ pub async fn run_qa(
         if let Err(persist_error) = persist_quick_api_terminal(
             &state,
             &id,
-            qa.project_id.clone(),
+            shared_project_id.clone(),
             launch.discussion_id.clone(),
             created_at,
             &response,
@@ -566,13 +584,6 @@ pub async fn run_qa(
         }
         return Json(ApiResponse::ok(response));
     }
-    // A GLOBAL Quick API launched from a project-scoped discussion resolves
-    // that project's environment/broker config exactly like one declared on
-    // the project directly (KT-476 LaunchContext).
-    let shared_project_id = launch
-        .effective_project_id(qa.project_id.as_deref())
-        .map(str::to_owned);
-
     let (secret, retention_days) = {
         let config = state.config.read().await;
         let Some(secret) = config.encryption_secret.clone() else {
@@ -786,12 +797,15 @@ pub async fn run_qa(
     if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, running).await {
         return Json(ApiResponse::err(format!("DB error: {error}")));
     }
+    let policy = crate::workflows::api_call_executor::SecurityPolicy::production();
+    #[cfg(feature = "test-support")]
+    let policy = QA_TEST_POLICY.try_with(|p| *p).unwrap_or(policy);
     let outcome = crate::workflows::api_call_executor::execute_api_call_step_with_db_as(
         &step,
         shared_project_id.as_deref(),
         &state,
         &ctx,
-        crate::workflows::api_call_executor::SecurityPolicy::production(),
+        policy,
         log_context,
         &api_caller,
     )

@@ -323,6 +323,7 @@ async fn a_task_failure_a_refusal_a_test_failure_or_a_work_timeout_never_trigger
     let state = state_with_chain(link(AgentType::Codex), None).await;
     let job = running_dispatch(&state, 1).await;
     for failure in [
+        "qa_run: HTTP 403 Quick API result withheld by scope after dispatch. Do not retry.",
         "test result: FAILED. 12 passed; 3 failed; 0 ignored",
         "I can't help with that request.",
         "error[E0308]: mismatched types — the build failed",

@@ -325,6 +325,19 @@ thread again: ask before renaming a room you did not open.
    with one resolver request instead of making the agent probe each
    object-specific tool.
 
+## Quick API launch and result
+
+A saved Quick API keeps its declared project. For a global Quick API, Kronn
+takes the project and source discussion from the launch, including at Full
+access. The caller supplies variables only. A General discussion can receive
+its synchronous result without gaining access to other project-less runs.
+
+A refusal before execution means the provider was never called. A result
+withheld after dispatch leaves execution uncertain. Never retry that action
+automatically. Check the run history before deciding what happened.
+In a headless run, state the limitation, complete independent deliverables
+from authorized evidence and mark work missing a required input as blocked.
+
 ## Opaque IDs
 
 Call `resolve_id({id})` first when the user pastes an ID without naming its
@@ -969,7 +982,7 @@ local Ollama/LiteLLM/NVIDIA worker capable of producing the clean committed HEAD
 required by `task_exec_deliver` without turning the HTTP tool catalogue into
 arbitrary Git access.
 `[src: file: backend/src/api/agent_workspace_tools.rs:877-884#git_commit_payload] [src: file: backend/src/api/agent_workspace_tools.rs:920-997#git_commit_payload_with_data_dir_lock]`
-`[src: file: backend/src/api/agent_tools.rs:3907-4002#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1621-1632#DISCUSSION_ONLY]`
+`[src: file: backend/src/api/agent_tools.rs:3911-4006#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1621-1632#DISCUSSION_ONLY]`
 `[src: file: backend/src/db/orchestration.rs:1376-1408#managed_working_execution_for_workspace]`
 
 ## Rich discussion output

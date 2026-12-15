@@ -1666,7 +1666,7 @@ pub fn parse_claude_worker_stream_line(line: &str) -> StreamJsonEvent {
 /// A `--print` run has no permission channel: the model, trained on interactive
 /// Claude Code, otherwise tells the user to click an "Allow" that never appears
 /// (observed 2026-07-01, TD-20260701).
-pub const HEADLESS_NO_POPUP_NOTE: &str = "=== HEADLESS RUN ===\n\nYou run headless: there is no permission popup and nobody to click Allow, so if a tool is refused, say which one and stop instead of asking the user to approve it.";
+pub const HEADLESS_NO_POPUP_NOTE: &str = "=== HEADLESS RUN ===\n\nYou run headless. There is no permission popup. Never ask for approval in this run. If a tool is refused or its result withheld, name it and state the limit. A withheld result does not prove execution failed. Do not retry or bypass it, even if execution is uncertain. Complete independent deliverables using authorized evidence. If an optional source is missing, label assumptions. If a required input is missing, mark only the dependent work BLOCKED and withhold that decision or action entirely. Never invent missing facts.";
 
 /// KT-1599 — the tool names a Claude `result` line reports in
 /// `permission_denials`, deduplicated and in first-seen order. Only the name is
