@@ -8197,6 +8197,13 @@ class WorkflowRunHistoryTests(unittest.TestCase):
         self.assertEqual(s["output_preview"], "E" * 1500)
         self.assertTrue(s["output_truncated"])
 
+    def test_workflow_run_get_preserves_the_stop_even_without_output(self):
+        run = {"workflow_id": "wf", "step_results": [{"status": "Interrupted", "output": "",
+               "terminal_stop": "Worktree missing."}]}
+        with mock.patch.object(self.mod, "_http", return_value=self._env(run)):
+            step = self.mod.call_workflow_run_get({"workflow_id": "wf", "run_id": "r"})["step_results"][0]
+        self.assertEqual(step["terminal_stop"], "Worktree missing.")
+
     def test_workflow_run_get_preserves_a_retention_preview(self):
         run = {"step_results": [{"output": "", "output_preview": "é" * 2000},
                                 {"output": "complete"}]}

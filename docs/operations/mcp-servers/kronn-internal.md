@@ -794,7 +794,7 @@ reports one precise manual reconnect/recovery action instead.
 `[src: file: backend/scripts/disc-introspection-mcp.py:2905-2977#_restore_reload_handoff]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:11991-12014#_close_inherited_reload_artifact]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12646-12659#list_changed]`
-`[src: file: backend/scripts/test_disc_introspection_mcp.py:9477-9493#test_reload_is_not_deferred_by_a_detached_full_audit]`
+`[src: file: backend/scripts/test_disc_introspection_mcp.py:9484-9500#test_reload_is_not_deferred_by_a_detached_full_audit]`
 
 The replacement process restores the room and durable read cursor through the
 existing binding files; no invitation token is needed. A changed mtime with
@@ -1065,6 +1065,14 @@ returns that explanation. Policy and rules: [`../disk-usage.md`](../disk-usage.m
 [src: file: backend/scripts/disc-introspection-mcp.py:7880-7912#call_disk_usage]
 
 ## Workflow run detail
+
+Use the workflow that owns the run, including for a child run. A mismatched
+pair returns `not_found`. After a restart, `workflow_run_get` and
+`workflow_run_status` show an unfinished step as `Interrupted` and expose
+its recorded `terminal_stop` even with empty output. When retention closes
+an abandoned run, the run becomes `Failed` and the step stays `Interrupted`.
+Check for external effects before retrying an interrupted operation.
+[src: file: backend/scripts/disc-introspection-mcp.py:8683-8727#call_workflow_run_get]
 
 `workflow_run_get` preserves the API's stored `agent_provenance` attempt history
 alongside compact step metadata while still truncating long step outputs.
@@ -1398,7 +1406,7 @@ an explicit target still takes precedence. Revision events use their own
 durable event id and retain the revised transcript id separately in
 `target_message_id`.
 [src: file: backend/scripts/disc-introspection-mcp.py:4043-4063#_ack_pending_read_cursors] [src: file: backend/scripts/disc-introspection-mcp.py:7249-7266#delivered_message_ids]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:11129-11177#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:11136-11184#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
 [src: file: backend/src/api/disc_invite.rs:1251-1313#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1612-1620#withheld_by_routing]
 
 Human turns use typed identities. `discussion_agent` means the configured

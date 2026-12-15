@@ -8708,7 +8708,7 @@ def call_workflow_run_get(args):
             }
             if isinstance(preview, str):
                 step_dict.update(output_preview=preview, output_truncated=True)
-            for field in ["step_model", "step_api_plugin_slug", "step_api_endpoint_path", "envelope_detected", "child_run_id", "agent_provenance", "cached_prompt_tokens", "cache_write_prompt_tokens", "last_activity"]:
+            for field in ["step_model", "step_api_plugin_slug", "step_api_endpoint_path", "envelope_detected", "child_run_id", "agent_provenance", "cached_prompt_tokens", "cache_write_prompt_tokens", "last_activity", "terminal_stop"]:
                 val = s.get(field)
                 if val is not None:
                     step_dict[field] = val

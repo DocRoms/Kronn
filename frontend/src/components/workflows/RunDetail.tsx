@@ -720,6 +720,13 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
   const [expandedStep, setExpandedStep] = useState<number | null>(null);
   const statusTimeline = runStatusTimeline(run);
   const uncertainEffect = uncertainSideEffectIntent(run);
+  const stopped = run.step_results.find(step => step.terminal_stop)
+    ?? run.step_results.find(step => step.status === 'Interrupted');
+  const stopReason = stopped?.terminal_stop;
+  const retained = stopReason?.startsWith('Settled by run retention:');
+  const interrupted = run.status === 'Interrupted';
+  const retentionMessage = stopReason?.includes('server.interrupted_worktree_ttl_days')
+    ? t('wf.run.resumeExpired') : t('wf.run.retention');
   const quotaWait = pendingQuotaWait(run);
   const spend = runSpend(run, shadowSteps ?? []);
 
@@ -908,6 +915,23 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           invisible to non-git-experts. */}
       {run.produced_branches && run.produced_branches.length > 0 && (
         <ProducedBranchesPanel run={run} branches={run.produced_branches} t={t} />
+      )}
+
+      {(interrupted || stopReason) && (
+        <Notice
+          tone="warning"
+          testId="wf-terminal-stop"
+          title={<>{t(interrupted ? 'wf.run.interruptedTitle' : 'wf.run.stoppedTitle')}
+            {stopped && <> · {stopped.step_name}</>}</>}
+        >
+          {interrupted ? t('wf.run.interruption') : retained ? retentionMessage : stopReason}
+          {stopReason && (interrupted || retained) && (
+            <details>
+              <summary>{t('wf.run.stopDetails')}</summary>
+              {stopReason}
+            </details>
+          )}
+        </Notice>
       )}
 
       {/* Step progress — show workflow steps with completion status when running */}

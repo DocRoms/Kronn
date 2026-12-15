@@ -8328,7 +8328,12 @@ pub async fn list_runs(
         })
         .await
     {
-        Ok(runs) => Json(ApiResponse::ok(runs)),
+        Ok(mut runs) => {
+            for run in &mut runs {
+                crate::workflows::run_effect::prepare_history(run);
+            }
+            Json(ApiResponse::ok(runs))
+        }
         Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
     }
 }
@@ -9389,13 +9394,17 @@ pub async fn batch_run_refusal(
 /// GET /api/workflows/:id/runs/:run_id
 pub async fn get_run(
     State(state): State<AppState>,
-    Path((_id, run_id)): Path<(String, String)>,
+    Path((workflow_id, run_id)): Path<(String, String)>,
 ) -> Json<ApiResponse<WorkflowRun>> {
     match state
         .db
         .with_conn(move |conn| crate::db::workflows::get_run(conn, &run_id))
         .await
     {
+        Ok(Some(run)) if run.workflow_id != workflow_id => Json(ApiResponse::err_coded(
+            ApiErrorCode::NotFound,
+            "Run not found in this workflow",
+        )),
         Ok(Some(mut run)) => {
             // Stored output may predate value-based scrubbing; the MCP
             // `workflow_run_get` reads this route too, polling it (KT-2285).

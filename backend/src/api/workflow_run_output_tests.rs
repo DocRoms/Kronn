@@ -19,12 +19,12 @@ fn state(db: std::sync::Arc<crate::db::Database>) -> AppState {
     )
 }
 
-async fn read(state: &AppState, id: &str) -> Value {
+async fn response_for(state: &AppState, workflow: &str, id: &str) -> Value {
     let response = Router::new()
         .route("/api/workflows/{id}/runs/{run_id}", get(super::get_run))
         .with_state(state.clone())
         .oneshot(
-            Request::get(format!("/api/workflows/wf/runs/{id}"))
+            Request::get(format!("/api/workflows/{workflow}/runs/{id}"))
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -33,6 +33,11 @@ async fn read(state: &AppState, id: &str) -> Value {
     assert_eq!(response.status(), 200);
     let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
     let data: Value = serde_json::from_slice(&body).unwrap();
+    data
+}
+
+async fn read(state: &AppState, id: &str) -> Value {
+    let data = response_for(state, "wf", id).await;
     assert_eq!(data["success"], true);
     data["data"].clone()
 }
@@ -257,5 +262,68 @@ async fn http_trigger_delivers_a_large_result_then_leaves_only_a_bounded_history
     assert_eq!(
         step["output_preview"].as_str().unwrap().chars().count(),
         2000
+    );
+}
+
+#[tokio::test]
+async fn run_history_rejects_a_mismatched_workflow() {
+    let app = state(std::sync::Arc::new(
+        crate::db::Database::open_in_memory().unwrap(),
+    ));
+    finish(&app, "owned", "private step", None).await;
+    let wrong = response_for(&app, "other", "owned").await;
+    assert_eq!(wrong["success"], false);
+    assert_eq!(wrong["error_code"], "not_found");
+    assert!(wrong["data"].is_null());
+    assert_eq!(read(&app, "owned").await["workflow_id"], "wf");
+}
+
+#[tokio::test]
+async fn run_history_keeps_the_resume_cursor_private_and_the_stop_visible() {
+    let app = state(std::sync::Arc::new(
+        crate::db::Database::open_in_memory().unwrap(),
+    ));
+    finish(&app, "stale", "ok", None).await;
+    app.db
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE workflow_runs SET status='Running',finished_at=NULL,
+          step_results_json=json_set(step_results_json,'$[#-1].status','Running') WHERE id='stale'",
+                [],
+            )?;
+            crate::db::workflows::reconcile_stale_runs(c, -60)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let interrupted = read(&app, "stale").await;
+    assert_eq!(interrupted["step_results"][0]["status"], "Success");
+    assert_eq!(interrupted["step_results"][1]["status"], "Interrupted");
+    assert!(interrupted["step_results"][1]["terminal_stop"].is_string());
+    app.db.with_conn(|c| {
+        let run = crate::db::workflows::get_run(c, "stale")?.unwrap();
+        assert_eq!(run.step_results[1].status, crate::models::RunStatus::Running);
+        let card = crate::db::shared_runs::get(c, "stale")?.unwrap().result.unwrap();
+        assert!(card["progress"]["current_label"].is_null());
+        assert_eq!(card["steps"][1]["status"], "Interrupted");
+        // An older version settled this run without updating the step.
+        c.execute("UPDATE workflow_runs SET status='Failed',
+          step_results_json=json_set(step_results_json,'$[#-1].terminal_stop','Settled by run retention: interrupted and never resumed; worktree missing.') WHERE id='stale'", [])?;
+        Ok(())
+    }).await.unwrap();
+    let history = read(&app, "stale").await;
+    assert_eq!(history["status"], "Failed");
+    assert_eq!(history["step_results"][1]["status"], "Interrupted");
+    let axum::Json(status) = crate::api::mcp_remote::workflow_run_status(
+        axum::extract::State(app),
+        None,
+        axum::extract::Path("stale".into()),
+    )
+    .await;
+    let status = serde_json::to_value(status).unwrap();
+    assert!(status["data"]["current_step"].is_null());
+    assert_eq!(
+        status["data"]["steps"][1]["terminal_stop"],
+        history["step_results"][1]["terminal_stop"]
     );
 }

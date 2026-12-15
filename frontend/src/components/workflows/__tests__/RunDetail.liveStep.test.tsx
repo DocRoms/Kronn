@@ -82,3 +82,31 @@ describe('RunDetail — the live step list (KT-2359)', () => {
     expect(container.textContent).not.toContain('wf.liveStep.exec');
   });
 });
+
+describe('RunDetail — interrupted history', () => {
+  it('explains a retained failure without expanding an empty step', () => {
+    const last = { ...result('review_each', 'Interrupted'), terminal_stop: 'Worktree missing.' };
+    const history = { ...run([last]), status: 'Failed' as const };
+    const { getByTestId, container } = render(<RunDetail run={history} onDelete={() => {}} />);
+    const note = getByTestId('wf-terminal-stop');
+    expect(note).toHaveTextContent('review_each');
+    expect(note).toHaveTextContent('Worktree missing.');
+    expect(container.querySelector('.wf-live-step-status')).toBeNull();
+  });
+
+  it('explains an expired resume window before opening the technical details', () => {
+    const last = { ...result('check', 'Interrupted'),
+      terminal_stop: 'Settled by run retention: interrupted and never resumed; nobody resumed it within the interrupted-run lifetime (server.interrupted_worktree_ttl_days).' };
+    const history = { ...run([last]), status: 'Failed' as const };
+    const { getByTestId } = render(<RunDetail run={history} onDelete={() => {}} />);
+    const note = getByTestId('wf-terminal-stop');
+    expect(note).toHaveTextContent('wf.run.resumeExpired');
+    expect(note.querySelector('details')).toHaveTextContent(last.terminal_stop);
+  });
+
+  it('distinguishes an interrupted run from a permanent failure', () => {
+    const history = { ...run([result('review_each', 'Interrupted')]), status: 'Interrupted' as const };
+    const { getByTestId } = render(<RunDetail run={history} onDelete={() => {}} />);
+    expect(getByTestId('wf-terminal-stop')).toHaveTextContent('wf.run.interruption');
+  });
+});

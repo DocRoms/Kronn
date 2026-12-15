@@ -181,7 +181,7 @@ and free sizes, the ten workflows storing the most (`octet_length` reads record
 headers, no payload), the uncompacted runs grouped by what holds them
 (`not_finished`, `rated`, `worktree`, `parent_resumable`,
 `referenced:<table>.<column>`, `scheduled_window`, `manual_window`), the policy
-and the progress. `[src: file: backend/src/db/run_retention.rs:453-455#retention_holds]`
+and the progress. `[src: file: backend/src/db/run_retention.rs:458-460#retention_holds]`
 
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
@@ -233,7 +233,7 @@ The response leaves `output` empty and puts masked, display-only text in
 `output_preview`. Treat this as a failed read, preserve the previous state
 and report the run and step. An empty preview says nothing about whether
 an issue changed. Older no-op cuts are recognised on read.
-[src: file: backend/src/workflows/run_effect.rs:215-256#prepare_detail]
+[src: file: backend/src/workflows/run_effect.rs:237-279#prepare_detail]
 
 For recent no-op runs a shared memory buffer can serve the complete
 masked result for up to 120 seconds after classification. It holds at most
@@ -243,7 +243,7 @@ SQLite keeps only the first 2,000 characters per shortened step. Historical
 previews cannot be expanded. The MCP tool `workflow_run_get` also applies
 its own 1,500-character display budget and uses the same preview fields.
 [src: file: backend/src/state/recent_run_outputs.rs:8-9#MAX_BYTES]
-[src: file: backend/src/workflows/run_effect.rs:259-287#record]
+[src: file: backend/src/workflows/run_effect.rs:282-310#record]
 [src: file: backend/scripts/disc-introspection-mcp.py:8693-8712#output_truncated]
 
 ### Measured on a generated base

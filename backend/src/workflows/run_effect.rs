@@ -210,9 +210,32 @@ pub fn store(conn: &Connection, run_id: &str, outcome: WorkflowRunOutcome) -> Re
     Ok(changed > 0)
 }
 
+/// The engine needs its Running cursor to retry the interrupted
+/// step. Project it only on replies, including runs settled by older versions.
+pub fn prepare_history(run: &mut WorkflowRun) {
+    for step in &mut run.step_results {
+        if run.status.is_terminal() && !step.status.is_terminal() {
+            step.status = RunStatus::Interrupted;
+            if run.status == RunStatus::Interrupted && step.terminal_stop.is_none() {
+                step.terminal_stop = Some(
+                    "Kronn restarted before this step recorded a result. Its effects are unconfirmed.".into(),
+                );
+            }
+        }
+        if let Some(reason) = &mut step.terminal_stop {
+            if let crate::core::stored_redaction::Masked::Changed(masked) =
+                crate::core::stored_redaction::redact_memoized(reason)
+            {
+                *reason = masked.to_string();
+            }
+        }
+    }
+}
+
 /// The run-detail contract is all or nothing. Never give a caller an
 /// envelope prefix in the same field as a complete step result.
 pub fn prepare_detail(state: &AppState, run: &mut WorkflowRun) {
+    prepare_history(run);
     let no_op = run.outcome == Some(WorkflowRunOutcome::NoOp);
     for (index, step) in run.step_results.iter_mut().enumerate() {
         // Old databases predate the boolean. Recognise only the exact old

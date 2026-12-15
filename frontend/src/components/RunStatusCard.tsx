@@ -287,7 +287,9 @@ export function RunStatusCard({ model: initialModel, runId, workflowStepCount, c
                     {stepIcon(step.status, t('run.status.routed'))}
                     <span className="run-status-card-step-name">{step.name}</span>
                     {kindLabel && <span className="run-status-card-step-kind">{kindLabel}</span>}
-                    {step.durationMs != null && (
+                    {step.status === 'Interrupted' ? (
+                      <span className="run-status-card-step-kind">{t('run.status.interrupted')}</span>
+                    ) : step.durationMs != null && (
                       <span className="run-status-card-step-duration">{formatDurationCompact(step.durationMs)}</span>
                     )}
                   </li>

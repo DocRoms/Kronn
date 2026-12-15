@@ -234,6 +234,8 @@ pub async fn workflow_trigger(
 
 #[derive(Debug, Serialize)]
 pub struct StepResultSummary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_stop: Option<String>,
     pub step_name: String,
     pub status: String,
     pub started_at: Option<chrono::DateTime<Utc>>,
@@ -378,6 +380,7 @@ pub async fn workflow_run_status(
         ))
     };
 
+    crate::workflows::run_effect::prepare_history(&mut run);
     let in_flight = run
         .step_results
         .last()
@@ -401,6 +404,7 @@ pub async fn workflow_run_status(
         .map(|(s, output_excerpt)| {
             let (tokens_used, tokens_status) = step_tokens_measurement(s);
             StepResultSummary {
+                terminal_stop: s.terminal_stop.clone(),
                 step_name: s.step_name.clone(),
                 status: format!("{:?}", s.status),
                 started_at: s.started_at,

@@ -116,6 +116,17 @@ describe('RunStatusCard', () => {
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '2');
   });
 
+  it('labels an interrupted step instead of showing the placeholder duration', () => {
+    const run = sharedRun({
+      kind: 'workflow', status: 'failed',
+      result: { steps: [{ step_name: 'publish', status: 'Interrupted', duration_ms: 0 }] },
+    });
+    render(<RunStatusCard model={sharedRunStatusCardModel(run)} />);
+    const row = screen.getByRole('listitem');
+    expect(row).toHaveTextContent('run.status.interrupted');
+    expect(row.querySelector('.run-status-card-step-duration')).toBeNull();
+  });
+
   it('renders only measured workflow progress and duration', () => {
     const model = workflowRunStatusCardModel({
       id: 'run-1',
