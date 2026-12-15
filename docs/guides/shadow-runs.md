@@ -31,15 +31,15 @@ Each shadow has:
 - **an id and a label**: the id is a short slug (`qwen-local`, `v3.10.1`),
   unique in the step; the label is what the comparison shows; `enabled: false`
   keeps a shadow saved without running it;
-  [src: file: backend/src/models/workflows.rs:265-272#StepShadow]
+  [src: file: backend/src/models/workflows.rs:285-292#StepShadow]
 - **what it changes**, all optional, one level or several:
   - **an agent and a model** (`agent`): a local Ollama, a LiteLLM proxy or
     another hosted model, with its `model`, its `reasoning_effort` and, for a
     custom HTTP agent, its `connection_id`;
-    [src: file: backend/src/models/workflows.rs:203-207#ShadowAgent]
+    [src: file: backend/src/models/workflows.rs:223-227#ShadowAgent]
   - **a prompt**: another Quick Prompt (optionally a version of it) or a prompt
     written in the shadow;
-    [src: file: backend/src/models/workflows.rs:222-226#ShadowPrompt]
+    [src: file: backend/src/models/workflows.rs:242-246#ShadowPrompt]
   - **skills**: `skills` swaps a skill by its base id (`custom-x` →
     `custom-x@3`), or drops it with an empty replacement, to measure what a
     skill brings; `quick_prompt_versions` loads a version of a Quick Prompt;
@@ -48,7 +48,7 @@ Each shadow has:
   (one run in N gets the shadow, to bound the cost);
   [src: file: backend/src/workflows/shadow.rs:460-462#is_sampled]
 - **a budget**: `max_tokens`, `max_duration_secs`, `max_cost_usd`.
-  [src: file: backend/src/models/workflows.rs:238-242#ShadowBudget]
+  [src: file: backend/src/models/workflows.rs:258-262#ShadowBudget]
 
 A shadow that changes nothing is **identical** to its step. It re-runs the same
 agent on the same input, to show how many different outputs that agent gives.
@@ -68,7 +68,7 @@ A comparison means something only if the step loads a known version.
 - **Quick Prompts.** An Agent step linked to a Quick Prompt has a version
   picker next to it (`quick_prompt_version`); unset, the step follows the
   latest version.
-  [src: file: backend/src/models/workflows.rs:938#quick_prompt_version]
+  [src: file: backend/src/models/workflows.rs:958#quick_prompt_version]
 
 ## Set up the shadows of a step
 
@@ -84,11 +84,11 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:3119#AGENT_SHADOW_REFUSAL]
-[src: file: backend/src/workflows/shadow.rs:1133-1135#keep_stored_shadows]
+[src: file: backend/src/api/workflows.rs:3468#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/workflows/shadow.rs:1135-1137#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
-[src: file: backend/src/workflows/shadow.rs:978-980#validate]
+[src: file: backend/src/workflows/shadow.rs:980-982#validate]
 An Artifact's **Quick Prompts and skills** panel also adds a shadow that tests a
 version on a step, changes the version a shadow tests, and removes a shadow.
 
@@ -100,7 +100,7 @@ local model. The budget caps it.
 Mark every step that posts, sends or writes outside Kronn (a message, a ticket,
 an API call) with **Acts outside Kronn**, under the step's advanced settings.
 That is the step's `external_effect` flag.
-[src: file: backend/src/models/workflows.rs:845#external_effect]
+[src: file: backend/src/models/workflows.rs:865#external_effect]
 
 A shadow never runs such a step, and never a Gate: saving refuses shadows on
 them, and one saved by hand is recorded as *skipped* instead of run. A later step
@@ -143,7 +143,7 @@ outputs with the run's.
 
 Open a run: for each step that ran shadows, the run view shows the main
 execution beside its shadows.
-[src: file: backend/src/workflows/shadow.rs:1410-1412#comparisons]
+[src: file: backend/src/workflows/shadow.rs:1412-1414#comparisons]
 `GET /api/workflows/{id}/runs/{run_id}/step-shadows` returns the same data.
 
 - **a header per execution** says what differs from the others (agent, model,
@@ -230,7 +230,7 @@ not tool calling.
   marked as an agent is refused, and the routes are absent from the bridge
   tokens.
   [src: file: backend/src/db/sql/302_step_execution_artifacts.sql:12-24#step_execution_artifacts]
-  [src: file: backend/src/api/step_artifacts.rs:327-342#make_route]
+  [src: file: backend/src/api/step_artifacts.rs:361-376#make_route]
 
 The HTML is copied from the output with no dataset, through the redaction pass an
 agent's message gets when a discussion stores it (`redact_agent_output`), not the
@@ -239,9 +239,9 @@ word (`ball.spin = 0.4;`, `const secret = false;`) and a link's query string
 stay as written, and an Artifact made from an execution holds what one made from
 a discussion preview holds. The Artifact shows what the execution wrote at that
 time.
-[src: file: backend/src/api/step_artifacts.rs:199-206#redact_agent_output]
-[src: file: backend/src/core/redact.rs:4162-4211#redact_agent_output]
-[src: file: backend/src/db/discussions.rs:2911-2917#mask_agent_output]
+[src: file: backend/src/api/step_artifacts.rs:200-208#redact_agent_output_ahead]
+[src: file: backend/src/core/redact.rs:4559-4608#redact_agent_output]
+[src: file: backend/src/db/discussions.rs:3258-3267#mask_agent_output]
 It lives in the
 Artifact library like any other, in a folder of its run (see
 [the Artifacts architecture](../architecture/live-pages.md#run-folders-kt-1990)).
@@ -255,7 +255,7 @@ workflow delete, shown on one line of the workflow card, counts them in the
 same short sentence as its runs.
 Deleting one Artifact only removes its link: the run view offers the button
 again. Run retention never trims nor deletes a run that has such an Artifact.
-[src: file: backend/src/db/workflows.rs:2775-2782#delete_run]
+[src: file: backend/src/db/workflows.rs:2794-2801#delete_run]
 [src: file: backend/src/db/run_retention.rs:56#step_execution_artifacts]
 [src: file: frontend/src/lib/stepArtifacts.ts:92-101#artifactsSentence]
 [src: file: frontend/src/lib/stepArtifacts.ts:118-124#workflowDeleteImpact]
@@ -337,7 +337,7 @@ the workflow card and the token statistics show the same tokens, steps plus
 shadows (KT-1957): each run stores what its shadows spent, recounted whenever
 one of them finishes. The MCP status and wait answers keep the steps' tokens,
 next to the steps they list.
-[src: file: frontend/src/lib/shadowRuns.ts:387-392#mergeTally]
+[src: file: frontend/src/lib/shadowRuns.ts:376-381#mergeTally]
 
 ## Show the shadows on an Artifact
 
@@ -402,7 +402,7 @@ and the identical one beside the step's own agent.
 An Artifact shows, in its **Quick Prompts and skills** panel, every Quick Prompt and
 skill used by the workflows behind it, step by step, with the version each step
 loads and the one each of its shadows tests.
-[src: file: backend/src/db/live_pages.rs:2244-2266#list_live_page_resources]
+[src: file: backend/src/db/live_pages.rs:2257-2279#list_live_page_resources]
 **Promote** hands the version a shadow tested to its step in one click:
 
 - a skill: the step now loads the tested version, pinned (a skill the shadow
@@ -412,8 +412,8 @@ loads and the one each of its shadows tests.
 
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
-[src: file: backend/src/workflows/shadow.rs:1195#promote]
-[src: file: backend/src/api/workflows.rs:3040-3044#promote_shadow]
+[src: file: backend/src/workflows/shadow.rs:1197#promote]
+[src: file: backend/src/api/workflows.rs:3389-3393#promote_shadow]
 
 ## From the workflow-level shadow
 
@@ -424,9 +424,9 @@ of a flat shadow is named `shadow`, a lane keeps its id, label, projects,
 sampling, skills, prompt and budget, and an agent set for a named step goes to
 that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
-[src: file: backend/src/workflows/shadow.rs:1457#legacy_shadow_to_steps]
-[src: file: backend/src/workflows/shadow.rs:1457#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:3128-3131#split_shadows]
+[src: file: backend/src/workflows/shadow.rs:1459#legacy_shadow_to_steps]
+[src: file: backend/src/workflows/shadow.rs:1459#migrate_workflow_shadows]
+[src: file: backend/src/db/workflows.rs:3147-3150#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

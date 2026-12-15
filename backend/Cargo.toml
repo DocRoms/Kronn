@@ -2,7 +2,7 @@
 name = "kronn"
 version.workspace = true
 edition = "2021"
-description = "Self-hosted AI dev workflow control plane"
+description = "Self-hosted agentic engineering platform"
 license = "AGPL-3.0-only"
 # Integration tests are modules of one binary (tests/it.rs): one link of the
 # library instead of one per file.
