@@ -291,7 +291,7 @@ cmd_start_dev() {
     # accepts.
     KRONN_DEV_BACKEND_FAILURE_FILE="${TMPDIR:-/tmp}/kronn-dev-backend-failure-$$"
     export KRONN_DEV_BACKEND_FAILURE_FILE
-    rm -f "$KRONN_DEV_BACKEND_FAILURE_FILE"
+    rm -f "$KRONN_DEV_BACKEND_FAILURE_FILE" "$KRONN_DEV_BACKEND_FAILURE_FILE.build"
     ( cd "$KRONN_DIR" && make dev-backend ) &
     # NOT `local`: the EXIT trap fires AFTER this function returns, so a local
     # would be out of scope there → `set -u` "unbound variable" (the bug this
@@ -316,7 +316,8 @@ cmd_start_dev() {
         "http://localhost:3140/api/health" \
         "$KRONN_DEV_BACKEND_PID" \
         "${KRONN_DEV_READY_ATTEMPTS:-300}" \
-        "${KRONN_DEV_READY_INTERVAL:-1}"; then
+        "${KRONN_DEV_READY_INTERVAL:-1}" \
+        "$KRONN_DEV_BACKEND_FAILURE_FILE.build"; then
         success "Backend ready — starting the UI."
     else
         readiness_status=$?

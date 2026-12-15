@@ -22,6 +22,13 @@ stack, not to start a task. Content verbatim.
   The launcher shares a session-specific phase with Vite, so the bell can
   explain the transition even while the backend is offline.
   [src: file: scripts/dev-backend-supervisor.sh:140-175#dev_backend_build_phase]
+- During native startup, a rebuilt backend can replace the previous binary
+  before the first health check succeeds. The launcher gives the replacement
+  a fresh readiness window once. This keeps compilation time from cutting
+  short worktree recovery and MCP synchronization. A stuck restart still
+  times out, and an exited watcher still ends the wait immediately.
+  [src: file: kronn:315-320#wait_for_process_http_ready]
+  [src: file: lib/ui.sh:398-423#restarting]
 - Native hot reload waits for the replacement backend with the same policy as
   initial startup: `KRONN_DEV_READY_ATTEMPTS` probes (default 300), separated by
   `KRONN_DEV_READY_INTERVAL` seconds (default 1). Each HTTP probe has a one-second

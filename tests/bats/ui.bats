@@ -1098,3 +1098,29 @@ EOF
     assert_success
     assert_output ""
 }
+
+@test "wait_for_process_http_ready: a rebuilt backend gets its own startup window" {
+    local phase_file="$BATS_TEST_TMPDIR/startup.build"
+    printf 'building\n' >"$phase_file"
+    calls=0
+    curl() {
+        calls=$((calls + 1))
+        if (( calls == 2 )); then printf 'restarting\n' >"$phase_file"; fi
+        (( calls == 5 ))
+    }
+    kill() { return 0; }
+    sleep() { :; }
+    run wait_for_process_http_ready "http://localhost:3140/api/health" 123 3 0 "$phase_file"
+    assert_success
+}
+
+@test "wait_for_process_http_ready: restarting cannot keep a stuck backend alive forever" {
+    local phase_file="$BATS_TEST_TMPDIR/startup.build"
+    printf 'restarting\n' >"$phase_file"
+    curl() { echo probe; return 7; }
+    kill() { return 0; }
+    sleep() { :; }
+    run wait_for_process_http_ready "http://localhost:3140/api/health" 123 3 0 "$phase_file"
+    assert_failure 1
+    [[ "$output" == $'probe\nprobe\nprobe\nprobe' ]]
+}

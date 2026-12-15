@@ -397,7 +397,7 @@ dev_backend_watcher_pattern() {
 # `attempts` and `interval` are injectable so shell tests finish instantly.
 wait_for_process_http_ready() {
     local url="${1:-}" child_pid="${2:-}" attempts="${3:-300}" interval="${4:-1}"
-    local attempt=0
+    local attempt=0 build_file="${5:-}" phase=""
 
     [[ -n "$url" && -n "$child_pid" ]] || return 2
     [[ "$attempts" =~ ^[1-9][0-9]*$ ]] || attempts=300
@@ -411,6 +411,13 @@ wait_for_process_http_ready() {
             return 2
         fi
         attempt=$((attempt + 1))
+        # Only the outer launcher observes the initial swap. The new binary
+        # can take a full startup window to reconcile worktrees before bind.
+        if [[ -n "$build_file" && -f "$build_file" ]] &&
+            IFS= read -r phase 2>/dev/null <"$build_file" && [[ "$phase" == restarting ]]; then
+            attempt=0
+            build_file=""
+        fi
         sleep "$interval"
     done
 
