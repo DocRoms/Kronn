@@ -93,6 +93,29 @@ describe('RunStatusCard', () => {
     else delete (globalThis as any).IntersectionObserver;
   });
 
+  it('keeps the planned workflow total when a live refresh only knows started steps', async () => {
+    const run = sharedRun({
+      kind: 'workflow',
+      result: { progress: { completed: 1, total: 2, current_label: 'check' } },
+    });
+    vi.mocked(runsApi.get).mockResolvedValue(run);
+    render(<RunStatusCard model={sharedRunStatusCardModel(run)} runId={run.id} workflowStepCount={3} />);
+    act(() => MockIntersectionObserver.instances[0].setIntersecting(true));
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalled());
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '3');
+    expect(screen.getByText('check')).toBeInTheDocument();
+  });
+
+  it('keeps recorded totals for finished runs even if the workflow has grown', () => {
+    const run = sharedRun({
+      kind: 'workflow', status: 'success',
+      result: { progress: { completed: 2, total: 2 } },
+    });
+    render(<RunStatusCard model={sharedRunStatusCardModel(run)} workflowStepCount={3} />);
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '2');
+  });
+
   it('renders only measured workflow progress and duration', () => {
     const model = workflowRunStatusCardModel({
       id: 'run-1',

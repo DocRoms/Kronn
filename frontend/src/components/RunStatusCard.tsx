@@ -98,9 +98,10 @@ function resultText(result: unknown): { text: string; truncated: boolean } | nul
     : { text, truncated: false };
 }
 
-export function RunStatusCard({ model: initialModel, runId, compact = false, hideRunLink = false }: {
+export function RunStatusCard({ model: initialModel, runId, workflowStepCount, compact = false, hideRunLink = false }: {
   model?: RunStatusCardModel;
   runId?: string;
+  workflowStepCount?: number;
   compact?: boolean;
   /** Suppress the "open the run" link. A caller that already offers a better
    *  destination (the media bubble opens the asset itself) must be able to hide
@@ -193,7 +194,12 @@ export function RunStatusCard({ model: initialModel, runId, compact = false, hid
   if (!model) return <section ref={rootRef} className="run-status-card" data-testid="run-status-card"><span>{t('run.freshness.unavailable')}</span></section>;
 
   const duration = measuredDuration(model, now);
-  const progress = model.progress;
+  // Shared runs only count steps already started. Use the visible plan
+  // during execution, but never rewrite history or undercount loop iterations.
+  const progress = model.kind === 'workflow' && (active || model.status === 'quota')
+    && model.progress && workflowStepCount && workflowStepCount > model.progress.total
+    ? { ...model.progress, total: workflowStepCount }
+    : model.progress;
   // Media details only when the run actually carries them: a malformed or
   // absent result degrades to none, never to zeros.
   const media = model.kind === 'media' ? mediaRunDetails(model.result) : null;

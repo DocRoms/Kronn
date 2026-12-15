@@ -2484,7 +2484,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   )}
 
                   {isPending && (
-                    <span className="text-2xs" style={{ color: 'var(--kr-border-medium)' }}>
+                    <span className="text-2xs text-secondary">
                       {t('wf.pending')}
                     </span>
                   )}
@@ -2623,7 +2623,11 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         // "📋 N conversations" chip pointing to the discussions tab.
         const childBatch = batchByParentRunId.get(run.id);
         return (<>
-            <RunStatusCard runId={run.id} model={workflowRunStatusCardModel(run)} />
+            <RunStatusCard
+              runId={run.id}
+              model={workflowRunStatusCardModel(run)}
+              workflowStepCount={workflow.steps.length}
+            />
             <WithStepShadows workflowId={workflow.id} runId={run.id} runStatus={run.status}>{shadowSteps => (<>
             <LoadedRunDetail
               run={run}

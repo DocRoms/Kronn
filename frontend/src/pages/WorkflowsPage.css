@@ -1093,19 +1093,18 @@
 
 .wf-live-step-name[data-state="current"] {
   font-weight: 600;
-  color: var(--kr-text-on-dark);
+  color: var(--kr-text-primary);
 }
 
 .wf-live-step-name[data-state="pending"] {
   font-weight: 500;
-  color: var(--kr-text-ghost);
+  color: var(--kr-text-secondary);
 }
 
 .wf-live-step-in-progress {
   font-size: var(--kr-fs-2xs);
   color: var(--kr-cyan);
   font-weight: 600;
-  animation: pulse 1.5s ease-in-out infinite;
 }
 
 /* ── Live run finished banner ──────────────────────────── */
