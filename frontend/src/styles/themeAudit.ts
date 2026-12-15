@@ -9,7 +9,7 @@ export type Source = { file: string; text: string };
 export type Finding = { file: string; line: number; detail: string };
 
 import { DARK_THEMES } from './darkThemes.ts';
-
+import { BREAKPOINTS, CONTAINER_BREAKPOINTS } from './designTokens.ts';
 export { DARK_THEMES };
 
 /** Opaque surface ramp the text roles sit on. */
@@ -368,9 +368,9 @@ export type OffScaleKind = 'font-size' | 'radius' | 'colour' | 'breakpoint';
 export const OFF_SCALE_KINDS: readonly OffScaleKind[] = ['font-size', 'radius', 'colour', 'breakpoint'];
 export type OffScaleFinding = Finding & { kind: OffScaleKind };
 
-/** `BREAKPOINTS` of designTokens.ts in px (the test holds them equal): a
- *  stylesheet writes `@media (max-width: <bp - 1>px)` or `(min-width: <bp>px)`. */
-export const BREAKPOINT_PX: readonly number[] = [640, 768, 900];
+/** Container queries also support compact layouts inside wide windows. */
+export const BREAKPOINT_PX: readonly number[] = Object.values(BREAKPOINTS);
+const CONTAINER_PX: readonly number[] = [...BREAKPOINT_PX, ...Object.values(CONTAINER_BREAKPOINTS)];
 
 /** A font size on the scale: a `--kr-type-*` (or legacy `--kr-fs-*`) token,
  *  or a keyword that keeps the parent's size. */
@@ -496,8 +496,9 @@ export function offScaleValues(file: string, css: string): OffScaleFinding[] {
   const text = stripComments(css);
   for (const query of text.matchAll(/@(?:media|container)[^{]*/g)) {
     const at = query[0].startsWith('@media') ? '@media' : '@container';
+    const widths = at === '@container' ? CONTAINER_PX : BREAKPOINT_PX;
     for (const w of queryWidths(query[0])) {
-      if (!BREAKPOINT_PX.includes(w.bp)) {
+      if (!widths.includes(w.bp)) {
         findings.push({
           file, kind: 'breakpoint', line: lineOf(text, (query.index ?? 0) + w.index),
           detail: `${at} ${w.feature.replace(/\s+/g, ' ')}`,

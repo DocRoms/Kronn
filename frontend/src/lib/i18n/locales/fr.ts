@@ -4749,6 +4749,7 @@ const fr: TranslationDict = {
   'designSystem.use.radius-control': 'Boutons, champs, puces.',
   'designSystem.use.radius-surface': 'Cartes, panneaux, popovers.',
   'designSystem.use.radius-overlay': 'Dialogues et tiroirs.',
+  'designSystem.use.bp-compact': 'Dans un en-tête étroit, le bouclier et les demandes en attente restent visibles.',
   'designSystem.use.bp-sm': 'Téléphone : une seule colonne.',
   'designSystem.use.bp-md': 'Fenêtre étroite : les panneaux latéraux s’empilent.',
   'designSystem.use.bp-lg': 'Portable : la liste et le détail ne sont plus côte à côte.',

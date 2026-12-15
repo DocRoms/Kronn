@@ -259,7 +259,7 @@ project path never reuses that identifier.
   saved message without launching an agent.
   [src: file: frontend/src/components/NewDiscussionForm.tsx:1380-1408#new-disc-access]
   [src: file: frontend/src/components/AccessLevel.tsx:384-410#NewRoomAccessGate]
-  [src: file: frontend/src/pages/DiscussionsPage.tsx:2579-2607#launchNewDiscussion]
+  [src: file: frontend/src/pages/DiscussionsPage.tsx:2572-2600#launchNewDiscussion]
 - **Activity per response.** Live logs belong to the stream that started
   them. Saved calls link to their agent message. For older traces linked to a
   user prompt, the history attaches them only when that prompt has one

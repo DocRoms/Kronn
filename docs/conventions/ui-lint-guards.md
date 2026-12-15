@@ -35,7 +35,7 @@ See also [design-tokens.md](design-tokens.md) for the scales and
 `[src: file: frontend/scripts/eslint-ui-guards.mjs:392#noForeignPageStylesheet]`
 `[src: file: frontend/scripts/eslint-ui-guards.mjs:457#noOffScaleStyle]`
 `[src: file: frontend/src/styles/themeAudit.ts:434#RADIUS_PROP]`
-`[src: file: frontend/src/styles/themeAudit.ts:573#checkBaseline]`
+`[src: file: frontend/src/styles/themeAudit.ts:574#checkBaseline]`
 `[src: file: frontend/eslint.config.js:22]`
 
 ## How a baseline moves
@@ -114,7 +114,7 @@ See also [design-tokens.md](design-tokens.md) for the scales and
   nested rule on its own. A width in range syntax counts as its breakpoint:
   `width <= N` as `max-width: N` (N + 1), `width < N` and `width >= N` as N,
   `width > N` as N + 1, `N < width` turned around; an `@container` width is held
-  to the same breakpoints as an `@media` one.
+  to the same breakpoints as an `@media` one plus the compact container token (260 px).
   `[src: file: frontend/src/styles/themeAudit.ts:478-481#fontShorthandSize]`
   `[src: file: frontend/src/styles/themeAudit.ts:83#cssRules]`
   `[src: file: frontend/src/styles/themeAudit.ts:458-460#queryWidths]`

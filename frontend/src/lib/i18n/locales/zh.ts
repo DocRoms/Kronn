@@ -4708,6 +4708,7 @@ const zh: TranslationDict = {
   "designSystem.use.radius-control": "按钮、输入框、标签。",
   "designSystem.use.radius-surface": "卡片、面板、弹出层。",
   "designSystem.use.radius-overlay": "对话框和抽屉。",
+  "designSystem.use.bp-compact": "窄标题栏中仍显示盾牌和待处理的请求。",
   "designSystem.use.bp-sm": "手机：单列。",
   "designSystem.use.bp-md": "窄窗口：侧边面板堆叠。",
   "designSystem.use.bp-lg": "笔记本：列表与详情不再并排。",

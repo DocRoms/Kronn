@@ -4739,6 +4739,7 @@ const en: TranslationDict = {
   'designSystem.use.radius-control': 'Buttons, inputs, chips.',
   'designSystem.use.radius-surface': 'Cards, panels, popovers.',
   'designSystem.use.radius-overlay': 'Dialogs and drawers.',
+  'designSystem.use.bp-compact': 'Narrow header containers keep the shield and pending requests visible.',
   'designSystem.use.bp-sm': 'Phone: a single column.',
   'designSystem.use.bp-md': 'Narrow window: side panels stack.',
   'designSystem.use.bp-lg': 'Laptop: list and detail no longer sit side by side.',

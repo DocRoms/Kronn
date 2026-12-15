@@ -224,7 +224,7 @@
       "breakpoint": 1
     },
     "components/TechDebt.css": {
-      "radius": 8,
+      "radius": 7,
       "breakpoint": 1
     },
     "components/TrustLevel.css": {
@@ -302,7 +302,7 @@
       "breakpoint": 11
     },
     "pages/SetupWizard.css": {
-      "font-size": 4,
+      "font-size": 3,
       "radius": 3
     },
     "pages/StandaloneDiscussionMosaic.css": {

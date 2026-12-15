@@ -52,17 +52,17 @@ container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:6079-6082#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5391-5393#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3702-3712#apply]
-[src: file: backend/src/agents/runner.rs:16074-16083#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16349-16351#CLAUDE_CODE_BUBBLEWRAP]
-[src: file: backend/src/acp/codex_adapter.rs:557-571#worker_args]
+[src: file: backend/src/agents/runner.rs:16125-16134#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16395-16399#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/acp/codex_adapter.rs:573-593#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
 `-c projects={...}` inline table containing the working directory and, when
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:15898-15917#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16087-16099#is_codex]
+[src: file: backend/src/agents/runner.rs:15949-15968#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16138-16150#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -483,7 +483,7 @@ aliases, duplicate aliases and path escaping.
 [src: file: backend/tests/adapter_worker_policy.rs:193-223#trust_overrides]
 [src: file: backend/tests/adapter_worker_policy.rs:226-316#config_keys]
 [src: file: backend/src/agents/runner_test_tests_up.rs:12977-13038#codex_project_trust_override_preserves_paths_and_host_alias]
-[src: file: backend/src/acp/codex_adapter.rs:590-602#codex_project_mcp_override]
+[src: file: backend/src/acp/codex_adapter.rs:207-219#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations
 and OS sandbox privileges:

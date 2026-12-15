@@ -4739,6 +4739,7 @@ const es: TranslationDict = {
   'designSystem.use.radius-control': 'Botones, campos, chips.',
   'designSystem.use.radius-surface': 'Tarjetas, paneles, popovers.',
   'designSystem.use.radius-overlay': 'Diálogos y cajones.',
+  'designSystem.use.bp-compact': 'En cabeceras estrechas siguen visibles el escudo y las solicitudes pendientes.',
   'designSystem.use.bp-sm': 'Teléfono: una sola columna.',
   'designSystem.use.bp-md': 'Ventana estrecha: los paneles laterales se apilan.',
   'designSystem.use.bp-lg': 'Portátil: la lista y el detalle dejan de estar lado a lado.',

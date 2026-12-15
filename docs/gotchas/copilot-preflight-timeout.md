@@ -24,7 +24,7 @@ and spawn errors are covered separately. The timer budget still includes
 spawning; this does not alter account classification, authentication or worker
 reassignment policy.
 [src: file: backend/src/agents/runner.rs:14756-14805#wait_copilot_preflight_child_with_timeout]
-[src: file: backend/src/agents/runner.rs:14723-14754#run_copilot_task_worker_preflight_with_timeout]
+[src: file: backend/src/agents/runner.rs:14774-14805#run_copilot_task_worker_preflight_with_timeout]
 [src: file: backend/src/agents/runner_test_tests_up.rs:12130-12166#copilot_preflight_capture_keeps_stdout_stderr_and_spawn_failure]
 [Tokio Child lifecycle](https://docs.rs/tokio/latest/tokio/process/struct.Child.html#method.kill)
 

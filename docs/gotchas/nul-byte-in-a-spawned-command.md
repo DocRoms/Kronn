@@ -4,7 +4,7 @@
 data` and names nothing. Four carriers produce that identical error — the
 program name, any argument, any environment entry, and the working directory —
 and Kronn's pre-spawn check examines all four.
-[src: file: backend/src/agents/runner.rs:15691-15739#nul_byte_offender]
+[src: file: backend/src/agents/runner.rs:15742-15790#nul_byte_offender]
 
 A `\0` is valid UTF-8, so `read_to_string` carries one out of a file without a
 word. Any value Kronn reads from disk or decrypts can therefore reach a command
@@ -19,7 +19,7 @@ into a C string, it substitutes the literal `<string-with-nul>`. Only
 
 A byte scan alone — the obvious implementation — therefore detects the
 environment case and stays blind to the other three, with nothing to signal it.
-Both checks are needed. [src: file: backend/src/agents/runner.rs:15667-15676#NUL_BEARING_PLACEHOLDER]
+Both checks are needed. [src: file: backend/src/agents/runner.rs:15718-15727#NUL_BEARING_PLACEHOLDER]
 
 A test pins that library behaviour, so a future Rust release that stops
 substituting the placeholder fails there instead of quietly blinding the
@@ -39,7 +39,7 @@ Such a failure is deterministic, so deferring it only repeats it. It was
 classified as a runtime outage and replayed every 30 seconds — 282 identical
 attempts in one report, diagnosing nothing. It is now a hard preflight failure
 that surfaces in the discussion.
-[src: file: backend/src/api/discussions/streaming.rs:1735-1775#agent_start_failure_outcome]
+[src: file: backend/src/api/discussions/streaming.rs:1776-1816#agent_start_failure_outcome]
 [src: url: https://github.com/DocRoms/Kronn/issues/201]
 
 ## Attachment previews and legacy history (KT-633 / issue 208)
@@ -74,8 +74,8 @@ existing hard preflight refusal rather than being silently repaired.
 [src: file: backend/src/api/disc_prompts.rs:187-260#build_synthesis_prompt]
 [src: file: backend/src/api/disc_prompts.rs:387-398#build_agent_prompt]
 [src: file: backend/src/api/disc_prompts.rs:400-420#build_agent_delta_prompt]
-[src: file: backend/src/api/discussions/streaming.rs:3343#build_agent_delta_prompt]
-[src: file: backend/src/api/discussions/streaming.rs:4947#build_agent_prompt]
+[src: file: backend/src/api/discussions/streaming.rs:3384#build_agent_delta_prompt]
+[src: file: backend/src/api/discussions/streaming.rs:4988#build_agent_prompt]
 
 The new HTTP regressions use the real Router and SQLite with temporary config
 and files: upload preserves exact disk bytes, and export/import/re-export keeps

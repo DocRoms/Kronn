@@ -30,7 +30,7 @@ lots (KT-1880 to KT-1886); this lot only defines and shows them.
 | Text | `--kr-type-sm` … `--kr-type-2xl` (12, 13, 14, 16, 20 px) | rem on a 16 px root; 0.75rem is the floor |
 | Spacing | `--kr-space-1` … `--kr-space-8` | 4 px grid |
 | Radius | `--kr-radius-control`, `-surface`, `-overlay` | 4, 8, 12 px; a pill stays `--kr-radius-pill` |
-| Breakpoint | `--kr-bp-sm`, `-md`, `-lg` | 640, 768, 900 px (count below) |
+| Breakpoint | `--kr-bp-compact`, `-sm`, `-md`, `-lg` | 260 px for containers only, 640, 768, 900 px for containers and viewports |
 | Duration | `--kr-duration-fast`, `-base`, `-slow` | 120, 150, 300 ms |
 | Weight | `--kr-weight-regular` … `-bold` | 400–700, the faces `reset.css` loads |
 | Control height | `--kr-control-h-sm`, `-md`, `-touch`, `-lg` | 28, 34, 40, 44 px, used as `min-height`; `-touch` (KT-1880) is the least size of a control on a coarse pointer |
@@ -60,6 +60,7 @@ holds the same 4.5:1 as the added and removed text.
   a script uses `BREAKPOINTS`; `useIsMobile()` defaults to `BREAKPOINTS.md`.
   `[src: file: frontend/src/styles/designTokens.ts:147#BREAKPOINTS]`
   `[src: file: frontend/src/hooks/useMediaQuery.ts:5#useIsMobile]`
+- Below the 260 px compact container threshold, the discussion header keeps the shield and pending count visible. The button retains the full accessible name. This threshold depends on the space left for the header, even on a desktop. [src: file: frontend/src/components/AccessLevel.css:210-222]
 - **Why 640 / 768 / 900** (count of 2026-11-21, all `@media (max-width)`, no `min-width`; `useIsMobile` arguments): small widths — 640 px ×13 + `useIsMobile(641)` ×1, 560 ×11, 700 ×12, 720 ×6, 680 ×4; middle — 760 px ×15 and the `useIsMobile()` default 768 ×8 call sites + 767 px ×1; large — 900 px ×10 + `useIsMobile(900)` ×1, then 980/1050 ×2, `useIsMobile(1024/1100)` ×1.
   640 and 900 are the most used in their range. 760 and 768 are one threshold 8 px apart (24 uses); 768 is kept because the hook default can then read the token with no behaviour change, while 760 would leave CSS and JS split.
   This lot moves no screen: the 15 rules at 760 px and the 13 at 640 px move to `<bp - 1>px` with their screens (KT-1880 to KT-1886).

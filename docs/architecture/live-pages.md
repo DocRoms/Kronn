@@ -169,7 +169,7 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability/import.rs:1015-1018#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:28-36#ExportCitedDialog]
 [src: file: frontend/src/pages/PagesPage.tsx:312-316#artifactRebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:8787-8802#call_workflow_clone]
+[src: file: backend/scripts/disc-introspection-mcp.py:8793-8808#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:763-765#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1157-1159#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:96#setApprovedExecIds]
@@ -1130,8 +1130,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:10254-10289#_PAGE_ACTION_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10675#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10265-10300#_PAGE_ACTION_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10678#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:392-399#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1170,7 +1170,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:6853-6855#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:6857-6859#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are

@@ -207,7 +207,7 @@
   flex: 0 0 auto;
 }
 
-/* A narrow screen keeps the shield and the requests in the header; the
+/* Below --kr-bp-compact the header keeps the shield and the requests. The
    level stays in the button's name. */
 @container (width < 260px) {
   .kr-header-line > .access-chip .access-chip-text {
