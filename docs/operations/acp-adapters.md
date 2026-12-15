@@ -50,7 +50,7 @@ the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs:5912-5940#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4210-4228#task_worker_route_policy]
 [src: file: backend/src/agents/runner.rs:5267#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:16359-16369#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:16368-16378#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -74,11 +74,11 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:13965-13968#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:13974-13977#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:5887]
 [src: file: backend/src/agents/runner.rs:5991]
 [src: file: backend/src/api/discussions/streaming.rs:4859]
-[src: file: backend/src/agents/runner.rs:15659]
+[src: file: backend/src/agents/runner.rs:15668]
 [src: file: backend/src/acp/claude_adapter.rs:553]
 
 ## Packaged desktop bridge
@@ -106,7 +106,7 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:14589-14640#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:14598-14649#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
