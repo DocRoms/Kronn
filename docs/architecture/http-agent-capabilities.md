@@ -206,7 +206,7 @@ implementation detail:
   When other projects are granted, the HTTP prompt identifies the primary project as
   `.` and lists the additional grants separately. Full access still excludes the primary
   project's main checkout from an isolated discussion's additional roots
-  [src: file: backend/src/agents/room_reach.rs:702-763#http_room_access].
+  [src: file: backend/src/agents/room_reach.rs:728-794#http_room_access].
 - **Network**: `web_fetch` refuses private and loopback addresses before any request
   [src: file: backend/src/api/agent_workspace_tools.rs:426-454#check_fetch_url], times out at 20s
   [src: file: backend/src/api/agent_workspace_tools.rs:46-48#FETCH_TIMEOUT_SECS], and caps the body at 256 KB

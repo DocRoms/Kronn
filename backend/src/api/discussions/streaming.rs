@@ -4683,7 +4683,7 @@ pub(super) async fn make_agent_stream_inner(
         )
     });
     let own_confinement = own_access.as_ref().map(|access| access.confinement);
-    let mut every_project = own_access.is_some_and(|access| access.every_project);
+    let mut scope_access = own_access;
     // A project-less room has no checkout to confine, but its level still decides
     // whether the switch lifts it; a work dir over Kronn's data never is lifted.
     let mut levelless_full = None;
@@ -4756,7 +4756,7 @@ pub(super) async fn make_agent_stream_inner(
         None
     };
     let room_reach_plan = if let Some(room) = http_room_plan {
-        every_project = room.access.every_project;
+        scope_access = Some(room.access);
         room.plan
     } else if tool_free_judge || cli_task_worker_context.is_some() || disc.project_id.is_none() {
         crate::agents::room_reach::RoomReachPlan::default()
@@ -4768,7 +4768,7 @@ pub(super) async fn make_agent_stream_inner(
             .await
         {
             Ok(mut reach) => {
-                if every_project {
+                if scope_access.as_ref().is_some_and(|a| a.every_project) {
                     reach.use_full_project_access();
                 }
                 let work_dir =
@@ -4793,7 +4793,7 @@ pub(super) async fn make_agent_stream_inner(
             }
         }
     };
-    let room_scope_prompt = room_reach_plan.prompt_for_access(every_project);
+    let room_scope_prompt = room_reach_plan.prompt_for_access(scope_access.as_ref());
     let room_checkouts = room_reach_plan.checkouts();
     let mut room_access = access_level.map(|level| {
         crate::core::access_launch::discussion_access(

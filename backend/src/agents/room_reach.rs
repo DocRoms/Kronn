@@ -549,11 +549,25 @@ impl RoomReachPlan {
 
     #[cfg(test)]
     pub fn prompt(&self) -> String {
-        self.prompt_for_access(false)
+        self.prompt_for_access(None)
     }
 
     /// The agent's context block, using the same project reach as this launch.
-    pub fn prompt_for_access(&self, every_project: bool) -> String {
+    pub fn prompt_for_access(
+        &self,
+        access: Option<&crate::core::access::EffectiveAccess>,
+    ) -> String {
+        self.project_prompt(
+            access.is_some_and(|a| a.every_project),
+            access.map(|a| a.level),
+        )
+    }
+
+    fn project_prompt(
+        &self,
+        every_project: bool,
+        level: Option<crate::models::TrustLevel>,
+    ) -> String {
         if !every_project
             && self.granted.is_empty()
             && self.requestable.is_empty()
@@ -573,10 +587,22 @@ impl RoomReachPlan {
             );
         } else {
             out.push_str(
-                "This room works in its own project. A human decides which other registered \
-                 projects it reaches; the list below is read at every turn, so a grant or a \
-                 revoke applies from your next one.\n",
+                "This room works in its own project. For missing project access, call room_scope \
+                 before asking the human anything. A chat answer cannot grant access. \
+                 The list below is refreshed at each turn.\n",
             );
+        }
+        if !every_project {
+            match level {
+                Some(crate::models::TrustLevel::Trusted) => out.push_str(
+                    "This room is Trusted. To read another registered project, call room_scope \
+                     with access read directly. No prior confirmation is needed.\n",
+                ),
+                Some(crate::models::TrustLevel::Standard) => out.push_str(
+                    "This room is Standard. Request missing access through room_scope.\n",
+                ),
+                _ => {}
+            }
         }
         if self.native {
             out.push_str(if self.native_limited {
@@ -649,14 +675,14 @@ impl RoomReachPlan {
         out.push_str(
             "\nTo reach a project that is not granted, or for more than you have, call \
              `room_scope({project, access, reason})` with access `read`, `plan` (plan in Kronn's \
-             tools) or `code` (edit its checkout). A request grants nothing by itself: the \
-             human approves, narrows or declines it in Kronn's UI, unless this room's trust \
-             level grants it at once (the reply says so); an approved project applies from \
-             your next turn.\n\
-             If a read outside your working directories is refused, say which project it \
-             belongs to and which case applies: the project is granted but its files are not \
-             open to you in this run (say so); or it is not granted (call `room_scope`, then \
-             tell the human to approve it). Do not suggest `/add-dir`, editing \
+             tools) or `code` (edit its checkout). Trusted can grant read and plan \
+             immediately. Standard requires approval. Both require approval for code. \
+             Check the result. If granted_by_trust, use the grant as directed. For pending \
+             or already_pending, report the existing card once. Never send a separate \
+             `kronn-question` or retry a pending request.\n\
+             If a granted project is unavailable in this run, explain the launch limit. \
+             If the grant is missing, use the tool even for read access. \
+             Do not suggest `/add-dir`, editing \
              `docs/linked-repos.md` or any other CLI setting: Kronn opens a granted project, \
              and the grant is the only way.\n",
         );
@@ -781,11 +807,24 @@ mod tests {
             requestable: vec!["private-name".into()],
             ..Default::default()
         };
-        let prompt = plan.prompt_for_access(true);
+        use crate::models::TrustLevel;
+        let prompt = plan.project_prompt(true, Some(TrustLevel::Full));
         assert!(prompt.contains("full_access_projects"));
         assert!(!prompt.contains("private-name"));
         assert!(!prompt.contains("room_scope({project"));
-        assert!(plan.prompt().contains("room_scope({project"));
+        assert!(!prompt.contains("This room is Trusted"));
+        let trusted = plan.project_prompt(false, Some(TrustLevel::Trusted));
+        assert!(trusted.contains("This room is Trusted"));
+        assert!(!trusted.contains("private-name"));
+        assert!(!plan.prompt().contains("This room is Trusted"));
+        let limited = plan.project_prompt(false, Some(TrustLevel::Standard));
+        assert!(limited.contains("This room is Standard"));
+        assert!(!limited.contains("No prior confirmation"));
+        assert!(limited.contains("room_scope({project"));
+        assert!(limited.contains("Trusted can grant read and plan immediately"));
+        assert!(limited.contains("Both require approval for code"));
+        assert!(limited.contains("Never send a separate `kronn-question`"));
+        assert!(!limited.contains("private-name"));
     }
 
     fn checkout(parent: &Path, name: &str) -> String {
