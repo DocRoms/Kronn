@@ -1406,6 +1406,8 @@ describe('WorkflowsPage', () => {
     expect(commandBar).not.toBeNull();
     expect(within(commandBar as HTMLElement).getByRole('button', { name: /Comparer/ })).toBeInTheDocument();
     expect(screen.getByDisplayValue('Summarize release')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Changer l'agent ou le mode IA/ })).toHaveLength(1);
+    expect(screen.queryByRole('combobox', { name: /Modèle|Effort de raisonnement/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Modifier Summarize release' })).toBeNull();
 
     await act(async () => {

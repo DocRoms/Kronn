@@ -394,9 +394,9 @@ Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
 `[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1980#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4053#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4573#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:5002#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4065#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4584#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:5013#DetailHeader]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. The page passes `loadState` to the list shell, which shows its loader
@@ -424,7 +424,7 @@ categories only temporarily.
 `[src: file: frontend/src/lib/automationNavigation.ts:35-41#writeAutomationLastVisit]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:234-244#readCollapsedAutomationSections]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:197-206#AUTOMATION_COLLAPSED_STORAGE_KEY]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:3098-3115#unfolded]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:3109-3126#unfolded]`
 Artifacts follows the same contract for its active Artifact and sidebar categories, including a safe
 fallback when a saved Artifact was removed.
 `[src: file: frontend/src/pages/PagesPage.tsx:99#PAGE_NAVIGATION_STORAGE_KEY]`

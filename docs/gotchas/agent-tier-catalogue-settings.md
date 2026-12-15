@@ -12,7 +12,7 @@ snapshot request succeeded. Clearing an override is an explicit action; its
 placeholder and card preview show the catalogue's tier assignment when known.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:955-980#renderSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:992-1017#renderSelect]
 
 The settings endpoint replaces the whole model-tier document. Before a save,
 the editor rereads it and merges only the selected agent/tier, guarded against
@@ -20,7 +20,7 @@ synchronous re-entry. It updates its displayed state after a successful write,
 not optimistically. This preserves edits already saved by another card, but is
 not a server-side compare-and-swap guarantee against another client writing
 between that GET and POST.
-[src: file: frontend/src/components/settings/AgentsSection.tsx:295-340#saveTierPreference]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:317-362#saveTierPreference]
 
 The component regressions cover dynamic IDs, runtime separation, OpenCode,
 manual Kiro/Vibe entries, unavailable/cache metadata, empty/error recovery,
@@ -52,7 +52,7 @@ is appended separately.
 [src: file: frontend/src/components/settings/OllamaCard.tsx:188-216#refresh]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:250-273#pickTierModel]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:275-331#saveContextOverride]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:722-723#tiersLoadError]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:721-722#tiersLoadError]
 [src: file: frontend/src/components/settings/OllamaCard.tsx:496-500#configuredDefault]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:105-141#merges]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:182-194#initial]
@@ -75,7 +75,7 @@ an unassigned tier in the exact runtime namespace; it does not overwrite a
 manual/live row or compete with an unavailable existing assignment.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/core/model_catalog/mod.rs:322-345#seed_configured_tiers]
-[src: file: backend/src/db/model_catalog.rs:955-1003#insert_migrated_seed_for_target]
+[src: file: backend/src/db/model_catalog.rs:961-1009#insert_migrated_seed_for_target]
 
 Bootstrap records its durable marker in the same database operation. Reopening
 the database and invoking bootstrap again leaves rows and timestamps unchanged,
@@ -92,7 +92,7 @@ that distinction, including an existing historical identity assigned to another
 tier and a refusal for the explicitly configured unavailable model.
 [src: file: backend/tests/model_catalog_migration.rs:220-271#an_existing_historical_identity_keeps_its_other_tier_and_explicit_configuration]
 [src: file: backend/tests/model_catalog_migration.rs:273-332#one_configured_identity_can_still_resolve_multiple_explicit_tiers]
-[src: file: backend/src/agents/runner.rs:3698-3770#configured_model_flag]
+[src: file: backend/src/agents/runner.rs:3712-3784#configured_model_flag]
 
 Qualification on backend tree `189eb0f577ac44372ea5e85540ff5052321729e7`:
 the first five migration controls produced four failures on unchanged code;
@@ -116,7 +116,7 @@ CLI tiers. No embedded model list participates in the display helper anymore.
 [src: file: frontend/src/lib/constants.ts:60-75#modelForAgentTier]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:12-49#resolveCatalogTier]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:99-110#catalogTierEntry]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1315-1325#resolvedTier]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:1330-1340#resolvedTier]
 
 The shared picker keeps an unavailable configured entry disabled. A failed
 snapshot read reports the error and retains previous data as cached, not live.
@@ -129,9 +129,9 @@ model (KT-1994).
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
-[src: file: frontend/src/components/ChatHeader.tsx:356#customModel]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1914-1945#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3708-3709#currentModel]
+[src: file: frontend/src/components/ChatHeader.tsx:357#customModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2086-2117#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4042-4043#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -149,8 +149,8 @@ refetches the catalogue. An unknown configured ID remains searchable, and a
 known unavailable choice remains disabled; accessible descriptions retain the
 model, provenance and unavailable state after filtering.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:75-84#matchesCatalogSearch]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1365-1371#visibleChoices]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1289-1324#tierOptions]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:1380-1386#visibleChoices]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:1304-1339#tierOptions]
 
 The search field is outside the menu, within a portalled non-modal dialog.
 Arrow keys move among enabled choices; Home/End retain their caret behavior in
@@ -158,11 +158,11 @@ search and navigate choices when an option has focus. Escape inside the picker
 does not propagate to its parent form. Closing with Escape or completing an
 asynchronous selection restores trigger focus. Reopening clears the query,
 an empty result is explicit, and the popup's height is bounded by the viewport.
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1307-1332#navigateChoices]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:611-620#place]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:606-611#restoreFocusRef]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1484-1491#setQuery]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1487-1506#createPortal]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:1322-1347#navigateChoices]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:617-626#place]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:612-617#restoreFocusRef]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:1504-1511#setQuery]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:1518-1537#createPortal]
 [src: file: frontend/src/components/__tests__/AgentSwitchPicker.catalog.test.tsx:167-204#reports]
 [src: file: frontend/src/components/__tests__/AgentSwitchPicker.catalog.test.tsx:228-255#closes]
 [src: file: frontend/src/components/__tests__/AgentSwitchPicker.accessibility.test.tsx:95-131#repositions]
@@ -184,10 +184,10 @@ and an explicit error; typing within an open palette does not refetch.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:12-49#resolveCatalogTier]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:215-217#AgentPickerTierChoices]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:125#lastChecked]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:126#lastChecked]
 [src: file: frontend/src/components/ChatInput.tsx:550#useModelCatalogSnapshot]
 [src: file: frontend/src/components/ChatInput.tsx:775-785#mentionTierResolution]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:207#useModelCatalogSnapshot]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:209#useModelCatalogSnapshot]
 
 Untouched principal insertion preserves its saved model override and does not
 write a tier preference. Explicit tier choices resolve their own configuration.
@@ -198,8 +198,8 @@ keep their exact session and stable ordinal, expose no model tier, and do not
 change native preferences. New-discussion submissions retain the immutable
 connection and explicitly selected tier.
 [src: file: frontend/src/lib/mentionTierSelection.ts:6-16#nextMentionTierIndex]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:522-528#applyMentionSuggestion]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:665-672#initialTargets]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:533-539#applyMentionSuggestion]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:676-683#initialTargets]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:192-200#untouched]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:176-187#persists]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:246-273#cli_ordinal]
@@ -247,27 +247,22 @@ coverage, provider or final KT-531 approval is implied.
 
 ## Quick Prompt and workflow model editors
 
-Both editors now use `ModelCatalogPicker` and the shared searchable control.
-The saved snapshot supplies model provenance, availability and reasoning modes
-for the exact runtime. Opening the form no longer queries Ollama's separate
-model endpoint. An operator can still explicitly enter a model ID absent from
-the loaded catalogue; that option is labelled as unverified, never live.
-Unavailable known entries remain disabled. Clearing an override is explicit
-and leaves tier resolution to the caller/backend.
-[src: file: frontend/src/components/ModelCatalogPicker.tsx:21-71#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:309-315#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4562-4577#ModelCatalogPicker]
+A Quick Prompt has one agent and tier selector in its header. Creation uses
+the configured default tier until the operator chooses a tier. On a saved
+prompt, a change of agent, connection or tier is saved immediately and
+clears the previous model and reasoning overrides. Editing the text keeps
+the current header selection and its saved settings, including any token
+limit. Configure tier mappings in agent settings.
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2086-2108#changeQuickPromptAgent]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:161-180#handleSave]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:195-208#onTargetSelectionChange]
 
-Reasoning choices come from the effective model's `reasoning_modes`, not a
-fixed low/medium/high list. An existing value absent from that list is retained
-and explicitly labelled, not silently rewritten. The QP save path preserves
-the edited reasoning value and the existing `max_tokens`; previously it
-replaced both with null on every save. Choosing a different agent/tier in the
-QP form explicitly clears the old model and reasoning override, while a
-catalogue read or failure never changes either value.
-[src: file: frontend/src/components/ModelCatalogPicker.tsx:37-42#modes]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:171-204#handleSave]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:249-255#onTargetSelectionChange]
+Workflow editors use the searchable model catalogue. The saved snapshot
+supplies availability, provenance and reasoning modes for the exact runtime.
+Operators can enter an unknown ID explicitly. Unavailable entries stay
+disabled and a saved reasoning mode absent from the catalogue stays visible.
+[src: file: frontend/src/components/ModelCatalogPicker.tsx:21-71#ModelCatalogPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4745-4760#ModelCatalogPicker]
 
 The regressions exercise the actual form payload, explicit unknown Unicode IDs,
 reload failures, namespace switching, disabled entries and per-model reasoning.
@@ -275,7 +270,7 @@ They use API fixtures only; these tests are not provider discovery or a browser
 layout qualification. The final cross-surface inventory and migration proof
 still require the remaining KT-531 audit. Discussion target persistence
 is covered separately below.
-[src: file: frontend/src/components/workflows/__tests__/QuickPromptForm.catalog.test.tsx:39-87#preserves]
+[src: file: frontend/src/components/workflows/__tests__/QuickPromptForm.catalog.test.tsx:23-35#saves]
 [src: file: frontend/src/components/__tests__/ModelCatalogPicker.test.tsx:25-66#switches]
 
 ## Explicit target changes are not catalogue refreshes
@@ -287,17 +282,17 @@ clears it for a connectionless agent. A change between two connections of the
 same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:388-417#renderAgentTierPicker]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1407-1439#changeStepAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1914-1945#changeQuickPromptAgent]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:457-486#renderAgentTierPicker]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1540-1572#changeStepAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2086-2117#changeQuickPromptAgent]
 
 The creation wizard, full editor, inline inspector, pipeline and QP card receive
 the configured named targets. Their selectors display the saved explicit model
 and pass the selected immutable connection instead of carrying an old one via
 an object spread. Component tests inspect the actual update payloads and exact
 connection callback; these are not live workflow/provider executions.
-[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1387-1429#StepAgentSwitcher]
-[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:780-830#explicit]
+[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1397-1439#StepAgentSwitcher]
+[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:1166-1216#explicit]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowDetail.steps.test.tsx:475-517#onChangeStepAgent]
 
 ## Workflow compensation targets
@@ -309,9 +304,9 @@ agent or tier change clears the old model and reasoning override while retaining
 configuration. The callback updates only the compensation step, not the main
 pipeline. Search, exact connection namespaces, provenance and unavailable tiers
 therefore share the existing picker behavior.
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:388-417#renderAgentTierPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5059-5062#updateRb]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:388-392#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:457-486#renderAgentTierPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5231-5234#updateRb]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:457-461#renderAgentTierPicker]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:1040-1104#recover]
 
 Five picker controls failed against the previous compensation form; the
@@ -325,9 +320,9 @@ clear the old override only when the persisted agent, tier or connection
 actually changes. Each setter updates its field and clears the model in the
 same SQL statement. Resending an unchanged selection preserves its override;
 ordinary title edits and historical message models remain untouched.
-[src: file: backend/src/db/discussions.rs:1121-1129#update_discussion_tier]
-[src: file: backend/src/db/discussions.rs:1169-1200#update_discussion_agent]
-[src: file: backend/src/db/discussions.rs:1215-1230#update_discussion_connection]
+[src: file: backend/src/db/discussions.rs:1376-1384#update_discussion_tier]
+[src: file: backend/src/db/discussions.rs:1424-1455#update_discussion_agent]
+[src: file: backend/src/db/discussions.rs:1470-1485#update_discussion_connection]
 
 An explicit JSON `connection_id: null` is distinct from an absent field.
 Clearing a connection is validated against the effective agent before any
@@ -335,10 +330,10 @@ requested field is written: an explicit clear is refused for Custom.
 Resending the same agent no longer clears an existing connection or invalidates
 the summary cache. A lightweight agent lookup avoids loading the transcript
 merely to compare targets.
-[src: file: backend/src/models/discussions.rs:615-624#connection_id]
-[src: file: backend/src/api/discussions/crud.rs:1053-1083#validate_connection_target]
-[src: file: backend/src/api/discussions/crud.rs:1143-1167#invalidate_summary_cache]
-[src: file: backend/src/db/discussions.rs:1110-1119#get_discussion_agent]
+[src: file: backend/src/models/discussions.rs:647-656#connection_id]
+[src: file: backend/src/api/discussions/crud.rs:1144-1174#validate_connection_target]
+[src: file: backend/src/api/discussions/crud.rs:1210-1234#invalidate_summary_cache]
+[src: file: backend/src/db/discussions.rs:1365-1374#get_discussion_agent]
 
 Seven isolated Router/SQLite regressions cover changed and unchanged targets,
 null versus absent, invalid-target refusal and historical answer preservation.

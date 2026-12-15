@@ -56,12 +56,20 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
       />
     );
 
-    await waitFor(() => expect(screen.getByTestId('qp-environment-variables')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: '{{env.API_TOKEN}}' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '{{env.GLOBAL_TOKEN}}' })).toBeInTheDocument();
+    expect(apiMod.mcps.projectEnvironmentNames).not.toHaveBeenCalled();
+    const toggle = screen.getByTestId('qp-environment-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    await screen.findByRole('button', { name: 'API_TOKEN' });
+    expect(screen.getByRole('button', { name: 'API_TOKEN' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'GLOBAL_TOKEN' })).toBeInTheDocument();
     expect(apiMod.mcps.projectEnvironmentNames).toHaveBeenCalledWith('project-1');
 
-    fireEvent.click(screen.getByRole('button', { name: '{{env.API_TOKEN}}' }));
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'api_' } });
+    expect(screen.queryByText('GLOBAL_TOKEN')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'API_TOKEN' }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByDisplayValue('Inspect {{env.API_TOKEN}}')).toBeInTheDocument();
   });
 
@@ -97,24 +105,28 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
       />
     );
 
+    const open = () => fireEvent.click(screen.getByTestId('qp-environment-toggle'));
+    open();
     await act(async () => { resolveInitialA(['A_TOKEN']); });
-    await waitFor(() => expect(screen.getByRole('button', { name: '{{env.A_TOKEN}}' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'A_TOKEN' })).toBeInTheDocument());
 
     const picker = screen.getByTestId('qp-project-picker');
     fireEvent.focus(picker);
     fireEvent.click(screen.getByRole('option', { name: 'Project B' }));
     expect(screen.queryByTestId('qp-environment-variables')).toBeNull();
 
+    open();
     // Switch back before B settles. Its late response must not repopulate
     // the current A project.
     fireEvent.focus(picker);
     fireEvent.click(screen.getByRole('option', { name: 'Project A' }));
+    open();
     await act(async () => { resolveDelayedB(['B_TOKEN']); });
-    expect(screen.getByRole('button', { name: '{{env.A_TOKEN}}' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '{{env.B_TOKEN}}' })).toBeNull();
+    expect(screen.queryByText('A_TOKEN')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'B_TOKEN' })).toBeNull();
     await act(async () => { resolveLatestA(['A_TOKEN']); });
-    await waitFor(() => expect(screen.getByRole('button', { name: '{{env.A_TOKEN}}' })).toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: '{{env.B_TOKEN}}' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'A_TOKEN' })).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'B_TOKEN' })).toBeNull();
 
     fireEvent.click(screen.getByTestId('qp-project-picker').parentElement!.querySelector('button')!);
     expect(screen.queryByTestId('qp-environment-variables')).toBeNull();
@@ -122,7 +134,14 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
     fireEvent.focus(picker);
     fireEvent.click(screen.getByRole('option', { name: 'Project B' }));
     expect(screen.queryByTestId('qp-environment-variables')).toBeNull();
+    open();
     await act(async () => { rejectB(new Error('request failed')); });
+    const panel = screen.getByTestId('qp-environment-variables');
+    expect(panel).not.toHaveTextContent('A_TOKEN');
+    (apiMod.mcps.projectEnvironmentNames as ReturnType<typeof vi.fn>).mockResolvedValueOnce([]);
+    await act(async () => { fireEvent.click(panel.querySelector('button')!); });
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' });
     expect(screen.queryByTestId('qp-environment-variables')).toBeNull();
   });
 
@@ -149,6 +168,9 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
       />
     );
     expect(screen.getByTestId('qp-bindings')).toBeInTheDocument();
+    const bindings = screen.getByTestId('qp-bindings');
+    expect(bindings).not.toHaveAttribute('open');
+    fireEvent.click(bindings.querySelector('summary')!);
     const picker = screen.getByTestId('qp-bindings-picker');
     expect(picker.querySelector('[data-section="skills"]')).not.toBeNull();
     expect(picker.querySelector('[data-section="profiles"]')).not.toBeNull();
@@ -166,6 +188,9 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
         onCancel={() => {}}
       />
     );
+    const bindings = screen.getByTestId('qp-bindings');
+    expect(bindings).not.toHaveAttribute('open');
+    fireEvent.click(bindings.querySelector('summary')!);
     const picker = screen.getByTestId('qp-bindings-picker');
     fireEvent.change(picker.querySelector('input[type="search"]')!, { target: { value: 'brief' } });
     expect(picker.querySelector('[data-section="skills"]')).toBeNull();
@@ -192,6 +217,7 @@ describe('QuickPromptForm bindings (0.8.5)', () => {
     const promptArea = screen.getByPlaceholderText(/Analysez le ticket|Analyse the ticket|Analiza el ticket/i);
     fireEvent.change(promptArea, { target: { value: 'Hello {{name}}' } });
 
+    fireEvent.click(screen.getByTestId('qp-bindings').querySelector('summary')!);
     // Pick one of each kind in the shared picker.
     fireEvent.click(screen.getByRole('button', { name: /Security/i }));
     fireEvent.click(screen.getByRole('button', { name: /Codeur|coder/i }));
@@ -262,28 +288,14 @@ describe('QuickPromptForm — default model tier (0.8.6 phase 4)', () => {
         onCancel={() => {}}
       />
     );
-    // Wait for the mount effect (configApi.getServerConfig) to resolve.
-    await new Promise(r => setTimeout(r, 0));
-
-    // Fill the minimum to enable the Save button. The form has 2
-    // `.wf-input`s : [0] = icon (width 50), [1] = name. And 2
-    // textareas : [0] = description, [1] = prompt template. The Save
-    // button is `disabled` until both name + template are non-empty.
-    const inputs = document.querySelectorAll('input.wf-input');
-    const nameInput = inputs[1] as HTMLInputElement;
-    const textareas = document.querySelectorAll('textarea');
-    const templateTextarea = textareas[1] as HTMLTextAreaElement;
+    const nameInput = screen.getByPlaceholderText(/Analyse ticket|Analyze Jira|Analizar ticket/i);
+    const templateTextarea = screen.getByPlaceholderText(/Analysez le ticket|Analyse the ticket|Analiza el ticket/i);
     await act(async () => {
       fireEvent.change(nameInput, { target: { value: 'My QP' } });
       fireEvent.change(templateTextarea, { target: { value: 'do the thing' } });
     });
-    // Wait for the disabled state to clear.
-    await waitFor(() => {
-      const btn = document.querySelector('.wf-create-btn') as HTMLButtonElement;
-      expect(btn.disabled).toBe(false);
-    });
-
-    const saveBtn = document.querySelector('.wf-create-btn') as HTMLButtonElement;
+    const saveBtn = screen.getByRole('button', { name: /Save|Enregistrer|Guardar/i });
+    expect(saveBtn).toBeEnabled();
     await act(async () => { fireEvent.click(saveBtn); });
 
     await waitFor(() => {
@@ -321,11 +333,8 @@ describe('QuickPromptForm — default model tier (0.8.6 phase 4)', () => {
         onCancel={() => {}}
       />
     );
-    await new Promise(r => setTimeout(r, 0));
-
-    const saveBtn = document.querySelector('.wf-create-btn') as HTMLButtonElement;
-    if (!saveBtn) throw new Error('Save button not found');
-    fireEvent.click(saveBtn);
+    const saveBtn = screen.getByRole('button', { name: /Save|Enregistrer|Guardar/i });
+    await act(async () => { fireEvent.click(saveBtn); });
 
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     // Critical : the saved tier is the ORIGINAL economy, not the new

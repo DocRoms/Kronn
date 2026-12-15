@@ -2064,20 +2064,29 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     refetch();
   };
 
+  // Header and editor both PUT a full prompt. Serialize writes through the
+  // list refresh so neither can restore the other's previous selection.
+  const [writingQP, setWritingQP] = useState<string | null>(null);
   const handleSaveQP = async (req: CreateQuickPromptRequest) => {
     const targetId = editingQP?.id ?? (!showCreateQP ? selectedQuickPromptId : null);
-    const saved = targetId
-      ? await quickPromptsApi.update(targetId, req)
-      : await quickPromptsApi.create(req);
-    setShowCreateQP(false);
-    setEditingQP(null);
-    if (saved?.id) setSelectedQuickPromptId(saved.id);
-    refetchQP();
+    if (targetId) setWritingQP(targetId);
+    try {
+      const saved = targetId
+        ? await quickPromptsApi.update(targetId, req)
+        : await quickPromptsApi.create(req);
+      setShowCreateQP(false);
+      setEditingQP(null);
+      if (saved?.id) setSelectedQuickPromptId(saved.id);
+      refetchQP();
+    } finally {
+      setWritingQP(null);
+    }
   };
 
   const changeQuickPromptAgent = async (qp: QuickPrompt, target: AgentSwitchTarget, tier: ModelTier) => {
     const { agent, connectionId } = target;
     if (qp.agent === agent && qp.tier === tier && (qp.connection_id ?? null) === (connectionId ?? null)) return;
+    setWritingQP(qp.id);
     try {
       await quickPromptsApi.update(qp.id, {
         name: qp.name,
@@ -2105,6 +2114,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     } catch (error) {
       toastProp?.(userError(error), 'error');
       throw error;
+    } finally {
+      setWritingQP(null);
     }
   };
 
@@ -4022,6 +4033,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                     const togglePin = () => { void toggleQuickFavorite('quickPrompts', qp.id, qp.pinned, quickPromptsApi.setPinned, refetchQP); };
                     const agentPicker = (
                       <AgentSwitchPicker
+                        disabled={writingQP === qp.id || quickPromptListLoading}
                         currentAgent={qp.agent}
                         availableAgents={installedAgentTypes ?? []}
                         availableTargets={compareAgentChoices}
@@ -4382,12 +4394,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       <div className="automation-direct-editor">
                         <QuickPromptForm
                           editPrompt={qp}
+                          busy={writingQP === qp.id || quickPromptListLoading}
                           projects={projects}
                           skills={skillsCatalog ?? []}
                           profiles={profilesCatalog ?? []}
                           directives={directivesCatalog ?? []}
-                          agentChoices={compareAgentChoices}
-                          modelTiers={agentAccess?.model_tiers}
                           onSave={handleSaveQP}
                           onCancel={() => setSelectedQuickPromptId(null)}
                         />

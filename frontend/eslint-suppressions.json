@@ -410,14 +410,6 @@
       "count": 3
     }
   },
-  "src/components/workflows/QuickPromptForm.tsx": {
-    "ui-guards/control-has-name": {
-      "count": 7
-    },
-    "ui-guards/no-off-scale-style": {
-      "count": 3
-    }
-  },
   "src/components/workflows/RunDetail.tsx": {
     "no-restricted-globals": {
       "count": 2

@@ -65,3 +65,63 @@ describe('ModelCatalogPicker', () => {
     expect(screen.getByRole('combobox', { name: 'wiz.reasoningEffort' })).toBeDisabled();
   });
 });
+
+function entry(id: string, patch: Partial<CatalogModelEntry> = {}): CatalogModelEntry {
+  return { id, model_id: id, runtime_target_id: 'agent:codex', agent_type: 'Codex', display_name: id,
+    provenance: 'live', availability: 'available', capabilities: ['chat'], reasoning_modes: ['minimal', 'xhigh'],
+    tier_assignment: 'default', manual_origin: false, first_seen_at: '2026-09-09T00:00:00Z',
+    last_checked_at: '2026-09-09T00:00:00Z', created_at: '2026-09-09T00:00:00Z', updated_at: '2026-09-09T00:00:00Z', ...patch };
+}
+
+async function showCli() {
+  const change = vi.fn();
+  await act(async () => {
+    render(<ModelCatalogPicker agent="Codex" value="configured-model" onChange={change} />);
+  });
+  return change;
+}
+
+describe('CLI catalogue entries', () => {
+  beforeEach(() => {
+    list.mockReset().mockResolvedValue({ targets: [{ runtime_target_id: 'agent:codex', agent_type: 'Codex',
+      stale: false, live_refresh_ok: true, models: [entry('configured-model'), entry('live-new-model', { tier_assignment: null })] }] });
+  });
+
+  it('offers searchable dynamic IDs for a CLI', async () => {
+    const change = await showCli();
+    const picker = screen.getByRole('combobox', { name: 'wiz.model' });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: 'live-new' } });
+    fireEvent.click(screen.getByRole('option', { name: 'live-new-model' }));
+    expect(change).toHaveBeenCalledWith('live-new-model');
+  });
+
+  it('shows unavailable and stale entries without enabling a silent replacement', async () => {
+    list.mockResolvedValue({ targets: [{ runtime_target_id: 'agent:codex', agent_type: 'Codex',
+      stale: true, live_refresh_ok: false, models: [entry('configured-model', { availability: 'unavailable' })] }] });
+    await showCli();
+    fireEvent.focus(screen.getByRole('combobox', { name: 'wiz.model' }));
+    expect(screen.getByRole('option', { name: /configured-model/ })).toBeDisabled();
+    expect(screen.getByText(/modelCatalog.provenance.cached/)).toBeInTheDocument();
+  });
+
+  it('allows an explicit unknown ID without claiming it is discovered', async () => {
+    const change = await showCli();
+    const picker = screen.getByRole('combobox', { name: 'wiz.model' });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: 'operator/model-β' } });
+    const custom = screen.getByRole('option', { name: 'operator/model-β — modelCatalog.notInCatalog' });
+    expect(custom).toBeEnabled();
+    fireEvent.click(custom);
+    expect(change).toHaveBeenCalledWith('operator/model-β');
+  });
+
+  it('reports a snapshot failure and reloads without changing the saved identity', async () => {
+    list.mockRejectedValueOnce(new Error('offline'));
+    const change = await showCli();
+    expect(screen.getByRole('alert')).toHaveTextContent('modelCatalog.loadError');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'modelCatalog.reload' })); });
+    expect(screen.getByRole('combobox', { name: 'wiz.model' })).toHaveValue('configured-model');
+    expect(change).not.toHaveBeenCalled();
+  });
+});

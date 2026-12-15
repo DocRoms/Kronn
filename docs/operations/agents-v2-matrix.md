@@ -211,14 +211,14 @@ provider run for every selector.
 [src: file: frontend/src/lib/constants.ts:60-75#modelForAgentTier]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:12-49#resolveCatalogTier]
 
-Quick Prompt and workflow model editors also use a shared catalogue-backed
+Workflow model editors use a shared catalogue-backed
 searchable picker. Model IDs outside the snapshot remain an explicit operator
 choice; known unavailable rows are disabled. Reasoning modes come from the
 effective model's metadata instead of a fixed list, and existing unadvertised
-values remain visible. QP saves preserve the existing token limit and chosen
-reasoning mode. See [form preservation](../gotchas/agent-tier-catalogue-settings.md).
+values remain visible. Quick Prompts use one agent and tier selector in the
+header. Text edits preserve the saved model, reasoning mode and token limit. See [form preservation](../gotchas/agent-tier-catalogue-settings.md).
 [src: file: frontend/src/components/ModelCatalogPicker.tsx:22-68#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:187-202#max_tokens]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:161-180#handleSave]
 
 Explicit QP/workflow target changes now clear old model/reasoning overrides,
 preserve the token limit and persist the exact selected connection. Named

@@ -9,7 +9,7 @@ gives; no page renders its own list.
 [src: file: frontend/src/components/plugins/PluginCollectionView.tsx:159-205#CollectionShell]
 [src: file: frontend/src/pages/PagesPage.tsx:1297-1313#CollectionShell]
 [src: file: frontend/src/pages/PlanningPage.tsx:565-593#CollectionShell]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3196#CollectionShell]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3207#CollectionShell]
 
 ## Shared interaction contract
 
@@ -54,7 +54,7 @@ batch. Multiple completed or cancelled tasks start folded when idle.
 | Plugins | The add-plugin panel is a modal dialog. [src: file: frontend/src/components/plugins/AddPluginModal.tsx:116-123] | Its close button/backdrop invoke the page reset path; shared menu/sidebar dismissal also applies. [src: file: frontend/src/components/plugins/AddPluginModal.tsx:108-131] [src: file: frontend/src/components/CollectionShell.tsx:491-507#closeMenu] | A favorite is the configuration's `pinned`; `useCollectionView` keeps the filters and the sort (the former keys are read once); collapsed groups are stored locally. [src: file: frontend/src/components/plugins/usePluginListState.ts:106-115#useObjectPins] [src: file: frontend/src/components/plugins/usePluginListState.ts:79-82#useCollectionView] [src: file: frontend/src/components/plugins/usePluginListState.ts:105#collapsedMcpGroups] | Local state; shell-pruned. [src: file: frontend/src/components/plugins/usePluginListState.ts:106#selectedConfigIds] |
 | Artifacts | In selection mode the shell's rows show a checkbox named after the Artifact, and a click toggles it instead of opening the Artifact. [src: file: frontend/src/components/CollectionRow.tsx:186-202#pickable] [src: file: frontend/src/components/CollectionRow.tsx:194-201#checkbox] | Shared mobile/sidebar dismissal; page-specific dialogs own their closure. [src: file: frontend/src/components/CollectionShell.tsx:560-569#closeMobileSidebar] | The search is local; `useCollectionView` keeps "Favourites only"; validated collapsed sections are stored locally. [src: file: frontend/src/pages/PagesPage.tsx:261-263#useCollectionView] [src: file: frontend/src/pages/PagesPage.tsx:141-149#readCollapsedPageSections] [src: file: frontend/src/pages/PagesPage.tsx:100#PAGE_COLLAPSED_STORAGE_KEY] | Local state; shell-pruned. [src: file: frontend/src/pages/PagesPage.tsx:264#selectedIds] [src: file: frontend/src/pages/PagesPage.tsx:1313#onSelectedIdsChange] |
 | Planning | The shell receives task labels, selection and selection callbacks. [src: file: frontend/src/pages/PlanningPage.tsx:619#getLabel] | The create panel is modal and routes keyboard events to its handler. [src: file: frontend/src/pages/PlanningPage.tsx:340-348#handleCreateModalKeyDown] | A favorite is the task's `pinned`, so a filtered or paginated response cannot lose one; `useCollectionView` keeps the filters, which the server applies; collapsed sections are local. [src: file: frontend/src/pages/PlanningPage.tsx:374-380#useObjectPins] [src: file: frontend/src/pages/PlanningPage.tsx:152#useCollectionView] [src: file: frontend/src/pages/PlanningPage.tsx:97#PLANNING_COLLAPSED_STORAGE_KEY] | Local state; shell-pruned. [src: file: frontend/src/pages/PlanningPage.tsx:184#selectedIds] [src: file: frontend/src/pages/PlanningPage.tsx:636#onSelectedIdsChange] |
-| Automations | The shell receives its open resource as `selectedId`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2965#openAutomationId] | The actions panel closes on Escape and is a modal dialog. [src: file: frontend/src/pages/WorkflowsPage.tsx:796-803#closeOnEscape] [src: file: frontend/src/pages/WorkflowsPage.tsx:3335-3341#aria-modal] | `useCollectionView` keeps the filters but the type, and the sort; navigation, "Group by" and valid collapsed-group state are restored locally. [src: file: frontend/src/pages/WorkflowsPage.tsx:371#useCollectionView] [src: file: frontend/src/pages/WorkflowsPage.tsx:234-244#readCollapsedAutomationSections] [src: file: frontend/src/lib/automationNavigation.ts:20-33#readAutomationLastVisit] | Local `automationSelection` state, shell-pruned; the bulk delete throws when a deletion fails, so the shell keeps the selection. [src: file: frontend/src/pages/WorkflowsPage.tsx:2033#automationSelection] [src: file: frontend/src/pages/WorkflowsPage.tsx:3229#onSelectedIdsChange] [src: file: frontend/src/pages/WorkflowsPage.tsx:3238-3252#failures] [src: file: frontend/src/components/CollectionShell.tsx:481-493#executeAction] |
+| Automations | The shell receives its open resource as `selectedId`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2976#openAutomationId] | The actions panel closes on Escape and is a modal dialog. [src: file: frontend/src/pages/WorkflowsPage.tsx:796-803#closeOnEscape] [src: file: frontend/src/pages/WorkflowsPage.tsx:3346-3352#aria-modal] | `useCollectionView` keeps the filters but the type, and the sort; navigation, "Group by" and valid collapsed-group state are restored locally. [src: file: frontend/src/pages/WorkflowsPage.tsx:371#useCollectionView] [src: file: frontend/src/pages/WorkflowsPage.tsx:234-244#readCollapsedAutomationSections] [src: file: frontend/src/lib/automationNavigation.ts:20-33#readAutomationLastVisit] | Local `automationSelection` state, shell-pruned; the bulk delete throws when a deletion fails, so the shell keeps the selection. [src: file: frontend/src/pages/WorkflowsPage.tsx:2033#automationSelection] [src: file: frontend/src/pages/WorkflowsPage.tsx:3240#onSelectedIdsChange] [src: file: frontend/src/pages/WorkflowsPage.tsx:3249-3263#failures] [src: file: frontend/src/components/CollectionShell.tsx:481-493#executeAction] |
 
 ## Visual review matrix
 
@@ -102,14 +102,14 @@ then the groups. The page gives data only: `filters`, `sorts`, a "Group by"
 entry of `menuActions`, `row` and `sections`. Nothing sits above the list: the
 main column is the viewer only.
 [src: file: frontend/src/pages/WorkflowsPage.tsx:3197-3213#sidebarOnly]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3290-3293#menuActions]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3301-3304#menuActions]
 
 The page applies the filters and the search itself (`itemFilter` with
 `matchesAutomationFilters`, `filterQuery={false}`), so the search also reads the
 description, the project and the endpoint. `/` focuses the search from anywhere
 on the page, sidebar included. The pure rules stay in `lib/automationFilters.ts`.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3206-3207#itemFilter]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3264#globalSearchShortcut]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3217-3218#itemFilter]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3275#globalSearchShortcut]
 [src: file: frontend/src/lib/automationFilters.ts:114-126#matchesAutomationFilters]
 
 "Group by" is a radio group of the "…" menu, above "Sort by": **Type / Project /
@@ -123,16 +123,16 @@ is kept in `kronn:automationCollapsedSections` (keys namespaced by grouping:
 `kind:<type>`, `project:<id>`); a search and the selection mode keep every group
 open, but the group of the open automation folds like the others. The skills no
 project uses wait below the groups, folded, until asked for.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3165-3171#automationMenuActions]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3176-3182#automationMenuActions]
 [src: file: frontend/src/lib/automationSidebarPrefs.ts:12-32#AUTOMATION_GROUP_BY_STORAGE_KEY]
 [src: file: frontend/src/lib/automationFilters.ts:189-229#groupAutomations]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:3070-3090#getMeta]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:234-244#readCollapsedAutomationSections]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:3098-3134#unfolded]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:3109-3145#unfolded]
 
 | Grouping | Rule |
 | --- | --- |
-| Type | One group per type, in the order Workflows / Quick Prompts / Quick APIs / Quick Execs / Skills, empty ones left out. The row's meta line leaves out its type. [src: file: frontend/src/lib/automationFilters.ts:12-15#AUTOMATION_KIND_FILTERS] [src: file: frontend/src/lib/automationFilters.ts:187-194#AUTOMATION_KIND_FILTERS] [src: file: frontend/src/pages/WorkflowsPage.tsx:3070-3075#getMeta] |
+| Type | One group per type, in the order Workflows / Quick Prompts / Quick APIs / Quick Execs / Skills, empty ones left out. The row's meta line leaves out its type. [src: file: frontend/src/lib/automationFilters.ts:12-15#AUTOMATION_KIND_FILTERS] [src: file: frontend/src/lib/automationFilters.ts:187-194#AUTOMATION_KIND_FILTERS] [src: file: frontend/src/pages/WorkflowsPage.tsx:3081-3086#getMeta] |
 | Project | One group per project (by name), then "No project". A skill is attached to every project that lists it in `default_skill_ids`, so it sits under each of them (KT-914). Automations whose only projects are hidden from the page are not listed, as in the old project tree. [src: file: frontend/src/lib/automationSkills.ts:17-21#projectsUsingSkill] [src: file: frontend/src/lib/automationFilters.ts:218-228#automationProjectIds] |
 | None | One flat list, in the sort order. The row names its type in its meta line. |
 
@@ -142,10 +142,10 @@ narrow sidebar:
 
 | Filter | Rule |
 | --- | --- |
-| Type | A select: "All (n)", then the five types, each with its count. Choosing a type also switches the main column to it; "All" lifts the filter. The type is page state, not kept across reloads. It carries the tour anchor `automation-filter-type`, which the four automation type steps of the tour target: they open the Filter popover (`automation-filters`) when it is closed and pick their type. [src: file: frontend/src/pages/WorkflowsPage.tsx:2935-2940#automation-filter-type] [src: file: frontend/src/pages/WorkflowsPage.tsx:2924-2927#selectAutomationKindFilter] [src: file: frontend/src/pages/WorkflowsPage.tsx:2954-2964#setAutomationFilterValue] [src: file: frontend/src/components/tour/tourSteps.ts:284-299#openAutomationKind] |
-| Project | A select of the projects that hold something (and "No project"), each with its count; the current choice stays listed. [src: file: frontend/src/pages/WorkflowsPage.tsx:2931-2936#automationProjectCounts] [src: file: frontend/src/lib/automationFilters.ts:157-175#countAutomationProjects] |
-| State | A select, Active or Disabled, so the two exclude each other. "Active" leaves out only a disabled workflow: a Quick Prompt, API, Exec or Skill has no off switch, so it always counts as active. "Disabled" keeps only the disabled workflows (no Quick item or Skill is ever disabled), so the old workflows can be found, all ticked in the selection mode and deleted at once. [src: file: frontend/src/pages/WorkflowsPage.tsx:2945#state] [src: file: frontend/src/lib/automationFilters.ts:79-85#matchesAutomationActive] |
-| Favourites only, Recent | Switches, independent of each other; every filter combines with the others and the search. "Recent" keeps what was opened lately and orders it by last opening, favorites not pulled up. [src: file: frontend/src/pages/WorkflowsPage.tsx:2948#recent] [src: file: frontend/src/pages/WorkflowsPage.tsx:1220-1224#pinnedFirst] [src: file: frontend/src/lib/automationSort.ts:66-95#sortAutomationResources] |
+| Type | A select: "All (n)", then the five types, each with its count. Choosing a type also switches the main column to it; "All" lifts the filter. The type is page state, not kept across reloads. It carries the tour anchor `automation-filter-type`, which the four automation type steps of the tour target: they open the Filter popover (`automation-filters`) when it is closed and pick their type. [src: file: frontend/src/pages/WorkflowsPage.tsx:2946-2951#automation-filter-type] [src: file: frontend/src/pages/WorkflowsPage.tsx:2935-2938#selectAutomationKindFilter] [src: file: frontend/src/pages/WorkflowsPage.tsx:2965-2975#setAutomationFilterValue] [src: file: frontend/src/components/tour/tourSteps.ts:284-299#openAutomationKind] |
+| Project | A select of the projects that hold something (and "No project"), each with its count; the current choice stays listed. [src: file: frontend/src/pages/WorkflowsPage.tsx:2942-2947#automationProjectCounts] [src: file: frontend/src/lib/automationFilters.ts:157-175#countAutomationProjects] |
+| State | A select, Active or Disabled, so the two exclude each other. "Active" leaves out only a disabled workflow: a Quick Prompt, API, Exec or Skill has no off switch, so it always counts as active. "Disabled" keeps only the disabled workflows (no Quick item or Skill is ever disabled), so the old workflows can be found, all ticked in the selection mode and deleted at once. [src: file: frontend/src/pages/WorkflowsPage.tsx:2956#state] [src: file: frontend/src/lib/automationFilters.ts:79-85#matchesAutomationActive] |
+| Favourites only, Recent | Switches, independent of each other; every filter combines with the others and the search. "Recent" keeps what was opened lately and orders it by last opening, favorites not pulled up. [src: file: frontend/src/pages/WorkflowsPage.tsx:2959#recent] [src: file: frontend/src/pages/WorkflowsPage.tsx:1220-1224#pinnedFirst] [src: file: frontend/src/lib/automationSort.ts:66-95#sortAutomationResources] |
 | Counts | Every count reads what choosing it would show given the other filters and the search. [src: file: frontend/src/lib/automationFilters.ts:142-155#countAutomationKinds] |
 | Clear | The chips' "Clear filters" resets every filter and leaves the search alone (it has its own ✕); the no-result state's "Clear filters" empties both. [src: file: frontend/src/components/CollectionShell.tsx:408-418#clearSearchAndFilters] [src: file: frontend/src/components/CollectionShell.tsx:404-413#clearFilters] |
 
