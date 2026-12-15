@@ -2622,6 +2622,20 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(screen.getByTestId('live-page-refresh-menu').title).toContain(formatRelativeTime(refreshedAt, 'fr'));
     });
 
+    it('shows a standalone brief without promising a first run or offering an empty sync', async () => {
+      vi.mocked(pagesApi.workflows).mockResolvedValue([]);
+      vi.mocked(pagesApi.publications).mockResolvedValue([]);
+      vi.mocked(pagesApi.get).mockResolvedValue({ ...detail, datasets: [], last_published_at: null });
+      render(<PagesPage />);
+      await screen.findByTestId('live-page-frame');
+      expect(screen.queryByTestId('live-page-sync-freshness')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('live-page-refresh-menu')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'pages.datasetStorage' })).not.toBeInTheDocument();
+      expect(screen.getByTestId('live-page-export-menu')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('live-page-header-details-toggle'));
+      expect(await screen.findByRole('tab', { name: /pages.linkedWorkflows/ })).toBeInTheDocument();
+    });
+
     it('says the page is waiting for its first run when nothing was published yet', async () => {
       vi.mocked(pagesApi.publications).mockResolvedValue([]);
       vi.mocked(pagesApi.get).mockResolvedValue({ ...detail, last_published_at: null });

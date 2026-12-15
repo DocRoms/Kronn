@@ -10,7 +10,7 @@ click it to mention the object to an agent.
   the `data-tour-id="discussion-id-pill"` anchor.
   [src: file: frontend/src/components/ChatHeader.tsx:300#DiscussionIdPill] [src: file: frontend/src/components/DiscussionIdPill.tsx:43#discussion-id-pill]
 - Artifact: the same slot holds a `CopyIdPill`.
-  [src: file: frontend/src/pages/PagesPage.tsx:1460#CopyIdPill]
+  [src: file: frontend/src/pages/PagesPage.tsx:1463#CopyIdPill]
 - Workflow: `.wf-id-pill` in the same slot of `WorkflowDetail`.
   [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1987#wf-id-pill]
 

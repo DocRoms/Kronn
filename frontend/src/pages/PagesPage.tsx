@@ -1154,6 +1154,9 @@ export function PagesPage({
   const latestPublication = recentPublications[0] ?? null;
   // A refresh that changes nothing is not journaled: the Page's own date still moves.
   const lastRefreshAt = detail?.last_published_at ?? latestPublication?.published_at ?? null;
+  // KT-2425 — a standalone document has no first run to wait for.
+  // Linked workflows stay accessible from Details even before one is added.
+  const showSync = Boolean(lastRefreshAt || linkedWorkflows.length || detail?.datasets.length);
   const totalDatasetSize = detail?.datasets.reduce(
     (total, dataset) => total + dataset.data_size_bytes,
     0,
@@ -1272,7 +1275,7 @@ export function PagesPage({
     </a>
   );
   // Sync opens the side panel's sync tab, so it stays a toggle button.
-  const syncAction = (
+  const syncAction = showSync && (
     <Button
       key="sync"
       variant={syncByHand ? 'primary' : 'neutral'}
@@ -1459,33 +1462,36 @@ export function PagesPage({
               )}
               idChip={<CopyIdPill id={detail.id} title={t('pages.copyId', detail.title)} className="live-pages-id-pill" />}
               status={<>
-                <span
-                  className="live-pages-sync-fresh"
-                  data-testid="live-page-sync-freshness"
-                  data-state={lastRefreshAt ? 'synced' : 'waiting'}
-                >
-                  <StatusBadge tone={lastRefreshAt ? 'success' : 'neutral'}>
-                    {lastRefreshAt
-                      ? `${t('pages.refreshSynced')} · ${formatRelativeTime(lastRefreshAt, locale)}`
-                      : t('pages.refreshWaiting')}
-                  </StatusBadge>
-                </span>
+                {showSync && (
+                  <span
+                    className="live-pages-sync-fresh"
+                    data-testid="live-page-sync-freshness"
+                    data-state={lastRefreshAt ? 'synced' : 'waiting'}
+                  >
+                    <StatusBadge tone={lastRefreshAt ? 'success' : 'neutral'}>
+                      {lastRefreshAt
+                        ? `${t('pages.refreshSynced')} · ${formatRelativeTime(lastRefreshAt, locale)}`
+                        : t('pages.refreshWaiting')}
+                    </StatusBadge>
+                  </span>
+                )}
                 {detail.archived && <StatusBadge tone="neutral" icon={<Archive />}>{t('pages.archived')}</StatusBadge>}
               </>}
               description={(
                 <>
-                  <button
-                    type="button"
-                    className="live-pages-dataset-trigger"
-                    onClick={() => setSelectedDatasetId(selectedDataset?.id ?? detail.datasets[0]?.id ?? null)}
-                    disabled={detail.datasets.length === 0}
-                    title={t('pages.datasetStorageTitle', formatBytes(totalDatasetSize))}
-                    aria-label={t('pages.datasetStorage')}
-                  >
-                    <span>{tp('pages.datasetCount', detail.datasets.length)}</span>
-                    <span className="live-pages-data-size"><Database size={11} /> {formatBytes(totalDatasetSize)}</span>
-                    <ChevronDown size={11} />
-                  </button>
+                  {detail.datasets.length > 0 && (
+                    <button
+                      type="button"
+                      className="live-pages-dataset-trigger"
+                      onClick={() => setSelectedDatasetId(selectedDataset?.id ?? detail.datasets[0]?.id ?? null)}
+                      title={t('pages.datasetStorageTitle', formatBytes(totalDatasetSize))}
+                      aria-label={t('pages.datasetStorage')}
+                    >
+                      <span>{tp('pages.datasetCount', detail.datasets.length)}</span>
+                      <span className="live-pages-data-size"><Database size={11} /> {formatBytes(totalDatasetSize)}</span>
+                      <ChevronDown size={11} />
+                    </button>
+                  )}
                   {/* A heavy Page is a warning, not a figure: it stays on the row. */}
                   {pageHtmlWeight(detail.html_size_bytes) !== 'ok' && (
                     <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
