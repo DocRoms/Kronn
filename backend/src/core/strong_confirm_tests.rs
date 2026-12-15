@@ -1209,6 +1209,18 @@ const CONTACT_GRANTS: &[PluginWriter] = &[
         "",
     ),
     (
+        "api/ws.rs",
+        "handle_discussion_invite",
+        &[],
+        "an accepted host can reissue its own withdrawn mirror invitation only while the stored host matches and membership is empty. A deleted contact leaves a marker.",
+    ),
+    (
+        "api/ws.rs",
+        "ingest_authorized",
+        &[],
+        "ShareWithdrawn only removes membership from the authenticated host's mirror. It grants no access.",
+    ),
+    (
         "api/disc_invite.rs",
         "claim_by_token",
         &[],

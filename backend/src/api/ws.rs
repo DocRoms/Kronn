@@ -3494,6 +3494,53 @@ mod origin_and_admission_tests {
     }
 
     #[tokio::test]
+    async fn only_the_recorded_host_can_withdraw_and_reopen_its_mirror() {
+        let state = state();
+        state.p2p.set(true);
+        let host = PeerAuth::ContactId(
+            insert_contact(&state, "kronn:Host@10.0.0.50:3456", "accepted").await,
+        );
+        let other = PeerAuth::ContactId(
+            insert_contact(&state, "kronn:Other@10.0.0.51:3456", "accepted").await,
+        );
+        let invite = WsMessage::DiscussionInvite {
+            shared_discussion_id: "report".into(),
+            title: "Report".into(),
+            from_pseudo: "Host".into(),
+            from_invite_code: "kronn:Host@10.0.0.50:3456".into(),
+        };
+        let withdraw = WsMessage::ShareWithdrawn {
+            shared_discussion_id: "report".into(),
+            target_contact: None,
+        };
+        assert!(matches!(
+            ingest_relayable_frame(&state, &invite, &host).await,
+            Ingest::Broadcast(_)
+        ));
+        assert!(matches!(
+            ingest_relayable_frame(&state, &withdraw, &other).await,
+            Ingest::Skip
+        ));
+        assert_eq!(host.check_member(&state, "report").await, Some(true));
+        assert!(matches!(
+            ingest_relayable_frame(&state, &withdraw, &host).await,
+            Ingest::Broadcast(_)
+        ));
+        assert_eq!(host.check_member(&state, "report").await, Some(false));
+        assert!(matches!(
+            ingest_relayable_frame(&state, &invite, &other).await,
+            Ingest::Skip
+        ));
+        assert_eq!(other.check_member(&state, "report").await, Some(false));
+        assert!(matches!(
+            ingest_relayable_frame(&state, &invite, &host).await,
+            Ingest::Broadcast(_)
+        ));
+        assert_eq!(host.check_member(&state, "report").await, Some(true));
+        assert_eq!(other.check_member(&state, "report").await, Some(false));
+    }
+
+    #[tokio::test]
     async fn a_member_of_one_room_cannot_attach_to_another_rooms_message() {
         let state = state();
         let code = two_rooms(&state).await;

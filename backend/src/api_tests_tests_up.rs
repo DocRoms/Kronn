@@ -25,7 +25,7 @@ use serial_test::serial;
 /// writes the developer's REAL config.toml (2026-07-13 incident; the
 /// persist_atomic guard now panics instead).
 fn isolate_config_dir() -> ConfigDirGuard {
-    // Called ONLY by the #[serial] tests whose handlers SAVE config —
+    // Called only by #[serial] tests that save config or require a clean trust store —
     // a global call from test_state() would mutate KRONN_DATA_DIR from
     // non-serial tests and race the serialized env family. Re-set on
     // every call because config env tests legitimately remove it.
@@ -3614,7 +3614,9 @@ async fn guided_tour_demo_is_idempotent_agentless_and_reopened() {
 }
 
 #[tokio::test]
+#[serial] // Export and import must see an instance without an enrolled authenticator.
 async fn plugin_bundle_http_round_trip_requires_passphrase_for_values() {
+    let _data_dir = isolate_config_dir();
     use std::collections::HashMap;
 
     let source = test_state();
@@ -10321,7 +10323,9 @@ async fn ordinary_words_a_plugin_sends_stay_readable() {
 /// those values masked, in the headers and in the description repeating
 /// them, and so does the helper slot; the person reads them.
 #[tokio::test(flavor = "multi_thread")]
+#[serial] // Export and import must see an instance without an enrolled authenticator.
 async fn a_bundle_with_a_repeated_and_a_literal_header_imports_and_reads_masked() {
+    let _data_dir = isolate_config_dir();
     use crate::models::{ApiAuthKind, ApiConfigKey, ApiDefaultHeader, ApiSpec};
     let password = "r13bundlepw0123";
     let literal = "r13bundlelit0123";
