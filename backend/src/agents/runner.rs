@@ -12425,6 +12425,14 @@ pub async fn start_ollama_http_with_idle(
                     )
                 }
             };
+            // KT-2430: a room may ask twice for the same heads across many
+            // repositories. A successful replay runs no Git command. Mutations
+            // clear this cache and the second repeat still hits the loop guard.
+            let cached_history = |name: &str, previous: Option<&(bool, serde_json::Value)>| {
+                tool_run_mode == crate::agents::tools::ToolRunMode::General
+                    && name == "git_log"
+                    && matches!(previous, Some((true, _)))
+            };
             // Past a bound on refusals, calls that would be refused too are
             // dropped; `answered_calls` is what the history declares, so it stays balanced.
             let mut answered_calls = Vec::with_capacity(calls.len().min(64));
@@ -12442,12 +12450,12 @@ pub async fn start_ollama_http_with_idle(
                 }
                 if loop_refusals_this_response >= MAX_LOOP_REFUSALS_PER_RESPONSE {
                     let limit = tool_limit_of(&call.name);
-                    let over_budget = calls_per_tool.get(&call.name).copied().unwrap_or(0) >= limit;
-                    let repeated_refusal = {
-                        let (_, signature) = tool_call_signature(&call.name, &call.arguments);
-                        seen_calls.contains_key(&signature)
-                            && repeated_calls.get(&signature).copied().unwrap_or(0) >= 1
-                    };
+                    let (_, signature) = tool_call_signature(&call.name, &call.arguments);
+                    let cached = seen_calls.get(&signature);
+                    let over_budget = calls_per_tool.get(&call.name).copied().unwrap_or(0) >= limit
+                        && !cached_history(&call.name, cached);
+                    let repeated_refusal = cached.is_some()
+                        && repeated_calls.get(&signature).copied().unwrap_or(0) >= 1;
                     if round_ceiling_reached
                         || !declared_tools_for_turn.contains(&call.name)
                         || open_tool_circuits.contains(&call.name)
@@ -12713,7 +12721,9 @@ pub async fn start_ollama_http_with_idle(
                 let (canonical_args, signature) = tool_call_signature(&call.name, &call.arguments);
 
                 let used = calls_per_tool.entry(call.name.clone()).or_insert(0);
-                *used += 1;
+                if !cached_history(&call.name, seen_calls.get(&signature)) {
+                    *used += 1;
+                }
                 let call_index = *used;
                 if open_tool_circuits.contains(&call.name) {
                     *refusals_per_tool

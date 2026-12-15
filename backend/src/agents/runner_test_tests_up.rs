@@ -20978,3 +20978,89 @@ async fn sibling_path_corrections_leave_a_chance_to_read_the_opened_projects() {
         ["0", "1", "2", "3", "4", "5", "6", "7", "8"]
     );
 }
+
+// KT-2430: after checking ten repositories a room asked for the same ten
+// histories again. The replay is a cached answer, not another Git execution.
+#[tokio::test]
+async fn cached_git_history_does_not_spend_the_room_execution_budget() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    struct History(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+    #[async_trait::async_trait]
+    impl crate::agents::tools::ToolExecutor for History {
+        fn catalogue(&self) -> Vec<serde_json::Value> {
+            ["git_log", "git_commit"]
+                .map(|name| {
+                    serde_json::json!({
+                        "type":"function",
+                        "function":{"name":name,"parameters":{"type":"object","properties":{}}}
+                    })
+                })
+                .into()
+        }
+
+        async fn ceiling_allowance(&self) -> crate::agents::tools::CeilingAllowance {
+            asking()
+        }
+
+        async fn execute(
+            &self,
+            call: &crate::agents::tools::ToolCall,
+        ) -> crate::agents::tools::ToolOutcome {
+            self.0.lock().unwrap().push(call.name.clone());
+            crate::agents::tools::ToolOutcome {
+                call: call.clone(),
+                content: serde_json::json!({"page":call.arguments["page"]}),
+                ok: true,
+            }
+        }
+    }
+
+    for (count, commit, next, refusal) in [
+        (10, false, 0, None),
+        (3, true, 0, None),
+        (12, false, 12, Some("budget_exhausted")),
+        (12, false, 0, Some("repeated_call_refused")),
+    ] {
+        let server = MockServer::start().await;
+        let round = std::sync::atomic::AtomicUsize::new(0);
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(move |_: &wiremock::Request| {
+                let frame = match round.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                    1 if commit => tool_call_frame("git_commit", 0, 1),
+                    2 if commit => tool_call_frame("git_log", 0, count),
+                    0 | 1 => tool_call_frame("git_log", 0, count),
+                    2 if refusal.is_some() => tool_call_frame("git_log", next, 1),
+                    _ => sse(&[r#"{"choices":[{"index":0,"delta":{"content":"done"}}]}"#]),
+                };
+                ResponseTemplate::new(200).set_body_string(frame)
+            })
+            .mount(&server)
+            .await;
+
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (_, stderr, ok) =
+            run_with_tools(&server, std::sync::Arc::new(History(seen.clone()))).await;
+        assert!(ok);
+        // A commit between two batches forces fresh reads.
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            if commit { 2 * count + 1 } else { count }
+        );
+        let failures = failed_trace_lines(&stderr);
+        assert_eq!(
+            failures.len(),
+            usize::from(refusal.is_some()),
+            "{failures:?}"
+        );
+        if let Some(reason) = refusal {
+            assert!(failures[0].contains(reason), "{failures:?}");
+        }
+        assert_eq!(
+            parse_ceiling_report(&stderr).is_some(),
+            refusal == Some("budget_exhausted")
+        );
+    }
+}

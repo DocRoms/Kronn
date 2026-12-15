@@ -304,8 +304,8 @@ like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3668-3673#is_http_chat_agent]
 [src: file: backend/src/agents/runner.rs:10588-10609#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:15145-15158#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:15480-15485#Ollama]
+[src: file: backend/src/agents/runner.rs:15155-15168#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:15490-15495#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
