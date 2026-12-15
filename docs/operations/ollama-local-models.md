@@ -314,8 +314,8 @@ another model or a CLI default. Explicit operator settings still take priority;
 failed assignment reads refuse launch. A target with no selected or assigned
 identity keeps the existing no-model preflight behavior; this change does not
 introduce new discovery for unconfigured runtimes.
-[src: file: backend/src/core/model_catalog/mod.rs:1232-1261#requested_model]
-[src: file: backend/src/core/model_catalog/mod.rs:1471-1504#requested_launch_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1252-1281#requested_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1491-1524#requested_launch_model]
 
 The production integration fixture links the library without `cfg(test)` and
 uses isolated SQLite plus explicit loopback endpoints. It actually creates,

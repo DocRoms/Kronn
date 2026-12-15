@@ -934,6 +934,21 @@ pub async fn build_view(
     })
 }
 
+// OpenCode multiplexes providers behind a single agent. A different provider
+// can change both who receives the prompt and who bills for the request.
+fn same_provider(missing: &CatalogModelEntry, replacement: &str) -> bool {
+    if missing.agent_type != AgentType::OpenCode {
+        return true;
+    }
+    let Some((provider, _)) = missing.model_id.split_once('/') else {
+        return false;
+    };
+    !provider.is_empty()
+        && replacement
+            .split_once('/')
+            .is_some_and(|(other, _)| other == provider)
+}
+
 fn live_replacement_for_entry(
     entries: &[CatalogModelEntry],
     missing: &CatalogModelEntry,
@@ -947,6 +962,7 @@ fn live_replacement_for_entry(
                 && candidate.provenance == ModelProvenance::Live
                 && candidate.availability == ModelAvailability::Available
                 && candidate.resolved_model.as_deref() == Some(resolved)
+                && same_provider(missing, &candidate.model_id)
         })
         .min_by_key(|candidate| {
             (
@@ -984,7 +1000,7 @@ fn tier_replacement_for_entry(
         crate::agents::runner::configured_model_flag(agent_type, equivalent_tier, model_tiers);
     configured
         .as_deref()
-        .filter(|candidate| *candidate != missing.model_id)
+        .filter(|candidate| *candidate != missing.model_id && same_provider(missing, candidate))
         .and_then(|candidate| available_chat_entry(entries, candidate))
         .or_else(|| {
             db::resolve_tier_entry(entries, equivalent_tier).filter(|candidate| {
@@ -994,10 +1010,14 @@ fn tier_replacement_for_entry(
                 )
             })
         })
-        .filter(|candidate| candidate.model_id != missing.model_id)
+        .filter(|candidate| {
+            candidate.model_id != missing.model_id && same_provider(missing, &candidate.model_id)
+        })
         .or_else(|| {
             agent_default_for_tier(agent_type, equivalent_tier)
-                .filter(|candidate| *candidate != missing.model_id)
+                .filter(|candidate| {
+                    *candidate != missing.model_id && same_provider(missing, candidate)
+                })
                 .and_then(|candidate| available_chat_entry(entries, &candidate))
         })
         .map(|candidate| (candidate.model_id.clone(), equivalent_tier))
@@ -4105,6 +4125,56 @@ mod tests {
                 ready.tier_verdicts.iter().any(|verdict| verdict.launchable),
                 "{agent:?}: a ready agent keeps its launchable tiers"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn opencode_replacement_stays_with_the_requested_provider() {
+        let database = test_db();
+        database
+            .with_conn(|conn| {
+                let target = db::agent_runtime_target_id(&AgentType::OpenCode);
+                let mut missing = offered("ollama/local-old");
+                let old = offered("ollama/no-alias");
+                let mut remote = offered("gateway/remote");
+                let local = offered("ollama/local-new");
+                missing.resolved_model = Some("shared-name".into());
+                remote.resolved_model = missing.resolved_model.clone();
+                db::reconcile_live(
+                    conn,
+                    &target,
+                    &AgentType::OpenCode,
+                    &[missing, old, remote.clone(), local.clone()],
+                )?;
+                db::reconcile_live(conn, &target, &AgentType::OpenCode, &[remote, local])
+            })
+            .await
+            .unwrap();
+        let mut tiers = ModelTiersConfig::default();
+        for requested in ["ollama/local-old", "ollama/no-alias"] {
+            for configured in ["gateway/remote", "ollama/local-new"] {
+                tiers.open_code.reasoning = Some(configured.into());
+                let result = preflight_resolve(
+                    &database,
+                    None,
+                    AgentType::OpenCode,
+                    ModelTier::Reasoning,
+                    Some(requested),
+                    Some(&tiers),
+                )
+                .await;
+                if configured == "gateway/remote" {
+                    assert_eq!(
+                        result
+                            .expect_err("an alias or tier cannot switch providers")
+                            .reason,
+                        ModelUnavailableReason::Disappeared
+                    );
+                } else {
+                    let resolution = result.expect("a configured local alternative still works");
+                    assert_eq!(resolution.effective_model.as_deref(), Some(configured));
+                }
+            }
         }
     }
 }

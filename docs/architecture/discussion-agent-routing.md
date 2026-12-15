@@ -314,8 +314,14 @@ the model its tier maps to.
   [src: file: backend/src/models/setup.rs:1819] [src: file: backend/src/models/setup.rs:1848] [src: file: backend/src/models/setup.rs:1858] [src: file: backend/src/api/workflows.rs:461] [src: file: backend/src/db/orchestration.rs:1293] [src: file: backend/src/api/setup.rs:2707] [src: file: backend/src/agents/runner.rs:3673] [src: file: backend/src/agents/runner.rs:3733] [src: file: backend/src/agents/runner.rs:4601]
 - **Unknown ids** are accepted. At launch `preflight_resolve` passes an id absent from
   the catalogue through unchanged. Only an id that disappeared from the live catalogue
-  is replaced by a same-agent model or refused.
-  [src: file: backend/src/core/model_catalog/mod.rs:1378] [src: file: backend/src/core/model_catalog/mod.rs:1384]
+  is replaced by a same-agent model or refused. OpenCode can reach several
+  providers. Automatic replacements, including resolved aliases and tier
+  defaults, must keep the same provider prefix in `provider/model`. If no
+  eligible model is available, choose a replacement before retrying.
+  [src: file: backend/src/core/model_catalog/mod.rs:937-950#same_provider]
+  [src: file: backend/src/core/model_catalog/mod.rs:952-970#live_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs:991-1024#tier_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs:1349-1425#ModelDisappearedNoReplacement]
 
 ## Persistence and interruption
 
