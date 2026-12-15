@@ -44974,3 +44974,150 @@ async fn untiered_ollama_room_worker_keeps_the_local_model_only_for_the_same_tar
         assert_eq!(child.model.as_deref(), expected);
     }
 }
+
+// A worker can outlive the parent turn. Full access opens the other project
+// even without a grant row for the trust write to withdraw.
+#[tokio::test]
+async fn lowering_room_access_rechecks_live_workers_against_the_saved_project_grant() {
+    check_workers_after_lowering(false).await;
+}
+
+#[tokio::test]
+async fn lowering_instance_access_rechecks_workers_even_after_the_parent_turn_has_ended() {
+    check_workers_after_lowering(true).await;
+}
+
+async fn check_workers_after_lowering(instance: bool) {
+    use crate::models::{discussion_scope::ScopeAccess, TrustLevel, TrustScope};
+
+    for (saved, expected) in [
+        (None, TaskExecutionStatus::Cancelled),
+        (Some(ScopeAccess::Plan), TaskExecutionStatus::Cancelled),
+        (Some(ScopeAccess::Code), TaskExecutionStatus::Working),
+    ] {
+        let (repo_a, repo_b) = (init_repo(), init_repo());
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+        if let Some(grant) = saved {
+            grant_room(&db, "proj-b", grant).await;
+        }
+        db.with_conn(move |conn| {
+            let (scope, id) = if instance {
+                (TrustScope::Instance, None)
+            } else {
+                (TrustScope::Room, Some("room-a"))
+            };
+            crate::db::trust::set_level(conn, scope, id, TrustLevel::Full, "operator")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let execution = provision_single_task_execution(
+            &db,
+            ProvisionInput {
+                task_reference: task,
+                parent_discussion_id: "room-a".into(),
+                worker: native_worker(),
+                base_rev: Some("main".into()),
+                idempotency_key: Some("lower-access".into()),
+            },
+        )
+        .await
+        .expect("Full opens B even without an explicit code grant");
+        assert_eq!(
+            exec_of(&db, &execution.id).await.status,
+            TaskExecutionStatus::Working
+        );
+        let state = axum::extract::State(state_for(&db));
+        let confirm = crate::api::trust::Confirm::default();
+        let request =
+            axum::Json(serde_json::from_value(serde_json::json!({"level":"standard"})).unwrap());
+        let (status, _) = if instance {
+            crate::api::trust::put_instance(state, confirm, request).await
+        } else {
+            crate::api::trust::put_room(
+                state,
+                confirm,
+                axum::extract::Path("room-a".into()),
+                request,
+            )
+            .await
+        };
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(
+            exec_of(&db, &execution.id).await.status,
+            expected,
+            "saved grant {saved:?}"
+        );
+    }
+}
+
+// No worker exists while a campaign is between tasks. Keep the primary
+// campaign, and the second one only as long as a room override covers it.
+#[tokio::test]
+async fn lowering_instance_access_rechecks_idle_campaigns_and_respects_the_room_override() {
+    use crate::models::{TrustLevel, TrustScope};
+    let (repo_a, repo_b) = (init_repo(), init_repo());
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
+    db.with_conn(|conn| {
+        crate::db::trust::set_level(
+            conn,
+            TrustScope::Instance,
+            None,
+            TrustLevel::Full,
+            "operator",
+        )?;
+        crate::db::trust::set_level(
+            conn,
+            TrustScope::Room,
+            Some("room-a"),
+            TrustLevel::Full,
+            "operator",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let state = state_for(&db);
+    for project in ["proj-a", "proj-b"] {
+        let request = serde_json::json!({
+            "discussion_id": "room-a",
+            "project_id": project,
+            "target_branch": "main",
+            "max_concurrent_executions": 1,
+        });
+        let Json(reply) = create_campaign(
+            State(state.clone()),
+            Json(serde_json::from_value(request).unwrap()),
+        )
+        .await;
+        assert!(reply.success, "{:?}", reply.error);
+    }
+    let live = || {
+        db.with_conn(|conn| {
+            let active = |project| {
+                crate::db::orchestration::active_campaign_for_project(conn, "room-a", project)
+            };
+            Ok((active("proj-a")?.is_some(), active("proj-b")?.is_some()))
+        })
+    };
+    let request = Json(serde_json::from_value(serde_json::json!({"level":"standard"})).unwrap());
+    let (status, _) = crate::api::trust::put_instance(
+        State(state.clone()),
+        crate::api::trust::Confirm::default(),
+        request,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(live().await.unwrap(), (true, true));
+    let (status, _) = crate::api::trust::delete_room(
+        State(state),
+        crate::api::trust::Confirm::default(),
+        axum::extract::Path("room-a".into()),
+        axum::body::Bytes::new(),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(live().await.unwrap(), (true, false));
+}

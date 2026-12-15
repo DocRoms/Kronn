@@ -765,6 +765,7 @@ async fn put_scope(
             // Measured with the write, so a change in between is seen.
             let in_force = trust::effective(conn, &origin)?.level;
             let running = running_of_agents(conn, &measured)?;
+            let parents = full_orchestration_rooms(conn)?;
             let withdrawn = write_measured(
                 conn,
                 &reach,
@@ -773,15 +774,16 @@ async fn put_scope(
                 |conn| trust::set_level_as(conn, scope, id.as_deref(), level, &by, gated_as(gated)),
             )?;
             let now = trust::effective(conn, &origin)?.level;
-            Ok(withdrawn.map(|withdrawn| (withdrawn, in_force, now, running)))
+            let parents = rooms_losing_full(conn, parents)?;
+            Ok(withdrawn.map(|withdrawn| (withdrawn, in_force, now, running, parents)))
         })
         .await;
-    let (withdrawn, in_force, now, running) = match written {
+    let (withdrawn, in_force, now, running, parents) = match written {
         Ok(Some(written)) => written,
         Ok(None) => return changed_meanwhile(),
         Err(error) => return internal(error),
     };
-    stop_turns_losing_code(&state, &withdrawn).await;
+    stop_turns_losing_code(&state, &withdrawn, parents).await;
     if now < in_force {
         stop_turns_confined_by_lowering(&state, scope, scope_id.as_deref(), now).await;
     }
@@ -789,12 +791,59 @@ async fn put_scope(
     get_scope(state, scope, scope_id).await
 }
 
-/// KT-1491 — a lowered level takes back the `code` grants it gave; a turn that
-/// is running in such a room still has the checkout open for writing, so it is
-/// stopped and the next one launches without it.
-async fn stop_turns_losing_code(state: &AppState, withdrawn: &[trust::Withdrawn]) {
+/// Full access may have opened a second project without a grant to withdraw.
+/// Include campaigns between workers and parents whose own turn already ended.
+/// Snapshot under the same connection as the trust write so that delegated
+/// rooms and workflow caps also follow their own effective level.
+fn full_orchestration_rooms(conn: &rusqlite::Connection) -> anyhow::Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT parent_discussion_id FROM task_executions
+         WHERE parent_discussion_id IS NOT NULL AND status NOT IN ('Done', 'Failed', 'Cancelled')
+         UNION
+         SELECT discussion_id FROM orchestration_runs
+         WHERE kind = 'campaign' AND project_id IS NOT NULL AND discussion_id IS NOT NULL
+           AND control_state NOT IN ('completed', 'cancelled', 'failed')",
+    )?;
+    let mut rooms = Vec::new();
+    for row in statement.query_map([], |row| row.get::<_, String>(0))? {
+        let room = row?;
+        if trust::effective(conn, &TrustOrigin::room(&room))?.level == TrustLevel::Full {
+            rooms.push(room);
+        }
+    }
+    Ok(rooms)
+}
+
+/// Compare under the write lock. Unrelated rooms and rooms that kept their
+/// own Full setting must not enter the cancellation path.
+fn rooms_losing_full(
+    conn: &rusqlite::Connection,
+    parents: Vec<String>,
+) -> anyhow::Result<Vec<String>> {
+    let mut lost = Vec::new();
+    for room in parents {
+        if trust::effective(conn, &TrustOrigin::room(&room))?.level != TrustLevel::Full {
+            lost.push(room);
+        }
+    }
+    Ok(lost)
+}
+
+/// KT-1491 — a withdrawn code grant also closes a running parent turn.
+/// Recheck each worker and campaign against the current project rights, so
+/// a saved code grant or a room with its own Full setting keeps its work.
+async fn stop_turns_losing_code(
+    state: &AppState,
+    withdrawn: &[trust::Withdrawn],
+    mut parents: Vec<String>,
+) {
     for room in trust::rooms_losing_code(withdrawn) {
         crate::api::discussions::stop_running_turn(state, &room).await;
+        parents.push(room);
+    }
+    parents.sort();
+    parents.dedup();
+    for room in parents {
         crate::api::orchestration::stop_workers_the_room_lost(state, &room).await;
     }
 }
@@ -1119,6 +1168,7 @@ async fn delete_scope(
         .with_conn(move |conn| {
             let in_force = trust::effective(conn, &origin)?.level;
             let running = running_of_agents(conn, &measured)?;
+            let parents = full_orchestration_rooms(conn)?;
             let withdrawn = write_measured(
                 conn,
                 &reach,
@@ -1136,15 +1186,16 @@ async fn delete_scope(
                 },
             )?;
             let now = trust::effective(conn, &origin)?.level;
-            Ok(withdrawn.map(|withdrawn| (withdrawn, in_force, now, running)))
+            let parents = rooms_losing_full(conn, parents)?;
+            Ok(withdrawn.map(|withdrawn| (withdrawn, in_force, now, running, parents)))
         })
         .await;
-    let (withdrawn, in_force, now, running) = match written {
+    let (withdrawn, in_force, now, running, parents) = match written {
         Ok(Some(written)) => written,
         Ok(None) => return changed_meanwhile(),
         Err(error) => return internal(error),
     };
-    stop_turns_losing_code(&state, &withdrawn).await;
+    stop_turns_losing_code(&state, &withdrawn, parents).await;
     if now < in_force {
         stop_turns_confined_by_lowering(&state, scope, scope_id.as_deref(), now).await;
     }

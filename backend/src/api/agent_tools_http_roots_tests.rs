@@ -1315,3 +1315,71 @@ async fn sibling_path_refusal_only_points_to_a_file_in_an_opened_repository() {
     let refused = run(&agent, "read_file", json!({"path":sibling})).await;
     assert!(!refused.ok && refused.content.get("kronn_retry_path").is_none());
 }
+
+#[tokio::test]
+async fn lowering_full_access_restores_the_saved_grant_even_for_an_existing_http_turn() {
+    for level in [TrustLevel::Standard, TrustLevel::Trusted] {
+        for grant in ["read", "code"] {
+            let rooms = rooms().await;
+            identify(&rooms.own);
+            identify(&rooms.other);
+            let own = rooms.own.join("notes.md");
+            let other = rooms.other.join("notes.md");
+            std::fs::write(&own, "primary").unwrap();
+            set_room(&rooms, level, Some(("b", grant))).await;
+            set_room(&rooms, TrustLevel::Full, None).await;
+            let full = room_turn(&rooms).await;
+            assert!(offers_commit(&full));
+            let written = exec(
+                &full,
+                "write_file",
+                json!({"path": other, "content": "second"}),
+            )
+            .await;
+            assert!(written.ok, "{}", written.content);
+            let commit = exec(
+                &full,
+                "git_commit",
+                json!({"files":[other], "message":"during full"}),
+            )
+            .await;
+            assert!(commit.ok, "{}", commit.content);
+            assert_eq!(last_subject(&rooms.other).as_deref(), Some("during full"));
+
+            // Leave a real change to commit so a clean worktree cannot make
+            // the refusal pass for the wrong reason.
+            std::fs::write(&other, "pending").unwrap();
+            set_room(&rooms, level, None).await;
+            let fresh = room_turn(&rooms).await;
+            assert!(!offers_commit(&fresh));
+            for (index, agent) in [&full, &fresh].into_iter().enumerate() {
+                let read = exec(agent, "read_file", json!({"path": other})).await;
+                assert!(
+                    read.ok
+                        && read.content["content_sha256"] == content_sha(&rooms.other, "notes.md"),
+                    "{}",
+                    read.content
+                );
+                let path = rooms.other.join(format!("write-{index}.txt"));
+                let write = exec(agent, "write_file", json!({"path": path,"content":"ok"})).await;
+                assert_eq!(
+                    write.ok,
+                    grant == "code",
+                    "{level:?} / {grant}: {}",
+                    write.content
+                );
+                assert_eq!(path.exists(), grant == "code");
+                let late = exec(
+                    agent,
+                    "git_commit",
+                    json!({"files":[other], "message":"late"}),
+                )
+                .await;
+                assert!(!late.ok, "{level:?} / {grant}: {}", late.content);
+                assert_eq!(last_subject(&rooms.other).as_deref(), Some("during full"));
+                assert_eq!(last_subject(&rooms.own), None);
+                assert_eq!(std::fs::read_to_string(&own).unwrap(), "primary");
+            }
+        }
+    }
+}

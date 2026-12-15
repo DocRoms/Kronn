@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useLocation, useParams, useSearchParams } from 'react-router';
+import { useIsMobile } from '../hooks/useMediaQuery';
 import { useKronnNavigate } from '../hooks/useKronnNavigate';
 import { useDashboardContext } from '../lib/dashboardContext';
 import { DISCUSSION_MESSAGE_PARAM, type DashboardPage, type DiscussionsIntent } from '../lib/routes';
@@ -9,8 +10,10 @@ import { useLocationIntent } from './useLocationIntent';
 export function DiscussionsRoute() {
   const ctx = useDashboardContext();
   const nav = useKronnNavigate();
+  const isMobile = useIsMobile();
   // The address owns the open discussion: `/discussions/<id>?message=<id>`.
-  // A bare `/discussions` reopens where the previous visit left off.
+  // On phones the bare address opens the list, even if the dashboard
+  // has already restored the previous room from this tab's session.
   // `/discussions/compare/<runId>`: a comparison has the main area.
   const { discussionId, compareRunId } = useParams<{ discussionId?: string; compareRunId?: string }>();
   const [search] = useSearchParams();
@@ -121,7 +124,7 @@ export function DiscussionsRoute() {
       markDiscussionSeen={ctx.markDiscussionSeen}
       markAllDiscussionsSeen={ctx.markAllDiscussionsSeen}
       onActiveDiscussionChange={handleActiveDiscussionChange}
-      initialActiveDiscussionId={discussionId ?? ctx.restorableDiscussionId}
+      initialActiveDiscussionId={discussionId ?? (isMobile ? null : ctx.restorableDiscussionId)}
       initialMessageId={messageId}
       lastSeenMsgCount={ctx.lastSeenMsgCount}
       mcpConfigs={ctx.mcpOverview.configs}

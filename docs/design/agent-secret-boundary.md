@@ -384,7 +384,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   /api/trust/quick-exec-blocks/lift` refuses a bridge token or an agent marker,
   and asks the dialog's confirmation and, with an authenticator enrolled, the
   code, as raising a level does
-  [src: file: backend/src/api/trust.rs:2395-2401#lift_quick_exec_block]. A human's
+  [src: file: backend/src/api/trust.rs:2451-2457#lift_quick_exec_block]. A human's
   activation of one line approves that line only and lifts no block, so an
   agent cannot have a harmless `curl` activated to get every later `curl`
   approved. A line waiting because of a block says why on its card, with
@@ -812,7 +812,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   - **Lifting.** With an authenticator enrolled, the lift dialog asks the code
     before its first request; a lift sent without a code is answered « code
     needed » without checking it, so asking never counts a failed attempt
-    toward the lockout [src: file: backend/src/api/trust.rs:2428-2437#StrongConfirmationRequired].
+    toward the lockout [src: file: backend/src/api/trust.rs:2484-2493#StrongConfirmationRequired].
 
   Known limits of the block, next to the PATH links above: a program that
   runs another one through code or files the classifier does not read as a

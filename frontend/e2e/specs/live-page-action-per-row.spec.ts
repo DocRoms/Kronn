@@ -60,12 +60,19 @@ test.describe('Live Page inline action — each row is its own launch', () => {
       const launched = page.waitForResponse(response =>
         /\/api\/live-page-actions\/[^/]+\/launch$/.test(new URL(response.url()).pathname));
       await card.getByTestId('action-card-launch').click();
-      const body = (await (await launched).json()) as { data: { id: string } };
+      const response = await launched;
+      expect(response.ok()).toBe(true);
+      const body = (await response.json()) as { data: { id: string } };
       await expect(card).toHaveAttribute('data-detail', 'succeeded', { timeout: 10_000 });
       // The run received this row's value, not the first row's.
       await expect(output).toContainText(ticket);
       const settled = await page.request.get(`/api/live-page-actions/${body.data.id}`);
-      return ((await settled.json()) as { data: { id: string; shared_run_id: string } }).data;
+      expect(settled.ok()).toBe(true);
+      const { data } = (await settled.json()) as { data: { id: string; shared_run_id: string; state: string } };
+      expect(data.state).toBe('succeeded');
+      expect(data.id).toBe(body.data.id);
+      expect(data.shared_run_id).toBeTruthy();
+      return data;
     };
 
     const first = await launchRow('EW-7706');
@@ -94,7 +101,18 @@ test.describe('Live Page inline action — each row is its own launch', () => {
     await expect(card.getByTestId('action-card-relaunch')).toHaveCount(0);
     await frame.locator('button:has-text("Framer EW-7706")').click();
     await expect(card).toHaveCount(0);
-    await frame.locator('button:has-text("Framer EW-7706")').click();
+    const repeated = await launchRow('EW-7706');
+    expect(new Set([first.id, second.id, repeated.id]).size).toBe(3);
+    expect(new Set([first.shared_run_id, second.shared_run_id, repeated.shared_run_id]).size).toBe(3);
+
+    // Reopening the second row should still recall its own output after the
+    // first row launched twice, even across a reload of the standalone Page.
+    await page.reload();
+    await frame.locator('button:has-text("Framer EW-7704")').click();
     await expect(card).toHaveAttribute('data-detail', 'proposed');
+    await page.getByTestId('page-action-overlay-previous').click();
+    await expect(card).toHaveAttribute('data-detail', 'succeeded');
+    await expect(output).toContainText('EW-7704');
+    await expect(output).not.toContainText('EW-7706');
   });
 });
