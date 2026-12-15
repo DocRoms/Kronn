@@ -11,6 +11,26 @@ use kronn::{
 
 // ─── Main ───────────────────────────────────────────────────────────────────
 
+// A parent and its terminal children can all point at the same dirty checkout.
+// Remember only explicit decisions to keep it during this boot. A successful
+// removal still clears each run's own path, and errors can be retried.
+async fn purge_unless_retained(
+    retained: &mut std::collections::HashSet<(std::path::PathBuf, std::path::PathBuf)>,
+    repo: &std::path::Path,
+    workspace: &std::path::Path,
+    purge: impl std::future::Future<Output = anyhow::Result<bool>>,
+) -> anyhow::Result<bool> {
+    let key = (repo.to_owned(), workspace.to_owned());
+    if retained.contains(&key) {
+        return Ok(false);
+    }
+    let removed = purge.await?;
+    if !removed {
+        retained.insert(key);
+    }
+    Ok(removed)
+}
+
 fn main() -> anyhow::Result<()> {
     // The crates below the top one call up through hooks: a provider left out
     // of the link must stop the server here, not fail a request later.
@@ -575,6 +595,7 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
             tracing::warn!("Terminal workflow worktree scan failed: {error}");
             Vec::new()
         });
+    let mut retained = std::collections::HashSet::new();
     for candidate in cleanup_candidates {
         let repo_path = kronn::core::scanner::resolve_host_path(&candidate.project_path);
         let workspace_path = kronn::core::scanner::resolve_host_path(&candidate.workspace_path);
@@ -591,9 +612,14 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
             );
             false
         } else {
-            match kronn::workflows::workspace::Workspace::purge_terminal_checkout(
+            match purge_unless_retained(
+                &mut retained,
                 &repo_path,
                 &workspace_path,
+                kronn::workflows::workspace::Workspace::purge_terminal_checkout(
+                    &repo_path,
+                    &workspace_path,
+                ),
             )
             .await
             {
@@ -1152,6 +1178,39 @@ async fn shutdown_signal() {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn terminal_cleanup_skips_only_checkouts_retained_during_this_boot() {
+        use std::path::Path;
+
+        let mut retained = std::collections::HashSet::new();
+        let repo = Path::new("repo");
+        let workspace = Path::new("repo/.kronn/worktrees/shared");
+        let other = Path::new("repo/.kronn/worktrees/other");
+        assert!(
+            !purge_unless_retained(&mut retained, repo, workspace, async { Ok(false) })
+                .await
+                .unwrap()
+        );
+        assert!(
+            !purge_unless_retained(&mut retained, repo, workspace, async {
+                panic!("inspected twice")
+            })
+            .await
+            .unwrap()
+        );
+        assert!(
+            purge_unless_retained(&mut retained, repo, other, async { Ok(true) })
+                .await
+                .unwrap()
+        );
+        assert_eq!(retained.len(), 1);
+        assert!(
+            purge_unless_retained(&mut Default::default(), repo, workspace, async { Ok(true) })
+                .await
+                .unwrap()
+        );
+    }
 
     #[test]
     fn frontend_dist_is_served_only_when_named() {

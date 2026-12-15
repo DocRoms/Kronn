@@ -27,6 +27,9 @@ stack, not to start a task. Content verbatim.
   a fresh readiness window once. This keeps compilation time from cutting
   short worktree recovery and MCP synchronization. A stuck restart still
   times out, and an exited watcher still ends the wait immediately.
+  When several finished runs share a checkout, recovery remembers the decision
+  to keep that checkout for this startup. Errors remain eligible for retry.
+  [src: file: backend/src/main.rs:14-32#purge_unless_retained]
   [src: file: kronn:315-320#wait_for_process_http_ready]
   [src: file: lib/ui.sh:398-423#restarting]
 - Native hot reload waits for the replacement backend with the same policy as
@@ -40,8 +43,8 @@ stack, not to start a task. Content verbatim.
   [src: file: scripts/dev-backend-supervisor.sh:111-118#backend_ready]
   [src: file: scripts/dev-backend-supervisor.sh:221-229#readiness_status]
   [src: file: lib/ui.sh:381-400#wait_for_process_http_ready]
-  [src: file: backend/src/main.rs:393-399#prepare_plugins_in]
-  [src: file: backend/src/main.rs:1035#TcpListener]
+  [src: file: backend/src/main.rs:413-419#prepare_plugins_in]
+  [src: file: backend/src/main.rs:1061#TcpListener]
 - The desktop app and native CLI share configuration, but the desktop's free
   listener port is process-local (`ServerConfig.runtime_port`, excluded from
   serialization). The persisted `server.port` remains the CLI preference;
