@@ -3892,6 +3892,14 @@ impl KronnToolExecutor {
             Err(why) => return fail(call, why),
         };
         let scoped = match roots.scope_call(call) {
+            Err(ws::Refusal::OutsideWorkspace(path)) => {
+                if let Some(retry) = roots.sibling_retry_path(call) {
+                    let mut outcome = fail(call, "Parent paths are refused. Retry with the absolute path in kronn_retry_path. Use absolute paths for other opened projects.");
+                    outcome.content["kronn_retry_path"] = json!(retry);
+                    return outcome;
+                }
+                return fail(call, ws::Refusal::OutsideWorkspace(path).message());
+            }
             Err(refusal) => return fail(call, refusal.message()),
             Ok(scoped) => scoped,
         };

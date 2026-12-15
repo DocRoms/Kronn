@@ -150,6 +150,38 @@ impl HttpRoots {
         Ok((root, relative))
     }
 
+    /// KT-2426: suggest an absolute path for a sibling the room has already
+    /// opened. Never walk the parent or run the rejected call. Recheck the
+    /// suggestion like any other absolute path, including read-only grants.
+    pub fn sibling_retry_path(&self, call: &ToolCall) -> Option<String> {
+        let write = WRITE_TOOLS.contains(&call.name.as_str());
+        if !write && !READ_TOOLS.contains(&call.name.as_str()) {
+            return None;
+        }
+        let own = self.roots.iter().find(|root| root.own)?;
+        let mut parts = Path::new(call.arguments["path"].as_str()?).components();
+        let (Some(Component::ParentDir), Some(Component::Normal(name))) =
+            (parts.next(), parts.next())
+        else {
+            return None;
+        };
+        let sibling = self.roots.iter().find(|root| {
+            !root.own
+                && root.path.file_name() == Some(name)
+                && root.path.parent() == own.path.parent()
+        })?;
+        let mut wanted = sibling.path.clone();
+        for part in parts {
+            let Component::Normal(segment) = part else {
+                return None;
+            };
+            wanted.push(segment);
+        }
+        let path = wanted.to_str()?;
+        let checked = self.resolve(path, write).ok()?;
+        (checked.root == sibling.path).then(|| path.to_owned())
+    }
+
     /// Settle `requested` (relative to the own root, or absolute) for a read or,
     /// with `write`, a change.
     pub fn resolve(&self, requested: &str, write: bool) -> Result<Resolved, Refusal> {

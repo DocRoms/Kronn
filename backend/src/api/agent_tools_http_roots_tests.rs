@@ -1291,3 +1291,27 @@ async fn http_prompt_identifies_the_primary_project_separately_from_additional_g
         "{prompt}"
     );
 }
+
+#[tokio::test]
+async fn sibling_path_refusal_only_points_to_a_file_in_an_opened_repository() {
+    let rooms = rooms().await;
+    let agent = executor(&rooms);
+    let sibling = "../other/src/lib.rs";
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let outcome = run(&agent, "read_file", json!({"path":sibling})).await;
+    assert!(!outcome.ok);
+    let expected = rooms.other.join("src/lib.rs");
+    assert_eq!(outcome.content["kronn_retry_path"], json!(expected));
+    assert!(run(&agent, "read_file", json!({"path":expected})).await.ok);
+    for path in [
+        "../other/.env",
+        "../other/../other/src/lib.rs",
+        "../stray/src/lib.rs",
+    ] {
+        let refused = run(&agent, "read_file", json!({"path":path})).await;
+        assert!(!refused.ok && refused.content.get("kronn_retry_path").is_none());
+    }
+    set_room(&rooms, TrustLevel::Standard, None).await;
+    let refused = run(&agent, "read_file", json!({"path":sibling})).await;
+    assert!(!refused.ok && refused.content.get("kronn_retry_path").is_none());
+}

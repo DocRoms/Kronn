@@ -3469,7 +3469,7 @@ fn a_result_that_was_already_an_extract_is_told_to_select_less_not_given_paths_t
     // The window leaves the list room beside the full catalogue, Page tools
     // included; the object case below is shortened at any size.
     let run = |extracted: serde_json::Value| {
-        let mut body = discussion_body(36_864);
+        let (mut body, window) = discussion_body_sized_to_catalogue(0);
         push_api_call_round(
             &mut body,
             "c1",
@@ -3480,15 +3480,17 @@ fn a_result_that_was_already_an_extract_is_told_to_select_less_not_given_paths_t
             }),
             extracted,
         );
-        clamp_ollama_tool_results(&mut body, 36_864);
+        clamp_ollama_tool_results(&mut body, window);
         last_tool_content(&body)
     };
 
     // An extract that came back as a list keeps its items and a note after them.
     let as_list = run(response["data"].clone());
-    let (_, note) = as_list
+    let (items, note) = as_list
         .split_once("\n\n[compacted by Kronn:")
         .expect("the list keeps its items");
+    let kept: serde_json::Value = serde_json::from_str(items).unwrap();
+    assert_eq!(kept["data"].as_array().unwrap().len(), 100);
     assert!(
         note.contains("already the result of your `extract`"),
         "{note}"
@@ -20918,5 +20920,61 @@ fn the_spawn_refuses_a_confined_codex_launch_hiding_a_path_that_is_not_utf8() {
                 eprintln!("no sandbox on this host: the writers are not reached ({error})");
             }
         },
+    );
+}
+
+// KT-2426: five sibling requests arrive together. A model can only apply
+// the path hints on its following turn. Three separate bad turns still stop.
+#[tokio::test]
+async fn sibling_path_corrections_leave_a_chance_to_read_the_opened_projects() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    struct Reads(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+    #[async_trait::async_trait]
+    impl crate::agents::tools::ToolExecutor for Reads {
+        fn catalogue(&self) -> Vec<serde_json::Value> {
+            IntermittentReadTools {
+                seen: self.0.clone(),
+            }
+            .catalogue()
+        }
+        async fn execute(
+            &self,
+            call: &crate::agents::tools::ToolCall,
+        ) -> crate::agents::tools::ToolOutcome {
+            let page = call.arguments["page"].as_u64().unwrap();
+            self.0.lock().unwrap().push(page.to_string());
+            let ok = page == 5;
+            crate::agents::tools::ToolOutcome {
+                call: call.clone(),
+                ok,
+                content: if ok {
+                    serde_json::json!({"text":"found"})
+                } else {
+                    serde_json::json!({"error":"use the absolute path", "kronn_retry_path":format!("/open/{page}")})
+                },
+            }
+        }
+    }
+    let server = MockServer::start().await;
+    let round = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(move |_: &wiremock::Request| {
+            let n = round.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let frame = match n {
+                0 => tool_call_frame("read_file", 0, 5),
+                1..=5 => tool_call_frame("read_file", n + 4, 1),
+                _ => sse(&[r#"{"choices":[{"index":0,"delta":{"content":"done"}}]}"#]),
+            };
+            ResponseTemplate::new(200).set_body_string(frame)
+        })
+        .mount(&server)
+        .await;
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let _ = run_with_tools(&server, std::sync::Arc::new(Reads(seen.clone()))).await;
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["0", "1", "2", "3", "4", "5", "6", "7", "8"]
     );
 }

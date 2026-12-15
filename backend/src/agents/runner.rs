@@ -12429,6 +12429,7 @@ pub async fn start_ollama_http_with_idle(
             // dropped; `answered_calls` is what the history declares, so it stays balanced.
             let mut answered_calls = Vec::with_capacity(calls.len().min(64));
             let mut loop_refusals_this_response = 0usize;
+            let mut path_hints_this_response = std::collections::HashSet::new();
             let mut counted_results = 0usize;
             let mut dropped_calls = 0usize;
             let mut ceiling_dirty = false;
@@ -13098,7 +13099,15 @@ pub async fn start_ollama_http_with_idle(
                         let consecutive = consecutive_errors_per_tool
                             .entry(call.name.clone())
                             .or_insert(0);
-                        *consecutive += 1;
+                        // KT-2426: sibling paths in one batch were all chosen
+                        // before the model saw the first correction. Count that
+                        // mistake once per tool per response. Other failures
+                        // and the per-call ceiling still count every request.
+                        if !outcome.content["kronn_retry_path"].is_string()
+                            || path_hints_this_response.insert(call.name.clone())
+                        {
+                            *consecutive += 1;
+                        }
                         if *consecutive >= MAX_ERRORS_PER_TOOL {
                             open_tool_circuits.insert(call.name.clone());
                         }
