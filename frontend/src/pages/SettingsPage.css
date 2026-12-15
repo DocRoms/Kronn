@@ -4950,7 +4950,10 @@
   font-size: var(--kr-type-md);
 }
 
-.usage-toolbar .ui-tabs-list { flex-wrap: wrap; }
+.usage-toolbar .ui-tabs-header { flex-wrap: nowrap; align-items: flex-start; }
+.usage-toolbar .ui-tabs-list { min-width: 0; flex-wrap: wrap; }
+/* Leave the toolbar and both footers in place while results are loading. */
+.usage-report[aria-busy="true"] { grid-template-rows: auto 1fr auto auto; }
 .usage-report summary { cursor: pointer; color: var(--kr-text-primary); }
 .usage-coverage > summary { font-weight: var(--kr-weight-medium); }
 .usage-source details[open] { flex-basis: 100%; }

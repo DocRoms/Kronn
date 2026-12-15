@@ -37,7 +37,6 @@ pub mod docs_sidecar;
 pub mod docs_write_filter;
 pub mod durable_file;
 pub mod embed_origins;
-pub mod endpoint_reachability;
 pub mod env;
 pub mod execution_variables;
 pub mod ollama_endpoint;

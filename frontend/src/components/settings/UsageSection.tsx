@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ExternalLink, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { rtk as rtkApi, usage as usageApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
@@ -28,7 +28,14 @@ import {
 } from './usageFilters';
 import '../../pages/SettingsPage.css';
 
-type Period = 'daily' | 'weekly' | 'monthly';
+const periods = ['daily', 'weekly', 'monthly', 'yearly', 'all'] as const;
+type Period = typeof periods[number];
+
+// ccusage supplies monthly rows for both longer views. Reuse an in-flight
+// request across those tabs and keep the months visible in the details.
+function reportKind(period: Period) {
+  return period === 'yearly' || period === 'all' ? 'monthly' : period;
+}
 
 /* ── Formatters ── */
 function fmtCost(usd: number): string {
@@ -88,7 +95,10 @@ interface UsageSectionProps {
 export function UsageSection(_props: UsageSectionProps) {
   const { t, locale } = useT();
   const [period, setPeriod] = useState<Period>('daily');
+  const kind = reportKind(period);
   const [report, setReport] = useState<UsageReport | null>(null);
+  const reportRef = useRef<HTMLDivElement>(null);
+  const [reservedHeight, setReservedHeight] = useState<number>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [openPanel, setOpenPanel] = useState<'analysis' | 'details' | null>(null);
@@ -140,9 +150,17 @@ export function UsageSection(_props: UsageSectionProps) {
     setPage(0);
   }
 
-  function reload() {
+  const pending = loading || !httpDays;
+
+  function beginLoad() {
+    // Keep the last rendered height through rapid tab changes and refreshes.
+    if (!pending) setReservedHeight(reportRef.current?.getBoundingClientRect().height);
     setLoading(true);
     setError(null);
+  }
+
+  function reload() {
+    beginLoad();
     setHttpDays(null);
     setHttpError(false);
     setRevision(n => n + 1);
@@ -152,7 +170,7 @@ export function UsageSection(_props: UsageSectionProps) {
   // response for an earlier selection must never replace a newer report.
   useEffect(() => {
     let active = true;
-    usageApi.get(period)
+    usageApi.get(kind)
       .then(nextReport => {
         if (!active) return;
         setReport(nextReport);
@@ -167,15 +185,16 @@ export function UsageSection(_props: UsageSectionProps) {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [period, revision]);
+  }, [kind, revision]);
 
   const dates = [...new Set([
-    ...(report?.rows.map(row => row.period) ?? []),
+    ...(report?.rows.map(row => period === 'yearly' ? row.period.slice(0, 4) : row.period) ?? []),
     ...(httpDays?.map(row => httpPeriod(row.day, period)) ?? []),
   ])].sort().reverse();
-  const selected = bucket === ALL_USAGE_FILTER || (bucket && dates.includes(bucket))
-    ? bucket : dates[0] ?? ALL_USAGE_FILTER;
-  const scoped = report ? usageForPeriod(report, selected) : null;
+  const selected = period === 'all' ? ALL_USAGE_FILTER
+    : bucket && (bucket === ALL_USAGE_FILTER || dates.includes(bucket)) ? bucket
+    : dates[0] ?? ALL_USAGE_FILTER;
+  const scoped = report ? usageForPeriod(report, selected, period) : null;
   const http = httpSpending(httpDays ?? [], period, selected);
   const cliCost = scoped?.rows.length ? scoped.totals.total_cost : null;
   const combined = sumKnownCosts([cliCost, http.cost]);
@@ -188,12 +207,17 @@ export function UsageSection(_props: UsageSectionProps) {
   const byAgent = filteredReport ? rollupByAgent(filteredReport) : [];
   const analysis = filteredReport ? analyzeUsageReport(filteredReport) : null;
   const totalAgentCost = byAgent.reduce((s, a) => s + a.cost, 0);
-  const periods: Period[] = ['daily', 'weekly', 'monthly'];
 
   return (
     // KT-1923 — the anchor `settings-usage` is the listed section around it.
     <>
-    <div className="usage-report" data-testid="usage-section">
+    <div
+      ref={reportRef}
+      className="usage-report"
+      data-testid="usage-section"
+      aria-busy={pending}
+      style={{ minHeight: pending ? reservedHeight : undefined }}
+    >
       <div className="usage-toolbar">
         <Tabs
           label={t('usage.period')}
@@ -204,17 +228,19 @@ export function UsageSection(_props: UsageSectionProps) {
           onChange={id => {
             resetFilters();
             setBucket(null);
-            setReport(null);
-            setError(null);
-            setLoading(true);
-            setPeriod(id as Period);
+            const next = id as Period;
+            if (reportKind(next) !== kind) {
+              setReport(null);
+              beginLoad();
+            }
+            setPeriod(next);
           }}
           actions={
             <IconButton
               size="sm"
               variant="neutral"
               onClick={reload}
-              disabled={loading || !httpDays}
+              disabled={pending}
               label={t('usage.refresh')}
               icon={<RefreshCw size={15} className={loading ? 'set-spin' : ''} />}
               data-testid="usage-refresh"
@@ -230,12 +256,12 @@ export function UsageSection(_props: UsageSectionProps) {
           </ContextHelp>
         </div>
       </div>
-      {loading || !httpDays ? (
+      {pending ? (
         <div role="status" data-testid="usage-loading">{t('usage.loading')}</div>
       ) : (
         <>
           {httpError && <div role="alert">{t('usage.httpFailed')}</div>}
-          {dates.length > 0 && (
+          {period !== 'all' && dates.length > 0 && (
             <div className="usage-period">
               <Field label={t('usage.period')}>
                 <Select
@@ -243,7 +269,8 @@ export function UsageSection(_props: UsageSectionProps) {
                   value={selected}
                   onChange={value => { setBucket(value); resetFilters(); }}
                   options={[
-                    { value: ALL_USAGE_FILTER, label: t('usage.history') },
+                    ...(period === 'daily' || period === 'weekly'
+                      ? [{ value: ALL_USAGE_FILTER, label: t(`usage.history.${period}`) }] : []),
                     ...dates.map(value => ({ value, label: formatPeriod(period, value, locale) })),
                   ]}
                 />
@@ -288,7 +315,12 @@ export function UsageSection(_props: UsageSectionProps) {
                 <Select
                   data-testid="usage-agent-filter"
                   value={agent}
-                  onChange={value => { setAgentFilter(value); setModelFilter(ALL_USAGE_FILTER); setPage(0); }}
+                  onChange={value => {
+                    setAgentFilter(value);
+                    setModelFilter(ALL_USAGE_FILTER);
+                    setPage(0);
+                    if (value !== ALL_USAGE_FILTER) setOpenPanel('details');
+                  }}
                   options={[
                     { value: ALL_USAGE_FILTER, label: t('usage.filter.allAgents') },
                     ...agentOptions.map(value => ({ value, label: AGENT_LABEL[value] ?? value })),

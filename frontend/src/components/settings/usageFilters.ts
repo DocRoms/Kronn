@@ -133,9 +133,9 @@ function sumRows(rows: UsageRow[]): UsageTotals {
 
 // ccusage totals span the entire log for every granularity. A bucket can
 // contain several agent rows, including rows without a model breakdown.
-export function usageForPeriod(report: UsageReport, period: string): UsageReport {
+export function usageForPeriod(report: UsageReport, period: string, view: string): UsageReport {
   if (period === ALL_USAGE_FILTER) return report;
-  const rows = report.rows.filter(row => row.period === period);
+  const rows = report.rows.filter(row => view === 'yearly' ? row.period.startsWith(`${period}-`) : row.period === period);
   return { ...report, rows, totals: sumRows(rows), agents_detected: usageAgents({ ...report, rows }) };
 }
 
@@ -226,6 +226,7 @@ export function analyzeUsageReport(report: UsageReport): UsageAnalysis | null {
 // Use calendar dates, never elapsed milliseconds across a DST transition.
 // ccusage labels a week by the Monday on which it starts.
 export function httpPeriod(day: string, period: string): string {
+  if (period === 'yearly') return day.slice(0, 4);
   if (period === 'monthly') return day.slice(0, 7);
   if (period !== 'weekly') return day;
   const monday = new Date(`${day}T00:00:00Z`);

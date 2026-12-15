@@ -1652,10 +1652,10 @@ describe('WorkflowWizard — step-type swaps', () => {
     renderWizard({ editWorkflow: mkWorkflow({ steps: [mkStep(), mkStep({ name: 'beta' })] }) });
     fireEvent.click(screen.getByText('wiz.next')); // → Trigger
     fireEvent.click(screen.getByText('wiz.next')); // → Steps
-    // Wait for the QP list fetch to populate the inline picker (one per
-    // Agent step — act on the first).
-    const qpSelects = await screen.findAllByDisplayValue('wiz.agentQpPickerInline');
-    fireEvent.change(qpSelects[0], { target: { value: 'qp-1' } });
+    // The inline option exists before the saved prompts have loaded.
+    const [picker] = screen.getAllByRole('combobox', { name: 'wiz.agentQpPicker' });
+    const prompt = await within(picker).findByRole('option', { name: /AuditPrompt/ });
+    fireEvent.change(picker, { target: { value: (prompt as HTMLOptionElement).value } });
     // The inherited-from banner renders the QP name via the templated key.
     expect(screen.getByText(/wiz\.agentQpInheritedFrom/)).toBeInTheDocument();
   });

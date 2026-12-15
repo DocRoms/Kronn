@@ -162,6 +162,7 @@ describe('UsageSection — mount', () => {
     render(<UsageSection />);
     await waitFor(() => expect(telemetryApi.coverage).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId('telemetry-coverage-panel')).toBeInTheDocument();
+    expect(screen.getAllByText('telemetryCoverage.title')).toHaveLength(1);
   });
 
   it('fetches the daily report on mount', async () => {
@@ -300,6 +301,59 @@ describe('UsageSection — period switching', () => {
     expect(screen.getByTestId('usage-model-filter')).toHaveValue('all');
   });
 
+  it('opens agent details on selection, allows closing them and switches back from analysis', async () => {
+    render(<UsageSection />);
+    const agent = await screen.findByTestId('usage-agent-filter');
+    const details = screen.getByTestId('usage-details-toggle');
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.change(agent, { target: { value: 'claude' } });
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('usage-table')).toHaveTextContent('$0.30');
+    fireEvent.click(details);
+    expect(screen.queryByTestId('usage-table')).toBeNull();
+    fireEvent.click(screen.getByTestId('usage-analysis-toggle'));
+    fireEvent.change(agent, { target: { value: 'codex' } });
+    expect(screen.queryByTestId('usage-analysis')).toBeNull();
+    expect(screen.getByTestId('usage-table')).toHaveTextContent('$0.12');
+  });
+
+  it('sums calendar years across CLI and HTTP, then reuses monthly data for all time', async () => {
+    const sample = await usageApi.get();
+    usageApi.get.mockClear().mockResolvedValue({
+      ...sample, period_kind: 'monthly', totals: { ...sample.totals, total_cost: 9 },
+      rows: [['2026-01', 2], ['2025-12', 4], ['2026-12', 3]].map(([period, total_cost]) => ({
+        ...sample.rows[0], period, total_cost,
+      })),
+    });
+    usageApi.http.mockResolvedValue([
+      { day: '2024-02-29', provider: 'OpenRouter', cost_usd: 2, unpriced: 0 },
+      { day: '2025-12-31', provider: 'LiteLLM', cost_usd: 1, unpriced: 1 },
+      { day: '2026-01-01', provider: 'LiteLLM', cost_usd: 3, unpriced: 0 },
+    ]);
+    render(<UsageSection />);
+    fireEvent.click(screen.getByTestId('usage-period-yearly'));
+    expect(await screen.findByTestId('usage-combined')).toHaveTextContent('$8.00');
+    expect(usageApi.get).toHaveBeenLastCalledWith('monthly');
+    const bucket = screen.getByTestId('usage-bucket');
+    expect(bucket).toHaveValue('2026');
+    fireEvent.click(screen.getByTestId('usage-details-toggle'));
+    expect(within(screen.getByTestId('usage-table')).getAllByRole('row')).toHaveLength(3);
+    fireEvent.change(bucket, { target: { value: '2025' } });
+    expect(screen.getByTestId('usage-combined')).toHaveTextContent('$5.00');
+    expect(screen.getByTestId('usage-unpriced')).toHaveTextContent('usage.unpriced(1)');
+    fireEvent.change(bucket, { target: { value: '2024' } });
+    expect(screen.getByTestId('usage-combined')).toHaveTextContent('$2.00');
+    expect(screen.queryByTestId('usage-total-cost')).toBeNull();
+    fireEvent.click(screen.getByTestId('usage-period-all'));
+    expect(screen.queryByTestId('usage-bucket')).toBeNull();
+    expect(screen.getByTestId('usage-combined')).toHaveTextContent('$15.00');
+    expect(usageApi.get).toHaveBeenCalledTimes(2);
+    expect(usageApi.http).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('usage-period-monthly'));
+    expect(screen.getByTestId('usage-bucket')).toHaveValue('2026-12');
+    expect(screen.getByTestId('usage-total-cost')).toHaveTextContent('$3.00');
+  });
+
   it('ignores a click on the active tab and keeps refresh available', async () => {
     render(<UsageSection />);
     await screen.findByTestId('usage-total-cost');
@@ -354,13 +408,18 @@ describe('UsageSection — period switching', () => {
     usageApi.get.mockResolvedValueOnce(sample).mockReturnValueOnce(slow.promise).mockReturnValueOnce(weekly.promise);
     render(<UsageSection />);
     await screen.findByTestId('usage-total-cost');
+    const section = screen.getByTestId('usage-section');
+    vi.spyOn(section, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 526.5));
     fireEvent.click(screen.getByTestId('usage-refresh'));
+    expect(section.style.minHeight).toBe('526.5px');
     fireEvent.click(screen.getByTestId('usage-period-weekly'));
+    expect(section.style.minHeight).toBe('526.5px');
     expect(screen.queryByTestId('usage-total-cost')).toBeNull();
     expect(screen.getByTestId('usage-loading')).toBeVisible();
     await act(async () => weekly.resolve({
       ...sample, period_kind: 'weekly', rows: [{ ...sample.rows[0], period: '2026-05-25', total_cost: 5 }],
     }));
+    expect(section.style.minHeight).toBe('');
     await act(async () => slow.resolve(sample));
     expect(screen.getByTestId('usage-total-cost')).toHaveTextContent('$5.00');
     expect(screen.getByTestId('usage-bucket')).toHaveValue('2026-05-25');

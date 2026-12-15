@@ -73,6 +73,7 @@ pub mod core {
     pub mod backup_files;
     pub mod connection_fallback;
     pub mod db_reclaim;
+    pub mod endpoint_reachability;
     pub mod inline_code;
     pub mod project_profile;
     pub mod run_notify;

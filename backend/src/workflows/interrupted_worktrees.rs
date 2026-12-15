@@ -709,7 +709,8 @@ mod tests {
     /// branch is refused as a ref name, and under `ref_safe_base` of it, it is accepted.
     #[tokio::test]
     async fn git_accepts_the_option_branch_only_under_the_ref_safe_base() {
-        let lane_tmp = std::env::temp_dir().join("lane").join(".kronn-tmp");
+        let lane = ref_safe_scratch("lane-");
+        let lane_tmp = lane.path().join(".kronn-tmp");
         let check = |base: &Path| {
             let full = format!(
                 "refs/heads/--output={}",

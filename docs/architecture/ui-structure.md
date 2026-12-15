@@ -166,7 +166,9 @@ entry is an arrival like any other.
   `[src: file: backend/src/core/frontend_spa.rs:20-50]`
 
 The agent usage section at `/config/agents#settings-usage` opens on the latest
-day with data. Weeks start on Monday. The date picker includes all history.
+day with data. Weeks start on Monday. Yearly and All time share a monthly
+report, with a year picker only in Yearly. Selecting an agent opens its details.
+Coverage counts linked CLI sessions with at least one counter across all dates.
 Kronn adds ccusage's local CLI estimates and known HTTP amounts recorded on
 agent replies, workflow attempts, shadow runs and original audit steps. A missing
 amount stays unknown. CLI filters affect the CLI breakdown only. The HTTP report
