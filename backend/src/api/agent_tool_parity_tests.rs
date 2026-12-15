@@ -346,6 +346,11 @@ fn room_scope_names_the_same_access_levels_on_both_sides() {
         .0
         .contains("code for edits"));
 
+    let commit = tool_manual(Some("git_commit"), None);
+    let text = commit["manual"].as_str().expect("commit guidance");
+    assert!(text.contains("only if declared") && text.contains("even with a code grant"));
+    assert!(text.contains("Full access") && text.contains("managed worktree"));
+
     // Both manuals carry the same level wording, word for word.
     let bridge_manual = script
         .split("TOOL_MANUALS[\"room_scope\"] = (")
@@ -359,6 +364,8 @@ fn room_scope_names_the_same_access_levels_on_both_sides() {
         "plan (planning only: create and edit tasks there, `project_ids` naming it; its files stay read-only; formerly called write)",
         "code (plan, and you edit that project's checkout like your own: one project, never every project",
         "Claude Code edits it, and so does Codex running with full access; any other launch is told in its room context what stops it and never works on a copy instead",
+        "Trusted can grant read and plan automatically, but code still requires human approval.",
+        "A pending request already has a decision card in the room.",
         "In the journal, a revoked grant with a null `project_id` and a source of `link` or `request` names a project this room no longer reaches.",
     ] {
         assert!(

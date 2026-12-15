@@ -422,11 +422,11 @@ owning public object is the addressable boundary.
   (one sub-task per repository), `room_scope()` shows what the room reaches and
   `room_scope({project, access, reason})` asks the human for it (`access` is
   `read`, `plan` or `code`; the stored and wire value `write` of older versions
-  is read as `plan`): the request grants nothing by itself, a human approves,
-  narrows or declines it in the room (unless the room, its workflow or the
-  instance is set to Trusted or Full access: the reply is then
-  `granted_by_trust`), then `task_create` with `project_ids` naming that
-  project succeeds for `plan` and `code`. `plan` is planning in Kronn's tools
+  is read as `plan`). Standard requires human approval. Trusted can grant
+  `read` and `plan` automatically. Only Full can also grant `code` automatically.
+  Check for `granted_by_trust`. A pending request already has an approval
+  card in the room. Skip any duplicate question. With `plan` or `code`,
+  `task_create` can name that project in `project_ids`. `plan` is planning in Kronn's tools
   and the project's files read-only; `code` adds editing that project's
   checkout like the room's own. Who can edit depends on the launch (KT-2102):
   Claude Code without full access gets the file grant applied by its launch (a

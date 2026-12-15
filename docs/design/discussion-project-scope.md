@@ -30,11 +30,11 @@ project, and a human decides, visibly and revocably, what else the room reaches.
     confirmation `ALL-PROJECTS-WRITE` and the fingerprint of the scope the
     human's screen showed (a stale screen gets a 409).
 - **Requests** (`discussion_scope_requests`): an agent of the room asks for a
-  project with `room_scope({project, access, reason})`. A request grants
-  nothing by itself, unless the human set this room, its workflow or the
-  instance to Trusted or Full access: a request on a registered project is
-  then granted at once and journalled (`granted_by_trust`). Otherwise the
-  human approves, narrows write to read, or declines. At most five
+  project with `room_scope({project, access, reason})`. The effective level
+  determines which requests for registered projects can be granted automatically
+  and journalled (`granted_by_trust`). Standard requires a human decision.
+  Trusted can grant read and plan. Only Full can also grant code.
+  The human can approve, narrow or decline pending requests. At most five
   pending requests per room; a duplicate stays one request. A name that matches
   no project is filed the same way (and can only be declined), so the reply
   never tells an agent whether a project it cannot read exists.

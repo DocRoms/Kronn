@@ -444,12 +444,12 @@ pub async fn file_request(
                 Filed::New(request) => filed(
                     "pending",
                     Some(request),
-                    "A human decides in the room. Do not wait or retry: continue with what you can do; the decision shows up in the room.",
+                    "Kronn already shows an approval card in the room. Do not send a kronn-question or retry. Continue only with actions you already have permission for.",
                 ),
                 Filed::AlreadyPending(request) => filed(
                     "already_pending",
                     Some(request),
-                    "This request already waits for a human. Do not file it again.",
+                    "This request already waits for a human. Do not file it again or send a kronn-question.",
                 ),
                 Filed::AlreadyGranted => filed(
                     "already_granted",
