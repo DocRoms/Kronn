@@ -2714,7 +2714,7 @@ mod tests {
             .await
             .unwrap();
 
-        let mut message = agent_msg("s-durable", "@claude relis cette réponse");
+        let mut message = agent_msg("s-durable", "@claude relisez cette réponse");
         message.targets = vec![MessageTarget::discussion_agent(AgentType::ClaudeCode)];
         append_as(&state, vec![message], Some("joined-session")).await;
 

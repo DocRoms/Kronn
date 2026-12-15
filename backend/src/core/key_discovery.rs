@@ -280,12 +280,7 @@ mod tests {
         )
         .unwrap();
 
-        let old_home = crate::core::child_env::var("HOME").ok();
-        crate::core::child_env::set_var("HOME", &tmp);
-        let key = read_codex_key();
-        if let Some(h) = old_home {
-            crate::core::child_env::set_var("HOME", h);
-        }
+        let key = with_host_home(&tmp, read_codex_key);
 
         assert_eq!(key, Some("sk-test-codex-key-456".to_string()));
         let _ = std::fs::remove_dir_all(&tmp);
@@ -299,12 +294,7 @@ mod tests {
         let _ = std::fs::create_dir_all(tmp.join(".codex"));
         std::fs::write(tmp.join(".codex/auth.json"), r#"{"OPENAI_API_KEY":""}"#).unwrap();
 
-        let old_home = crate::core::child_env::var("HOME").ok();
-        crate::core::child_env::set_var("HOME", &tmp);
-        let key = read_codex_key();
-        if let Some(h) = old_home {
-            crate::core::child_env::set_var("HOME", h);
-        }
+        let key = with_host_home(&tmp, read_codex_key);
 
         assert_eq!(key, None, "Empty key should return None");
         let _ = std::fs::remove_dir_all(&tmp);
@@ -329,12 +319,7 @@ mod tests {
         )
         .unwrap();
 
-        let old_home = crate::core::child_env::var("HOME").ok();
-        crate::core::child_env::set_var("HOME", &tmp);
-        let key = read_gemini_key();
-        if let Some(h) = old_home {
-            crate::core::child_env::set_var("HOME", h);
-        }
+        let key = with_host_home(&tmp, read_gemini_key);
 
         assert_eq!(key, Some("AIza-test-gemini-789".to_string()));
         let _ = std::fs::remove_dir_all(&tmp);
@@ -353,12 +338,7 @@ mod tests {
         )
         .unwrap();
 
-        let old_home = crate::core::child_env::var("HOME").ok();
-        crate::core::child_env::set_var("HOME", &tmp);
-        let key = read_vibe_key();
-        if let Some(h) = old_home {
-            crate::core::child_env::set_var("HOME", h);
-        }
+        let key = with_host_home(&tmp, read_vibe_key);
 
         assert_eq!(
             key,
@@ -380,12 +360,7 @@ mod tests {
         .unwrap();
 
         // Temporarily override HOME
-        let old_home = crate::core::child_env::var("HOME").ok();
-        crate::core::child_env::set_var("HOME", &tmp);
-        let key = read_vibe_key();
-        if let Some(h) = old_home {
-            crate::core::child_env::set_var("HOME", h);
-        }
+        let key = with_host_home(&tmp, read_vibe_key);
 
         assert_eq!(
             key,
