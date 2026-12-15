@@ -3676,29 +3676,6 @@
   color: var(--kr-text-primary);
 }
 
-.set-usage-view-tabs {
-  display: inline-flex;
-  margin-left: auto;
-  border: 1px solid var(--kr-border-soft);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.set-usage-view-tabs .set-compression-details-toggle {
-  margin-left: 0;
-  border: 0;
-  border-radius: 0;
-}
-
-.set-usage-view-tabs .set-compression-details-toggle + .set-compression-details-toggle {
-  border-left: 1px solid var(--kr-border-soft);
-}
-
-.set-usage-view-tabs .set-compression-details-toggle[data-active="true"] {
-  background: rgba(var(--kr-accent-rgb), 0.1);
-  color: var(--kr-accent);
-}
-
 .set-compression-details {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -4875,7 +4852,6 @@
 
 /* ── Usage section ─────────────────────────────────────── */
 
-/* Toggle group (tokens/cost, filter) */
 /* 0.8.7 — usage (ccusage) detail table. */
 .usage-table {
   width: 100%;
@@ -4965,65 +4941,82 @@
   color: var(--kr-warning);
 }
 
-.set-usage-toggle-group {
-  display: inline-flex;
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-sm);
-  overflow: hidden;
+.usage-report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--kr-space-3);
+  min-width: 0;
+  color: var(--kr-text-primary);
+  font-size: var(--kr-type-md);
 }
 
-.set-usage-toggle-btn {
-  padding: 3px 8px;
-  font-size: var(--kr-fs-xs);
-  font-family: inherit;
-  background: transparent;
-  color: var(--kr-text-muted);
-  border: none;
-  border-right: 1px solid var(--kr-border-light);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  transition: background 0.15s, color 0.15s;
-}
+.usage-toolbar .ui-tabs-list { flex-wrap: wrap; }
+.usage-report summary { cursor: pointer; color: var(--kr-text-primary); }
+.usage-coverage > summary { font-weight: var(--kr-weight-medium); }
+.usage-source details[open] { flex-basis: 100%; }
+.usage-source details > div { margin-top: var(--kr-space-1); }
+.usage-context > span:first-child { flex: 0 1 auto; min-width: 0; }
 
-.set-usage-toggle-btn:last-child { border-right: none; }
-.set-usage-toggle-btn[data-active="true"] {
-  background: rgba(var(--kr-accent-rgb), 0.1);
-  color: var(--kr-accent);
-}
-
-.set-usage-filters {
+.usage-context,
+.usage-actions,
+.usage-source {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--kr-sp-3);
-  margin-top: var(--kr-sp-4);
+  gap: var(--kr-space-2);
 }
 
-.set-usage-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-xs);
+.usage-context { flex-wrap: nowrap; }
+
+.usage-context,
+.usage-source {
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-type-sm);
+  padding-top: var(--kr-space-2);
 }
 
-.set-usage-filter select {
-  max-width: 240px;
-  padding: 4px 26px 4px 8px;
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-sm);
-  background: var(--kr-bg-surface);
-  color: var(--kr-text-primary);
-  font: inherit;
-  cursor: pointer;
+.usage-controls,
+.usage-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--kr-space-3);
 }
 
-.set-usage-filter select:focus-visible {
-  outline: 2px solid rgba(var(--kr-accent-rgb), 0.35);
-  outline-offset: 1px;
+.usage-period { max-width: 24rem; }
+.usage-spend {
+  display: grid;
+  gap: var(--kr-space-3);
+  padding-bottom: var(--kr-space-3);
+  border-bottom: 1px solid var(--kr-border-light);
 }
+
+.usage-providers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--kr-space-3);
+  margin: 0;
+}
+
+.usage-providers dt,
+.usage-providers dd span {
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-type-sm);
+}
+
+.usage-providers dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--kr-space-2);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-controls > * { min-width: 0; }
+.usage-figures { font-variant-numeric: tabular-nums; }
+.usage-figures .ui-stat-value { overflow-wrap: anywhere; }
+.usage-source { border-top: 1px solid var(--kr-border-light); }
+.usage-detail { overflow-x: auto; }
 
 .set-usage-analysis {
   margin: var(--kr-sp-4) 0 var(--kr-sp-5);

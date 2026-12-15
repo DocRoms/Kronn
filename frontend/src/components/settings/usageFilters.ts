@@ -1,4 +1,5 @@
 import type {
+  HttpUsageDay,
   UsageModelBreakdown,
   UsageReport,
   UsageRow,
@@ -112,6 +113,32 @@ function sumBreakdowns(breakdowns: UsageModelBreakdown[]): Omit<UsageTotals, 'to
   });
 }
 
+function sumRows(rows: UsageRow[]): UsageTotals {
+  return rows.reduce<UsageTotals>((sum, row) => ({
+    input_tokens: sum.input_tokens + row.input_tokens,
+    output_tokens: sum.output_tokens + row.output_tokens,
+    cache_creation_tokens: sum.cache_creation_tokens + row.cache_creation_tokens,
+    cache_read_tokens: sum.cache_read_tokens + row.cache_read_tokens,
+    total_tokens: sum.total_tokens + row.total_tokens,
+    total_cost: sum.total_cost + row.total_cost,
+  }), {
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_creation_tokens: 0,
+    cache_read_tokens: 0,
+    total_tokens: 0,
+    total_cost: 0,
+  });
+}
+
+// ccusage totals span the entire log for every granularity. A bucket can
+// contain several agent rows, including rows without a model breakdown.
+export function usageForPeriod(report: UsageReport, period: string): UsageReport {
+  if (period === ALL_USAGE_FILTER) return report;
+  const rows = report.rows.filter(row => row.period === period);
+  return { ...report, rows, totals: sumRows(rows), agents_detected: usageAgents({ ...report, rows }) };
+}
+
 export function filterUsageReport(
   report: UsageReport,
   agent: string,
@@ -133,26 +160,10 @@ export function filterUsageReport(
       ...totals,
     }];
   });
-  const totals = rows.reduce<UsageTotals>((sum, row) => ({
-    input_tokens: sum.input_tokens + row.input_tokens,
-    output_tokens: sum.output_tokens + row.output_tokens,
-    cache_creation_tokens: sum.cache_creation_tokens + row.cache_creation_tokens,
-    cache_read_tokens: sum.cache_read_tokens + row.cache_read_tokens,
-    total_tokens: sum.total_tokens + row.total_tokens,
-    total_cost: sum.total_cost + row.total_cost,
-  }), {
-    input_tokens: 0,
-    output_tokens: 0,
-    cache_creation_tokens: 0,
-    cache_read_tokens: 0,
-    total_tokens: 0,
-    total_cost: 0,
-  });
-
   return {
     ...report,
     rows,
-    totals,
+    totals: sumRows(rows),
     agents_detected: usageAgents({ ...report, rows }),
   };
 }
@@ -209,5 +220,37 @@ export function analyzeUsageReport(report: UsageReport): UsageAnalysis | null {
     mostExpensive: descending(model => model.totalCost).slice(0, 2),
     leastExpensive,
     efficiencyTop,
+  };
+}
+
+// Use calendar dates, never elapsed milliseconds across a DST transition.
+// ccusage labels a week by the Monday on which it starts.
+export function httpPeriod(day: string, period: string): string {
+  if (period === 'monthly') return day.slice(0, 7);
+  if (period !== 'weekly') return day;
+  const monday = new Date(`${day}T00:00:00Z`);
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  return monday.toISOString().slice(0, 10);
+}
+
+export function sumKnownCosts(costs: (number | null)[]): number | null {
+  const known = costs.filter((amount): amount is number => amount !== null);
+  return known.length ? known.reduce((sum, amount) => sum + amount, 0) : null;
+}
+
+export function httpSpending(days: HttpUsageDay[], period: string, selected: string) {
+  const providers = new Map<string, { provider: string; cost: number | null; unpriced: number }>();
+  for (const row of days) {
+    if (selected !== ALL_USAGE_FILTER && httpPeriod(row.day, period) !== selected) continue;
+    const entry = providers.get(row.provider) ?? { provider: row.provider, cost: null, unpriced: 0 };
+    entry.cost = sumKnownCosts([entry.cost, row.cost_usd]);
+    entry.unpriced += row.unpriced;
+    providers.set(row.provider, entry);
+  }
+  const sources = [...providers.values()].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));
+  return {
+    sources,
+    cost: sumKnownCosts(sources.map(source => source.cost)),
+    unpriced: sources.reduce((sum, source) => sum + source.unpriced, 0),
   };
 }

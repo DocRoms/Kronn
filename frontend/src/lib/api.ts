@@ -255,6 +255,7 @@ import type {
   ImportQuickPromptRequest,
   VersionCheck,
   DbBackupResponse,
+  HttpUsageDay,
   UsageReport,
   Learning,
   LearningStatus,
@@ -3768,6 +3769,7 @@ export const rtk = {
 // ─── Agent CLI usage / cost (via ccusage) ───────────────────────────────────
 
 export const usage = {
+  http: () => api<HttpUsageDay[]>('GET', '/usage/http'),
   /** 0.8.7 — global usage/cost report across the detected CLIs (Claude /
    *  Codex / Gemini …). `period` = daily | weekly | monthly. Real token +
    *  cache breakdown, not Kronn's rough estimate. */

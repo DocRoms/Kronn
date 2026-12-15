@@ -182,6 +182,10 @@ fn describe(group: &Group) -> PublicationRepository {
         Some("nothing_ahead".into())
     } else if !integrated {
         Some("branch_moved".into())
+    } else if git_text(repo, &["remote", "get-url", "--push", "origin"])
+        .is_none_or(|url| url.is_empty())
+    {
+        Some("no_origin".into())
     } else {
         None
     });

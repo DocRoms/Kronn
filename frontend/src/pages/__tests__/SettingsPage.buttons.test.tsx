@@ -80,7 +80,7 @@ const DANGER: Record<string, string[]> = {
  *  fallback-chain editor — keep their own component and are not Buttons. */
 const STATE_CONTROLS = [
   'set-choice-btn', 'set-radio-option', 'set-voice-btn', 'set-agent-choice', 'set-agent-handoff-toggle',
-  'set-enable-btn', 'set-identity-network-toggle', 'set-identity-guide-toggle', 'set-usage-toggle-btn',
+  'set-enable-btn', 'set-identity-network-toggle', 'set-identity-guide-toggle', 'ui-tab',
   'set-accordion-header', 'set-agent-access-switch', 'set-beta-reference-toggle',
   'set-beta-feature-switch', 'api-call-logs-chip', 'kr-context-help-trigger', 'kr-dropdown-trigger',
   'fbr-add', 'set-ignore-chip-x',

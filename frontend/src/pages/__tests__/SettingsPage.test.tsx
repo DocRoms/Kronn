@@ -183,6 +183,7 @@ vi.mock('../../lib/api', () => ({
     ping: vi.fn().mockResolvedValue(false),
   },
   usage: {
+    http: vi.fn().mockResolvedValue([]),
     get: vi.fn().mockResolvedValue({
       period_kind: 'daily',
       rows: [],

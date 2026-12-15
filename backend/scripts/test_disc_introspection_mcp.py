@@ -11506,6 +11506,12 @@ class PlanningToolTests(unittest.TestCase):
         self.assertEqual(task_get["inputSchema"]["required"], ["task_id"])
         self.assertIn("full_events: true", task_get["description"])
 
+    def test_branch_creation_manual_covers_full_access_and_code_grants(self):
+        for tool in ("task_exec_prepare", "task_exec_launch"):
+            manual = self.mod.TOOL_MANUALS[tool]
+            for term in ("create_from", "base_rev", "Full access", "code grant"):
+                self.assertIn(term, manual, tool)
+
     def test_task_exec_prepare_manual_says_what_the_answer_holds(self):
         # KT-1984 — the preflight no longer answers the task's description and
         # history; the manual names what it answers and where the rest is.

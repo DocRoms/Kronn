@@ -105,6 +105,8 @@ async function showSettingsSubPage(page: Page, subPage: SettingsSubPage): Promis
   await dashboard.openSettingsFolds();
   if (subPage === 'agents') {
     await expect(page.getByTestId('usage-total-cost')).toBeVisible();
+    await expect(page.getByTestId('usage-combined')).toHaveText('$1.00');
+    await expect(page.getByTestId('usage-unpriced')).toBeVisible();
     await expect(page.getByTestId('usage-agent-filter')).toBeVisible();
     await expect(page.getByTestId('usage-model-filter')).toBeVisible();
   }
@@ -325,6 +327,15 @@ async function openRoute(page: Page, route: PageRoute): Promise<void> {
     // can wait on its provider catalogue indefinitely. Give axe a populated,
     // typed report so it scans the real filters and controls, not a loader
     // (nor the operator's private usage history). All other data stays live.
+    await page.route('**/api/usage/http', request => request.fulfill({
+      json: {
+        success: true,
+        data: [
+          { day: '2026-05-28', provider: 'OpenRouter', cost_usd: 0.58, unpriced: 0 },
+          { day: '2026-05-28', provider: 'LiteLLM', cost_usd: null, unpriced: 1 },
+        ],
+      },
+    }));
     await page.route('**/api/usage?*', async request => {
       const totals = {
         input_tokens: 7000, output_tokens: 1000, cache_creation_tokens: 500,

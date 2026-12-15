@@ -8,7 +8,7 @@ workflow steps, stored IDs and sandbox event names keep their established
 contracts. An Artifact is the same persisted resource; renaming its product
 label does not migrate or duplicate it. Code identifiers keep
 “page” for that domain model (`live_page_*`, `page_*`, `/api/pages`).
-[src: file: frontend/src/lib/i18n/locales/en.ts:384-385#nav.pages]
+[src: file: frontend/src/lib/i18n/locales/en.ts:386-387#nav.pages]
 [src: file: frontend/src/lib/live-page-navigation.ts:50-55#standaloneLivePageUrl]
 
 ## Portable JSON bundles
@@ -217,7 +217,7 @@ definitions and import identities, and refuses stale decisions. All resources,
 datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
-[src: file: backend/src/lib.rs:1304-1324#artifact_portability]
+[src: file: backend/src/lib.rs:1305-1325#artifact_portability]
 [src: file: backend/src/api/artifact_portability/import.rs:1723-1725#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 

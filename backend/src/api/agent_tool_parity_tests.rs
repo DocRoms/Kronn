@@ -471,6 +471,14 @@ fn the_card_that_gates_a_review_is_explained_the_same_on_both_sides() {
 /// preflight like the room's agent does, and no side promises a default branch.
 #[test]
 fn task_exec_prepare_takes_the_integration_branch_on_both_sides() {
+    for tool in ["task_exec_prepare", "task_exec_launch"] {
+        let page = tool_manual(Some(tool), None);
+        let manual = page["manual"].as_str().expect("native manual");
+        for term in ["create_from", "base_rev", "Full access", "code grant"] {
+            assert!(manual.contains(term), "{tool} must explain {term}");
+        }
+    }
+
     const SENTENCE: &str = "task_exec_launch refuses: it never defaults to `main`";
 
     let native = full_discussion_catalogue()

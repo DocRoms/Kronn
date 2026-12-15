@@ -100,6 +100,21 @@ fn a_branch_ahead_is_described_and_a_missing_or_empty_one_is_refused() {
 }
 
 #[test]
+fn a_repository_without_origin_is_not_offered_for_publication() {
+    let (repo, _origin) = repository_with_branch();
+    let group = group_of(repo.path(), "docs/kt-1", None);
+    git(repo.path(), &["remote", "rename", "origin", "upstream"]);
+    let described = describe(&group);
+    assert_eq!(described.problem.as_deref(), Some("no_origin"));
+    assert_eq!((described.commits_ahead, described.files_changed), (1, 1));
+    let refused = publish_one(&group, &described, "Room", false, &[]);
+    assert_eq!(refused.outcome, "refused");
+    assert_eq!(refused.detail, "no_origin");
+    git(repo.path(), &["remote", "rename", "upstream", "origin"]);
+    assert_eq!(describe(&group).problem, None);
+}
+
+#[test]
 fn an_unsupported_forge_gets_the_branch_pushed_and_no_request() {
     let (repo, origin) = repository_with_branch();
     let group = group_of(repo.path(), "docs/kt-1", None);

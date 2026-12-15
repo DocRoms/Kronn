@@ -120,6 +120,7 @@ export function settingsApiMock() {
       inviteCode: vi.fn().mockResolvedValue('kronn:test@localhost:3456'), ping: vi.fn().mockResolvedValue(false),
     },
     usage: {
+      http: vi.fn().mockResolvedValue([]),
       get: vi.fn().mockResolvedValue({
         period_kind: 'daily', rows: [],
         totals: { input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 0, total_cost: 0 },

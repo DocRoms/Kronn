@@ -1410,7 +1410,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "worker_scope": worker_scope_schema.clone(),
                 "validations": validations_schema("Optional: the gates you will launch with. A command that could never run (shell syntax, a binary off the allowlist) makes launchable false, with the form that runs."),
                 "base_rev": {"type": "string", "description": "Optional: the integration branch you will launch with. A branch checked out in the owner's working checkout or in a worktree Kronn does not own makes launchable false. Absent: the room's declared integration branch is checked."},
-                "create_from": {"type": "string", "description": "Optional: a local branch to create base_rev from when it does not exist yet, in this room's project or one it holds a code grant on."},
+                "create_from": {"type": "string", "description": "Optional: create missing base_rev from this local branch in the room project, with a code grant or at Full access."},
                 "max_review_rounds": max_review_rounds_schema()
             }),
             json!(["task_reference", "worker", "worker_scope_intent"]),
@@ -5090,8 +5090,8 @@ fn tool_manual(name: Option<&str>, section: Option<&str>) -> Value {
              and no declared branch the answer carries an `integration_target_undeclared` \
              warning, and task_exec_launch refuses: it never defaults to `main`. A `base_rev` \
              that does not exist yet can be created by Kronn: pass `create_from` (an existing \
-             local branch, usually `main`) to prepare and launch. Only in the room's project or \
-             one it holds a code grant on, and a plain name (letters, digits, `._-/`, no `refs/` \
+             local branch, usually `main`) to prepare and launch. For another project, the room \
+             needs a code grant or Full access. Use a plain name (letters, digits, `._-/`, no `refs/` \
              prefix) no other ref holds; the preflight warns \
              `integration_target_created_at_launch`, the launch creates it without checking it \
              out and tells the room.\n\n\
@@ -5150,7 +5150,9 @@ fn tool_manual(name: Option<&str>, section: Option<&str>) -> Value {
         (
             "task_exec_launch",
             "Launch exactly what task_exec_prepare accepted: same task, worker, scope intent and \
-             scope, plus one stable `idempotency_key` reused on retry and the same \
+             scope. Repeat `base_rev` and `create_from` if supplied. Creating a branch in another \
+             project requires a code grant or Full access. Use one stable `idempotency_key` \
+             reused on retry and the same \
              `validations`. The validation contract — one allowlisted binary and literal \
              arguments, no shell, run from the worktree root — is in \
              tool_manual({tool: \"task_exec_prepare\"}); a command that breaks it is refused \

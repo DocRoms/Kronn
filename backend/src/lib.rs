@@ -1317,6 +1317,7 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route("/api/version/check", get(api::version::check))
         // ── Agent CLI usage / cost (via ccusage) ──
         .route("/api/usage", get(api::usage::get_usage))
+        .route("/api/usage/http", get(api::usage::get_http_usage))
         // ── Live Pages (v0.10.0) ──
         .route("/api/pages/capability", get(api::live_pages::capability))
         .route(

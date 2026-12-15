@@ -18,7 +18,7 @@ const keyOf = (repository: { project_id: string; branch: string }) =>
 
 const PROBLEMS = new Set([
   'unplaced', 'project_missing', 'branch_missing', 'no_default_branch',
-  'default_branch', 'nothing_ahead', 'branch_moved', 'worker_live', 'not_listed',
+  'default_branch', 'nothing_ahead', 'branch_moved', 'no_origin', 'worker_live', 'not_listed',
   'unsupported_forge',
 ]);
 
@@ -100,7 +100,7 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
       kind="publish"
       className="publish-card"
       icon={<GitPullRequest />}
-      title={superseded ? t('publish.supersededTitle') : tp('publish.title', results ? results.length : chosen.length)}
+      title={superseded ? t('publish.supersededTitle') : results || chosen.length ? tp('publish.title', results?.length ?? chosen.length) : t('publish.heading')}
       state={superseded ? 'resolved'
         // Something left to publish keeps the card open, its retry in reach.
         : resultState ? (resultState === 'done' && leftOut === 0 ? 'resolved' : 'pending')
@@ -175,7 +175,7 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
                     <span className="publish-card__plus"> +{repository.insertions}</span>
                     <span className="publish-card__minus"> −{repository.deletions}</span>
                     {repository.request_url ? <> · {t('publish.existing')}</> : null}
-                    {repository.provider === 'other' ? <> · {t('publish.otherForge')}</> : null}
+                    {repository.provider === 'other' && !repository.problem ? <> · {t('publish.otherForge')}</> : null}
                   </span>
                   {repository.tasks.length ? (
                     <small className="publish-card__tasks">

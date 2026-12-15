@@ -6020,6 +6020,12 @@ export type HostScope = { "kind": "ClaudeUser" } | { "kind": "ClaudeLocal", "val
 export type HostSyncMode = "None" | "GlobalOnly" | "MirrorAll";
 
 /**
+ * A day's HTTP costs captured by Kronn. A known zero and no price are distinct.
+ * Recorded prices can be reported by the provider or calculated by price_reply.
+ */
+export type HttpUsageDay = { day: string, provider: string, cost_usd: number | null, unpriced: number, };
+
+/**
  * A citation inside a human-owned section, listed for its owner: Kronn may
  * correct it, and its owner then reconfirms the doc.
  */

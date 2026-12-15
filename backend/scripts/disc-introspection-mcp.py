@@ -692,13 +692,13 @@ TOOLS = [
     {
         "name": "disc_append",
         "description": (
-            "Post to the bound room. Human decision: `kronn-question` fence "
+            "Post here. Decision: `kronn-question` fence "
             "(`tool_manual disc_question_list`); if refused, fix what `invalid_cards` says, then repost. "
             "NEVER invent a pseudo: the human is `@user`; "
-            "a report starts no native turn. Mention a recipient to hand off: "
+            "reports start no turn. Hand off via "
             "`@claude`, `@codex`, `@opencode`, `@vibe`, `@gemini`, `@kiro`, "
-            "`@copilot`, `@ollama`; a joined CLI requires its exact `@…-cli[-N]` alias "
-            "from `disc_meta`; ambiguous bare aliases are refused. POSTING ALSO LISTENS unless "
+            "`@copilot`, `@ollama`; joined CLI: exact `@…-cli[-N]` alias "
+            "from `disc_meta`; ambiguous aliases fail. POSTING ALSO LISTENS unless "
             "`wait_for_reply:false`; `last_sort_order` is a write receipt, not a "
             "read cursor. Bulk import/dedup: "
             "`tool_manual({tool: \"disc_append\"})`."
@@ -10438,8 +10438,8 @@ TOOL_MANUALS = {
         "`integration_target_undeclared` warning, and "
         "task_exec_launch refuses: it never defaults to `main`. A `base_rev` that does not "
         "exist yet can be created by Kronn: pass `create_from` (an existing local branch, "
-        "usually `main`) to prepare and launch. Only in the room's project or one it holds a "
-        "code grant on, and a plain name (letters, digits, `._-/`, no `refs/` prefix) no other "
+        "usually `main`) to prepare and launch. For another project, the room needs a "
+        "code grant or Full access. Use a plain name (letters, digits, `._-/`, no `refs/` prefix) no other "
         "ref holds; the preflight warns `integration_target_created_at_launch`, the "
         "launch creates it without checking it out and tells the room. Your sandbox cannot "
         "create a branch in a granted project: use this instead.\n\n"

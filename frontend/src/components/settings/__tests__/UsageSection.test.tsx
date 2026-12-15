@@ -19,6 +19,7 @@ import { render, screen, fireEvent, act, cleanup, waitFor, within } from '@testi
 
 const { usageApi, telemetryApi, rtkApi } = vi.hoisted(() => ({
   usageApi: {
+    http: vi.fn(),
     get: vi.fn(),
   },
   rtkApi: {
@@ -62,6 +63,7 @@ const ccusageRelease = (over: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
+  usageApi.http.mockReset().mockResolvedValue([]);
   telemetryApi.coverage.mockResolvedValue([]);
   rtkApi.version.mockReset().mockResolvedValue(ccusageRelease({ update_available: false, latest: '20.0.42' }));
   usageApi.get.mockResolvedValue({
@@ -298,55 +300,84 @@ describe('UsageSection — period switching', () => {
     expect(screen.getByTestId('usage-model-filter')).toHaveValue('all');
   });
 
-  it('switches to weekly on selector change', async () => {
+  it('ignores a click on the active tab and keeps refresh available', async () => {
     render(<UsageSection />);
-    await waitFor(() => expect(usageApi.get).toHaveBeenCalledWith('daily'));
-
-    // The period selector is rendered as buttons or a select — find by
-    // its label key. UsageSection uses i18n keys for period buttons.
-    // We look for the "weekly" label which i18n maps to settings.usageWeekly.
-    const weeklyBtn = screen.queryByText(/usageWeekly/);
-    if (weeklyBtn) {
-      await act(async () => { fireEvent.click(weeklyBtn); });
-      await waitFor(() => expect(usageApi.get).toHaveBeenCalledWith('weekly'));
-    } else {
-      // Selector shape may differ — fall back to direct selector probe.
-      // At minimum, mount succeeded and daily was fetched.
-      expect(usageApi.get).toHaveBeenCalledWith('daily');
-    }
+    await screen.findByTestId('usage-total-cost');
+    fireEvent.click(screen.getByTestId('usage-period-daily'));
+    expect(screen.getByTestId('usage-refresh')).toBeEnabled();
+    expect(usageApi.get).toHaveBeenCalledTimes(1);
   });
 
-  it('switches to monthly on selector change', async () => {
+  it('shows the selected bucket even when all three reports share a lifetime total', async () => {
+    const sample = await usageApi.get();
+    const row = sample.rows[0];
+    const reports = {
+      daily: ['2026-05-28', 1],
+      weekly: ['2026-05-25', 4],
+      monthly: ['2026-05', 8],
+    } as const;
+    usageApi.get.mockImplementation(async (kind: keyof typeof reports) => {
+      const [period, cost] = reports[kind];
+      return {
+        ...sample, period_kind: kind, totals: { ...sample.totals, total_cost: 10 },
+        rows: [
+          { ...row, period, total_cost: cost, total_tokens: cost * 100 },
+          { ...row, period: kind === 'monthly' ? '2026-04' : '2026-04-06', total_cost: 10 - cost },
+        ],
+      };
+    });
     render(<UsageSection />);
-    await waitFor(() => expect(usageApi.get).toHaveBeenCalledWith('daily'));
-
-    const monthlyBtn = screen.queryByText(/usageMonthly/);
-    if (monthlyBtn) {
-      await act(async () => { fireEvent.click(monthlyBtn); });
-      await waitFor(() => expect(usageApi.get).toHaveBeenCalledWith('monthly'));
-    } else {
-      expect(usageApi.get).toHaveBeenCalledWith('daily');
+    expect(await screen.findByTestId('usage-total-cost')).toHaveTextContent('$1.00');
+    for (const kind of ['weekly', 'monthly', 'daily'] as const) {
+      fireEvent.click(screen.getByTestId(`usage-period-${kind}`));
+      const [key, cost] = reports[kind];
+      expect(await screen.findByTestId('usage-total-cost')).toHaveTextContent(`$${cost}.00`);
+      expect(screen.getByTestId('usage-total-tokens')).toHaveTextContent(String(cost * 100));
+      expect(screen.getByTestId('usage-bucket')).toHaveValue(key);
+      expect(usageApi.get).toHaveBeenLastCalledWith(kind);
     }
+    fireEvent.change(screen.getByTestId('usage-bucket'), { target: { value: '2026-04-06' } });
+    expect(screen.getByTestId('usage-total-cost')).toHaveTextContent('$9.00');
+    fireEvent.change(screen.getByTestId('usage-bucket'), { target: { value: 'all' } });
+    expect(screen.getByTestId('usage-total-cost')).toHaveTextContent('$10.00');
+  });
+
+  it('hides stale figures and ignores a late refresh after switching tabs', async () => {
+    const sample = await usageApi.get();
+    function pending() {
+      let resolve!: (value: typeof sample) => void;
+      const promise = new Promise<typeof sample>(done => { resolve = done; });
+      return { promise, resolve };
+    }
+    const slow = pending();
+    const weekly = pending();
+    usageApi.get.mockResolvedValueOnce(sample).mockReturnValueOnce(slow.promise).mockReturnValueOnce(weekly.promise);
+    render(<UsageSection />);
+    await screen.findByTestId('usage-total-cost');
+    fireEvent.click(screen.getByTestId('usage-refresh'));
+    fireEvent.click(screen.getByTestId('usage-period-weekly'));
+    expect(screen.queryByTestId('usage-total-cost')).toBeNull();
+    expect(screen.getByTestId('usage-loading')).toBeVisible();
+    await act(async () => weekly.resolve({
+      ...sample, period_kind: 'weekly', rows: [{ ...sample.rows[0], period: '2026-05-25', total_cost: 5 }],
+    }));
+    await act(async () => slow.resolve(sample));
+    expect(screen.getByTestId('usage-total-cost')).toHaveTextContent('$5.00');
+    expect(screen.getByTestId('usage-bucket')).toHaveValue('2026-05-25');
   });
 });
 
 describe('UsageSection — refresh', () => {
-  it('refresh button re-fires the current-period fetch', async () => {
+  it('refreshes the selected period', async () => {
     render(<UsageSection />);
-    await waitFor(() => expect(usageApi.get).toHaveBeenCalledTimes(1));
-
-    // RefreshCw icon is wrapped in a button with title settings.usageRefresh.
-    const refreshBtn =
-      screen.queryByText(/usageRefresh/) ||
-      screen.queryByRole('button', { name: /refresh/i });
-    if (refreshBtn) {
-      await act(async () => { fireEvent.click(refreshBtn); });
-      await waitFor(() => expect(usageApi.get).toHaveBeenCalledTimes(2));
-    }
+    await screen.findByTestId('usage-total-cost');
+    fireEvent.click(screen.getByTestId('usage-period-weekly'));
+    await screen.findByTestId('usage-total-cost');
+    fireEvent.click(screen.getByTestId('usage-refresh'));
+    await waitFor(() => expect(usageApi.get).toHaveBeenCalledTimes(3));
+    expect(usageApi.get).toHaveBeenLastCalledWith('weekly');
   });
-});
 
-describe('UsageSection — ccusage version and update (KT-1956)', () => {
   it('shows the versions and opens the update with the command for the way ccusage was found', async () => {
     rtkApi.version.mockResolvedValue(ccusageRelease());
     render(<UsageSection />);
@@ -386,5 +417,60 @@ describe('UsageSection — ccusage version and update (KT-1956)', () => {
     await waitFor(() => expect(screen.getByTestId('usage-refresh')).not.toBeDisabled());
     fireEvent.click(screen.getByTestId('usage-refresh'));
     await waitFor(() => expect(rtkApi.version).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('combined agent spending', () => {
+  it('keeps known zero, unknown prices and the CLI subtotal distinct', async () => {
+    usageApi.http.mockResolvedValue([
+      { day: '2026-05-28', provider: 'OpenRouter', cost_usd: 0.58, unpriced: 1 },
+      { day: '2026-05-28', provider: 'LiteLLM', cost_usd: null, unpriced: 2 },
+      { day: '2026-05-28', provider: 'Ollama', cost_usd: 0, unpriced: 0 },
+      { day: '2026-05-27', provider: 'LiteLLM', cost_usd: 3, unpriced: 0 },
+    ]);
+    render(<UsageSection />);
+    expect(await screen.findByTestId('usage-combined')).toHaveTextContent('$1.00');
+    expect(screen.getByTestId('usage-unpriced')).toHaveTextContent('usage.unpriced(3)');
+    expect(screen.getByTestId('usage-http-LiteLLM')).toHaveTextContent('usage.unknown');
+    expect(screen.getByTestId('usage-http-Ollama')).toHaveTextContent('$0.00');
+    fireEvent.change(screen.getByTestId('usage-agent-filter'), { target: { value: 'claude' } });
+    expect(screen.getByTestId('usage-total-cost')).toHaveTextContent('$0.30');
+    expect(screen.getByTestId('usage-combined')).toHaveTextContent('$1.00');
+    fireEvent.change(screen.getByTestId('usage-bucket'), { target: { value: 'all' } });
+    expect(screen.getByTestId('usage-combined')).toHaveTextContent('$4.00');
+  });
+
+  it('groups HTTP days by Monday and month, even without ccusage', async () => {
+    usageApi.get.mockRejectedValue(new Error('ccusage not available'));
+    usageApi.http.mockResolvedValue([
+      { day: '2026-03-29', provider: 'LiteLLM', cost_usd: 4, unpriced: 0 },
+      { day: '2026-03-30', provider: 'OpenRouter', cost_usd: 2, unpriced: 0 },
+      { day: '2026-04-01', provider: 'OpenRouter', cost_usd: 1, unpriced: 0 },
+    ]);
+    render(<UsageSection />);
+    expect(await screen.findByTestId('usage-combined')).toHaveTextContent('$1.00');
+    expect(screen.getByTestId('usage-error')).toHaveTextContent('usage.errorToolMissing');
+    fireEvent.click(screen.getByTestId('usage-period-weekly'));
+    expect(await screen.findByTestId('usage-combined')).toHaveTextContent('$3.00');
+    expect(screen.getByTestId('usage-bucket')).toHaveValue('2026-03-30');
+    fireEvent.click(screen.getByTestId('usage-period-monthly'));
+    expect(await screen.findByTestId('usage-combined')).toHaveTextContent('$1.00');
+    expect(usageApi.http).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('usage-refresh'));
+    await waitFor(() => expect(usageApi.http).toHaveBeenCalledTimes(2));
+  });
+
+  it('does not turn a missing HTTP price into a free call', async () => {
+    usageApi.http.mockResolvedValue([{ day: '2026-05-29', provider: 'other', cost_usd: null, unpriced: 1 }]);
+    render(<UsageSection />);
+    expect(await screen.findByTestId('usage-combined')).toHaveTextContent('usage.unknown');
+    expect(screen.queryByTestId('usage-total-cost')).toBeNull();
+  });
+
+  it('keeps ccusage available when the HTTP report fails', async () => {
+    usageApi.http.mockRejectedValue(new Error('HTTP unavailable'));
+    render(<UsageSection />);
+    expect(await screen.findByTestId('usage-total-cost')).toHaveTextContent('$0.42');
+    expect(screen.getByText('usage.httpFailed')).toBeVisible();
   });
 });

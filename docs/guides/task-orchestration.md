@@ -64,8 +64,9 @@ never `main` by default:
   does not fall back to `main`.
 - **Kronn can create the target.** A `base_rev` that does not exist yet is
   created when prepare and launch also pass `create_from`, an existing local
-  branch: only in the room's project or one it holds a code grant on, with a
-  plain name (letters, digits and `._-/`, no ref prefix, no pseudo-ref) that no
+  branch. For another registered project, a project discussion needs a code
+  grant or Full access. Returning to standard access restores the previous grants.
+  Use a plain name (letters, digits and `._-/`, no ref prefix, no pseudo-ref) that no
   other ref, symbolic ref or unborn checkout already holds. The preflight warns
   `integration_target_created_at_launch`; the launch creates the ref once every
   other launch input is accepted, only if it is still absent, runs none of the
@@ -234,10 +235,10 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:16510#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:16533-16534#has_room_publication]
 [src: file: backend/src/api/orchestration.rs:16564-16587#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:13430-13454#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:26069-26179#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration.rs:13453-13477#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration_tests_up.rs:26226-26336#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -245,11 +246,11 @@ human turn. Removing that allowance explicitly does not remove structural
 guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
-[src: file: backend/src/models/setup.rs:1241-1257#agent_handoff_paid_limit]
-[src: file: backend/src/db/discussions.rs:1764-1765#MAX_AGENT_HANDOFF_DEPTH]
-[src: file: backend/src/db/discussions.rs:1772-1807#agent_handoff_root]
-[src: file: backend/src/db/discussions.rs:1981-2021#cli_mention_targets]
-[src: file: backend/src/db/discussions.rs:2070-2113#already_scheduled]
+[src: file: backend/src/models/setup.rs:1254-1265#agent_handoff_paid_limit]
+[src: file: backend/src/db/discussions.rs:1997-1998#MAX_AGENT_HANDOFF_DEPTH]
+[src: file: backend/src/db/discussions.rs:2005-2040#agent_handoff_root]
+[src: file: backend/src/db/discussions.rs:2247-2287#cli_mention_targets]
+[src: file: backend/src/db/discussions.rs:2313-2356#already_scheduled]
 
 ### Warming, queueing and which clock applies
 
@@ -269,7 +270,7 @@ The activity clock default is 20 minutes
 (`KRONN_TASK_ACTIVITY_TIMEOUT_SECS`, or the campaign's resilience policy, which
 wins). A tool call in flight (a cold build run by the worker itself) is activity
 up to `KRONN_TASK_TOOL_IN_FLIGHT_CAP_SECS` (2 h by default).
-[src: file: backend/src/db/orchestration.rs:9513-9518#DEFAULT_ACTIVITY_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:9562-9567#DEFAULT_ACTIVITY_TIMEOUT_SECS]
 
 **Queue deadline.** An execution queued longer than the queue deadline is
 reported, never interrupted: the principal room receives one orchestration
@@ -280,8 +281,8 @@ deadline is 6 hours by default and is set host-wide with
 `KRONN_TASK_QUEUE_TIMEOUT_SECS` (a positive number of seconds; an unusable value
 falls back to the default). It counts from the creation of the queued dispatch.
 A resumed execution queues a new dispatch and gets its own deadline.
-[src: file: backend/src/db/orchestration.rs:9541-9544#DEFAULT_QUEUE_TIMEOUT_SECS]
-[src: file: backend/src/db/orchestration.rs:9552-9554#queue_wait_reported]
+[src: file: backend/src/db/orchestration.rs:9590-9593#DEFAULT_QUEUE_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:9601-9603#queue_wait_reported]
 
 ### Highlight a message without changing the task
 
@@ -314,9 +315,9 @@ delivery manifest and diff, then choose one of:
   worktree, these checks followed by `git merge --ff-only` are not an atomic
   compare-and-swap transaction; a target no worktree has checked out advances
   by a `git update-ref` compare-and-swap instead.
-  [src: file: backend/src/core/worktree.rs:5654-5682#write_backup_ref]
-  [src: file: backend/src/core/worktree.rs:6460-6480#fast_forward_target_to]
-  [src: file: backend/src/core/worktree.rs:6405-6458#update_ref_target_to]
+  [src: file: backend/src/core/worktree.rs:5985-6013#write_backup_ref]
+  [src: file: backend/src/core/worktree.rs:6792-6812#fast_forward_target_to]
+  [src: file: backend/src/core/worktree.rs:6737-6790#update_ref_target_to]
 - **Request changes** — enter concrete feedback. The same worker, discussion,
   branch and worktree resume for the next bounded review round.
 
@@ -330,7 +331,7 @@ files in the one checkout stop the operation without switching or overwriting
 another checkout. Unrelated changes in the registered project's
 main checkout do not block a clean target in another worktree. See
 [`pinned-target-worktree.md`](../testing/pinned-target-worktree.md).
-[src: file: backend/src/core/worktree.rs:6075-6082#integration_target]
+[src: file: backend/src/core/worktree.rs:6406-6413#integration_target]
 
 Worker-written DoD claims, a checked box in the live Planning task and a
 principal approval without attempt-scoped evidence are all insufficient. This
@@ -379,8 +380,8 @@ integration branch stays green on the strict `docs_citations_resolve_in_the_repo
 test without a release-time sweep. A citation the lane breaks for good (symbol
 removed or renamed) is the lane's to fix; the worker brief says so. The merge a
 worker finishes with `task_exec_commit` runs the same settlement.
-[src: file: backend/src/core/worktree.rs:5697-5801#build_candidate_detailed]
-[src: file: backend/src/core/worktree.rs:5921-5984#settle_branch_docs]
+[src: file: backend/src/core/worktree.rs:6028-6132#build_candidate_detailed]
+[src: file: backend/src/core/worktree.rs:6252-6315#settle_branch_docs]
 [src: file: backend/src/core/docs_citations/merge.rs:318-334#resolve_anchor_only_conflicts]
 [src: file: backend/src/core/docs_citations/merge.rs:766-826#newly_unresolved]
 [src: file: backend/src/api/delivery_publication.rs:91-123#citations_settled_point]
@@ -410,7 +411,7 @@ A doc or a cited file with unstaged changes defers the re-anchoring
 (`doc_citations.reanchor_deferred`) rather than sweeping work in progress; the
 next commit re-anchors. A commit that finishes a merge keeps the merge's own
 settlement above.
-[src: file: backend/src/api/agent_workspace_tools.rs:992-1019#git_commit_payload_reanchoring_docs]
+[src: file: backend/src/api/agent_workspace_tools.rs:1078-1105#git_commit_payload_reanchoring_docs]
 [src: file: backend/src/core/docs_citations/merge.rs:669-681#reanchor_branch_leaving_unplaced]
 
 ### Who a bridge token can be
@@ -620,6 +621,12 @@ branch name is shortened in the pill and complete on its title. A repository
 with no discoverable default branch has no other branch to tell apart from it:
 there the integration closes the task.
 
+Before publishing, Kronn checks each repository for a push destination named
+`origin`. A missing destination leaves the branch integrated locally. The card
+shows which repository needs a destination and keeps the others selectable.
+Configure `origin` in that repository and reload the page to retry.
+[src: file: backend/src/api/publication.rs:180-190#no_origin]
+
 An awaiting-merge task is **satisfied** as a blocker: the next task of the
 campaign builds on that branch, so it launches (preflight, launch boundary and
 the start checkpoint), the plan and the monitor counters stop counting it
@@ -697,13 +704,13 @@ Three rules:
   model has no shell, so it can neither build, run the tests nor commit. It is
   skipped and the next agent is tried: a mixed list gives its CLI agent. Only a
   prelocalised (`scoped`) worker continues on an HTTP model.
-  [src: file: backend/src/api/discussions/runtime.rs:1209#needs_shell]
+  [src: file: backend/src/api/discussions/runtime.rs:1237#needs_shell]
   The rule covers the moves Kronn makes on its own, and the reassignment
   itself refuses such a quota fallback, whichever step chose it. An explicit
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:20621#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:20665#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the
@@ -744,7 +751,7 @@ for the mechanism.
 | Dirty target worktree | Intentionally preserve or commit changes in the selected target branch's checkout, then retry integration. Do not move unrelated files from another checkout. |
 | Target checked out in several worktrees, or not a local branch | Leave at most one checkout of the pinned local target branch, and make sure the target is a branch, not a tag or SHA, before retrying; Kronn does not choose or switch a branch for you. |
 | `integration_target_undeclared`, `integration_target_owner_checkout` or `integration_target_foreign_worktree` at preflight or launch | Name an integration branch (`base_rev`) or declare one on the room's campaign in that project, and pick one that is checked out nowhere or in a Kronn-owned worktree. Kronn never integrates into the owner's checkout or defaults to `main`. |
-| `integration_target_create_refused` at preflight or launch | `create_from` needs `base_rev`, a plain branch name no other ref holds, an existing local source branch, and a project the room runs workers on (its own, or a code grant). |
+| `integration_target_create_refused` at preflight or launch | `create_from` needs `base_rev`, a plain branch name no other ref holds, an existing local source branch, and a project the room runs workers on (its own, a code grant or Full access). |
 | `integration_target_busy_worktree` at integration | The named run still uses the worktree that holds the target. Let it finish (or cancel it), then resume the integration; nothing was moved. |
 | `integration_target_foreign_worktree` for a worktree Kronn itself created elsewhere | Add its parent folder to Settings > Workers > Managed worktree folders (or to the project's workspace settings). |
 | Missing workspace | Restore/register the project workspace; do not edit execution rows manually. |

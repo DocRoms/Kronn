@@ -73,7 +73,7 @@
       },
       "settings": {
         "configs?": 46,
-        "configurations?": 50
+        "configurations?": 49
       },
       "step": {
         "steps?": 9
@@ -126,7 +126,7 @@
       },
       "settings": {
         "configs?": 35,
-        "configuraci(?:ón|ones)": 67
+        "configuraci(?:ón|ones)": 66
       },
       "step": {
         "steps?": 5

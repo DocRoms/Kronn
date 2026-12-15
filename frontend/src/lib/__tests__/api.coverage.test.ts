@@ -300,6 +300,7 @@ describe('api.rtk', () => {
   it('version', async () => { await exec(rtk.version(), 'GET', '/rtk/version'); });
 });
 describe('api.usage', () => {
+  it('gets daily HTTP costs independently', async () => { await exec(usage.http(), 'GET', '/usage/http'); });
   it('get default', async () => { await exec(usage.get(), 'GET', '/usage?period=daily'); });
   it('get weekly', async () => { await exec(usage.get('weekly'), 'GET', '/usage?period=weekly'); });
 });

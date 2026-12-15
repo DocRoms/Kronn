@@ -689,6 +689,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     },
 
     usage: {
+      http: resolve([]),
       get: resolve({
         period_kind: 'daily',
         rows: [],

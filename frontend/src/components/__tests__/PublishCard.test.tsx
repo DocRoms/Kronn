@@ -67,6 +67,25 @@ describe('PublishCard', () => {
     expect(await screen.findByText('https://github.com/o/docs-api/pull/7')).toBeInTheDocument();
   });
 
+  it('explains a missing origin and leaves only the other project selected', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [
+        { ...repository('sdk', 'docs/doc-42', 'no_origin'), provider: 'other' },
+        repository('site', 'docs/doc-42'),
+      ],
+    });
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    expect(await screen.findByText('publish.problem.no_origin')).toBeInTheDocument();
+    expect(screen.queryByText(/publish.otherForge/)).not.toBeInTheDocument();
+    const [sdk, site] = screen.getAllByRole('checkbox');
+    expect(sdk).toBeDisabled();
+    expect(sdk).not.toBeChecked();
+    expect(site).toBeChecked();
+    expect(screen.getByTestId('publish-card-submit')).toBeEnabled();
+  });
+
   it('says there is nothing to publish', async () => {
     mocks.publication.mockResolvedValue({ discussion_id: 'room', fingerprint: 'fp', repositories: [] });
     render(<PublishCard discussionId="room" cardFingerprint="fp" />);

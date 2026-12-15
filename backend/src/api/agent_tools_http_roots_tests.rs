@@ -1274,18 +1274,13 @@ async fn http_prompt_identifies_the_primary_project_separately_from_additional_g
         .with_conn(move |conn| {
             conn.execute("UPDATE projects SET name='cynthia-01' WHERE id='a'", [])?;
             conn.execute("UPDATE projects SET name='cynthia-02' WHERE id='b'", [])?;
-            Ok(crate::agents::room_reach::http_room_access(
-                conn,
-                "room-a",
-                &AgentType::Ollama,
-                &own,
-            )?
-            .unwrap()
-            .plan
-            .prompt())
+            crate::agents::room_reach::http_room_access(conn, "room-a", &AgentType::Ollama, &own)
         })
         .await
-        .unwrap();
+        .unwrap()
+        .expect("room-a has an Ollama access plan")
+        .plan
+        .prompt();
     let (own, grants) = prompt.split_once("Granted projects:").unwrap();
     assert!(
         own.contains("cynthia-01") && own.contains("`.`"),

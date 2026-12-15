@@ -44816,6 +44816,12 @@ async fn the_publish_card_waits_for_the_rooms_last_worker_and_is_posted_once_per
 async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
     use crate::models::discussion_scope::ScopeAccess;
     let (repo_a, repo_b) = (init_repo(), init_repo());
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["init", "--bare", "-q", "-b", "main"]);
+    git(
+        repo_b.path(),
+        &["remote", "add", "origin", origin.path().to_str().unwrap()],
+    );
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let task = seed_room_with_task_of_another_project(&db, repo_a.path(), repo_b.path()).await;
     grant_room(&db, "proj-b", ScopeAccess::Code).await;

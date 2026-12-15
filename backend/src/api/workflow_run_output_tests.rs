@@ -165,17 +165,18 @@ async fn a_storage_cap_with_both_delimiters_is_still_only_a_preview() {
     ));
     finish(&app, "parent", "{}", None).await;
     finish(&app, "capped", &envelope(5000), Some("parent")).await;
-    app.db
+    let capped = app
+        .db
         .with_conn(|c| {
-            let mut run = crate::db::workflows::get_run(c, "capped")?.unwrap();
-            assert_eq!(
-                crate::models::cap_step_outputs(&mut run.step_results, 4096),
-                1
-            );
-            crate::db::workflows::update_run(c, &run)
+            let mut run = crate::db::workflows::get_run(c, "capped")?
+                .ok_or_else(|| anyhow::anyhow!("missing capped workflow run"))?;
+            let count = crate::models::cap_step_outputs(&mut run.step_results, 4096);
+            crate::db::workflows::update_run(c, &run)?;
+            Ok(count)
         })
         .await
         .unwrap();
+    assert_eq!(capped, 1);
     let detail = read(&app, "capped").await;
     let step = &detail["step_results"][0];
     assert_eq!(step["output_truncated"], true);
