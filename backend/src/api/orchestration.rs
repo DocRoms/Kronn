@@ -14211,8 +14211,8 @@ fn begin_provisioning(
     // KT-2352 — the authoritative boundary: the principal room's own project,
     // or one it holds a code grant on, whatever the caller; a replay or a
     // resume too, since the grant may be gone since the first attempt.
+    let parent = crate::db::discussions::get_discussion(conn, parent_discussion_id)?;
     {
-        let parent = crate::db::discussions::get_discussion(conn, parent_discussion_id)?;
         // A campaign started without a project (a room without one) keeps the
         // launches it had: the human named each task's project there.
         let projectless_campaign = match campaign {
@@ -14338,6 +14338,19 @@ fn begin_provisioning(
     if let Some(campaign) = campaign {
         launch.worker_model = campaign.selection.model.clone();
         launch.worker_profile_id = campaign.selection.profile_id.clone();
+    } else if worker.kind == MessageTargetKind::DiscussionAgent
+        && worker.agent_type == AgentType::Ollama
+        && worker.tier.is_none()
+    {
+        // KT-2427: a fresh installation can still have a historical tier
+        // seed for a model the host never pulled. Keep the local model the
+        // room explicitly selected, only for this same Ollama endpoint.
+        launch.worker_model = parent
+            .filter(|room| {
+                room.agent == worker.agent_type && room.connection_id == worker.connection_id
+            })
+            .and_then(|room| room.model)
+            .filter(|model| !model.trim().is_empty());
     }
     launch.idempotency_key = idempotency_key.map(|s| s.to_string());
     let execution = if explicit_resume {

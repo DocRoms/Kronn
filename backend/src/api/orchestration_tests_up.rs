@@ -44927,3 +44927,50 @@ async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
         .unwrap();
     assert_eq!(posted, 1);
 }
+
+/// KT-2427: the installed model pinned to the room must reach the child
+/// before dispatch. A tier or a different worker has its own selection.
+#[tokio::test]
+async fn untiered_ollama_room_worker_keeps_the_local_model_only_for_the_same_target() {
+    let local = MessageTarget::discussion_agent(AgentType::Ollama);
+    for (worker, expected) in [
+        (local.clone(), Some("local-installed")),
+        (local.with_tier(crate::models::ModelTier::Economy), None),
+        (native_worker(), None),
+    ] {
+        let repo = init_repo();
+        let db = Database::open_in_memory().unwrap();
+        let (task_reference, parent_discussion_id, _) = seed(&db, repo.path()).await;
+        let id = parent_discussion_id.clone();
+        db.with_conn(move |conn| {
+            crate::db::discussions::set_disc_no_agent(conn, &id, false)?;
+            conn.execute(
+                "UPDATE discussions SET agent='Ollama', model='local-installed' WHERE id=?1",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let exec = provision_single_task_execution(
+            &db,
+            ProvisionInput {
+                task_reference,
+                parent_discussion_id,
+                worker,
+                base_rev: Some("main".into()),
+                idempotency_key: Some("local-model".into()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(exec.worker_model.as_deref(), expected);
+        let id = exec.sub_discussion_id.unwrap();
+        let child = db
+            .with_conn(move |conn| crate::db::discussions::get_discussion(conn, &id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(child.model.as_deref(), expected);
+    }
+}
