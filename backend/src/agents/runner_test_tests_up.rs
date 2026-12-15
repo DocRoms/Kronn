@@ -19421,7 +19421,8 @@ async fn a_model_weight_comes_from_the_server_that_pulled_it() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    let server = MockServer::start().await;
+    // A pooled address can retain another test's /api/tags backoff.
+    let server = MockServer::builder().start().await;
     Mock::given(method("GET"))
         .and(path("/api/tags"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -19430,6 +19431,7 @@ async fn a_model_weight_comes_from_the_server_that_pulled_it() {
                 {"name": "qwen3.5:2b", "size": 2_740_000_000u64},
             ]
         })))
+        .expect(1)
         .mount(&server)
         .await;
 
