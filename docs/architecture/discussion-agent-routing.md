@@ -127,9 +127,9 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/api/discussions/messaging.rs:1338-1346#DispatchInProgress]
 [src: file: backend/src/db/discussions.rs:4152-4414#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
-[src: file: backend/src/api/federation.rs:289-334#federate_message_revision]
-[src: file: backend/src/api/ws.rs:1632-1640#resolved_targets]
-[src: file: backend/src/api/ws.rs:1325#target_agent]
+[src: file: backend/src/api/federation.rs:314-359#federate_message_revision]
+[src: file: backend/src/api/ws.rs:1673-1681#resolved_targets]
+[src: file: backend/src/api/ws.rs:1337#target_agent]
 
 New-discussion aliases follow the same independent fan-out contract. Creation
 persists the initial typed targets and keeps every native target visible as a

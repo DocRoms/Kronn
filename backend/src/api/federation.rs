@@ -178,6 +178,31 @@ pub async fn pending_share_invites(state: &AppState, contact_id: &str) -> Vec<Ws
         .collect()
 }
 
+/// KT-2401 — check copies on a link opened by their host. The request
+/// carries no message and asks for no history. The ordinary catch-up on
+/// the dialling side already performs the same membership check.
+pub async fn mirror_checks(state: &AppState, contact_id: &str) -> Vec<WsMessage> {
+    let host = contact_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT shared_id FROM discussions WHERE shared_host_contact_id = ?1
+             AND shared_id IS NOT NULL AND EXISTS (
+                 SELECT 1 FROM json_each(shared_with_json) WHERE value = ?1)",
+            )?;
+            let rows = stmt.query_map([host], |row| {
+                Ok(WsMessage::DiscSyncRequest {
+                    shared_discussion_id: row.get(0)?,
+                    since_timestamp: i64::MAX,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+        .unwrap_or_default()
+}
+
 /// KT-2401 — an invitation was written to `contact_id`'s socket: its share
 /// no longer waits.
 pub async fn share_delivered(state: &AppState, msg: &WsMessage, contact_id: &str) {

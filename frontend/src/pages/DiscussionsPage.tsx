@@ -1442,6 +1442,8 @@ export function DiscussionsPage({
 
   // KT-2371 — the contacts a message written in this shared discussion goes to.
   const activeSharedWith = activeDiscussion?.shared_with;
+  // A withdrawn copy keeps its host and transcript, with no active member.
+  const shareWithdrawn = Boolean(activeDiscussion?.received_from && !activeDiscussion.host_unknown && !activeSharedWith?.length);
   // KT-2371 — a received room whose host still has us as an accepted contact
   // refuses our messages because it took the room back: say so, not « re-pair ».
   const activeUndeliveredHint = useMemo(() => {
@@ -1770,6 +1772,12 @@ export function DiscussionsPage({
     if (msg.type === 'context_files_changed' && activeDiscussionId === msg.discussion_id) {
       loadContextFiles(msg.discussion_id);
     }
+    // Refresh the open copy on withdrawal and on a subsequent re-share.
+    if (msg.type === 'share_withdrawn' || msg.type === 'discussion_invite') {
+      if (activeDiscussionId && activeDiscussion?.shared_id === msg.shared_discussion_id) {
+        reloadDiscussion(activeDiscussionId);
+      }
+    }
     // Remote peer shared a discussion with us → refresh list
     if (msg.type === 'discussion_invite') {
       refetchDiscussions();
@@ -1892,6 +1900,7 @@ export function DiscussionsPage({
   }, [
     abortControllers,
     activeDiscussionId,
+    activeDiscussion?.shared_id,
     contactsList,
     loadContextFiles,
     loadRunProgress,
@@ -2636,6 +2645,10 @@ export function DiscussionsPage({
     channel: MessageChannel = 'main',
   ) => {
     if (!activeDiscussionId || !msg.trim()) return;
+    if (shareWithdrawn && channel !== 'note') {
+      toast(t('disc.shareWithdrawn'), 'warning');
+      return;
+    }
     const discId = activeDiscussionId;
 
     if (channel === 'note') {
@@ -5457,6 +5470,9 @@ export function DiscussionsPage({
               );
             })()}
 
+            {shareWithdrawn && (
+              <Notice tone="warning" className="disc-cta-notice">{t('disc.shareWithdrawn')}</Notice>
+            )}
             {/* Input — unified composer.
                 `key={activeDiscussion.id}` forces a fresh mount whenever the
                 user switches discussions. Without this, React re-uses the
@@ -5470,7 +5486,7 @@ export function DiscussionsPage({
               discussion={activeDiscussion}
               agents={agents}
               sending={sending}
-              disabled={activeAgentDisabled}
+              disabled={activeAgentDisabled || shareWithdrawn}
               ttsEnabled={ttsEnabled}
               ttsState={ttsState}
               worktreeError={worktreeError}

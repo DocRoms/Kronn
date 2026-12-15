@@ -5698,6 +5698,41 @@ describe('DiscussionsPage', () => {
     expect(vi.mocked(discussionsApi.runAgent)).not.toHaveBeenCalled();
   });
 
+  it('keeps a withdrawn mirror readable until its host shares it again (KT-2401)', async () => {
+    const { useWebSocket } = await import('../../hooks/useWebSocket');
+    const handlers = new Set<(msg: WsMessage) => void>();
+    vi.mocked(useWebSocket).mockImplementation(handler => {
+      handlers.add(handler);
+      return { connected: true, connectionState: 'connected' };
+    });
+    try {
+      const room = { ...makeListDiscussion('mirror', 0), received_from: 'host', shared_id: 'share', no_agent: true };
+      vi.mocked(discussionsApi.get).mockResolvedValue(room);
+      await wrap(
+        <DiscussionsPage projects={[]} agents={[]} allDiscussions={[room]} initialActiveDiscussionId="mirror"
+          configLanguage="fr" agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+          onNavigate={noop} toast={toastFn} {...liftedProps()} />,
+      );
+      expect(await screen.findByText(/Le partage a été retiré/)).toBeInTheDocument();
+      const input = () => document.querySelector('.disc-composer-wrap textarea');
+      expect(input()).toBeDisabled();
+      vi.mocked(discussionsApi.get).mockResolvedValue({ ...room, shared_with: ['host'] });
+      await act(async () => {
+        for (const fn of [...handlers]) fn({ type: 'discussion_invite', shared_discussion_id: 'share',
+          title: 'Revue', from_pseudo: 'Alice', from_invite_code: 'kronns:Alice@example.test' });
+      });
+      await waitFor(() => expect(input()).toBeEnabled());
+      expect(screen.queryByText(/Le partage a été retiré/)).toBeNull();
+      vi.mocked(discussionsApi.get).mockResolvedValue(room);
+      await act(async () => {
+        for (const fn of [...handlers]) fn({ type: 'share_withdrawn', shared_discussion_id: 'share' });
+      });
+      await waitFor(() => expect(input()).toBeDisabled());
+    } finally {
+      vi.mocked(useWebSocket).mockImplementation(() => ({ connected: false, connectionState: 'connecting' }));
+    }
+  });
+
   it('« Chat » opens the one-to-one chat the server names, never a group room shared with the contact', async () => {
     // KT-2410 — the room listed first is a group room shared with Alice; the
     // click asks the server, which opens the one-to-one chat (or creates it).

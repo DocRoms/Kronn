@@ -3163,6 +3163,7 @@ const zh: TranslationDict = {
   "disc.shareLink.online": "在线：可接收消息",
   "disc.hostUnknown": "此讨论在 Kronn 0.15.4 之前收到：无法确定共享者，因此不会再共享。",
   "disc.settings.noAgent": "无代理：此处仅由成员发言",
+  "disc.shareWithdrawn": "对方已停止共享。您仍可阅读此讨论。如需回复，请让联系人重新共享。",
   "disc.shareLink.waiting": "离线：上线后即会收到此讨论",
   "disc.shareFailed": "无法共享：{0}",
   "disc.sharedWithContact": "已与 {0} 共享讨论。",

@@ -16067,4 +16067,4 @@ started_at: string,
 /**
  * Increases with every frame of one run.
  */
-seq: number, progress: AgentRunProgress, } | { "type": "workflow_step_room_changed", discussion_id: string, } | { "type": "embed_origins_changed" } | { "type": "live_page_data_changed", page_id: string, data_revision: number, } | { "type": "delivery_refused", shared_discussion_id: string, message_id: string, } | { "type": "message_not_delivered", discussion_id: string, message_id: string, pseudo: string, } | { "type": "contact_changed", contact_id: string, pseudo: string, change: ContactChange, };
+seq: number, progress: AgentRunProgress, } | { "type": "workflow_step_room_changed", discussion_id: string, } | { "type": "embed_origins_changed" } | { "type": "live_page_data_changed", page_id: string, data_revision: number, } | { "type": "share_withdrawn", shared_discussion_id: string, } | { "type": "delivery_refused", shared_discussion_id: string, message_id: string, } | { "type": "message_not_delivered", discussion_id: string, message_id: string, pseudo: string, } | { "type": "contact_changed", contact_id: string, pseudo: string, change: ContactChange, };

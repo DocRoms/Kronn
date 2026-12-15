@@ -2565,3 +2565,169 @@ async fn kt2410_chat_opens_the_one_to_one_chat_never_a_group_or_a_contacts_room(
         "Bob's « Chat » did not open the chat Alice created"
     );
 }
+
+/// KT-2401 — the mirror already exists when its host takes it back offline.
+/// Either side can make the only connection. A later invitation from that
+/// same host restores the original room, without a second copy.
+async fn offline_withdrawal(host_dials: bool) {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    let shared = share_new_room(&alice, "d-before", &bob_id).await;
+    let settings = kronn::db::discussions::MirrorSettings::of(&*bob.config.read().await);
+    let (sid, host) = (shared.clone(), alice_id.clone());
+    let copy = bob
+        .db
+        .with_conn(move |conn| {
+            kronn::db::discussions::ensure_mirror_with_host(
+                conn,
+                &sid,
+                "Offline share",
+                "Alice",
+                &host,
+                false,
+                &settings,
+            )
+        })
+        .await
+        .unwrap();
+    let path = "/api/discussions/d-before/share";
+    let remove = format!("{path}/{bob_id}");
+    assert_eq!(
+        delete_json(router(&alice), &remove).await.1["success"],
+        true
+    );
+    let dialer = tokio::spawn(kronn::core::ws_client::run(if host_dials {
+        alice.clone()
+    } else {
+        bob.clone()
+    }));
+    for (index, expected) in [false, true, false].into_iter().enumerate() {
+        if index == 1 {
+            let (_, result) = post_json(
+                router(&alice),
+                path,
+                serde_json::json!({"contact_ids": [bob_id]}),
+            )
+            .await;
+            assert_eq!(result["success"], true, "{result}");
+        } else if index == 2 {
+            assert_eq!(
+                delete_json(router(&alice), &remove).await.1["success"],
+                true
+            );
+        }
+        let deadline = tokio::time::Instant::now() + 15 * SECOND;
+        loop {
+            let (sid, host) = (shared.clone(), alice_id.clone());
+            let (id, member) = bob
+                .db
+                .with_conn(move |conn| {
+                    Ok((
+                        kronn::db::discussions::find_discussion_by_shared_id(conn, &sid)?,
+                        kronn::db::discussions::shared_member(conn, &sid, &host)?,
+                    ))
+                })
+                .await
+                .unwrap();
+            assert_eq!(id.as_ref(), Some(&copy));
+            if member == expected {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "mirror membership still {member} after change {index}, host_dials={host_dials}"
+            );
+            tokio::time::sleep(SECOND / 10).await;
+        }
+    }
+    dialer.abort();
+}
+
+#[tokio::test]
+async fn kt2401_offline_withdrawal_when_the_host_dials() {
+    offline_withdrawal(true).await;
+}
+
+#[tokio::test]
+async fn kt2401_offline_withdrawal_when_the_recipient_dials() {
+    offline_withdrawal(false).await;
+}
+
+/// KT-2401 — contact ids are local routing data. Only the recorded host can
+/// withdraw a mirror. Its decision never propagates to a different contact.
+#[tokio::test]
+async fn kt2401_only_the_host_withdraws_its_own_mirror() {
+    use kronn::api::ws::{ingest_relayable_frame, Ingest, PeerAuth};
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (eve, _) = instance("Eve", true).await;
+    let (_, alice_id) = pair(&alice, &bob).await;
+    let code = offer(&eve, None).await;
+    let added = add_code(&bob, code["data"].as_str().unwrap()).await;
+    assert_eq!(added["success"], true);
+    let eve_id = contact_named(&bob, "Eve").await.unwrap().id;
+    let host = alice_id.clone();
+    bob.db
+        .with_conn(move |conn| {
+            kronn::db::discussions::ensure_mirror_with_host(
+                conn,
+                "s-copy",
+                "Notes",
+                "Alice",
+                &host,
+                false,
+                &kronn::db::discussions::MirrorSettings::default(),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let alice = PeerAuth::ContactId(alice_id.clone());
+    let eve = PeerAuth::ContactId(eve_id.clone());
+    let notice = WsMessage::ShareWithdrawn {
+        shared_discussion_id: "s-copy".into(),
+        target_contact: Some(eve_id.clone()),
+    };
+    assert_eq!(alice.may_receive(&bob, &notice).await, Some(false));
+    let wire = serde_json::to_value(&notice).unwrap();
+    assert_eq!(
+        wire,
+        serde_json::json!({"type": "share_withdrawn", "shared_discussion_id": "s-copy"})
+    );
+    let received: WsMessage = serde_json::from_value(wire).unwrap();
+    assert_eq!(
+        ingest_relayable_frame(&bob, &received, &eve).await,
+        Ingest::Skip
+    );
+    let Ingest::Broadcast(local) = ingest_relayable_frame(&bob, &received, &alice).await else {
+        panic!("host could not withdraw its own mirror");
+    };
+    assert_eq!(eve.may_receive(&bob, &local).await, Some(false));
+    assert_eq!(
+        ingest_relayable_frame(&bob, &received, &alice).await,
+        Ingest::Skip
+    );
+    let other = WsMessage::DiscussionInvite {
+        shared_discussion_id: "s-copy".into(),
+        title: "Other".into(),
+        from_pseudo: "Eve".into(),
+        from_invite_code: String::new(),
+    };
+    assert_eq!(
+        ingest_relayable_frame(&bob, &other, &eve).await,
+        Ingest::Skip
+    );
+    bob.db
+        .with_conn(move |conn| {
+            assert!(!kronn::db::discussions::shared_member(
+                conn, "s-copy", &eve_id
+            )?);
+            assert!(!kronn::db::discussions::shared_member(
+                conn, "s-copy", &alice_id
+            )?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

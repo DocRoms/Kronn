@@ -2980,11 +2980,17 @@ pub async fn unshare(
                 &[],
                 std::slice::from_ref(&contact_id),
             )?;
-            Ok(Ok(members))
+            Ok(Ok((members, shared_id, contact_id)))
         })
         .await;
     match result {
-        Ok(Ok(members)) => Json(ApiResponse::ok(members)),
+        Ok(Ok((members, shared_discussion_id, target))) => {
+            let _ = state.ws_broadcast.send(WsMessage::ShareWithdrawn {
+                shared_discussion_id,
+                target_contact: Some(target),
+            });
+            Json(ApiResponse::ok(members))
+        }
         Ok(Err(reason)) => Json(ApiResponse::err_coded(
             crate::models::ApiErrorCode::Validation,
             reason,

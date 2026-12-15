@@ -118,6 +118,7 @@ export function DiscussionSettingsPanel({
   // KT-2371 — each member with what reaches it, and the paired contacts it can
   // still be shared with.
   const sharedWith = discussion.shared_with;
+  const withdrawn = received && !hostUnknown && !sharedWith?.length;
   const shareMembers = useMemo(() => (sharedWith ?? []).map(id => {
     const contact = contacts.find(c => c.id === id);
     const link: ShareLink = !contact ? 'deleted'
@@ -321,7 +322,7 @@ export function DiscussionSettingsPanel({
 
       <div className="disc-tool-panel-body disc-settings-body">
         {/* KT-2371 (D13) — sharing first: it decides who reads the room. */}
-        {(shareMembers.length > 0 || contacts.length > 0) && (
+        {(withdrawn || shareMembers.length > 0 || contacts.length > 0) && (
           <section className="disc-settings-section" data-testid="share-section">
             <div className="disc-settings-section-head">
               <h3>{t('disc.sharing')}</h3>
@@ -379,7 +380,7 @@ export function DiscussionSettingsPanel({
                 </div>
               </>
             ) : shareMembers.length === 0 && (
-              <p className="disc-settings-share-empty">{t('disc.shareNoContact')}</p>
+              <p className="disc-settings-share-empty">{withdrawn ? t('disc.shareWithdrawn') : t('disc.shareNoContact')}</p>
             )}
             {hostUnknown && (
               <p className="disc-settings-share-empty" data-testid="share-host-unknown">{t('disc.hostUnknown')}</p>

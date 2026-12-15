@@ -264,9 +264,11 @@ taking access back is always free. Only the side that shared the discussion
 can do it: a discussion you received shows no ×. From then on:
 
 - nothing more reaches the contact;
-- what it still sends to that discussion is refused, and its messages show
-  « This discussion was taken back by Alice »;
-- its copy stays on its side.
+- the contact keeps a readable copy. Kronn explains that sharing ended and
+  disables replies. Messages already in flight can still be refused.
+
+If one of you is offline, Kronn checks the share when you reconnect. Sharing
+the discussion again with the same contact reopens their existing copy.
 
 ## 6. Files
 

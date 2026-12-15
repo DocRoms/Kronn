@@ -3179,6 +3179,7 @@ const en: TranslationDict = {
   "disc.shareLink.online": "online: receives the messages",
   "disc.hostUnknown": "Received before Kronn 0.15.4: who shared it cannot be told, so it is not shared further.",
   "disc.settings.noAgent": "No agent: only the members write here",
+  "disc.shareWithdrawn": "Sharing has ended. You can still read this discussion. To reply, ask your contact to share it again.",
   "disc.shareLink.waiting": "offline: gets this discussion as soon as it comes online",
   "disc.shareFailed": "Could not share: {0}",
   "disc.sharedWithContact": "Discussion shared with {0}.",

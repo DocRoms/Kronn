@@ -3179,6 +3179,7 @@ const es: TranslationDict = {
   "disc.shareLink.online": "en línea: recibe los mensajes",
   "disc.hostUnknown": "Recibida antes de Kronn 0.15.4: no se puede saber quién la compartió, así que no se comparte más.",
   "disc.settings.noAgent": "Sin agente: aquí solo escriben los miembros",
+  "disc.shareWithdrawn": "Se ha dejado de compartir esta discusión. Puede seguir leyéndola. Para responder, pida a su contacto que vuelva a compartirla.",
   "disc.shareLink.waiting": "sin conexión: recibirá esta discusión en cuanto se conecte",
   "disc.shareFailed": "No se pudo compartir: {0}",
   "disc.sharedWithContact": "Discusión compartida con {0}.",

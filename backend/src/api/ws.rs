@@ -689,6 +689,11 @@ async fn handle_socket(
                             crate::api::federation::pending_share_invites(&state, &contact_id)
                                 .await
                                 .into();
+                        // The host may be the only dialler. Ask it to confirm
+                        // our existing mirrors even on the inbound socket.
+                        pending.extend(
+                            crate::api::federation::mirror_checks(&state, &contact_id).await,
+                        );
                     }
                     crate::api::federation::share_delivered(&state, &msg, &contact_id).await;
                 }
@@ -1188,6 +1193,13 @@ pub fn delivery_refusal(msg: &WsMessage) -> Option<WsMessage> {
             shared_discussion_id: shared_discussion_id.clone(),
             message_id: message_id.clone(),
         }),
+        WsMessage::DiscSyncRequest {
+            shared_discussion_id,
+            ..
+        } => Some(WsMessage::ShareWithdrawn {
+            shared_discussion_id: shared_discussion_id.clone(),
+            target_contact: None,
+        }),
         _ => None,
     }
 }
@@ -1377,7 +1389,20 @@ fn handle_discussion_invite(
         );
         // KT-2370 — a copy whose host this side deleted is never given back by
         // the host's word: this side gives it back, with its code.
-        let _ = inviter_contact_id;
+        // Only a new invitation from the recorded host can reopen its
+        // withdrawn copy. Deletion markers and unknown hosts stay untouched.
+        if crate::db::discussions::shared_host(conn, &known)?.as_deref() == Some(inviter_contact_id)
+            && crate::db::discussions::get_discussion(conn, &known)?
+                .is_some_and(|d| d.shared_with.is_empty())
+        {
+            crate::db::discussions::update_discussion_sharing(
+                conn,
+                &known,
+                shared_discussion_id,
+                &[inviter_contact_id.to_owned()],
+            )?;
+            return Ok(true);
+        }
         return Ok(false);
     }
 
@@ -1470,6 +1495,22 @@ impl PeerAuth {
 
     /// Whether `msg` may go to this peer: None to close the connection.
     pub async fn may_receive(&self, state: &AppState, msg: &WsMessage) -> Option<bool> {
+        // A withdrawal goes solely to the previous member. Re-check the
+        // membership in case another grant overtook this queued event.
+        if let WsMessage::ShareWithdrawn {
+            shared_discussion_id,
+            target_contact,
+        } = msg
+        {
+            let Self::ContactId(id) = self;
+            if target_contact.as_ref() != Some(id) {
+                return Some(false);
+            }
+            return self
+                .check_member(state, shared_discussion_id)
+                .await
+                .map(|member| !member);
+        }
         match relay_shared_id(msg) {
             Some(shared_id) => self.check_member(state, shared_id).await,
             None => Some(false),
@@ -1874,6 +1915,42 @@ async fn ingest_authorized(
                 .await
                 .unwrap_or(Some(None))
         }
+        WsMessage::ShareWithdrawn {
+            shared_discussion_id,
+            ..
+        } => {
+            let sid = shared_discussion_id.clone();
+            state
+                .db
+                .with_conn(move |conn| {
+                    let on = gate.read();
+                    if !*on {
+                        return Ok(None);
+                    }
+                    let Some(host) = peer.accepted_contact_id(conn)? else {
+                        return Ok(None);
+                    };
+                    let Some(id) =
+                        crate::db::discussions::find_discussion_by_shared_id(conn, &sid)?
+                    else {
+                        return Ok(Some(None));
+                    };
+                    // A contact can only withdraw the mirror it hosts. Preserve
+                    // the host and the transcript, dropping just its membership.
+                    if crate::db::discussions::shared_host(conn, &id)?.as_ref() != Some(&host)
+                        || !crate::db::discussions::shared_member(conn, &sid, &host)?
+                    {
+                        return Ok(Some(None));
+                    }
+                    crate::db::discussions::update_discussion_sharing(conn, &id, &sid, &[])?;
+                    Ok(Some(Some(WsMessage::ShareWithdrawn {
+                        shared_discussion_id: sid,
+                        target_contact: None,
+                    })))
+                })
+                .await
+                .unwrap_or(Some(None))
+        }
         WsMessage::DiscSyncRequest {
             shared_discussion_id,
             since_timestamp,
@@ -1883,8 +1960,16 @@ async fn ingest_authorized(
             // false) — it is consumed here, so it can't bounce between peers.
             match peer.check_member(state, shared_discussion_id).await {
                 None => return None,
-                Some(false) => return Some(None),
+                Some(false) => {
+                    // Same direct response for an unknown or no-longer-shared id.
+                    refused.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Some(None);
+                }
                 Some(true) => {}
+            }
+            // Membership-only probe: skip reading and replaying the transcript.
+            if *since_timestamp == i64::MAX {
+                return Some(None);
             }
             crate::api::federation::respond_to_sync_request(
                 state,

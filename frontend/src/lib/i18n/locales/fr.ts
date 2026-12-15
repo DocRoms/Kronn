@@ -3189,6 +3189,7 @@ const fr: TranslationDict = {
   "disc.shareLink.online": "en ligne : il reçoit les messages",
   "disc.hostUnknown": "Reçue avant Kronn 0.15.4 : son hôte ne peut pas être établi, elle n'est donc pas partagée plus loin.",
   "disc.settings.noAgent": "Aucun agent : seuls les membres écrivent ici",
+  "disc.shareWithdrawn": "Le partage a été retiré. Vous pouvez relire cette discussion. Pour répondre, demandez à votre contact de la partager à nouveau.",
   "disc.shareLink.waiting": "hors ligne : il recevra cette discussion dès qu'il sera en ligne",
   "disc.shareFailed": "Partage impossible : {0}",
   "disc.sharedWithContact": "Discussion partagée avec {0}.",

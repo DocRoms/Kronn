@@ -401,6 +401,14 @@ pub enum WsMessage {
         page_id: String,
         data_revision: u64,
     },
+    /// KT-2401 — an authenticated host took back a share. The routing key
+    /// exists only on the host's internal bus. Neither side puts its local
+    /// contact id on the wire, and a received notice has no onward target.
+    ShareWithdrawn {
+        shared_discussion_id: String,
+        #[serde(skip)]
+        target_contact: Option<String>,
+    },
     /// KT-2369 — sent back on the socket a chat message arrived on, when the
     /// receiver refused it (the sender is not a member of that discussion
     /// there). Peer to peer only: never on the local bus, never relayed.
@@ -496,6 +504,7 @@ impl WsMessage {
                 | WsMessage::MessageRevised { .. }
                 | WsMessage::DiscussionInvite { .. }
                 | WsMessage::DiscSyncRequest { .. }
+                | WsMessage::ShareWithdrawn { .. }
                 | WsMessage::FileAttached { .. }
         )
     }
