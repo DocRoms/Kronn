@@ -162,6 +162,72 @@ describe('DiscussionActionCard', () => {
     expect(card).toHaveTextContent('disc.action.state.failed');
   });
 
+  // KT-2323 — a launch refused for its agent reads in the interface's language,
+  // from the code and values the server stores beside its English sentence.
+  it('words a launch refused for a turned-off agent from its code, not the English sentence', async () => {
+    const english = 'Workflow not launched, no run was created: step 1 needs Claude Code, which is turned off.';
+    mocks.launch.mockResolvedValue(action({
+      kind: 'workflow',
+      state: 'preflight_failed',
+      values: [variable({ value: 'fr' })],
+      diagnostic: english,
+      diagnostic_code: 'agents_unavailable',
+      diagnostic_params: {
+        launch: 'workflow',
+        agents: 'ClaudeCode',
+        turned_off: 'ClaudeCode',
+        steps: JSON.stringify([{ step: 'step-1', position: 1, agent: 'ClaudeCode', reviewer: false, turned_off: true }]),
+      },
+    }));
+    catalog.getWorkflow.mockResolvedValue(null);
+    const onChanged = vi.fn();
+    const { rerender } = render(
+      <DiscussionActionCard action={action({ kind: 'workflow' })} onChanged={onChanged} onOpenDiscussion={vi.fn()} />,
+    );
+    expand();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Language' }), { target: { value: 'fr' } });
+    fireEvent.click(screen.getByRole('button', { name: /disc\.action\.launch/ }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ state: 'preflight_failed' })));
+    rerender(<DiscussionActionCard action={onChanged.mock.calls[0][0]} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    expand();
+
+    const alert = await screen.findByText(/agentLaunch\.workflowRefused/);
+    expect(alert).toHaveTextContent(
+      'agentLaunch.workflowRefused:agentLaunch.stepLine:wiz.stepPosition:1/agentLaunch.notEnabled:Claude Code',
+    );
+    expect(screen.queryByText(english)).not.toBeInTheDocument();
+  });
+
+  // KT-2339 B2 — a launch refused on the workflow's configuration reads from its code too.
+  it('words a launch refused on a foreach or a disabled sub-workflow from its code', () => {
+    const english = 'Workflow not launched, no run was created: step SubWorkflow « review_each » runs a foreach…';
+    const { rerender } = render(
+      <DiscussionActionCard
+        action={action({
+          kind: 'workflow', state: 'preflight_failed', diagnostic: english,
+          diagnostic_code: 'sub_workflow_foreach_needs_worktree', diagnostic_params: { step: 'review_each' },
+        })}
+        onChanged={vi.fn()}
+        onOpenDiscussion={vi.fn()}
+      />,
+    );
+    expand();
+    expect(screen.getByTestId('action-card-diagnostic')).toHaveTextContent('refusal.subWorkflowForeachNeedsWorktree:review_each');
+    expect(screen.queryByText(english)).not.toBeInTheDocument();
+    rerender(
+      <DiscussionActionCard
+        action={action({
+          kind: 'workflow', state: 'preflight_failed', diagnostic: english,
+          diagnostic_code: 'sub_workflow_child_disabled', diagnostic_params: { step: 'review_each', child: 'Revue', child_id: 'c1' },
+        })}
+        onChanged={vi.fn()}
+        onOpenDiscussion={vi.fn()}
+      />,
+    );
+    expand();
+    expect(screen.getByTestId('action-card-diagnostic')).toHaveTextContent('refusal.subWorkflowChildDisabled:review_each/Revue');
+  });
+
   it('shows agent suggestions as editable and can restore the original value', () => {
     render(
       <DiscussionActionCard

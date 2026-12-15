@@ -97,9 +97,17 @@ pub struct DiscussionQuestionResume {
     pub state: DiscussionQuestionResumeState,
     pub run_id: Option<String>,
     pub error: Option<String>,
+    /// KT-2323 — the code of an `error` the interface words in its own
+    /// language, and the values it needs; absent for any other error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "Record<string, string>")]
+    pub error_params: Option<std::collections::BTreeMap<String, String>>,
 }
 
-crate::debug_without_secrets!(DiscussionQuestionResume { workflow_id, state, run_id, error; masked: variables });
+crate::debug_without_secrets!(DiscussionQuestionResume { workflow_id, state, run_id, error, error_code, error_params; masked: variables });
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -203,6 +211,9 @@ pub struct DiscussionListItem {
     #[serde(flatten)]
     pub discussion: crate::models::Discussion,
     pub pending_question_count: u32,
+    /// KT-2371 — the native agent is off: the sidebar names no agent.
+    #[serde(default)]
+    pub no_agent: bool,
 }
 
 pub fn with_pending_counts(
@@ -217,10 +228,20 @@ pub fn with_pending_counts(
             Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
         })?
         .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+    // Same rule as `get_disc_no_agent`: the flag, or a CLI worker owns the room.
+    let mut statement = conn.prepare(
+        "SELECT id FROM discussions WHERE no_agent = 1
+         UNION SELECT sub_discussion_id FROM task_executions
+          WHERE worker_target_kind = 'cli' AND sub_discussion_id IS NOT NULL",
+    )?;
+    let no_agent = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
     Ok(discussions
         .into_iter()
         .map(|discussion| DiscussionListItem {
             pending_question_count: counts.get(&discussion.id).copied().unwrap_or(0),
+            no_agent: no_agent.contains(&discussion.id),
             discussion,
         })
         .collect())
@@ -715,6 +736,15 @@ pub fn ingest_message_questions(
         }
         // A key asked again once its round is over opens a new round; while a
         // round waits, the same key would be a second card nobody can tell apart.
+        if spec.key.starts_with(super::discussion_mcp::PREFIX)
+            && !super::discussion_mcp::recorded(conn, discussion_id, message_id, &spec.key)?
+        {
+            invalid.push(crate::core::anti_halluc::InvalidCard {
+                key: Some(spec.key),
+                reason: "Only Kronn can request access to a project MCP tool".into(),
+            });
+            continue;
+        }
         let latest = latest_round(conn, discussion_id, &spec.key)?;
         if let Some(reason) = new_round_refusal(
             conn,
@@ -843,12 +873,19 @@ pub fn list(conn: &Connection, discussion_id: &str) -> Result<DiscussionQuestion
                     "failed" => DiscussionQuestionResumeState::Failed,
                     _ => anyhow::bail!("Invalid question resume state"),
                 };
+                let (error, error_code, error_params) =
+                    crate::models::launch_refusal::present_diagnostic(
+                        resume_error,
+                        crate::models::launch_refusal::RefusedLaunch::Workflow,
+                    );
                 Ok(DiscussionQuestionResume {
                     workflow_id: resume.workflow_id,
                     variables: resume.variables,
                     state,
                     run_id: resume_run_id,
-                    error: resume_error,
+                    error,
+                    error_code,
+                    error_params: (!error_params.is_empty()).then_some(error_params),
                 })
             })
             .transpose()?;
@@ -1481,7 +1518,8 @@ fn decline_inner(
         now,
         author_pseudo,
         author_avatar_email,
-        ceiling == super::discussion_ceiling_requests::Answered::NotACeiling,
+        !kronn_key.starts_with(super::discussion_mcp::PREFIX)
+            && ceiling == super::discussion_ceiling_requests::Answered::NotACeiling,
         RoomAgentWake::Never,
     )?;
     conn.execute(
@@ -1708,10 +1746,30 @@ pub fn answer(
     author_pseudo: &str,
     author_avatar_email: Option<&str>,
 ) -> Result<DiscussionQuestion, AnswerError> {
+    answer_with_confirmation(
+        conn,
+        discussion_id,
+        question_id,
+        request,
+        author_pseudo,
+        author_avatar_email,
+        false,
+    )
+}
+
+/// Only the HTTP route that checked local/operator trust and strong proof
+/// can confirm a new discussion permission.
+pub(crate) fn answer_with_confirmation(
+    conn: &Connection,
+    discussion_id: &str,
+    question_id: &str,
+    request: &AnswerDiscussionQuestionRequest,
+    author_pseudo: &str,
+    author_avatar_email: Option<&str>,
+    confirmed: bool,
+) -> Result<DiscussionQuestion, AnswerError> {
     if !nonempty_bounded(&request.idempotency_key, 128) {
-        return Err(AnswerError::Invalid(
-            "A bounded idempotency key is required".into(),
-        ));
+        return Err(AnswerError::Invalid(IDEMPOTENCY_KEY_REQUIRED.into()));
     }
     conn.execute_batch("SAVEPOINT answer_discussion_question")
         .map_err(anyhow::Error::from)?;
@@ -1721,8 +1779,8 @@ pub fn answer(
         discussion_id,
         question_id,
         request,
-        author_pseudo,
-        author_avatar_email,
+        (author_pseudo, author_avatar_email),
+        confirmed,
         &mut briefing_after,
     );
     match outcome {
@@ -1788,20 +1846,16 @@ fn narrow_to_failed(
     Ok(spec.td_errors)
 }
 
-fn answer_inner(
-    conn: &Connection,
-    discussion_id: &str,
-    question_id: &str,
+const IDEMPOTENCY_KEY_REQUIRED: &str = "A bounded idempotency key is required";
+
+/// The answer as it is stored: the trimmed text, the sorted choices and items.
+fn normalized(
     request: &AnswerDiscussionQuestionRequest,
-    author_pseudo: &str,
-    author_avatar_email: Option<&str>,
-    briefing_after: &mut Option<crate::api::audit::briefing::BriefingAfterCommit>,
-) -> Result<DiscussionQuestion, AnswerError> {
-    let mut question = list(conn, discussion_id)?
-        .questions
-        .into_iter()
-        .find(|q| q.id == question_id)
-        .ok_or(AnswerError::NotFound)?;
+) -> (
+    Option<String>,
+    Vec<String>,
+    Vec<DiscussionQuestionItemAnswer>,
+) {
     let text = request
         .text
         .as_deref()
@@ -1812,11 +1866,29 @@ fn answer_inner(
     selected.sort();
     let mut item_answers = request.item_answers.clone();
     item_answers.sort_by(|left, right| left.item_id.cmp(&right.item_id));
+    (text, selected, item_answers)
+}
+
+/// Why `request` cannot answer `question`, `None` when it can. Checked before
+/// anything is written, and before a strong confirmation is spent on it (KT-2332).
+pub fn answer_refusal(
+    question: &DiscussionQuestion,
+    request: &AnswerDiscussionQuestionRequest,
+) -> Option<&'static str> {
+    if !nonempty_bounded(&request.idempotency_key, 128) {
+        return Some(IDEMPOTENCY_KEY_REQUIRED);
+    }
+    let (text, selected, item_answers) = normalized(request);
     let item_ids = item_answers
         .iter()
         .map(|answer| answer.item_id.as_str())
         .collect::<std::collections::HashSet<_>>();
-    if selected.windows(2).any(|w| w[0] == w[1])
+    if question.key.starts_with(super::discussion_mcp::PREFIX)
+        && !matches!(selected.as_slice(), [choice] if matches!(choice.as_str(), super::discussion_mcp::ALLOW | super::discussion_mcp::DENY))
+    {
+        return Some("Choose whether to allow this tool in this discussion");
+    }
+    let invalid = selected.windows(2).any(|w| w[0] == w[1])
         || (!question.multiple && selected.len() > 1)
         || selected
             .iter()
@@ -1834,12 +1906,29 @@ fn answer_inner(
         || (question.items.is_empty() && !item_answers.is_empty())
         || (!question.items.is_empty() && !selected.is_empty())
         || (selected.is_empty() && item_answers.is_empty() && text.is_none())
-        || text.as_ref().is_some_and(|s| s.chars().count() > 8000)
-    {
-        return Err(AnswerError::Invalid(
-            "Select valid options or provide a non-empty answer (maximum 8000 characters)".into(),
-        ));
+        || text.as_ref().is_some_and(|s| s.chars().count() > 8000);
+    invalid
+        .then_some("Select valid options or provide a non-empty answer (maximum 8000 characters)")
+}
+
+fn answer_inner(
+    conn: &Connection,
+    discussion_id: &str,
+    question_id: &str,
+    request: &AnswerDiscussionQuestionRequest,
+    (author_pseudo, author_avatar_email): (&str, Option<&str>),
+    confirmed: bool,
+    briefing_after: &mut Option<crate::api::audit::briefing::BriefingAfterCommit>,
+) -> Result<DiscussionQuestion, AnswerError> {
+    let mut question = list(conn, discussion_id)?
+        .questions
+        .into_iter()
+        .find(|q| q.id == question_id)
+        .ok_or(AnswerError::NotFound)?;
+    if let Some(why) = answer_refusal(&question, request) {
+        return Err(AnswerError::Invalid(why.into()));
     }
+    let (text, selected, item_answers) = normalized(request);
     // A refused question is decided. Answering it afterwards would publish a
     // second resolution and a second dispatch for one decision.
     // One refused without a message is closed: reopening it by an answer is
@@ -2059,6 +2148,21 @@ fn answer_inner(
         narrow_to_failed(conn, question_id, &item_ids, None)?;
         question.td_errors = None;
     }
+    let mcp = kronn_key.starts_with(super::discussion_mcp::PREFIX);
+    if mcp && selected == [super::discussion_mcp::ALLOW] {
+        if !confirmed {
+            return Err(AnswerError::Invalid(
+                "This tool permission needs confirmation".into(),
+            ));
+        }
+        super::discussion_mcp::approve(
+            conn,
+            discussion_id,
+            &question.source_message_id,
+            &kronn_key,
+            author_pseudo,
+        )?;
+    }
     let ceiling =
         super::discussion_ceiling_requests::decide(conn, discussion_id, &kronn_key, &selected)?;
     if let super::discussion_ceiling_requests::Answered::Decided(
@@ -2073,7 +2177,9 @@ fn answer_inner(
         );
     }
     // The decision is applied by Kronn: no agent turn follows a dispute card.
-    let dispatch = if cross_dispute.is_some() {
+    let dispatch = if mcp {
+        selected == [super::discussion_mcp::ALLOW]
+    } else if cross_dispute.is_some() {
         false
     } else if audit_resolutions.is_some() {
         let pending: i64 = conn

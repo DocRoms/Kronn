@@ -125,7 +125,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 - Settings includes a local-icon Ko-fi link to support Kronn; the GitHub funding
   declaration is present in the repository, while GitHub-side button activation
   remains dependent on the default branch and Sponsorships configuration.
-  [src: file: frontend/src/pages/SettingsPage.tsx:85#KRONN_KOFI_URL]
+  [src: file: frontend/src/pages/SettingsPage.tsx:86#KRONN_KOFI_URL]
   [src: file: frontend/src/pages/SettingsPage.tsx:85-112#KronnVersionLinks]
   [src: file: .github/FUNDING.yml:1]
 - A configured external API connection is an agent everywhere, not only in the
@@ -153,6 +153,19 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   [`releases/`](releases/) for older release history, including the 0.12.0
   collection-sidebar contract, named external connections and the project
   Docker tab.
+
+## Guides
+
+- [Contacts and shared discussions](guides/contacts-and-shared-discussions.md):
+  pair your Kronn on several machines (or a colleague's) and share a
+  discussion; off by default.
+- [Task orchestration](guides/task-orchestration.md),
+  [shadow runs](guides/shadow-runs.md), [the Kronn way](guides/the-kronn-way.md),
+  [auditing a repository](guides/ai-audit.md),
+  [project profile](guides/project-profile.md),
+  [GitHub connection](guides/github-connection.md),
+  [autocode issue workflow](guides/autocode-issue-workflow.md) and the
+  [owner browser step](guides/owner-browser-step.md).
 
 ## Layout
 

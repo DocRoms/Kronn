@@ -2,7 +2,9 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, type 
 import { useT } from '../../lib/I18nContext';
 import { config as configApi, agents as agentsApi, usage as usageApi, nvidia as nvidiaApi, externalApi, comfyui as comfyuiApi } from '../../lib/api';
 import { catalogModelOptions, modelRuntimeTargetId } from '../../lib/modelCatalogSelection';
-import { userError } from '../../lib/userError';
+import { localizedRefusal, userError } from '../../lib/userError';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { OllamaCard } from './OllamaCard';
@@ -53,6 +55,7 @@ import { AgentAccessLine } from './AgentAccessLine';
 import { NativeEnableSwitch } from './NativeEnableSwitch';
 import { RTK_HOOK_IGNORED_AGENTS } from '../../lib/agentUserConfig';
 import { isUpdateAvailable } from '../../lib/version';
+import { fleetAgents as fleetOf } from '../../lib/agentFleet';
 import {
   AGENT_LABELS,
   agentColor,
@@ -244,6 +247,8 @@ export function AgentsSection({
     }
   });
   const [installing, setInstalling] = useState<string | null>(null);
+  // KT-2332 — a missing prerequisite is told on the agent's card, in the interface's language.
+  const [installRefusal, setInstallRefusal] = useState<{ agent: AgentType; message: string } | null>(null);
   const [newKeyInputs, setNewKeyInputs] = useState<Record<string, { name: string; value: string }>>({});
   const [addingKeyFor, setAddingKeyFor] = useState<string | null>(null);
   const [tokenVisible, setTokenVisible] = useState<Set<string>>(new Set());
@@ -678,15 +683,19 @@ export function AgentsSection({
     if (installingRef.current) return;
     installingRef.current = true;
     setInstalling(agent.name);
+    setInstallRefusal(null);
     try {
       await agentsApi.install(agent.agent_type);
       refetchAgents();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
+      if (e instanceof ApiRequestError && e.code === 'agent_prerequisite_missing') {
+        setInstallRefusal({ agent: agent.agent_type, message: localizedRefusal(e, t) });
+        return;
+      }
       // Surface the failure so the user knows the install didn't go
-      // through (network glitch, missing npm/uvx, permission issues,
-      // …). Pre-fix this swallowed the error and the button just
-      // reverted with no feedback. Mirrors the uninstall path's
-      // toast pattern just below.
+      // through (network glitch, permission issues, …). Mirrors the
+      // uninstall path's toast pattern just below.
       toast(t('config.installFailed', agent.name, userError(e)), 'error');
     } finally {
       installingRef.current = false;
@@ -882,16 +891,16 @@ export function AgentsSection({
   // KT-339 — LiteLLM and NVIDIA are no longer two standalone fleet cards: they
   // are connections in the unified External API zone rendered below. Filter
   // them out of the CLI/agent fleet list so they stop appearing separately.
-  const EXTERNAL_API_AGENTS: AgentType[] = ['LiteLlm', 'Nvidia'];
-  const fleetAgents = agents.filter(agent => !EXTERNAL_API_AGENTS.includes(agent.agent_type));
+  const fleetAgents = fleetOf(agents);
   // KT-586 — three ways of reaching a model, three zones. Ollama used to be a
   // special case inside the CLI loop; it is not a CLI, it is the local one.
   const allCliAgents = fleetAgents.filter(agent => agent.agent_type !== 'Ollama');
   // KT-2337 — a CLI that is not on this machine is a line to install, not a card:
   // cards are for the agents the person has, ready ones first.
   const cliAgents = [
-    ...allCliAgents.filter(agent => agentSetupStage(agent) === 'ready'),
-    ...allCliAgents.filter(agent => agentSetupStage(agent) === 'finish'),
+    ...allCliAgents.filter(isUsable),
+    ...allCliAgents.filter(agent => agent.enabled && agentSetupStage(agent) === 'finish'),
+    ...allCliAgents.filter(agent => !agent.enabled && agentSetupStage(agent) !== 'install'),
   ];
   const missingCliAgents = allCliAgents.filter(agent => agentSetupStage(agent) === 'install');
   const localAgents = fleetAgents.filter(agent => agent.agent_type === 'Ollama');
@@ -1167,9 +1176,8 @@ export function AgentsSection({
             />
           );
 
-          // KT-2337 — an agent waiting for its sign-in or key shows that one step;
-          // its modes, access and concurrency come once it can run.
-          const ready = agentSetupStage(agent) === 'ready';
+          // KT-2337 — keep paused and signed-out CLIs compact until they can run.
+          const ready = isUsable(agent);
           const agentState: AgentCardState = !agent.enabled
             ? 'disabled'
             : !authReady
@@ -1397,6 +1405,11 @@ export function AgentsSection({
                         <code className="set-code">{agent.install_command}</code>
                       </div>
                     )}
+                    {installRefusal?.agent === agent.agent_type && (
+                      <div className="set-agent-runtime-warning" role="alert" data-testid={`agent-install-refusal-${agent.agent_type}`}>
+                        {installRefusal.message}
+                      </div>
+                    )}
                     {(agent.path || agent.fallback_command?.length) && (
                       <div className="text-xs mt-2">
                         {t('config.agentCommand')} <code className="set-code">{agent.fallback_command
@@ -1405,10 +1418,9 @@ export function AgentsSection({
                         {!agent.version && <span> — {t('config.agentVersionUnknown')}</span>}
                       </div>
                     )}
-                    {agent.fallback_command && (
+                    {agent.fallback_command && !agent.runtime_available && (
                       <div className="set-agent-runtime-warning" role="note">
-                        {t('agentRuntimeWarning.npxFallback')}
-                        {!agent.runtime_available && <span> {t('config.agentFallbackUnavailable')}</span>}
+                        {t('config.agentFallbackUnavailable')}
                       </div>
                     )}
                     {!agent.installed && agent.runtime_available && !agent.fallback_command && (
@@ -1915,6 +1927,10 @@ export function AgentsSection({
               <span className="set-agent-active-count" data-testid="agent-ready-count">{tp('config.agentReadyCount', readyAgentCount)}</span>
             </div>
             <p className="set-hint">{t('config.agentFleetHint')}</p>
+            {/* KT-2335 — said once for the fleet, for the agents that run through their fallback. */}
+            {fleetAgents.some(agent => !agent.installed && agent.runtime_available && agent.fallback_command) && (
+              <p className="set-agent-runtime-warning" role="note">{t('agentRuntimeWarning.npxFallback')}</p>
+            )}
           </div>
           <div className="set-agent-list-actions">
             <Button
@@ -2084,6 +2100,11 @@ export function AgentsSection({
                     >
                       {installing === agent.name ? '...' : t('setup.install')}
                     </Button>
+                    {installRefusal?.agent === agent.agent_type && (
+                      <div className="set-agent-runtime-warning set-agent-install-refusal" role="alert" data-testid={`agent-install-refusal-${agent.agent_type}`}>
+                        {installRefusal.message}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

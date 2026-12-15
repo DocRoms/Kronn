@@ -1,6 +1,7 @@
 // Settings → Export: download the archive and say what it lacks (KT-1007):
 // encrypted secrets exported without recovery data cannot be read elsewhere.
 import type { ToastFn } from '../hooks/useToast';
+import { isStrongDeclined } from './strongConfirm';
 
 type T = (key: string, ...args: (string | number)[]) => string;
 
@@ -28,6 +29,8 @@ export async function exportAndDownload(
       toast(t(WARNINGS[w] ?? 'config.exportRecoveryWarning'), 'error');
     }
   } catch (err) {
+    // The owner closed the code dialog: nothing was exported, nothing to report.
+    if (isStrongDeclined(err)) return;
     toast(err instanceof Error ? err.message : String(err), 'error');
   }
 }

@@ -31,6 +31,7 @@ pub mod api {
     pub mod agent_api;
     pub mod agent_jobs;
     pub mod assistant_conversations;
+    pub mod contact_grants;
     pub mod delivery_publication;
     pub mod disc_git;
     pub mod disc_introspection;

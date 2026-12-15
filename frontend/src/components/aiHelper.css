@@ -228,6 +228,50 @@
   cursor: default;
 }
 
+/* KT-2343 — a proposed field holding masked values is left out of Apply. */
+.wf-apicall-ai-suggestion-masked {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--kr-fs-2xs);
+  color: var(--kr-text-primary);
+}
+
+.wf-apicall-ai-suggestion-masked-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.wf-apicall-ai-suggestion-masked-line svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--kr-warning);
+}
+
+/* Shown on the card before Apply, next to each field it will leave out. */
+.wf-apicall-ai-suggestion-skip {
+  margin-left: 6px;
+  font-size: var(--kr-fs-2xs);
+  font-style: italic;
+  color: var(--kr-text-muted);
+}
+
+/* The assistant received this turn's description masked. */
+.wf-apicall-ai-description-masked {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: var(--kr-fs-2xs);
+  color: var(--kr-text-secondary);
+}
+
+.wf-apicall-ai-description-masked svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--kr-warning);
+}
+
 .wf-apicall-ai-unreadable {
   margin-top: 4px;
   padding: var(--kr-sp-3);

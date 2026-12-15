@@ -1363,6 +1363,7 @@ mod tests {
                 input: Some(input.into()),
                 status: Some("in_progress".into()),
                 urls: vec![],
+                duration_ms: None,
                 result_seen: false,
             }
             .marker()
@@ -1565,6 +1566,7 @@ mod tests {
                 input: Some(input.into()),
                 status: Some("in_progress".into()),
                 urls: vec![],
+                duration_ms: None,
                 result_seen: false,
             }
             .marker()

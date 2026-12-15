@@ -526,7 +526,8 @@ fn under_the_validation_seatbelt_profile_the_probe_reports_a_refused_loopback_co
     assert!(open.contains("loopback-probe=allowed"), "{open}");
 
     let profile =
-        crate::core::task_worker_sandbox::seatbelt_profile(std::slice::from_ref(&scratch_dir));
+        crate::core::task_worker_sandbox::seatbelt_profile(std::slice::from_ref(&scratch_dir))
+            .unwrap();
     let confined = probe_under(&profile).expect("the open profile applied, so does this one");
     assert!(
         confined.contains("loopback-probe=refused"),

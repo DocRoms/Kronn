@@ -3,6 +3,12 @@ import { useLayoutEffect, type RefObject } from 'react';
 /** The custom property toastStack.css reads to sit under the app's top bar. */
 export const APP_BAR_HEIGHT_VAR = '--app-bar-h';
 
+/** KT-2327 — the bottom of the app's top bar in the window, 0 when none publishes it. */
+export function appBarBottom(): number {
+  const height = parseFloat(document.documentElement.style.getPropertyValue(APP_BAR_HEIGHT_VAR));
+  return Number.isFinite(height) && height > 0 ? height : 0;
+}
+
 /** KT-1883 — publish the height of the app's top bar on the document, so the
  *  toast stack can sit just under it below --kr-bp-md. Dashboard publishes its
  *  nav, the standalone discussion mosaic its own toolbar. The bar's height is

@@ -165,3 +165,24 @@ describe('MessageBubble — kronn-internal tool-call badge', () => {
     expect(maybeBadge).not.toBeNull();
   });
 });
+
+describe('Project access in the discussion timeline', () => {
+  const receipt = "[kronn-scope: human granted code (the agent edits its checkout like its own, and the room may run task workers there with that project's credentials) access to cynthia-02 — credentials and API configs stay this room's own project's. Who edits it now: LiteLLM yes]";
+  const msg = { ...makeSysMessage(receipt), id: 'scope-grant:abcd1234-56' };
+
+  it('summarises an ordinary grant and keeps the full receipt available', () => {
+    render(<I18nProvider><MessageBubble {...noopProps} msg={msg} /></I18nProvider>);
+    const summary = screen.getByText('cynthia-02').closest('summary');
+    expect(screen.getByText('#abcd1234')).toBeInTheDocument();
+    expect(summary).toHaveTextContent('disc.codeAccessGranted');
+    expect(summary).toHaveTextContent('LiteLLM');
+    expect(summary?.parentElement).not.toHaveAttribute('open');
+    expect(screen.getByText(receipt)).toBeInTheDocument();
+  });
+
+  it('never folds a warning that one of the agents cannot edit', () => {
+    const warning = receipt.replace('LiteLLM yes', 'LiteLLM yes; Codex no, read-only');
+    render(<I18nProvider><MessageBubble {...noopProps} msg={{ ...msg, content: warning }} /></I18nProvider>);
+    expect(screen.getByText(warning).closest('details')).toBeNull();
+  });
+});

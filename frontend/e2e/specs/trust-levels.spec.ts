@@ -1,18 +1,21 @@
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures/kronn-fixture';
 // KT-1923 — the sub-page address of a section (`/config/security#settings-trust`).
 import { settingsSectionPath } from '../../src/lib/routes';
 
-// KT-1492 — Settings › Trust levels drives the real trust API: a level above
-// Standard goes through the risk panel, an explicit confirmation and a code from
-// an authenticator enrolled in the same screen; an active level shows a badge,
-// and one click revokes it. Run against a backend with an isolated
+// KT-1492, KT-2314 — Settings › Accès par défaut drives the real trust API: a
+// raise opens the raise confirmation (what the level changes and its risks, what
+// stays reachable, what the OS sandbox keeps closed, what no level approves) and
+// needs a code from the authenticator enrolled in the same screen; choosing
+// Standard lowers the level at once. Run against a backend with an isolated
 // KRONN_DATA_DIR: this spec enrols an authenticator, changes the instance's trust
 // level, and puts both back. A host whose OS cannot sandbox what a level
-// approves (no bubblewrap) still allows a level: the panel then names the missing
-// vault protection and asks for its own acknowledgement, which the spec ticks.
+// approves (no bubblewrap) still allows a level: the dialog then names the
+// missing vault protection, shows no closed list, and its confirmation
+// acknowledges the gap.
 // The first enrolment is authorised by the admin secret (the human-admin-secret
 // file of the data directory): the spec reads it from KRONN_SANDBOX_DIR or
 // KRONN_DATA_DIR and skips when neither is set.
@@ -90,80 +93,92 @@ test.describe('trust levels (KT-1492)', () => {
     await expect(section.getByTestId('trust-proof-recovery')).toBeHidden();
   });
 
-  test('Trusted needs the risk panel, its confirmation and a code, shows a badge and revokes in one click', async ({ page }) => {
+  /** Chooses a level in the instance's access control (Settings › Accès par défaut). */
+  const choose = (page: Page, level: 'standard' | 'trusted' | 'full') => page.getByTestId('settings-trust')
+    .getByTestId('access-control-instance').getByTestId('access-level-select').selectOption(level);
+  const levelNow = async (page: Page) => (await (await page.request.get('/api/trust/instance')).json()).data.effective.level;
+  /** The answer to the confirmed write, so a refusal is read once it came. */
+  const confirmedWrite = (page: Page) => page.waitForResponse(response =>
+    response.url().endsWith('/api/trust/instance') && response.request().method() === 'PUT'
+    && (response.request().postDataJSON() as { acknowledged_risks?: boolean } | null)?.acknowledged_risks === true);
+  const CANCEL = /^(Annuler|Cancel)$/;
+
+  test('Trusted needs the raise confirmation and a code, and Standard lowers it at once', async ({ page }) => {
     await page.goto(settingsSectionPath('settings-trust'));
-    const section = page.getByTestId('settings-trust');
-    await expect(section).toBeVisible();
-    await expect(page.getByTestId('trust-badge-instance')).toBeHidden();
+    await expect(page.getByTestId('settings-trust').getByTestId('access-control-instance')).toBeVisible();
 
-    await section.getByTestId('trust-level-trusted').click();
-    const panel = page.getByTestId('trust-risk-panel');
-    await expect(panel).toBeVisible();
-    // The concrete effects, not a generic warning.
-    await expect(panel.locator('[data-approval="quick_exec_line"]')).toBeVisible();
-    await expect(panel.locator('[data-approval="validations_docker"]')).toBeVisible();
-    await expect(panel.locator('[data-approval="validations_unconfined"]')).toHaveCount(0);
-    await expect(panel.getByTestId('trust-never')).toBeVisible();
-    // What stays reachable and what the sandbox closes.
-    // The network and Kronn's own API stay open; only Kronn's data directory closes.
-    await expect(panel.getByTestId('trust-reachable').locator('li')).toHaveCount(6);
-    await expect(panel.getByTestId('trust-closed').locator('li')).toHaveCount(1);
-
-    // Nothing is saved until the explicit confirmation and the code.
-    const confirm = panel.getByTestId('trust-confirm');
-    await expect(confirm).toBeDisabled();
-    await panel.getByTestId('trust-ack').check();
-    await expect(confirm).toBeDisabled();
-    const before = await page.request.get('/api/trust/instance');
-    expect((await before.json()).data.effective.level).toBe('standard');
-
-    await panel.getByTestId('trust-proof-input').fill(nextProof());
-    // Without a sandbox the missing vault protection has its own acknowledgement.
+    await choose(page, 'trusted');
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog.getByTestId('access-raise')).toHaveAttribute('data-level', 'trusted');
+    // The concrete effects, each with its risk, not a generic warning.
+    const effects = dialog.getByTestId('access-raise-effects');
+    await expect(effects.locator('[data-approval="quick_exec_line"] .access-raise-risk')).toBeVisible();
+    await expect(effects.locator('[data-approval="validations_docker"]')).toBeVisible();
+    await expect(effects.locator('[data-approval="validations_unconfined"]')).toHaveCount(0);
+    // What stays reachable, what the OS sandbox closes (Kronn's data and the
+    // container runtimes), what no level approves; without a sandbox nothing is
+    // closed and the warning says what opens.
+    await expect(dialog.getByTestId('access-raise-reachable').locator('li')).toHaveCount(5);
     if (unprotected) {
-      await expect(panel.getByTestId('trust-vault-unprotected')).toBeVisible();
-      await expect(confirm).toBeDisabled();
-      await panel.getByTestId('trust-vault-ack').check();
+      await expect(dialog.getByTestId('access-raise-vault-gap')).toBeVisible();
+      await expect(dialog.getByTestId('access-raise-closed')).toHaveCount(0);
+      await expect(dialog.getByTestId('access-raise-never').locator('li')).toHaveCount(2);
+    } else {
+      await expect(dialog.getByTestId('access-raise-closed').locator('li')).toHaveCount(2);
+      await expect(dialog.getByTestId('access-raise-never').locator('li')).toHaveCount(4);
     }
+    // Each list is folded under its title and opens on it.
+    const never = dialog.getByTestId('access-raise-never');
+    await expect(never.locator('li').first()).toBeHidden();
+    await never.locator('summary').click();
+    await expect(never.locator('li').first()).toBeVisible();
+
+    // Nothing is saved without the code.
+    const confirm = dialog.getByRole('button', { name: /^(Activer Confiance|Enable Trusted)$/ });
     await confirm.click();
-    await expect(panel).toBeHidden();
+    await expect(dialog).toBeVisible();
+    expect(await levelNow(page)).toBe('standard');
 
-    const badge = page.getByTestId('trust-badge-instance');
-    await expect(badge).toBeVisible();
-    await expect(badge).toHaveAttribute('data-level', 'trusted');
-    const after = await page.request.get('/api/trust/instance');
-    expect((await after.json()).data.effective.level).toBe('trusted');
+    await dialog.getByTestId('access-proof-input').fill(nextProof());
+    await confirm.click();
+    await expect(dialog).toBeHidden();
+    expect(await levelNow(page)).toBe('trusted');
 
-    await page.getByTestId('trust-revoke').click();
-    await expect(badge).toBeHidden();
-    const revoked = await page.request.get('/api/trust/instance');
-    expect((await revoked.json()).data.effective.level).toBe('standard');
+    // Lowering asks nothing.
+    await choose(page, 'standard');
+    await expect.poll(() => levelNow(page)).toBe('standard');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
   });
 
-  test('a wrong code keeps the panel open and the level unchanged', async ({ page }) => {
+  test('a wrong code keeps the dialog open and the level unchanged', async ({ page }) => {
     await page.goto(settingsSectionPath('settings-trust'));
-    await page.getByTestId('trust-level-full').click();
-    const panel = page.getByTestId('trust-risk-panel');
-    await panel.getByTestId('trust-ack').check();
-    await panel.getByTestId('trust-proof-input').fill('000000');
-    if (unprotected) await panel.getByTestId('trust-vault-ack').check();
-    await panel.getByTestId('trust-confirm').click();
-    await expect(panel).toBeVisible();
-    const level = await page.request.get('/api/trust/instance');
-    expect((await level.json()).data.effective.level).toBe('standard');
-    await panel.getByTestId('trust-cancel').click();
+    await choose(page, 'full');
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByTestId('access-proof-input').fill('000000');
+    const answer = confirmedWrite(page);
+    await dialog.getByRole('button', { name: /^(Activer Accès complet|Enable Full access)$/ }).click();
+    expect((await answer).ok()).toBe(false);
+    await expect(dialog).toBeVisible();
+    expect(await levelNow(page)).toBe('standard');
+    await dialog.getByRole('button', { name: CANCEL }).click();
+    await expect(dialog).toBeHidden();
   });
 
-  test('Full access lists what Trusted does and more', async ({ page }) => {
+  test('Full access lists what Trusted does and more, and flags the effect with no gate yet', async ({ page }) => {
     await page.goto(settingsSectionPath('settings-trust'));
-    await page.getByTestId('trust-level-full').click();
-    const panel = page.getByTestId('trust-risk-panel');
+    await choose(page, 'full');
+    const dialog = page.getByRole('alertdialog');
+    const effects = dialog.getByTestId('access-raise-effects');
     for (const approval of ['quick_exec_line', 'validations_docker', 'validations_unconfined', 'code_write_other_project']) {
-      await expect(panel.locator(`[data-approval="${approval}"]`)).toBeVisible();
+      await expect(effects.locator(`[data-approval="${approval}"]`)).toBeVisible();
     }
-    await panel.getByTestId('trust-cancel').click();
-    await expect(panel).toBeHidden();
-    const level = await page.request.get('/api/trust/instance');
-    expect((await level.json()).data.effective.level).toBe('standard');
+    // host_access has no gate yet (`enforced: false`): the dialog says so.
+    const host = effects.locator('[data-approval="host_access"]');
+    await expect(host).toHaveAttribute('data-enforced', 'false');
+    await expect(host.locator('.ui-status-badge')).toBeVisible();
+    await dialog.getByRole('button', { name: CANCEL }).click();
+    await expect(dialog).toBeHidden();
+    expect(await levelNow(page)).toBe('standard');
   });
 
   test('the server refuses a level above Standard without the confirmation or without a proof', async ({ request }) => {

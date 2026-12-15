@@ -24,7 +24,7 @@ fn assert_vault_deny_list_untouched(settings: &serde_json::Value) {
         .iter()
         .map(|rule| rule.as_str().unwrap().to_string())
         .collect();
-    let vault = crate::core::vault_guard::claude_permission_deny();
+    let vault = crate::core::vault_guard::claude_permission_deny().unwrap();
     assert_eq!(deny[..vault.len()], vault[..]);
     for added in &deny[vault.len()..] {
         assert!(
@@ -35,31 +35,37 @@ fn assert_vault_deny_list_untouched(settings: &serde_json::Value) {
 }
 
 #[cfg(unix)] // asserts POSIX mode bits, which Windows does not have; runs a POSIX shell script fixture
-#[tokio::test]
+#[test]
 #[serial]
-async fn npx_fallback_preserves_output_records_provenance_and_reuses_probe() {
-    use std::os::unix::fs::PermissionsExt;
-    struct RestoreEnv(Vec<(&'static str, Option<std::ffi::OsString>)>);
-    impl Drop for RestoreEnv {
-        fn drop(&mut self) {
-            for (name, value) in &self.0 {
-                match value {
-                    Some(value) => std::env::set_var(name, value),
-                    None => std::env::remove_var(name),
+fn npx_fallback_preserves_output_records_provenance_and_reuses_probe() {
+    // PATH is process-wide and other tests change it (KT-2406): alone in a
+    // process of its own, every launch finds the fixture's npx.
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "npx_fallback_preserves_output_records_provenance_and_reuses_probe",
+        || async {
+            use std::os::unix::fs::PermissionsExt;
+            struct RestoreEnv(Vec<(&'static str, Option<std::ffi::OsString>)>);
+            impl Drop for RestoreEnv {
+                fn drop(&mut self) {
+                    for (name, value) in &self.0 {
+                        match value {
+                            Some(value) => std::env::set_var(name, value),
+                            None => std::env::remove_var(name),
+                        }
+                    }
                 }
             }
-        }
-    }
-    let root = tempfile::tempdir().unwrap();
-    let bin = root.path().join("bin with spaces");
-    std::fs::create_dir(&bin).unwrap();
-    let codex = bin.join("codex");
-    std::fs::write(&codex, "#!/kronn-kt665-missing-interpreter\n").unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let npx = bin.join("npx");
-    std::fs::write(
-        &npx,
-        r#"#!/bin/sh
+            let root = tempfile::tempdir().unwrap();
+            let bin = root.path().join("bin with spaces");
+            std::fs::create_dir(&bin).unwrap();
+            let codex = bin.join("codex");
+            std::fs::write(&codex, "#!/kronn-kt665-missing-interpreter\n").unwrap();
+            std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let npx = bin.join("npx");
+            std::fs::write(
+                &npx,
+                r#"#!/bin/sh
 [ "$1" = --yes ] && [ "$2" = @openai/codex ] || exit 1
 if [ "$3" = --version ]; then
     echo probe >> probe-count
@@ -68,63 +74,65 @@ else
     echo '{"data":{"ok":true},"status":"OK"}'
 fi
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let saved = RestoreEnv(
-        ["PATH", "KRONN_ACP_ADAPTER_CODEX"]
-            .into_iter()
-            .map(|name| (name, std::env::var_os(name)))
-            .collect(),
-    );
-    let mut paths = vec![bin];
-    if let Some(value) = &saved.0[0].1 {
-        paths.extend(std::env::split_paths(value));
-    }
-    std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
-    std::env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
-    let tokens = crate::models::setup::TokensConfig {
-        anthropic: None,
-        openai: None,
-        google: None,
-        keys: Vec::new(),
-        disabled_overrides: Vec::new(),
-    };
-    for _ in 0..2 {
-        let capture = crate::agents::provenance::AgentProvenanceCapture::default();
-        let mut process = start_agent_with_config(AgentStartConfig {
-            provenance: Some(capture.clone()),
-            mcp_context_override: Some(""),
-            ..AgentStartConfig::new(
-                &AgentType::Codex,
-                root.path().to_str().unwrap(),
-                "fixture prompt",
-                &tokens,
-                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
             )
-        })
-        .await
-        .unwrap();
-        let mut output = Vec::new();
-        while let Some(line) = process.next_line().await {
-            output.push(line);
-        }
-        assert!(process.child.wait().await.unwrap().success());
-        assert_eq!(output, [r#"{"data":{"ok":true},"status":"OK"}"#]);
-        let provenance = capture.lock().unwrap();
-        assert_eq!(
-            provenance.npx_fallback_command,
-            Some(vec![
-                npx.to_string_lossy().into_owned(),
-                "--yes".into(),
-                "@openai/codex".into(),
-            ])
-        );
-        assert_eq!(provenance.npx_fallback_version.as_deref(), Some("0.154.0"));
-    }
-    assert_eq!(
-        std::fs::read_to_string(root.path().join("probe-count")).unwrap(),
-        "probe\n"
+            .unwrap();
+            std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let saved = RestoreEnv(
+                ["PATH", "KRONN_ACP_ADAPTER_CODEX"]
+                    .into_iter()
+                    .map(|name| (name, std::env::var_os(name)))
+                    .collect(),
+            );
+            let mut paths = vec![bin];
+            if let Some(value) = &saved.0[0].1 {
+                paths.extend(std::env::split_paths(value));
+            }
+            std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+            std::env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
+            let tokens = crate::models::setup::TokensConfig {
+                anthropic: None,
+                openai: None,
+                google: None,
+                keys: Vec::new(),
+                disabled_overrides: Vec::new(),
+            };
+            for _ in 0..2 {
+                let capture = crate::agents::provenance::AgentProvenanceCapture::default();
+                let mut process = start_agent_with_config(AgentStartConfig {
+                    provenance: Some(capture.clone()),
+                    mcp_context_override: Some(""),
+                    ..AgentStartConfig::new(
+                        &AgentType::Codex,
+                        root.path().to_str().unwrap(),
+                        "fixture prompt",
+                        &tokens,
+                        crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+                    )
+                })
+                .await
+                .unwrap();
+                let mut output = Vec::new();
+                while let Some(line) = process.next_line().await {
+                    output.push(line);
+                }
+                assert!(process.child.wait().await.unwrap().success());
+                assert_eq!(output, [r#"{"data":{"ok":true},"status":"OK"}"#]);
+                let provenance = capture.lock().unwrap();
+                assert_eq!(
+                    provenance.npx_fallback_command,
+                    Some(vec![
+                        npx.to_string_lossy().into_owned(),
+                        "--yes".into(),
+                        "@openai/codex".into(),
+                    ])
+                );
+                assert_eq!(provenance.npx_fallback_version.as_deref(), Some("0.154.0"));
+            }
+            assert_eq!(
+                std::fs::read_to_string(root.path().join("probe-count")).unwrap(),
+                "probe\n"
+            );
+        },
     );
 }
 
@@ -7378,6 +7386,24 @@ async fn an_unreadable_tool_call_is_replayed_and_the_turn_succeeds() {
 }
 
 #[test]
+fn replay_hold_separates_visible_tool_turns_but_never_splits_tokens() {
+    let mut stream = ReplayHold::default();
+    stream.begin_attempt(true);
+    stream.push("Checking.".into());
+    assert_eq!(stream.release(), "Checking.");
+    stream.begin_attempt(true);
+    stream.push("Discarded".into());
+    stream.discard();
+    stream.begin_attempt(false);
+    assert_eq!(stream.push(String::new()), "");
+    assert_eq!(stream.push("Res".into()), "\n\nRes");
+    assert_eq!(stream.push("ult\n".into()), "ult\n");
+    stream.begin_attempt(true);
+    stream.push("\nAlready separated".into());
+    assert_eq!(stream.release(), "\nAlready separated");
+}
+
+#[test]
 fn replay_hold_keeps_a_preamble_and_lets_an_answer_stream() {
     let mut inactive = ReplayHold::new(false);
     assert_eq!(inactive.push("live".into()), "live");
@@ -7496,7 +7522,7 @@ async fn an_unreadable_tool_call_after_a_tool_ran_is_replayed_without_rerunning_
                 chats_for_mock.fetch_add(1, SeqCst);
                 if !after_tool {
                     return ResponseTemplate::new(200).set_body_string(
-                        "{\"message\":{\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"mcp_list\",\"arguments\":{}}}]},\"done\":false}\n\
+                        "{\"message\":{\"content\":\"Checking.\",\"tool_calls\":[{\"function\":{\"name\":\"mcp_list\",\"arguments\":{}}}]},\"done\":false}\n\
                          {\"done\":true,\"prompt_eval_count\":5,\"eval_count\":2}\n",
                     );
                 }
@@ -7540,7 +7566,7 @@ async fn an_unreadable_tool_call_after_a_tool_ran_is_replayed_without_rerunning_
         success,
         "the replay after the tool round must succeed: {out:?}"
     );
-    assert!(out.contains("2 servers"), "{out:?}");
+    assert_eq!(out, "Checking.\n\n2 servers");
     assert_eq!(
         seen.lock().unwrap().as_slice(),
         &["mcp_list".to_string()],
@@ -7798,7 +7824,14 @@ async fn worker_prose_intention_gets_one_bounded_tool_retry_then_delivers() {
     .await;
 
     let mut process = started.expect("start");
-    while process.next_line().await.is_some() {}
+    let mut output = String::new();
+    while let Some(text) = process.next_line().await {
+        output.push_str(&text);
+    }
+    assert!(
+        output.contains("now.\n\nDeliveryManifest submitted"),
+        "{output:?}"
+    );
     let status = process.child.wait().await.expect("lifeline");
 
     assert!(
@@ -10173,6 +10206,11 @@ fn repository_reads_have_a_larger_but_still_bounded_budget() {
 
     assert_eq!(max_calls_for_tool("read_file", ToolRunMode::General), 48);
     assert_eq!(max_calls_for_tool("mcp_list", ToolRunMode::General), 12);
+    // Cynthia checked ten projects twice in one discussion turn.
+    assert_eq!(max_calls_for_tool("git_status", ToolRunMode::General), 24);
+    assert_eq!(max_calls_for_tool("git_status", ToolRunMode::Worker), 12);
+    assert_eq!(max_calls_for_tool("git_status", ToolRunMode::Audit), 12);
+    assert_eq!(max_calls_for_tool("git_commit", ToolRunMode::General), 12);
 
     // Enumerating is not looping. Analysing one pull request walked eight
     // pages of the open web and was cut off on the ninth; a repository's
@@ -10464,7 +10502,7 @@ fn gemini_delta(content: &str) -> String {
 #[test]
 fn gemini_args_ask_for_streaming_json_not_the_single_envelope() {
     let (_, _, args, _, _, output_mode) =
-        crate::agents::runner::agent_command(&AgentType::GeminiCli, "hi", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::GeminiCli, "hi", false, "", None).unwrap();
     let flag = args.iter().position(|a| a == "--output-format").unwrap();
     assert_eq!(
         args[flag + 1],
@@ -10665,7 +10703,8 @@ fn fix_file_ownership_with_nonexistent_dir_does_not_panic() {
 #[test]
 fn claude_code_full_access_adds_skip_permissions() {
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::ClaudeCode, "test prompt", true, "", None);
+        crate::agents::runner::agent_command(&AgentType::ClaudeCode, "test prompt", true, "", None)
+            .unwrap();
     assert!(
         args.contains(&"--dangerously-skip-permissions".to_string()),
         "Claude Code with full_access should include --dangerously-skip-permissions"
@@ -10680,7 +10719,8 @@ fn claude_code_no_full_access_omits_skip_permissions() {
         false,
         "",
         None,
-    );
+    )
+    .unwrap();
     assert!(
         !args.contains(&"--dangerously-skip-permissions".to_string()),
         "Claude Code without full_access should NOT include --dangerously-skip-permissions"
@@ -10696,7 +10736,8 @@ fn claude_code_without_full_access_allows_only_kronn_internal_tools() {
             false,
             context,
             None,
-        );
+        )
+        .unwrap();
         assert!(
             args.contains(&"--allowedTools=mcp__kronn-internal".to_string()),
             "`--print` cannot ask for permission: Kronn's tools must be allowed. {args:?}"
@@ -10818,7 +10859,8 @@ fn claude_task_worker_keeps_its_narrow_tool_allowance() {
         true,
         Some(worktree.path()),
         None,
-    );
+    )
+    .unwrap();
     assert!(
         !args.contains(&"--allowedTools=mcp__kronn-internal".to_string()),
         "{args:?}"
@@ -10832,7 +10874,8 @@ fn claude_task_worker_keeps_its_narrow_tool_allowance() {
 #[serial_test::serial]
 fn a_full_access_claude_launch_denies_the_data_dir_to_its_file_tools() {
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::ClaudeCode, "test prompt", true, "", None);
+        crate::agents::runner::agent_command(&AgentType::ClaudeCode, "test prompt", true, "", None)
+            .unwrap();
     assert!(args.contains(&"--dangerously-skip-permissions".to_string()));
     let at = args.iter().position(|arg| arg == "--settings").unwrap();
     let data = crate::core::config::config_dir().unwrap();
@@ -10859,13 +10902,24 @@ fn a_full_access_claude_launch_denies_the_data_dir_to_its_file_tools() {
 
 /// KT-1495 — the owner turned the vault protection off: no rule bridles the CLI.
 #[test]
-#[serial_test::serial]
 fn with_the_vault_protection_off_a_claude_launch_carries_no_rule() {
-    crate::core::trust_sandbox::set_protect_vault(false);
-    let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::ClaudeCode, "test prompt", true, "", None);
-    crate::core::trust_sandbox::set_protect_vault(true);
-    assert!(!args.contains(&"--settings".to_string()), "{args:?}");
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "with_the_vault_protection_off_a_claude_launch_carries_no_rule",
+        || {
+            crate::core::trust_sandbox::set_protect_vault(false);
+            let (_, _, args, _, _, _) = crate::agents::runner::agent_command(
+                &AgentType::ClaudeCode,
+                "test prompt",
+                true,
+                "",
+                None,
+            )
+            .unwrap();
+            crate::core::trust_sandbox::set_protect_vault(true);
+            assert!(!args.contains(&"--settings".to_string()), "{args:?}");
+        },
+    );
 }
 
 /// KT-1495 — `allowRead` of the worker is additive; the data directory is
@@ -10884,7 +10938,8 @@ fn a_claude_task_worker_denies_the_data_dir_inside_its_own_sandbox() {
         true,
         Some(worktree.path()),
         None,
-    );
+    )
+    .unwrap();
     let at = args.iter().position(|arg| arg == "--settings").unwrap();
     let settings: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
     let data = crate::core::config::config_dir().unwrap();
@@ -10905,7 +10960,7 @@ fn a_claude_task_worker_denies_the_data_dir_inside_its_own_sandbox() {
     // are denied to the worker's shell and to its Read tool as well.
     assert_eq!(
         settings["sandbox"]["filesystem"]["denyRead"],
-        serde_json::json!(crate::core::vault_guard::claude_sandbox_deny_read())
+        serde_json::json!(crate::core::vault_guard::claude_sandbox_deny_read().unwrap())
     );
     assert_vault_deny_list_untouched(&settings);
     assert_eq!(
@@ -10913,24 +10968,8 @@ fn a_claude_task_worker_denies_the_data_dir_inside_its_own_sandbox() {
         crate::core::vault_guard::LaunchSandbox::Own,
         "Seatbelt cannot be applied inside Claude's own sandbox"
     );
-    // The fail-closed fallback (a worktree that cannot be resolved) too.
-    let (_, _, fallback, _, _, _) = crate::agents::runner::agent_command_with_task_worker_policy(
-        &AgentType::ClaudeCode,
-        "p",
-        false,
-        "",
-        None,
-        None,
-        true,
-        Some(std::path::Path::new("/definitely/not/a/worktree")),
-        None,
-    );
-    let at = fallback.iter().position(|arg| arg == "--settings").unwrap();
-    let fallback: serde_json::Value = serde_json::from_str(&fallback[at + 1]).unwrap();
-    assert!(!fallback["sandbox"]["filesystem"]["denyRead"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    // KT-2273 (R1): a worktree that cannot be resolved gets no stand-in
+    // document; it is refused (`a_claude_task_worker_without_spellable_settings_is_refused`).
 }
 
 /// KT-1495 — Codex in full access and in an audit runs `danger-full-access`:
@@ -10940,7 +10979,7 @@ fn a_claude_task_worker_denies_the_data_dir_inside_its_own_sandbox() {
 fn a_full_access_codex_launch_is_wrapped_and_the_others_are_replaced() {
     use crate::core::vault_guard::{CodexMode, LaunchSandbox};
     let (_, _, full, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::Codex, "p", true, "", None);
+        crate::agents::runner::agent_command(&AgentType::Codex, "p", true, "", None).unwrap();
     assert!(full.contains(&"--sandbox=danger-full-access".to_string()));
     assert_eq!(
         crate::core::vault_guard::launch_sandbox("codex", None, &full),
@@ -10957,7 +10996,8 @@ fn a_full_access_codex_launch_is_wrapped_and_the_others_are_replaced() {
         true,
         Some(worktree.path()),
         None,
-    );
+    )
+    .unwrap();
     assert!(worker.contains(&"--sandbox=workspace-write".to_string()));
     assert_eq!(
         crate::core::vault_guard::launch_sandbox("codex", None, &worker),
@@ -10978,7 +11018,8 @@ fn claude_task_worker_uses_fail_closed_workspace_sandbox() {
         true,
         Some(worktree.path()),
         None,
-    );
+    )
+    .unwrap();
 
     assert!(!args.contains(&"--dangerously-skip-permissions".to_string()));
     assert_eq!(
@@ -11114,31 +11155,143 @@ fn claude_task_worker_sandbox_stays_fail_closed_after_the_widening() {
     assert_eq!(sandbox["autoAllowBashIfSandboxed"], true);
     assert_eq!(sandbox["allowUnsandboxedCommands"], false);
     assert_eq!(sandbox["excludedCommands"], serde_json::json!([]));
+}
 
-    // A worktree that cannot be resolved still produces no widened policy.
-    let args = crate::agents::runner::agent_command_with_task_worker_policy(
-        &AgentType::ClaudeCode,
-        "p",
-        false,
-        "",
-        None,
-        None,
-        true,
-        Some(std::path::Path::new("/definitely/not/a/worktree")),
-        None,
-    )
-    .2;
-    let fallback = args
-        .get(args.iter().position(|arg| arg == "--settings").unwrap() + 1)
-        .unwrap();
-    let fallback: serde_json::Value = serde_json::from_str(fallback).unwrap();
-    assert_eq!(fallback["sandbox"]["failIfUnavailable"], true);
-    assert_eq!(fallback["sandbox"]["allowUnsandboxedCommands"], false);
-    assert_eq!(
-        fallback["sandbox"]["filesystem"]["allowWrite"],
-        serde_json::json!([])
-    );
-    assert!(fallback["sandbox"].get("network").is_none());
+/// The folder names no Claude rule spells as themselves, as a worker can make
+/// them in its lane: pattern syntax, a control character, and on Linux (APFS
+/// refuses it) a name that is not UTF-8.
+fn unspellable_names() -> Vec<std::ffi::OsString> {
+    #[allow(unused_mut)]
+    let mut names: Vec<std::ffi::OsString> = vec!["a[b]".into(), "a\nb".into()];
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        names.push(std::ffi::OsStr::from_bytes(b"\xff").to_os_string());
+    }
+    names
+}
+
+/// KT-2273 (R1, T1b) — a Claude task worker gets its own settings or none: no
+/// stand-in document for a worktree that is missing, unresolved, or holds a
+/// `.git` no rule spells.
+#[test]
+fn a_claude_task_worker_without_spellable_settings_is_refused() {
+    let build = |work: Option<&std::path::Path>| {
+        crate::agents::runner::agent_command_with_task_worker_policy(
+            &AgentType::ClaudeCode,
+            "p",
+            false,
+            "",
+            None,
+            None,
+            true,
+            work,
+            None,
+        )
+    };
+    assert!(build(None).is_err());
+    assert!(build(Some(std::path::Path::new("/definitely/not/a/worktree"))).is_err());
+    for name in unspellable_names() {
+        let (_repo_dir, _repo, worktree) = managed_task_worktree();
+        assert!(
+            build(Some(&worktree)).is_ok(),
+            "{name:?}: the clean lane starts"
+        );
+        std::fs::create_dir_all(worktree.join(&name).join(".git")).unwrap();
+        let error = build(Some(&worktree)).err().expect("refused");
+        assert!(
+            error.contains(&crate::agents::read_only_repos::shown(
+                &worktree.join(&name)
+            )),
+            "{name:?}: {error}"
+        );
+    }
+}
+
+/// KT-2273 (R4) — a shared cache the worker reads is written in `allowRead`
+/// through the rule text too: one no rule spells (on Linux, not UTF-8) refuses
+/// the worker instead of panicking in the JSON encoder or naming another path.
+#[test]
+fn a_claude_task_worker_whose_cache_no_rule_spells_is_refused() {
+    let (_repo_dir, repo, worktree) = managed_task_worktree();
+    let lane = crate::core::task_worker_env::WorkerLane::for_worktree(&worktree).unwrap();
+    for name in unspellable_names() {
+        let cargo_home = repo.join(&name);
+        std::fs::create_dir_all(cargo_home.join("registry")).unwrap();
+        let caches = crate::core::task_worker_env::SharedCaches {
+            cargo_home: Some(cargo_home.clone()),
+            pnpm_stores: Vec::new(),
+        };
+        let error = crate::agents::runner::claude_task_worker_document(&lane, &caches)
+            .expect_err("an unspellable cache is refused");
+        assert!(
+            error.contains(&crate::agents::read_only_repos::shown(&cargo_home)),
+            "{name:?}: {error}"
+        );
+    }
+    let plain = repo.join("cargo");
+    std::fs::create_dir_all(plain.join("registry")).unwrap();
+    let caches = crate::core::task_worker_env::SharedCaches {
+        cargo_home: Some(plain),
+        pnpm_stores: Vec::new(),
+    };
+    assert!(crate::agents::runner::claude_task_worker_document(&lane, &caches).is_ok());
+}
+
+/// KT-2273 (R1, T1a/T2c) — the whole launch: a worker-made folder no rule
+/// spells, holding `.git`, refuses the Claude task worker where its rules are
+/// built, on the direct and the adapted route, before anything is spawned.
+#[tokio::test]
+#[serial(acp_adapter_env_toggle)]
+async fn a_claude_task_worker_whose_lane_holds_an_unspellable_git_never_spawns() {
+    let _restore = RestoreAdapterToggles::capture();
+    let tokens = crate::models::setup::TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: Vec::new(),
+        disabled_overrides: Vec::new(),
+    };
+    let worker = TaskWorkerBridgeContext {
+        execution_id: "exec".into(),
+        discussion_id: "disc".into(),
+        agent_type: "ClaudeCode".into(),
+        dispatch_job_id: "job".into(),
+        source_message_id: "msg".into(),
+    };
+    let spawned = || crate::agents::runner::spawn_grants::rooms_for("claude").len();
+    for name in unspellable_names() {
+        let (_repo_dir, repo, worktree) = managed_task_worktree();
+        std::fs::create_dir_all(worktree.join(&name).join(".git")).unwrap();
+        for adapter in ["0", "1"] {
+            crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CLAUDE", adapter);
+            let before = spawned();
+            let result = start_agent_with_config(AgentStartConfig {
+                task_worker_context: Some(&worker),
+                work_dir: Some(worktree.to_str().unwrap()),
+                ..AgentStartConfig::new(
+                    &AgentType::ClaudeCode,
+                    repo.to_str().unwrap(),
+                    "do the task",
+                    &tokens,
+                    crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+                )
+            })
+            .await;
+            let error = result.err().expect("an unspellable lane path is refused");
+            assert!(
+                error.contains(&crate::agents::read_only_repos::shown(
+                    &worktree.join(&name)
+                )),
+                "{name:?}, adapter {adapter}: {error}"
+            );
+            assert_eq!(
+                spawned(),
+                before,
+                "{name:?}, adapter {adapter}: nothing spawned"
+            );
+        }
+    }
 }
 
 /// The `command` of the worker's `PermissionRequest` hook for `worktree`.
@@ -11373,27 +11526,6 @@ fn the_cargo_hook_ends_without_a_decision_when_the_worktree_is_gone() {
     assert!(output.stdout.is_empty(), "{:?}", output.stdout);
 }
 
-#[test]
-fn claude_task_worker_without_a_worktree_gets_no_cargo_hook() {
-    let args = crate::agents::runner::agent_command_with_task_worker_policy(
-        &AgentType::ClaudeCode,
-        "p",
-        false,
-        "",
-        None,
-        None,
-        true,
-        Some(std::path::Path::new("/definitely/not/a/worktree")),
-        None,
-    )
-    .2;
-    let fallback = args
-        .get(args.iter().position(|arg| arg == "--settings").unwrap() + 1)
-        .unwrap();
-    let fallback: serde_json::Value = serde_json::from_str(fallback).unwrap();
-    assert!(fallback.get("hooks").is_none());
-}
-
 fn claude_user_line(content: serde_json::Value) -> String {
     serde_json::json!({
         "type": "user",
@@ -11508,7 +11640,8 @@ fn claude_task_worker_receipt_proves_unrelated_catalogue_is_not_spawned() {
         true,
         Some(worktree.path()),
         None,
-    );
+    )
+    .unwrap();
     let mcp_config = r#"{"mcpServers":{"kronn-internal":{}}}"#;
     crate::agents::runner::insert_claude_mcp_config(&mut args, mcp_config.into(), true);
     let stdin_prompt = args.pop().unwrap();
@@ -11552,11 +11685,18 @@ fn claude_task_worker_receipt_proves_unrelated_catalogue_is_not_spawned() {
     // `NotebookEdit`): five copies of the worktree path, so the budget grows
     // with that path (a deep temp directory is common), never with the catalogue.
     let pointer_rules = 5 * (worktree.path().canonicalize().unwrap().as_os_str().len() + 32);
+    // KT-2046 — each protected Kronn directory (the data directory, as given and
+    // as resolved) is named four times: `denyRead`, then the Read, Edit and Write
+    // rules. A long KRONN_DATA_DIR grows the settings the same way.
+    let vault: usize = crate::core::trust_sandbox::protected_dirs()
+        .iter()
+        .map(|dir| 4 * (dir.as_os_str().len() + 32))
+        .sum();
+    let budget = 4096 + stores + pointer_rules + vault;
     assert!(
-        receipt.settings_bytes < 4096 + stores + pointer_rules,
-        "settings are {} bytes, budget {}",
-        receipt.settings_bytes,
-        4096 + stores + pointer_rules
+        receipt.settings_bytes < budget,
+        "settings are {} bytes, budget {budget}",
+        receipt.settings_bytes
     );
     assert!(receipt.max_argument_bytes < MAX_SINGLE_ARG_BYTES);
     assert_eq!(receipt.validate_single_argument_limit(), Ok(()));
@@ -11604,7 +11744,8 @@ fn claude_task_worker_truncates_system_prompt_within_pre_spawn_limit() {
         true,
         Some(worktree.path()),
         None,
-    );
+    )
+    .unwrap();
     let stdin_prompt = args.pop().unwrap();
 
     let (original_bytes, truncated_bytes) =
@@ -12189,6 +12330,7 @@ fn the_standard_library_still_masks_nul_bearing_values_it_cannot_encode() {
 
 #[test]
 fn claude_task_worker_allows_exact_status_commit_and_delivery_tools() {
+    let (_repo_dir, _repo, worktree) = managed_task_worktree();
     let (_, _, args, _, _, _) = crate::agents::runner::agent_command_with_task_worker_policy(
         &AgentType::ClaudeCode,
         "test prompt",
@@ -12197,9 +12339,10 @@ fn claude_task_worker_allows_exact_status_commit_and_delivery_tools() {
         None,
         None,
         true,
+        Some(&worktree),
         None,
-        None,
-    );
+    )
+    .unwrap();
 
     let allowed_tools_index = args.iter().position(|arg| arg == "--allowedTools").unwrap();
     let permission_mode_index = args
@@ -12911,7 +13054,8 @@ fn codex_task_worker_forces_workspace_write_despite_full_access() {
         true,
         None,
         None,
-    );
+    )
+    .unwrap();
 
     assert!(args.contains(&"--sandbox=workspace-write".to_string()));
     assert!(args.contains(&"--ignore-user-config".to_string()));
@@ -13208,7 +13352,8 @@ fn other_cli_task_workers_never_receive_global_bypass_flags() {
             true,
             None,
             None,
-        );
+        )
+        .unwrap();
         assert!(
             !args.contains(&forbidden.to_string()),
             "{agent:?} task worker must not receive {forbidden}: {args:?}"
@@ -13219,7 +13364,8 @@ fn other_cli_task_workers_never_receive_global_bypass_flags() {
 #[test]
 fn codex_full_access_uses_explicit_sandbox_only() {
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::Codex, "test prompt", true, "", None);
+        crate::agents::runner::agent_command(&AgentType::Codex, "test prompt", true, "", None)
+            .unwrap();
     assert!(
         !args.contains(&"--full-auto".to_string()),
         "Codex should not include --full-auto (it overrides explicit sandbox)"
@@ -13229,7 +13375,8 @@ fn codex_full_access_uses_explicit_sandbox_only() {
 #[test]
 fn codex_no_full_access_omits_full_auto() {
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::Codex, "test prompt", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::Codex, "test prompt", false, "", None)
+            .unwrap();
     assert!(
         !args.contains(&"--full-auto".to_string()),
         "Codex without full_access should NOT include --full-auto"
@@ -13239,7 +13386,8 @@ fn codex_no_full_access_omits_full_auto() {
 #[test]
 fn gemini_full_access_adds_yolo() {
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::GeminiCli, "test prompt", true, "", None);
+        crate::agents::runner::agent_command(&AgentType::GeminiCli, "test prompt", true, "", None)
+            .unwrap();
     assert!(
         args.contains(&"--yolo".to_string()),
         "Gemini CLI with full_access should include --yolo"
@@ -13265,7 +13413,8 @@ fn claude_code_injects_context_via_append_system_prompt() {
         false,
         "MCP context here",
         None,
-    );
+    )
+    .unwrap();
     let idx = args.iter().position(|a| a == "--append-system-prompt");
     assert!(idx.is_some(), "Should have --append-system-prompt flag");
     assert_eq!(args[idx.unwrap() + 1], "MCP context here");
@@ -13279,7 +13428,8 @@ fn codex_prepends_context_to_prompt() {
         false,
         "MCP context",
         None,
-    );
+    )
+    .unwrap();
     let last = args.last().unwrap();
     assert!(
         last.starts_with("MCP context"),
@@ -13294,7 +13444,8 @@ fn codex_prepends_context_to_prompt() {
 #[test]
 fn agent_command_no_context_when_empty() {
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::ClaudeCode, "prompt", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::ClaudeCode, "prompt", false, "", None)
+            .unwrap();
     assert!(
         !args.contains(&"--append-system-prompt".to_string()),
         "Should not add --append-system-prompt when context is empty"
@@ -13427,7 +13578,8 @@ fn claude_code_command_structure() {
         false,
         "",
         None,
-    );
+    )
+    .unwrap();
     assert_eq!(binary, "claude");
     assert_eq!(npx, Some("@anthropic-ai/claude-code"));
     assert_eq!(env_key, "ANTHROPIC_API_KEY");
@@ -13459,7 +13611,8 @@ fn claude_code_command_structure() {
 #[test]
 fn codex_command_structure() {
     let (binary, npx, args, env_key, _, output_mode) =
-        crate::agents::runner::agent_command(&AgentType::Codex, "fix the bug", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::Codex, "fix the bug", false, "", None)
+            .unwrap();
     assert_eq!(binary, "codex");
     assert_eq!(npx, Some("@openai/codex"));
     assert_eq!(env_key, "OPENAI_API_KEY");
@@ -13483,7 +13636,8 @@ fn codex_command_structure() {
 #[test]
 fn vibe_command_structure() {
     let (binary, npx, args, env_key, _, output_mode) =
-        crate::agents::runner::agent_command(&AgentType::Vibe, "analyse this", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::Vibe, "analyse this", false, "", None)
+            .unwrap();
     assert_eq!(
         binary, "python3",
         "Vibe must use python3 with vibe-runner.py"
@@ -13509,7 +13663,8 @@ fn gemini_command_structure() {
         false,
         "",
         None,
-    );
+    )
+    .unwrap();
     assert_eq!(binary, "gemini");
     assert_eq!(npx, Some("@google/gemini-cli"));
     assert_eq!(env_key, "GEMINI_API_KEY");
@@ -13530,7 +13685,8 @@ fn gemini_command_structure() {
 #[test]
 fn kiro_command_structure() {
     let (binary, npx, args, env_key, _, output_mode) =
-        crate::agents::runner::agent_command(&AgentType::Kiro, "review code", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::Kiro, "review code", false, "", None)
+            .unwrap();
     assert_eq!(binary, "kiro-cli");
     assert_eq!(npx, None, "Kiro has no npx fallback");
     assert_eq!(env_key, "AWS_BUILDER_ID");
@@ -13562,7 +13718,8 @@ fn claude_code_model_flag_injected() {
         false,
         "",
         Some("haiku"),
-    );
+    )
+    .unwrap();
     let idx = args
         .iter()
         .position(|a| a == "--model")
@@ -13578,7 +13735,8 @@ fn codex_model_flag_injected() {
         false,
         "",
         Some("gpt-5-codex-mini"),
-    );
+    )
+    .unwrap();
     let idx = args
         .iter()
         .position(|a| a == "--model")
@@ -13594,7 +13752,8 @@ fn gemini_model_flag_injected() {
         false,
         "",
         Some("gemini-2.5-flash"),
-    );
+    )
+    .unwrap();
     let idx = args
         .iter()
         .position(|a| a == "--model")
@@ -13610,7 +13769,8 @@ fn vibe_model_flag_injected() {
         false,
         "",
         Some("devstral-small-latest"),
-    );
+    )
+    .unwrap();
     let idx = args
         .iter()
         .position(|a| a == "--model")
@@ -13626,7 +13786,8 @@ fn kiro_no_model_flag_support() {
         false,
         "",
         Some("some-model"),
-    );
+    )
+    .unwrap();
     assert!(
         !args.contains(&"--model".to_string()),
         "Kiro should not have --model flag (not supported)"
@@ -13794,7 +13955,8 @@ fn vibe_prepends_mcp_context_to_prompt() {
         false,
         "MCP context here",
         None,
-    );
+    )
+    .unwrap();
     // vibe-runner.py uses the real Vibe SDK which supports tools,
     // so MCP context is prepended to the prompt (same as Codex/Gemini/Kiro)
     let prompt = args.last().unwrap();
@@ -13816,7 +13978,8 @@ fn gemini_prepends_context_to_prompt() {
         false,
         "MCP context",
         None,
-    );
+    )
+    .unwrap();
     let prompt = args.last().unwrap();
     assert!(
         prompt.starts_with("MCP context"),
@@ -13836,7 +13999,8 @@ fn kiro_prepends_context_to_prompt() {
         false,
         "MCP context",
         None,
-    );
+    )
+    .unwrap();
     let prompt = args.last().unwrap();
     assert!(
         prompt.starts_with("MCP context"),
@@ -13859,7 +14023,8 @@ fn ollama_command_builder_is_a_non_inference_http_sentinel() {
             true,
             "private context",
             model,
-        );
+        )
+        .unwrap();
         assert_eq!(binary, "echo");
         assert_eq!(package, None);
         assert_eq!(env_key, "NONE");
@@ -14747,7 +14912,8 @@ fn codex_command_sends_model_reasoning_effort_override() {
         false,
         None,
         None,
-    );
+    )
+    .unwrap();
     let idx = args
         .iter()
         .position(|a| a == "model_reasoning_effort=\"high\"")
@@ -14767,7 +14933,8 @@ fn codex_command_omits_reasoning_effort_flag_when_unresolved() {
         false,
         None,
         None,
-    );
+    )
+    .unwrap();
     assert!(
         !args
             .iter()
@@ -14788,7 +14955,8 @@ fn claude_code_command_sends_the_resolved_effort_flag() {
         false,
         None,
         None,
-    );
+    )
+    .unwrap();
     let index = args
         .iter()
         .position(|arg| arg == "--effort")
@@ -14808,7 +14976,8 @@ fn claude_code_prompt_is_last_arg() {
         true,
         "context",
         Some("sonnet"),
-    );
+    )
+    .unwrap();
     assert_eq!(
         args.last().unwrap(),
         "my prompt",
@@ -14824,7 +14993,8 @@ fn claude_code_prompt_is_last_even_with_context() {
         false,
         "MCP servers info",
         None,
-    );
+    )
+    .unwrap();
     assert_eq!(args.last().unwrap(), "do stuff");
     // --append-system-prompt should be before the prompt
     let sys_idx = args
@@ -14933,7 +15103,8 @@ fn a_resumed_turn_carries_resume_and_a_fresh_one_does_not() {
         false,
         None,
         Some("2c19fd03-fde4-4c0d-a893-adae1d816df2"),
-    );
+    )
+    .unwrap();
     let flag = resumed
         .iter()
         .position(|arg| arg == "--resume")
@@ -14953,7 +15124,8 @@ fn a_resumed_turn_carries_resume_and_a_fresh_one_does_not() {
         false,
         None,
         None,
-    );
+    )
+    .unwrap();
     assert!(
         !fresh.contains(&"--resume".to_string()),
         "a first turn must start a new conversation"
@@ -14970,7 +15142,8 @@ fn mcp_config_inserted_before_append_system_prompt() {
         false,
         "MCP context",
         None,
-    );
+    )
+    .unwrap();
 
     crate::agents::runner::insert_claude_mcp_config(&mut args, "/path/to/.mcp.json".into(), false);
 
@@ -15000,7 +15173,8 @@ fn strict_flag_keeps_the_ordering_a_discussion_now_depends_on() {
         false,
         "MCP context",
         None,
-    );
+    )
+    .unwrap();
 
     crate::agents::runner::insert_claude_mcp_config(&mut args, "/path/to/.mcp.json".into(), true);
 
@@ -15025,7 +15199,8 @@ fn strict_flag_keeps_the_ordering_a_discussion_now_depends_on() {
 fn mcp_config_works_without_append_system_prompt() {
     // When there's no MCP context, --append-system-prompt is absent
     let (_, _, mut args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::ClaudeCode, "the prompt", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::ClaudeCode, "the prompt", false, "", None)
+            .unwrap();
 
     crate::agents::runner::insert_claude_mcp_config(&mut args, "/path/to/.mcp.json".into(), false);
 
@@ -15037,6 +15212,7 @@ fn mcp_config_works_without_append_system_prompt() {
 
 #[test]
 fn task_worker_mcp_config_does_not_consume_permission_values() {
+    let (_repo_dir, _repo, worktree) = managed_task_worktree();
     let (_, _, mut args, _, _, _) = crate::agents::runner::agent_command_with_task_worker_policy(
         &AgentType::ClaudeCode,
         "the prompt",
@@ -15045,9 +15221,10 @@ fn task_worker_mcp_config_does_not_consume_permission_values() {
         None,
         None,
         true,
+        Some(&worktree),
         None,
-        None,
-    );
+    )
+    .unwrap();
 
     crate::agents::runner::insert_claude_mcp_config(&mut args, "/path/to/.mcp.json".into(), true);
 
@@ -15148,7 +15325,7 @@ fn codex_docker_always_full_access_sandbox() {
     crate::core::child_env::set_var("KRONN_HOST_HOME", "/home/testuser");
     crate::core::child_env::set_var("KRONN_HOST_OS", "Linux");
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::Codex, "prompt", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::Codex, "prompt", false, "", None).unwrap();
     assert!(
         args.contains(&"--sandbox=danger-full-access".to_string()),
         "Docker (any OS) must use danger-full-access — bwrap can't init in the container"
@@ -15164,7 +15341,7 @@ fn codex_macos_docker_forces_full_access_sandbox() {
     crate::core::child_env::set_var("KRONN_HOST_HOME", "/Users/testuser");
     crate::core::child_env::set_var("KRONN_HOST_OS", "macOS");
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::Codex, "prompt", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::Codex, "prompt", false, "", None).unwrap();
     assert!(
         args.contains(&"--sandbox=danger-full-access".to_string()),
         "macOS Docker should force danger-full-access sandbox regardless of full_access flag"
@@ -15178,7 +15355,7 @@ fn codex_macos_docker_forces_full_access_sandbox() {
 fn codex_native_full_access_uses_danger_sandbox() {
     crate::core::child_env::remove_var("KRONN_HOST_HOME");
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::Codex, "prompt", true, "", None);
+        crate::agents::runner::agent_command(&AgentType::Codex, "prompt", true, "", None).unwrap();
     assert!(
         args.contains(&"--sandbox=danger-full-access".to_string()),
         "native full_access=true should use danger-full-access sandbox"
@@ -15190,7 +15367,7 @@ fn codex_native_full_access_uses_danger_sandbox() {
 fn codex_native_restricted_access_keeps_default_sandbox() {
     crate::core::child_env::remove_var("KRONN_HOST_HOME");
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::Codex, "prompt", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::Codex, "prompt", false, "", None).unwrap();
     assert!(
         !args.iter().any(|arg| arg.starts_with("--sandbox=")),
         "native full_access=false should keep Codex's restricted default sandbox"
@@ -15414,6 +15591,7 @@ fn a_restricted_claude_room_launch_keeps_the_cli_rules() {
 // A scripted `claude` first on `PATH` records the argv each route spawns.
 #[cfg(unix)] // a POSIX shell script stands in for the CLI
 #[tokio::test]
+#[serial] // the policy names the data directory; the tests that move it hold this key
 #[serial(acp_adapter_env_toggle)]
 async fn both_claude_launch_routes_carry_the_same_policy() {
     use crate::core::access::Confinement;
@@ -15492,11 +15670,13 @@ async fn both_claude_launch_routes_carry_the_same_policy() {
     audit.confinement = Confinement::AuditForced;
     let mut sandboxed = restricted.clone();
     sandboxed.confinement = Confinement::ClaudeSandbox;
-    // Kronn's vault rules name the data directory, which a parallel test may
-    // point elsewhere for a while: sampled around each launch.
+    // Kronn's vault rules name the data directory: checked on each route, then
+    // left out of the comparison.
     let vault_rules = || -> Vec<serde_json::Value> {
         let vault: serde_json::Value = serde_json::from_str(
-            &crate::core::vault_guard::claude_vault_settings().expect("the vault protection is on"),
+            &crate::core::vault_guard::claude_vault_settings()
+                .unwrap()
+                .expect("the vault protection is on"),
         )
         .unwrap();
         let rules = vault["permissions"]["deny"].as_array().unwrap().clone();
@@ -15989,10 +16169,11 @@ fn a_claude_launch_policy_gives_both_routes_one_command_line() {
         r#"{"permissions":{"deny":["Read(//x/**)"]}}"#.into(),
     ];
     let policy = LaunchPolicy::Claude(rules);
-    let mut direct = direct_launch_args(&AgentType::ClaudeCode, "the prompt", &work, &policy);
+    let mut direct =
+        direct_launch_args(&AgentType::ClaudeCode, "the prompt", &work, &policy).unwrap();
     assert_eq!(direct.pop().as_deref(), Some("the prompt"));
     assert_eq!(
-        adapter_launch_args(&AgentType::ClaudeCode, &work, &policy),
+        adapter_launch_args(&AgentType::ClaudeCode, &work, &policy).unwrap(),
         direct
     );
     assert!(
@@ -16081,7 +16262,8 @@ fn a_denial_without_a_name_is_still_reported() {
 #[test]
 fn gemini_allows_kronn_internal_by_policy_not_yolo() {
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::GeminiCli, "hello", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::GeminiCli, "hello", false, "", None)
+            .unwrap();
     assert!(!args.iter().any(|a| a == "--yolo"));
     let at = args
         .iter()
@@ -16095,10 +16277,71 @@ fn gemini_allows_kronn_internal_by_policy_not_yolo() {
     assert_eq!(&args[args.len() - 2..], ["-p", "hello"]);
 }
 
+/// KT-2357 — the Gemini policy is replaced whole: a launch that opened the
+/// old file reads it to its end, never a truncated one, and the new file keeps
+/// the mode a plain write gives. In a process and data directory of its own:
+/// every test of a process shares the policy file.
+#[test]
+fn the_gemini_policy_is_replaced_whole() {
+    let data = tempfile::tempdir().expect("data directory");
+    crate::core::test_mode::in_own_process_with(
+        module_path!(),
+        "the_gemini_policy_is_replaced_whole",
+        &[("KRONN_DATA_DIR", data.path().as_os_str())],
+        the_gemini_policy_is_replaced_whole_here,
+    );
+}
+
+fn the_gemini_policy_is_replaced_whole_here() {
+    let policy = || {
+        let (_, _, args, _, _, _) =
+            crate::agents::runner::agent_command(&AgentType::GeminiCli, "hello", false, "", None)
+                .unwrap();
+        let at = args.iter().position(|a| a == "--policy").unwrap();
+        std::path::PathBuf::from(&args[at + 1])
+    };
+    #[cfg(unix)]
+    let mode = |path: &std::path::Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    };
+    let path = policy();
+    #[cfg(unix)]
+    assert_eq!(
+        mode(&path),
+        0o644,
+        "a new policy is readable as a plain write"
+    );
+    let installed = std::fs::read_to_string(&path).unwrap();
+    // An older Kronn's policy, put in place whole, with a mode of its owner's.
+    let stale = format!("{installed}# an older policy\n");
+    let staged = path.with_extension("older");
+    std::fs::write(&staged, &stale).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    std::fs::rename(&staged, &path).unwrap();
+    let mut reader = std::fs::File::open(&path).unwrap();
+
+    assert_eq!(policy(), path);
+    let mut read = String::new();
+    std::io::Read::read_to_string(&mut reader, &mut read).unwrap();
+    assert_eq!(
+        read, stale,
+        "the file a launch opened is never rewritten in place"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), installed);
+    #[cfg(unix)]
+    assert_eq!(mode(&path), 0o640, "the replaced policy keeps its mode");
+}
+
 #[test]
 fn gemini_full_access_keeps_yolo_without_a_policy() {
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::GeminiCli, "hello", true, "", None);
+        crate::agents::runner::agent_command(&AgentType::GeminiCli, "hello", true, "", None)
+            .unwrap();
     assert!(args.iter().any(|a| a == "--yolo"));
     assert!(!args.iter().any(|a| a == "--policy"));
 }
@@ -16149,7 +16392,7 @@ fn gemini_live_calls_kronn_internal_without_yolo() {
             false,
             "",
             None,
-        );
+        ).unwrap();
     assert!(!args.iter().any(|a| a == "--yolo"));
     args.insert(0, "--skip-trust".into());
     let output = std::process::Command::new("gemini")
@@ -16170,7 +16413,8 @@ fn gemini_live_calls_kronn_internal_without_yolo() {
 #[test]
 fn copilot_agent_command_basic() {
     let (bin, npx, args, env_key, _, _) =
-        crate::agents::runner::agent_command(&AgentType::CopilotCli, "hello", false, "", None);
+        crate::agents::runner::agent_command(&AgentType::CopilotCli, "hello", false, "", None)
+            .unwrap();
     assert_eq!(bin, "copilot");
     assert_eq!(npx, Some("@github/copilot"));
     assert_eq!(env_key, "GH_TOKEN");
@@ -16180,7 +16424,8 @@ fn copilot_agent_command_basic() {
 #[test]
 fn copilot_agent_command_full_access() {
     let (_, _, args, _, _, _) =
-        crate::agents::runner::agent_command(&AgentType::CopilotCli, "hello world", true, "", None);
+        crate::agents::runner::agent_command(&AgentType::CopilotCli, "hello world", true, "", None)
+            .unwrap();
     assert_eq!(args, vec!["--allow-all-tools", "-p", "hello world"]);
 }
 
@@ -16192,7 +16437,8 @@ fn copilot_agent_command_with_model() {
         false,
         "",
         Some("gpt-4o-mini"),
-    );
+    )
+    .unwrap();
     assert_eq!(
         args,
         vec![
@@ -16217,7 +16463,8 @@ fn copilot_task_worker_gets_no_kronn_internal_allowance() {
         true,
         None,
         None,
-    );
+    )
+    .unwrap();
     assert!(
         !args.iter().any(|arg| arg.starts_with("--allow-tool")),
         "{args:?}"
@@ -16232,7 +16479,8 @@ fn copilot_agent_command_keeps_options_before_prompt_pair() {
         true,
         "",
         Some("gpt-4o-mini"),
-    );
+    )
+    .unwrap();
     assert_eq!(
         args,
         vec![
@@ -16253,7 +16501,8 @@ fn copilot_agent_command_with_mcp_context() {
         false,
         "MCP context here",
         None,
-    );
+    )
+    .unwrap();
     // MCP context should be prepended to prompt (no --append-system-prompt for Copilot)
     let prompt = args.last().unwrap();
     assert!(
@@ -16282,7 +16531,7 @@ fn plugin_invocation_rule_reaches_every_supported_cli_command() {
 
     for agent in agents {
         let (_, _, args, _, _, _) =
-            crate::agents::runner::agent_command(&agent, "user prompt", false, rule, None);
+            crate::agents::runner::agent_command(&agent, "user prompt", false, rule, None).unwrap();
         assert!(
             args.join("\n").contains(rule),
             "{agent:?} dropped the shared plugin invocation rule"
@@ -16592,6 +16841,7 @@ async fn agent_process_clears_its_group_after_a_normal_exit() {
             agent_type: AgentType::ClaudeCode,
             rx,
             stderr_capture: Arc::new(Mutex::new(Vec::new())),
+            http_tool_inputs: Default::default(),
             usage: Arc::new(Mutex::new(AgentUsage::default())),
             stderr_task: None,
             http_cancel: None,
@@ -16722,6 +16972,7 @@ sleep 3600
         agent_type: AgentType::ClaudeCode,
         rx,
         stderr_capture: Arc::new(Mutex::new(Vec::new())),
+        http_tool_inputs: Default::default(),
         usage: Arc::new(Mutex::new(AgentUsage::default())),
         stderr_task: None,
         http_cancel: None,
@@ -16800,6 +17051,7 @@ async fn agent_process_exposes_structured_transport_usage() {
         agent_type: AgentType::OpenCode,
         rx,
         stderr_capture: Arc::new(Mutex::new(Vec::new())),
+        http_tool_inputs: Default::default(),
         usage: Arc::new(Mutex::new(AgentUsage {
             input_tokens: 3,
             output_tokens: 5,
@@ -20079,8 +20331,8 @@ fn granted_launch_args_with(
     .unwrap()
     .unwrap();
     let (_, _, mut args, _, _, _) =
-        crate::agents::runner::agent_command(agent, prompt, false, extra_context, None);
-    policy.apply(agent, work.path(), &mut args);
+        crate::agents::runner::agent_command(agent, prompt, false, extra_context, None).unwrap();
+    policy.apply(agent, work.path(), &mut args).unwrap();
     (args, policy.granted_dirs().to_vec())
 }
 
@@ -20158,12 +20410,14 @@ fn a_claude_step_reads_its_own_run_artifacts_and_no_other_run() {
 fn a_claude_launch_without_a_grant_reads_no_run_artifacts() {
     let artifacts = resolved_run_dir(OWN_RUN);
     let rules: Vec<std::path::PathBuf> = crate::core::vault_guard::claude_permission_deny()
+        .unwrap()
         .iter()
         .filter_map(|rule| rule.strip_prefix("Read(/")?.strip_suffix("/**)"))
         .map(std::path::PathBuf::from)
         .collect();
     assert!(rules.iter().any(|closed| artifacts.starts_with(closed)));
     let deny_read: Vec<std::path::PathBuf> = crate::core::vault_guard::claude_sandbox_deny_read()
+        .unwrap()
         .into_iter()
         .map(std::path::PathBuf::from)
         .collect();
@@ -20185,7 +20439,7 @@ fn wrapped_launch(
     let sandbox = launch_sandbox(binary, None, &args);
     let roots = LaunchRoots::discover(work.path(), false).with_run_artifacts(granted);
     let (_, wrapped, confined) =
-        wrap_launch(Some(&confinement), sandbox, &roots, binary.into(), args);
+        wrap_launch(Some(&confinement), sandbox, &roots, binary.into(), args).unwrap();
     (wrapped, confined)
 }
 
@@ -20464,7 +20718,7 @@ fn a_codex_step_outside_a_room_hides_the_registered_projects_on_linux() {
         registered_hidden: taken,
         ..LaunchRoots::default()
     };
-    let args = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &[]);
+    let args = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &[]).unwrap();
     let b = b.display().to_string();
     assert!(
         args.windows(2)
@@ -20537,50 +20791,125 @@ fn a_registered_list_refusal_at_the_spawn_is_typed_as_a_refusal() {
 // KT-2103 (F8) — the spawn applies it: a confined Codex launch handed a list
 // that could not be read is refused before anything starts (its work
 // directory does not even exist, so a launch past the gate fails otherwise).
-#[tokio::test]
-async fn the_spawn_refuses_a_confined_codex_launch_whose_registered_list_is_unknown() {
-    use crate::core::vault_guard::{
-        launch_confinement_for, set_test_wrap, CodexMode, LaunchSandbox,
-    };
-    let missing = tempfile::tempdir().unwrap().path().join("gone");
-    let args = vec!["exec".to_string(), "-".to_string()];
-    set_test_wrap(true);
-    let confined = launch_confinement_for(
-        crate::core::child_env::AgentFamily::from_launch(
-            "codex",
-            Some("@openai/codex"),
-            "OPENAI_API_KEY",
-        ),
-        LaunchSandbox::Codex(CodexMode::ReadOnly),
-        false,
-    )
-    .is_some();
-    let spawned = crate::agents::runner::try_spawn_granted(
-        "codex",
-        Some("@openai/codex"),
-        &args,
-        &missing,
-        "OPENAI_API_KEY",
-        None,
-        crate::agents::runner::SpawnIo::Direct(None),
-        None,
-        None,
-        None,
-        None,
-        None,
-        &[],
-        None,
-        crate::core::background_priority::Priority::Normal,
-        false,
-        &[],
-        None,
-        &Err("refused: database locked".to_string()),
+#[test]
+fn the_spawn_refuses_a_confined_codex_launch_whose_registered_list_is_unknown() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "the_spawn_refuses_a_confined_codex_launch_whose_registered_list_is_unknown",
+        || async {
+            use crate::core::vault_guard::{
+                launch_confinement_for, set_test_wrap, CodexMode, LaunchSandbox,
+            };
+            let missing = tempfile::tempdir().unwrap().path().join("gone");
+            let args = vec!["exec".to_string(), "-".to_string()];
+            set_test_wrap(true);
+            let confined = launch_confinement_for(
+                crate::core::child_env::AgentFamily::from_launch(
+                    "codex",
+                    Some("@openai/codex"),
+                    "OPENAI_API_KEY",
+                ),
+                LaunchSandbox::Codex(CodexMode::ReadOnly),
+                false,
+            )
+            .is_some();
+            let spawned = crate::agents::runner::try_spawn_granted(
+                "codex",
+                Some("@openai/codex"),
+                &args,
+                &missing,
+                "OPENAI_API_KEY",
+                None,
+                crate::agents::runner::SpawnIo::Direct(None),
+                None,
+                None,
+                None,
+                None,
+                None,
+                &[],
+                None,
+                crate::core::background_priority::Priority::Normal,
+                false,
+                &[],
+                None,
+                &Err("refused: database locked".to_string()),
+            );
+            set_test_wrap(false);
+            let error = spawned.err().unwrap_or_default();
+            if confined {
+                assert!(error.contains("database locked"), "{error}");
+            } else {
+                eprintln!("no sandbox on this host: the gate is not reached ({error})");
+            }
+        },
     );
-    set_test_wrap(false);
-    let error = spawned.err().unwrap_or_default();
-    if confined {
-        assert!(error.contains("database locked"), "{error}");
-    } else {
-        eprintln!("no sandbox on this host: the gate is not reached ({error})");
-    }
+}
+
+// KT-2273 (5a) — the spawn writes the sandbox text once and refuses what it
+// cannot spell: a registered project named with a byte that is not UTF-8 never
+// reaches the profile or the mounts at a lossy path. Its work directory does not
+// exist, so a launch past the writers fails otherwise.
+#[cfg(unix)] // builds a name that is not UTF-8 through std::os::unix::ffi
+#[test]
+fn the_spawn_refuses_a_confined_codex_launch_hiding_a_path_that_is_not_utf8() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "the_spawn_refuses_a_confined_codex_launch_hiding_a_path_that_is_not_utf8",
+        || async {
+            use crate::core::vault_guard::{
+                launch_confinement_for, set_test_wrap, CodexMode, LaunchSandbox,
+            };
+            use std::os::unix::ffi::OsStrExt;
+            let temp = tempfile::tempdir().unwrap();
+            let missing = temp.path().join("gone");
+            // Seatbelt writes it as given; `bwrap` only what exists (APFS refuses the name).
+            let odd = temp.path().join(std::ffi::OsStr::from_bytes(b"Donn\xe9es"));
+            if cfg!(target_os = "linux") {
+                std::fs::create_dir(&odd).unwrap();
+            }
+            let args = vec!["exec".to_string(), "-".to_string()];
+            set_test_wrap(true);
+            let confined = launch_confinement_for(
+                crate::core::child_env::AgentFamily::from_launch(
+                    "codex",
+                    Some("@openai/codex"),
+                    "OPENAI_API_KEY",
+                ),
+                LaunchSandbox::Codex(CodexMode::ReadOnly),
+                false,
+            )
+            .is_some();
+            let spawned = crate::agents::runner::try_spawn_granted(
+                "codex",
+                Some("@openai/codex"),
+                &args,
+                &missing,
+                "OPENAI_API_KEY",
+                None,
+                crate::agents::runner::SpawnIo::Direct(None),
+                None,
+                None,
+                None,
+                None,
+                None,
+                &[],
+                None,
+                crate::core::background_priority::Priority::Normal,
+                false,
+                &[],
+                None,
+                &Ok(vec![odd]),
+            );
+            set_test_wrap(false);
+            let error = spawned.err().unwrap_or_default();
+            if confined {
+                assert!(
+                    error.contains("Donn\\xe9es has a name that is not UTF-8"),
+                    "{error}"
+                );
+            } else {
+                eprintln!("no sandbox on this host: the writers are not reached ({error})");
+            }
+        },
+    );
 }

@@ -729,6 +729,8 @@ pub fn refused_outcome(step: &WorkflowStep, error: String, duration_ms: u64) -> 
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     }

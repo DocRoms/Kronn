@@ -329,11 +329,11 @@ test.describe('Audit card & tab states (0.9.0 dogfooding)', () => {
       };
 
       const controls = [
-        '.project-detail-header .ui-status-badge',
+        '.project-detail-header .project-detail-status',
         '.project-detail-header [data-testid="project-audit-next-action"], .project-detail-header [data-testid="project-revalidate"]',
         '.project-detail-header .doc-state-summary',
         '.project-detail-header [data-testid="project-details-toggle"]',
-        '.dash-card-header .project-status-chip',
+        '.dash-card-header .project-detail-status',
         '.dash-card-header .project-audit-primary',
         '.dash-card-header .doc-state-summary',
         '.dash-card-header .project-audit-details > summary',

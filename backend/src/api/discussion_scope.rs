@@ -63,10 +63,14 @@ async fn human(state: &AppState) -> String {
 pub async fn get_scope(
     State(state): State<AppState>,
     Path(discussion_id): Path<String>,
+    caller: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
 ) -> Reply<DiscussionScope> {
+    let allow_full = caller.is_none_or(|caller| caller.full_access);
     match state
         .db
-        .with_read_conn(move |conn| discussion_scope::scope_of(conn, &discussion_id))
+        .with_read_conn(move |conn| {
+            discussion_scope::scope_for_caller(conn, &discussion_id, allow_full)
+        })
         .await
     {
         Ok(Some(scope)) => (StatusCode::OK, Json(ApiResponse::ok(scope))),

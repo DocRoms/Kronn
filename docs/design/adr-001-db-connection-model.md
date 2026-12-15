@@ -105,3 +105,17 @@ single connection.
   must target `with_read_conn` from its creation post-0.9.
 - The project rule "no writes outside `with_conn`" extends to: "no heavy
   SELECT on the write connection once `with_read_conn` exists".
+
+## Implementation note for 0.15.4
+
+With WAL enabled, ordinary reads share one connection. Listing workflows
+and assessing readiness can both load the entire catalogue and check
+approvals while examining steps. Each scan uses its own read-only connection
+so a page or run history request can still use the shared reader. In-memory
+databases and databases without a WAL reader keep the single-connection
+fallback.
+
+- [src: file: backend/src/db/mod.rs:382-400#with_dedicated_read_conn]
+- [src: file: backend/src/api/workflows.rs:2338-2353#list_with_visibility]
+- [src: file: backend/src/api/workflows.rs:2484-2505#workflow_readiness]
+- [src: file: backend/src/api/workflow_readiness_tests.rs:582-631#workflow_list_releases_the_shared_reader_for_other_screens]

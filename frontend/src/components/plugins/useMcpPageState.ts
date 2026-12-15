@@ -4,7 +4,8 @@ import { useT } from '../../lib/I18nContext';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { useToast } from '../../hooks/useToast';
 import type { ToastFn } from '../../hooks/useToast';
-import { userError } from '../../lib/userError';
+import { localizedRefusal, userError } from '../../lib/userError';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 import type { SelectionReason } from '../../lib/routes';
 import type { AgentType, McpDefinition, McpOverview, Project } from '../../types/generated';
 import { compactPluginCredentials } from '../../lib/pluginCredentials';
@@ -13,6 +14,7 @@ import { useAddPluginRegistryState } from './useAddPluginRegistryState';
 import { effectiveTestEndpoint } from './testEndpoint';
 import { useCustomApiFormState } from './useCustomApiFormState';
 import { visibleToPluginProject } from './pluginHealth';
+import { mergedNotice, scopeBeforeMerge } from './mcpPageHelpers';
 
 export interface McpPageProps {
   projects: Project[];
@@ -32,6 +34,9 @@ export interface McpPageProps {
    */
   selectedConfigId?: string | null;
   onSelectedConfigChange?: (configId: string | null, reason: SelectionReason) => void;
+  /** A project the address asks the list to be filtered on (`?project=`). */
+  arrivalProjectId?: string | null;
+  onArrivalProjectApplied?: () => void;
   /** Installed agent types — threaded through to the Custom API AI
    *  helper bubble so the user can pick which local agent runs the
    *  helper conversation. Optional: when empty, the helper trigger
@@ -73,12 +78,12 @@ export type McpPageState =
     showBuiltinFallback: boolean;
   };
 
-export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded = true, initialSelectedConfigId, selectedConfigId: ownedConfigId, onSelectedConfigChange, installedAgentTypes, configLanguage }: McpPageProps): McpPageState {
+export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded = true, initialSelectedConfigId, selectedConfigId: ownedConfigId, onSelectedConfigChange, arrivalProjectId, onArrivalProjectApplied, installedAgentTypes, configLanguage }: McpPageProps): McpPageState {
   const { t, tp } = useT();
   const isMobile = useIsMobile();
   const { toast, ToastContainer } = useToast();
 
-  const list = usePluginListState({ projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded, initialSelectedConfigId, selectedConfigId: ownedConfigId, onSelectedConfigChange, t, toast, isMobile });
+  const list = usePluginListState({ projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded, initialSelectedConfigId, selectedConfigId: ownedConfigId, onSelectedConfigChange, arrivalProjectId, onArrivalProjectApplied, t, toast, isMobile });
   const addRegistry = useAddPluginRegistryState({ mcpOverview, mcpRegistry });
   const customForm = useCustomApiFormState();
 
@@ -100,7 +105,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
     setAddMcpEnv({});
     setAddMcpGlobal(false);
     setAddMcpProjectIds([]);
-    setAddMcpIncludeGeneral(true);
+    setAddMcpIncludeGeneral(false);
     setAddMcpHostSync(false);
     setAddMcpSearch('');
     setCustomName('');
@@ -176,7 +181,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
   }, [mcpOverview.configs, selectedProjectId, setMcpKindFilter, setMcpHealthFilter, setMcpSyncFilter, setSelectedProjectId, setMcpSearch, setSelectedConfigId]);
 
   const handleAddMcpFromRegistry = async () => {
-    const { addMcpSelected, addMcpLabel, addMcpEnv, addMcpGlobal, addMcpProjectIds, addMcpHostSync } = addRegistry;
+    const { addMcpSelected, addMcpLabel, addMcpEnv, addMcpGlobal, addMcpProjectIds, addMcpIncludeGeneral, addMcpHostSync } = addRegistry;
     const {
       customName, customBaseUrl, customDescription, customDocsUrl, customFields, customEndpoints, customHeaders, customTestEndpoint, customAuth,
       editingCustomServerId, editingCustomConfigId, editingCustomOriginalScope,
@@ -185,6 +190,10 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
     // panel (`addMcpSelected` stays null while editing in the plugin
     // modal), so route on `editingCustomServerId` as well.
     if (!addMcpSelected && !editingCustomServerId) return;
+    if (!editingCustomServerId && !addRegistry.addScopeChosen) {
+      toast(t('mcp.addScopeRequired'), 'error');
+      return;
+    }
     // Custom API branch: forward the freeform form as `custom_spec` instead
     // of env-keys. Validation mirrors the backend (name + base_url required)
     // so the user sees the error before the round-trip.
@@ -271,6 +280,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
           // Only PATCH when something actually changed from the values the
           // form opened with — an untouched scope must stay a no-op, same
           // contract as the env PATCH above.
+          let scopeKept = false;
           if (editingCustomConfigId && editingCustomOriginalScope) {
             const scopeChanged = editingCustomOriginalScope.isGlobal !== addMcpGlobal
               || editingCustomOriginalScope.includeGeneral !== addRegistry.addMcpIncludeGeneral
@@ -278,21 +288,27 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
               || editingCustomOriginalScope.projectIds.some(id => !addMcpProjectIds.includes(id));
             if (scopeChanged) {
               try {
+                // The scope and the links in one request: one code at most (KT-2342).
                 await mcpsApi.updateConfig(editingCustomConfigId, {
                   is_global: addMcpGlobal,
                   include_general: addRegistry.addMcpIncludeGeneral,
+                  project_ids: addMcpProjectIds,
                 });
-                await mcpsApi.setConfigProjects(editingCustomConfigId, { project_ids: addMcpProjectIds });
               } catch (scopeErr) {
-                console.warn('Spec saved but scope PATCH failed:', scopeErr);
-                toast(t('common.actionFailed', userError(scopeErr)), 'error');
-                resetAddMcp();
-                refetchMcps();
-                return;
+                if (!isStrongDeclined(scopeErr)) {
+                  console.warn('Spec saved but scope PATCH failed:', scopeErr);
+                  toast(t('common.actionFailed', userError(scopeErr)), 'error');
+                  resetAddMcp();
+                  refetchMcps();
+                  return;
+                }
+                // KT-2342: a declined code keeps the stored scope; the spec is saved.
+                scopeKept = true;
               }
             }
           }
-          toast(t('mcp.custom.updated', savedName), 'success');
+          if (scopeKept) toast(t('mcp.custom.scopeKept', savedName), 'info');
+          else toast(t('mcp.custom.updated', savedName), 'success');
           // 0.8.6 (#60) — surface orphan-env warning AFTER the success
           // toast so the success path stays visible. The cleanup button
           // lives in the toast itself; if the user dismisses we keep
@@ -315,9 +331,12 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
               }
             }
           }
-          resetAddMcp();
+          // The form stays open on a scope the owner did not confirm.
+          if (!scopeKept) resetAddMcp();
           refetchMcps();
         } catch (e) {
+          // A declined code saved nothing: no error, the form stays open.
+          if (isStrongDeclined(e)) return;
           console.warn('Failed to update Custom API:', e);
           toast(t('mcp.custom.error', userError(e)), 'error');
         }
@@ -331,6 +350,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
           args_override: null,
           is_global: addMcpGlobal,
           project_ids: addMcpProjectIds,
+          include_general: addMcpIncludeGeneral,
           host_sync: 'None',
           custom_spec: {
             name: customName.trim(),
@@ -366,7 +386,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
         // whose label/scope choice from THIS request was actually dropped.
         toast(
           display.merged_into_existing
-            ? t('mcp.addMerged', display.label)
+            ? mergedNotice(t, tp, scopeBeforeMerge(display, mcpOverview.configs, addMcpProjectIds))
             : t('mcp.custom.created', customName.trim()),
           display.merged_into_existing ? 'warning' : 'success',
         );
@@ -391,20 +411,22 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
         args_override: null,
         is_global: addMcpGlobal,
         project_ids: addMcpProjectIds,
-        host_sync: addMcpHostSync ? 'GlobalOnly' : 'None',
+        include_general: addMcpIncludeGeneral,
+        // A tick left by a previous pick must not reach a plugin that hides it.
+        host_sync: addMcpHostSync && addRegistry.addSupportsHostSync ? 'GlobalOnly' : 'None',
       });
       resetAddMcp();
       pendingSelectConfigIdRef.current = display.id;
       refetchMcps();
       if (display.merged_into_existing) {
-        toast(t('mcp.addMerged', display.label), 'warning');
+        toast(mergedNotice(t, tp, scopeBeforeMerge(display, mcpOverview.configs, addMcpProjectIds)), 'warning');
       }
       // KT-831 — open the fiche of the config that now carries this
       // request (freshly created, or the pre-existing one it merged
       // into) instead of leaving the operator back at an empty grid.
     } catch (e) {
       console.warn('Failed to add MCP config:', e);
-      toast(t('mcp.custom.error', userError(e)), 'error');
+      toast(t('mcp.custom.error', localizedRefusal(e, t)), 'error');
     }
   };
 

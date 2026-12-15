@@ -94,6 +94,11 @@ pub struct AppConfig {
     /// KT-1345 — task-worker policy (Settings > Workers).
     #[serde(default)]
     pub workers: WorkersConfig,
+    /// KT-2331 — set by the wizard's last step only. `None`: a config written
+    /// before this flag, by an install that had already been through setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub setup_completed: Option<bool>,
 }
 
 /// KT-1345 — Settings > Workers. The review-round limit every launch path
@@ -914,7 +919,9 @@ pub const MAX_HEAVY_OUTPUT_KB: u32 = 102_400;
 pub const DEFAULT_BASH_DEFAULT_TIMEOUT_MIN: u32 = 15;
 /// KT-1718 — default longest shell command of a Claude task worker (Claude
 /// Code's own cap is 10 minutes, which a cold `cargo test` build exceeds).
-pub const DEFAULT_BASH_MAX_TIMEOUT_MIN: u32 = 60;
+/// KT-2335: below the 30-minute default generation limit, which would cut a
+/// longer command with the whole turn, leaving the turn time to use the result.
+pub const DEFAULT_BASH_MAX_TIMEOUT_MIN: u32 = 20;
 /// Largest per-command cap the Settings form accepts: the largest generation
 /// limit (`clamp_agent_global_timeout_min`), since a command outliving the
 /// generation is cut with it.

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
 import { ApiRequestError } from '../../lib/apiRequestError';
+import { dictionaries } from '../../lib/i18n/testing';
+import type { DocsDirSource } from '../../types/generated';
 
 const { docsLocationMock, setDocsLocationMock } = vi.hoisted(() => ({
   docsLocationMock: vi.fn(),
@@ -25,6 +27,30 @@ afterEach(() => {
 });
 
 describe('ProjectDocsLocationSetting (KT-263)', () => {
+  // KT-2335 — « Utilisé : docs/ (détecté) » on a project with no docs/ at all.
+  it('names a docs/ that does not exist yet as the default, never as detected', async () => {
+    docsLocationMock.mockResolvedValue({ ...detected, source: 'default' });
+    render(<ProjectDocsLocationSetting projectId="p1" t={t} />);
+    await waitFor(() => expect(screen.getByTestId('project-docs-location-effective'))
+      .toHaveTextContent('projects.docsLocation.source.default:docs/'));
+
+    const sources: DocsDirSource[] = ['project_override', 'detected', 'default'];
+    for (const dictionary of Object.values(dictionaries)) {
+      for (const source of sources) {
+        expect(dictionary[`projects.docsLocation.source.${source}` as keyof typeof dictionary]).toContain('{0}');
+      }
+    }
+    expect(dictionaries.fr['projects.docsLocation.source.default']).not.toMatch(/détecté/);
+  });
+
+  // KT-2335 — the reset falls back to a detected folder or to the docs/ default, not always a detected one.
+  it('offers the automatic choice back, never a detected folder that may not exist', () => {
+    const detectedWord = { fr: /détect/i, en: /detect/i, es: /detect/i, zh: /检测/ };
+    for (const [locale, dictionary] of Object.entries(dictionaries)) {
+      expect(dictionary['projects.docsLocation.reset']).not.toMatch(detectedWord[locale as keyof typeof detectedWord]);
+    }
+  });
+
   it('shows the folder in use and saves a normalized override', async () => {
     docsLocationMock.mockResolvedValue(detected);
     setDocsLocationMock.mockResolvedValue({

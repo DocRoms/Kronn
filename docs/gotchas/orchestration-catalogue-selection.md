@@ -7,22 +7,22 @@ opening, searching, or a failed catalogue read leaves the stored value alone.
 An override absent from the saved catalogue stays in the list as a disabled
 "not in the catalogue" entry, so it can be preserved rather than silently
 replaced.
-[src: file: frontend/src/components/TaskLaunchDialog.tsx:188-194#selectAgent]
-[src: file: frontend/src/components/TaskLaunchDialog.tsx:258-275#AgentSwitchPicker]
-[src: file: frontend/src/components/DiscussionPlanPanel.tsx:436-442#selectReassignAgent]
-[src: file: frontend/src/components/DiscussionPlanPanel.tsx:1199-1214#AgentSwitchPicker]
+[src: file: frontend/src/components/TaskLaunchDialog.tsx:212-219#selectAgent]
+[src: file: frontend/src/components/TaskLaunchDialog.tsx:308-317#AgentSwitchPicker]
+[src: file: frontend/src/components/DiscussionPlanPanel.tsx:470-477#selectReassignAgent]
+[src: file: frontend/src/components/DiscussionPlanPanel.tsx:1263-1272#AgentSwitchPicker]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:24-32#configured]
 
 The launch dialog must let picker-owned Escape handling finish first: the model
 picker prevents the event, while the agent picker’s portal is recognised before
 the dialog’s window-level close handler runs.
 [src: file: frontend/src/components/SearchableSelect.tsx:209-213]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1502-1506#createPortal]
-[src: file: frontend/src/components/TaskLaunchDialog.tsx:137-143]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx:1518-1523#createPortal]
+[src: file: frontend/src/components/TaskLaunchDialog.tsx:180-184]
 
 The regression also unmounts the launch dialog and checks that focus actually
 returns to its original trigger; the test title alone is not proof of focus
-restoration. [src: file: frontend/src/components/__tests__/TaskLaunchDialog.test.tsx:238-255]
+restoration. [src: file: frontend/src/components/__tests__/TaskLaunchDialog.test.tsx:407-423]
 
 ## Principal qualification
 

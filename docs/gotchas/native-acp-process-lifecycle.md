@@ -45,7 +45,7 @@ that remain are anti-hang bounds, never waits — every one of them resolves on 
 socket event.
 [src: file: backend/src/acp.rs:4538-4555#FixtureLink]
 [src: file: backend/src/acp.rs:4575-4610#command]
-[src: file: backend/src/acp.rs:4557-4560#FIXTURE_GUARD]
+[src: file: backend/src/acp.rs:4551-4554#FIXTURE_GUARD]
 
 The in-process tests pin the ownership rules without a subprocess and without
 timing, including that a PANICKING drain is reported as an error rather than
@@ -53,7 +53,7 @@ folded into the non-fatal cancellation policy: the drained task holds a `oneshot
 the event that the task was dropped. The cancellation test polls the `shutdown`
 future once before dropping it — an unpolled `async fn` has not run its body, so
 dropping it would exercise nothing and pass for the wrong reason.
-[src: file: backend/src/acp.rs:4420-4437#dropping_the_dispatcher_owner_cancels_the_drain]
+[src: file: backend/src/acp.rs:4413-4430#dropping_the_dispatcher_owner_cancels_the_drain]
 [src: file: backend/src/acp.rs:4483-4505#a_panicking_drain_is_reported_as_an_error]
 [src: file: backend/src/acp.rs:4507-4536#cancelling_a_shutdown_in_flight_still_cancels_the_drain]
 
@@ -65,9 +65,9 @@ session-creation failures, and no longer discards its own cleanup error. A
 scripted transport counts its shutdowns, so "did this path clean up?" is
 asserted on all three outcomes rather than read off the source — and a failing
 cleanup never replaces the failure that caused it.
-[src: file: backend/src/agents/runner.rs:6919-6928#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:6919-6930#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:6919-6927#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:6964-6973#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:6964-6975#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:6964-6972#acp_start_failure]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:318-329#ScriptedTransport]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:413-453#discovery_shuts_the_transport_down_when_initialize_fails]

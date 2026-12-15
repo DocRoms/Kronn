@@ -3,14 +3,15 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
 import { buildApiMock } from '../../test/apiMock';
 import { ApiRequestError } from '../../lib/apiRequestError';
 
-const { getMock, setMock, envMock } = vi.hoisted(() => ({
+const { getMock, setMock, envMock, rustRootsMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
   setMock: vi.fn(),
   envMock: vi.fn(),
+  rustRootsMock: vi.fn(),
 }));
 
 vi.mock('../../lib/api', () => buildApiMock({
-  projects: { workspace: getMock as never, setWorkspace: setMock as never },
+  projects: { workspace: getMock as never, setWorkspace: setMock as never, laneWarmRustRoots: rustRootsMock as never },
   config: { getFirstBuildEnvSecs: envMock as never },
 }));
 
@@ -21,6 +22,8 @@ const t = (key: string, ...args: (string | number)[]) =>
 
 beforeEach(() => {
   envMock.mockResolvedValue(null);
+  // A Rust project unless a test says otherwise: every field applies.
+  rustRootsMock.mockResolvedValue(['.']);
 });
 
 afterEach(() => {
@@ -246,5 +249,62 @@ describe('ProjectLaneWarmSetting (KT-1742)', () => {
     await waitFor(() => expect(screen.getByTestId('project-lane-warm-command')).not.toBeDisabled());
     expect(envMock).toHaveBeenCalled();
     expect(screen.queryByTestId('project-lane-warm-timeout-env')).not.toBeInTheDocument();
+  });
+
+  // KT-2335 — a Node project was offered the Cargo seed alignment, the C compiler
+  // environment and « Racines Rust », with raw variable names and backticks in the help.
+  it('hides the Rust-only fields on a project with no Rust workspace', async () => {
+    rustRootsMock.mockResolvedValue([]);
+    getMock.mockResolvedValue(null);
+    render(<ProjectLaneWarmSetting projectId="p1" t={t} />);
+    await waitFor(() => expect(screen.queryByTestId('project-lane-warm-alignment')).toBeNull());
+    expect(rustRootsMock).toHaveBeenCalledWith('p1');
+    expect(screen.queryByTestId('project-lane-warm-env-mode')).toBeNull();
+    expect(screen.queryByTestId('project-lane-warm-roots')).toBeNull();
+    expect(screen.getByTestId('project-lane-warm-command')).toHaveAttribute('placeholder', 'laneWarm.commandPlaceholderNone');
+    expect(screen.getByTestId('project-lane-warm-executables')).toBeInTheDocument();
+    expect(screen.getByTestId('project-lane-warm-ceiling')).toBeInTheDocument();
+    expect(screen.getByTestId('project-lane-warm-timeout')).toBeInTheDocument();
+  });
+
+  it('keeps a Rust-only value already stored on such a project, so it can be cleared', async () => {
+    rustRootsMock.mockResolvedValue([]);
+    getMock.mockResolvedValue({ hooks: {}, lane_warm: { seed_alignment: true } });
+    render(<ProjectLaneWarmSetting projectId="p1" t={t} />);
+    await waitFor(() => expect(screen.getByTestId('project-lane-warm-alignment')).toHaveValue('on'));
+    expect(screen.queryByTestId('project-lane-warm-roots')).toBeNull();
+  });
+
+  it('shows every field when the stack cannot be read', async () => {
+    rustRootsMock.mockRejectedValue(new Error('404'));
+    getMock.mockResolvedValue(null);
+    render(<ProjectLaneWarmSetting projectId="p1" t={t} />);
+    await waitFor(() => expect(screen.getByTestId('project-lane-warm-command')).not.toBeDisabled());
+    expect(screen.getByTestId('project-lane-warm-alignment')).toBeInTheDocument();
+    expect(screen.getByTestId('project-lane-warm-roots')).toBeInTheDocument();
+  });
+
+  it('names no environment variable, no backtick and the real settings path in its help', async () => {
+    const locales = await Promise.all([
+      import('../../lib/i18n/locales/en'),
+      import('../../lib/i18n/locales/fr'),
+      import('../../lib/i18n/locales/es'),
+      import('../../lib/i18n/locales/zh'),
+    ]);
+    const keys = [
+      'laneWarm.projectHelp', 'laneWarm.commandHelp', 'laneWarm.commandPlaceholderNone', 'laneWarm.timeoutHelp',
+      'laneWarm.timeoutEnvNotice', 'laneWarm.validationCeilingHelp', 'projects.userConfig.help', 'projects.userConfig.inherit',
+    ] as const;
+    for (const { default: dict } of locales) {
+      for (const key of keys) {
+        const text = dict[key];
+        expect(text, key).toBeTruthy();
+        expect(text, key).not.toMatch(/`|KRONN_[A-Z_]+|> Workers/);
+      }
+    }
+    getMock.mockResolvedValue(null);
+    render(<ProjectLaneWarmSetting projectId="p1" t={t} />);
+    expect(await screen.findByText('laneWarm.projectHelp:nav.config › settings.pages.work.title › config.workers.title'))
+      .toBeInTheDocument();
   });
 });

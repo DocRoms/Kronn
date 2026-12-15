@@ -1965,6 +1965,8 @@ pub fn finish(step: &WorkflowStep, start: Instant, report: DelegationReport) -> 
             quota_wait: report.quota_wait,
             terminal_stop: report.terminal_stop,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }

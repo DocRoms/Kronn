@@ -679,7 +679,11 @@ fn truncated_payload(text: String) -> (String, bool) {
 /// could not otherwise know (observed in production: an agent found the branch by
 /// reading .git/HEAD by hand, then had to ask the human to paste a diff).
 pub fn git_status_payload(root: &Path) -> Result<Value, String> {
-    let branch = git_read(root, &["rev-parse", "--abbrev-ref", "HEAD"])?
+    // Before the first commit HEAD names a branch but no revision yet.
+    let branch = git_read(root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .or_else(|err| {
+            git_read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map_err(|_| err)
+        })?
         .trim()
         .to_string();
     // `-z`: raw names, never C-quoted; `.`: this folder, not a parent repository's;
@@ -1634,7 +1638,7 @@ fn build_tool_definitions() -> Vec<Value> {
                             "items": { "type": "string" },
                             "minItems": 1,
                             "maxItems": 100,
-                            "description": "Changed paths relative to the task worktree root.",
+                            "description": "Changed paths relative to the workspace root, or absolute in another opened repository.",
                         },
                         "message": {
                             "type": "string",
@@ -4046,6 +4050,20 @@ mod tests {
         run(&["add", "."]);
         run(&["commit", "-m", "first"]);
         dir
+    }
+
+    #[test]
+    fn git_status_names_the_branch_before_the_first_commit() {
+        let repo = tempfile::tempdir().unwrap();
+        assert!(crate::core::cmd::git_cmd()
+            .current_dir(repo.path())
+            .args(["init", "-q", "-b", "first"])
+            .status()
+            .unwrap()
+            .success());
+        let status = git_status_payload(repo.path()).unwrap();
+        assert_eq!(status["branch"], "first");
+        assert_eq!(status["changes"], json!([]));
     }
 
     #[test]

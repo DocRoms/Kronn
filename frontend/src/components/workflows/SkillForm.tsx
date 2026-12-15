@@ -5,6 +5,7 @@ import { useT } from '../../lib/I18nContext';
 import { userError } from '../../lib/userError';
 import { skillBody } from '../../lib/automationSkills';
 import type { CreateSkillRequest, Project, Skill, SkillCategory } from '../../types/generated';
+import { DEFAULT_SKILL_ICON, skillIcon } from '../../lib/skillIcon';
 
 interface SkillFormProps {
   editSkill?: Skill;
@@ -20,7 +21,7 @@ const CATEGORIES: SkillCategory[] = ['Language', 'Domain', 'Business'];
 export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCancel }: SkillFormProps) {
   const { t } = useT();
   const [name, setName] = useState(editSkill?.name ?? '');
-  const [icon, setIcon] = useState(editSkill?.icon ?? '⭐');
+  const [icon, setIcon] = useState(editSkill ? skillIcon(editSkill.icon) : DEFAULT_SKILL_ICON);
   const [description, setDescription] = useState(editSkill?.description ?? '');
   const [category, setCategory] = useState<SkillCategory>(editSkill?.category ?? 'Domain');
   const [projectId, setProjectId] = useState(editSkill ? (editSkill.project_id ?? '') : (initialProjectId ?? ''));
@@ -36,7 +37,7 @@ export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCan
     try {
       await onSave({
         name: name.trim(),
-        icon: icon.trim() || '⭐',
+        icon: icon.trim() || DEFAULT_SKILL_ICON,
         description: description.trim(),
         category,
         content,
@@ -111,7 +112,6 @@ export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCan
 
       {saveError && <div className="wf-apicall-error mb-2" role="alert">{saveError}</div>}
       <div className="qp-form-actions">
-        <button className="wf-small-btn" type="button" onClick={onCancel}>{t('common.cancel')}</button>
         <button
           className="wf-create-btn"
           type="button"
@@ -120,6 +120,7 @@ export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCan
         >
           <Save size={13} /> {editSkill ? t('skills.saveChanges') : t('skills.add')}
         </button>
+        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={onCancel}>{t('common.cancel')}</button>
       </div>
     </section>
   );

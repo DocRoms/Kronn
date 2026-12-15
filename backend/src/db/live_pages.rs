@@ -575,8 +575,22 @@ pub fn update_live_page_html_from(
     base_revision_id: Option<&str>,
 ) -> Result<LivePageRevision> {
     let tx = conn.unchecked_transaction()?;
+    let revision =
+        update_live_page_html_in(&tx, page_id, html, created_by_agent, base_revision_id)?;
+    tx.commit()?;
+    Ok(revision)
+}
+
+/// [`update_live_page_html_from`] inside the caller's transaction.
+pub fn update_live_page_html_in(
+    tx: &Connection,
+    page_id: &str,
+    html: &str,
+    created_by_agent: Option<&str>,
+    base_revision_id: Option<&str>,
+) -> Result<LivePageRevision> {
     let canonical_page_id =
-        resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
+        resolve_live_page_id(tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
     if let Some(base) = base_revision_id {
         // The column is nullable: no revision is a state, never the base.
         let current: Option<String> = tx.query_row(
@@ -618,8 +632,7 @@ pub fn update_live_page_html_from(
         "UPDATE live_pages SET current_revision_id = ?2, updated_at = ?3 WHERE id = ?1",
         params![canonical_page_id, revision.id, now.to_rfc3339()],
     )?;
-    ingest_page_actions(&tx, &canonical_page_id, &revision.id, &revision.html)?;
-    tx.commit()?;
+    ingest_page_actions(tx, &canonical_page_id, &revision.id, &revision.html)?;
     Ok(revision)
 }
 

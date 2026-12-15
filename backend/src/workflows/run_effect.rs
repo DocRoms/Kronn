@@ -26,7 +26,7 @@ pub const NOOP_MARKER: &str = "KRONN_NOOP";
 /// Characters of each step output a no-op run keeps; the rest goes at once.
 pub const NO_OP_OUTPUT_CHARS: i64 = 2000;
 
-/// Appended to a step output shortened because its run changed nothing.
+/// Legacy marker, read only. New rows carry a JSON boolean.
 pub const NO_OP_OUTPUT_SUFFIX: &str = "\n[… output shortened: run without changes]";
 
 /// Only top-level linear runs are classified: a child's outputs are read by
@@ -199,19 +199,59 @@ pub fn store(conn: &Connection, run_id: &str, outcome: WorkflowRunOutcome) -> Re
                               CASE WHEN json_extract(value, '$.status') = 'Success'
                                     AND length(COALESCE(json_extract(value, '$.output'), '')) > ?3
                                    THEN json_set(value, '$.output',
-                                        substr(json_extract(value, '$.output'), 1, ?3) || ?4)
+                                        substr(json_extract(value, '$.output'), 1, ?3),
+                                        '$.output_truncated', json('true'))
                                    ELSE json(value) END)
                             FROM json_each(step_results_json))
                     ELSE step_results_json END
           WHERE id = ?1 AND status = 'Success' AND outcome IS NULL",
-        params![
-            run_id,
-            outcome.as_db_str(),
-            NO_OP_OUTPUT_CHARS,
-            NO_OP_OUTPUT_SUFFIX
-        ],
+        params![run_id, outcome.as_db_str(), NO_OP_OUTPUT_CHARS],
     )?;
     Ok(changed > 0)
+}
+
+/// The run-detail contract is all or nothing. Never give a caller an
+/// envelope prefix in the same field as a complete step result.
+pub fn prepare_detail(state: &AppState, run: &mut WorkflowRun) {
+    let no_op = run.outcome == Some(WorkflowRunOutcome::NoOp);
+    for (index, step) in run.step_results.iter_mut().enumerate() {
+        // Old databases predate the boolean. Recognise only the exact old
+        // retention shape, before redaction changes the character count.
+        if no_op && step.output_truncated.is_none() {
+            if let Some(head) = step.output.strip_suffix(NO_OP_OUTPUT_SUFFIX) {
+                if head.chars().count() == NO_OP_OUTPUT_CHARS as usize {
+                    step.output.truncate(head.len());
+                    step.output_truncated = Some(true);
+                }
+            }
+        }
+        if no_op && step.output_truncated == Some(true) {
+            if let Some(full) = state.recent_run_outputs.get(&run.id, index) {
+                if full.starts_with(&step.output) {
+                    step.output = full.to_string();
+                    step.output_truncated = None;
+                }
+            }
+        }
+        // KT-2142 also marked older head/tail cuts in the stored text.
+        if step.output_truncated.is_none()
+            && step
+                .output_bytes
+                .is_some_and(|size| size > step.output.len() as u64)
+            && step.output.contains(
+                " bytes left out by Kronn: a stored step output keeps its first and last ",
+            )
+        {
+            step.output_truncated = Some(true);
+        }
+        if let crate::core::stored_redaction::Masked::Changed(masked) =
+            crate::core::stored_redaction::redact_memoized(&step.output)
+        {
+            step.output = masked.to_string();
+        }
+        step.output_preview =
+            (step.output_truncated == Some(true)).then(|| std::mem::take(&mut step.output));
+    }
 }
 
 /// Classify a run that just finished and store the result. Best effort: a
@@ -221,11 +261,30 @@ pub async fn record(state: &AppState, run: &mut WorkflowRun) {
         return;
     }
     let snapshot = run.clone();
+    let recent = state.recent_run_outputs.clone();
     let stored = state
         .db
         .with_conn(move |conn| {
             let outcome = classify(conn, &snapshot)?;
-            Ok(store(conn, &snapshot.id, outcome)?.then_some(outcome))
+            if !store(conn, &snapshot.id, outcome)? {
+                return Ok(None);
+            }
+            // Publish before releasing the connection used by the detail
+            // handler. A poll sees the original row or the completed handoff.
+            if outcome == WorkflowRunOutcome::NoOp {
+                for (index, step) in snapshot.step_results.iter().enumerate() {
+                    if step.output_truncated != Some(true)
+                        && step
+                            .output
+                            .chars()
+                            .nth(NO_OP_OUTPUT_CHARS as usize)
+                            .is_some()
+                    {
+                        recent.keep(&snapshot.id, index, &step.output);
+                    }
+                }
+            }
+            Ok(Some(outcome))
         })
         .await;
     match stored {

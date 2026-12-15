@@ -151,9 +151,12 @@ mod text_block_tests {
                 false,
                 None,
                 None,
-            );
+            )
+            .unwrap();
             let before = args.clone();
-            policy.apply(&AgentType::ClaudeCode, &work, &mut args);
+            policy
+                .apply(&AgentType::ClaudeCode, &work, &mut args)
+                .unwrap();
             (before, args)
         };
         let allow = "--allowedTools=mcp__kronn-internal".to_string();

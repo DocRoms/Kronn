@@ -128,6 +128,16 @@ pub struct ArtifactImportChoice {
     pub target_id: Option<String>,
 }
 
+/// KT-2324 — the name a created Artifact or workflow takes instead of the
+/// file's, chosen when a local one already bears that name.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ArtifactImportName {
+    pub kind: ArtifactResourceKind,
+    pub source_id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Deserialize, TS)]
 #[ts(export)]
 pub struct ArtifactImportRequest {
@@ -158,6 +168,11 @@ pub struct ArtifactImportRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub bundle_origin: Option<super::RepositoryBundleOrigin>,
+    /// KT-2324 — the names the created Artifact and workflows take; a created
+    /// resource left out keeps the file's name.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<ArtifactImportName>>")]
+    pub names: Vec<ArtifactImportName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -201,6 +216,11 @@ pub struct ArtifactImportEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub quick_api: Option<ArtifactImportApiReview>,
+    /// KT-2324 — a created Artifact or workflow whose name a local one already
+    /// bears: the first free `name (n)`, offered in its place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub suggested_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

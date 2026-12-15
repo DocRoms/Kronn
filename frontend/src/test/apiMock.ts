@@ -226,6 +226,8 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       list: resolve([]),
       add: resolve({ contact: null, error: null }),
       delete: resolve(undefined),
+      formerRooms: resolve([]),
+      giveBack: resolve([]),
     },
 
     projects: {
@@ -245,12 +247,14 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       }),
       workspace: resolve(null),
       setWorkspace: resolve(true),
+      laneWarmRustRoots: resolve([]),
       laneSeeds: resolve({ seeds: [], source: 'none', copy_enabled: true, adopt_suggested: false, adopted_seeds: [], needs_confirmation: [], secret_findings: [], profile_file_written: false }),
       setLaneSeeds: resolve({ seeds: [], source: 'project', needs_confirmation: [], secret_findings: [], profile_file_written: false }),
       laneSeedCandidates: resolve([]),
       docsLocation: resolve({ override_dir: null, default_dir: null, effective_dir: 'docs', source: 'detected', refused: null }),
       setDocsLocation: resolve({ override_dir: null, default_dir: null, effective_dir: 'docs', source: 'detected', refused: null }),
       scan: resolve([]),
+      newFolder: resolve(null),
       hideScanned: resolve(undefined),
       create: resolve({}),
       addFolder: resolve({}),
@@ -457,6 +461,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       overview: resolve({ servers: [], configs: [], customized_contexts: [], incompatibilities: [] }),
       projectEnvironmentNames: resolve([]),
       registry: resolve([]),
+      missingRuntimes: resolve([]),
       listCatalog: resolve([]),
       listConfigs: resolve([]),
       previewBundle: resolve({
@@ -840,6 +845,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
           actions: [],
         },
       }),
+      workerCatalogue: resolve({ workers: [] }),
       discussionCampaign: resolve(null),
       discussionCampaigns: resolve({ campaigns: [], tasks: [], project_names: {} }),
       createCampaign: resolve({

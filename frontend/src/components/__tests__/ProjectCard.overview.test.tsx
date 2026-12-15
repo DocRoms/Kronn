@@ -241,12 +241,12 @@ describe('ProjectCard — repository overview', () => {
     expect(await screen.findByText('projects.repositoryResources.share.title')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'projects.master.tab.overview' }));
-    fireEvent.click(screen.getByRole('button', { name: /projects\.workflows/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'projects.master.overview.tile.workflows.none' }));
     expect(await screen.findByRole('tab', { name: /projects\.repositoryResources\.tab\.automation/ }))
       .toHaveAttribute('aria-selected', 'true');
 
     fireEvent.click(screen.getByRole('button', { name: 'projects.master.tab.overview' }));
-    fireEvent.click(screen.getByRole('button', { name: /projects\.skills/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'projects.master.overview.tile.skills.none' }));
     // KT-1924 — the skills count opens on the skills that apply, with their origin;
     // the repository's view keeps its Skills tab selected for the next visit.
     expect(await screen.findByRole('tab', { name: 'projects.instructions.applying' }))
@@ -333,10 +333,12 @@ describe('ProjectCard — repository overview', () => {
     );
 
     expect(screen.getByTestId('project-overview-linked-repos')).toHaveTextContent('Backend');
-    const mcpShortcut = screen.getByRole('button', { name: /projects\.master\.overview\.linkedMcps/ });
-    expect(mcpShortcut).toHaveTextContent('1');
+    // One plugin: the counted form, not the « none » one.
+    const mcpShortcut = screen.getByRole('button', { name: 'projects.master.overview.tile.plugins' });
+    expect(mcpShortcut).toHaveAttribute('data-testid', 'project-linked-mcps');
     fireEvent.click(mcpShortcut);
-    expect(onNavigate).toHaveBeenCalledWith('mcps');
+    // KT-2333 — the Plugins page filtered on this project, not the whole list.
+    expect(onNavigate).toHaveBeenCalledWith(`mcps-project:${PROJECT.id}`);
 
     // KT-1898 — no delete zone at the bottom of the overview any more: Delete is the header menu's last item.
     expect(screen.queryByRole('button', { name: /projects\.delete/ })).toBeNull();
@@ -389,6 +391,45 @@ describe('ProjectCard — repository overview', () => {
     expect(screen.getByText('projects.writeAccess.readOnlyTitle')).toBeInTheDocument();
     expect(screen.getByText('projects.writeAccess.copyMove')).toBeInTheDocument();
     expect(screen.getByText('projects.writeAccess.copyExtra')).toBeInTheDocument();
+  });
+
+  it('marks a sync that left a shared plugin name out as a warning (KT-2333)', () => {
+    render(
+      <ProjectCard
+        project={{
+          ...PROJECT,
+          mcp_sync_report: {
+            status: 'NameClash',
+            detail: 'Two plugins share each of these names, so neither was written: db',
+            synced_at: '2026-01-01T00:00:00Z',
+          },
+        }}
+        detailMode
+        isOpen
+        onToggleOpen={noop}
+        discussions={[]}
+        driftStatus={undefined}
+        agents={[]}
+        allSkills={[]}
+        mcpConfigs={[]}
+        workflows={[]}
+        configLanguage="fr"
+        toast={vi.fn()}
+        onNavigate={noop}
+        onSetDiscPrefill={noop}
+        onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop}
+        onRefetch={noop}
+        onRefetchDiscussions={noop}
+        onRefetchSkills={noop}
+        onRefetchDrift={noop}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('project-details-toggle'));
+    const panel = screen.getByTestId('detail-panel-project');
+    const chip = within(panel).getByText('projects.mcpSync.NameClash').closest('.project-status-chip');
+    expect(chip).toHaveAttribute('data-tone', 'warning');
+    expect(chip).toHaveAttribute('title', expect.stringContaining(': db'));
   });
 
   it('offers to restore audit evidence found on another branch (KT-993)', async () => {
@@ -845,14 +886,118 @@ describe('ProjectCard — repository overview', () => {
     );
     expect(gitTab).toHaveAttribute('data-active', 'false');
 
-    const codeShortcut = document.querySelector('.project-overview-grid')!;
-    fireEvent.click(within(codeShortcut as HTMLElement).getByRole('button', { name: /projects\.master\.tab\.code/ }), { ctrlKey: true });
+    const tiles = screen.getByTestId('project-overview-tiles');
+    fireEvent.click(within(tiles).getByRole('button', { name: 'projects.master.overview.tile.discussions.none' }), { ctrlKey: true });
     expect(open).toHaveBeenLastCalledWith(
-      `${window.location.origin}/projects/p-overview/code`, '_blank', 'noopener,noreferrer',
+      `${window.location.origin}/projects/p-overview/discussions`, '_blank', 'noopener,noreferrer',
     );
     expect(open).toHaveBeenCalledTimes(2);
     expect(detailBody).toHaveAttribute('data-detail-view', 'overview');
     open.mockRestore();
+  });
+
+  describe('KT-2321 — the overview header and tiles', () => {
+    const renderOverview = (extra: Partial<ComponentProps<typeof ProjectCard>> = {}) => render(
+      <ProjectCard
+        project={PROJECT}
+        detailMode
+        isOpen
+        onToggleOpen={noop}
+        discussions={[]}
+        driftStatus={undefined}
+        agents={[]}
+        allSkills={[]}
+        mcpConfigs={[]}
+        workflows={[]}
+        configLanguage="fr"
+        toast={vi.fn()}
+        onNavigate={noop}
+        onSetDiscPrefill={noop}
+        onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop}
+        onRefetch={noop}
+        onRefetchDiscussions={noop}
+        onRefetchSkills={noop}
+        onRefetchDrift={noop}
+        {...extra}
+      />,
+    );
+    const tileLabels = () => within(screen.getByTestId('project-overview-tiles'))
+      .getAllByRole('button')
+      .map(tile => tile.textContent);
+
+    it('cuts a long path from its start and keeps it whole in a tooltip and a copy button', async () => {
+      const longPath = '/private/tmp/claude-502/-Users-demo/scratchpad/agents/client-workspaces/long-path-check/demo-shop';
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      try {
+        renderOverview({ project: { ...PROJECT, path: longPath } });
+        const header = document.querySelector('.project-detail-header') as HTMLElement;
+        const path = within(header).getByTestId('project-detail-path');
+        expect(path).toHaveAttribute('title', longPath);
+        expect(path).toHaveTextContent(longPath);
+        // The box cuts from the start (rtl); the isolated ltr run keeps the slashes in place.
+        expect(path).toHaveClass('project-detail-path-text');
+        expect(path.firstElementChild).toHaveAttribute('dir', 'ltr');
+        fireEvent.click(within(header).getByRole('button', { name: 'projects.master.copyPath' }));
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith(longPath));
+      } finally {
+        if (original) Object.defineProperty(navigator, 'clipboard', original);
+        else delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+    });
+
+    it('reads every tile as a count and its noun, « none » at zero, with no browse-only tile', async () => {
+      vi.mocked(planningApi.list).mockResolvedValueOnce({ items: [], next_cursor: null, total: 0 } as never);
+      renderOverview({
+        driftStatus: { audit_date: null, stale_sections: [], fresh_sections: [], total_sections: 0 } as never,
+      });
+      await waitFor(() => expect(tileLabels()).toContain('projects.master.overview.tile.tasks.none'));
+      expect(tileLabels()).toEqual([
+        'projects.master.overview.tile.discussions.none',
+        'projects.master.overview.tile.tasks.none',
+        'projects.master.overview.tile.plugins.none',
+        'projects.master.overview.tile.workflows.none',
+        'projects.master.overview.tile.skills.none',
+        'projects.master.overview.tile.techDebt.none',
+        'projects.master.overview.tile.stale.none',
+      ]);
+    });
+
+    it('switches each tile to its counted form above zero', async () => {
+      vi.mocked(planningApi.list).mockResolvedValueOnce({ items: [{}], next_cursor: null, total: 3 } as never);
+      renderOverview({
+        project: { ...PROJECT, tech_debt_count: 2, default_skill_ids: ['s1'] },
+        discussions: [{ id: 'd1', project_id: PROJECT.id, title: 'One', messages: [], archived: false, updated_at: '2026-01-01T00:00:00Z' }] as unknown as Discussion[],
+        mcpConfigs: [{ id: 'm1', server_id: 'fetch', server_name: 'Fetch', label: 'Fetch', is_global: true, project_ids: [] } as never],
+        workflows: [{ id: 'w1', project_id: PROJECT.id } as never],
+        driftStatus: {
+          audit_date: null, fresh_sections: [], total_sections: 1,
+          stale_sections: [{ ai_file: 'docs/a.md', audit_step: 1, changed_sources: [] }],
+        } as never,
+      });
+      await waitFor(() => expect(tileLabels()).toContain('projects.master.overview.tile.tasks'));
+      expect(tileLabels()).toEqual([
+        'projects.master.overview.tile.discussions',
+        'projects.master.overview.tile.tasks',
+        'projects.master.overview.tile.plugins',
+        'projects.master.overview.tile.workflows',
+        'projects.master.overview.tile.skills',
+        'projects.master.overview.tile.techDebt',
+        'projects.master.overview.tile.stale',
+      ]);
+    });
+
+    it('names the docs instead of claiming none while an audited project’s drift check has not answered', () => {
+      const audited = renderOverview({ project: { ...PROJECT, audit_status: 'Audited' } });
+      expect(tileLabels()).toContain('projects.master.overview.stale');
+      expect(tileLabels()).not.toContain('projects.master.overview.tile.stale.none');
+      audited.unmount();
+      // A project never audited has no drift to wait for: nothing of it is stale.
+      renderOverview();
+      expect(tileLabels()).toContain('projects.master.overview.tile.stale.none');
+    });
   });
 
   it('opens a project discussion row in a new tab on Ctrl-click, without opening it here', () => {
@@ -936,7 +1081,14 @@ describe('ProjectCard — repository overview', () => {
     // The id chip, the next audit step, the doc state, Details and the menu: all in the header.
     expect(within(header).getByRole('button', { name: /projects\.master\.copyId/ })).toBeInTheDocument();
     expect(within(header).getByTestId('project-audit-next-action')).toBeInTheDocument();
-    expect(within(header).getByTestId('project-doc-state-summary')).toBeInTheDocument();
+    const summary = within(header).getByTestId('project-doc-state-summary');
+    const status = header.querySelector('.ui-header-status')!;
+    expect(status).toContainElement(summary);
+    expect(status.querySelectorAll('.ui-status-badge')).toHaveLength(2);
+    expect(summary.previousElementSibling).toHaveClass('project-detail-status');
+    expect(summary.querySelector('.ui-status-badge')).toHaveAttribute('data-tone', 'neutral');
+    const primary = within(header).getByTestId('project-audit-next-action');
+    expect(primary.nextElementSibling).toBe(within(header).getByTestId('project-details-toggle'));
     expect(within(header).getByTestId('project-details-toggle')).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(within(header).getByTestId('project-detail-menu'));
     const items = within(screen.getByRole('menu')).getAllByRole('menuitem');

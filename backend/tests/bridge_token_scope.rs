@@ -249,6 +249,8 @@ async fn fixture_with_db() -> (Router, tempfile::TempDir, Arc<kronn::db::Databas
         db,
         DEFAULT_MAX_CONCURRENT_AGENTS,
     );
+    // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+    state.declare_installed(&[kronn::models::AgentType::ClaudeCode]);
     (build_router_with_auth(state, true), repos, db_handle)
 }
 

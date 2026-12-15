@@ -670,18 +670,19 @@ enum Outcome {
 /// started the way the lane's first build is.
 ///
 /// `priority` (KT-1633): a validation runs in the background, a collector the
-/// owner asked for keeps the backend's own priority.
+/// owner asked for keeps the backend's own priority. `Err` when the sandbox
+/// cannot spell a path it must carry (KT-2273): the command is not run.
 fn build_command(
     spec: &ValidatedSpec,
     confinement: Option<&dyn CommandConfinement>,
     priority: Priority,
-) -> tokio::process::Command {
+) -> Result<tokio::process::Command, String> {
     let route = crate::core::child_env::ChildRoute::QuickExec;
     match confinement {
         None => {
             let mut command = async_cmd_with(resolve_binary(spec), route, priority);
             command.args(&spec.argv).current_dir(&spec.cwd);
-            command
+            Ok(command)
         }
         Some(confinement) => confinement.command(
             &ProbeCommand {
@@ -759,7 +760,16 @@ async fn run_with(
 ) -> Result<QuickExecResult> {
     let started = std::time::Instant::now();
 
-    let mut command = build_command(spec, confinement, priority);
+    let mut command = match build_command(spec, confinement, priority) {
+        Ok(command) => command,
+        Err(error) => {
+            return Ok(spawn_failure(
+                &spec.binary,
+                &error,
+                started.elapsed().as_millis() as u64,
+            ))
+        }
+    };
     command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

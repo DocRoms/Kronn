@@ -1,4 +1,5 @@
-import { AlertTriangle, Check, ChevronRight, Clock, Copy, Cpu, Loader2, Play, X } from 'lucide-react';
+import { useId } from 'react';
+import { AlertTriangle, Check, Clock, Copy, Cpu, Loader2, Play, X } from 'lucide-react';
 import type { AgentType } from '../types/generated';
 import type { QueuedMessage } from '../hooks/useMessageQueue';
 import { AGENT_LABELS, agentColor, agentTextColor } from '../lib/constants';
@@ -6,6 +7,7 @@ import { useT } from '../lib/I18nContext';
 import { useLiveRun, type ReplyIds } from '../lib/agentRunProgress';
 import type { AgentIdentityModel, AgentIdentityRole } from './ui/agentIdentityKinds';
 import { ActivityAgentIdentity } from './ActivityAgentIdentity';
+import { ActivityToggle } from './ActivityToggle';
 import { AgentWorking } from './AgentWorking';
 import { MarkdownContent } from './MessageBubble';
 import { Message, MessageActions } from './Message';
@@ -86,7 +88,7 @@ export function PendingAgentReplyMessage({
   );
 }
 
-/** The reply being written: its text so far under the working block. It
+/** The reply being written, with its run details below the latest text. It
  *  never folds while it streams. */
 export function StreamingAgentReplyMessage({
   replyId,
@@ -127,6 +129,20 @@ export function StreamingAgentReplyMessage({
   const { t } = useT();
   const displayAgent = agentLabel ?? AGENT_LABELS[agent] ?? agent;
   const run = useLiveRun(discussionId, { id: replyId, agent, triggerMessageId }, replyIds);
+  const logsId = useId();
+  const logsInDetails = !!run && !recovering;
+  const logPanel = logs.length > 0 && (
+    <div className="disc-streaming-logs">
+      <ActivityToggle controls={logsId} nested={logsInDetails} open={showLogs} onToggle={onToggleLogs}>
+        {t(logsInDetails ? 'disc.logs' : 'common.details')} ({logs.length})
+      </ActivityToggle>
+      {showLogs && (
+        <div className="disc-logs-panel" id={logsId}>
+          {logs.map((log, index) => <div key={index}>{log}</div>)}
+        </div>
+      )}
+    </div>
+  );
   return (
     <Message
       variant="streaming"
@@ -143,14 +159,6 @@ export function StreamingAgentReplyMessage({
       )}
     >
       {/* Recovering, nothing is known to run: the recovery line says what is. */}
-      {!recovering && <AgentWorking
-        state={waitingUpstream ? 'waiting' : 'running'}
-        agentLabel={displayAgent}
-        model={model}
-        run={run}
-        elapsedSeconds={run ? undefined : elapsed}
-        hint={!text && !run && logs.length > 0 ? logs.at(-1)?.slice(0, 60) : undefined}
-      />}
       {recoveryLabel && (
         <div className="disc-stream-recovery" role="status">
           <AlertTriangle size={12} />
@@ -163,19 +171,16 @@ export function StreamingAgentReplyMessage({
           <MarkdownContent content={text} />
         </div>
       )}
-      {logs.length > 0 && (
-        <div className="disc-streaming-logs">
-          <button type="button" className="disc-logs-toggle" onClick={onToggleLogs} aria-expanded={showLogs}>
-            <ChevronRight size={10} className="disc-chevron" data-expanded={showLogs} />
-            {t('disc.logs')} ({logs.length})
-          </button>
-          {showLogs && (
-            <div className="disc-logs-panel">
-              {logs.map((log, index) => <div key={index}>{log}</div>)}
-            </div>
-          )}
-        </div>
-      )}
+      {!recovering && <AgentWorking
+        state={waitingUpstream ? 'waiting' : 'running'}
+        agentLabel={displayAgent}
+        model={model}
+        run={run}
+        elapsedSeconds={run ? undefined : elapsed}
+        hint={!text && !run && logs.length > 0 ? logs.at(-1)?.slice(0, 60) : undefined}
+        logs={logsInDetails ? logPanel : null}
+      />}
+      {!logsInDetails && logPanel}
     </Message>
   );
 }

@@ -40,7 +40,7 @@ fn tier_slot<'a>(
 /// `--model`, or `None` when the family takes its model through the ACP
 /// session instead of argv.
 fn model_after_flag(agent: &AgentType, model: &str) -> Option<String> {
-    let (_, _, args, _, _, _) = agent_command(agent, "prompt", false, "", Some(model));
+    let (_, _, args, _, _, _) = agent_command(agent, "prompt", false, "", Some(model)).unwrap();
     let at = args.iter().position(|a| a == "--model")?;
     Some(args[at + 1].clone())
 }

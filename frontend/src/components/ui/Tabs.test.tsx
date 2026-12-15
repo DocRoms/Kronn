@@ -14,6 +14,18 @@ const TABS: TabItem[] = [
 ];
 
 describe('Tabs', () => {
+  it('keeps auxiliary actions outside the tablist and its arrow navigation', async () => {
+    const user = userEvent.setup();
+    render(<Tabs label="File" tabs={TABS} actions={<button>Download</button>} />);
+    const download = screen.getByRole('button', { name: 'Download' });
+    expect(screen.getByRole('tablist')).not.toContainElement(download);
+    await user.tab();
+    await user.tab();
+    expect(download).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tabpanel', { name: 'Overview' })).toBeVisible();
+  });
+
   it('exposes a named tablist, tabs and the selected panel', () => {
     render(<Tabs label="Project views" tabs={TABS} />);
     expect(screen.getByRole('tablist', { name: 'Project views' })).toBeInTheDocument();

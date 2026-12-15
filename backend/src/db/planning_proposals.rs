@@ -84,6 +84,10 @@ pub struct ProposalItemPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub status: Option<String>,
+    /// KT-2302 — the task a created one goes under (an id or `KT-N`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent_id: Option<String>,
 }
 
 /// One item of a proposal, with its validation state + idempotent result.
@@ -214,7 +218,18 @@ fn validated(value: &serde_json::Value, key: &str, allowed: &[&str]) -> Option<O
     }
 }
 
-fn parse_create(value: &serde_json::Value) -> Option<ParsedProposalItem> {
+/// A parent reference, when one is given, is a non-empty string; `null`
+/// gives none.
+fn parent_ref(value: &serde_json::Value) -> Option<Option<String>> {
+    match value.get("parent_id") {
+        None | Some(serde_json::Value::Null) => Some(None),
+        Some(_) => Some(Some(non_empty(value, "parent_id")?)),
+    }
+}
+
+/// One task to create; `inherited` is the parent a `create_many` names for
+/// every task that names none of its own (KT-2302).
+fn parse_create(value: &serde_json::Value, inherited: Option<&str>) -> Option<ParsedProposalItem> {
     let title = non_empty(value, "title")?;
     // description, when present, must be a string.
     let description = match value.get("description") {
@@ -227,6 +242,7 @@ fn parse_create(value: &serde_json::Value) -> Option<ParsedProposalItem> {
         None => None,
         Some(v) => Some(v.as_bool()?),
     };
+    let parent_id = parent_ref(value)?.or_else(|| inherited.map(str::to_string));
     Some(ParsedProposalItem {
         action: ProposalItemAction::Create,
         payload: ProposalItemPayload {
@@ -237,6 +253,7 @@ fn parse_create(value: &serde_json::Value) -> Option<ParsedProposalItem> {
             is_primary,
             task_id: None,
             status: None,
+            parent_id,
         },
     })
 }
@@ -248,13 +265,17 @@ pub fn parse_proposal_items(json: &str) -> Option<Vec<ParsedProposalItem>> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     match value.get("action")?.as_str()? {
         "open" => None,
-        "create" => Some(vec![parse_create(&value)?]),
+        "create" => Some(vec![parse_create(&value, None)?]),
         "create_many" => {
             let tasks = value.get("tasks")?.as_array()?;
             if tasks.is_empty() {
                 return None;
             }
-            tasks.iter().map(parse_create).collect()
+            let parent = parent_ref(&value)?;
+            tasks
+                .iter()
+                .map(|task| parse_create(task, parent.as_deref()))
+                .collect()
         }
         "status" => {
             let task_id = non_empty(&value, "task_id")?;
@@ -396,9 +417,10 @@ pub fn ingest_message_proposals(
             let payload = serde_json::to_string(&item.payload)?;
             // A task outside the room's project is refused on arrival, with
             // its reason on the card, and never offered for acceptance.
-            let refused = match item.payload.task_id.as_deref() {
-                Some(task) => task_outside_room(conn, discussion_id, task)?,
-                None => None,
+            let refused = match (&item.payload.task_id, &item.payload.parent_id) {
+                (Some(task), _) => task_outside_room(conn, discussion_id, task)?,
+                (None, Some(parent)) => parent_outside_room(conn, discussion_id, parent)?,
+                (None, None) => None,
             };
             conn.execute(
                 "INSERT OR IGNORE INTO planning_proposal_items
@@ -878,6 +900,19 @@ fn task_outside_room(
     })
 }
 
+/// KT-2302 — why a created task may not go under `parent_ref`: the parent must
+/// exist and be a task this room may touch.
+fn parent_outside_room(
+    conn: &Connection,
+    discussion_id: &str,
+    parent_ref: &str,
+) -> Result<Option<String>> {
+    if crate::db::planning::lookup_task_id(conn, parent_ref)?.is_none() {
+        return Ok(Some("the parent task does not exist".to_string()));
+    }
+    Ok(task_outside_room(conn, discussion_id, parent_ref)?.map(|why| format!("parent: {why}")))
+}
+
 /// Apply an accepted item's underlying task mutation, returning the affected
 /// task id. Runs inside the caller's decision transaction.
 fn apply_accepted(
@@ -888,6 +923,12 @@ fn apply_accepted(
     let p = &item.payload;
     match item.action {
         ProposalItemAction::Create => {
+            // Re-checked at apply: the parent may have moved since the proposal.
+            if let Some(parent) = p.parent_id.as_deref() {
+                if let Some(why) = parent_outside_room(conn, discussion_id, parent)? {
+                    return Err(DecisionError::Invalid(why));
+                }
+            }
             let created = crate::db::planning::create_task(
                 conn,
                 &CreatePlanningTaskRequest {
@@ -897,7 +938,7 @@ fn apply_accepted(
                     description: p.description.clone().unwrap_or_default(),
                     status: PlanningTaskStatus::Todo,
                     priority: priority_from_payload(p.priority.as_deref())?,
-                    parent_id: None,
+                    parent_id: p.parent_id.clone(),
                     project_ids: room_project(conn, discussion_id)?.into_iter().collect(),
                     tags: vec![],
                     definition_of_done: vec![],
@@ -1477,6 +1518,118 @@ mod decision_tests {
         // Single item, rejected → dismissed.
         assert_eq!(resp.aggregate_state, ProposalAggregateState::Dismissed);
         assert_eq!(receipt_count(&conn), 1);
+    }
+
+    fn parent_of(conn: &Connection, id: &str) -> Option<String> {
+        conn.query_row(
+            "SELECT parent_id FROM planning_tasks WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn accept(conn: &Connection, proposal: &str, item: &str) -> String {
+        decide_item(
+            conn,
+            proposal,
+            item,
+            ProposalDecision::Accept,
+            None,
+            &format!("k-{item}"),
+        )
+        .unwrap()
+        .item
+        .result_task_id
+        .unwrap()
+    }
+
+    /// KT-2302 — a subtask proposed under a parent is created under it, by
+    /// `create` and by `create_many` (whose tasks may name their own parent).
+    #[test]
+    fn an_accepted_subtask_keeps_its_proposed_parent() {
+        let conn = db();
+        task_in(&conn, "task-parent", 910, Some("p1"));
+        task_in(&conn, "task-other", 911, Some("p1"));
+        ingest_message_proposals(
+            &conn,
+            "d1",
+            "msg1",
+            "```kronn-plan-action\n{\"action\":\"create\",\"title\":\"Sub\",\"parent_id\":\"KT-910\"}\n```\n\
+             ```kronn-plan-action\n{\"action\":\"create_many\",\"parent_id\":\"task-parent\",\"tasks\":[{\"title\":\"A\"},{\"title\":\"B\",\"parent_id\":\"KT-911\"}]}\n```\n\
+             ```kronn-plan-action\n{\"action\":\"create\",\"title\":\"Top\"}\n```",
+        )
+        .unwrap();
+        let sub = accept(&conn, "proposal:msg1:0", "proposal:msg1:0:0");
+        let a = accept(&conn, "proposal:msg1:1", "proposal:msg1:1:0");
+        let b = accept(&conn, "proposal:msg1:1", "proposal:msg1:1:1");
+        let top = accept(&conn, "proposal:msg1:2", "proposal:msg1:2:0");
+        assert_eq!(parent_of(&conn, &sub).as_deref(), Some("task-parent"));
+        assert_eq!(parent_of(&conn, &a).as_deref(), Some("task-parent"));
+        assert_eq!(parent_of(&conn, &b).as_deref(), Some("task-other"));
+        assert_eq!(parent_of(&conn, &top), None);
+    }
+
+    /// A parent outside the room's project is refused on arrival and at apply.
+    #[test]
+    fn a_proposed_parent_outside_the_room_is_refused() {
+        let conn = db();
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO projects (id, name, path, created_at, updated_at) VALUES ('p2','Q','/tmp/q',?1,?1)",
+            params![now],
+        )
+        .unwrap();
+        task_in(&conn, "task-p2", 920, Some("p2"));
+        task_in(&conn, "task-p1", 921, Some("p1"));
+        ingest_message_proposals(
+            &conn,
+            "d1",
+            "msg1",
+            "```kronn-plan-action\n{\"action\":\"create\",\"title\":\"Sub\",\"parent_id\":\"KT-920\"}\n```\n\
+             ```kronn-plan-action\n{\"action\":\"create\",\"title\":\"Later\",\"parent_id\":\"KT-921\"}\n```",
+        )
+        .unwrap();
+        let foreign = get_proposal(&conn, "proposal:msg1:0").unwrap().unwrap();
+        assert_eq!(foreign.items[0].state, ProposalItemState::Rejected);
+        // The parent moved to another project after the proposal.
+        conn.execute(
+            "UPDATE planning_task_projects SET project_id = 'p2' WHERE task_id = 'task-p1'",
+            [],
+        )
+        .unwrap();
+        let moved = decide_item(
+            &conn,
+            "proposal:msg1:1",
+            "proposal:msg1:1:0",
+            ProposalDecision::Accept,
+            None,
+            "k-moved",
+        );
+        assert!(matches!(moved, Err(DecisionError::Invalid(_))), "{moved:?}");
+    }
+
+    /// N4 — `"parent_id": null` names no parent: the fence stands, and a
+    /// `create_many` parent still applies to it.
+    #[test]
+    fn a_null_parent_is_no_parent() {
+        let single = parse_proposal_items(r#"{"action":"create","title":"A","parent_id":null}"#)
+            .expect("a null parent is not a broken fence");
+        assert_eq!(single[0].payload.parent_id, None);
+        let many = parse_proposal_items(
+            r#"{"action":"create_many","parent_id":"KT-7","tasks":[{"title":"B","parent_id":null}]}"#,
+        )
+        .expect("a null parent in a batch is not a broken fence");
+        assert_eq!(many[0].payload.parent_id.as_deref(), Some("KT-7"));
+        let unparented = parse_proposal_items(
+            r#"{"action":"create_many","parent_id":null,"tasks":[{"title":"D"}]}"#,
+        )
+        .expect("a null batch parent is not a broken fence");
+        assert_eq!(unparented[0].payload.parent_id, None);
+        assert!(
+            parse_proposal_items(r#"{"action":"create","title":"C","parent_id":""}"#).is_none(),
+            "an empty parent stays a broken fence"
+        );
     }
 
     #[test]

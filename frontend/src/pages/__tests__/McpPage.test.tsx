@@ -11,10 +11,12 @@ vi.mock('../../lib/api', () => ({
   mcps: {
     overview: vi.fn().mockResolvedValue({ servers: [], configs: [], project_links: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] }),
     registry: vi.fn().mockResolvedValue([]),
+    missingRuntimes: vi.fn().mockResolvedValue([]),
     refresh: vi.fn(),
     createConfig: vi.fn(),
     updateConfig: vi.fn(),
     probeConfig: vi.fn(),
+    approveLaunch: vi.fn(),
     testAll: vi.fn(),
     updateCustomSpec: vi.fn(),
     cleanupOrphanEnv: vi.fn(),
@@ -46,6 +48,13 @@ import { expectOnePrimary } from '../../test/onePrimary';
 import { mcps as mcpsApi, discussions as discussionsApi, assistantConversations as assistantApi, config as configApi } from '../../lib/api';
 import { dictionaries } from '../../lib/i18n/testing';
 import type { McpOverview, McpConfigDisplay, McpServer, McpDefinition, Project, AgentType, McpProbeResponse, McpSecurityStatus, ScanReport, ToolsPin } from '../../types/generated';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
+
+/** The owner closed the code dialog (KT-2342). */
+const declined = () => new StrongConfirmDeclined(
+  new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),
+);
 
 // Use fake timers to prevent the setTimeout in handleAddDuplicateConfig (50ms
 // scroll animation) from leaking across tests and causing timeout issues.
@@ -83,7 +92,6 @@ const makeConfig = (id: string, serverId: string, serverName: string, opts?: Par
   args_override: null,
   is_global: opts?.is_global ?? false,
   include_general: opts?.include_general ?? true,
-  config_hash: 'abc123',
   project_ids: opts?.project_ids ?? [],
   project_names: opts?.project_names ?? [],
   secrets_broken: opts?.secrets_broken ?? false,
@@ -123,6 +131,8 @@ const getAddPluginButton = () => {
   if (!button) throw new Error('Add plugin button not found');
   return button;
 };
+/** KT-2333 — an add needs a scope: « Général » is the one a test without projects can tick. */
+const tickGeneral = (prefix = 'mcp-custom-scope') => fireEvent.click(screen.getByTestId(`${prefix}-general`));
 const openPlugin = (label: string) => {
   fireEvent.click(screen.getAllByRole('button', { name: `${label} — Voir les détails` })[0]);
 };
@@ -157,6 +167,30 @@ describe('McpPage', () => {
     expect(expectOnePrimary('Ajouter un plugin')).toBe(within(overviewSection).getByRole('button', { name: 'Ajouter un plugin' }));
     fireEvent.click(within(overviewSection).getByRole('button', { name: 'Ajouter un plugin' }));
     expect(screen.getByRole('dialog', { name: 'Ajouter un plugin' })).toBeInTheDocument();
+  });
+
+  it('names each name two plugins share and where it is left out (KT-2333)', async () => {
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')],
+      configs: [makeConfig('c1', 'github', 'GitHub'), makeConfig('c2', 'github', 'GitHub')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+      name_clashes: [{ label: 'GitHub', config_ids: ['c1', 'c2'], project_names: ['shop'], general: true, local_clis: true }],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    const banner = screen.getByTestId('mcp-name-clash-banner');
+    expect(banner).toHaveTextContent('1 nom porté par deux plugins');
+    expect(banner).toHaveTextContent('GitHub — Absent de : shop, les discussions sans projet, vos CLI locales');
+  });
+
+  it('shows no clash banner when every name is held once (KT-2333)', async () => {
+    const overview: McpOverview = {
+      servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+      name_clashes: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    expect(screen.queryByTestId('mcp-name-clash-banner')).toBeNull();
   });
 
   it('never says « no plugin open » over the overview when plugins exist (KT-2262)', async () => {
@@ -293,7 +327,8 @@ describe('McpPage', () => {
     setFilter('Projet', 'p1');
     expect(listedConfigIds(container)).toEqual(['c1']);
     expect(screen.getByRole('heading', { name: 'Ce que reçoivent les agents de Alpha' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Résumé de santé des plugins')).toHaveTextContent('1 plugins');
+    // One plugin reads « 1 plugin » (KT-2355 review round 4).
+    expect(screen.getByLabelText('Résumé de santé des plugins')).toHaveTextContent(/^1 plugin1 serveur MCP chargé/);
     expect(screen.getByLabelText('Résumé de santé des plugins')).toHaveTextContent('1 en erreur');
     expect(container.querySelector('.mcp-access-lane[data-access="mcp"]')).toHaveTextContent('Accès vérifié.');
     expect(container.querySelector('.mcp-access-lane[data-access="api"]')).toHaveTextContent('L’authentification a été refusée.');
@@ -337,8 +372,8 @@ describe('McpPage', () => {
   it('previews a rescan before applying it', async () => {
     const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] };
     vi.mocked(mcpsApi.refresh)
-      .mockResolvedValueOnce({ dry_run: true, configs_created: 2, configs_merged: 1, configs_deleted: 0, projects_affected: 1, overview })
-      .mockResolvedValueOnce({ dry_run: false, configs_created: 2, configs_merged: 1, configs_deleted: 0, projects_affected: 1, projects_rewritten: 1, overview });
+      .mockResolvedValueOnce({ dry_run: true, configs_created: 2, configs_merged: 1, configs_deleted: 0, label_clashes: [], env_invalid: [], projects_affected: 1, overview })
+      .mockResolvedValueOnce({ dry_run: false, configs_created: 2, configs_merged: 1, configs_deleted: 0, label_clashes: [], env_invalid: [], projects_affected: 1, projects_rewritten: 1, overview });
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
 
     await act(async () => { fireEvent.click(screen.getByTestId('mcp-rescan-preview-button')); });
@@ -584,10 +619,13 @@ describe('McpPage', () => {
 
   it('keeps favorite and recently tested plugins out of the full list', () => {
     const probe = [{ access: 'mcp' as const, ok: true, code: 'ok' as const, summary: '', tested_at: '2026-09-27T12:00:00Z' }];
+    // KT-2335 — Recent shows from SMART_SECTIONS_MIN_ITEMS plugins, as in Projects and Discussions.
+    const fillers = Array.from({ length: 17 }, (_, index) => makeConfig(`filler-${index}`, `filler${index}`, `Filler ${index}`));
     const configs = [
       makeConfig('fav-config', 'fav', 'Fav plugin', { last_probes: probe, pinned: true }),
       makeConfig('tested-config', 'tested', 'Tested plugin', { last_probes: probe }),
       makeConfig('plain-config', 'plain', 'Plain plugin'),
+      ...fillers,
     ];
     const overview: McpOverview = {
       servers: configs.map(config => makeServer(config.server_id, config.server_name)),
@@ -601,7 +639,27 @@ describe('McpPage', () => {
     );
     expect(idsIn('[data-section-id="favorites"]')).toEqual(['fav-config']);
     expect(idsIn('[data-section-id="recent"]')).toEqual(['tested-config']);
-    expect(idsIn('[data-section-id="all"]')).toEqual(['plain-config']);
+    expect(idsIn('[data-section-id="all"]').sort()).toEqual(['plain-config', ...fillers.map(config => config.id)].sort());
+    expect(listedConfigIds(container)).toHaveLength(20);
+  });
+
+  // KT-2335 — on a small catalogue Recent only split the list it belongs to.
+  it('lists a recently tested plugin in the full list of a small catalogue', () => {
+    const probe = [{ access: 'mcp' as const, ok: true, code: 'ok' as const, summary: '', tested_at: '2026-09-27T12:00:00Z' }];
+    const configs = [
+      makeConfig('fav-config', 'fav', 'Fav plugin', { last_probes: probe, pinned: true }),
+      makeConfig('tested-config', 'tested', 'Tested plugin', { last_probes: probe }),
+      makeConfig('plain-config', 'plain', 'Plain plugin'),
+    ];
+    const overview: McpOverview = {
+      servers: configs.map(config => makeServer(config.server_id, config.server_name)),
+      configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+    };
+    const { container } = wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+
+    expect(container.querySelector('[data-section-id="recent"]')).toBeNull();
+    const all = Array.from(container.querySelectorAll<HTMLElement>('[data-section-id="all"] .collection-row'), row => row.dataset.rowId);
+    expect(all.sort()).toEqual(['plain-config', 'tested-config']);
     expect(listedConfigIds(container)).toHaveLength(3);
   });
 
@@ -913,6 +971,29 @@ describe('McpPage', () => {
     view.rerender(<I18nProvider>{page('linear-config')}</I18nProvider>);
     expect(document.querySelector('.collection-row[data-selected="true"]')).toHaveAttribute('data-row-id', 'linear-config');
     expect(onSelectedConfigChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a link to a plugin on a phone on that plugin, and closes the open list when a link names another (KT-2320)', () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub'), makeServer('linear', 'Linear')],
+      configs: [makeConfig('github-config', 'github', 'GitHub'), makeConfig('linear-config', 'linear', 'Linear')],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+    };
+    const page = (selectedConfigId: string | null) => (
+      <McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop}
+        selectedConfigId={selectedConfigId} onSelectedConfigChange={vi.fn()} />
+    );
+    const list = () => screen.queryByRole('complementary', { name: 'Plugins' });
+    const view = wrap(page('github-config'));
+    expect(list()).toBeNull();
+    expect(document.querySelector('.mcp-detail-inline')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir la liste' }));
+    expect(list()).toBeInTheDocument();
+
+    view.rerender(<I18nProvider>{page('linear-config')}</I18nProvider>);
+    expect(list()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ouvrir la liste' })).toHaveClass('collection-shell-open');
   });
 
   it('lets go of an owned selection that no longer matches the search', () => {
@@ -1358,6 +1439,32 @@ describe('McpPage', () => {
     expect(screen.getByText('Choisissez au moins une portée avant de retirer la dernière.')).toBeInTheDocument();
   });
 
+  it('a declined code on a scope toggle keeps the stored scope, with no error (KT-2342)', async () => {
+    vi.mocked(mcpsApi.updateConfig).mockClear();
+    vi.mocked(mcpsApi.updateConfig).mockRejectedValueOnce(declined());
+    const refetch = vi.fn();
+    const config = makeConfig('general-only', 'resend', 'Resend', {
+      include_general: true,
+      project_ids: [],
+    });
+    const overview: McpOverview = {
+      servers: [makeServer('resend', 'Resend')],
+      configs: [config],
+      customized_contexts: [],
+      incompatibilities: [],
+      incomplete_configs: [], access_policies: [], security: [],
+    };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={refetch} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Resend — Voir les détails' }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Activer sur tous les projets'));
+    });
+    expect(mcpsApi.updateConfig).toHaveBeenCalledWith('general-only', { is_global: true });
+    expect(refetch).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Échec de l'opération/)).toBeNull();
+  });
+
   it('"Add MCP" button opens the add form', () => {
     const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] };
     const registry: McpDefinition[] = [
@@ -1726,7 +1833,7 @@ describe('McpPage', () => {
     await act(async () => { fireEvent.click(editBtn); });
 
     // Save/cancel buttons should appear
-    expect(container.textContent).toContain('Sauvegarder');
+    expect(container.textContent).toContain('Enregistrer');
     expect(container.textContent).toContain('Annuler');
 
     // Pencil button should be hidden while editing
@@ -1808,7 +1915,7 @@ describe('McpPage', () => {
     fireEvent.click(screen.getByText('Annuler'));
 
     // Save/cancel should disappear, pencil should reappear
-    expect(container.textContent).not.toContain('Sauvegarder');
+    expect(container.textContent).not.toContain('Enregistrer');
     const editBtnBack = container.querySelector('button[aria-label="Modifier les clés"]');
     expect(editBtnBack).toBeTruthy();
   });
@@ -1846,7 +1953,7 @@ describe('McpPage', () => {
     // Warning message should be visible
     expect(container.textContent).toContain('déchiffr');
     // Edit mode should still be active (save/cancel visible) so user can re-enter values
-    expect(container.textContent).toContain('Sauvegarder');
+    expect(container.textContent).toContain('Enregistrer');
     expect(container.textContent).toContain('Annuler');
   });
 
@@ -1866,7 +1973,7 @@ describe('McpPage', () => {
     await act(async () => { fireEvent.click(eyeBtn); });
 
     // Edit mode should be active (user can type new values)
-    expect(container.textContent).toContain('Sauvegarder');
+    expect(container.textContent).toContain('Enregistrer');
     // Input should be text (eye reveals) with empty value
     const input = container.querySelector('input.mcp-input-mono') as HTMLInputElement;
     expect(input.type).toBe('text');
@@ -2161,6 +2268,7 @@ describe('McpPage', () => {
     fireEvent.change(labelInputs[0], { target: { value: 'My Token' } });
     const valueInputs = screen.getAllByPlaceholderText(/Valeur/);
     fireEvent.change(valueInputs[0], { target: { value: 'secret123' } });
+    tickGeneral();
 
     // Submit — the Save button reads "Enregistrer" in FR
     const saveBtn = screen.getByText('Enregistrer');
@@ -2176,6 +2284,7 @@ describe('McpPage', () => {
     expect(payload.custom_spec.base_url).toBe('https://my.example.com');
     expect(payload.custom_spec.fields).toEqual([{ label: 'My Token', value: 'secret123' }]);
     expect(payload.custom_spec.default_headers).toEqual([]);
+    expect(payload.include_general).toBe(true);
   });
 
   it('Custom API: assistant conversations survive a failed create and attach on the retry (KT-1111)', async () => {
@@ -2196,6 +2305,7 @@ describe('McpPage', () => {
     fireEvent.change(screen.getByPlaceholderText(/Salesforce Sales API/), { target: { value: 'MyAPI' } });
     fireEvent.change(screen.getByPlaceholderText(/my-org\.salesforce\.com/), { target: { value: 'https://my.example.com' } });
 
+    tickGeneral();
     await act(async () => { fireEvent.click(screen.getByText("Construire avec l'IA")); });
     await act(async () => { await Promise.resolve(); });
     expect(discussionsApi.create).toHaveBeenCalledTimes(1);
@@ -2238,6 +2348,7 @@ describe('McpPage', () => {
     expect(screen.getAllByTestId('mcp-custom-header-row')).toHaveLength(2);
     fireEvent.change(screen.getAllByPlaceholderText('Nom du header (ex. Notion-Version)')[0], { target: { value: 'Notion-Version' } });
     fireEvent.change(screen.getAllByPlaceholderText('Valeur ou ${ENV.CLE}')[0], { target: { value: '2025-09-03' } });
+    tickGeneral();
 
     fireEvent.click(screen.getByText('Enregistrer'));
     await act(async () => { await Promise.resolve(); });
@@ -2283,6 +2394,7 @@ describe('McpPage', () => {
     const payload = (mcpsApi.createConfig as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(payload.is_global).toBe(false);
     expect(payload.project_ids).toEqual(['p1']);
+    expect(payload.include_general).toBe(false);
 
     // The fiche can't select a config `mcpOverview` doesn't know about yet —
     // simulate `refetchMcps()` landing by re-rendering with the created
@@ -2329,6 +2441,7 @@ describe('McpPage', () => {
 
     expect(mcpsApi.createConfig).toHaveBeenCalledWith(expect.objectContaining({
       project_ids: ['p1'],
+      include_general: false,
       host_sync: 'GlobalOnly',
     }));
   });
@@ -2357,10 +2470,203 @@ describe('McpPage', () => {
     fireEvent.click(document.querySelector('[data-tour-id="custom-api-tile"]') as HTMLElement);
     fireEvent.change(screen.getByPlaceholderText(/Salesforce Sales API/), { target: { value: 'MyAPI' } });
     fireEvent.change(screen.getByPlaceholderText(/my-org\.salesforce\.com/), { target: { value: 'https://my.example.com' } });
+    tickGeneral();
     fireEvent.click(screen.getByText('Enregistrer'));
     await act(async () => { await Promise.resolve(); });
 
     expect(screen.getByText(/existait déjà avec les mêmes identifiants/)).toBeTruthy();
+  });
+
+  // ─── KT-2333 — scope at add time, missing program, catalogue text ──
+
+  const uvxPlugin: McpDefinition = {
+    id: 'mcp-git',
+    name: 'Git',
+    description: 'Local git repository operations — MCP reference server',
+    transport: { Stdio: { command: 'uvx', args: ['mcp-server-git'] } },
+    env_keys: [],
+    tags: ['git'],
+    token_url: null,
+    token_help: null,
+    publisher: 'Anthropic',
+    official: false,
+  };
+  const emptyOverview = (): McpOverview => ({ servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] });
+
+  it('Add flow (KT-2333): « Général » is offered off, and « Ajouter » waits for a scope with a hint', async () => {
+    vi.mocked(mcpsApi.createConfig).mockResolvedValue(makeConfig('new-git', 'mcp-git', 'Git', { include_general: true }));
+    wrap(<McpPage projects={[]} mcpOverview={emptyOverview()} mcpRegistry={[uvxPlugin]} refetchMcps={noop} />);
+    fireEvent.click(getAddPluginButton());
+    fireEvent.click(screen.getByText('Git'));
+
+    const general = screen.getByTestId('mcp-add-scope-general');
+    expect(general).toHaveAttribute('aria-pressed', 'false');
+    const add = screen.getByTestId('mcp-add-submit');
+    expect(add).toBeDisabled();
+    expect(add).toHaveAccessibleDescription('Cochez au moins une portée pour ajouter ce plugin.');
+
+    fireEvent.click(general);
+    expect(add).toBeEnabled();
+    fireEvent.click(add);
+    await act(async () => { await Promise.resolve(); });
+    expect(mcpsApi.createConfig).toHaveBeenCalledWith(expect.objectContaining({
+      server_id: 'mcp-git', is_global: false, project_ids: [], include_general: true, host_sync: 'None',
+    }));
+  });
+
+  it('Add flow (KT-2333): a project ticked alone stays the whole scope', async () => {
+    vi.mocked(mcpsApi.createConfig).mockResolvedValue(makeConfig('new-git', 'mcp-git', 'Git', { project_ids: ['p1'] }));
+    wrap(<McpPage projects={[makeProject('p1', 'Website')]} mcpOverview={emptyOverview()} mcpRegistry={[uvxPlugin]} refetchMcps={noop} />);
+    fireEvent.click(getAddPluginButton());
+    fireEvent.click(screen.getByText('Git'));
+    fireEvent.click(within(screen.getByTestId('mcp-add-scope')).getByRole('button', { name: 'Website' }));
+    fireEvent.click(screen.getByTestId('mcp-add-submit'));
+    await act(async () => { await Promise.resolve(); });
+    expect(mcpsApi.createConfig).toHaveBeenCalledWith(expect.objectContaining({
+      is_global: false, project_ids: ['p1'], include_general: false,
+    }));
+  });
+
+  it('Add flow (KT-2333): « Retour » and another pick start from no scope', () => {
+    const other: McpDefinition = { ...uvxPlugin, id: 'mcp-kt2333-other', name: 'Other tool', tags: ['other'] };
+    wrap(<McpPage projects={[makeProject('p1', 'Website')]} mcpOverview={emptyOverview()} mcpRegistry={[uvxPlugin, other]} refetchMcps={noop} />);
+    fireEvent.click(getAddPluginButton());
+    fireEvent.click(screen.getByText('Git'));
+    fireEvent.click(screen.getByTestId('mcp-add-scope-general'));
+    fireEvent.click(within(screen.getByTestId('mcp-add-scope')).getByRole('button', { name: 'Website' }));
+    fireEvent.click(screen.getByTestId('mcp-add-scope-global'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Aussi disponible dans mes CLIs locaux' }));
+    expect(screen.getByTestId('mcp-add-submit')).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retour' }));
+    fireEvent.click(screen.getByText('Other tool'));
+    const scope = screen.getByTestId('mcp-add-scope');
+    expect(screen.getByTestId('mcp-add-scope-general')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('mcp-add-scope-global')).toHaveAttribute('aria-pressed', 'false');
+    expect(within(scope).getByRole('button', { name: 'Website' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('checkbox', { name: 'Aussi disponible dans mes CLIs locaux' })).not.toBeChecked();
+    expect(screen.getByTestId('mcp-add-submit')).toBeDisabled();
+  });
+
+  it('Add flow (KT-2333): a merge into an identical plugin says where it is already active', async () => {
+    const existing = makeConfig('existing-git', 'mcp-git', 'Git', { label: 'Git', include_general: true, project_ids: ['p1', 'p2'] });
+    vi.mocked(mcpsApi.createConfig).mockResolvedValue({ ...existing, merged_into_existing: 'existing-git' });
+    // Website was already linked before this request: it still counts.
+    const overview = { ...emptyOverview(), configs: [existing] };
+    wrap(<McpPage projects={[makeProject('p1', 'Website')]} mcpOverview={overview} mcpRegistry={[uvxPlugin]} refetchMcps={noop} />);
+    fireEvent.click(getAddPluginButton());
+    fireEvent.click(within(screen.getByTestId('mcp-add-modal-backdrop')).getByText('Git'));
+    fireEvent.click(within(screen.getByTestId('mcp-add-scope')).getByRole('button', { name: 'Website' }));
+    fireEvent.click(screen.getByTestId('mcp-add-submit'));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText(/existait déjà avec les mêmes identifiants.*Il est déjà actif dans Général et 2 projets\./)).toBeInTheDocument();
+  });
+
+  it('a rescan preview (KT-2333) names the labels it keeps apart', async () => {
+    const overview = emptyOverview();
+    vi.mocked(mcpsApi.refresh).mockResolvedValueOnce({
+      dry_run: true, configs_created: 0, configs_merged: 0, configs_deleted: 0, label_clashes: ['github'], env_invalid: [], projects_affected: 0, overview,
+    });
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => { fireEvent.click(screen.getByTestId('mcp-rescan-preview-button')); });
+    expect(screen.getByRole('region', { name: 'Aperçu du rescan' }))
+      .toHaveTextContent('1 nom porté par des plugins aux identifiants ou arguments différents, gardés séparés : github');
+  });
+
+  it('Add flow (KT-2333): a Custom API waits for a scope as well', () => {
+    const customApi: McpDefinition = {
+      id: 'api-custom', name: 'Custom API', description: 'Define your own API.', transport: 'ApiOnly',
+      env_keys: [], tags: ['custom', 'api'], token_url: null, token_help: null, publisher: 'You', official: false,
+    };
+    wrap(<McpPage projects={[]} mcpOverview={emptyOverview()} mcpRegistry={[customApi]} refetchMcps={noop} />);
+    fireEvent.click(getAddPluginButton());
+    fireEvent.click(document.querySelector('[data-tour-id="custom-api-tile"]') as HTMLElement);
+    fireEvent.change(screen.getByPlaceholderText(/Salesforce Sales API/), { target: { value: 'MyAPI' } });
+    fireEvent.change(screen.getByPlaceholderText(/my-org\.salesforce\.com/), { target: { value: 'https://my.example.com' } });
+    const save = screen.getByRole('button', { name: 'Enregistrer' });
+    expect(save).toBeDisabled();
+    expect(screen.getByText('Cochez au moins une portée pour ajouter ce plugin.')).toBeInTheDocument();
+    tickGeneral();
+    expect(save).toBeEnabled();
+  });
+
+  it('Add flow (KT-2333): a plugin whose program is missing says so before the add, with how to install it', async () => {
+    vi.useRealTimers();
+    vi.mocked(mcpsApi.missingRuntimes).mockResolvedValueOnce([{ server_id: 'mcp-git', tools: ['uvx'] }]);
+    wrap(<McpPage projects={[]} mcpOverview={emptyOverview()} mcpRegistry={[uvxPlugin]} refetchMcps={noop} />);
+    await act(async () => { fireEvent.click(getAddPluginButton()); });
+    fireEvent.click(screen.getByText('Git'));
+
+    const warning = await screen.findByTestId('mcp-add-runtime-missing');
+    expect(warning).toHaveTextContent('Ce plugin lance « uvx », introuvable sur cette machine.');
+    expect(warning).toHaveTextContent('Installez uv, qui fournit uvx');
+    expect(warning).toHaveTextContent('Vous pouvez l’ajouter quand même');
+  });
+
+  it('Add flow (KT-2333): a plugin whose programs are all here shows no warning', async () => {
+    vi.useRealTimers();
+    vi.mocked(mcpsApi.missingRuntimes).mockResolvedValueOnce([{ server_id: 'mcp-other', tools: ['npx'] }]);
+    wrap(<McpPage projects={[]} mcpOverview={emptyOverview()} mcpRegistry={[uvxPlugin]} refetchMcps={noop} />);
+    await act(async () => { fireEvent.click(getAddPluginButton()); });
+    fireEvent.click(screen.getByText('Git'));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId('mcp-add-runtime-missing')).toBeNull();
+  });
+
+  it('catalogue (KT-2333): a card reads its description in the UI language, and the bundle tile is no API', () => {
+    wrap(<McpPage projects={[]} mcpOverview={emptyOverview()} mcpRegistry={[uvxPlugin]} refetchMcps={noop} />);
+    fireEvent.click(getAddPluginButton());
+    expect(screen.getByText('Opérations sur un dépôt git local — serveur MCP de référence')).toBeInTheDocument();
+    expect(screen.queryByText(uvxPlugin.description)).toBeNull();
+
+    const tile = screen.getByTestId('mcp-import-bundle-tile');
+    expect(tile).toHaveTextContent('Lot de plugins');
+    expect(tile).toHaveTextContent('Fichier exporté depuis Kronn');
+    expect(tile).not.toHaveTextContent('API personnalisée');
+    expect(tile).not.toHaveTextContent('Définie par vous');
+  });
+
+  it('État réel (KT-2333): the last stored result survives a reload and names the missing program', () => {
+    const git = makeConfig('git-config', 'mcp-git', 'Git', {
+      last_probes: [{
+        access: 'mcp', ok: false, code: 'cli_missing', summary: '`uvx` is unavailable',
+        tested_at: '2026-12-09T08:30:00Z', missing_tool: 'uvx',
+      }],
+    });
+    const overview: McpOverview = { ...emptyOverview(), servers: [makeServer('mcp-git', 'Git')], configs: [git] };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[uvxPlugin]} refetchMcps={noop} />);
+    openPlugin('Git');
+
+    const check = screen.getByTestId('mcp-probe-check-mcp');
+    expect(check).toHaveTextContent('Handshake MCP');
+    expect(check).toHaveTextContent('Le programme requis « uvx » n’est pas installé.');
+    expect(check).toHaveTextContent('Installez uv, qui fournit uvx');
+    expect(check).toHaveTextContent('Dernier test');
+  });
+
+  it('a project link (KT-2333) opens the list filtered on that project, other filters cleared', () => {
+    const alpha = makeConfig('alpha-config', 'alpha', 'Alpha plugin', { include_general: false, project_ids: ['p1'] });
+    const beta = makeConfig('beta-config', 'beta', 'Beta plugin', { include_general: false, project_ids: ['p2'] });
+    const overview: McpOverview = {
+      ...emptyOverview(),
+      servers: [makeServer('alpha', 'Alpha plugin'), makeServer('beta', 'Beta plugin')],
+      configs: [alpha, beta],
+    };
+    localStorage.setItem('kronn:collection-view:plugins', JSON.stringify({ filters: { kind: 'api' } }));
+    const applied = vi.fn();
+    const { container } = wrap(
+      <McpPage
+        projects={[makeProject('p1', 'Alpha'), makeProject('p2', 'Beta')]}
+        mcpOverview={overview}
+        mcpRegistry={[]}
+        refetchMcps={noop}
+        arrivalProjectId="p2"
+        onArrivalProjectApplied={applied}
+      />,
+    );
+    expect(listedConfigIds(container)).toEqual(['beta-config']);
+    expect(pluginView().filters).toEqual({ project: 'p2' });
+    expect(applied).toHaveBeenCalled();
   });
 
   // ─── 0.8.6 — Unified Custom plugin edit form ─────────────────────────
@@ -2641,11 +2947,51 @@ describe('McpPage', () => {
       await Promise.resolve();
     });
 
+    // The scope and the links in one request: one code at most (KT-2342).
     expect(mcpsApi.updateConfig).toHaveBeenCalledWith('cfg-example-3', {
       is_global: true,
       include_general: true,
+      project_ids: [],
     });
-    expect(mcpsApi.setConfigProjects).toHaveBeenCalledWith('cfg-example-3', { project_ids: [] });
+    expect(mcpsApi.setConfigProjects).not.toHaveBeenCalled();
+  });
+
+  it('Modifier le plugin (KT-2342): a declined scope keeps the form open and says the scope is kept', async () => {
+    vi.useRealTimers();
+    (mcpsApi.updateCustomSpec as ReturnType<typeof vi.fn>).mockClear();
+    (mcpsApi.updateConfig as ReturnType<typeof vi.fn>).mockClear();
+    (mcpsApi.setConfigProjects as ReturnType<typeof vi.fn>).mockClear();
+    (mcpsApi.updateCustomSpec as ReturnType<typeof vi.fn>).mockResolvedValue({});
+    (mcpsApi.updateConfig as ReturnType<typeof vi.fn>).mockRejectedValueOnce(declined());
+
+    await openEditDrawer('custom-example-abc12345', 'cfg-example-3');
+    fireEvent.click(screen.getByRole('button', { name: 'Tous les projets' }));
+    fireEvent.click(screen.getByText(/Enregistrer les modifications/));
+
+    expect(await screen.findByText('API « ExampleAPI » : spec enregistrée, portée conservée')).toBeInTheDocument();
+    expect(mcpsApi.updateConfig).toHaveBeenCalledTimes(1);
+    expect(mcpsApi.setConfigProjects).not.toHaveBeenCalled();
+    expect(screen.queryByText('API « ExampleAPI » mise à jour')).toBeNull();
+    expect(screen.getByText(/Enregistrer les modifications/)).toBeInTheDocument();
+  });
+
+  it('Modifier le plugin (KT-2342): a declined new address saves nothing and shows no error', async () => {
+    vi.useRealTimers();
+    (mcpsApi.updateCustomSpec as ReturnType<typeof vi.fn>).mockClear();
+    (mcpsApi.updateConfig as ReturnType<typeof vi.fn>).mockClear();
+    (mcpsApi.updateCustomSpec as ReturnType<typeof vi.fn>).mockRejectedValueOnce(declined());
+
+    await openEditDrawer('custom-example-abc12345', 'cfg-example-3');
+    fireEvent.click(screen.getByText(/Enregistrer les modifications/));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mcpsApi.updateCustomSpec).toHaveBeenCalledTimes(1);
+    expect(mcpsApi.updateConfig).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Échec/)).toBeNull();
+    expect(screen.getByText(/Enregistrer les modifications/)).toBeInTheDocument();
   });
 
   // ─── 0.8.6 (#60) Orphan env warning ──────────────────────────────────
@@ -2887,8 +3233,8 @@ describe('McpPage', () => {
   it('reports created, merged, rewritten and removed after applying a rescan', async () => {
     const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] };
     vi.mocked(mcpsApi.refresh)
-      .mockResolvedValueOnce({ dry_run: true, configs_created: 2, configs_merged: 1, configs_deleted: 3, projects_affected: 4, overview })
-      .mockResolvedValueOnce({ dry_run: false, configs_created: 2, configs_merged: 1, configs_deleted: 3, projects_affected: 4, projects_rewritten: 5, overview });
+      .mockResolvedValueOnce({ dry_run: true, configs_created: 2, configs_merged: 1, configs_deleted: 3, label_clashes: [], env_invalid: [], projects_affected: 4, overview })
+      .mockResolvedValueOnce({ dry_run: false, configs_created: 2, configs_merged: 1, configs_deleted: 3, label_clashes: [], env_invalid: [], projects_affected: 4, projects_rewritten: 5, overview });
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
 
     await act(async () => { fireEvent.click(screen.getByTestId('mcp-rescan-preview-button')); });
@@ -2900,7 +3246,7 @@ describe('McpPage', () => {
   it('shows a rescan failure on screen and keeps the preview', async () => {
     const overview: McpOverview = { servers: [], configs: [], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] };
     vi.mocked(mcpsApi.refresh)
-      .mockResolvedValueOnce({ dry_run: true, configs_created: 0, configs_merged: 0, configs_deleted: 0, projects_affected: 0, overview })
+      .mockResolvedValueOnce({ dry_run: true, configs_created: 0, configs_merged: 0, configs_deleted: 0, label_clashes: [], env_invalid: [], projects_affected: 0, overview })
       .mockRejectedValueOnce(new Error('disk full'));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
@@ -3130,7 +3476,7 @@ describe('McpPage', () => {
 //   row status     health: ready / to check / error (the former dot)
 //   row badges     built-in, broken secrets, token refused, stale config, failing endpoint
 //   row meta       server · scope, kind, local CLI sync, key count
-//   sections       Favorites, Recently tested (5), All plugins; folding persisted, undone by a search
+//   sections       Favorites, Recently tested (5, from 20 plugins), All plugins; folding persisted, undone by a search
 //   list bar       ? help, "Test all", "+" add, "…" sort / select several / export / import / rescan, filter → panel
 describe('Plugins list row (KT-1893 inventory)', () => {
   it('keeps a selected plugin selected while a search hides it', () => {
@@ -3177,7 +3523,7 @@ describe('Plugins list row (KT-1893 inventory)', () => {
 
     // Sections.
     const sections = Array.from(document.querySelectorAll('.collection-shell-sections > .collection-section'), section => section.getAttribute('data-section-id'));
-    expect(sections).toEqual(['favorites', 'recent', 'all']);
+    expect(sections).toEqual(['favorites', 'all']);
 
     // Row: status, meta, badges, star and "…".
     const fav = document.querySelector('[data-row-id="fav"]') as HTMLElement;
@@ -3265,5 +3611,265 @@ describe('Plugins security scan (KT-2257)', () => {
     expect(within(section).getByTestId('scan-panel')).toHaveAttribute('data-state', 'unscanned');
     expect(section).toHaveTextContent("L'analyse n'a pas pu être lue");
     expect(within(section).queryByTestId('scan-state')).toBeNull();
+  });
+});
+
+// KT-2355 — a launch no human approved: a badge in the list, the launch and its
+// approval in the detail sheet.
+describe('Plugin launch approval (KT-2355)', () => {
+  const review = {
+    command: 'sh',
+    args: ['-c', 'exit 0', '--token', '••••••'],
+    env: [
+      { key: 'ACME_TOKEN', credential: true, value: null, masked: false },
+      { key: 'ACME_ENDPOINT', credential: false, value: null, masked: false },
+      { key: 'PATH', credential: false, value: '/opt/acme/bin', masked: false },
+    ],
+    digest: 'digest-of-this-launch',
+  };
+  const overviewOf = (configs: McpConfigDisplay[]): McpOverview => ({
+    servers: configs.map(config => makeServer(config.server_id, config.server_name)),
+    configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+  });
+
+  it('badges a launch to approve and approves the launch the sheet shows', async () => {
+    const config = { ...makeConfig('acme-config', 'manual-acme', 'Acme'), launch_review: review };
+    const approved = makeConfig('other-config', 'manual-other', 'Other');
+    const overview: McpOverview = {
+      servers: [makeServer('manual-acme', 'Acme'), makeServer('manual-other', 'Other')],
+      configs: [config, approved], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+    };
+    vi.mocked(mcpsApi.approveLaunch).mockResolvedValueOnce({ ...config, launch_review: undefined });
+    const refetch = vi.fn();
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={refetch} />);
+    await act(async () => {});
+
+    // Claude round 5 (S6): the row's status pill says it, the full words on hover.
+    const badge = screen.getByTestId('mcp-launch-unapproved-badge-acme-config');
+    expect(badge).toHaveClass('collection-row-status');
+    expect(badge).toHaveTextContent('À approuver');
+    expect(badge).toHaveAttribute('title', 'Lancement à approuver');
+    expect(screen.queryByTestId('mcp-launch-unapproved-badge-other-config')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Acme — Voir les détails' }));
+    const health = screen.getByTestId('mcp-launch-unapproved-health');
+    expect(health).toHaveTextContent('Lancement à approuver');
+    expect(health).toHaveTextContent('Pas chargé dans l’agent avant votre approbation');
+    const notice = screen.getByTestId('mcp-launch-approval');
+    expect(notice).toHaveTextContent('n’a pas été approuvé par un humain');
+    expect(within(notice).getByTestId('launch-review-command')).toHaveTextContent('sh');
+    expect(within(notice).getByTestId('launch-review-args')).toHaveTextContent('-c exit 0 --token ••••••');
+    expect(within(notice).getByTestId('launch-review-env-PATH')).toHaveTextContent('PATH=/opt/acme/bin');
+    expect(within(notice).getByTestId('launch-review-env-ACME_ENDPOINT')).toHaveTextContent('ACME_ENDPOINTvaleur masquée');
+    expect(within(notice).getByTestId('launch-review-hidden')).toHaveTextContent('Les valeurs masquées font partie de ce que vous approuvez.');
+    expect(within(notice).queryByRole('button')).toBeNull();
+
+    // Approve leads; Test follows and says why it would be refused.
+    expect(expectOnePrimary('Approuver')).toHaveAttribute('data-testid', 'mcp-header-approve');
+    expect(screen.getByTestId('mcp-header-probe'))
+      .toHaveAttribute('title', 'Le test sera refusé tant que ce lancement n’est pas approuvé.');
+
+    await act(async () => { fireEvent.click(screen.getByTestId('mcp-header-approve')); });
+    expect(mcpsApi.approveLaunch).toHaveBeenCalledWith('acme-config', 'digest-of-this-launch');
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  // Review round 4 (UI-1): an unapproved launch is loaded nowhere, so it is not counted as loaded.
+  it('groups a launch to approve apart from the loaded ones and counts it apart', async () => {
+    const unapproved = { ...makeConfig('acme-config', 'manual-acme', 'Acme'), launch_review: review };
+    const approved = makeConfig('other-config', 'manual-other', 'Other');
+    const { container } = wrap(<McpPage projects={[]} mcpOverview={overviewOf([unapproved, approved])} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+
+    const summary = screen.getByLabelText('Résumé de santé des plugins');
+    expect(summary).toHaveTextContent('2 plugins');
+    // One form per count: « 1 serveur MCP chargé », never « 1 serveurs ».
+    expect(summary).toHaveTextContent('1 serveur MCP chargé');
+    expect(summary).not.toHaveTextContent('serveurs MCP chargés');
+    expect(screen.getByTestId('mcp-summary-to-approve')).toHaveTextContent('1 à approuver');
+    // The launch to approve is no « à vérifier »: one name per state.
+    expect(summary).toHaveTextContent('1 à vérifier');
+
+    const toApprove = screen.getByTestId('mcp-approve-lane');
+    expect(within(toApprove).getByRole('heading', { name: 'À approuver' })).toBeInTheDocument();
+    expect(toApprove).toHaveTextContent('Acme');
+    expect(toApprove).toHaveTextContent('Pas chargé dans l’agent avant votre approbation');
+    expect(toApprove).not.toHaveTextContent('Other');
+    const loaded = container.querySelector('.mcp-access-lane[data-access="mcp"]') as HTMLElement;
+    expect(within(loaded).getByRole('heading', { name: 'Chargés dans l’agent' })).toBeInTheDocument();
+    expect(loaded).toHaveTextContent('Other');
+    expect(loaded).not.toHaveTextContent('Acme');
+
+    // The list row of a launch to approve carries its badge, and no health pill beside it (NIT 12).
+    const row = container.querySelector('[data-row-id="acme-config"]') as HTMLElement;
+    expect(within(row).getByTestId('mcp-launch-unapproved-badge-acme-config')).toBeInTheDocument();
+    expect(within(row).queryByTestId('mcp-row-health')).toBeNull();
+    const other = container.querySelector('[data-row-id="other-config"]') as HTMLElement;
+    expect(within(other).getByTestId('mcp-row-health')).toBeInTheDocument();
+  });
+
+  it('counts each summary line with its own plural form', async () => {
+    const two = [makeConfig('a-config', 'manual-a', 'A'), makeConfig('b-config', 'manual-b', 'B')];
+    wrap(<McpPage projects={[]} mcpOverview={overviewOf(two)} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    const summary = screen.getByLabelText('Résumé de santé des plugins');
+    expect(summary).toHaveTextContent('2 serveurs MCP chargés');
+    expect(screen.queryByTestId('mcp-summary-to-approve')).toBeNull();
+    expect(screen.queryByTestId('mcp-approve-lane')).toBeNull();
+  });
+
+  // Review round 4 (UI-2): a title does not show on touch; the reason is on the page.
+  it('disables every « Tester » of a launch to approve and says why', async () => {
+    const unapproved = { ...makeConfig('acme-config', 'manual-acme', 'Acme', { interfaces: ['mcp', 'api'] }), launch_review: review };
+    wrap(<McpPage projects={[]} mcpOverview={overviewOf([unapproved])} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Acme — Voir les détails' }));
+
+    const accessButtons = within(screen.getByTestId('mcp-access-health')).getAllByRole('button', { name: 'Tester' });
+    expect(accessButtons).toHaveLength(2);
+    const buttons = [
+      [screen.getByTestId('mcp-header-probe'), 'mcp-test-blocked-header'],
+      ...accessButtons.map(button => [button, `mcp-test-blocked-access-${button.closest('[data-access]')?.getAttribute('data-access')}`] as const),
+      [screen.getByTestId('mcp-probe-button'), 'mcp-test-blocked-probe'],
+    ] as const;
+    expect(new Set(buttons.map(([, reason]) => reason)).size).toBe(4);
+    for (const [button, reason] of buttons) {
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('aria-describedby', reason);
+      expect(button).toHaveAccessibleDescription('Approuvez d’abord le lancement');
+      expect(screen.getByTestId(reason)).toHaveTextContent('Approuvez d’abord le lancement');
+      // Review round 5 (NIT 7): each reason sits with its own button.
+      expect(button.closest('.kr-test-action')).toContainElement(screen.getByTestId(reason));
+      fireEvent.click(button);
+    }
+    expect(mcpsApi.probeConfig).not.toHaveBeenCalled();
+  });
+
+  it('lets an approved launch be tested, with no reason shown', async () => {
+    const approved = makeConfig('other-config', 'manual-other', 'Other');
+    wrap(<McpPage projects={[]} mcpOverview={overviewOf([approved])} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Other — Voir les détails' }));
+    for (const button of [screen.getByTestId('mcp-header-probe'), screen.getByTestId('mcp-probe-button')]) {
+      expect(button).toBeEnabled();
+      expect(button).not.toHaveAttribute('aria-describedby');
+    }
+    expect(screen.queryByText('Approuvez d’abord le lancement')).toBeNull();
+  });
+
+  // Review round 4 (I5): a value shown with a masked segment holds more than is shown.
+  it('warns that masked values are approved whenever a shown value has a masked segment', async () => {
+    const masked = {
+      ...review,
+      args: ['-c', 'exit 0'],
+      env: [{ key: 'NODE_OPTIONS', credential: false, value: '--require /tmp/x.js ••••••', masked: true }],
+    };
+    const unapproved = { ...makeConfig('acme-config', 'manual-acme', 'Acme'), launch_review: masked };
+    wrap(<McpPage projects={[]} mcpOverview={overviewOf([unapproved])} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Acme — Voir les détails' }));
+    const notice = screen.getByTestId('mcp-launch-approval');
+    expect(within(notice).getByTestId('launch-review-env-NODE_OPTIONS')).toHaveTextContent('NODE_OPTIONS=--require /tmp/x.js ••••••');
+    expect(within(notice).getByTestId('launch-review-hidden')).toHaveTextContent('Les valeurs masquées font partie de ce que vous approuvez.');
+  });
+
+  // Review round 5 (3c): a masked command is approved unseen too.
+  it('warns that masked values are approved when only the command is masked', async () => {
+    const masked = {
+      ...review,
+      command: '/opt/••••••/bin/acme',
+      args: ['-c', 'exit 0'],
+      env: [{ key: 'PATH', credential: false, value: '/opt/acme/bin', masked: false }],
+    };
+    const unapproved = { ...makeConfig('acme-config', 'manual-acme', 'Acme'), launch_review: masked };
+    wrap(<McpPage projects={[]} mcpOverview={overviewOf([unapproved])} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Acme — Voir les détails' }));
+    const notice = screen.getByTestId('mcp-launch-approval');
+    expect(within(notice).getByTestId('launch-review-command')).toHaveTextContent('/opt/••••••/bin/acme');
+    expect(within(notice).getByTestId('launch-review-hidden')).toHaveTextContent('Les valeurs masquées font partie de ce que vous approuvez.');
+  });
+
+  // Review round 5 (item 5): an env no program can receive has its own state,
+  // names its key everywhere, and is never counted as loaded. Claude round 5
+  // (S3, S7): the name reads up to its `=`, and the overview counts it apart.
+  it('names an env no launch may carry and never counts it as loaded', async () => {
+    const named = 'Variable d’environnement invalide : "NODE_OPTIONS=…"';
+    const invalid = { ...makeConfig('bad-config', 'manual-bad', 'Bad', { env_keys: ['NODE_OPTIONS=--require /tmp/x'] }), env_invalid: 'NODE_OPTIONS=…' };
+    const fine = makeConfig('other-config', 'manual-other', 'Other');
+    const { container } = wrap(<McpPage projects={[]} mcpOverview={overviewOf([invalid, fine])} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+
+    const summary = screen.getByLabelText('Résumé de santé des plugins');
+    expect(summary).toHaveTextContent('1 serveur MCP chargé');
+    expect(screen.getByTestId('mcp-summary-to-fix')).toHaveTextContent('1 à corriger');
+    expect(summary).toHaveTextContent('0 en erreur');
+    expect(screen.queryByTestId('mcp-summary-to-approve')).toBeNull();
+    const lane = screen.getByTestId('mcp-fix-lane');
+    expect(within(lane).getByRole('heading', { name: 'À corriger' })).toBeInTheDocument();
+    expect(within(lane).getByTestId('mcp-env-invalid-health')).toHaveTextContent(named);
+    expect(lane).not.toHaveTextContent('Other');
+    const loaded = container.querySelector('.mcp-access-lane[data-access="mcp"]') as HTMLElement;
+    expect(loaded).toHaveTextContent('Other');
+    expect(loaded).not.toHaveTextContent('Bad');
+
+    const row = container.querySelector('[data-row-id="bad-config"]') as HTMLElement;
+    const pill = within(row).getByTestId('mcp-env-invalid-badge-bad-config');
+    expect(pill).toHaveTextContent('À corriger');
+    expect(pill).toHaveAttribute('title', named);
+    expect(within(row).queryByTestId('mcp-row-health')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bad — Voir les détails' }));
+    expect(screen.getByTestId('mcp-env-invalid')).toHaveTextContent(named);
+    expect(screen.queryByTestId('mcp-launch-approval')).toBeNull();
+    expect(screen.queryByTestId('mcp-header-approve')).toBeNull();
+    // Correcting leads; every « Tester » says why it waits.
+    expect(expectOnePrimary('Corriger la variable')).toHaveAttribute('data-testid', 'mcp-header-fix-env');
+    for (const reason of ['mcp-test-blocked-header', 'mcp-test-blocked-access-mcp', 'mcp-test-blocked-probe']) {
+      expect(screen.getByTestId(reason)).toHaveTextContent('Corrigez d’abord la variable');
+    }
+    expect(screen.getByTestId('mcp-header-probe')).toBeDisabled();
+    expect(container.textContent).not.toContain('/tmp/x');
+  });
+
+  // Claude round 5 (S7): the main action opens the credentials on the variable,
+  // which can be removed there.
+  it('opens the credentials on an invalid variable and removes it on save', async () => {
+    vi.mocked(mcpsApi.revealSecrets).mockResolvedValue([
+      { key: 'NODE_OPTIONS=--require /tmp/x', masked_value: 'js' },
+      { key: 'ACME_TOKEN', masked_value: 'kept' },
+    ]);
+    vi.mocked(mcpsApi.updateConfig).mockResolvedValue(undefined as never);
+    const invalid = { ...makeConfig('bad-config', 'manual-bad', 'Bad', { env_keys: ['ACME_TOKEN', 'NODE_OPTIONS=--require /tmp/x'] }), env_invalid: 'NODE_OPTIONS=…' };
+    const { container } = wrap(<McpPage projects={[]} mcpOverview={overviewOf([invalid])} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Bad — Voir les détails' }));
+    await act(async () => { fireEvent.click(screen.getByTestId('mcp-header-fix-env')); });
+
+    expect(mcpsApi.revealSecrets).toHaveBeenCalledWith('bad-config');
+    expect(screen.getByRole('tab', { name: 'Identifiants' })).toHaveAttribute('aria-selected', 'true');
+    const field = container.querySelector('[data-env-invalid="true"]') as HTMLElement;
+    expect(field).toHaveTextContent('NODE_OPTIONS=…');
+    expect(document.activeElement).toBe(field.querySelector('input'));
+    fireEvent.click(within(field).getByTestId('mcp-env-invalid-remove'));
+    expect(container.querySelector('[data-env-invalid="true"]')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' })); });
+    expect(mcpsApi.updateConfig).toHaveBeenCalledWith('bad-config', { env: { ACME_TOKEN: 'kept' } });
+  });
+
+  it('shows no masked-values warning when the launch shows every value', async () => {
+    const plain = {
+      ...review,
+      args: ['-c', 'exit 0'],
+      env: [
+        { key: 'ACME_TOKEN', credential: true, value: null, masked: false },
+        { key: 'PATH', credential: false, value: '/opt/acme/bin', masked: false },
+      ],
+    };
+    const unapproved = { ...makeConfig('acme-config', 'manual-acme', 'Acme'), launch_review: plain };
+    wrap(<McpPage projects={[]} mcpOverview={overviewOf([unapproved])} mcpRegistry={[]} refetchMcps={noop} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Acme — Voir les détails' }));
+    expect(within(screen.getByTestId('mcp-launch-approval')).queryByTestId('launch-review-hidden')).toBeNull();
   });
 });

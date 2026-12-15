@@ -806,6 +806,16 @@ pub async fn batch_run(
             return Json(isolated_base_refusal(&error, error.clone()));
         }
     }
+    // KT-2323 — an agent that cannot start here creates nothing.
+    if let Some(refusal) = crate::workflows::run_preflight::quick_prompt_launch_refusal(
+        &state,
+        &qp.name,
+        &[(qp.agent.clone(), qp.connection_id.as_deref())],
+    )
+    .await
+    {
+        return Json(refusal);
+    }
     let declarations = crate::models::declarations_with_template_environment_variables(
         &qp.prompt_template,
         &qp.variables,
@@ -1123,6 +1133,17 @@ pub async fn compare_agents(
     // exact agent+tier pairs. Same-agent/different-tier comparisons remain.
     let fallback_tier = req.tier.unwrap_or(qp.tier);
     let targets = normalize_compare_targets(req.targets, req.agents, fallback_tier);
+    // KT-2323 — a compared agent that cannot start here creates nothing.
+    let launched: Vec<_> = targets
+        .iter()
+        .map(|target| (target.agent.clone(), target.connection_id.as_deref()))
+        .collect();
+    if let Some(refusal) =
+        crate::workflows::run_preflight::quick_prompt_launch_refusal(&state, &qp.name, &launched)
+            .await
+    {
+        return Json(refusal);
+    }
 
     let resolved_targets = match state
         .db

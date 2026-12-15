@@ -298,7 +298,10 @@ describe('CollectionShell — CollectionRow', () => {
         getAccessibleLabel: item => `${item.name} — group ${item.group}`,
         getMeta: item => `Group ${item.group}`,
         getStatus: item => (item.id === 'i0' ? { tone: 'warning', label: 'Waiting', hint: 'A decision waits', testId: 'status' } : null),
-        getBadges: (_item, state) => (state.selected ? [] : [{ id: 'unread', text: '2', label: '2 unread' }]),
+        getBadges: (_item, state) => (state.selected ? [] : [
+          { id: 'unread', kind: 'count', text: '2', label: '2 unread' },
+          { id: 'auth', text: 'Requires authentication', label: 'Sign in to resume' },
+        ]),
         rowActions: item => [{ id: 'archive', label: 'Archive', onSelect: () => onArchive(item.id) }],
         destructiveRowAction: () => ({ id: 'delete', label: 'Delete', onSelect: vi.fn() }),
       }}
@@ -309,6 +312,14 @@ describe('CollectionShell — CollectionRow', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('Waiting');
     expect(screen.getByTestId('status')).toHaveAttribute('title', 'A decision waits');
     expect(within(row).getByRole('img', { name: '2 unread' })).toBeInTheDocument();
+
+    const title = row.querySelector('.collection-row-title');
+    expect(title).toContainElement(within(row).getByRole('img', { name: '2 unread' }));
+    const auth = within(row).getByRole('img', { name: 'Sign in to resume' });
+    expect(row.querySelector('.collection-row-alerts')).toContainElement(auth);
+    expect(auth).toHaveTextContent('Requires authentication');
+    expect(auth).toHaveAttribute('data-size', 'sm');
+    expect(title).toContainElement(screen.getByTestId('status'));
 
     // A native button: Enter clicks it.
     fireEvent.click(open);

@@ -4,13 +4,13 @@
  * location gets a closed state, a short note and, at most one per kind, the
  * source-of-truth mark. The server re-validates everything on save.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { projects as projectsApi } from '../lib/api';
 import type { BriefingDetectedDoc, BriefingDocKind, BriefingDocLocation, BriefingDocState } from '../types/generated';
 import {
-  BRIEFING_DOC_STATES, DOC_NOTE_MAX, DOC_PATH_MAX, mergeSavedDocs, rowsToLocations, setSourceOfTruth, toRow,
+  BRIEFING_DOC_STATES, DOC_NOTE_MAX, DOC_PATH_MAX, foldDetectedDocs, mergeSavedDocs, rowsToLocations, setSourceOfTruth, toRow,
   type DocRow, type SavedDocs,
 } from './briefingDocs';
 
@@ -43,14 +43,26 @@ export function BriefingExistingDocs({ projectId, onChange, saved = null }: Prop
     return () => { cancelled = true; };
   }, [projectId]);
 
-  // Seeded once, during render, as soon as both the detection and the saved answers are known.
+  // KT-2296 — the saved rows are drawn as soon as they are known, and the detection is folded
+  // into the rows shown when it answers: a path added by hand meanwhile is never dropped.
   const [seeded, setSeeded] = useState(false);
-  if (!seeded && found !== null && saved !== 'loading') {
+  const [folded, setFolded] = useState(false);
+  if (!seeded && saved !== 'loading') {
     setSeeded(true);
-    setRows(mergeSavedDocs(found, saved));
+    const savedRows = mergeSavedDocs([], saved);
+    // A saved path the reader already added by hand keeps the reader's row.
+    setRows(rs => [
+      ...savedRows.map(s => rs.find(r => r.path === s.path) ?? s),
+      ...rs.filter(r => !savedRows.some(s => s.path === r.path)),
+    ]);
+  }
+  if (seeded && !folded && found !== null) {
+    setFolded(true);
+    setRows(rs => foldDetectedDocs(rs, found, saved === null));
   }
 
-  useEffect(() => { onChange(rowsToLocations(rows)); }, [rows, onChange]);
+  // Reported during the commit: a save can never read a selection older than the rows shown.
+  useLayoutEffect(() => { onChange(rowsToLocations(rows)); }, [rows, onChange]);
 
   const patch = (path: string, change: Partial<DocRow>) =>
     setRows(rs => rs.map(r => (r.path === path ? { ...r, ...change } : r)));

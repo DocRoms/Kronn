@@ -20,7 +20,7 @@ import type {
   WorkflowStep,
 } from '../types/generated';
 import type { StarterTemplate } from './workflow-templates/chartbeat-top5';
-import type { WorkflowPreset } from './workflow-templates/v07-presets';
+import { presetPrimitiveLabel, type WorkflowPreset } from './workflow-templates/v07-presets';
 import type { ApiPluginOption } from '../components/workflows/ApiCallStepCard';
 
 /** Where this entry came from — drives the badge + the apply path. */
@@ -212,7 +212,7 @@ function fromPreset(p: WorkflowPreset, t: Translator): UnifiedQuickStart {
     description: t(p.descKey),
     complexity,
     stepsCount: p.steps.length,
-    badges: p.primitives.slice(0, 5),
+    badges: [...new Set(p.primitives.slice(0, 5).map(primitive => presetPrimitiveLabel(primitive, t)))],
     applicable: true,
     payload: { kind: 'preset', preset: p },
   };

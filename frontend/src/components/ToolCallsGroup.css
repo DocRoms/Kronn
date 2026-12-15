@@ -1,0 +1,104 @@
+.disc-tool-calls-group {
+  min-width: 0;
+  margin-top: var(--kr-sp-2);
+}
+
+.disc-tool-history {
+  margin-top: var(--kr-sp-2);
+  display: flex;
+  flex-direction: column;
+  max-height: min(55vh, 34rem);
+  overflow: auto;
+  border: 1px solid var(--kr-border);
+  border-radius: var(--kr-r-md);
+  font-size: var(--kr-fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.disc-tool-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--kr-space-2);
+  padding: var(--kr-space-2) var(--kr-space-3);
+  background: var(--kr-bg-raised);
+}
+
+.disc-tool-filters .ui-select:first-child { flex: 2 1 13rem; }
+.disc-tool-filters .ui-select:nth-child(2) { flex: 1 1 10rem; }
+.disc-tool-filters .ui-select-input { min-width: 0; text-overflow: ellipsis; }
+
+.disc-tool-filter-result,
+.disc-tool-heading time {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-space-1);
+  font-variant-numeric: tabular-nums;
+  color: var(--kr-text-secondary);
+}
+
+.disc-tool-filter-result {
+  flex: 1 1 auto;
+  justify-content: space-between;
+}
+
+.disc-tool-empty { margin: var(--kr-space-3); }
+
+.disc-tool-history ol {
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.disc-tool-history li {
+  padding: 8px 12px;
+  border-top: 1px solid var(--kr-border);
+}
+
+.disc-tool-history li[data-current] {
+  box-shadow: inset 3px 0 var(--kr-accent);
+}
+
+.disc-tool-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.disc-tool-heading > span:first-child,
+.disc-tool-history summary {
+  color: var(--kr-text-secondary);
+}
+
+.disc-tool-heading code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-family: var(--kr-font-mono);
+}
+
+.disc-tool-heading .ui-status-badge {
+  margin-left: auto;
+}
+
+.disc-tool-request {
+  margin-top: 6px;
+  color: var(--kr-text-secondary);
+}
+
+.disc-tool-history summary {
+  margin-top: 6px;
+  cursor: pointer;
+}
+
+.disc-tool-history pre {
+  padding: 8px;
+  margin: 6px 0 0;
+  background: var(--kr-bg-code);
+  color: var(--kr-text-on-dark);
+  font: var(--kr-fs-sm)/1.5 var(--kr-font-mono);
+  border-radius: var(--kr-r-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

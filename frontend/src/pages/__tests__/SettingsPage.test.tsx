@@ -18,7 +18,8 @@ vi.mock('../../lib/api', () => ({
     getContinualLearningEnabled: vi.fn().mockResolvedValue(false),
     saveContinualLearningEnabled: vi.fn().mockResolvedValue(undefined),
     getTokens: vi.fn().mockResolvedValue({ keys: [], overrides: {} }),
-    dbUsage: vi.fn().mockResolvedValue({ file_bytes: 1024, wal_bytes: 0, free_bytes: 0, tables: [] }),
+    // Past the banner's threshold (KT-2335), so retention-off tests see it.
+    dbUsage: vi.fn().mockResolvedValue({ file_bytes: 512 * 1024 * 1024, wal_bytes: 0, free_bytes: 0, tables: [] }),
     dbInfo: vi.fn().mockResolvedValue({
       size_bytes: 1024,
       project_count: 5,
@@ -352,7 +353,7 @@ describe('SettingsPage', () => {
     expect(body).toContain('Directives');
     // Profiles: a link to Automation › « Consignes des agents » (KT-1924)
     expect(body).toContain('Profils');
-    expect(body).toContain('chaque step Agent');
+    expect(body).toContain('chaque étape Agent');
     expect(body).toContain('chaque carte agent');
     // Database section: on the System sub-page, not drawn before its first visit.
     expect(document.getElementById('settings-database')).toBeNull();
@@ -457,7 +458,7 @@ describe('SettingsPage', () => {
     await wrap(<SettingsPage {...defaultProps} agents={[sampleAgent]} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Comment cette langue est-elle appliquée ?' }));
-    expect(screen.getByText(/chaque exécution d’un agent lancé par l’application/)).toBeInTheDocument();
+    expect(screen.getByText(/chaque fois que l’application lance un agent/)).toBeInTheDocument();
     expect(screen.getByText(/agent CLI externe déjà rattaché/)).toBeInTheDocument();
   });
 
@@ -583,6 +584,33 @@ describe('SettingsPage', () => {
     expect(body).toContain('Skills custom');
     expect(body).toContain('Profils custom');
     expect(body).toContain('Directives custom');
+  });
+
+  // KT-2335/KT-2337 — the header, the section and the fleet give one count: the agents
+  // a person can run now, a connection with its key included.
+  it('gives one agent count everywhere', async () => {
+    const agents: AgentDetection[] = [
+      sampleAgent,
+      { ...sampleAgent, name: 'Codex', agent_type: 'Codex', installed: false, runtime_available: true, path: null },
+      { ...sampleAgent, name: 'Gemini', agent_type: 'GeminiCli', installed: false, runtime_available: false, path: null },
+      { ...sampleAgent, name: 'LiteLLM', agent_type: 'LiteLlm', installed: true },
+      { ...sampleAgent, name: 'NVIDIA', agent_type: 'Nvidia', installed: true },
+    ];
+    await wrap(<SettingsPage {...defaultProps} agents={agents} subPage="agents" />);
+    expect(document.querySelector('.set-page-summary')?.textContent).toContain('4 agents prêts');
+    expect(document.querySelector('#settings-agent-config .set-accordion-count')?.textContent).toBe('4 prêts');
+    expect(document.querySelector('.set-agent-active-count')?.textContent).toBe('4 prêts');
+  });
+
+  // KT-2335 — the path the backend reads, never a hardcoded Linux one.
+  it('names the config file the backend reads', async () => {
+    const dbInfo = vi.mocked(configApi.dbInfo);
+    const base = await dbInfo();
+    dbInfo.mockResolvedValue({ ...base, config_path: '/Users/u/Library/Application Support/com.kronn.kronn/config.toml' });
+    await wrap(<SettingsPage {...defaultProps} subPage="system" />);
+    expect(await screen.findByText('/Users/u/Library/Application Support/com.kronn.kronn/config.toml')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('~/.config/kronn/config.toml');
+    dbInfo.mockResolvedValue(base);
   });
 
   it('export button exists', async () => {

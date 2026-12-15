@@ -668,11 +668,745 @@ fn short_password_options_are_masked_and_ordinary_short_options_kept() {
     }
 }
 
+/// KT-2417: in an argv, a tool's password option takes the next argument,
+/// a number too; the same option of another program keeps its meaning.
+#[test]
+fn a_common_tool_password_option_is_masked_in_an_argv() {
+    for (command, args, masked) in [
+        ("zip", &["-P", "2417", "out.zip", "f"][..], 1),
+        ("ldapsearch", &["-x", "-w", "Fake2417pw"], 2),
+        ("openssl", &["enc", "-k", "Fake2417pw", "-in", "f"], 2),
+        ("openssl", &["pkcs12", "-passin", "pass:Fake2417pw"], 2),
+        ("smbclient", &["//srv/share", "-U", "alice%Fake2417pw"], 2),
+        ("htpasswd", &["-nb", "alice", "Fake2417pw"], 2),
+    ] {
+        let mut expected: Vec<&str> = args.to_vec();
+        expected[masked] = REDACTED;
+        assert_eq!(masked_args(command, args), expected, "{command} {args:?}");
+    }
+    for (command, args) in [
+        ("psql", &["-h", "db", "-p", "5432"][..]),
+        ("curl", &["-k", "https://example.test/health"]),
+        ("zip", &["-r", "out.zip", "dir"]),
+        (
+            "openssl",
+            &["rsa", "-in", "k.pem", "-passin", "env:KEY_PASS"],
+        ),
+    ] {
+        assert_eq!(masked_args(command, args), args, "{command} {args:?}");
+    }
+}
+
+/// KT-2417 review round 2: each row is a command, its arguments and the
+/// arguments as stored.
+fn assert_masked_args(rows: &[(&str, &[&str], &[&str])]) {
+    for (command, args, expected) in rows {
+        assert_eq!(masked_args(command, args), *expected, "{command} {args:?}");
+    }
+}
+
+/// Item 1: openssl's `-key`, `-keyout` and `-kfile` are no legacy `-k`, and
+/// `-passin` behind a `mongo` container takes its own value.
+#[test]
+fn an_argv_tool_option_is_read_apart_from_the_legacy_password_flags() {
+    assert_masked_args(&[
+        // D01
+        (
+            "openssl",
+            &["req", "-new", "-key", "key.pem", "-out", "r.csr"][..],
+            &["req", "-new", "-key", "key.pem", "-out", "r.csr"][..],
+        ),
+        // D03
+        (
+            "openssl",
+            &[
+                "s_client",
+                "-connect",
+                "h:443",
+                "-key",
+                "client.key",
+                "-cert",
+                "client.crt",
+            ][..],
+            &[
+                "s_client",
+                "-connect",
+                "h:443",
+                "-key",
+                "client.key",
+                "-cert",
+                "client.crt",
+            ][..],
+        ),
+        // D08
+        (
+            "openssl",
+            &[
+                "req", "-x509", "-newkey", "rsa:2048", "-keyout", "k.pem", "-out", "c.pem",
+                "-nodes",
+            ][..],
+            &[
+                "req", "-x509", "-newkey", "rsa:2048", "-keyout", "k.pem", "-out", "c.pem",
+                "-nodes",
+            ][..],
+        ),
+        // D15
+        (
+            "openssl",
+            &[
+                "enc",
+                "-d",
+                "-aes-256-cbc",
+                "-pbkdf2",
+                "-kfile",
+                "pw.txt",
+                "-in",
+                "f.enc",
+            ][..],
+            &[
+                "enc",
+                "-d",
+                "-aes-256-cbc",
+                "-pbkdf2",
+                "-kfile",
+                "pw.txt",
+                "-in",
+                "f.enc",
+            ][..],
+        ),
+        // a34
+        (
+            "openssl",
+            &["enc", "-kfile", "key.txt", "-in", "f"][..],
+            &["enc", "-kfile", "key.txt", "-in", "f"][..],
+        ),
+        // B1a
+        (
+            "docker",
+            &[
+                "exec",
+                "-it",
+                "mongo",
+                "openssl",
+                "pkcs12",
+                "-in",
+                "c.p12",
+                "-passin",
+                "pass:Fake2417pw",
+            ][..],
+            &[
+                "exec", "-it", "mongo", "openssl", "pkcs12", "-in", "c.p12", "-passin", REDACTED,
+            ][..],
+        ),
+        // B1b
+        (
+            "kubectl",
+            &[
+                "-n",
+                "mongo",
+                "exec",
+                "app-0",
+                "--",
+                "openssl",
+                "pkcs12",
+                "-passout",
+                "pass:Fake2417pw",
+            ][..],
+            &[
+                "-n", "mongo", "exec", "app-0", "--", "openssl", "pkcs12", "-passout", REDACTED,
+            ][..],
+        ),
+        // B9a
+        (
+            "docker",
+            &[
+                "exec",
+                "-it",
+                "mongo",
+                "openssl",
+                "enc",
+                "-aes-256-cbc",
+                "-pbkdf2",
+                "-in",
+                "f",
+            ][..],
+            &[
+                "exec",
+                "-it",
+                "mongo",
+                "openssl",
+                "enc",
+                "-aes-256-cbc",
+                "-pbkdf2",
+                "-in",
+                "f",
+            ][..],
+        ),
+        // « documented limit, KT-2418 (0.15.5) »: `openssl ca -key PW`.
+        // a23
+        (
+            "openssl",
+            &["ca", "-key", "Pw2417a23"][..],
+            &["ca", "-key", "Pw2417a23"][..],
+        ),
+    ]);
+}
+
+/// Item 2: the tool of a shell line ends at the next program.
+#[test]
+fn an_argv_shell_line_ends_the_tool_at_the_next_program() {
+    assert_masked_args(&[
+        // B8b
+        (
+            "sh",
+            &[
+                "-c",
+                "openssl req -x509 -nodes -out c.pem && curl -k https://localhost:8443",
+            ][..],
+            &[
+                "-c",
+                "openssl req -x509 -nodes -out c.pem && curl -k https://localhost:8443",
+            ][..],
+        ),
+        // B8c
+        (
+            "sh",
+            &[
+                "-c",
+                "openssl req -x509 -nodes -out c.pem&&curl -k https://localhost:8443",
+            ][..],
+            &[
+                "-c",
+                "openssl req -x509 -nodes -out c.pem&&curl -k https://localhost:8443",
+            ][..],
+        ),
+    ]);
+}
+
+/// A tool name used as a host, share, database or file is data. Check
+/// both the stored log and the original argument boundaries.
+#[test]
+fn command_arguments_cannot_replace_the_password_program() {
+    use crate::core::redact::redact_stored_text;
+    for line in [
+        "openssl req -x509 -newkey rsa:2048 -subj /CN=app/DC=example/DC=net -passout pass:Fake2417pw",
+        "ldapsearch -x -H ldaps://ldap.example.com -D cn=admin,dc=example,dc=net -w Fake2417pw",
+        "zip -r out.zip /etc/ssh -P Fake2417pw",
+        "smbclient //srv/docker -U alice%Fake2417pw",
+        "ldapsearch -x -H ldap://mysql -D cn=admin -w Fake2417pw",
+        "mongodump --db psql -u admin -p Fake2417pw",
+        "openssl enc -aes-256-cbc -in /backups/mongo -k Fake2417pw",
+        "openssl enc -in net -k Fake2417pw",
+        "mysql net -p 2417",
+        "mysql curl -p 2417",
+        "redis-cli zip -a 2417",
+        "mysql -h db zip -p 2417",
+        "docker run --entrypoint htpasswd httpd:2 -n -b alice Fake2417pw",
+        "docker run --entrypoint=htpasswd httpd:2 -B -n -b alice Fake2417pw",
+        "docker run --rm --entrypoint=htpasswd --publish 8080:80 -v /a:/b httpd:2 -Bbn alice1 Fake2417pw",
+        "podman run --rm --entrypoint=htpasswd docker.io/httpd:2 -b -n alice Fake2417pw",
+        "kubectl exec pod -c mongo -- mongosh -u a -p Fake2417pw",
+        "sudo -u mongo ldapsearch -xw Fake2417pw",
+        "timeout -s KILL 30 ldappasswd -Sw Fake2417pw",
+        "env A=1 ldapmodify -axw Fake2417pw",
+        "nice -n 10 unzip -oP Fake2417pw",
+    ] {
+        let password = if line.ends_with(" 2417") { "2417" } else { "Fake2417pw" };
+        assert_eq!(redact_stored_text(line), line.replace(password, "***REDACTED***"), "{line}");
+        let mut words = line.split_whitespace();
+        let program = words.next().unwrap();
+        let mut args: Vec<_> = words.collect();
+        let masked = masked_args(program, &args);
+        *args.last_mut().unwrap() = REDACTED;
+        assert_eq!(masked, args, "{line}");
+    }
+    for line in [
+        "openssl req -x509 -newkey rsa:2048 -subj \"/CN=app/DC=example/DC=net\" -passout pass:Fake2417pw",
+        "ldapsearch -x -H ldaps://ldap.example.com \\\n  -D cn=admin,dc=example,dc=net \\\n  -w Fake2417pw",
+        "sh -c 'cd /x && zip -P Fake2417pw o.zip f'",
+        "bash -c 'openssl enc -in \"a;b\" -k Fake2417pw'",
+        "ldapsearch -x 2>&1 -w Fake2417pw",
+        r#""C:\Program Files\OpenSSL\bin\openssl.exe" enc -k Fake2417pw -in f"#,
+    ] {
+        assert_eq!(redact_stored_text(line), line.replace("Fake2417pw", "***REDACTED***"), "{line}");
+    }
+}
+
+#[test]
+fn password_switches_do_not_consume_other_commands_or_option_values() {
+    use crate::core::redact::redact_stored_text;
+    for line in [
+        "docker exec -it mongo ps -p 1234",
+        "docker exec -it mongo mkdir -p /data/db",
+        "docker exec mongo cp -p /etc/a /tmp/b",
+        "kubectl -n mongo exec app-0 -- ps -p 1234",
+        "sudo -u mongo ps -p 1234",
+        "docker run -h mongo -p 27017:27017 nginx",
+        "docker run -v /data:/var/lib/mongo -p 27017:27017 nginx",
+        "docker compose -p mongo run -p 8080:80 web",
+        "docker run -e APP=ldapsearch -w /app img",
+        "docker run --rm --name=htpasswd --publish 8080:80 -p 8443:443 nginx:1.25",
+        "docker run --rm -v /a:/etc/htpasswd --label=app --network=host httpd:2.4 /usr/bin/nginx",
+        "docker run --rm -v /auth:/etc/nginx/htpasswd alpine grep -bn foo1 /etc/nginx/htpasswd",
+        "htpasswd --publish 8080:80 -p 8443:443 nginx:1.25",
+        "curl --capath /etc/openssl -k https://example.com/v1",
+        "grep mongo -p 1234",
+        "cat /tmp/htpasswd -bn foo1 /etc/hosts",
+        "ldappasswd -Hldap://ldap.example.com",
+        "mongodump -hprod1.db.example.test -dapp1",
+        "ldapsearch -hweb1.example.com",
+        "unzip -dPath1 a.zip",
+        "mongodump -dprod",
+        "ldappasswd -Yexternal",
+    ] {
+        assert_eq!(redact_stored_text(line), line, "{line}");
+        let mut words = line.split_whitespace();
+        let program = words.next().unwrap();
+        let args: Vec<_> = words.collect();
+        assert_eq!(masked_args(program, &args), args, "{line}");
+    }
+    for script in [
+        "mongosh --eval 1 && ps -p 1234",
+        "zip -r out.zip dir && rsync -av -P /var/backups/a.tgz host:/bak/",
+        "ldapsearch -x -b dc=x && wc -w /var/log/app.log",
+    ] {
+        for prefix in ["bash -c", "ssh host"] {
+            let line = format!("{prefix} '{script}'");
+            assert_eq!(redact_stored_text(&line), line);
+        }
+        assert_eq!(masked_args("sh", &["-c", script]), ["-c", script]);
+    }
+}
+
+#[test]
+fn glued_passwords_retain_the_whole_argument() {
+    for value in [
+        "-Ualice%;Fake=2417",
+        "-Ualice%&Fake=2417",
+        "-Ualice%|Fake=2417",
+    ] {
+        assert_eq!(
+            masked_args("smbclient", &["//srv/share", value]),
+            ["//srv/share", REDACTED]
+        );
+    }
+    for value in ["-p Fake2417", "-p\tFake2417"] {
+        assert_eq!(
+            masked_args("7z", &["a", value, "x.7z"]),
+            ["a", REDACTED, "x.7z"]
+        );
+    }
+}
+
+/// Item 5: htpasswd's operands are its elements, after any batch cluster.
+#[test]
+fn htpasswd_reads_its_argv_elements_one_word_each() {
+    assert_masked_args(&[
+        // Named after `=` too.
+        (
+            "docker",
+            &[
+                "run",
+                "--entrypoint=htpasswd",
+                "httpd:2",
+                "-Bbn",
+                "alice",
+                "Fake2417pw",
+            ][..],
+            &[
+                "run",
+                "--entrypoint=htpasswd",
+                "httpd:2",
+                "-Bbn",
+                "alice",
+                REDACTED,
+            ][..],
+        ),
+        // E01
+        (
+            "docker",
+            &[
+                "run",
+                "--rm",
+                "--entrypoint",
+                "htpasswd",
+                "httpd:2",
+                "-Bbn",
+                "alice",
+                "Fake2417pw",
+            ][..],
+            &[
+                "run",
+                "--rm",
+                "--entrypoint",
+                "htpasswd",
+                "httpd:2",
+                "-Bbn",
+                "alice",
+                REDACTED,
+            ][..],
+        ),
+        // E02
+        (
+            "sh",
+            &[
+                "-c",
+                "docker run --entrypoint htpasswd registry:2 -Bbn testuser Fake2417pw",
+            ][..],
+            &["-c", REDACTED][..],
+        ),
+        // B6a
+        (
+            "htpasswd",
+            &["-b", "/path/with spaces/.htpasswd", "alice", "Fake2417pw"][..],
+            &["-b", "/path/with spaces/.htpasswd", "alice", REDACTED][..],
+        ),
+        // B6b
+        (
+            "htpasswd",
+            &["-b", "/tmp/a;b", "alice", "Fake2417pw"][..],
+            &["-b", "/tmp/a;b", "alice", REDACTED][..],
+        ),
+        // B6k
+        (
+            "htpasswd",
+            &["-b", "f", "alice smith", "Fake2417pw"][..],
+            &["-b", "f", "alice smith", REDACTED][..],
+        ),
+    ]);
+}
+
+/// Item 6: `pass:PW` and `user%PW` as the element after their option.
+#[test]
+fn a_prefixed_or_separated_password_element_is_masked() {
+    assert_masked_args(&[
+        // B6c
+        (
+            "smbclient",
+            &["//srv/share", "-U", "John Doe%Fake2417pw"][..],
+            &["//srv/share", "-U", REDACTED][..],
+        ),
+        // B6d
+        (
+            "smbclient",
+            &["//srv/share", "-U", "alice%;Fake2417pw"][..],
+            &["//srv/share", "-U", REDACTED][..],
+        ),
+        // B6e
+        (
+            "openssl",
+            &["pkcs12", "-passin", "pass: Fake2417pw"][..],
+            &["pkcs12", "-passin", REDACTED][..],
+        ),
+        // a24
+        (
+            "smbclient",
+            &["--user=alice%Pw2417a24", "//s/x"][..],
+            &[REDACTED, "//s/x"][..],
+        ),
+        // a25
+        (
+            "smbclient",
+            &["-Ualice%Pw2417a25", "//s/x"][..],
+            &[REDACTED, "//s/x"][..],
+        ),
+    ]);
+}
+
+/// Items 7 and 8: clusters, and openssl's hex `-K`.
+#[test]
+fn an_argv_cluster_ending_with_a_tool_password_option_masks_its_value() {
+    assert_masked_args(&[
+        // a01
+        (
+            "zip",
+            &["-rP", "Pw2417a1", "o.zip", "dir"][..],
+            &["-rP", REDACTED, "o.zip", "dir"][..],
+        ),
+        // a05
+        (
+            "ldapsearch",
+            &["-xw", "Pw2417a5", "-b", "dc=x"][..],
+            &["-xw", REDACTED, "-b", "dc=x"][..],
+        ),
+        // B7a
+        (
+            "ldappasswd",
+            &["-xs", "Fake2417pw", "-D", "cn=admin"][..],
+            &["-xs", REDACTED, "-D", "cn=admin"][..],
+        ),
+        // B7b
+        (
+            "unzip",
+            &["-oP", "Fake2417pw", "a.zip"][..],
+            &["-oP", REDACTED, "a.zip"][..],
+        ),
+        // D04
+        (
+            "openssl",
+            &[
+                "enc",
+                "-aes-256-cbc",
+                "-K",
+                "00112233445566778899aabbccddeeff",
+                "-iv",
+                "00",
+            ][..],
+            &["enc", "-aes-256-cbc", "-K", REDACTED, "-iv", "00"][..],
+        ),
+        // 7z's `-p` alone asks for the password; an empty value is no password.
+        (
+            "7z",
+            &["a", "-p", "x.7z", "dir"][..],
+            &["a", "-p", "x.7z", "dir"][..],
+        ),
+        (
+            "7z",
+            &["a", "-pFake2417pw", "x.7z"][..],
+            &["a", REDACTED, "x.7z"][..],
+        ),
+        ("zip", &["-P", "", "o.zip"][..], &["-P", "", "o.zip"][..]),
+    ]);
+}
+
+/// Item 11: the realistic argv controls read as before round 2.
+#[test]
+fn the_realistic_argv_controls_read_as_before() {
+    assert_masked_args(&[
+        // D02
+        (
+            "openssl",
+            &[
+                "x509", "-req", "-in", "r.csr", "-signkey", "k.pem", "-out", "c.pem",
+            ][..],
+            &[
+                "x509", "-req", "-in", "r.csr", "-signkey", "k.pem", "-out", "c.pem",
+            ][..],
+        ),
+        // D05
+        (
+            "openssl",
+            &[
+                "pkcs12",
+                "-export",
+                "-inkey",
+                "k.pem",
+                "-in",
+                "c.pem",
+                "-out",
+                "c.p12",
+                "-passout",
+                "pass:Pw2417d5",
+            ][..],
+            &[
+                "pkcs12", "-export", "-inkey", "k.pem", "-in", "c.pem", "-out", "c.p12",
+                "-passout", REDACTED,
+            ][..],
+        ),
+        // D06
+        (
+            "openssl",
+            &["rsa", "-in", "k.pem", "-out", "k2.pem"][..],
+            &["rsa", "-in", "k.pem", "-out", "k2.pem"][..],
+        ),
+        // D07
+        (
+            "openssl",
+            &[
+                "genpkey",
+                "-algorithm",
+                "RSA",
+                "-out",
+                "k.pem",
+                "-pkeyopt",
+                "rsa_keygen_bits:2048",
+            ][..],
+            &[
+                "genpkey",
+                "-algorithm",
+                "RSA",
+                "-out",
+                "k.pem",
+                "-pkeyopt",
+                "rsa_keygen_bits:2048",
+            ][..],
+        ),
+        // D08
+        (
+            "openssl",
+            &[
+                "req", "-x509", "-newkey", "rsa:2048", "-keyout", "k.pem", "-out", "c.pem",
+                "-nodes",
+            ][..],
+            &[
+                "req", "-x509", "-newkey", "rsa:2048", "-keyout", "k.pem", "-out", "c.pem",
+                "-nodes",
+            ][..],
+        ),
+        // D09
+        (
+            "mongosh",
+            &["--username", "a", "--password", "Pw2417d9"][..],
+            &["--username", "a", "--password", REDACTED][..],
+        ),
+        // D10
+        (
+            "unzip",
+            &["-q", "-o", "a.zip", "-d", "out"][..],
+            &["-q", "-o", "a.zip", "-d", "out"][..],
+        ),
+        // D11
+        (
+            "zip",
+            &["-r", "-q", "-9", "o.zip", "d"][..],
+            &["-r", "-q", "-9", "o.zip", "d"][..],
+        ),
+        // D12
+        (
+            "ldapsearch",
+            &["-x", "-H", "ldap://h", "-b", "dc=x", "-s", "sub", "(uid=a)"][..],
+            &["-x", "-H", "ldap://h", "-b", "dc=x", "-s", "sub", "(uid=a)"][..],
+        ),
+        // D13
+        (
+            "smbclient",
+            &["//s/x", "-U", "alice", "-c", "ls"][..],
+            &["//s/x", "-U", "alice", "-c", "ls"][..],
+        ),
+        // D14
+        (
+            "openssl",
+            &["dgst", "-sha256", "-sign", "k.pem", "-out", "sig", "f"][..],
+            &["dgst", "-sha256", "-sign", "k.pem", "-out", "sig", "f"][..],
+        ),
+        // D15
+        (
+            "openssl",
+            &[
+                "enc",
+                "-d",
+                "-aes-256-cbc",
+                "-pbkdf2",
+                "-kfile",
+                "pw.txt",
+                "-in",
+                "f.enc",
+            ][..],
+            &[
+                "enc",
+                "-d",
+                "-aes-256-cbc",
+                "-pbkdf2",
+                "-kfile",
+                "pw.txt",
+                "-in",
+                "f.enc",
+            ][..],
+        ),
+        // D16
+        (
+            "docker",
+            &["exec", "-it", "mongo", "mongosh", "--eval", "db.x()"][..],
+            &["exec", "-it", "mongo", "mongosh", "--eval", "db.x()"][..],
+        ),
+        // a29
+        (
+            "psql",
+            &["-h", "db", "-p", "5432"][..],
+            &["-h", "db", "-p", "5432"][..],
+        ),
+        // a30
+        (
+            "docker",
+            &["run", "-d", "--name", "mongo", "-p", "27017:27017", "mongo"][..],
+            &["run", "-d", "--name", "mongo", "-p", "27017:27017", "mongo"][..],
+        ),
+        // a31
+        (
+            "docker",
+            &["run", "-d", "-P", "--name", "web", "nginx"][..],
+            &["run", "-d", "-P", "--name", "web", "nginx"][..],
+        ),
+        // a32
+        (
+            "docker",
+            &["compose", "-p", "proj", "up"][..],
+            &["compose", "-p", "proj", "up"][..],
+        ),
+        // a33
+        (
+            "ssh",
+            &["-p", "2222", "host"][..],
+            &["-p", "2222", "host"][..],
+        ),
+        // a35
+        (
+            "openssl",
+            &["rsa", "-passin", "file:pw.txt"][..],
+            &["rsa", "-passin", "file:pw.txt"][..],
+        ),
+        // a36
+        (
+            "ldapsearch",
+            &["-x", "-s", "sub", "-b", "dc=x"][..],
+            &["-x", "-s", "sub", "-b", "dc=x"][..],
+        ),
+        // a37
+        (
+            "ldappasswd",
+            &["-x", "-W", "-S", "uid=a"][..],
+            &["-x", "-W", "-S", "uid=a"][..],
+        ),
+        // a39
+        (
+            "unzip",
+            &["-o", "-d", "out", "a.zip"][..],
+            &["-o", "-d", "out", "a.zip"][..],
+        ),
+        // a40
+        (
+            "sshpass",
+            &["-p", "Pw2417a40", "ssh", "-p", "2222", "host"][..],
+            &["-p", REDACTED, "ssh", "-p", "2222", "host"][..],
+        ),
+        // a41
+        (
+            "mysql",
+            &["-h", "mongo", "-P", "3306", "-pPw2417a41"][..],
+            &["-h", "mongo", "-P", "3306", REDACTED][..],
+        ),
+        // a42
+        (
+            "redis-cli",
+            &["-h", "zip", "-a", "6379"][..],
+            &["-h", "zip", "-a", REDACTED][..],
+        ),
+        // a43
+        (
+            "sh",
+            &["-c", "mysql -h db -u app -p 2417 app"][..],
+            &["-c", REDACTED][..],
+        ),
+        // a44
+        (
+            "mysql",
+            &["-u", "root", "-p", "2417"][..],
+            &["-u", "root", "-p", REDACTED][..],
+        ),
+        // a45
+        (
+            "sshpass",
+            &["-p", "2417", "zip", "-r", "o.zip", "d"][..],
+            &["-p", REDACTED, "zip", "-r", "o.zip", "d"][..],
+        ),
+    ]);
+}
+
 /// `scheme://user:password@host` is a credential wherever it is
 /// typed: a command, an argument, a prompt, an endpoint path, a JSON leaf.
 #[test]
 fn credentials_in_urls_are_masked_in_every_kind_of_field() {
-    let url = "postgres://app:hunter2@db.internal:5432/app";
+    let url = "postgres://app:hunter2@db.example.test:5432/app";
     let https = "https://deploy:hunter2@git.example.test/repo.git";
     let mut step = WorkflowStep {
         name: "everything".into(),
@@ -1283,7 +2017,7 @@ fn with_canaries(tables: &[Fields], fixture: &Value) -> (Value, usize) {
         *text = if count.is_multiple_of(2) {
             format!("sk-ant-api03-CANARY{count:04}xYzAbCdEfGhIjKlMnOpQrStUv")
         } else {
-            format!("postgres://kronn:CANARY{count:04}pw@db.internal:5432/app")
+            format!("postgres://kronn:CANARY{count:04}pw@db.example.test:5432/app")
         };
     });
     (value, count)
@@ -1785,7 +2519,7 @@ fn an_empty_user_a_wrapped_program_and_a_stdin_option_in_the_command() {
 fn a_repository_render_masks_a_secret_split_by_a_reference() {
     for text in [
         "Use password=correct-horse-battery-staple-9 then clone https://deploy:{{env}}hunter2@git.example.test/repo.git",
-        "Use password=correct-horse-battery-staple-9 then read postgres://app:{{env}}hunter2@db.internal/app",
+        "Use password=correct-horse-battery-staple-9 then read postgres://app:{{env}}hunter2@db.example.test/app",
     ] {
         let mut prompt: QuickPrompt = serde_json::from_value(quick_prompt_fixture()).unwrap();
         prompt.prompt_template = text.into();
@@ -3557,44 +4291,94 @@ fn compound_names_containers_pairs_and_cookies_are_secrets() {
     }
 }
 
-/// The best time of three runs of `run` on `make(size)`, in microseconds.
-fn best_micros(make: &dyn Fn(usize) -> String, size: usize, run: &dyn Fn(&str)) -> [u128; 2] {
-    let inputs = [make(size), make(4 * size)];
-    let mut best = [u128::MAX; 2];
-    for _ in 0..3 {
-        for (slot, input) in inputs.iter().enumerate() {
-            let started = std::time::Instant::now();
-            run(input);
-            best[slot] = best[slot].min(started.elapsed().as_micros());
-        }
-    }
-    best
+/// CPU time this thread has run, in microseconds. Wall time also counts the
+/// moments a loaded runner keeps the thread waiting (up to x23.3, KT-2183).
+#[cfg(unix)]
+fn work_micros() -> u128 {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: fills a local timespec with this thread's CPU clock.
+    let read = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
+    assert_eq!(read, 0, "the thread CPU clock is readable");
+    now.tv_sec as u128 * 1_000_000 + now.tv_nsec as u128 / 1_000
 }
 
-/// Fails when four times the input takes more than about six times as long,
-/// three measurements in a row: a quadratic pass (about x16) fails each one,
-/// a busy runner seldom slows the same check three times.
+/// Windows counts thread time in scheduler ticks (15.6 ms), too coarse for
+/// these runs: its nightly job keeps wall time.
+#[cfg(not(unix))]
+fn work_micros() -> u128 {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    ORIGIN
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_micros()
+}
+
+/// CPU time `runs` runs of `run` on `input` take, in microseconds.
+fn timed(run: &dyn Fn(&str), input: &str, runs: u128) -> u128 {
+    let started = work_micros();
+    for _ in 0..runs {
+        run(input);
+    }
+    work_micros() - started
+}
+
+/// The least CPU time one run of `run` takes on each of `inputs`, in
+/// microseconds, over three timed loops of `runs` runs. The thread CPU clock
+/// does not count work `run` hands to another thread, nor time it spends
+/// blocked on a lock or on I/O.
+fn best_micros(inputs: &[String; 2], runs: [u128; 2], run: &dyn Fn(&str)) -> [f64; 2] {
+    let mut best = [u128::MAX; 2];
+    for _ in 0..3 {
+        for slot in 0..2 {
+            best[slot] = best[slot].min(timed(run, &inputs[slot], runs[slot]));
+        }
+    }
+    [0, 1].map(|slot| best[slot] as f64 / runs[slot] as f64)
+}
+
+/// Fails when sixteen times the input takes more than 32 times the CPU time,
+/// three measurements in a row. Over 3 241 measurements, single linear ones
+/// reached x38 on a loaded Mac (x20 on Linux), each followed by a passing retry;
+/// R1 put back (each BEGIN line looking for its END in the whole rest of the
+/// text) measured x48 to x109 at 2 000 lines, over ten runs.
+///
+/// A measurement times `make(size / 4)` and `make(4 * size)` with the same
+/// work, the smaller one sixteen times as many runs, and at least a
+/// millisecond of it: a core whose speed changes during a measurement (a
+/// background thread moved between cores, a clock stepping up) then changes
+/// both alike.
 pub(crate) fn assert_linear(
     label: &str,
     make: &dyn Fn(usize) -> String,
     size: usize,
     run: &dyn Fn(&str),
 ) {
+    let inputs = [make(size / 4), make(4 * size)];
+    // The first run also pays for lazy statics and cold caches; the run
+    // counts it sets serve the three measurements.
+    let once = timed(run, &inputs[1], 1);
+    let large_runs = 1_000u128.div_ceil(once.max(1));
+    let runs = [16 * large_runs, large_runs];
     let mut seen = Vec::new();
     for _ in 0..3 {
-        let [one, four] = best_micros(make, size, run);
-        // A run too short to time is no evidence either way.
-        let ratio = four as f64 / one.max(500) as f64;
-        if ratio < 6.0 {
+        let [small, large] = best_micros(&inputs, runs, run);
+        let ratio = large / small.max(1.0);
+        let measured = format!("{small:.0}us -> {large:.0}us (x{ratio:.1})");
+        // Shown by --nocapture, and with a failure.
+        eprintln!("{label}: {measured}");
+        if ratio < 32.0 {
             return;
         }
-        seen.push(format!("{one}us -> {four}us (x{ratio:.1})"));
+        seen.push(measured);
     }
     panic!("{label}: {}", seen.join(", "));
 }
 
-/// The check still catches a quadratic pass: this one rescans the rest of
-/// its input from every position.
+/// The check catches a pass that rescans the rest of its input from every
+/// position.
 #[test]
 #[should_panic(expected = "quadratic rescan")]
 fn the_linearity_check_fails_a_quadratic_pass() {
@@ -3612,6 +4396,50 @@ fn the_linearity_check_fails_a_quadratic_pass() {
     );
 }
 
+/// R1's shape, where most of the work stays linear: the audit's own pass, plus
+/// a search of the whole rest of the text for an END line from every BEGIN
+/// line. Caught at 1 250 lines, it is caught at the 2 000 the export test uses:
+/// the rescan's share grows with the input. A loaded Mac gave x47.8 to x65.5
+/// at 1 250 lines over twelve measurements, and x35.9 to x61.0 at 1 000 over
+/// eighteen: too near the bound to fail every time.
+#[test]
+#[should_panic(expected = "a linear pass that also rescans the rest")]
+fn the_linearity_check_fails_a_linear_pass_that_also_rescans_the_rest() {
+    assert_linear(
+        "a linear pass that also rescans the rest",
+        &grep_listing,
+        1_250,
+        &|text: &str| {
+            crate::core::redact::redact_for_audit_artifact(text);
+            let mut at = 0;
+            while let Some(found) = text[at..].find("-----BEGIN ") {
+                at += found + "-----BEGIN ".len();
+                std::hint::black_box(text[at..].find(KEY_END));
+            }
+        },
+    );
+}
+
+/// A linear pass whose larger run is kept off the CPU for a while, as a loaded
+/// runner does (up to x23.3, KT-2183): the wait is not the pass's work.
+#[cfg(unix)] // reads the thread CPU clock through libc; Windows keeps wall time
+#[test]
+fn the_linearity_check_ignores_time_spent_off_the_cpu() {
+    assert_linear("descheduled", &|n| "x".repeat(n), 400_000, &|text: &str| {
+        if text.len() > 400_000 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::hint::black_box(text.bytes().filter(|byte| *byte == b'x').count());
+    });
+}
+
+/// `n` lines of a `grep` that lists a BEGIN line in each of `n` files.
+fn grep_listing(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("src/fixtures/k{i}.pem:1:{KEY_BEGIN}\n"))
+        .collect()
+}
+
 /// Every pass of the export (and the private-key pass every
 /// redactor runs) takes time in proportion to its input, on the shapes that
 /// were quadratic: BEGIN lines with no END (R1), unclosed objects in a line
@@ -3624,20 +4452,12 @@ fn the_export_passes_take_linear_time() {
     let line = |text: &str| {
         secret_flag(text, None, false);
     };
-    assert_linear(
-        "grep listing BEGIN lines",
-        &|n| {
-            (0..n)
-                .map(|i| format!("src/fixtures/k{i}.pem:1:{KEY_BEGIN}\n"))
-                .collect()
-        },
-        1_000,
-        &audit,
-    );
+    // Sized so that R1's rescan outweighs the linear pass at the larger input.
+    assert_linear("grep listing BEGIN lines", &grep_listing, 2_000, &audit);
     assert_linear(
         "bare BEGIN lines",
         &|n| format!("{KEY_BEGIN}\n").repeat(n),
-        1_000,
+        2_000,
         &audit,
     );
     assert_linear(
@@ -8895,6 +9715,80 @@ mod baseline_union {
             stored(&text),
         ] {
             assert!(!out.contains("hunter2Secret"), "{out}");
+        }
+    }
+}
+
+/// KT-2343 — the readers the plugin masker shares with the export.
+mod launch_readers {
+    use super::*;
+
+    fn list(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn the_argv_reader_names_each_argument_the_export_masks() {
+        let login = list(&["login", "-p", "mysecretpassword", "registry.example.com"]);
+        assert_eq!(
+            secret_argv_positions(Some("docker"), &login),
+            vec![false, false, true, false]
+        );
+        let flag = list(&["--api-key", "supersecretkey", "--verbose"]);
+        assert_eq!(
+            secret_argv_positions(Some("npx"), &flag),
+            vec![false, true, false]
+        );
+        assert!(secret_argv_positions(None, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_command_reader_finds_a_secret_handed_to_an_option() {
+        assert!(secret_command("server --api-key supersecretkey"));
+        assert!(!secret_command("npx"));
+    }
+
+    #[test]
+    fn a_launch_name_is_read_wider_than_the_export() {
+        for name in [
+            "--api-key",
+            "DB_PASS",
+            "X-Auth",
+            "Cookie",
+            "accessKey",
+            "--token-file",
+            "--bearer",
+            "CREDENTIAL",
+        ] {
+            assert!(launch_secret_name(name), "{name}");
+        }
+        for name in [
+            "--verbose",
+            "--port",
+            "-e",
+            "--from",
+            "--browser",
+            "-y",
+            "--tools",
+        ] {
+            assert!(!launch_secret_name(name), "{name}");
+        }
+    }
+
+    /// Names the export calls ordinary, read as the import preview read them.
+    #[test]
+    fn a_launch_name_holding_a_preview_word_names_a_secret() {
+        for name in ["--auth-type", "TOKEN_TTL"] {
+            assert!(!secret_name(name), "{name}");
+            assert!(launch_secret_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_launch_name_ending_in_key_or_pass_names_a_secret() {
+        for name in ["--key", "SESSION_KEY", "DBPASS", "--db-pw"] {
+            assert!(!secret_name(name), "{name}");
+            assert!(launch_secret_name(name), "{name}");
         }
     }
 }

@@ -72,6 +72,34 @@ export function McpPage(props: McpPageProps) {
         </div>
       )}
 
+      {/* KT-2333 — a name two plugins share is written nowhere they meet. */}
+      {(mcpOverview.name_clashes ?? []).length > 0 && (
+        <div className="mcp-warning-banner" data-testid="mcp-name-clash-banner">
+          <div className="mcp-warning-banner-title">
+            ⚠ {tp('mcp.nameClash.title', (mcpOverview.name_clashes ?? []).length)}
+          </div>
+          <p className="mcp-warning-banner-hint">{t('mcp.nameClash.hint')}</p>
+          <ul className="mcp-warning-banner-list">
+            {(mcpOverview.name_clashes ?? []).map(clash => (
+              <li key={clash.label}>
+                <button
+                  type="button"
+                  className="mcp-warning-banner-item"
+                  onClick={() => setSelectedConfigId(clash.config_ids[0] ?? null)}
+                >
+                  <strong>{clash.label}</strong>
+                  <span className="mcp-warning-banner-reason"> — {t('mcp.nameClash.where', [
+                    ...clash.project_names,
+                    ...(clash.general ? [t('mcp.nameClash.general')] : []),
+                    ...(clash.local_clis ? [t('mcp.nameClash.localClis')] : []),
+                  ].join(', '))}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <AddPluginModal state={state} />
 
       {/* ── Installed plugins grid (detail expands inline) ── */}

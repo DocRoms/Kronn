@@ -398,8 +398,12 @@ fn a_connection_never_read_is_unscanned_and_its_launch_is_still_scanned() {
     assert_eq!(status.report.state, ScanState::Flagged);
     assert_eq!(rules(&status.report), [rule::UNPINNED_LATEST]);
     assert!(!status.report.complete);
-    assert!(status.report.incomplete_reasons[0].contains("tools/list was not read yet"));
+    assert_eq!(status.report.incomplete_reasons[0], TOOLS_NOT_READ);
     assert!(status.tools.is_none());
+    // The screen translates the code; an agent still reads a sentence.
+    let mut for_agent = status.clone();
+    withhold_for_agent(&mut for_agent);
+    assert!(for_agent.report.incomplete_reasons[0].contains("tools/list was not read yet"));
 
     let conn = db();
     let pinned = stdio_server("pkg", "Package", "npx", &["-y", "@acme/files-server@1.4.2"]);
@@ -563,6 +567,7 @@ impl Drop for DataDir {
 }
 
 #[test]
+#[serial_test::serial]
 fn a_custom_skill_is_hashed_and_scanned_per_version() {
     let _data = DataDir::new();
     let save = |content: &str| {
@@ -719,6 +724,7 @@ fn builtin_skills_are_scanned_without_a_blocking_finding() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn an_agent_reads_a_skill_scan_without_its_decoded_payload() {
     let _data = DataDir::new();
     let id = crate::core::skills::save_custom_skill(
@@ -782,7 +788,9 @@ fn an_agent_gets_a_drift_with_tool_names_only() {
     let mut status = McpSecurityStatus {
         config_id: "c".into(),
         server_id: "s".into(),
-        report: ScanReport::unscanned("test"),
+        report: ScanReport::unscanned(ScanIncompleteReason::new(
+            ScanReasonCode::NotScannedCompletely,
+        )),
         tools: Some(ToolsPin {
             pinned_hash: "a".into(),
             pinned_at: "t".into(),

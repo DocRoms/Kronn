@@ -85,6 +85,44 @@ Release notes for 0.9.3 and earlier are available in the
 - Dependencies: `protobufjs` 7.6.6, pulled in by onnxruntime-web for the
   voice features, for GHSA-vr58-973w-rrxh (moderate): `Any.fromObject`
   recursed without bound on a crafted nested message.
+- Plugins (KT-2333): a plugin adopted from a local CLI file is written into no
+  CLI file, and a project-local entry is linked to the one Kronn project at its
+  path, or to none. Before, a user-level entry was written into the global
+  files of all four CLIs (Claude, Codex, Gemini, Copilot). **If you adopted
+  plugins in Settings before this version, check their scope on the Plugins
+  page.** Two plugins with one name but another command, arguments or URL are
+  no longer merged, and an add or a rescan merges only into a plugin with the
+  same launch and the same credentials. With authentication off, every plugin
+  change, the scan of the host CLI files and the creation of a project with
+  plugins now need a local caller or a token. A project's file declaring a
+  catalogue plugin with other arguments keeps them, and a rescan unlinks from
+  the project a plugin, detected or written there by Kronn, whose command,
+  arguments, URL or credentials the file no longer declares. A plugin that
+  loses its last project (by a rescan, an unlink, a project deletion or an
+  import) also leaves the local CLI files, and linking a plugin to a project
+  that no longer exists is refused and changes nothing. A rescan takes no
+  plugin from an entry as Kronn wrote it, nor from Kronn's own
+  `${KRONN_MCP_…}` references under Docker or `kronn-internal`: beside each
+  file, Kronn records a keyed digest of every entry it writes, never the
+  credentials; a file from an earlier version is compared with the plugins
+  until its next sync. An entry you edited replaces the plugin in that
+  project; a URL entry that replaces a Streamable plugin stays Streamable.
+  When two plugins share a
+  name in one file, that name is left out of it and every other plugin is
+  still written, so removing another plugin always reaches the disk; the
+  project's sync status and the Plugins page name it. A plugin whose
+  credentials cannot be decrypted, after a change of key too, keeps its
+  entries in the project files as they are until its credentials are
+  entered again, even under a shared name; a rescan neither adopts them,
+  edited or not, nor unlinks it, and every other plugin is still
+  written. Adding, renaming, widening or linking a
+  plugin so that it would share a name with another in one file is refused,
+  naming both, and an adopt or an import takes the first free name
+  ("name (2)"), as the add dialog now proposes; a rescan keeps the name its
+  file declares. **Unticking "Also available in my local CLIs" removes the plugin from the four CLI files,
+  including an entry you had there before Kronn managed it, and Kronn keeps no
+  copy: save that entry first if you still need it.** The plugin list no longer returns a
+  digest of the credentials, and a backup no longer holds one.
 ### Added
 
 - Workflows: a Claude Code Agent step can drive the owner's Chrome through

@@ -181,6 +181,8 @@ services:
       # KRONN_ALLOW_INSECURE_LAN=1 on a trusted network.
       - KRONN_BIND=${KRONN_BIND:-127.0.0.1}
       - KRONN_ALLOW_INSECURE_LAN=${KRONN_ALLOW_INSECURE_LAN:-}
+      # Plain peer links only. This does not change API authentication.
+      - KRONN_ALLOW_PLAIN_CONTACTS=${KRONN_ALLOW_PLAIN_CONTACTS:-}
       # KT-1596 — declare that proxy (nginx, Caddy, `tailscale serve`) with
       # KRONN_TLS_TERMINATED_BY_PROXY=1 and its public address in
       # KRONN_PUBLIC_ORIGIN (https://…, what invite codes advertise).

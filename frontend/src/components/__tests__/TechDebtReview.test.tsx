@@ -55,7 +55,11 @@ beforeEach(() => vi.clearAllMocks());
 describe('TechDebtReview', () => {
   it('opens on the items to settle, deferred included, grouped by severity', () => {
     setup();
-    expect(screen.getByTestId('td-row-TD-20261001-crit')).toBeInTheDocument();
+    const critical = screen.getByTestId('td-row-TD-20261001-crit');
+    expect(critical).toBeInTheDocument();
+    const status = critical.querySelector('.ui-status-badge[data-size="sm"]');
+    expect(status).toHaveTextContent('techDebt.state.pending');
+    expect(status).toHaveAttribute('data-tone', 'neutral');
     expect(screen.getByTestId('td-row-TD-20261001-high')).toBeInTheDocument();
     expect(screen.queryByTestId('td-row-TD-20261001-low')).toBeNull();
     expect(screen.getByTestId('td-filter-todo')).toHaveTextContent('techDebt.filter.todo 3');

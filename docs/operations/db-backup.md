@@ -19,7 +19,7 @@ loss = **lost forever** without a copy.
 
 Kronn writes three kinds of copies. The scheduled one is built from the
 environment by `[src: file: backend/src/core/backup.rs:196-210#BackupScheduler]`;
-the manual one is `[src: file: backend/src/api/setup.rs:2112-2123#db_backup]`;
+the manual one is `[src: file: backend/src/api/setup.rs:2131-2142#db_backup]`;
 the pre-migration one is described below.
 
 | Copy | When | Where |
@@ -66,9 +66,9 @@ The pre-migration copy is a file copy of the checkpointed database to
 `kronn.db.backup.tmp`, synced, then renamed over `kronn.db.backup`. If the
 disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
-it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1426-1489#backup_before_migration]`
+it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1470-1533#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1586-1627#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1664-1674#has_pending]`
 
 ## Run retention and compaction
 
@@ -109,7 +109,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   256, `0` = whole) is stored as its first and last halves around a note of what
   was left out; `output_bytes` keeps the real size. A run in progress, paused or
   interrupted keeps its outputs whole for its resume. New runs only.
-  `[src: file: backend/src/models/workflows.rs:2764-2766#cap_step_output]`
+  `[src: file: backend/src/models/workflows.rs:2795-2815#cap_step_output]`
 - **Row deletion, opt-in.** `server.run_retention_days > 0` deletes old runs
   with the same rules and chunking. `0` (default) never deletes history.
 - **Runs without changes (KT-1100), on by default.** A top-level run that
@@ -136,7 +136,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   nothing until a human enables it.
   `[src: file: backend/src/core/run_retention.rs:167-185#window_hours]`
   `[src: file: backend/src/core/run_retention.rs:244-284#run_pass]`
-  `[src: file: backend/src/db/workflows.rs:3192-3203#retention_from_column]`
+  `[src: file: backend/src/db/workflows.rs:3213-3224#retention_from_column]`
 
 Never trimmed, whatever their age: runs that are not `Success`, `Partial`,
 `Failed`, `Cancelled` or `StoppedByGuard` (so not `Running`, `Pending`,
@@ -186,7 +186,7 @@ and the progress. `[src: file: backend/src/db/run_retention.rs:453-455#retention
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1419-1422#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1459-1462#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 
@@ -214,6 +214,37 @@ prints the marker while writing files in the main checkout is the workflow
 author's error. The run list hides no-op runs by default
 (`GET /api/workflows/{id}/runs?hide_no_op=true`, same flag on `/runs/count`)
 and folds a streak of them into one row when shown.
+
+### Reading step results from another workflow (KT-2420)
+
+A successful run can have only a preview left. When one workflow needs
+another's result, use a native `SubWorkflow` and return the desired data in
+the child's **last** step. The parent reads
+`{{steps.<name>.data.last_output}}`. The no-op history cut skips these
+children. A separate cap on stored terminal outputs still applies.
+[src: file: backend/src/workflows/sub_workflow_step.rs:732-750#last_output]
+[src: file: backend/src/workflows/run_effect.rs:32-40#is_candidate]
+
+For an independent HTTP trigger, poll
+`GET /api/workflows/{workflow_id}/runs/{run_id}` on the same instance.
+Check the run and step statuses and inspect `step_results[i].output_truncated`
+**before** parsing `output`. A true value means the result is unavailable.
+The response leaves `output` empty and puts masked, display-only text in
+`output_preview`. Treat this as a failed read, preserve the previous state
+and report the run and step. An empty preview says nothing about whether
+an issue changed. Older no-op cuts are recognised on read.
+[src: file: backend/src/workflows/run_effect.rs:215-256#prepare_detail]
+
+For recent no-op runs a shared memory buffer can serve the complete
+masked result for up to 120 seconds after classification. It holds at most
+16 MiB of output across the instance. Oldest entries leave first under
+pressure. Polling does not renew the window. A restart loses the buffer.
+SQLite keeps only the first 2,000 characters per shortened step. Historical
+previews cannot be expanded. The MCP tool `workflow_run_get` also applies
+its own 1,500-character display budget and uses the same preview fields.
+[src: file: backend/src/state/recent_run_outputs.rs:8-9#MAX_BYTES]
+[src: file: backend/src/workflows/run_effect.rs:259-287#record]
+[src: file: backend/scripts/disc-introspection-mcp.py:8693-8712#output_truncated]
 
 ### Measured on a generated base
 

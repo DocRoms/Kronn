@@ -5,7 +5,51 @@ use super::*;
 use crate::models::{QuotaParkReason, WorkflowGuards};
 use std::sync::{Arc, Mutex};
 
-pub(super) const SESSION_LIMIT: &str = "[Agent provider error] You've hit your session limit · resets 9:40pm (Europe/Paris) (HTTP 429; terminal_reason=api_error)";
+/// Claude's session-limit refusal at `now`, its wall-clock reset three hours
+/// later: a fixed « 9:40pm » fell inside the five-minute backoff floor for a
+/// run started from 21:37 Paris time (KT-2263).
+pub(super) fn session_limit_at(now: chrono::DateTime<Utc>) -> String {
+    let reset = (now + chrono::Duration::hours(3)).with_timezone(&chrono_tz::Europe::Paris);
+    format!(
+        "[Agent provider error] You've hit your session limit · resets {} (Europe/Paris) (HTTP 429; terminal_reason=api_error)",
+        reset.format("%-I:%M%P")
+    )
+}
+
+/// [`session_limit_at`] for a run started now.
+pub(super) fn session_limit() -> String {
+    session_limit_at(Utc::now())
+}
+
+/// KT-2263 — at any minute of a winter, summer or clock-change day, the
+/// fixture's reset lies past the first backoff floor: the wake-up is planned on
+/// the announced reset, as the runs below assert.
+#[test]
+fn the_session_limit_fixture_plans_its_wake_on_the_reset_at_any_minute() {
+    use chrono::TimeZone;
+    for (year, month, day) in [(2026, 12, 11), (2026, 7, 14), (2026, 3, 29), (2026, 10, 25)] {
+        let midnight = Utc.with_ymd_and_hms(year, month, day, 0, 0, 0).unwrap();
+        for minute in 0..24 * 60 {
+            let now = midnight + chrono::Duration::minutes(minute);
+            let classified = crate::workflows::quota_wait::classify(&session_limit_at(now), now)
+                .expect("a quota refusal");
+            let reset = classified
+                .reset_at
+                .unwrap_or_else(|| panic!("{now}: the reset is read"));
+            let wait = crate::workflows::quota_wait::plan_wait(
+                &mut Default::default(),
+                "analyse",
+                classified,
+                now,
+            );
+            assert_eq!(
+                wait.wake_at,
+                Some(reset + chrono::Duration::minutes(2)),
+                "{now}"
+            );
+        }
+    }
+}
 
 /// Claude over ACP: refuses prompts naming `refused_marker` while `refusals`
 /// remain, answers everything else, and records every prompt it is handed.
@@ -218,7 +262,7 @@ pub(super) fn restarted(state: &crate::AppState) -> crate::AppState {
 
 #[tokio::test]
 async fn a_session_limit_waits_then_resumes_at_its_step_after_a_restart() {
-    let fx = fixture("quota-wait", SESSION_LIMIT, 1, 3 * 24 * 3600).await;
+    let fx = fixture("quota-wait", &session_limit(), 1, 3 * 24 * 3600).await;
     let paused = run_until_paused(&fx, "run-quota-wait").await;
 
     assert_eq!(paused.status, RunStatus::WaitingQuota);
@@ -234,7 +278,7 @@ async fn a_session_limit_waits_then_resumes_at_its_step_after_a_restart() {
         refused.output
     );
     let wait = refused.quota_wait.clone().expect("classified as quota");
-    let reset = wait.reset_at.expect("9:40pm Europe/Paris is a reset");
+    let reset = wait.reset_at.expect("the announced wall-clock reset");
     let wake_at = wait.wake_at.expect("a wake-up is scheduled");
     assert_eq!(wake_at, reset + chrono::Duration::minutes(2));
     assert_eq!(wait.parked, None);
@@ -274,7 +318,7 @@ async fn a_session_limit_waits_then_resumes_at_its_step_after_a_restart() {
 /// provider also refused it for quota.
 #[tokio::test]
 async fn a_security_limit_stop_wins_over_the_quota_wait() {
-    let mut fx = fixture("quota-limit", SESSION_LIMIT, 1, 3 * 24 * 3600).await;
+    let mut fx = fixture("quota-limit", &session_limit(), 1, 3 * 24 * 3600).await;
     fx.workflow.safety.max_files = Some(0);
     *fx.write_on_refusal.lock().unwrap() = Some(fx._repo.path().join("written.txt"));
     let ended = run_until_paused(&fx, "run-quota-limit").await;
@@ -321,7 +365,7 @@ async fn a_new_refusal_right_after_the_wake_up_backs_off_instead_of_looping() {
 
 #[tokio::test]
 async fn a_run_cancelled_while_waiting_is_never_woken_even_after_a_restart() {
-    let fx = fixture("quota-cancel", SESSION_LIMIT, 1, 3 * 24 * 3600).await;
+    let fx = fixture("quota-cancel", &session_limit(), 1, 3 * 24 * 3600).await;
     let paused = run_until_paused(&fx, "run-quota-cancel").await;
     let wake_at = paused.step_results[1]
         .quota_wait
@@ -528,7 +572,7 @@ async fn a_legacy_after_deadline_park_left_for_days_stays_for_a_human() {
 
 #[tokio::test]
 async fn a_wake_up_reapplies_the_resume_preconditions_and_parks_when_refused() {
-    let fx = fixture("quota-uncertain", SESSION_LIMIT, 1, 3 * 24 * 3600).await;
+    let fx = fixture("quota-uncertain", &session_limit(), 1, 3 * 24 * 3600).await;
     let paused = run_until_paused(&fx, "run-quota-uncertain").await;
     let wake_at = paused.step_results[1]
         .quota_wait
@@ -570,7 +614,7 @@ async fn a_wake_up_reapplies_the_resume_preconditions_and_parks_when_refused() {
 
 #[tokio::test]
 async fn a_sub_workflow_child_refused_for_quota_fails_but_reads_as_quota() {
-    let fx = fixture("quota-child", SESSION_LIMIT, 1, 3 * 24 * 3600).await;
+    let fx = fixture("quota-child", &session_limit(), 1, 3 * 24 * 3600).await;
     let (_, tokens, agents) = test_state_and_configs();
     let mut run = pending_run("run-quota-child", &fx.workflow.id);
     run.run_type = "subworkflow".into();
@@ -598,7 +642,7 @@ async fn a_sub_workflow_child_refused_for_quota_fails_but_reads_as_quota() {
 
 #[tokio::test]
 async fn a_park_from_a_stale_read_never_undoes_a_manual_resume() {
-    let fx = fixture("quota-park-race", SESSION_LIMIT, 1, 3 * 24 * 3600).await;
+    let fx = fixture("quota-park-race", &session_limit(), 1, 3 * 24 * 3600).await;
     let stale = run_until_paused(&fx, "run-quota-park-race").await;
 
     // A human resumes between the tick's read and its park.
@@ -693,7 +737,7 @@ async fn an_old_wait_can_neither_park_nor_claim_the_new_one() {
 /// while the run waits for its quota, never reaches the resumed step.
 #[tokio::test]
 async fn a_quota_resume_runs_the_quick_prompt_revision_the_run_pinned() {
-    let mut fx = fixture("quota-pin", SESSION_LIMIT, 1, 3 * 24 * 3600).await;
+    let mut fx = fixture("quota-pin", &session_limit(), 1, 3 * 24 * 3600).await;
     let approved: crate::models::QuickPrompt = serde_json::from_value(serde_json::json!({
         "id": "qp-analyse", "name": "analyse", "icon": "P",
         "prompt_template": "ANALYSE-MARKER APPROVED-TEXT", "variables": [],

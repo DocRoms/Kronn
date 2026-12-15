@@ -704,7 +704,7 @@ describe('ChatHeader — shared agent switcher', () => {
       expect(actions.querySelector('[data-variant="primary"]')).toBeNull();
     });
 
-    it('gives the agent on/off control the first position on the line under the title', async () => {
+    it('keeps the agent on/off control first in the scrolling track', async () => {
       renderHeader();
       const line = document.querySelector('.ui-header-description > .kr-header-line')!;
       expect(line).toHaveClass('disc-room-header-line');
@@ -717,7 +717,7 @@ describe('ChatHeader — shared agent switcher', () => {
       expect(line.lastElementChild).toHaveClass('kr-header-line-end');
     });
 
-    it('shows ONE access chip pinned at the line end: the level in force and the requests waiting (KT-2103)', async () => {
+    it('pins one access chip first under the title, before the scrolling agents: the level in force and the requests waiting (KT-2103)', async () => {
       vi.mocked(trustApi.get).mockResolvedValue({
         setting: { scope: 'room', scope_id: 'disc-1', grants: true },
         effective: { level: 'trusted', source: 'instance', explicit: true },
@@ -737,7 +737,10 @@ describe('ChatHeader — shared agent switcher', () => {
       renderHeader({ onOpenDetails });
       const chips = await screen.findAllByTestId('access-chip');
       expect(chips).toHaveLength(1);
-      expect(chips[0].closest('.kr-header-line-end')).not.toBeNull();
+      const line = document.querySelector('.ui-header-description > .kr-header-line')!;
+      expect(line.firstElementChild).toBe(chips[0]);
+      expect(chips[0].nextElementSibling).toHaveClass('kr-header-line-scroller');
+      expect(line.lastElementChild).toHaveClass('kr-header-line-end');
       expect(within(chips[0]).getByText('trust.level.trusted')).toBeTruthy();
       expect((await within(chips[0]).findByTestId('access-chip-pending')).textContent).toBe('access.chip.pending:1');
       expect(screen.queryByTestId('disc-scope-chip')).toBeNull();

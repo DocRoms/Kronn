@@ -178,6 +178,80 @@ const SHORT_PASSWORD_FLAGS: &[(&str, &str)] = &[
     ("redis-cli", "-a"),
 ];
 
+/// Where a tool's password option holds the password ([`TOOL_PASSWORD_OPTIONS`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    /// Its whole value, glued to the option too (`ldapsearch -wpw`, `zip -Ppw`).
+    Value,
+    /// Its whole value, a word of its own: openssl's `-kfile` and `-keyout`
+    /// are other options.
+    Word,
+    /// Its whole value glued to the option only: 7z's `-pSECRET`, where a
+    /// word of its own is the next operand (`7z a -p x.7z` asks for one).
+    Glued,
+    /// Its value after this prefix, a word of its own: openssl's `pass:pw`,
+    /// where `env:`, `file:`, `fd:` and `stdin` only say where one is.
+    Prefix(&'static str),
+    /// Its value after this separator, glued to the option too: samba's
+    /// `-U user%pw`, `-Uuser%pw`.
+    Separator(char),
+}
+
+/// r23 (KT-2417): the options other common tools take a password with, armed
+/// by their program's name as [`SHORT_PASSWORD_FLAGS`] are, but only on the
+/// command that names it (`psql -p 5432` keeps its port, `curl -k` its
+/// meaning). htpasswd's comes as an operand ([`Htpasswd`]).
+const TOOL_PASSWORD_OPTIONS: &[(&str, &str, Holds)] = &[
+    ("ldapsearch", "-w", Holds::Value),
+    ("ldapadd", "-w", Holds::Value),
+    ("ldapmodify", "-w", Holds::Value),
+    ("ldapdelete", "-w", Holds::Value),
+    ("ldapmodrdn", "-w", Holds::Value),
+    ("ldapcompare", "-w", Holds::Value),
+    ("ldapwhoami", "-w", Holds::Value),
+    ("ldapexop", "-w", Holds::Value),
+    ("ldappasswd", "-w", Holds::Value),
+    // ldappasswd's old and new passwords.
+    ("ldappasswd", "-a", Holds::Value),
+    ("ldappasswd", "-s", Holds::Value),
+    ("mongosh", "-p", Holds::Value),
+    ("mongo", "-p", Holds::Value),
+    ("mongodump", "-p", Holds::Value),
+    ("mongorestore", "-p", Holds::Value),
+    ("mongoexport", "-p", Holds::Value),
+    ("mongoimport", "-p", Holds::Value),
+    ("mongostat", "-p", Holds::Value),
+    ("mongotop", "-p", Holds::Value),
+    ("mongofiles", "-p", Holds::Value),
+    ("zip", "-P", Holds::Value),
+    ("unzip", "-P", Holds::Value),
+    ("openssl", "-k", Holds::Word),
+    ("openssl", "-K", Holds::Word),
+    ("openssl", "-pass", Holds::Prefix("pass:")),
+    ("openssl", "-passin", Holds::Prefix("pass:")),
+    ("openssl", "-passout", Holds::Prefix("pass:")),
+    ("smbclient", "-U", Holds::Separator('%')),
+    ("smbclient", "--user", Holds::Separator('%')),
+    ("rpcclient", "-U", Holds::Separator('%')),
+    ("rpcclient", "--user", Holds::Separator('%')),
+    ("smbcacls", "-U", Holds::Separator('%')),
+    ("smbcacls", "--user", Holds::Separator('%')),
+    ("smbcquotas", "-U", Holds::Separator('%')),
+    ("smbcquotas", "--user", Holds::Separator('%')),
+    ("smbtree", "-U", Holds::Separator('%')),
+    ("smbtree", "--user", Holds::Separator('%')),
+    ("smbget", "-U", Holds::Separator('%')),
+    ("smbget", "--user", Holds::Separator('%')),
+    ("net", "-U", Holds::Separator('%')),
+    ("net", "--user", Holds::Separator('%')),
+    ("samba-tool", "-U", Holds::Separator('%')),
+    ("samba-tool", "--user", Holds::Separator('%')),
+    ("7z", "-p", Holds::Glued),
+    ("7za", "-p", Holds::Glued),
+    ("7zr", "-p", Holds::Glued),
+    ("7zz", "-p", Holds::Glued),
+];
+
 /// Whether a parameter, header or flag name designates a credential. Names are
 /// compared word by word so `max_tokens` or `tokenizer` stay ordinary.
 pub fn secret_name(name: &str) -> bool {
@@ -623,7 +697,8 @@ fn basename(word: &str) -> &str {
     SHORT_PASSWORD_FLAGS
         .iter()
         .map(|(program, _)| *program)
-        .chain(["curl"])
+        .chain(TOOL_PASSWORD_OPTIONS.iter().map(|(program, _, _)| *program))
+        .chain(["curl", "htpasswd"])
         .find(|program| program.eq_ignore_ascii_case(name))
         .unwrap_or(name)
 }
@@ -635,6 +710,68 @@ fn short_password_flag(program: &str) -> Option<&'static str> {
         .iter()
         .find(|(name, _)| *name == program)
         .map(|(_, flag)| *flag)
+}
+
+/// The tool of [`TOOL_PASSWORD_OPTIONS`] `program` (a basename) is, if any.
+fn tool_named(program: &str) -> Option<&'static str> {
+    TOOL_PASSWORD_OPTIONS
+        .iter()
+        .find(|(tool, _, _)| *tool == program)
+        .map(|(tool, _, _)| *tool)
+}
+
+/// The password option of `tool` that `word` is, ends or starts, where it
+/// holds the password, and where in `word` a value glued to it starts: an
+/// option itself (`-w`, `-passin`), a cluster ending with one of its letters
+/// (`-xw`, `-NU`, the next word is the value), or that letter followed by the
+/// value (`-wpw`, `-xwpw`, `-NUuser%pw`, 7z's `-ppw`). An exact option first.
+fn tool_option(tool: &str, word: &str) -> Option<(&'static str, Holds, Option<usize>)> {
+    let options = || {
+        TOOL_PASSWORD_OPTIONS
+            .iter()
+            .filter(move |(name, _, _)| *name == tool)
+            .map(|(_, flag, holds)| (*flag, *holds))
+    };
+    if let Some((flag, holds)) =
+        options().find(|(flag, holds)| *flag == word && *holds != Holds::Glued)
+    {
+        return Some((flag, holds, None));
+    }
+    let letters = word
+        .strip_prefix('-')
+        .filter(|letters| !letters.starts_with('-'))?;
+    for (index, letter) in letters.char_indices() {
+        let rest = index + 1 + letter.len_utf8();
+        let found = options().find(|(flag, holds)| {
+            flag.len() == 2
+                && flag[1..].starts_with(letter)
+                && match holds {
+                    Holds::Value | Holds::Separator(_) => true,
+                    // 7z's switches are words of their own.
+                    Holds::Glued => index == 0,
+                    _ => false,
+                }
+        });
+        // A glued-only option never takes the next word: its value starts
+        // here, maybe empty (`-p"p w"` in the coarse reader, `-p` alone).
+        if let Some((flag, holds)) = found {
+            let glued = rest < word.len() || holds == Holds::Glued;
+            return Some((flag, holds, glued.then_some(rest)));
+        }
+        // A non-password option taking a value consumes the rest of the
+        // word. In particular there is no -p in mongodump's -hprod.
+        let takes_value = match tool {
+            "zip" => "binstx".contains(letter),
+            "unzip" => letter == 'd',
+            name if name.starts_with("mongo") => "hducqof".contains(letter),
+            name if name.starts_with("ldap") => "HDYhpbEfyOXRz".contains(letter),
+            _ => false,
+        };
+        if takes_value || !letter.is_ascii_alphanumeric() {
+            return None;
+        }
+    }
+    None
 }
 
 /// `$TOKEN` or `${TOKEN}`: an environment variable read at run time.
@@ -739,6 +876,246 @@ fn takes_no_value(name: &str) -> bool {
     name.to_ascii_lowercase().contains("stdin") || name.starts_with("--no-")
 }
 
+/// Track command positions separately from the conservative scan for legacy
+/// flags. An image, a host or an option's value can itself be called "mongo".
+#[derive(Clone, Copy, Default)]
+enum CommandPosition {
+    #[default]
+    Start,
+    Wrapper(&'static str),
+    Container {
+        kubectl: bool,
+        action: bool,
+        value: Option<bool>,
+        entry: Option<&'static str>,
+    },
+    Value(&'static str),
+    Shell,
+    Script,
+    Find,
+    Arguments,
+    Legacy(&'static str),
+    Tool(&'static str),
+}
+
+impl CommandPosition {
+    fn tool(self) -> Option<&'static str> {
+        match self {
+            Self::Tool(tool) => Some(tool),
+            _ => None,
+        }
+    }
+
+    /// Return true only at the start of htpasswd's arguments.
+    fn read(&mut self, word: &str) -> bool {
+        let mut arm = false;
+        match self {
+            Self::Arguments | Self::Legacy(_) | Self::Tool(_) => return false,
+            Self::Find => {
+                if matches!(word, "-exec" | "-execdir" | "-ok" | "-okdir") {
+                    *self = Self::Start;
+                }
+                return false;
+            }
+            Self::Shell => {
+                if word.starts_with('-') && word.ends_with('c') {
+                    *self = Self::Script;
+                }
+                return false;
+            }
+            Self::Container {
+                kubectl,
+                action,
+                value,
+                entry,
+            } => {
+                if let Some(is_entry) = value.take() {
+                    if is_entry {
+                        *entry = Self::entry(word);
+                    }
+                } else if *kubectl && word == "--" {
+                    *self = Self::Start;
+                } else if let Some(value) = word.strip_prefix("--entrypoint=") {
+                    *entry = Self::entry(value);
+                } else if word.starts_with('-') {
+                    if CONTAINER_VALUE_OPTIONS.contains(&word)
+                        || matches!(
+                            word,
+                            "-h" | "-H"
+                                | "-l"
+                                | "--pull"
+                                | "--ipc"
+                                | "--link"
+                                | "--log-level"
+                                | "--project-directory"
+                                | "--ansi"
+                                | "--progress"
+                        )
+                    {
+                        *value = Some(word == "--entrypoint");
+                    }
+                } else if !*action {
+                    *action = matches!(word, "exec" | "run" | "create");
+                } else if !*kubectl {
+                    // After the image (run) or container name (exec).
+                    *self = match *entry {
+                        Some("htpasswd") => {
+                            arm = true;
+                            Self::Arguments
+                        }
+                        Some(tool) => Self::Tool(tool),
+                        None => Self::Start,
+                    };
+                }
+                return arm;
+            }
+            Self::Value(wrapper) => {
+                *self = Self::Wrapper(wrapper);
+                return false;
+            }
+            Self::Wrapper(wrapper) if word.starts_with('-') => {
+                let takes_value = match *wrapper {
+                    "sudo" | "doas" => matches!(
+                        word,
+                        "-u" | "-g" | "-h" | "-p" | "-C" | "-D" | "-R" | "--user" | "--group"
+                    ),
+                    "ssh" => matches!(
+                        word,
+                        "-p" | "-i" | "-l" | "-o" | "-F" | "-J" | "-L" | "-R" | "-D" | "-b"
+                    ),
+                    "sshpass" => matches!(word, "-p" | "-f" | "-d"),
+                    "env" => matches!(word, "-u" | "--unset" | "-C" | "--chdir"),
+                    "timeout" => matches!(word, "-s" | "--signal" | "-k" | "--kill-after"),
+                    "time" => matches!(word, "-f" | "-o" | "--format" | "--output"),
+                    "xargs" => matches!(word, "-n" | "-I" | "-P" | "-L" | "-s" | "-d" | "-a"),
+                    _ => matches!(word, "-n" | "--interval" | "--adjustment" | "-c" | "-p"),
+                };
+                if takes_value {
+                    *self = Self::Value(wrapper);
+                }
+                return false;
+            }
+            Self::Wrapper("ssh" | "timeout") => {
+                *self = if matches!(self, Self::Wrapper("ssh")) {
+                    Self::Script
+                } else {
+                    Self::Start
+                };
+                return false;
+            }
+            Self::Start | Self::Script | Self::Wrapper(_) => {}
+        }
+        if word.is_empty()
+            || word.contains('=')
+            || matches!(
+                word,
+                "!" | "$"
+                    | "-"
+                    | ">"
+                    | "{"
+                    | "if"
+                    | "do"
+                    | "then"
+                    | "else"
+                    | "while"
+                    | "which"
+                    | "command"
+                    | "exec"
+            )
+        {
+            return false;
+        }
+        let name = basename(word.trim_start_matches("$("));
+        *self = if let Some(tool) = tool_named(name) {
+            Self::Tool(tool)
+        } else if let Some(wrapper) = WRAPPERS
+            .iter()
+            .copied()
+            .chain(["ssh", "sshpass"])
+            .find(|w| *w == name)
+        {
+            Self::Wrapper(wrapper)
+        } else if CONTAINER_PROGRAMS.contains(&name) {
+            Self::Container {
+                kubectl: name == "kubectl",
+                action: false,
+                value: None,
+                entry: None,
+            }
+        } else if let Some(flag) = short_password_flag(name) {
+            Self::Legacy(flag)
+        } else {
+            match name {
+                "htpasswd" => {
+                    arm = true;
+                    Self::Arguments
+                }
+                "bash" | "sh" | "zsh" | "dash" | "ksh" => Self::Shell,
+                "find" => Self::Find,
+                // Shell prompts, list markers and common log introductions.
+                _ if matches!(self, Self::Start)
+                    && (word.ends_with([':', '.'])
+                        || matches!(
+                            name,
+                            "echo" | "Run" | "run" | "Use" | "use" | "I" | "ran"
+                        )) =>
+                {
+                    Self::Start
+                }
+                _ => Self::Arguments,
+            }
+        };
+        arm
+    }
+
+    fn entry(value: &str) -> Option<&'static str> {
+        match basename(value) {
+            "htpasswd" => Some("htpasswd"),
+            name => tool_named(name),
+        }
+    }
+}
+
+/// A quoted shell or ssh script has its own quote rules. Only the &&
+/// separates commands in sh -c 'openssl enc -in "a;b" -k pw && ps -p 1234'.
+/// Visit disjoint spans once and keep the original quotes for value parsing.
+fn operator_quotes(text: &str) -> Vec<bool> {
+    let mut quoted = quoted_bytes(text);
+    if !text.contains([';', '&', '|', '\n']) || !text.contains(['\'', '"']) {
+        return quoted;
+    }
+    let mut command = CommandPosition::Start;
+    let mut end = 0;
+    for raw in text.split_whitespace() {
+        let start = raw.as_ptr() as usize - text.as_ptr() as usize;
+        if start < end {
+            continue;
+        }
+        if matches!(
+            command,
+            CommandPosition::Script | CommandPosition::Wrapper("watch")
+        ) && raw.starts_with(['\'', '"'])
+            && !quoted[start]
+        {
+            let from = start + 1;
+            end = from + quoted[from..].iter().take_while(|&&q| q).count();
+            quoted[from..end].copy_from_slice(&quoted_bytes(&text[from..end]));
+            command = CommandPosition::Arguments;
+        } else if let Some(tail) = unquoted_tail(raw, &quoted[start..]) {
+            command = CommandPosition::Start;
+            command.read(tail.trim_matches(WORD_EDGES));
+        } else {
+            command.read(raw.trim_matches(WORD_EDGES));
+        }
+    }
+    quoted
+}
+
+// File descriptor redirection (2>&1) stays in the same command.
+fn command_operator(text: &str, index: usize, c: char) -> bool {
+    matches!(c, ';' | '|' | '\n') || (c == '&' && !text[..index].ends_with(['>', '<']))
+}
+
 /// The password options a command line has armed so far: once a password
 /// program (`mysql`, `sshpass`, as the basename of any word) or a registry
 /// `login` has appeared, its short option takes a password wherever it comes,
@@ -747,6 +1124,7 @@ fn takes_no_value(name: &str) -> bool {
 #[derive(Clone, Default)]
 struct Programs {
     flags: Vec<&'static str>,
+    command: CommandPosition,
     /// The last known program word read (a basename, or `login`).
     nearest: Option<String>,
     /// The last word read as a program, known or not (a basename).
@@ -816,6 +1194,7 @@ impl Programs {
     fn new(program: Option<&str>) -> Self {
         let mut programs = Programs::default();
         if let Some(program) = program {
+            programs.command.read(program);
             programs.read(program);
         }
         programs
@@ -829,7 +1208,9 @@ impl Programs {
             short_password_flag(word)
         };
         let program = basename(word);
-        if flag.is_some() || PORT_PROGRAMS.contains(&program) {
+        let tool = tool_named(program);
+        if flag.is_some() || tool.is_some() || PORT_PROGRAMS.contains(&program) || program == "curl"
+        {
             self.nearest = Some(program.to_owned());
         }
         if let Some(flag) = flag.filter(|flag| !self.flags.contains(flag)) {
@@ -958,29 +1339,67 @@ impl Programs {
         self.container
     }
 
-    /// `name` is an armed password option.
-    fn armed(&self, name: &str) -> bool {
-        self.flags.contains(&name)
+    /// The armed password option `name` is, and whether it is the current
+    /// tool's: the tool's own (`-w`) or a cluster ending with it (`-xw`) first.
+    fn armed(&self, name: &str) -> Option<(&'static str, bool)> {
+        let tool = self
+            .command
+            .tool()
+            .and_then(|tool| tool_option(tool, name))
+            .filter(|(_, holds, glued)| {
+                glued.is_none() && matches!(holds, Holds::Value | Holds::Word)
+            })
+            .map(|(flag, _, _)| (flag, true));
+        tool.or_else(|| {
+            self.flags
+                .iter()
+                .find(|flag| **flag == name)
+                .map(|flag| (*flag, false))
+        })
     }
 
-    /// `-pSECRET`: an armed option and the value glued to it.
-    fn glued<'a>(&self, word: &'a str) -> Option<(&'static str, &'a str)> {
+    /// `-pSECRET`: an armed option, the value glued to it, and whether it is
+    /// the current tool's (`-wpw`, `-xwpw`, 7z's `-ppw`).
+    fn glued<'a>(&self, word: &'a str) -> Option<(&'static str, bool, &'a str)> {
         if word.starts_with("--") {
             return None;
         }
-        self.flags.iter().find_map(|flag| {
-            word.strip_prefix(flag)
-                .filter(|glued| !glued.is_empty())
-                .map(|glued| (*flag, glued))
+        let tool = self
+            .command
+            .tool()
+            .and_then(|tool| tool_option(tool, word))
+            .filter(|(_, holds, _)| matches!(holds, Holds::Value | Holds::Glued))
+            .and_then(|(flag, _, at)| Some((flag, true, &word[at?..])));
+        tool.or_else(|| {
+            self.flags.iter().find_map(|flag| {
+                word.strip_prefix(flag)
+                    .filter(|glued| !glued.is_empty())
+                    .map(|glued| (*flag, false, glued))
+            })
         })
+    }
+
+    /// The current tool's option `name` is or ends that holds its password
+    /// inside its value (`-passin pass:pw`, `-U user%pw`), and where it does.
+    fn inner(&self, name: &str) -> Option<Holds> {
+        self.command
+            .tool()
+            .and_then(|tool| tool_option(tool, name))
+            .filter(|(_, holds, glued)| {
+                glued.is_none() && matches!(holds, Holds::Prefix(_) | Holds::Separator(_))
+            })
+            .map(|(_, holds, _)| holds)
     }
 
     /// Whether `value`, handed to the armed option `flag`, is a password. The
     /// nearest known program before it decides: a password program's or a
     /// `login`'s is one whatever it looks like (`mysql -p12345`), a port
     /// program's is a port when shaped like one (`psql -p 5432`). Otherwise
-    /// any but a port is.
+    /// any but a port is. A tool's option ([`Programs::armed`]) always is.
     fn password(&self, flag: &str, value: &str) -> bool {
+        if matches!(self.command, CommandPosition::Legacy(active) if active == flag) {
+            return true;
+        }
         match self.nearest.as_deref() {
             Some(program)
                 if short_password_flag(program) == Some(flag)
@@ -988,13 +1407,10 @@ impl Programs {
             {
                 true
             }
-            _ => self.armed(flag) && !port(value),
+            _ => self.flags.contains(&flag) && !port(value),
         }
     }
 }
-
-/// The short options a password program or a `login` takes a password with.
-const PASSWORD_OPTIONS: &[&str] = &["-p", "-a"];
 
 /// A port, never a password: `5432`, `3306:3306`, `127.0.0.1:8080:80/tcp`.
 /// A number above 65535 is no port.
@@ -1970,13 +2386,13 @@ fn word_values(marked: &str, armed: Programs, strict: bool, free_text: bool) -> 
     // r15: once a substitution reads ambiguously, nothing closes any more.
     let mut frozen = false;
     // r17: an operator inside quotes is text (`-H "X: a | b"`).
-    let quoted = quoted_bytes(marked);
+    let quoted = operator_quotes(marked);
     let commands: std::cell::OnceCell<Vec<bool>> = std::cell::OnceCell::new();
     let command_at = |at: usize| !free_text || commands.get_or_init(|| command_bytes(marked))[at];
     for (index, &(raw, word, at)) in words.iter().enumerate() {
         let start = raw.as_ptr() as usize - marked.as_ptr() as usize;
-        // `a && b`, `a; b`, `a | b`: a new command, with options of its own.
-        if matches!(raw, "&&" | "||" | "|" | ";") && !quoted[start] {
+        // `a && b`, `a; b`, `a | b`, `a & b`: a new command, with options of its own.
+        if matches!(raw, "&&" | "||" | "|" | ";" | "&") && !quoted[start] {
             programs = Programs::new(None);
             option_value = false;
             continue;
@@ -2031,13 +2447,20 @@ fn word_values(marked: &str, armed: Programs, strict: bool, free_text: bool) -> 
         let literal = |value: &str| literal_value(value, strict);
         let inline_value = inline.is_some();
         let hit = if word.starts_with('-') {
-            let short_value = if programs.armed(name) {
-                value.clone().map(|(value, range)| (name, value, range))
+            let short_value = if let Some((flag, tool)) = programs.armed(name) {
+                value
+                    .clone()
+                    .map(|(value, range)| (flag, tool, value, range))
             } else {
-                programs.glued(word).map(|(flag, glued)| {
+                programs.glued(word).map(|(flag, tool, glued)| {
                     // r17: `-p'pw'`, the quote is the shell's.
                     let glued = glued.trim_start_matches(['"', '\'']);
-                    (flag, glued, at + word.len() - glued.len()..at + word.len())
+                    (
+                        flag,
+                        tool,
+                        glued,
+                        at + word.len() - glued.len()..at + word.len(),
+                    )
                 })
             };
             if secret_name(name)
@@ -2047,9 +2470,14 @@ fn word_values(marked: &str, armed: Programs, strict: bool, free_text: bool) -> 
                 })
             {
                 value.map(|(_, range)| range)
-            } else if let Some((_, _, range)) = short_value
-                .filter(|(flag, value, _)| literal(value) && programs.password(flag, value))
-            {
+            } else if let Some((_, _, _, range)) = short_value.filter(|(flag, tool, value, _)| {
+                // r23: a tool's option takes a password whatever its shape.
+                literal(value)
+                    && match tool {
+                        true => value.chars().any(char::is_alphanumeric),
+                        false => programs.password(flag, value),
+                    }
+            }) {
                 Some(range)
             } else if (matches!(name, "-u" | "--user") || user_field(name))
                 && value.as_ref().is_some_and(|(value, _)| {
@@ -2133,6 +2561,7 @@ fn word_values(marked: &str, armed: Programs, strict: bool, free_text: bool) -> 
         if !option_value {
             programs.option(name);
         }
+        programs.command.read(word);
         if programs.reads(word, option_value) {
             programs.read(word);
         }
@@ -2146,11 +2575,10 @@ fn word_values(marked: &str, armed: Programs, strict: bool, free_text: bool) -> 
         );
         if ends_command {
             programs = Programs::new(None);
-        } else if let Some(tail) = unquoted_tail(raw, &quoted[start..])
-            .filter(|_| in_container || programs.container().is_some())
-        {
+        } else if let Some(tail) = unquoted_tail(raw, &quoted[start..]) {
             // `-e A=1&&curl -u …`, `-e "A=1"&&curl`, `$(echo a)&&curl` (its close
-            // resumed the container): the operator starts a new command.
+            // resumed the container), r23 `-nodes&&curl -k`: the operator
+            // starts a new command.
             programs = Programs::new(program_word(tail.trim_matches(WORD_EDGES)));
             option_value = false;
         }
@@ -2400,7 +2828,7 @@ fn starts_with_a_program(line: &str) -> bool {
 /// in an earlier word).
 fn unquoted_tail<'a>(raw: &'a str, quoted: &[bool]) -> Option<&'a str> {
     raw.char_indices()
-        .rfind(|&(index, c)| matches!(c, ';' | '&' | '|') && !quoted[index])
+        .rfind(|&(index, c)| command_operator(raw, index, c) && !quoted[index])
         .map(|(index, _)| &raw[index + 1..])
 }
 
@@ -2498,7 +2926,9 @@ fn quote_reading(text: &str, prose: bool, mut closes: Option<&mut Vec<bool>>) ->
 /// ([`credential_values`]), in any position.
 fn names_credential_program(text: &str) -> bool {
     program_names(text).any(|program| {
-        program == "curl" || program == "login" || short_password_flag(program).is_some()
+        matches!(program, "curl" | "login" | "htpasswd")
+            || short_password_flag(program).is_some()
+            || tool_named(program).is_some()
     })
 }
 
@@ -2521,7 +2951,7 @@ fn fragments(marked: &str) -> Vec<(Range<usize>, bool)> {
     let split = |c: char| {
         c.is_whitespace() || matches!(c, '"' | '\'' | ';' | '&' | '|' | '(' | ')' | '`' | '\\')
     };
-    let quoted = quoted_bytes(marked);
+    let quoted = operator_quotes(marked);
     let (mut pieces, mut start, mut operator) = (Vec::new(), None, false);
     for (index, c) in marked.char_indices() {
         if split(c) {
@@ -2529,7 +2959,7 @@ fn fragments(marked: &str) -> Vec<(Range<usize>, bool)> {
                 pieces.push((from..index, operator));
                 operator = false;
             }
-            operator |= !quoted[index] && matches!(c, ';' | '&' | '|' | '\n');
+            operator |= !quoted[index] && command_operator(marked, index, c);
         } else if start.is_none() {
             start = Some(index);
         }
@@ -2547,6 +2977,17 @@ fn fragments(marked: &str) -> Vec<(Range<usize>, bool)> {
 /// a password option's value is no port or path here (`--name mysql -p
 /// 3306:3306`), and an operator ends what an option takes.
 fn credential_values(marked: &str, armed: &Programs, strict: bool) -> Vec<Range<usize>> {
+    credential_values_reading(marked, armed, strict, true)
+}
+
+/// [`credential_values`]; `operands`: htpasswd's operands too (an argv reads
+/// them on its own elements, r23).
+fn credential_values_reading(
+    marked: &str,
+    armed: &Programs,
+    strict: bool,
+    operands: bool,
+) -> Vec<Range<usize>> {
     let pieces = fragments(marked);
     let quoted = quoted_bytes(marked);
     let (mut curl, mut flags) = (armed.curl, armed.flags.clone());
@@ -2555,6 +2996,8 @@ fn credential_values(marked: &str, armed: &Programs, strict: bool) -> Vec<Range<
     // r17: `login` is a registry's only after docker, npm and the like in its
     // own command, not after `run` (`Please login -p first.`, `npm run login`).
     let mut login_host = false;
+    let mut command = armed.command;
+    let mut htpasswd = Htpasswd::default();
     // r19: a letter or a digit in any script (`管理:秘密`, `é:€`).
     let user = |value: &str| {
         value.chars().any(char::is_alphanumeric)
@@ -2577,6 +3020,9 @@ fn credential_values(marked: &str, armed: &Programs, strict: bool) -> Vec<Range<
         let fragment = &marked[piece.clone()];
         in_curl &= !operator;
         login_host &= !operator;
+        if *operator {
+            (command, htpasswd) = (CommandPosition::default(), Htpasswd::default());
+        }
         // The next fragment holding a letter or a digit, before any operator.
         let next = || {
             pieces[index + 1..]
@@ -2642,6 +3088,36 @@ fn credential_values(marked: &str, armed: &Programs, strict: bool) -> Vec<Range<
                 _ => {}
             }
         }
+        // The argv reader handles these on exact elements. Flattening
+        // them would lose operators inside a shell's script argument.
+        if operands {
+            if let Some(tool) = command.tool() {
+                found.extend(tool_password(marked, &quoted, piece, tool, next, |value| {
+                    value.chars().any(char::is_alphanumeric) && literal_value(value, strict)
+                }));
+            }
+            found.extend(htpasswd.read(marked, &quoted, piece, strict));
+            // The coarse split also separates backslashes and blanks in
+            // executable paths. Read a quoted program as one word.
+            let executable = if matches!(command, CommandPosition::Start)
+                && piece.start > 0
+                && !quoted[piece.start - 1]
+                && marked[..piece.start].ends_with(['\'', '"'])
+            {
+                let range = value_word(marked, &quoted, piece.clone(), piece.start - 1);
+                let path = &marked[range];
+                if path.contains(['/', '\\']) {
+                    path
+                } else {
+                    fragment
+                }
+            } else {
+                fragment
+            };
+            if command.read(executable) {
+                htpasswd.arm();
+            }
+        }
         for program in program_names(fragment) {
             curl |= program == "curl";
             in_curl |= program == "curl";
@@ -2658,6 +3134,200 @@ fn credential_values(marked: &str, armed: &Programs, strict: bool) -> Vec<Range<
         }
     }
     found
+}
+
+/// r23 — the password a fragment of the coarse reader hands an option of the
+/// command's tool ([`TOOL_PASSWORD_OPTIONS`]), if any: a whole value as `value`
+/// judges it, a prefixed or separated one whatever its shape.
+fn tool_password(
+    marked: &str,
+    quoted: &[bool],
+    piece: &Range<usize>,
+    tool: &str,
+    next: impl FnOnce() -> Option<Range<usize>>,
+    value: impl Fn(&str) -> bool,
+) -> Option<Range<usize>> {
+    let fragment = &marked[piece.clone()];
+    let (name, inline) = match fragment.split_once('=') {
+        Some((name, _)) if fragment.starts_with('-') => (name, true),
+        _ => (fragment, false),
+    };
+    let (holds, start) = match tool_option(tool, name) {
+        Some((_, holds, None)) if inline => (holds, piece.start + name.len() + 1),
+        // `-P "" out.zip`: an empty value, not the next word.
+        Some((_, _, None)) if empty_quotes(&marked[piece.end..]) => return None,
+        Some((_, holds, None)) => (holds, next()?.start),
+        _ => match tool_option(tool, fragment)? {
+            (_, holds, Some(at)) => (holds, piece.start + at),
+            _ => return None,
+        },
+    };
+    let range = opening_word(marked, quoted, start, piece.end);
+    let text = &marked[range.clone()];
+    let from = match holds {
+        Holds::Value | Holds::Word | Holds::Glued => {
+            return value(&unquoted(text)).then_some(range);
+        }
+        Holds::Prefix(prefix) => text
+            .strip_prefix(prefix)
+            .map(|_| range.start + prefix.len())?,
+        Holds::Separator(separator) => range.start + text.find(separator)? + separator.len_utf8(),
+    };
+    // `user%"p w"`, `pass:'p w'`: the quote is the password's.
+    let secret = match marked[from..].starts_with(['"', '\'']) {
+        true => opening_word(marked, quoted, from, from),
+        false => from..range.end,
+    };
+    literal_value(&unquoted(&marked[secret.clone()]), true).then_some(secret)
+}
+
+/// Whether `rest` opens with an empty quoted word (`""`, `''`) after blanks.
+fn empty_quotes(rest: &str) -> bool {
+    let rest = rest.trim_start_matches([' ', '\t']);
+    (rest.starts_with("\"\"") || rest.starts_with("''"))
+        && rest[2..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || matches!(c, ';' | '&' | '|'))
+}
+
+/// [`value_word`] from `start`, where a quote opening the value right after
+/// `=`, `pass:` or `%` (`--user="a%b"`, `pass:'p w'`) is the value's own,
+/// inside an enclosing string too (`bash -c '… -U a%"p w"'`).
+fn opening_word(marked: &str, quoted: &[bool], start: usize, option_end: usize) -> Range<usize> {
+    match marked[start..].starts_with(['"', '\'']) {
+        true => value_word(marked, quoted, start + 1..start + 1, start),
+        false => value_word(marked, quoted, start..start, option_end),
+    }
+}
+
+/// `text` without the shell's quotes and escapes, as a value is judged.
+fn unquoted(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '\\'))
+        .collect()
+}
+
+/// r23 — whether an argument, the value of an option holding its password
+/// after a prefix or a separator (`pass:pw`, `user%pw`), holds one.
+fn inner_password(holds: Holds, value: &str) -> bool {
+    let secret = match holds {
+        Holds::Prefix(prefix) => value.strip_prefix(prefix),
+        Holds::Separator(separator) => value.split_once(separator).map(|(_, secret)| secret),
+        _ => None,
+    };
+    secret.is_some_and(|secret| literal_value(&unquoted(secret), true))
+}
+
+/// htpasswd's option letters (2.4), and those taking the next word (`-C 12`).
+const HTPASSWD_OPTIONS: &str = "cnm25BbCrdspDvi";
+
+/// KT-2417: a reading of htpasswd's options and operands. In batch
+/// mode (`-b`) the password is the last operand, after the file and the user
+/// (the user alone with `-n`).
+#[derive(Clone, Copy, Default, PartialEq)]
+struct HtpasswdReading {
+    batch: bool,
+    no_file: bool,
+    operands: u8,
+    /// An operand or `--` ended the options.
+    options_done: bool,
+    /// A cluster ended with `-C` or `-r`: the next word is its number.
+    option_value: bool,
+}
+
+impl HtpasswdReading {
+    /// Reads a cluster of options (without its `-`).
+    fn options(&mut self, cluster: &str) {
+        for (index, option) in cluster.char_indices() {
+            match option {
+                'b' => self.batch = true,
+                'n' => self.no_file = true,
+                // `-C 12` or `-C12`: the next word or the rest of the cluster.
+                'C' | 'r' => {
+                    self.option_value = index + 1 == cluster.len();
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The operand that is the password.
+    fn last(&self) -> u8 {
+        if self.no_file {
+            2
+        } else {
+            3
+        }
+    }
+}
+
+/// Start counting at the command or at the image following an explicit
+/// entrypoint. A later operand can itself be named htpasswd or look like -b.
+#[derive(Default)]
+struct Htpasswd {
+    reading: Option<HtpasswdReading>,
+    word_end: usize,
+}
+
+impl Htpasswd {
+    fn arm(&mut self) {
+        self.reading = Some(HtpasswdReading::default());
+    }
+
+    fn word(&mut self, word: &str) -> bool {
+        let Some(reading) = &mut self.reading else {
+            return false;
+        };
+        if std::mem::take(&mut reading.option_value) {
+            return false;
+        }
+        if !reading.options_done {
+            if word == "--" {
+                reading.options_done = true;
+                return false;
+            }
+            if let Some(cluster) = word.strip_prefix('-') {
+                // Preserve an ASCII batch flag even with a non-ASCII suffix.
+                let cluster = cluster
+                    .split_once(|c: char| !c.is_ascii())
+                    .map_or(cluster, |(prefix, _)| prefix);
+                let (letters, number) = cluster.split_once(['C', 'r']).unwrap_or((cluster, ""));
+                if !cluster.is_empty()
+                    && letters.chars().all(|c| HTPASSWD_OPTIONS.contains(c))
+                    && number.bytes().all(|c| c.is_ascii_digit())
+                {
+                    reading.options(cluster);
+                    return false;
+                }
+            }
+        }
+        reading.options_done = true;
+        reading.operands = reading.operands.saturating_add(1);
+        reading.batch && reading.operands == reading.last()
+    }
+
+    /// Reads the coarse reader's fragment at `piece`: the password, when it
+    /// starts a word a reading takes for one.
+    fn read(
+        &mut self,
+        marked: &str,
+        quoted: &[bool],
+        piece: &Range<usize>,
+        strict: bool,
+    ) -> Option<Range<usize>> {
+        if self.reading.is_none() || piece.start < self.word_end {
+            return None;
+        }
+        let word = value_word(marked, quoted, piece.clone(), piece.start);
+        self.word_end = word.end;
+        let text = unquoted(&marked[word.clone()]);
+        (self.word(&text)
+            && text.chars().any(char::is_alphanumeric)
+            && literal_value(&text, strict))
+        .then_some(word)
+    }
 }
 
 /// The programs whose `login` subcommand takes a password option.
@@ -3434,11 +4104,16 @@ impl Scope<'_> {
                 // (`-d "{⏎}" -E c.pem:pw`); r21: its words still read (fail closed).
                 let marked = mark_references(arg);
                 line.push_str(&marked.replace(['\n', '\r', ';', '&', '|'], " "));
+                // `-P ""`: an empty value, not the next argument.
+                if marked.is_empty() {
+                    line.push_str("''");
+                }
             }
             spans.push(start..line.len());
             line.push(' ');
         }
-        let mut values = credential_values(&line, &Programs::default(), true);
+        // r23: htpasswd's operands are its elements (`-b "/a b/.htpasswd" alice pw`).
+        let mut values = credential_values_reading(&line, &Programs::default(), true, false);
         values.sort_by_key(|value| value.start);
         // Rule A: the argv is one container (R4: `printf "%s\n" BEGIN … END`).
         let tree = JsonTree::from_value(&Value::Array(args.to_vec()));
@@ -3454,14 +4129,22 @@ impl Scope<'_> {
         }
         let mut programs = Programs::new(program);
         let mut option_value = false;
+        // Count htpasswd operands over the original elements, one word each.
+        let mut htpasswd = Htpasswd::default();
+        if program.is_some_and(|program| basename(program) == "htpasswd") {
+            htpasswd.arm();
+        }
         // The secret option the previous argument was, if any.
         let (mut after_secret_flag, mut after_password_option) = (None::<String>, None);
+        // r23: the tool option holding its password inside the next argument.
+        let mut after_inner_option = None::<Holds>;
         // The user option the previous argument was, and whether it was `-H`.
         let (mut after_user_flag, mut after_header_flag) = (None::<String>, false);
         for (index, arg) in args.iter_mut().enumerate() {
             let Value::String(arg) = arg else {
                 (after_secret_flag, after_password_option) = (None, None);
                 (after_user_flag, after_header_flag) = (None, false);
+                after_inner_option = None;
                 continue;
             };
             let marked = mark_references(arg);
@@ -3470,7 +4153,13 @@ impl Scope<'_> {
                 && (after_secret_flag
                     .as_deref()
                     .is_some_and(|flag| !working_directory(flag, &marked))
-                    || after_password_option.is_some_and(|flag| programs.password(flag, &marked)));
+                    || after_password_option
+                        .is_some_and(|(flag, tool)| tool || programs.password(flag, &marked)));
+            let inner_value =
+                after_inner_option.is_some_and(|holds| inner_password(holds, &marked));
+            let operand = htpasswd.word(&marked)
+                && marked.chars().any(char::is_alphanumeric)
+                && literal_value(&marked, true);
             let container = programs.container();
             let user_value = after_user_flag
                 .as_deref()
@@ -3485,10 +4174,27 @@ impl Scope<'_> {
             };
             let option = name.starts_with('-') && value.is_none() && !takes_no_value(name);
             after_secret_flag = (option && secret_name(name)).then(|| name.to_owned());
-            after_password_option = PASSWORD_OPTIONS
-                .iter()
-                .copied()
-                .find(|flag| option && *flag == name && programs.armed(flag));
+            after_password_option = programs.armed(name).filter(|_| option);
+            after_inner_option = programs.inner(name).filter(|_| option);
+            // `--user=alice%pw`, `-Ualice%pw`: the value in the same argument.
+            // Look at the whole element before treating '=' or blanks as
+            // separators. Both are legal data in a glued password.
+            let inner_inline = value.is_some_and(|value| {
+                programs
+                    .inner(name)
+                    .is_some_and(|holds| inner_password(holds, value))
+            }) || programs
+                .command
+                .tool()
+                .and_then(|tool| tool_option(tool, &marked))
+                .and_then(|(_, holds, at)| Some((holds, &marked[at?..])))
+                .is_some_and(|(holds, value)| match holds {
+                    Holds::Separator(_) => inner_password(holds, value),
+                    Holds::Value | Holds::Glued => {
+                        value.chars().any(char::is_alphanumeric) && literal_value(value, true)
+                    }
+                    _ => false,
+                });
             let user_option =
                 matches!(name, "-u" | "--user") || (name.starts_with('-') && user_field(name));
             // curl's `-su` before its user, `-fsSuadmin:pw` with it.
@@ -3544,6 +4250,10 @@ impl Scope<'_> {
             if !option_value {
                 programs.option(name);
             }
+            let context = programs.clone();
+            if programs.command.read(&marked) {
+                htpasswd.arm();
+            }
             if programs.reads(name, option_value) {
                 programs.read(name);
             }
@@ -3552,13 +4262,16 @@ impl Scope<'_> {
                 continue;
             }
             if flag_value
+                || inner_value
+                || inner_inline
+                || operand
                 || user_value
                 || user_inline
                 || header_value
                 || header
                 || named
                 || suspicious(&shape)
-                || secret_flag_after(arg, programs.clone(), true)
+                || secret_flag_after(arg, context, true)
                 || self.keyed_json_secret(arg)
             {
                 self.mask(arg, join(prefix, &index.to_string()));
@@ -3710,6 +4423,77 @@ impl Scope<'_> {
             JsonScalar::Other => false,
         }
     }
+}
+
+/// A scope that records what it masks and keeps nothing else: the launch
+/// readers below ask only which fields it masked.
+fn reading_scope(found: &mut Vec<RedactedField>) -> Scope<'_> {
+    Scope {
+        kind: "launch",
+        resource_id: "",
+        name: "",
+        found,
+        repository: false,
+        references: false,
+    }
+}
+
+/// KT-2343 — which of a launch's `args` the export masks, read as the export
+/// reads an argv ([`Scope::args`]): `program` first, then every argument.
+pub fn secret_argv_positions(program: Option<&str>, args: &[String]) -> Vec<bool> {
+    let mut found = Vec::new();
+    let mut items: Vec<Value> = args.iter().cloned().map(Value::String).collect();
+    reading_scope(&mut found).args("", program, &mut items);
+    let mut secret = vec![false; args.len()];
+    for field in &found {
+        if let Some(flag) = field
+            .field
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| secret.get_mut(index))
+        {
+            *flag = true;
+        }
+    }
+    secret
+}
+
+/// KT-2343 — whether the export masks a launch's program, read as a command field.
+pub fn secret_command(command: &str) -> bool {
+    let mut found = Vec::new();
+    reading_scope(&mut found).command("", &mut command.to_owned());
+    !found.is_empty()
+}
+
+/// Parts the import preview masked a name on, matched anywhere in it.
+const LAUNCH_SECRET_PARTS: &[&str] = &[
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "passphrase",
+    "apikey",
+    "api-key",
+    "api_key",
+    "auth",
+    "bearer",
+    "credential",
+    "cookie",
+];
+
+/// KT-2343 — a launch argument's name (`--api-key`, `DB_PASS`, `X-Auth`) that
+/// the plugin masker takes for a secret's: [`secret_name`], a part of
+/// [`LAUNCH_SECRET_PARTS`], or a word ending in `key`, `pass`, `pwd` or `pw`.
+/// Wider than the export on purpose: over-masking costs a display only.
+pub fn launch_secret_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    secret_name(name)
+        || LAUNCH_SECRET_PARTS.iter().any(|part| lower.contains(part))
+        || name_words(name).iter().any(|word| {
+            ["key", "pass", "pwd", "pw"]
+                .iter()
+                .any(|end| word.ends_with(end))
+        })
 }
 
 /// Each leaf of a JSON value (not an object or an array), in the order

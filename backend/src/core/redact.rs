@@ -4045,6 +4045,18 @@ fn redact_for_audit_artifact_text(input: &str) -> (String, usize) {
 static URL_IN_TEXT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\bhttps?://[^\s"'<>`\\]+"#).expect("static URL regex"));
 
+/// Where a url's text starts after a valid `scheme://`, or 0.
+fn scheme_end(url: &str) -> usize {
+    url.find("://")
+        .filter(|end| {
+            url[..*end].starts_with(|c: char| c.is_ascii_alphabetic())
+                && url[..*end]
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        })
+        .map_or(0, |end| end + 3)
+}
+
 /// An endpoint for a `Debug` print (KT-2055, KT-2057): its userinfo, query and
 /// fragment masked. Endpoints are stored as typed (no URL check at save), so
 /// the text is read as written, not parsed. Only a leading `scheme://` is kept
@@ -4056,15 +4068,7 @@ static URL_IN_TEXT: LazyLock<Regex> =
 /// masked with it: a debug print may say less, never more.
 pub fn mask_endpoint_secrets(url: &str) -> std::borrow::Cow<'_, str> {
     const MASK: &str = "***";
-    let scheme_end = url
-        .find("://")
-        .filter(|end| {
-            url[..*end].starts_with(|c: char| c.is_ascii_alphabetic())
-                && url[..*end]
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-        })
-        .map_or(0, |end| end + 3);
+    let scheme_end = scheme_end(url);
     let query = url[scheme_end..].find(['?', '#']).map(|at| scheme_end + at);
     let userinfo_end = url.rfind('@');
     if userinfo_end.is_none() && query.is_none() {
@@ -4097,9 +4101,397 @@ pub fn mask_endpoint_secrets(url: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(masked)
 }
 
-/// Drops the query string and userinfo of every URL in `text`: both may
-/// carry a credential, and a diagnostic only needs the endpoint.
+/// A remote url git is never given: a leading `-` is read as an option, `ext::`
+/// runs a command. The private mirror and a clone refuse it.
+pub fn is_refused_remote_url(url: &str) -> bool {
+    let url = url.trim_start();
+    url.starts_with('-')
+        || url
+            .get(..5)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("ext::"))
+}
+
+/// What an error shows in place of a refused remote url.
+pub const REFUSED_REMOTE_URL: &str = "<refused remote url>";
+
+/// The longest remote url whose error is shown: past it the error is withheld.
+pub const REMOTE_URL_MAX: usize = 4096;
+
+/// What [`mask_remote_error`] gives for a remote url longer than [`REMOTE_URL_MAX`].
+pub const REMOTE_ERROR_WITHHELD: &str =
+    "git's message is withheld: the remote url is longer than 4096 bytes";
+
+/// The shortest run of an error masked for being in a remote url's secret text.
+const REMOTE_MATCH_MIN: usize = 4;
+
+/// KT-2280 — `error`, from git or the mirror about a remote, fit for one log line.
+/// `urls` are the remote's urls (as configured, as git resolved it): see
+/// [`mask_remote_values`], then [`redacted_log_line`].
+pub fn mask_remote_error(urls: &[&str], error: &str) -> String {
+    redacted_log_line(&mask_remote_values(urls, error))
+}
+
+/// [`mask_remote_error`] for an output shown as lines (`git push`): each line is
+/// redacted and folded on its own, and the newlines stay.
+pub fn mask_remote_output(urls: &[&str], output: &str) -> String {
+    mask_remote_values(urls, output)
+        .split('\n')
+        .map(redacted_log_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `text` with each of its runs of [`REMOTE_MATCH_MIN`] bytes or more that the secret
+/// text of `urls` holds ([`remote_url_secret_text`], ASCII case aside) masked. It is
+/// matched by value, not by a parse: whatever git, curl or ssh made of a url (cut at
+/// a `?`, without its scheme, split at an `@`, lowercased), a piece of a credential
+/// they print is in that text. A shorter piece is masked where the url puts it: each
+/// short needle, wherever it occurs whole.
+fn mask_remote_values(urls: &[&str], text: &str) -> String {
+    if urls.iter().any(|url| url.len() > REMOTE_URL_MAX) {
+        return REMOTE_ERROR_WITHHELD.to_string();
+    }
+    let (mut secret, mut needles) = (Vec::new(), Vec::new());
+    for url in urls {
+        let (forms, short) = remote_url_secret_text(url);
+        secret.extend(forms);
+        needles.extend(short);
+    }
+    needles.sort_unstable();
+    needles.dedup();
+    let lowered = text.to_ascii_lowercase();
+    let bytes = lowered.as_bytes();
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    // Called in the order of `start`, so overlapping or touching runs merge as they come.
+    let mut mark = |mut start: usize, mut end: usize| {
+        while !text.is_char_boundary(start) {
+            start -= 1;
+        }
+        while !text.is_char_boundary(end) {
+            end += 1;
+        }
+        match runs.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => runs.push((start, end)),
+        }
+    };
+    let mut automaton = SuffixAutomaton::new(&secret)
+        .shared_runs(bytes, REMOTE_MATCH_MIN)
+        .into_iter()
+        .peekable();
+    for start in 0..bytes.len() {
+        while let Some((from, end)) = automaton.next_if(|run| run.0 <= start) {
+            mark(from, end);
+        }
+        remote_match_work(needles.len());
+        for needle in &needles {
+            if bytes[start..].starts_with(needle.as_bytes()) {
+                mark(start, start + needle.len());
+            }
+        }
+    }
+    let mut masked = String::with_capacity(text.len());
+    let mut kept = 0;
+    for (start, end) in runs {
+        masked.push_str(&text[kept..start]);
+        masked.push_str("***");
+        kept = end;
+    }
+    masked.push_str(&text[kept..]);
+    masked
+}
+
+/// `text` for one log line: [`redact_stored_text`], then every control character
+/// folded, so a remote's multi-line message cannot forge log lines of its own.
+pub fn redacted_log_line(text: &str) -> String {
+    redact_stored_text(text)
+        .split(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The secret text of a remote `url`, ASCII lowercased: every reading of where a
+/// credential sits, since git, curl and ssh each read a malformed url their own way.
+/// After the scheme: up to and with the last `@` (the same before a `?` or `#` is a
+/// prefix of it), from the first `?`, from the first `#`, and each path segment holding
+/// an `@` or a `:`. A refused url is all secret. Each reading also comes percent-decoded
+/// (git decodes a credential once) and with `\` read as `/` (as curl does).
+///
+/// Returns the forms of [`REMOTE_MATCH_MIN`] bytes or more, and the short needles: a
+/// shorter refused url, `?…` (also without its fragment) or `#…`, and each short end of
+/// the userinfo with its `@`.
+fn remote_url_secret_text(url: &str) -> (Vec<String>, Vec<String>) {
+    let forms_of = |reading: &str| {
+        [
+            Some(reading.to_string()),
+            percent_decoded(reading),
+            Some(reading.replace('\\', "/")),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|form| form.to_ascii_lowercase())
+    };
+    let url = url.trim();
+    let mut readings: Vec<&str> = Vec::new();
+    let mut needles: Vec<String> = Vec::new();
+    if is_refused_remote_url(url) {
+        readings.push(url);
+        needles.push(url.to_ascii_lowercase());
+    } else {
+        let rest = &url[scheme_end(url)..];
+        // `git@` names ssh's public account, never a secret: its refusal keeps the line.
+        if let Some(at) = rest
+            .rfind('@')
+            .filter(|at| !rest[..=*at].eq_ignore_ascii_case("git@"))
+        {
+            let userinfo = without_public_username(&rest[..=at]);
+            readings.push(userinfo);
+            needles.extend(forms_of(userinfo).flat_map(|form| short_userinfo_ends(&form)));
+        }
+        for delimiter in ['?', '#'] {
+            if let Some(at) = rest.find(delimiter) {
+                readings.push(&rest[at..]);
+                let end = match delimiter {
+                    '?' => rest[at..].find('#').map_or(rest.len(), |hash| at + hash),
+                    _ => rest.len(),
+                };
+                // The delimiter alone holds nothing; a query is also printed without its
+                // fragment, as in the url curl sends.
+                needles.extend(
+                    [&rest[at..], &rest[at..end]]
+                        .into_iter()
+                        .flat_map(forms_of)
+                        .filter(|form| form.len() > 1),
+                );
+            }
+        }
+        readings.extend(rest.split(['/', '\\']).skip(1).filter(|segment| {
+            segment.contains(['@', ':'])
+                || percent_decoded(segment).is_some_and(|decoded| decoded.contains(['@', ':']))
+        }));
+    }
+    let mut forms: Vec<String> = readings
+        .into_iter()
+        .flat_map(forms_of)
+        .filter(|form| form.len() >= REMOTE_MATCH_MIN)
+        .collect();
+    forms.sort_unstable();
+    forms.dedup();
+    needles.retain(|needle| !needle.is_empty() && needle.len() <= REMOTE_MATCH_MIN);
+    (forms, needles)
+}
+
+/// Usernames a forge's token url names before the token: public, and made of words
+/// (`access`, `auth`, `token`) its own error messages hold.
+const PUBLIC_USERNAMES: [&str; 4] = [
+    "x-access-token",
+    "oauth2",
+    "x-token-auth",
+    "gitlab-ci-token",
+];
+
+/// `reading` without a public username and its `:` at its start, in any ASCII case,
+/// when the token's first piece, raw and percent-decoded, is long enough to be masked
+/// without that context.
+fn without_public_username(reading: &str) -> &str {
+    let first = |token: &str| {
+        token
+            .split([':', '@', '/', '\\', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .len()
+    };
+    PUBLIC_USERNAMES
+        .iter()
+        .find_map(|name| {
+            let token = reading.get(name.len()..)?.strip_prefix(':')?;
+            // Git decodes once before it cuts the host: `oauth2:ab%2Fx@` prints `oauth2:ab`.
+            let shortest = percent_decoded(token)
+                .map_or(first(token), |decoded| first(token).min(first(&decoded)));
+            (reading[..name.len()].eq_ignore_ascii_case(name) && shortest >= REMOTE_MATCH_MIN)
+                .then_some(token)
+        })
+        .unwrap_or(reading)
+}
+
+/// The ends of a userinfo `form` (`…@`) shorter than [`REMOTE_MATCH_MIN`] that start it
+/// or follow a `:`, `@` or `/`, each with its `@`: curl prints one alone (`ftp://ef@…`).
+fn short_userinfo_ends(form: &str) -> Vec<String> {
+    let Some(body) = form.strip_suffix('@') else {
+        return Vec::new();
+    };
+    (body.len().saturating_sub(REMOTE_MATCH_MIN - 1)..body.len())
+        .filter(|&start| start == 0 || matches!(body.as_bytes()[start - 1], b':' | b'@' | b'/'))
+        .map(|start| format!("{}@", &body[start..]))
+        .collect()
+}
+
+/// A suffix automaton of several texts, joined by a byte no `&str` holds so that no
+/// match spans two: which runs of another text are substrings of one of them, read
+/// in one scan (matching statistics), linear in the texts and in that text.
+struct SuffixAutomaton {
+    edges: Vec<Vec<(u8, u32)>>,
+    link: Vec<Option<u32>>,
+    len: Vec<u32>,
+}
+
+impl SuffixAutomaton {
+    const JOIN: u8 = 0xFF;
+
+    fn new(texts: &[String]) -> Self {
+        let mut automaton = Self {
+            edges: vec![Vec::new()],
+            link: vec![None],
+            len: vec![0],
+        };
+        let mut last = 0;
+        for (index, text) in texts.iter().enumerate() {
+            let join = (index > 0).then_some(Self::JOIN);
+            for byte in join.into_iter().chain(text.bytes()) {
+                last = automaton.extend(last, byte);
+            }
+        }
+        automaton
+    }
+
+    fn next(&self, state: usize, byte: u8) -> Option<usize> {
+        self.edges[state]
+            .iter()
+            .find(|(edge, _)| *edge == byte)
+            .map(|(_, to)| *to as usize)
+    }
+
+    fn add(&mut self, len: u32, edges: Vec<(u8, u32)>, link: Option<u32>) -> usize {
+        self.edges.push(edges);
+        self.link.push(link);
+        self.len.push(len);
+        self.len.len() - 1
+    }
+
+    /// The automaton of the text so far plus `byte`; `last` is the state of the whole
+    /// text so far, and the state of the longer text is returned.
+    fn extend(&mut self, last: usize, byte: u8) -> usize {
+        let current = self.add(self.len[last] + 1, Vec::new(), Some(0));
+        let mut at = Some(last);
+        let (from, next) = loop {
+            let Some(state) = at else {
+                return current;
+            };
+            remote_match_work(1);
+            if let Some(next) = self.next(state, byte) {
+                break (state, next);
+            }
+            self.edges[state].push((byte, current as u32));
+            at = self.link[state].map(|link| link as usize);
+        };
+        if self.len[from] + 1 == self.len[next] {
+            self.link[current] = Some(next as u32);
+            return current;
+        }
+        let (len, edges, link) = (
+            self.len[from] + 1,
+            self.edges[next].clone(),
+            self.link[next],
+        );
+        remote_match_work(edges.len());
+        let clone = self.add(len, edges, link) as u32;
+        let mut at = Some(from);
+        while let Some(state) = at {
+            let Some(edge) = self.edges[state]
+                .iter_mut()
+                .find(|(edge, to)| *edge == byte && *to as usize == next)
+            else {
+                break;
+            };
+            remote_match_work(1);
+            edge.1 = clone;
+            at = self.link[state].map(|link| link as usize);
+        }
+        self.link[next] = Some(clone);
+        self.link[current] = Some(clone);
+        current
+    }
+
+    /// The runs of `text`, `min` bytes or more, that one of the texts holds (ASCII
+    /// case aside), overlapping runs merged: at each byte, the longest such run
+    /// that ends there.
+    fn shared_runs(&self, text: &[u8], min: usize) -> Vec<(usize, usize)> {
+        let (mut state, mut matched) = (0, 0);
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for (index, byte) in text.iter().map(u8::to_ascii_lowercase).enumerate() {
+            remote_match_work(1);
+            loop {
+                if let Some(next) = self.next(state, byte) {
+                    (state, matched) = (next, matched + 1);
+                    break;
+                }
+                let Some(link) = self.link[state] else {
+                    matched = 0;
+                    break;
+                };
+                remote_match_work(1);
+                state = link as usize;
+                matched = self.len[state] as usize;
+            }
+            if matched >= min {
+                let (start, end) = (index + 1 - matched, index + 1);
+                match runs.last_mut() {
+                    Some(last) if start <= last.1 => last.1 = end,
+                    _ => runs.push((start, end)),
+                }
+            }
+        }
+        runs
+    }
+}
+
+/// Counts the steps of [`SuffixAutomaton`], so that a test can prove the masking of a
+/// remote's error stays linear. Nothing outside tests.
+#[inline]
+fn remote_match_work(steps: usize) {
+    #[cfg(test)]
+    REMOTE_MATCH_WORK.with(|work| work.set(work.get().saturating_add(steps)));
+    #[cfg(not(test))]
+    let _ = steps;
+}
+
+#[cfg(test)]
+thread_local! {
+    static REMOTE_MATCH_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `text` with its `%XX` escapes decoded, when it has any.
+fn percent_decoded(text: &str) -> Option<String> {
+    if !text.contains('%') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let hex = |at: usize| bytes.get(at).and_then(|b| (*b as char).to_digit(16));
+    let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
+    while at < bytes.len() {
+        match (bytes[at], hex(at + 1), hex(at + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                at += 3;
+            }
+            (byte, _, _) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    let decoded = String::from_utf8_lossy(&out).into_owned();
+    (decoded != text).then_some(decoded)
+}
+
+/// Drops the query string, the userinfo and a fragment holding `=` or `&`
+/// (`#access_token=…`) of every URL in `text`: each may carry a credential, and a
+/// diagnostic only needs the endpoint. A plain anchor (`#L42`, `#/route`) stays.
 pub fn strip_url_secrets(text: &str) -> String {
+    let secret_fragment =
+        |url: &reqwest::Url| url.fragment().is_some_and(|f| f.contains(['=', '&']));
     URL_IN_TEXT
         .replace_all(text, |caps: &regex_lite::Captures<'_>| {
             let raw = &caps[0];
@@ -4108,6 +4500,7 @@ pub fn strip_url_secrets(text: &str) -> String {
                 // that a changed text means a secret was removed.
                 Ok(url)
                     if url.query().is_none()
+                        && !secret_fragment(&url)
                         && url.username().is_empty()
                         && url.password().is_none() =>
                 {
@@ -4115,12 +4508,16 @@ pub fn strip_url_secrets(text: &str) -> String {
                 }
                 Ok(mut url) => {
                     url.set_query(None);
+                    if secret_fragment(&url) {
+                        url.set_fragment(None);
+                    }
                     let _ = url.set_username("");
                     let _ = url.set_password(None);
                     url.to_string()
                 }
-                // Unparseable: keep only what precedes a query or userinfo.
-                Err(_) => raw.split(['?', '@']).next().unwrap_or("").to_string(),
+                // Unparseable (a port out of range): read as written, which can
+                // only hide more than the parsed url would.
+                Err(_) => mask_endpoint_secrets(raw).into_owned(),
             }
         })
         .into_owned()
@@ -4128,8 +4525,8 @@ pub fn strip_url_secrets(text: &str) -> String {
 
 /// For stored text whose credentials are unknown (history, logs, run output
 /// excerpts): read as the audit reads it (JSON wherever it sits, the
-/// command-line reader), URL queries and userinfo dropped. It cannot catch a
-/// bare secret by value.
+/// command-line reader), URL queries, userinfo and fragments holding `=` or `&`
+/// dropped ([`strip_url_secrets`]). It cannot catch a bare secret by value.
 pub fn redact_stored_text(text: &str) -> String {
     let extended = |text: &str| {
         (
@@ -5730,6 +6127,504 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_url_loses_a_fragment_holding_a_value_and_keeps_a_plain_anchor() {
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+        for text in [
+            format!(
+                "fatal: unable to access 'http://127.0.0.1:1/r.git#access_token={SECRET}/': no"
+            ),
+            format!("'https://us:{SECRET}@127.0.0.1:99999/r.git/': Port number was not"),
+        ] {
+            let out = strip_url_secrets(&text);
+            assert!(!out.contains(SECRET) && out.contains("127.0.0.1"), "{out}");
+        }
+        for anchor in [
+            "see https://x.example/src/lib.rs#L42 now",
+            "open https://x.example/app#/route",
+        ] {
+            assert_eq!(strip_url_secrets(anchor), anchor);
+        }
+    }
+
+    // KT-2280 — what git, curl or ssh printed about a remote keeps no part of its
+    // credentials, whatever it made of the url. Lines from git 2.54 where it prints one.
+    #[test]
+    fn a_remote_error_keeps_no_part_of_the_remote_credentials() {
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+        let encoded: String = SECRET.bytes().map(|b| format!("%{b:02X}")).collect();
+        // 17 segments, as in Argon's round-3 case 1.3.
+        let cuts = [
+            "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x0", "y1", "y2", "y3", "y4",
+            "y5", "y6", "y7",
+        ]
+        .join("/");
+        let cases: Vec<(Vec<String>, String, &str)> = vec![
+            (
+                vec![format!("ssh://kronn:{SECRET}@127.0.0.1/r.git")],
+                format!("kronn:{SECRET}@127.0.0.1: Permission denied (publickey).\r\nfatal: Could not read from remote repository."),
+                "Permission denied",
+            ),
+            (
+                vec![format!("ssh://{SECRET}@127.0.0.1/r.git")],
+                format!("{SECRET}@127.0.0.1: Permission denied (publickey)."),
+                "Permission denied",
+            ),
+            (
+                vec![format!("ssh://kronn:{SECRET}%40x@127.0.0.1/r.git")],
+                format!("kronn:{SECRET}@x@127.0.0.1: Permission denied (publickey)."),
+                "Permission denied",
+            ),
+            (
+                vec![format!("git://kronn:{SECRET}@127.0.0.1:1/r.git")],
+                format!("fatal: unable to look up kronn:{SECRET}@127.0.0.1:1 (port 9418)"),
+                "unable to look up",
+            ),
+            (
+                vec![format!("ftp://kronn:pa@{SECRET}@127.0.0.1:1/r.git")],
+                format!("fatal: unable to access 'ftp://{SECRET}@127.0.0.1:1/r.git/': URL rejected: Bad hostname"),
+                "Bad hostname",
+            ),
+            (
+                vec![format!("http://kronn:pass@127.0.0.1:1/r.git?x=a'{SECRET}")],
+                format!("fatal: unable to access 'http://127.0.0.1:1/r.git?x=a'{SECRET}/': Failed to connect"),
+                "Failed to connect",
+            ),
+            (
+                vec![format!("http://kronn:pass@127.0.0.1:1/r.git#{SECRET}")],
+                format!("fatal: unable to access 'http://127.0.0.1:1/r.git#{SECRET}/': Failed to connect"),
+                "Failed to connect",
+            ),
+            (
+                vec![format!("https://kronn:pa/{SECRET}@127.0.0.1:1/r.git")],
+                format!("fatal: unable to access 'https://kronn:pa/{SECRET}@127.0.0.1:1/r.git/': URL rejected"),
+                "URL rejected",
+            ),
+            (
+                vec![format!("ext::my-helper {SECRET}")],
+                format!("refusing remote url `ext::my-helper {SECRET}`"),
+                "refusing remote url",
+            ),
+            (
+                vec![format!("ssh://{}:{SECRET}:x@127.0.0.1/r.git", ["a"; 20].join(":"))],
+                format!("{SECRET}:x@127.0.0.1: Permission denied (publickey)."),
+                "Permission denied",
+            ),
+            // Argon's line for a `?` in an https password, synthetic: git 2.54 drops the userinfo.
+            (
+                vec![format!("https://kronn:{SECRET}?x@127.0.0.1:1/r.git")],
+                format!("fatal: unable to access 'https://kronn:{SECRET}?x@127.0.0.1:1/r.git/': URL rejected: Port number was not a decimal number between 0 and 65535"),
+                "URL rejected",
+            ),
+            (
+                vec![format!("ftp://kronn:{SECRET}?x@127.0.0.1:1/r.git")],
+                format!("fatal: unable to access 'ftp://kronn:{SECRET}?x@127.0.0.1:1/r.git/': URL rejected"),
+                "URL rejected",
+            ),
+            (
+                vec![format!("git://kronn:{SECRET}?x@127.0.0.1:1/r.git")],
+                format!("fatal: unable to look up kronn:{SECRET}?x@127.0.0.1 (port 1)"),
+                "unable to look up",
+            ),
+            (
+                vec![format!("git://kronn:SE#{SECRET}@127.0.0.1:1/r.git")],
+                format!("fatal: unable to look up kronn:SE#{SECRET}@127.0.0.1:1 (port 9418) (nodename nor servname provided, or not known)"),
+                "unable to look up",
+            ),
+            (
+                vec![format!("git://kronn:SE?{SECRET}@127.0.0.1:1/r.git")],
+                format!("fatal: unable to look up kronn:SE?{SECRET}@127.0.0.1:1 (port 9418) (nodename nor servname provided, or not known)"),
+                "unable to look up",
+            ),
+            (
+                vec![format!("ssh://kronn:pass#{SECRET}@127.0.0.1/r.git")],
+                format!("kronn:pass#{SECRET}@127.0.0.1: Permission denied (publickey)."),
+                "Permission denied",
+            ),
+            // The scp form, a synthetic worst case: ssh prints no userinfo here.
+            (
+                vec![format!("kronn:SE#{SECRET}@nohost.invalid:r.git")],
+                format!("kronn:SE#{SECRET}@nohost.invalid: Permission denied (publickey)."),
+                "Permission denied",
+            ),
+            (
+                vec![format!("ftp://kronn:pa@{cuts}/{SECRET}@127.0.0.1:1/r.git")],
+                format!("fatal: unable to access 'ftp://{cuts}/{SECRET}@127.0.0.1:1/r.git/': Could not resolve host: x1"),
+                "Could not resolve host",
+            ),
+            (
+                vec![format!("ftp://kronn:pa\\{SECRET}@127.0.0.1:1/r.git")],
+                format!("fatal: unable to access 'ftp://kronn:pa/{SECRET}@127.0.0.1:1/r.git/': URL rejected"),
+                "URL rejected",
+            ),
+            (
+                vec![format!("https://127.0.0.1:1/org/user@{SECRET}/r.git")],
+                format!("fatal: unable to access 'https://127.0.0.1:1/org/user@{SECRET}/r.git/': Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server"),
+                "Failed to connect",
+            ),
+            (
+                vec![format!("https://127.0.0.1:1/u:{SECRET}/r.git")],
+                format!("fatal: unable to access 'https://127.0.0.1:1/u:{SECRET}/r.git/': Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server"),
+                "Failed to connect",
+            ),
+            // Git decodes a credential once before it prints it.
+            (
+                vec![format!("git://kronn:{encoded}@127.0.0.1:1/r.git")],
+                format!("fatal: unable to look up kronn:{SECRET}@127.0.0.1:1 (port 9418) (nodename nor servname provided, or not known)"),
+                "unable to look up",
+            ),
+            // ssh lowercases the host it cannot resolve.
+            (
+                vec![format!("ssh://{SECRET}/x@127.0.0.1/r.git")],
+                format!("ssh: Could not resolve hostname {}: nodename nor servname provided, or not known\r\nfatal: Could not read from remote repository.", SECRET.to_ascii_lowercase()),
+                "Could not resolve hostname",
+            ),
+            // Git drops the dashes of an option it does not know.
+            (
+                vec![format!("--foo={SECRET}")],
+                format!("error: unknown option `foo={SECRET}'\nusage: git clone [<options>] [--] <repo> [<dir>]"),
+                "unknown option",
+            ),
+            (
+                vec![format!(" EXT::my-helper {SECRET}")],
+                format!("fatal: ' EXT::my-helper {SECRET}' does not appear to be a git repository"),
+                "does not appear",
+            ),
+            // `insteadOf`: git prints the url it resolved, not the one configured.
+            (
+                vec![
+                    "mirror:r.git".to_string(),
+                    format!("git://kronn:{SECRET}@127.0.0.1:1/r.git"),
+                ],
+                format!("fatal: unable to look up kronn:{SECRET}@127.0.0.1:1 (port 9418)"),
+                "unable to look up",
+            ),
+        ];
+        let secret = SECRET.to_ascii_lowercase();
+        let mut failed = Vec::new();
+        for (urls, error, kept) in &cases {
+            let urls: Vec<&str> = urls.iter().map(String::as_str).collect();
+            let out = mask_remote_error(&urls, error);
+            if out.to_ascii_lowercase().contains(&secret)
+                || !out.contains(kept)
+                || out.contains(['\r', '\n'])
+            {
+                failed.push(format!("{urls:?} -> {out}"));
+            }
+        }
+        // Pieces shorter than 4 bytes, masked where the url puts them: git 2.54's lines,
+        // but the last (a refused url is never given to git).
+        for (url, error, shown, kept) in [
+            // Past 16 cuts the round-3 helper masked each piece alone: `x1/x2/…` stayed.
+            (
+                "ftp://kronn:pa@x1/x2/x3/x4/x5/x6/x7/x8/x9/x0/y1/y2/y3/y4/y5/y6/y7@127.0.0.1:1/r.git",
+                "fatal: unable to access 'ftp://x1/x2/x3/x4/x5/x6/x7/x8/x9/x0/y1/y2/y3/y4/y5/y6/y7@127.0.0.1:1/r.git/': Could not resolve host: x1",
+                "x1/x2",
+                "Could not resolve host",
+            ),
+            (
+                "ftp://ab:cd@ef@127.0.0.1:1/r.git",
+                "fatal: unable to access 'ftp://ef@127.0.0.1:1/r.git/': URL rejected: Bad hostname",
+                "//ef@",
+                "127.0.0.1:1/r.git",
+            ),
+            (
+                "ftp://kronn:hunter2@xy@127.0.0.1:1/r.git",
+                "fatal: unable to access 'ftp://xy@127.0.0.1:1/r.git/': URL rejected: Bad hostname",
+                "//xy@",
+                "127.0.0.1:1/r.git",
+            ),
+            (
+                "git://a:b@127.0.0.1:1/r.git",
+                "fatal: unable to look up a:b@127.0.0.1:1 (port 9418) (nodename nor servname provided, or not known)",
+                "a:b",
+                "127.0.0.1:1 (port 9418)",
+            ),
+            (
+                "ftp://127.0.0.1:1/r.git?ab",
+                "fatal: unable to access 'ftp://127.0.0.1:1/r.git?ab/': Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server",
+                "?ab",
+                "Failed to connect",
+            ),
+            (
+                "ftp://127.0.0.1:1/r.git?ab#cdefgh",
+                "fatal: unable to access 'ftp://127.0.0.1:1/r.git?ab#cdefgh/': Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server",
+                "?ab",
+                "Failed to connect",
+            ),
+            (
+                "ftp://127.0.0.1:1/r.git?ab#cdefgh",
+                "fatal: unable to access 'ftp://127.0.0.1:1/r.git?ab/': Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server",
+                "?ab",
+                "Failed to connect",
+            ),
+            (
+                "ftp://127.0.0.1:1/r.git#ab",
+                "fatal: unable to access 'ftp://127.0.0.1:1/r.git#ab/': Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server",
+                "#ab",
+                "Failed to connect",
+            ),
+            ("-x", "refusing remote url `-x`", "-x", "refusing remote url"),
+        ] {
+            let out = mask_remote_error(&[url], error);
+            if out.contains(shown) || !out.contains(kept) {
+                failed.push(format!("{url} -> {out}"));
+            }
+        }
+        // `\` read as `/`: each piece is too short to be masked on its own.
+        let url = r"ftp://kronn:Fak\e5K\t22\80T\oke\n6V\alu\e@127.0.0.1:1/r.git";
+        let out = mask_remote_error(
+            &[url],
+            "fatal: unable to access 'ftp://kronn:Fak/e5K/t22/80T/oke/n6V/alu/e@127.0.0.1:1/r.git/': no",
+        );
+        if out.contains("e5K/t22") {
+            failed.push(format!("{url} -> {out}"));
+        }
+        // ssh lowercases the host it cannot resolve; each piece of this one holds a capital.
+        let mixed = "FaKe5KtToKeN6VaLuE";
+        let out = mask_remote_error(
+            &[&format!("ssh://{mixed}/x@127.0.0.1/r.git")],
+            &format!(
+                "ssh: Could not resolve hostname {}: not known",
+                mixed.to_ascii_lowercase()
+            ),
+        );
+        if out
+            .to_ascii_lowercase()
+            .contains(&mixed.to_ascii_lowercase())
+        {
+            failed.push(format!("{mixed} -> {out}"));
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    // A token url names a public username: the forge's words sharing its letters stay.
+    // Lines from git 2.54 against a fake forge, then the line git prints a url whole in.
+    #[test]
+    fn a_forge_error_keeps_its_words_and_loses_the_token() {
+        let github = |path: &str| {
+            format!("http://x-access-token:ghp_FAKEk9TqzW3mB7xLpR2vNc8YdHs4JgUe5AoK@127.0.0.1:61706/{path}/o/r.git")
+        };
+        let gitlab = "http://oauth2:glpat-FAKExY7pQ2mZ9rT4wK8sLb3n@127.0.0.1:61706/gl401/o/r.git";
+        for (url, error, kept) in [
+            (
+                github("gh401"),
+                "remote: Invalid username or token. Password authentication is not supported for Git operations.\nfatal: Authentication failed for 'http://127.0.0.1:61706/gh401/o/r.git/'",
+                &["Invalid username or token", "Password authentication", "Authentication failed"][..],
+            ),
+            (
+                github("gh403"),
+                "remote: Permission to o/r.git denied to x-access-token.\nfatal: unable to access 'http://127.0.0.1:61706/gh403/o/r.git/': The requested URL returned error: 403",
+                &["denied to x-access-token", "unable to access"],
+            ),
+            (
+                github("gh403b"),
+                "remote: Write access to repository not granted.\nfatal: unable to access 'http://127.0.0.1:61706/gh403b/o/r.git/': The requested URL returned error: 403",
+                &["Write access", "unable to access"],
+            ),
+            (
+                gitlab.to_string(),
+                "remote: HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect or you're required to use a token instead of a password. If a token was provided, it was either incorrect, expired, or improperly scoped. See https://gitlab.com/help/topics/git/troubleshooting_git.md#error-on-git-fetch-http-basic-access-denied\nfatal: Authentication failed for 'http://127.0.0.1:61706/gl401/o/r.git/'",
+                &["Access denied", "Git authentication", "use a token", "Authentication failed"],
+            ),
+        ] {
+            let token = url.split([':', '@']).nth(2).unwrap();
+            let error = format!("{error}\nfatal: credential url cannot be parsed: {url}/");
+            for out in [mask_remote_error(&[&url], &error), mask_remote_output(&[&url], &error)] {
+                assert!(
+                    kept.iter().all(|word| out.contains(word)) && !out.contains(token),
+                    "{out}"
+                );
+            }
+        }
+    }
+
+    // Git prints a token's first piece without its `@`: under 4 bytes, the public
+    // username before it is what makes the run long enough to mask. Lines from git 2.54.
+    #[test]
+    fn a_short_token_after_a_public_username_is_masked() {
+        for (url, error, shown) in [
+            (
+                "git://oauth2:ab/x@127.0.0.1:1/r.git",
+                "fatal: unable to look up oauth2:ab (port 9418) (nodename nor servname provided, or not known)",
+                ":ab (",
+            ),
+            (
+                "ssh://oauth2:ab/x@127.0.0.1/r.git",
+                "ssh: Could not resolve hostname oauth2:ab: nodename nor servname provided, or not known\r\nfatal: Could not read from remote repository.",
+                ":ab:",
+            ),
+            (
+                "git://oauth2:a/b@127.0.0.1:1/r.git",
+                "fatal: unable to look up oauth2:a (port 9418) (nodename nor servname provided, or not known)",
+                ":a (",
+            ),
+            (
+                "git://oauth2:abc/x@127.0.0.1:1/r.git",
+                "fatal: unable to look up oauth2:abc (port 9418) (nodename nor servname provided, or not known)",
+                ":abc (",
+            ),
+            (
+                "git://OAuth2:xy/z@127.0.0.1:1/r.git",
+                "fatal: unable to look up OAuth2:xy (port 9418) (nodename nor servname provided, or not known)",
+                ":xy (",
+            ),
+            (
+                "git://x-token-auth:ab/x@127.0.0.1:1/r.git",
+                "fatal: unable to look up x-token-auth:ab (port 9418) (nodename nor servname provided, or not known)",
+                ":ab (",
+            ),
+            (
+                "git://oauth2:ab%2Fx@127.0.0.1:1/r.git",
+                "fatal: unable to look up oauth2:ab (port 9418) (nodename nor servname provided, or not known)",
+                ":ab (",
+            ),
+            (
+                "ssh://oauth2:ab%2Fx@127.0.0.1/r.git",
+                "ssh: Could not resolve hostname oauth2:ab: nodename nor servname provided, or not known\r\nfatal: Could not read from remote repository.",
+                ":ab:",
+            ),
+            (
+                "git://oauth2:%61%62/x@127.0.0.1:1/r.git",
+                "fatal: unable to look up oauth2:ab (port 9418) (nodename nor servname provided, or not known)",
+                ":ab (",
+            ),
+            (
+                "git://oauth2:%61b/x@127.0.0.1:1/r.git",
+                "fatal: unable to look up oauth2:ab (port 9418) (nodename nor servname provided, or not known)",
+                ":ab (",
+            ),
+            (
+                "git://oauth2:a%21/x@127.0.0.1:1/r.git",
+                "fatal: unable to look up oauth2:a! (port 9418) (nodename nor servname provided, or not known)",
+                ":a! (",
+            ),
+        ] {
+            for out in [mask_remote_error(&[url], error), mask_remote_output(&[url], error)] {
+                assert!(
+                    !out.contains(shown) && out.contains("nodename nor servname"),
+                    "{url} -> {out}"
+                );
+            }
+        }
+    }
+
+    // `git@` is ssh's public account: its refusal, ssh's commonest error, keeps its line.
+    #[test]
+    fn the_ssh_git_account_is_kept_and_a_password_after_it_is_not() {
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+        for (url, user) in [
+            ("git@github.com:o/r.git", "git"),
+            ("ssh://git@github.com/o/r.git", "git"),
+            ("ssh://Git@github.com/o/r.git", "Git"),
+        ] {
+            let line = format!("{user}@github.com: Permission denied (publickey).");
+            let error = format!("{line}\r\nfatal: Could not read from remote repository.");
+            for out in [
+                mask_remote_error(&[url], &error),
+                mask_remote_output(&[url], &error),
+            ] {
+                assert!(out.contains(&line), "{url} -> {out}");
+            }
+        }
+        let url = format!("ssh://git:{SECRET}@127.0.0.1/r.git");
+        let error = format!("git:{SECRET}@127.0.0.1: Permission denied (publickey).");
+        for out in [
+            mask_remote_error(&[&url], &error),
+            mask_remote_output(&[&url], &error),
+        ] {
+            assert!(
+                !out.contains(SECRET) && out.contains("Permission denied"),
+                "{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_remote_url_is_read_past_its_spaces_and_in_any_case() {
+        for url in [
+            "-oProxyCommand=x",
+            " --upload-pack=x",
+            "ext::sh",
+            "\tEXT::sh",
+            "Ext::sh",
+        ] {
+            assert!(is_refused_remote_url(url), "{url}");
+        }
+        for url in [
+            "https://x.example/r.git",
+            "git@x.example:r.git",
+            "ext:",
+            "extra::x",
+        ] {
+            assert!(!is_refused_remote_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn the_output_of_a_push_keeps_its_lines_and_loses_the_credentials() {
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+        let url = format!("https://kronn:{SECRET}@x.example/r.git");
+        let output = format!(
+            "remote: Resolving deltas\rremote: done\nTo https://kronn:{SECRET}@x.example/r.git\n * [new branch]      main -> main"
+        );
+        let out = mask_remote_output(&[&url], &output);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 3, "{out}");
+        assert_eq!(lines[0], "remote: Resolving deltas remote: done");
+        assert!(
+            lines[1].starts_with("To ") && !out.contains(SECRET),
+            "{out}"
+        );
+        assert_eq!(lines[2], "* [new branch]      main -> main");
+    }
+
+    #[test]
+    fn an_error_about_a_url_past_4_kb_is_withheld() {
+        let url = format!(
+            "https://kronn:{}@x.example/r.git",
+            "a".repeat(REMOTE_URL_MAX)
+        );
+        let error = format!("fatal: unable to access '{url}'");
+        assert_eq!(mask_remote_error(&[&url], &error), REMOTE_ERROR_WITHHELD);
+        assert_eq!(mask_remote_output(&[&url], &error), REMOTE_ERROR_WITHHELD);
+    }
+
+    // Doubling the url and the error at most doubles the work: one automaton, one scan.
+    #[test]
+    fn masking_a_remote_error_stays_linear() {
+        let work = |count: usize| {
+            let mut seed = 0x2280u32;
+            let pieces: Vec<String> = (0..count)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    format!("{:06x}", seed >> 8)
+                })
+                .collect();
+            let url = format!(
+                "https://{}@127.0.0.1/r.git?k={}",
+                pieces.join(":"),
+                pieces.join("&k=")
+            );
+            let error = format!(
+                "fatal: '{url}' {} {}",
+                pieces.join("/"),
+                "ab".repeat(4 * count)
+            );
+            REMOTE_MATCH_WORK.with(|work| work.set(0));
+            let out = mask_remote_error(&[&url], &error);
+            assert!(!out.contains(&pieces[count / 2]), "{out}");
+            (REMOTE_MATCH_WORK.with(std::cell::Cell::get), url.len())
+        };
+        let (single, length) = work(100);
+        let (double, longer) = work(200);
+        assert!(
+            longer < REMOTE_URL_MAX && longer > 2 * length - 64,
+            "{longer}"
+        );
+        assert!(double <= 2 * single, "{single} -> {double}");
+    }
+
     // ── KT-1526: JSON documents stay JSON ─────────────────────────────
 
     const TOKEN: &str = "s3cr3tTokenValue9876";
@@ -6463,8 +7358,8 @@ mod tests {
 
     #[test]
     fn redacts_postgres_connection_string() {
-        let out = redact_secrets("postgres://app:s3cretP4ss@db.internal:5432/kronn");
-        assert!(out.contains("postgres://app:***REDACTED***@db.internal"));
+        let out = redact_secrets("postgres://app:s3cretP4ss@db.example.test:5432/kronn");
+        assert!(out.contains("postgres://app:***REDACTED***@db.example.test"));
         assert!(!out.contains("s3cretP4ss"));
     }
 
@@ -7503,7 +8398,7 @@ mod tests {
             "AUTHORIZATION :\tbasic dXNlcjpwYXNzd29yZA==",
             r#"{"username":"alice","password":"hunter2"}"#,
             r#"{"apiKey": "abcdefghijklmnop"}"#,
-            "postgres://app:s3cretP4ss@db.internal:5432/kronn",
+            "postgres://app:s3cretP4ss@db.example.test:5432/kronn",
             "MongoDB+SRV://reader:VeryS3cret@cluster0.mongodb.net/db",
             "Bearer abcdefghijklmnopqrstuvwxyz",
             "sk-abcdefghijklmnopqrstuvwxyz12345",
@@ -7541,8 +8436,8 @@ mod tests {
             r#"token = Secret::new(\"Fake1Some2\")"#,
             "{ 'x-api-key': 'Fake7Quoted8Key9' }",
             "nvapi-Fake0Nvidia1Key2Value3Abcdef4",
-            "rediss://default:Fake5Redis6Pass@cache.internal",
-            "redis://:Fake5Redis6Pass@cache.internal",
+            "rediss://default:Fake5Redis6Pass@cache.example.test",
+            "redis://:Fake5Redis6Pass@cache.example.test",
             // KT-2044
             r#"api_key: Some(Token("Fake1Nest2Value3"))"#,
             "password: Some(\n    Token(\n        \"Fake1Nest2Value3\",",
@@ -7598,7 +8493,7 @@ mod tests {
             "password\u{a0}= Ab3xZ9Qw7Lm2Ns5Pt8Rv",
             "PASSWORD\u{b}=\u{c}Ab3xZ9Qw7Lm2Ns5Pt8Rv",
             "éapi_key=Ab3xZ9Qw7Lm2Ns5Pt8Rv",
-            "POSTGRES://app:s3cretP4ss@db.internal/kronn",
+            "POSTGRES://app:s3cretP4ss@db.example.test/kronn",
         ] {
             for pat in every_pattern() {
                 assert!(
@@ -9724,35 +10619,35 @@ mod tests {
     fn userinfo_of_any_scheme_is_masked_and_the_host_kept() {
         for (raw, secret, kept) in [
             (
-                "could not reach rediss://default:Fake5Redis6Pass@cache.internal:6380/0",
+                "could not reach rediss://default:Fake5Redis6Pass@cache.example.test:6380/0",
                 "Fake5Redis6Pass",
-                "rediss://default:***REDACTED***@cache.internal:6380/0",
+                "rediss://default:***REDACTED***@cache.example.test:6380/0",
             ),
             (
-                "mssql://sa:Fake5Mssql6Pass@db.internal:1433/app",
+                "mssql://sa:Fake5Mssql6Pass@db.example.test:1433/app",
                 "Fake5Mssql6Pass",
-                "mssql://sa:***REDACTED***@db.internal:1433/app",
+                "mssql://sa:***REDACTED***@db.example.test:1433/app",
             ),
             (
-                "jdbc:sqlserver://app:Fake5Jdbc6Pass@db.internal",
+                "jdbc:sqlserver://app:Fake5Jdbc6Pass@db.example.test",
                 "Fake5Jdbc6Pass",
-                "@db.internal",
+                "@db.example.test",
             ),
             (
-                "ftp://deploy:Fake5Ftp6Pass@files.internal/x",
+                "ftp://deploy:Fake5Ftp6Pass@files.example.test/x",
                 "Fake5Ftp6Pass",
-                "ftp://deploy:***REDACTED***@files.internal/x",
+                "ftp://deploy:***REDACTED***@files.example.test/x",
             ),
             // Redis' own form: no user, only a password.
             (
-                "redis://:Fake5Redis6Pass@cache.internal:6379",
+                "redis://:Fake5Redis6Pass@cache.example.test:6379",
                 "Fake5Redis6Pass",
-                "@cache.internal:6379",
+                "@cache.example.test:6379",
             ),
             (
-                "clickhouse+native://u:Fake5Ch6Pass@ch.internal",
+                "clickhouse+native://u:Fake5Ch6Pass@ch.example.test",
                 "Fake5Ch6Pass",
-                "@ch.internal",
+                "@ch.example.test",
             ),
         ] {
             assert_stored_masks(raw, secret, kept);
@@ -9760,8 +10655,8 @@ mod tests {
         }
         // No userinfo: left as written.
         for plain in [
-            "see https://example.com:8080/docs and ftp://files.internal/x",
-            "jdbc:sqlserver://db.internal:1433;databaseName=app",
+            "see https://example.com:8080/docs and ftp://files.example.test/x",
+            "jdbc:sqlserver://db.example.test:1433;databaseName=app",
             "ssh://git@github.com/o/r.git",
         ] {
             assert_eq!(redact_stored_text(plain), plain);
@@ -9815,7 +10710,7 @@ mod tests {
     fn the_kt_2039_shapes_keep_a_json_document_valid() {
         let document = serde_json::json!({
             "stdout": "api_key: Some(\"Fake1Some2Value3Abc\")\n{ 'x-api-key': 'Fake7Quoted8Key9' }",
-            "url": "rediss://default:Fake5Redis6Pass@cache.internal:6380/0",
+            "url": "rediss://default:Fake5Redis6Pass@cache.example.test:6380/0",
             "key": "nvapi-Fake0Nvidia1Key2Value3Abcdef4",
         })
         .to_string();
@@ -9831,7 +10726,7 @@ mod tests {
         }
         assert_eq!(
             parsed["url"],
-            "rediss://default:***REDACTED***@cache.internal:6380/0"
+            "rediss://default:***REDACTED***@cache.example.test:6380/0"
         );
     }
 
@@ -10021,5 +10916,740 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ── KT-2417: a password a common tool takes as its own word ───────
+    //
+    // Every value below is fake.
+
+    /// Asserts each `raw` reads as `expected`, and that a second pass keeps it.
+    fn assert_stored_reads(rows: &[(&str, &str)]) {
+        for (raw, expected) in rows {
+            assert_eq!(redact_stored_text(raw), *expected, "{raw:?}");
+            assert_eq!(
+                redact_stored_text(expected),
+                *expected,
+                "idempotent on {raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_password_a_common_tool_takes_as_its_own_word_is_masked() {
+        assert_stored_reads(&[
+            // smbclient: the part after `%` only.
+            (
+                "smbclient //srv/share -U alice%Fake2417pw",
+                "smbclient //srv/share -U alice%***REDACTED***",
+            ),
+            (
+                "smbclient //srv/share -Ualice%Fake2417pw",
+                "smbclient //srv/share -Ualice%***REDACTED***",
+            ),
+            (
+                "smbclient //srv/share --user=alice%Fake2417pw",
+                "smbclient //srv/share --user=alice%***REDACTED***",
+            ),
+            (
+                r"smbclient //srv/share -U 'CORP\alice%Fake 2417pw'",
+                r"smbclient //srv/share -U 'CORP\alice%***REDACTED***'",
+            ),
+            (
+                "/usr/bin/smbclient -L srv -U alice%Fake2417pw",
+                "/usr/bin/smbclient -L srv -U alice%***REDACTED***",
+            ),
+            // ldapsearch -w (`-W` prompts).
+            (
+                "ldapsearch -x -D cn=admin -w Fake2417pw -b dc=example",
+                "ldapsearch -x -D cn=admin -w ***REDACTED*** -b dc=example",
+            ),
+            (
+                "ldapsearch -x -D cn=admin -wFake2417pw -b dc=example",
+                "ldapsearch -x -D cn=admin -w***REDACTED*** -b dc=example",
+            ),
+            (
+                r#"ldapsearch -x -D cn=admin -w "Fake 2417pw" -b dc=example"#,
+                r#"ldapsearch -x -D cn=admin -w "***REDACTED***" -b dc=example"#,
+            ),
+            (
+                "/usr/bin/ldapsearch -x -w Fake2417pw -b dc=example",
+                "/usr/bin/ldapsearch -x -w ***REDACTED*** -b dc=example",
+            ),
+            // mongosh and mongo -p, a number too.
+            (
+                "mongosh -u admin -p Fake2417pw",
+                "mongosh -u admin -p ***REDACTED***",
+            ),
+            (
+                "mongo -u admin -p Fake2417pw",
+                "mongo -u admin -p ***REDACTED***",
+            ),
+            (
+                "mongosh -u admin -pFake2417pw",
+                "mongosh -u admin -p***REDACTED***",
+            ),
+            (
+                "mongosh -u admin -p 24170",
+                "mongosh -u admin -p ***REDACTED***",
+            ),
+            (
+                "/opt/mongodb/bin/mongosh -u admin -p 'Fake 2417pw'",
+                "/opt/mongodb/bin/mongosh -u admin -p '***REDACTED***'",
+            ),
+            (
+                "docker exec -it mongo mongosh -u root -p Fake2417pw",
+                "docker exec -it mongo mongosh -u root -p ***REDACTED***",
+            ),
+            // zip -P, a number too.
+            (
+                "zip -P Fake2417pw out.zip notes.txt",
+                "zip -P ***REDACTED*** out.zip notes.txt",
+            ),
+            (
+                "zip -PFake2417pw out.zip notes.txt",
+                "zip -P***REDACTED*** out.zip notes.txt",
+            ),
+            (
+                "zip -P 2417 out.zip notes.txt",
+                "zip -P ***REDACTED*** out.zip notes.txt",
+            ),
+            (
+                r#"zip -P "Fake 2417pw" out.zip notes.txt"#,
+                r#"zip -P "***REDACTED***" out.zip notes.txt"#,
+            ),
+            (
+                "/usr/bin/zip -r -P Fake2417pw out.zip dir",
+                "/usr/bin/zip -r -P ***REDACTED*** out.zip dir",
+            ),
+            // openssl -k, a word of its own.
+            (
+                "openssl enc -aes-256-cbc -k Fake2417pw -in f -out g",
+                "openssl enc -aes-256-cbc -k ***REDACTED*** -in f -out g",
+            ),
+            (
+                "openssl enc -aes-256-cbc -k 'Fake 2417pw' -in f -out g",
+                "openssl enc -aes-256-cbc -k '***REDACTED***' -in f -out g",
+            ),
+            (
+                "/usr/local/bin/openssl enc -d -k Fake2417pw -in g",
+                "/usr/local/bin/openssl enc -d -k ***REDACTED*** -in g",
+            ),
+            // openssl -passin and -passout: what follows `pass:`.
+            (
+                "openssl pkcs12 -in c.p12 -passin pass:Fake2417pw",
+                "openssl pkcs12 -in c.p12 -passin pass:***REDACTED***",
+            ),
+            (
+                "openssl pkcs12 -export -passout pass:Fake2417pw -out c.p12",
+                "openssl pkcs12 -export -passout pass:***REDACTED*** -out c.p12",
+            ),
+            (
+                "openssl pkcs12 -in c.p12 -passin 'pass:Fake 2417pw'",
+                "openssl pkcs12 -in c.p12 -passin 'pass:***REDACTED***'",
+            ),
+            (
+                "openssl pkcs12 -in c.p12 -passin=pass:Fake2417pw",
+                "openssl pkcs12 -in c.p12 -passin=pass:***REDACTED***",
+            ),
+            (
+                "/usr/bin/openssl rsa -in k.pem -passout pass:Fake2417pw",
+                "/usr/bin/openssl rsa -in k.pem -passout pass:***REDACTED***",
+            ),
+            // htpasswd -b: the last operand, after the file and the user.
+            (
+                "htpasswd -b .htpasswd alice Fake2417pw",
+                "htpasswd -b .htpasswd alice ***REDACTED***",
+            ),
+            (
+                "htpasswd -nb alice Fake2417pw",
+                "htpasswd -nb alice ***REDACTED***",
+            ),
+            (
+                "htpasswd -cbB -C 12 /etc/nginx/htpasswd alice Fake2417pw",
+                "htpasswd -cbB -C 12 /etc/nginx/htpasswd alice ***REDACTED***",
+            ),
+            (
+                "htpasswd -Bbn alice 'Fake 2417pw'",
+                "htpasswd -Bbn alice '***REDACTED***'",
+            ),
+            (
+                "/usr/bin/htpasswd -b /etc/apache2/.htpasswd alice Fake2417pw",
+                "/usr/bin/htpasswd -b /etc/apache2/.htpasswd alice ***REDACTED***",
+            ),
+            (
+                "docker run --rm httpd:2.4 htpasswd -Bbn admin Fake2417pw > .htpasswd",
+                "docker run --rm httpd:2.4 htpasswd -Bbn admin ***REDACTED*** > .htpasswd",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn the_password_shapes_covered_before_kt_2417_stay_masked() {
+        assert_stored_reads(&[
+            (
+                "sshpass -p Fake2417pw ssh host",
+                "sshpass -p ***REDACTED*** ssh host",
+            ),
+            (
+                "redis-cli -a Fake2417pw ping",
+                "redis-cli -a ***REDACTED*** ping",
+            ),
+            (
+                "curl -u alice:Fake2417pw https://example.com",
+                "curl -u ***REDACTED*** https://example.com",
+            ),
+            (
+                "curl -U alice:Fake2417pw https://example.com",
+                "curl -U ***REDACTED*** https://example.com",
+            ),
+            (
+                "curl --user alice:Fake2417pw https://example.com",
+                "curl --user ***REDACTED*** https://example.com",
+            ),
+            (
+                "curl --proxy-user alice:Fake2417pw https://example.com",
+                "curl --proxy-user ***REDACTED*** https://example.com",
+            ),
+            (
+                "mongosh --password Fake2417pw",
+                "mongosh --password ***REDACTED***",
+            ),
+            (
+                "git clone https://alice:Fake2417pw@git.example.com/r.git",
+                "git clone https://git.example.com/r.git",
+            ),
+            (
+                "mysql -u root -pFake2417pw app",
+                "mysql -u root -p***REDACTED*** app",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn an_option_its_own_program_reads_otherwise_stays_visible() {
+        for raw in [
+            "psql -h db -p 5432 -U app",
+            "curl -k https://example.com/health",
+            "zip -r out.zip dir",
+            "ldapsearch -x -W -D cn=admin -b dc=example",
+            "openssl enc -aes-256-cbc -in f -out g",
+            // openssl reads whole words: no `-k` and a glued password.
+            "openssl enc -aes-256-cbc -kfile key.txt -in f -out g",
+            "openssl req -new -key key.pem -keyout k.pem -out r.csr",
+            // `env:`, `file:` and `stdin` say where the password is.
+            "openssl rsa -in k.pem -passin env:KEY_PASS",
+            "openssl rsa -in k.pem -passin file:pw.txt -passout stdin",
+            // A tool's option holds only on the command that names it.
+            "openssl req -x509 -keyout k.pem -out c.pem -nodes && curl -k https://localhost:8443",
+            "docker run -d --name mongo -p 27017:27017 mongo",
+            "smbclient //srv/share -U alice -N",
+            "htpasswd -c .htpasswd alice",
+        ] {
+            assert_eq!(redact_stored_text(raw), raw);
+        }
+    }
+
+    // ── KT-2417 review round 2: the reviewer's shapes, by brief item ──────
+
+    fn assert_stored_kept(raws: &[&str]) {
+        for raw in raws {
+            assert_eq!(redact_stored_text(raw), *raw);
+        }
+    }
+
+    /// Item 1: openssl's `-pbkdf2` is no glued `-p` of the `mongo` container.
+    #[test]
+    fn a_tool_option_is_read_apart_from_the_legacy_password_flags() {
+        assert_stored_kept(&[
+            "docker exec -it mongo openssl enc -aes-256-cbc -pbkdf2 -in f -out g", // A9a
+        ]);
+    }
+
+    /// Item 2: the nearest tool decides, and an exact option beats a glued one
+    /// (`-passin` is no `-p` behind a `mongo` container).
+    #[test]
+    fn the_nearest_tool_decides_and_an_exact_option_beats_a_glued_one() {
+        assert_stored_reads(&[
+            // A1a
+            ("docker exec -it mongo openssl pkcs12 -in c.p12 -passin pass:Fake2417pw", "docker exec -it mongo openssl pkcs12 -in c.p12 -passin pass:***REDACTED***"),
+            // A1b
+            ("kubectl -n mongo exec app-0 -- openssl pkcs12 -export -passout pass:Fake2417pw -out c.p12", "kubectl -n mongo exec app-0 -- openssl pkcs12 -export -passout pass:***REDACTED*** -out c.p12"),
+        ]);
+    }
+
+    /// Item 3: a quote opening the value after `=`, `pass:` or `%` is the
+    /// value's own, inside `bash -c` too; an empty one is no password.
+    #[test]
+    fn a_quoted_value_after_equals_pass_or_percent_is_masked_whole() {
+        assert_stored_reads(&[
+            // A2a
+            (
+                "bash -c 'smbclient //srv/share --user=\"alice%Fake2417pw\"'",
+                "bash -c 'smbclient //srv/share --user=\"alice%***REDACTED***\"'",
+            ),
+            // A2b
+            (
+                "bash -c 'openssl pkcs12 -in c.p12 -passin=\"pass:Fake2417pw\"'",
+                "bash -c 'openssl pkcs12 -in c.p12 -passin=\"pass:***REDACTED***\"'",
+            ),
+            // A2c
+            (
+                "bash -c \"smbclient //srv/share --user='alice%Fake2417pw'\"",
+                "bash -c \"smbclient //srv/share --user='alice%***REDACTED***'\"",
+            ),
+            // A2d
+            (
+                "bash -c \"openssl pkcs12 -in c.p12 -passout='pass:Fake2417pw'\"",
+                "bash -c \"openssl pkcs12 -in c.p12 -passout='pass:***REDACTED***'\"",
+            ),
+            // A2e
+            (
+                "bash -c 'zip -P=\"Fake 2417pw\" out.zip f'",
+                "bash -c 'zip -P=\"***REDACTED***\" out.zip f'",
+            ),
+            // A2f
+            (
+                "bash -c 'ldapsearch -x -w=\"Fake 2417pw\"'",
+                "bash -c 'ldapsearch -x -w=\"***REDACTED***\"'",
+            ),
+            // A2g
+            (
+                "bash -c 'openssl enc -k=\"Fake 2417pw\"'",
+                "bash -c 'openssl enc -k=\"***REDACTED***\"'",
+            ),
+            // A2h
+            (
+                "bash -c 'smbclient //srv/share -U alice%\"Fake 2417pw\"'",
+                "bash -c 'smbclient //srv/share -U alice%\"***REDACTED***\"'",
+            ),
+            // A2i
+            (
+                "bash -c 'openssl pkcs12 -in c.p12 -passin pass:\"Fake 2417pw\"'",
+                "bash -c 'openssl pkcs12 -in c.p12 -passin pass:\"***REDACTED***\"'",
+            ),
+            // A2j
+            (
+                "smbclient //srv/share -U alice%\"Fake 2417pw\"",
+                "smbclient //srv/share -U alice%\"***REDACTED***\"",
+            ),
+            // A2k
+            (
+                "openssl pkcs12 -in c.p12 -passin pass:'Fake 2417pw'",
+                "openssl pkcs12 -in c.p12 -passin pass:'***REDACTED***'",
+            ),
+            // q08
+            (
+                "smbclient //s/x -U alice%'Pw 2417q8'",
+                "smbclient //s/x -U alice%'***REDACTED***'",
+            ),
+            // q11
+            (
+                "openssl rsa -in k.pem -passin pass:\"Pw 2417q11\"",
+                "openssl rsa -in k.pem -passin pass:\"***REDACTED***\"",
+            ),
+        ]);
+        assert_stored_kept(&[
+            "zip -P \"\" out1.zip notes.txt", // O1c
+        ]);
+    }
+
+    /// Item 4: every tool and htpasswd arm the coarse reader, so a quote
+    /// opened across a newline hides nothing.
+    #[test]
+    fn a_tool_line_split_by_a_newline_is_masked_whole() {
+        assert_stored_reads(&[
+            // A3a
+            (
+                "bash -c 'smbclient //srv/share \\\n  -U alice%Fake2417pw'",
+                "bash -c 'smbclient //srv/share \\\n  -U alice%***REDACTED***'",
+            ),
+            // A3b
+            (
+                "ldapsearch -x -D 'cn=admin,\ndc=example' -w Fake2417pw",
+                "ldapsearch -x -D 'cn=admin,\ndc=example' -w ***REDACTED***",
+            ),
+            // A3c
+            (
+                "openssl pkcs12 -in c.p12 -passin 'pass:line1\nFake2417pw'",
+                "openssl pkcs12 -in c.p12 -passin 'pass:***REDACTED***'",
+            ),
+            // A3d
+            (
+                "zip -P \"line1\nFake2417pw\" out.zip f",
+                "zip -P \"***REDACTED***\" out.zip f",
+            ),
+            // A3e
+            (
+                "htpasswd -nb alice 'line1\nFake2417pw'",
+                "htpasswd -nb alice '***REDACTED***'",
+            ),
+        ]);
+    }
+
+    /// Item 5: htpasswd arms on its own command word, and every batch cluster
+    /// starts a count (`--entrypoint htpasswd registry:2 -Bbn`).
+    #[test]
+    fn htpasswd_counts_its_operands_from_every_batch_cluster() {
+        assert_stored_reads(&[
+            // Named after `=` too.
+            (
+                "docker run --entrypoint=htpasswd httpd:2 -Bbn alice Fake2417pw",
+                "docker run --entrypoint=htpasswd httpd:2 -Bbn alice ***REDACTED***",
+            ),
+            // A4a
+            ("docker run --rm -v /etc/nginx/htpasswd:/etc/nginx/htpasswd httpd:2.4 htpasswd -b /etc/nginx/htpasswd alice Fake2417pw", "docker run --rm -v /etc/nginx/htpasswd:***REDACTED*** httpd:2.4 htpasswd -b /etc/nginx/htpasswd alice ***REDACTED***"),
+            // A4b
+            ("env FILE=/etc/nginx/htpasswd htpasswd -b /etc/nginx/htpasswd alice Fake2417pw", "env FILE=/etc/nginx/htpasswd htpasswd -b /etc/nginx/htpasswd alice ***REDACTED***"),
+            // E51
+            ("docker run --rm --entrypoint htpasswd httpd:2 -Bbn alice Fake2417pw", "docker run --rm --entrypoint htpasswd httpd:2 -Bbn alice ***REDACTED***"),
+            // E52
+            ("docker run --entrypoint htpasswd registry:2 -Bbn testuser Fake2417pw > auth/htpasswd", "docker run --entrypoint htpasswd registry:2 -Bbn testuser ***REDACTED*** > auth/htpasswd"),
+        ]);
+    }
+
+    /// Item 5: `--` ends htpasswd's options.
+    #[test]
+    fn htpasswd_reads_operands_after_a_double_dash() {
+        assert_stored_reads(&[
+            // A5a
+            (
+                "htpasswd -nb -- -alice Fake2417pw",
+                "htpasswd -nb -- -alice ***REDACTED***",
+            ),
+            // A5b
+            (
+                "htpasswd -b -- -passwd.txt alice Fake2417pw",
+                "htpasswd -b -- -passwd.txt alice ***REDACTED***",
+            ),
+            // A5c
+            (
+                "htpasswd -nb -- -user Fake2417pw",
+                "htpasswd -nb -- -user ***REDACTED***",
+            ),
+        ]);
+    }
+
+    /// Item 7: a cluster ending with the tool's password option takes its value.
+    #[test]
+    fn a_cluster_ending_with_a_tool_password_option_takes_its_value() {
+        assert_stored_reads(&[
+            // g09
+            (
+                "ldapsearch -xw Pw2417g9 -b dc=x",
+                "ldapsearch -xw ***REDACTED*** -b dc=x",
+            ),
+            // g10
+            (
+                "ldapsearch -LLLxw Pw2417g10 -b dc=x",
+                "ldapsearch -LLLxw ***REDACTED*** -b dc=x",
+            ),
+            // g11
+            (
+                "zip -rP Pw2417g11 out.zip dir",
+                "zip -rP ***REDACTED*** out.zip dir",
+            ),
+            // g12
+            (
+                "zip -qrP Pw2417g12 out.zip dir",
+                "zip -qrP ***REDACTED*** out.zip dir",
+            ),
+            // g13
+            (
+                "unzip -oP Pw2417g13 a.zip",
+                "unzip -oP ***REDACTED*** a.zip",
+            ),
+            // g14
+            (
+                "smbclient -NU alice%Pw2417g14 //s/x",
+                "smbclient -NU alice%***REDACTED*** //s/x",
+            ),
+            // A7a
+            (
+                "unzip -qP Fake2417pw archive.zip",
+                "unzip -qP ***REDACTED*** archive.zip",
+            ),
+            // A7b
+            (
+                "ldappasswd -xs Fake2417pw -D cn=admin",
+                "ldappasswd -xs ***REDACTED*** -D cn=admin",
+            ),
+            // A7c
+            (
+                "ldapsearch -xw Fake2417pw -D cn=admin -b dc=example",
+                "ldapsearch -xw ***REDACTED*** -D cn=admin -b dc=example",
+            ),
+            // A7d
+            (
+                "smbclient -NUalice%Fake2417pw //s/x",
+                "smbclient -NUalice%***REDACTED*** //s/x",
+            ),
+        ]);
+    }
+
+    /// Item 8: Samba's `net`, `smbget` and `samba-tool`, openssl's `-K` and
+    /// 7z's glued `-p`; 7z's `-p` alone asks for the password.
+    #[test]
+    fn samba_openssl_and_7z_password_options_are_masked() {
+        assert_stored_reads(&[
+            // E54
+            (
+                "net ads join -U Administrator%Fake2417pw",
+                "net ads join -U Administrator%***REDACTED***",
+            ),
+            // E55
+            (
+                "samba-tool user list -U admin%Fake2417pw",
+                "samba-tool user list -U admin%***REDACTED***",
+            ),
+            // g26
+            (
+                "net rpc user -U alice%Pw2417g26 -S srv",
+                "net rpc user -U alice%***REDACTED*** -S srv",
+            ),
+            // g27
+            (
+                "smbget -U alice%Pw2417g27 smb://srv/share/f",
+                "smbget -U alice%***REDACTED*** smb://srv/share/f",
+            ),
+            // g30
+            (
+                "openssl enc -aes-128-cbc -K 00112233445566778899aabbccddeeff -iv 00 -in f",
+                "openssl enc -aes-128-cbc -K ***REDACTED*** -iv 00 -in f",
+            ),
+            // g29
+            ("7z x -pPw2417g29 a.7z", "7z x -p***REDACTED*** a.7z"),
+            // E57
+            ("7za x -pFake2417pw a.7z", "7za x -p***REDACTED*** a.7z"),
+        ]);
+        assert_stored_reads(&[(
+            "7z x -p\"Fake 2417pw\" a.7z",
+            "7z x -p\"***REDACTED***\" a.7z",
+        )]);
+        assert_stored_kept(&["7z a -p x.7z dir", "7za x -p a.7z"]);
+    }
+
+    /// Item 9: a tool's numeric password is masked.
+    #[test]
+    fn a_numeric_tool_password_is_masked() {
+        assert_stored_reads(&[
+            // O1a
+            (
+                "echo ok&&zip -P 2417 out.zip f",
+                "echo ok&&zip -P ***REDACTED*** out.zip f",
+            ),
+            // O1b
+            (
+                "zip \\\n -P 2417 out.zip f",
+                "zip \\\n -P ***REDACTED*** out.zip f",
+            ),
+            // E56
+            (
+                "echo ok&&ldapsearch -x -w 2417",
+                "echo ok&&ldapsearch -x -w ***REDACTED***",
+            ),
+            // E59
+            (
+                "echo ok;mongosh -u a -p 24170",
+                "echo ok;mongosh -u a -p ***REDACTED***",
+            ),
+            // After a container too, unless a long option's value names the tool.
+            (
+                "docker run --rm alpine sh -c 'zip -P 2417 o.zip f'",
+                "docker run --rm alpine sh -c 'zip -P ***REDACTED*** o.zip f'",
+            ),
+            (
+                "docker exec -it box ldapsearch -x -w 1234",
+                "docker exec -it box ldapsearch -x -w ***REDACTED***",
+            ),
+        ]);
+        assert_stored_kept(&["docker run --name ldapsearch -w /app img"]);
+    }
+
+    /// Item 10: an unspaced operator ends the tool's command.
+    #[test]
+    fn an_unspaced_operator_ends_the_tool() {
+        assert_stored_reads(&[
+            // K1c
+            (
+                "ldappasswd -x -w Pw2417k1 -s New2417k1 uid=a;ls -s /tmp",
+                "ldappasswd -x -w ***REDACTED*** -s ***REDACTED*** uid=a;ls -s /tmp",
+            ),
+        ]);
+        assert_stored_kept(&[
+            "openssl req -x509 -keyout k.pem -out c.pem -nodes&&curl -k https://localhost:8443", // A8a
+            "openssl req -x509 -keyout k.pem -out c.pem -nodes;curl -k https://localhost:8443", // A8b
+            "openssl req -x509 -keyout k.pem -out c.pem -nodes|curl -k https://localhost:8443", // A8c
+            "openssl req -x509 -keyout k.pem -out c.pem -nodes||curl -k https://localhost:8443", // A8d
+            "openssl req -x509 -keyout k.pem -out c.pem -nodes & curl -k https://localhost:8443", // A8e
+            "mongosh --eval 1;ps -p 1234", // K1f
+        ]);
+    }
+
+    /// « documented limit, KT-2418 (0.15.5) »: letters-only passwords in
+    /// free text, smbclient's positional password and `openssl ca -key` stay
+    /// visible; a numeric one is masked since item 9.
+    #[test]
+    fn documented_limits_owner_decision_pending() {
+        assert_stored_kept(&[
+            "zip -P hunterpw out.zip f",                // l01
+            "ldapsearch -x -w secret -b dc=x",          // l02
+            "htpasswd -nb alice hunter",                // l06
+            "openssl enc -k password -in f",            // l07
+            "openssl ca -key Pw2417g17 -in r.csr",      // g17
+            "smbclient //srv/share Pw2417g31 -U alice", // g31
+        ]);
+        assert_stored_reads(&[
+            // l03
+            ("mongosh -u a -p 12345", "mongosh -u a -p ***REDACTED***"),
+            // l04
+            ("zip -P 2417 out.zip f", "zip -P ***REDACTED*** out.zip f"),
+            // l05
+            ("unzip -P 1234 a.zip", "unzip -P ***REDACTED*** a.zip"),
+        ]);
+    }
+
+    /// Item 11: the realistic controls read as before round 2.
+    #[test]
+    fn the_realistic_controls_read_as_before() {
+        assert_stored_reads(&[
+            // c01
+            ("docker compose -f docker-compose.yml -p myproject up -d", "docker compose -f docker-compose.yml -p myproject up -d"),
+            // c02
+            ("docker run --name mongo -e MONGO_INITDB_ROOT_PASSWORD=Pw2417c2 -p 27017:27017 -d mongo:7", "docker run --name mongo -e MONGO_INITDB_ROOT_PASSWORD=***REDACTED*** -p 27017:27017 -d mongo:7"),
+            // c03
+            ("docker exec -it mongo mongosh --port 27017 -u admin -p Pw2417c3 --authenticationDatabase admin", "docker exec -it mongo mongosh --port 27017 -u admin -p ***REDACTED*** --authenticationDatabase admin"),
+            // c04
+            ("psql -h db -p 5432 -U app -d app", "psql -h db -p 5432 -U app -d app"),
+            // c05
+            ("PGPASSWORD=Pw2417c5 psql -h db -U app", "PGPASSWORD=***REDACTED*** psql -h db -U app"),
+            // c06
+            ("mysql -h db -P 3306 -u app -pPw2417c6 app", "mysql -h db -P 3306 -u app -p***REDACTED*** app"),
+            // c07
+            ("mongosh --host db --port 27017 -u app -p Pw2417c7", "mongosh --host db --port 27017 -u app -p ***REDACTED***"),
+            // c08
+            ("openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes -subj \"/CN=localhost\"", "openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes -subj \"/CN=localhost\""),
+            // c09
+            ("openssl x509 -in cert.pem -noout -text", "openssl x509 -in cert.pem -noout -text"),
+            // c10
+            ("openssl s_client -connect host:443 -servername host", "openssl s_client -connect host:443 -servername host"),
+            // c11
+            ("openssl genrsa -out key.pem 2048", "openssl genrsa -out key.pem 2048"),
+            // c12
+            ("openssl rsa -in key.pem -pubout -out pub.pem", "openssl rsa -in key.pem -pubout -out pub.pem"),
+            // c13
+            ("openssl pkcs12 -export -in c.pem -inkey k.pem -out c.p12 -passout env:P12_PASS", "openssl pkcs12 -export -in c.pem -inkey k.pem -out c.p12 -passout env:P12_PASS"),
+            // c14
+            ("openssl dgst -sha256 -sign key.pem -out sig f", "openssl dgst -sha256 -sign key.pem -out sig f"),
+            // c15
+            ("openssl enc -aes-256-cbc -pbkdf2 -kfile key.txt -in f -out f.enc", "openssl enc -aes-256-cbc -pbkdf2 -kfile key.txt -in f -out f.enc"),
+            // c16
+            ("openssl rand -hex 32", "openssl rand -hex 32"),
+            // c17
+            ("openssl enc -d -aes-256-cbc -k \"$PASSWORD\" -in f", "openssl enc -d -aes-256-cbc -k \"$PASSWORD\" -in f"),
+            // c18
+            ("openssl enc -k {{secrets.pw}} -in f", "openssl enc -k {{secrets.pw}} -in f"),
+            // c19
+            ("zip -r -q backup-$(date +%F).zip /data", "zip -r -q backup-$(date +%F).zip /data"),
+            // c20
+            ("unzip -o -q archive.zip -d /srv/x", "unzip -o -q archive.zip -d /srv/x"),
+            // c21
+            ("zip -P \"$ZIP_PASSWORD\" out.zip f", "zip -P \"$ZIP_PASSWORD\" out.zip f"),
+            // c22
+            ("unzip -l archive.zip", "unzip -l archive.zip"),
+            // c23
+            ("zip -9 -r out.zip dir -x '*.git*'", "zip -9 -r out.zip dir -x '*.git*'"),
+            // c24
+            ("zip -s 100m -r out.zip dir", "zip -s 100m -r out.zip dir"),
+            // c25
+            ("unzip -d out -P \"$PW\" a.zip", "unzip -d out -P \"$PW\" a.zip"),
+            // c26
+            ("ldapsearch -x -H ldap://localhost -b dc=example,dc=org -s sub \"(uid=alice)\"", "ldapsearch -x -H ldap://localhost -b dc=example,dc=org -s sub \"(uid=alice)\""),
+            // c27
+            ("ldappasswd -x -H ldap://h -D cn=admin -W -S uid=alice", "ldappasswd -x -H ldap://h -D cn=admin -W -S uid=alice"),
+            // c28
+            ("ldapsearch -x -w \"$LDAP_PW\" -b dc=x", "ldapsearch -x -w \"$LDAP_PW\" -b dc=x"),
+            // c29
+            ("ldapsearch -x -y /run/secrets/ldap -b dc=x", "ldapsearch -x -y /run/secrets/ldap -b dc=x"),
+            // c30
+            ("htpasswd -c /etc/nginx/.htpasswd alice", "htpasswd -c /etc/nginx/.htpasswd alice"),
+            // c31
+            ("htpasswd -D f alice", "htpasswd -D f alice"),
+            // c32
+            ("htpasswd -b f alice $PASSWORD", "htpasswd -b f alice $PASSWORD"),
+            // c33
+            ("htpasswd -nbB alice \"{{secrets.pw}}\"", "htpasswd -nbB alice \"{{secrets.pw}}\""),
+            // c34
+            ("smbclient //srv/share -U alice -c 'get file'", "smbclient //srv/share -U alice -c 'get file'"),
+            // c35
+            ("smbclient -U guest% //srv/x", "smbclient -U guest% //srv/x"),
+            // c36
+            ("smbclient -A /etc/samba/auth //srv/x", "smbclient -A /etc/samba/auth //srv/x"),
+            // c37
+            ("docker run -d --name mongo -p 27017:27017 mongo", "docker run -d --name mongo -p 27017:27017 mongo"),
+            // c38
+            ("docker run -d --name=mongo -p 27017:27017 mongo:7", "docker run -d --name=mongo -p 27017:27017 mongo:7"),
+            // c39
+            ("docker run --rm --link mongo:mongo -p 8081:8081 mongo-express", "docker run --rm --link mongo:mongo -p 8081:8081 mongo-express"),
+            // c40
+            ("docker run -d -P --name web nginx", "docker run -d -P --name web nginx"),
+            // c41
+            ("mongosh -u a -p Pw2417c41; psql -h db -p 5432", "mongosh -u a -p ***REDACTED***; psql -h db -p 5432"),
+            // c42
+            ("zip -P Pw2417c42 o.zip f && docker run -d -P nginx", "zip -P ***REDACTED*** o.zip f && docker run -d -P nginx"),
+            // c43
+            ("rsync -av -P backup.zip host:/backups/", "rsync -av -P backup.zip host:/backups/"),
+            // c44
+            ("apt-get install -y zip unzip && tar -P -czf a.tgz /etc", "apt-get install -y zip unzip && tar -P -czf a.tgz /etc"),
+            // c45
+            ("Use zip -P to set a password on the archive", "Use zip -P to set a password on the archive"),
+            // c46
+            ("mongosh -p prompts for the password", "mongosh -p prompts for the password"),
+            // c47
+            ("Run ldapsearch -w with the bind password", "Run ldapsearch -w with the bind password"),
+            // c48
+            ("mongosh -u admin -p --authenticationDatabase admin", "mongosh -u admin -p --authenticationDatabase admin"),
+            // c49
+            ("ldapsearch -x -w -b dc=x", "ldapsearch -x -w -b dc=x"),
+            // c50
+            ("docker run --name zip -p 8080:80 nginx", "docker run --name zip -p 8080:80 nginx"),
+            // c51
+            ("ssh -p 2222 mongo", "ssh -p 2222 mongo"),
+            // c52
+            ("kubectl port-forward svc/mongo 27017:27017", "kubectl port-forward svc/mongo 27017:27017"),
+            // c53
+            ("docker-compose -p mongo up -d", "docker-compose -p mongo up -d"),
+            // c54
+            ("mysql -h mongo -P 3306 -u app -p app", "mysql -h mongo -P 3306 -u app -p app"),
+            // c55
+            ("zip -r out.zip dir && psql -h db -p 5432 -U app", "zip -r out.zip dir && psql -h db -p 5432 -U app"),
+            // c56
+            ("unzip -P \"{{secrets.zip}}\" a.zip", "unzip -P \"{{secrets.zip}}\" a.zip"),
+            // c57
+            ("openssl s_client -connect db:5432 -starttls postgres && psql -h db -p 5432", "openssl s_client -connect db:5432 -starttls postgres && psql -h db -p 5432"),
+            // c58
+            ("smbclient //srv/share -U alice%$SMB_PASSWORD", "smbclient //srv/share -U alice%$SMB_PASSWORD"),
+            // c59
+            ("openssl pkcs12 -in c.p12 -passin pass:$P12_PASS", "openssl pkcs12 -in c.p12 -passin pass:$P12_PASS"),
+            // c60
+            ("openssl pkcs12 -in c.p12 -passin pass:{{secrets.p12}}", "openssl pkcs12 -in c.p12 -passin pass:{{secrets.p12}}"),
+            // c61
+            ("htpasswd -b f alice {{secrets.pw}}", "htpasswd -b f alice {{secrets.pw}}"),
+            // c62
+            ("mongoexport --uri mongodb://db:27017/app -c users -o users.json", "mongoexport --uri mongodb://db:27017/app -c users -o users.json"),
+            // c63
+            ("zip -T out.zip && unzip -t out.zip", "zip -T out.zip && unzip -t out.zip"),
+            // c64
+            ("openssl verify -CAfile ca.pem -untrusted int.pem cert.pem", "openssl verify -CAfile ca.pem -untrusted int.pem cert.pem"),
+            // c65
+            ("smbclient -L //srv -U alice -N", "smbclient -L //srv -U alice -N"),
+            // c66
+            ("mongosh -u admin -p", "mongosh -u admin -p"),
+            // c67
+            ("ldapwhoami -x -w", "ldapwhoami -x -w"),
+            // c68
+            ("unzip -P", "unzip -P"),
+            // c69
+            ("htpasswd -b f", "htpasswd -b f"),
+        ]);
     }
 }

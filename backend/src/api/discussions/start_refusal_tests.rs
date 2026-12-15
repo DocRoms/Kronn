@@ -61,6 +61,39 @@ fn a_stored_access_denial_names_the_model_the_reason_and_its_date() {
 }
 
 #[test]
+fn a_catalogue_probe_failure_does_not_claim_a_model_was_rejected() {
+    use ModelUnavailableReason as R;
+    for (reason, action) in [
+        (R::ProviderError, "recheck_catalog"),
+        (R::Timeout, "recheck_catalog"),
+        (R::CliMissing, "install_cli"),
+        (R::AuthRequired, "authenticate"),
+        (R::InvalidCatalog, "configure_manual_model"),
+    ] {
+        let mut refusal = failure(reason, action);
+        refusal.agent_type = AgentType::Codex;
+        refusal.detail = "Failed to synchronize managed preferences".into();
+        for (locale, expected) in [
+            ("fr", "vérification du modèle"),
+            ("en", "could not verify"),
+            ("es", "no pudo verificar"),
+            ("zh", "无法验证"),
+        ] {
+            let text = preflight_refusal_summary(&AgentType::Codex, locale, &refusal);
+            assert!(text.contains(expected), "{text}");
+            assert!(
+                text.contains("Codex") && text.contains("2026-10-06 08:15 UTC"),
+                "{text}"
+            );
+            assert!(!text.contains("managed preferences"), "{text}");
+            if locale == "fr" {
+                assert!(text.contains("Réglages › Agents et modèles"), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
 fn every_catalogue_refusal_reads_as_its_own_cause() {
     use ModelUnavailableReason as R;
     let reasons = [
@@ -123,12 +156,12 @@ fn the_vpn_card_is_typed_and_never_carries_the_address() {
 fn the_probed_address_is_the_one_the_runner_calls() {
     let endpoints = HttpEndpoints {
         tools: Default::default(),
-        lite_llm: Some("http://litellm.internal".into()),
+        lite_llm: Some("http://litellm.example.test".into()),
         nvidia: None,
     };
     assert_eq!(
         launch_endpoint(&AgentType::LiteLlm, None, &endpoints).as_deref(),
-        Some("http://litellm.internal")
+        Some("http://litellm.example.test")
     );
     assert_eq!(
         launch_endpoint(&AgentType::Custom, Some(" http://named "), &endpoints).as_deref(),
@@ -482,6 +515,104 @@ fn a_prompt_the_provider_refused_names_its_size_the_limit_and_the_way_out() {
         assert_eq!(card["retry_dispatch_id"], "job-big");
         assert_eq!(card["tier"], "reasoning");
     }
+}
+
+fn ollama_limit(origin: CtxCapOrigin) -> PromptLimit {
+    PromptLimit {
+        bytes: 36_864,
+        model: "qwen3.8:27b-mlx".into(),
+        window_tokens: 12_272,
+        ceiling_bound: false,
+        local_window: Some(origin),
+    }
+}
+
+#[test]
+fn an_ollama_refusal_the_override_can_fix_carries_the_raisable_context() {
+    for (origin, expect_origin) in [
+        (
+            CtxCapOrigin::ModelEstimate {
+                model_limit: 1_048_576,
+            },
+            "model_estimate",
+        ),
+        (
+            CtxCapOrigin::MachineCeiling {
+                model_limit: 262_144,
+            },
+            "machine_ceiling",
+        ),
+        (CtxCapOrigin::ModelOverride, "model_override"),
+    ] {
+        let card = payload(&prompt_too_large_card(
+            "fr",
+            None,
+            60_000,
+            &ollama_limit(origin),
+            "prompt is about 20093 tokens but the context window is 12272",
+            ModelTier::Default,
+            Some("job-ctx"),
+        ));
+        let context = &card["context"];
+        assert_eq!(context["model"], "qwen3.8:27b-mlx", "{expect_origin}");
+        assert_eq!(context["window_tokens"], 12_272, "{expect_origin}");
+        assert_eq!(context["origin"], expect_origin, "{expect_origin}");
+        let expected_limit: serde_json::Value = match expect_origin {
+            "model_estimate" => serde_json::json!(1_048_576),
+            "machine_ceiling" => serde_json::json!(262_144),
+            _ => serde_json::Value::Null,
+        };
+        assert_eq!(context["model_limit"], expected_limit, "{expect_origin}");
+    }
+}
+
+#[test]
+fn a_refusal_the_override_cannot_fix_carries_no_context() {
+    for origin in [
+        CtxCapOrigin::ModelWindow,
+        CtxCapOrigin::OperatorOverride,
+        CtxCapOrigin::PortableFallback,
+    ] {
+        let card = payload(&prompt_too_large_card(
+            "en",
+            None,
+            60_000,
+            &ollama_limit(origin),
+            "refused",
+            ModelTier::Default,
+            None,
+        ));
+        assert!(card.get("context").is_none(), "{card}");
+    }
+    let mut maxed = ollama_limit(CtxCapOrigin::ModelOverride);
+    maxed.window_tokens = crate::agents::runner::OLLAMA_NUM_CTX_OVERRIDE_MAX;
+    assert!(raisable_context(&maxed).is_none());
+    // A hosted model has no local window at all.
+    let hosted = payload(&prompt_too_large_card(
+        "en",
+        Some(400),
+        196_608,
+        &model_limit(),
+        "refused",
+        ModelTier::Default,
+        None,
+    ));
+    assert!(hosted.get("context").is_none(), "{hosted}");
+    // The server-wide byte ceiling binds, not the model window.
+    let mut ceiling = ollama_limit(CtxCapOrigin::ModelEstimate {
+        model_limit: 1_048_576,
+    });
+    ceiling.ceiling_bound = true;
+    let capped = payload(&prompt_too_large_card(
+        "en",
+        None,
+        60_000,
+        &ceiling,
+        "refused",
+        ModelTier::Default,
+        None,
+    ));
+    assert!(capped.get("context").is_none(), "{capped}");
 }
 
 #[test]

@@ -144,6 +144,7 @@ pub fn missing_uplinks() -> Vec<&'static str> {
         name::<uplink::PageResources>(),
         name::<uplink::ConfigApplied>(),
         name::<uplink::ConfigMigration>(),
+        name::<uplink::MaskedCommand>(),
         name::<uplink_state::DiscussionCreate>(),
         name::<uplink_state::EscalatedFallback>(),
         name::<uplink_state::WorkflowRoomTools>(),
@@ -291,9 +292,7 @@ use tower_http::{
 
 pub use crate::core::task_worker_lane_settings::arm_lane_settings;
 pub use crate::db::Database;
-pub(crate) use crate::http_transport::{
-    bearer_credential, frontend_origins, is_local_ip, logged_uri,
-};
+pub(crate) use crate::http_transport::{bearer_credential, frontend_origins, logged_uri};
 pub use crate::models::AppConfig;
 
 /// The `backend/` folder, the same in every crate of the workspace.
@@ -603,6 +602,10 @@ async fn auth_middleware(
         let bridge_bearer = carries_bridge_token(&headers);
         // A bridge token never reaches the recovery routes, locked or not.
         if !bridge_bearer && auth_locked_allows(request.uri().path(), local, key_in_use) {
+            // The owner's code on a recovery route is checked as theirs (KT-2332).
+            request
+                .extensions_mut()
+                .insert(api::strong_confirm::LocalOrToken(local));
             return Ok(next.run(request).await);
         }
         return Ok(auth_locked_refusal(proxy_fronted));
@@ -610,8 +613,8 @@ async fn auth_middleware(
 
     // Trust primitives, computed once. `local_trusted` is the self-hosted bypass
     // (a request from a local IP, unless the user opted into strict-localhost);
-    // `has_valid_token` is a correct Bearer token. See `is_local_ip` for what
-    // counts as local (loopback + Docker bridge gateway, NOT LAN/Tailscale).
+    // `has_valid_token` is a correct Bearer token. See
+    // `net_expose::caller_is_local` for what counts as local.
     let local_trusted = !strict_localhost && request_is_local_ip(&headers, &request);
     let bearer = bearer_credential(&headers);
     let has_valid_token = bearer.is_some_and(|bearer| {
@@ -630,10 +633,25 @@ async fn auth_middleware(
     if bearer.is_some() && !has_valid_token {
         return Err(StatusCode::UNAUTHORIZED);
     }
+    // KT-2332: a handler that widens the host only on some answers (a Docker
+    // elevation card) asks for the same trust as a destructive route there.
+    request
+        .extensions_mut()
+        .insert(api::strong_confirm::LocalOrToken(destructive_trust(
+            local_trusted,
+            has_valid_token,
+        )));
 
+    // KT-2333: the route pattern, as the bridge gate reads it, so a value in
+    // the path never turns one route into another.
+    let gate_path = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|matched| matched.as_str().to_owned())
+        .unwrap_or_else(|| request.uri().path().to_owned());
     if auth_allows(
         request.method(),
-        request.uri().path(),
+        &gate_path,
         auth_enabled,
         expected_token.is_some(),
         local_trusted,
@@ -652,8 +670,10 @@ const AUTH_LOCKED_ROUTES: &[&str] = &[
 ];
 
 /// With the key in use (only the token row is unreadable), a local caller may
-/// also set a new token: the explicit replacement of that row.
-const AUTH_LOCKED_ROUTES_WITH_KEY: &[&str] = &["/api/config/auth-token/regenerate"];
+/// also set a new token: the explicit replacement of that row. With an
+/// authenticator enrolled the screen buys that call's grant first (KT-2332).
+const AUTH_LOCKED_ROUTES_WITH_KEY: &[&str] =
+    &["/api/config/auth-token/regenerate", "/api/trust/grants"];
 
 /// With the key lost, a local caller may set the locked secrets aside and
 /// start a new key (non-secret data stays).
@@ -892,6 +912,20 @@ async fn bridge_gate(
         .get::<axum::extract::MatchedPath>()
         .map(|matched| matched.as_str().to_owned())
         .unwrap_or_default();
+    if bridge_token::person_only_route(&method, &pattern) {
+        return bridge_refusal(
+            StatusCode::FORBIDDEN,
+            "this route is not available to a Kronn-launched agent's bridge token, code or not",
+        );
+    }
+    // KT-2342 PERSON_ONLY_ROUTES — a contact grant is a person's act: refused
+    // before any code the token carries is checked, so none is spent.
+    if bridge_token::contact_grant_route(&method, &pattern) {
+        return bridge_refusal(
+            StatusCode::FORBIDDEN,
+            crate::api::strong_confirm::PERSON_ONLY,
+        );
+    }
     // KT-1492: the code is the proof, whatever the channel. A trust write is not
     // on the bridge list, but a bridge token carrying a strong-confirmation code
     // reaches it; the handler checks the code (single use, bound to this route
@@ -1079,6 +1113,8 @@ const DESTRUCTIVE_POSTS: &[&str] = &[
     "/api/api-call-logs/purge",
     "/api/debug/logs/clear",
     "/api/agents/uninstall",
+    // KT-2332: an install runs the agent's installer on the host.
+    "/api/agents/install",
     "/api/rtk/deactivate",
     "/api/orchestration/provider-quotas/{provider}/rearm",
     // Rewrites the stored transcript of one discussion, irreversibly (KT-1656).
@@ -1088,12 +1124,16 @@ const DESTRUCTIVE_POSTS: &[&str] = &[
 /// POSTs that widen what this instance lets in: an allowed embed site, directly
 /// or chosen during a Page import, or the network exposure and the TLS proxy
 /// declaration (KT-1596: declaring a proxy withdraws the loopback owner trust,
-/// exposing opens the instance to the network). Gated like `DESTRUCTIVE_POSTS`;
-/// their GETs stay open.
+/// exposing opens the instance to the network), or an agent's full-access
+/// switch (KT-2332: it lifts the agent's confinement). Gated like
+/// `DESTRUCTIVE_POSTS`; their GETs stay open.
 const PERMISSION_POSTS: &[&str] = &[
     "/api/config/embed-origins",
     "/api/pages/import",
     "/api/config/network-exposure",
+    // KT-2333: links plugin configs, whose secrets land in the new project's files.
+    "/api/projects/bootstrap",
+    "/api/config/agent-access",
 ];
 
 /// Passe D — the destructive-request criterion: every DELETE (no benign DELETE
@@ -1115,6 +1155,38 @@ pub(crate) fn is_destructive(method: &axum::http::Method, path: &str) -> bool {
         || (method != axum::http::Method::GET && path.ends_with("/lane-seeds"))
         // KT-1492: a trust level decides what agents are granted without asking.
         || (method != axum::http::Method::GET && path.starts_with("/api/trust"))
+        // KT-2333: a plugin's scope and launch decide where its secret goes.
+        || mcp_route_is_gated(method, path)
+}
+
+/// KT-2333 — every MCP write, and the scan of the host CLI files, needs local
+/// trust or a token even with auth off. Reads, probes and previews stay open.
+fn mcp_route_is_gated(method: &axum::http::Method, path: &str) -> bool {
+    use axum::http::Method;
+    if path != "/api/mcps" && !path.starts_with("/api/mcps/") {
+        return false;
+    }
+    if path == "/api/mcps/host-discovery" {
+        return *method != Method::OPTIONS;
+    }
+    if !matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        return false;
+    }
+    // Route patterns: the middleware passes `MatchedPath`, so no path value
+    // (an id that reads `probe`) can open another route.
+    let open_post = matches!(
+        path,
+        "/api/mcps/test-all"
+            | "/api/mcps/check-tokens"
+            | "/api/mcps/bundles/preview"
+            | "/api/mcps/bundles/import-preview"
+            | "/api/mcps/configs/{id}/probe"
+            | "/api/mcps/configs/{id}/check-token"
+    );
+    !(*method == Method::POST && open_post)
 }
 
 /// Pure auth decision for a request that already cleared the always-open
@@ -1134,7 +1206,7 @@ fn auth_allows(
     has_valid_token: bool,
 ) -> bool {
     if is_destructive(method, path) {
-        return local_trusted || has_valid_token;
+        return destructive_trust(local_trusted, has_valid_token);
     }
     if !auth_enabled {
         return true;
@@ -1145,30 +1217,26 @@ fn auth_allows(
     local_trusted || has_valid_token
 }
 
-/// True when the request originates from a local IP — either the `X-Real-IP`
-/// nginx sets (Docker), or the direct peer address (Tauri desktop / no proxy).
-/// Does NOT apply the strict-localhost policy; callers combine it as needed.
+/// The trust a destructive request needs, auth on or off: a local caller or the
+/// operator token.
+fn destructive_trust(local_trusted: bool, has_valid_token: bool) -> bool {
+    local_trusted || has_valid_token
+}
+
+/// Whether the request comes from this machine: `net_expose::caller_is_local`,
+/// with the live Docker marker and publish. Does NOT apply the strict-localhost
+/// policy; callers combine it as needed.
 fn request_is_local_ip(headers: &HeaderMap, request: &axum::extract::Request) -> bool {
-    // Passe D — `X-Real-IP` is only trustworthy when the bundled nginx sets
-    // it (Docker). On a native bind axum talks to clients DIRECTLY, so the
-    // header is attacker-controlled: a LAN peer sending `X-Real-IP:
-    // 127.0.0.1` used to mint local trust and bypass the destructive gate.
-    if crate::core::env::is_docker() {
-        if let Some(real_ip) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
-            if is_local_ip(real_ip) {
-                return true;
-            }
-        }
-    }
-    if let Some(ci) = request
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-    {
-        if is_local_ip(&ci.0.ip().to_string()) {
-            return true;
-        }
-    }
-    false
+    let in_docker = crate::core::env::is_docker();
+    crate::core::net_expose::caller_is_local(
+        in_docker,
+        in_docker && crate::core::net_expose::docker_publish_is_loopback(),
+        crate::core::net_expose::real_ip_header(headers),
+        request
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|ci| ci.0.ip()),
+    )
 }
 
 // ─── CORS ────────────────────────────────────────────────────────────────────
@@ -1243,7 +1311,6 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route("/api/setup/status", get(api::setup::get_status))
         .route("/api/setup/scan-paths", post(api::setup::set_scan_paths))
         .route("/api/setup/browse", get(api::setup::browse))
-        .route("/api/setup/install-agent", post(api::setup::install_agent))
         .route("/api/setup/complete", post(api::setup::complete))
         .route("/api/setup/reset", post(api::setup::reset))
         // ── Version check (auto-update banner) ──
@@ -1662,6 +1729,8 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         // KT-921 — the skills each project uses that its attached ones do not
         // tell (referenced native skills, skills Kronn published).
         .route("/api/projects/used-skills", get(api::projects::used_skills))
+        // KT-2385 — where the create form says a new project goes.
+        .route("/api/projects/new-folder", get(api::projects::new_folder))
         .route(
             "/api/projects/{id}",
             get(api::projects::get).patch(api::projects::update_project),
@@ -2011,6 +2080,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/projects/{id}/workspace",
             get(api::projects::get_project_workspace).put(api::projects::set_project_workspace),
         )
+        .route(
+            "/api/projects/{id}/lane-warm/rust-roots",
+            get(api::projects::get_project_rust_roots),
+        )
         // KT-1750 — what the repository says about who commits and whether
         // to sign off, and what Kronn commits with.
         .route(
@@ -2316,6 +2389,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::mcps::project_environment_names),
         )
         .route("/api/mcps/registry", get(api::mcps::list_registry))
+        .route(
+            "/api/mcps/registry/missing-runtimes",
+            get(api::mcps::missing_runtimes),
+        )
         .route("/api/mcps/refresh", post(api::mcps::refresh))
         .route("/api/mcps/test-all", post(api::mcps::test_all_configs))
         .route("/api/mcps/check-tokens", post(api::mcps::check_all_tokens))
@@ -2345,6 +2422,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route(
             "/api/mcps/configs/{id}/probe",
             post(api::mcps::probe_config),
+        )
+        .route(
+            "/api/mcps/configs/{id}/approve-launch",
+            post(api::mcps::approve_config_launch),
         )
         .route(
             "/api/mcps/configs/{id}/check-token",
@@ -2988,6 +3069,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             post(api::discussions::orchestrate),
         )
         .route("/api/discussions/{id}/share", post(api::discussions::share))
+        .route(
+            "/api/discussions/{id}/share/{contact_id}",
+            delete(api::discussions::unshare),
+        )
         // 0.8.6 phase 2 — cross-agent collab : invite a peer agent.
         .route(
             "/api/discussions/{id}/invite-peer",
@@ -3390,12 +3475,12 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         // ── Contacts ──
         .route(
             "/api/contacts",
-            get(api::contacts::list).post(api::contacts::add),
+            get(api::contacts::list).post(api::contact_grants::add),
         )
         .route("/api/contacts/invite-code", get(api::contacts::invite_code))
         .route(
             "/api/contacts/pairing-offer",
-            post(api::contacts::pairing_offer),
+            post(api::contact_grants::pairing_offer),
         )
         // Auth-exempt (see auth_middleware): gated on a live pairing code.
         .route("/api/contacts/pair", post(api::contacts::pair))
@@ -3405,6 +3490,18 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route("/api/contacts/{id}", delete(api::contacts::delete))
         .route("/api/contacts/{id}/ping", get(api::contacts::ping))
+        .route(
+            "/api/contacts/former-rooms",
+            get(api::contacts::former_rooms),
+        )
+        .route(
+            "/api/contacts/{id}/chat",
+            post(api::contact_grants::start_chat),
+        )
+        .route(
+            "/api/contacts/{id}/give-back",
+            post(api::contact_grants::give_back),
+        )
         // ── Skills ──
         .route(
             "/api/skills",
@@ -3714,7 +3811,7 @@ mod cancel_guard_tests {
 
 #[cfg(all(test, feature = "full-tests"))]
 mod auth_tests {
-    use super::{auth_allows, auth_locked_allows, is_local_ip};
+    use super::{auth_allows, auth_locked_allows};
     use axum::http::Method;
 
     #[test]
@@ -3748,6 +3845,11 @@ mod auth_tests {
         assert!(auth_locked_allows(fresh, true, false));
         assert!(!auth_locked_allows(fresh, false, false));
         assert!(!auth_locked_allows(fresh, true, true));
+        // KT-2332: the grant the locked screen buys for the new token.
+        let grant = "/api/trust/grants";
+        assert!(auth_locked_allows(grant, true, true));
+        assert!(!auth_locked_allows(grant, true, false));
+        assert!(!auth_locked_allows(grant, false, true));
     }
 
     // ── auth_allows decision matrix (I9 + passe D: destructive-op gating) ────
@@ -4108,6 +4210,75 @@ mod auth_tests {
         }
     }
 
+    /// KT-2333 — with auth off, a token-less remote peer can neither change a
+    /// plugin nor read the host CLI files; loopback, the Docker gateway and a
+    /// token holder still can. Reads, probes and previews stay open.
+    #[test]
+    fn plugin_writes_are_gated_even_when_auth_off() {
+        for (method, p) in [
+            (Method::POST, "/api/mcps/configs"),
+            (Method::PATCH, "/api/mcps/configs/{id}"),
+            (Method::DELETE, "/api/mcps/configs/{id}"),
+            (Method::PATCH, "/api/mcps/configs/{id}/projects"),
+            (Method::POST, "/api/mcps/configs/{id}/reveal"),
+            // Only a route pattern opens a probe, never a raw path's suffix,
+            // so a later `{id}/{action}` route with `action=probe` stays gated.
+            (Method::POST, "/api/mcps/configs/{id}/{action}"),
+            (Method::POST, "/api/mcps/configs/c1/probe"),
+            (Method::POST, "/api/mcps/refresh"),
+            (Method::POST, "/api/mcps/bundles/import"),
+            (Method::POST, "/api/mcps/bundles/export"),
+            (Method::POST, "/api/mcps/custom/import-file"),
+            (Method::PUT, "/api/mcps/custom/srv-1"),
+            (Method::PUT, "/api/mcps/servers/srv-1/access-policy"),
+            (Method::PUT, "/api/mcps/context/p1/github"),
+            (Method::POST, "/api/mcps/host-discovery/adopt"),
+            (Method::GET, "/api/mcps/host-discovery"),
+            (Method::HEAD, "/api/mcps/host-discovery"),
+            (Method::POST, "/api/projects/bootstrap"),
+        ] {
+            assert!(
+                !auth_allows(&method, p, false, true, false, false),
+                "{method} {p} must deny remote+no-token even with auth off"
+            );
+            assert!(auth_allows(&method, p, false, true, true, false));
+            assert!(auth_allows(&method, p, false, true, false, true));
+        }
+        // The Docker UI reaches nginx from the bridge gateway: local behind a
+        // loopback publish only, never from the LAN (KT-2332). The header is
+        // believed only from nginx's private address, never from an unknown peer.
+        use crate::core::net_expose::caller_is_local;
+        let nginx = "172.18.0.2".parse().ok();
+        assert!(caller_is_local(true, true, Some("172.18.0.1"), nginx));
+        assert!(!caller_is_local(true, true, Some("172.18.0.1"), None));
+        assert!(!caller_is_local(true, false, Some("192.168.1.20"), nginx));
+        assert!(!caller_is_local(
+            false,
+            true,
+            None,
+            "172.18.0.1".parse().ok()
+        ));
+        for (method, p) in [
+            (Method::GET, "/api/mcps"),
+            (Method::GET, "/api/mcps/registry/missing-runtimes"),
+            (Method::GET, "/api/mcps/context/p1/github"),
+            (Method::POST, "/api/mcps/configs/{id}/probe"),
+            (Method::POST, "/api/mcps/configs/{id}/check-token"),
+            (Method::POST, "/api/mcps/test-all"),
+            (Method::POST, "/api/mcps/check-tokens"),
+            (Method::POST, "/api/mcps/bundles/preview"),
+            (Method::POST, "/api/mcps/bundles/import-preview"),
+            (Method::OPTIONS, "/api/mcps/configs"),
+            (Method::OPTIONS, "/api/mcps/host-discovery"),
+            (Method::GET, "/api/projects"),
+        ] {
+            assert!(
+                auth_allows(&method, p, false, true, false, false),
+                "{method} {p}"
+            );
+        }
+    }
+
     #[test]
     fn permission_posts_are_gated_but_their_reads_stay_open() {
         for p in ["/api/config/embed-origins", "/api/pages/import"] {
@@ -4158,65 +4329,38 @@ mod auth_tests {
         assert!(auth_allows(&Method::GET, NORMAL, true, true, false, true));
     }
 
-    // Localhost auth-bypass relies entirely on `is_local_ip`. A
-    // regression here = either (a) auth incorrectly fires for the
-    // user's own machine (annoying), or (b) auth incorrectly
-    // bypasses for a remote IP (a real security hole). Pin both.
-
-    #[test]
-    fn ipv4_loopback_is_local() {
-        assert!(is_local_ip("127.0.0.1"));
-    }
-
-    #[test]
-    fn ipv6_loopback_is_local() {
-        assert!(is_local_ip("::1"));
-    }
-
-    #[test]
-    fn rejects_localhost_string() {
-        // Hostname strings never reach this function in real traffic
-        // (axum gives us numeric IPs from SocketAddr). A misconfigured
-        // nginx forwarding `X-Real-IP: localhost` was the only way
-        // this could fire; we hardened against it on 2026-05-10.
-        assert!(!is_local_ip("localhost"));
-    }
-
-    #[test]
-    fn docker_bridge_range_is_local() {
-        // Docker's default bridge subnet is 172.16.0.0/12.
-        assert!(is_local_ip("172.16.0.1"));
-        assert!(is_local_ip("172.18.0.1"));
-        assert!(is_local_ip("172.31.255.254"));
-    }
-
-    #[test]
-    fn outside_docker_bridge_is_not_local() {
-        // 172.0-15 and 172.32-255 are PUBLIC IPs — must not be treated as local.
-        assert!(!is_local_ip("172.15.0.1"));
-        assert!(!is_local_ip("172.32.0.1"));
-        assert!(!is_local_ip("172.100.0.1"));
+    // The localhost bypass relies on `net_expose::caller_is_local` (its table
+    // is tested there). A regression = a remote IP bypasses auth: pin it here.
+    fn local(in_docker: bool, loopback_publish: bool, real_ip: Option<&str>, socket: &str) -> bool {
+        crate::core::net_expose::caller_is_local(
+            in_docker,
+            loopback_publish,
+            real_ip,
+            Some(socket.parse().unwrap()),
+        )
     }
 
     #[test]
     fn tailscale_lan_and_public_are_not_local() {
-        // Tailscale CGNAT, RFC1918 LAN, and arbitrary public IPs all
-        // require Bearer auth. Regression here = a peer can
-        // accidentally hit Kronn without a token.
-        assert!(!is_local_ip("100.64.0.1")); // Tailscale CGNAT
-        assert!(!is_local_ip("192.168.1.10")); // home LAN
-        assert!(!is_local_ip("10.0.0.5")); // RFC1918 LAN
-        assert!(!is_local_ip("8.8.8.8")); // public
-    }
-
-    #[test]
-    fn malformed_ip_is_not_local() {
-        // Defensive: any string that isn't a recognised numeric form
-        // = not local. Don't get clever — a parser oddity should
-        // fail-closed (require auth).
-        assert!(!is_local_ip(""));
-        assert!(!is_local_ip("not-an-ip"));
-        assert!(!is_local_ip("172.foo.0.1"));
+        for peer in [
+            "100.64.0.1",
+            "192.168.1.10",
+            "10.0.0.5",
+            "172.18.0.1",
+            "8.8.8.8",
+        ] {
+            assert!(!local(false, true, None, peer), "{peer} natively");
+            assert!(
+                !local(true, false, Some(peer), "172.18.0.3"),
+                "{peer} behind a LAN publish"
+            );
+        }
+        for peer in ["100.64.0.1", "8.8.8.8", "localhost", "not-an-ip", ""] {
+            assert!(
+                !local(true, true, Some(peer), "172.18.0.3"),
+                "{peer} behind a loopback publish"
+            );
+        }
     }
 }
 
@@ -4470,6 +4614,26 @@ mod startup_config_tests {
             assert!(
                 !source.contains("config::load().await"),
                 "{entry} loads its config directly and skips the timezone"
+            );
+        }
+    }
+
+    /// KT-2369 — the peer requests' replay guard starts in both binaries, before
+    /// they serve: a proof made before this process started is refused.
+    #[test]
+    fn every_entry_point_starts_the_peer_replay_guard_before_it_serves() {
+        let root = std::path::Path::new(crate::BACKEND_DIR).join("..");
+        for entry in ["backend/src/main.rs", "desktop/src-tauri/src/main.rs"] {
+            let source = std::fs::read_to_string(root.join(entry)).unwrap();
+            let guard = source
+                .find("kronn::core::peer_links::start_accepting_requests();")
+                .unwrap_or_else(|| panic!("{entry} never starts the peer replay guard"));
+            let serve = source
+                .find("axum::serve(")
+                .unwrap_or_else(|| panic!("{entry} serves no router"));
+            assert!(
+                guard < serve,
+                "{entry} serves before the replay guard starts"
             );
         }
     }

@@ -13,7 +13,8 @@ use crate::core::scanner;
 use crate::models::*;
 use crate::AppState;
 
-use super::{enrich_audit_status, enrich_audit_status_with_runs, find_common_parent};
+use super::folder_paths::{is_protected_folder, PathFlavour};
+use super::{enrich_audit_status, enrich_audit_status_with_runs};
 
 /// KT-1496 — a project inside the Kronn data directory, or containing it, is
 /// refused whatever the enrolment: project commands run in a project and would
@@ -590,6 +591,112 @@ pub async fn add_folder(
     }
 }
 
+/// Every home folder this host knows: the OS's, `HOME`/`USERPROFILE`, and
+/// the host's home Kronn was given in Docker, in each spelling it has.
+fn home_folders() -> Vec<String> {
+    let mut homes: Vec<String> = directories::BaseDirs::new()
+        .map(|dirs| dirs.home_dir().to_string_lossy().into_owned())
+        .into_iter()
+        .chain(
+            ["HOME", "USERPROFILE"]
+                .into_iter()
+                .filter_map(|name| crate::core::child_env::var(name).ok()),
+        )
+        .chain(scanner::host_home_aliases())
+        .collect();
+    homes.retain(|home| !home.is_empty());
+    homes.sort();
+    homes.dedup();
+    homes
+}
+
+/// The common parent the hard-delete guard admits, exactly as it stood on
+/// d638668e3: `/` only, so no path is admitted that was refused then. The same
+/// on every host; it takes the guard's flavour so a table runs it as each host.
+fn delete_guard_common_parent(projects: &[Project], _flavour: PathFlavour) -> Option<String> {
+    let paths: Vec<&str> = projects
+        .iter()
+        .map(|p| p.path.trim_end_matches('/'))
+        .collect();
+    if paths.is_empty() {
+        return None;
+    }
+    let first: Vec<&str> = paths[0].split('/').collect();
+    let mut prefix_len = first.len();
+    for path in &paths[1..] {
+        let parts: Vec<&str> = path.split('/').collect();
+        prefix_len = prefix_len.min(parts.len());
+        for i in 0..prefix_len {
+            if first[i] != parts[i] {
+                prefix_len = i;
+                break;
+            }
+        }
+    }
+    if paths
+        .iter()
+        .any(|path| path.split('/').count() == prefix_len)
+    {
+        prefix_len -= 1;
+    }
+    if prefix_len <= 1 {
+        return None;
+    }
+    Some(first[..prefix_len].join("/"))
+}
+
+/// KT-2385 — why a hard delete of `raw` (`resolved` on this host) is refused,
+/// if it is. Never wider than d638668e3: its checks, plus a refusal of every
+/// root, home folder and folder above one, read with either platform's rules.
+pub(crate) fn hard_delete_refusal(
+    raw: &str,
+    resolved: &str,
+    existing: &[Project],
+    scan_paths: &[String],
+    homes: &[String],
+) -> Option<&'static str> {
+    hard_delete_refusal_as(
+        raw,
+        resolved,
+        existing,
+        scan_paths,
+        homes,
+        PathFlavour::NATIVE,
+    )
+}
+
+/// [`hard_delete_refusal`] as a host of `flavour` runs it.
+pub(crate) fn hard_delete_refusal_as(
+    raw: &str,
+    resolved: &str,
+    existing: &[Project],
+    scan_paths: &[String],
+    homes: &[String],
+    flavour: PathFlavour,
+) -> Option<&'static str> {
+    let homes: Vec<&str> = homes.iter().map(String::as_str).collect();
+    let protected = |path: &str| {
+        [PathFlavour::Unix, PathFlavour::Windows]
+            .into_iter()
+            .any(|flavour| is_protected_folder(path, &homes, flavour))
+    };
+    if protected(raw) || protected(resolved) {
+        return Some("Refusing to delete root or home directory");
+    }
+    if raw.contains("..") {
+        return Some("Path contains '..' — refusing to delete");
+    }
+    let common_parent = delete_guard_common_parent(existing, flavour);
+    let allowed = scan_paths.iter().any(|sp| raw.starts_with(sp))
+        || common_parent
+            .as_ref()
+            .map(|cp| raw.starts_with(cp))
+            .unwrap_or(false);
+    (!allowed).then_some(
+        "Project path is not under any scan path or common parent — refusing hard delete",
+    )
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub struct DeleteProjectQuery {
     #[serde(default)]
@@ -622,18 +729,6 @@ pub async fn delete(
     if let Some(ref proj) = project {
         let path = scanner::resolve_host_path(&proj.path);
 
-        // Safety guards
-        let path_str = path.to_string_lossy();
-        if path_str == "/" || path_str == crate::core::child_env::var("HOME").unwrap_or_default() {
-            return Json(ApiResponse::err(
-                "Refusing to delete root or home directory",
-            ));
-        }
-        if proj.path.contains("..") {
-            return Json(ApiResponse::err("Path contains '..' — refusing to delete"));
-        }
-
-        // Verify path is under a known scan path or existing projects' common parent
         let config = state.config.read().await;
         let scan_paths = config.scan.paths.clone();
         drop(config);
@@ -642,18 +737,14 @@ pub async fn delete(
             .with_conn(crate::db::projects::list_projects)
             .await
             .unwrap_or_default();
-        let common_parent = find_common_parent(&existing);
-
-        let path_allowed = scan_paths.iter().any(|sp| proj.path.starts_with(sp))
-            || common_parent
-                .as_ref()
-                .map(|cp| proj.path.starts_with(cp))
-                .unwrap_or(false);
-
-        if !path_allowed {
-            return Json(ApiResponse::err(
-                "Project path is not under any scan path or common parent — refusing hard delete",
-            ));
+        if let Some(refusal) = hard_delete_refusal(
+            &proj.path,
+            &path.to_string_lossy(),
+            &existing,
+            &scan_paths,
+            &home_folders(),
+        ) {
+            return Json(ApiResponse::err(refusal));
         }
 
         if path.exists() {
@@ -690,9 +781,21 @@ pub async fn delete(
 
     // Delete project from DB
     let deleted_id = id.clone();
+    let secret = state.config.read().await.encryption_secret.clone();
     match state
         .db
-        .with_conn(move |conn| crate::db::projects::delete_project(conn, &id))
+        .with_conn(move |conn| {
+            let host_synced = crate::db::mcps::list_configs(conn)?.iter().any(|config| {
+                config.project_ids.contains(&id)
+                    && crate::core::mcp_scanner::should_host_sync(config)
+            });
+            let deleted = crate::db::projects::delete_project(conn, &id)?;
+            // The CLI files drop this project's entries, and a config it was the last of.
+            if let (true, true, Some(secret)) = (deleted, host_synced, secret.as_deref()) {
+                crate::core::mcp_scanner::sync_affected_projects(conn, &[], secret);
+            }
+            Ok(deleted)
+        })
         .await
     {
         Ok(true) => {
@@ -773,6 +876,38 @@ pub async fn get_project_workspace(
     }
 }
 
+/// GET /api/projects/{id}/lane-warm/rust-roots — the Rust workspace roots the
+/// lane warm-up finds (`.` for the repository root). KT-2335: the project page
+/// shows the Rust-only warm-up fields only when there is one.
+pub async fn get_project_rust_roots(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Json<ApiResponse<Vec<String>>> {
+    let project = match state
+        .db
+        .with_read_conn(move |conn| crate::db::projects::get_project(conn, &id))
+        .await
+    {
+        Ok(Some(project)) => project,
+        Ok(None) => return Json(ApiResponse::err("Project not found")),
+        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+    };
+    let repo = scanner::resolve_host_path(&project.path);
+    let scan = tokio::task::spawn_blocking(move || {
+        crate::core::project_toolchains::rust_roots(&repo)
+            .iter()
+            .map(|root| root.label())
+            .collect::<Vec<_>>()
+    })
+    .await;
+    match scan {
+        Ok(roots) => Json(ApiResponse::ok(roots)),
+        Err(e) => Json(ApiResponse::err(format!(
+            "the Rust root scan did not complete: {e}"
+        ))),
+    }
+}
+
 pub async fn set_project_workspace(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -815,7 +950,9 @@ pub async fn set_project_workspace(
         Some(mut workspace) => {
             workspace.commit = match workspace.commit.normalized() {
                 Ok(commit) => commit,
-                Err(reason) => return Json(ApiResponse::err(reason)),
+                Err(problem) => {
+                    return Json(ApiResponse::err_coded(problem.code(), problem.to_string()))
+                }
             };
             workspace.lane_warm = workspace.lane_warm.normalized();
             Some(workspace)
@@ -1819,3 +1956,7 @@ mod bidirectional_link_tests {
 #[cfg(test)]
 #[path = "lane_warm_workspace_test.rs"]
 mod lane_warm_workspace_test;
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "hard_delete_guard_test.rs"]
+mod hard_delete_guard_test;

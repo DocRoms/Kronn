@@ -55,6 +55,9 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
         const res = await configApi.reencryptImported(passphrase, code.trim() || undefined);
         // Rows put back from locked-secrets files count too.
         toast(tp('mcp.recovery.reencrypted', res.rewritten + (res.restored_from_files ?? 0)), 'success');
+        // KT-2355 — made readable, but no program can receive their env: named, not approved.
+        const invalid = res.invalid_env ?? [];
+        if (invalid.length > 0) toast(tp('mcp.recovery.invalidEnv', invalid.length, invalid.join(' · ')), 'error');
         const waiting = lockedFileRows - (res.restored_from_files ?? 0);
         if (lockedFileRows > 0 && waiting > 0) toast(tp('mcp.recovery.stillWaiting', waiting), 'error');
       } else {

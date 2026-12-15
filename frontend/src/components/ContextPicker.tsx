@@ -17,6 +17,7 @@ import { SkillVariablesBadge } from './SkillVariablesBadge';
 import { useSkillScanStates } from '../hooks/useSkillScanStates';
 import { SkillScanMark } from './security/SkillScanMark';
 import './ContextPicker.css';
+import { skillIcon } from '../lib/skillIcon';
 
 export type ContextKind = 'skills' | 'profiles' | 'directives';
 
@@ -173,7 +174,7 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
         kind: 'skills' as const,
         id,
         label: skill?.name ?? missingSkillLabel(base),
-        icon: skill?.icon ?? '',
+        icon: skill ? skillIcon(skill.icon) : '',
         version: skillPinnedVersion(id),
         unavailable: !known ? null : !skill ? t('disc.skillUnavailable') : !offered ? t('skills.otherProject') : null,
       };
@@ -224,7 +225,7 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
         title={[entry.skill.description || entry.skill.name, origin].filter(Boolean).join(' — ')}
       >
         {active && <Check size={9} aria-hidden="true" />}
-        {entry.skill.icon} {entry.skill.name}
+        {skillIcon(entry.skill.icon)} {entry.skill.name}
         <SkillVariablesBadge skill={entry.skill} />
         {origin && <small className="skill-picker-origin">{origin}</small>}
         {security}

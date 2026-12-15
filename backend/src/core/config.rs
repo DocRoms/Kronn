@@ -15,8 +15,9 @@ const DEFAULT_PORT: u16 = 3140;
 /// Resolve the config directory: ~/.config/kronn/
 pub fn config_dir() -> Result<PathBuf> {
     // Check env override first (Docker)
+    // Absolute (KT-2273): a sandbox or a Claude rule names it from the root.
     if let Ok(dir) = crate::core::child_env::var("KRONN_DATA_DIR") {
-        return Ok(PathBuf::from(dir));
+        return Ok(std::path::absolute(&dir).unwrap_or_else(|_| PathBuf::from(dir)));
     }
     // A test that forgot KRONN_DATA_DIR must not read or touch the real install
     // (the operator secret, the encryption key, an enrolled authenticator).
@@ -1268,6 +1269,7 @@ pub fn default_config() -> AppConfig {
         audit_reverify_cron: None,
         audit_briefing_docs: false,
         workers: Default::default(),
+        setup_completed: Some(false),
     }
 }
 

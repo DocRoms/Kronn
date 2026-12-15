@@ -7,9 +7,9 @@ import { Copy, KeyRound } from 'lucide-react';
 import { trust as trustApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import { encodeQr } from '../../lib/qr';
-import { userError } from '../../lib/userError';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { localizedRefusal } from '../../lib/userError';
 import { useLockExpiry } from '../../hooks/useLockExpiry';
-import type { ToastFn } from '../../hooks/useToast';
 import type { TrustEnrolment, TrustOverview, TrustProofView } from '../../types/generated';
 import { TRUST_PROOF_SECTION } from '../TrustLevel';
 import { Button } from '../ui/Button';
@@ -84,7 +84,7 @@ function withSlot(text: string, slot: ReactNode) {
   return <>{before}{slot}{after}</>;
 }
 
-export function TrustProofSection({ toast }: { toast?: ToastFn }) {
+export function TrustProofSection() {
   const { t, tp } = useT();
   const [status, setStatus] = useState<TrustProofView | null>(null);
   const [sandbox, setSandbox] = useState<TrustOverview['sandbox'] | null>(null);
@@ -95,6 +95,8 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
   const [recovery, setRecovery] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  // KT-2334 — one refusal at a time, beside the action, in the interface's language.
+  const [failure, setFailure] = useState<string | null>(null);
   const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
 
   const load = useCallback(() => {
@@ -114,12 +116,23 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
 
   useLockExpiry(status?.locked_for_secs ?? 0, load);
 
-  const run = async (work: () => Promise<void>) => {
+  const refusal = (error: unknown, wrongCode: string) => {
+    switch (error instanceof ApiRequestError ? error.code : undefined) {
+      case 'strong_confirmation_required': return t(wrongCode);
+      case 'confirmation_locked': return t('strongConfirm.refused.locked');
+      case 'enrolment_pending': return t('trust.proof.statusPending');
+      case 'not_enrolled': return t('trust.panel.proofMissing');
+      default: return localizedRefusal(error, t);
+    }
+  };
+
+  const run = async (work: () => Promise<void>, wrongCode = 'strongConfirm.refused.wrong') => {
     setBusy(true);
+    setFailure(null);
     try {
       await work();
     } catch (error) {
-      toast?.(userError(error), 'error');
+      setFailure(refusal(error, wrongCode));
     } finally {
       setBusy(false);
       load();
@@ -139,7 +152,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
     setCode('');
     setAdminSecret('');
     window.dispatchEvent(new CustomEvent(CHANGED));
-  });
+  }, 'trust.proof.error.firstCode');
   const renew = () => run(async () => {
     const issued = await trustApi.renewRecoveryCodes(proof.trim());
     setRecovery(issued.codes);
@@ -179,10 +192,13 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
         type="password"
         autoComplete="off"
         value={adminSecret}
-        onChange={event => setAdminSecret(event.target.value)}
+        onChange={event => { setAdminSecret(event.target.value); setFailure(null); }}
         data-testid="trust-proof-admin-secret"
       />
     </label>
+  );
+  const failureLine = failure && (
+    <p className="trust-blocked" role="alert" data-testid="trust-proof-error">{failure}</p>
   );
   const badge = status.enrolled
     ? { on: 'true', label: tp('trust.proof.badgeActive', status.recovery_codes_left) }
@@ -252,11 +268,12 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 value={code}
-                onChange={event => setCode(event.target.value)}
+                onChange={event => { setCode(event.target.value); setFailure(null); }}
                 placeholder="123456"
                 data-testid="trust-proof-code"
               />
             </label>
+            {failureLine}
             {/* KT-1925 — while enrolling, confirming the first code is the section's one solid action. */}
             <Button
               variant="primary"
@@ -311,6 +328,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
                 </Button>
               )}
             </div>
+            {failureLine}
           </>
         )}
 
@@ -330,7 +348,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
                 type="text"
                 autoComplete="one-time-code"
                 value={proof}
-                onChange={event => setProof(event.target.value)}
+                onChange={event => { setProof(event.target.value); setFailure(null); }}
                 placeholder="123456"
                 data-testid="trust-proof-action-code"
               />
@@ -390,6 +408,7 @@ export function TrustProofSection({ toast }: { toast?: ToastFn }) {
                 {t('trust.proof.disable')}
               </Button>
             </div>
+            {failureLine}
             <p className="set-meta" data-testid="trust-proof-reset">
               {withSlot(t('trust.proof.reset'), dirSlot ?? t('trust.proof.dataDirFallback'))}
             </p>

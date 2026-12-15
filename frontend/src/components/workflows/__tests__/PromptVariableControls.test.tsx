@@ -39,6 +39,20 @@ describe('PromptVariableInput', () => {
     expect(onChange).toHaveBeenCalledWith('en');
   });
 
+  // KT-2326 — a required value left empty is flagged on the field itself, not only in a toast.
+  it('marks the field invalid and points it at its error when given an error id', () => {
+    wrap(<>
+      <PromptVariableInput variable={baseVariable()} value="" onChange={vi.fn()} errorId="language-error" />
+      <p id="language-error">Required</p>
+    </>);
+    const input = screen.getByRole('textbox', { name: 'Language' });
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription('Required');
+    cleanup();
+    wrap(<PromptVariableInput variable={baseVariable()} value="" onChange={vi.fn()} />);
+    expect(screen.getByRole('textbox', { name: 'Language' })).not.toHaveAttribute('aria-invalid');
+  });
+
   it('renders multiline variables as textareas without treating Enter as submit', () => {
     const onChange = vi.fn();
     const onEnter = vi.fn();

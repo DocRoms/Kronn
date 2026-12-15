@@ -1658,6 +1658,22 @@ describe('NewDiscussionForm — pre-launch agent check (KT-1107)', () => {
     (await readinessMock()).mockReset().mockResolvedValue([]);
   });
 
+  it('shows inherited access and carries an explicit choice only for this new discussion', async () => {
+    const api = await import('../../lib/api');
+    vi.mocked(api.trust.instance).mockResolvedValueOnce({
+      setting: { scope: 'instance', level: 'full' }, effective: { level: 'full', source: 'instance', explicit: true }, agents: [],
+    } as never);
+    (await readinessMock()).mockResolvedValue(ALL_READY());
+    const { onSubmit } = renderTwoAgents();
+    const picker = await screen.findByRole('combobox', { name: 'access.title' });
+    expect(picker).toHaveValue('inherit');
+    await waitFor(() => expect(picker.querySelector('option[value="inherit"]')).toHaveTextContent('trust.level.full'));
+    fireEvent.change(picker, { target: { value: 'standard' } });
+    expect(await screen.findByText('access.restricted.link')).toBeVisible();
+    await clickCreate();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ accessLevel: 'standard' })));
+  });
+
   it('launches nothing while an agent is not ready, and shows each state with its reason', async () => {
     (await readinessMock()).mockResolvedValueOnce([
       readinessResult('Codex', 'ready', 'ready'),

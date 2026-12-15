@@ -1,8 +1,8 @@
 //! Artifact portability: a bounded, versioned graph of content and automation
 //! definitions. Export and preview are read-only; import never starts a run.
 mod import;
-pub use import::import_shipped_in_transaction;
 pub use import::{import, preview};
+pub use import::{import_shipped_in_transaction, remap_shipped_workflow_actions};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -665,6 +665,7 @@ mod tests {
                 skill_choices: vec![],
                 connection_choices: choices,
                 bundle_origin: None,
+                names: vec![],
             };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),
@@ -807,6 +808,7 @@ mod tests {
             skill_choices: vec![],
             connection_choices: choices,
             bundle_origin: None,
+            names: vec![],
         }
     }
 
@@ -830,6 +832,121 @@ mod tests {
         )
         .await;
         imported
+    }
+
+    /// KT-2324 — imported next to the original, the copy's Artifact and
+    /// workflow are offered a free name, and take the names the import chose.
+    #[tokio::test]
+    async fn an_artifact_import_beside_its_original_offers_and_applies_free_names() {
+        let content = state()
+            .db
+            .with_conn(|conn| {
+                conn.execute(
+                    r#"INSERT INTO workflows (id, name, trigger_json, steps_json, enabled, created_at, updated_at)
+                     VALUES ('wf-src', 'Reviews', '{"type":"Manual"}',
+                             '[{"name":"say","step_type":{"type":"Agent"},"prompt_template":"Hi","agent":"ClaudeCode"}]', 1,
+                             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"#,
+                    [],
+                )?;
+                export_page_running(conn, "workflow", "wf-src")
+            })
+            .await
+            .unwrap();
+        let target = state();
+        let first = preview_and_import(&target, &content, vec![]).await;
+        assert!(first.success, "{:?}", first.error);
+        assert!(first
+            .data
+            .unwrap()
+            .entries
+            .iter()
+            .all(|entry| entry.suggested_name.is_none()));
+
+        let mut request = import_request(&content, None, vec![]);
+        request.choices = vec![ArtifactImportChoice {
+            kind: ResourceKind::Workflow,
+            source_id: "wf-src".into(),
+            action: ArtifactImportAction::Create,
+            target_id: None,
+        }];
+        let axum::Json(preview) = import::preview(
+            axum::extract::State(target.clone()),
+            axum::Json(request.clone()),
+        )
+        .await;
+        let preview = preview.data.expect("preview");
+        let suggested: Vec<_> = preview
+            .entries
+            .iter()
+            .map(|entry| (entry.kind, entry.suggested_name.as_deref()))
+            .collect();
+        assert_eq!(
+            suggested,
+            vec![
+                (ResourceKind::Artifact, Some("Reviews (2)")),
+                (ResourceKind::Workflow, Some("Reviews (2)")),
+            ]
+        );
+        let page_source = preview.entries[0].source_id.clone();
+
+        let mut blank = request.clone();
+        blank.names = vec![ArtifactImportName {
+            kind: ResourceKind::Artifact,
+            source_id: page_source.clone(),
+            name: "  ".into(),
+        }];
+        let axum::Json(refused) =
+            import::preview(axum::extract::State(target.clone()), axum::Json(blank)).await;
+        assert!(!refused.success, "a blank name is refused");
+
+        request.preview_digest = Some(preview.digest);
+        request.names = vec![
+            ArtifactImportName {
+                kind: ResourceKind::Artifact,
+                source_id: page_source,
+                name: " Reviews copy ".into(),
+            },
+            ArtifactImportName {
+                kind: ResourceKind::Workflow,
+                source_id: "wf-src".into(),
+                name: "Reviews (2)".into(),
+            },
+        ];
+        let axum::Json(imported) = import::import(
+            axum::extract::State(target.clone()),
+            None,
+            None,
+            axum::Json(request),
+        )
+        .await;
+        let imported = imported.data.expect("imported");
+        assert_eq!(imported.artifact.title, "Reviews copy");
+        assert_eq!(imported.artifact.slug, "reviews-copy");
+        let names = target
+            .db
+            .with_conn(|conn| {
+                let mut statement = conn.prepare("SELECT name FROM workflows ORDER BY name")?;
+                let names = statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(names)
+            })
+            .await
+            .unwrap();
+        assert_eq!(names, vec!["Reviews", "Reviews (2)"]);
+        // The review names the Artifact under the title it was imported as.
+        let summaries = target
+            .db
+            .with_read_conn(crate::db::workflows::list_auto_disabled)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|item| (item.name, item.summary))
+            .collect::<Vec<_>>();
+        assert!(summaries.contains(&(
+            "Reviews (2)".to_owned(),
+            "imported from the artifact « Reviews copy »".to_owned()
+        )));
     }
 
     /// KT-2203 — a bundled Quick Prompt's own connection is a row, bound to
@@ -1271,6 +1388,7 @@ mod tests {
             skill_choices: vec![],
             connection_choices: vec![],
             bundle_origin: None,
+            names: vec![],
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),
@@ -1410,6 +1528,7 @@ mod tests {
             skill_choices: vec![],
             connection_choices: vec![],
             bundle_origin: None,
+            names: vec![],
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),

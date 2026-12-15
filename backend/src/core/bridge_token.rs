@@ -829,9 +829,43 @@ pub const TRUST_CONFIRM_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/config/agent-access"),
 ];
 
+// KT-2342 PERSON_ONLY_ROUTES — integration moves these into that table.
+/// KT-2369 (D19) — granting another Kronn access is a person's act: a bridge
+/// token is refused on these routes before any code it carries is checked.
+pub const CONTACT_GRANT_ROUTES: &[(&str, &str)] = &[
+    ("POST", "/api/contacts/pairing-offer"),
+    ("POST", "/api/contacts"),
+    ("POST", "/api/discussions/{id}/share"),
+    ("POST", "/api/contacts/{id}/give-back"),
+    ("POST", "/api/contacts/{id}/chat"),
+];
+
+/// Whether this method and matched pattern grants a contact access.
+pub fn contact_grant_route(method: &str, pattern: &str) -> bool {
+    CONTACT_GRANT_ROUTES
+        .iter()
+        .any(|(m, p)| m.eq_ignore_ascii_case(method) && *p == pattern)
+}
+
 /// Whether this method and matched pattern is a trust write reachable with a code.
 pub fn trust_confirm_route(method: &str, pattern: &str) -> bool {
     TRUST_CONFIRM_ROUTES
+        .iter()
+        .any(|(m, p)| m.eq_ignore_ascii_case(method) && *p == pattern)
+}
+
+/// Routes only a person calls, code or not (KT-1026, KT-2342): a plugin's reach,
+/// and a new project linked to plugins. A bridge token is refused before its code is spent.
+pub const PERSON_ONLY_ROUTES: &[(&str, &str)] = &[
+    ("PATCH", "/api/mcps/configs/{id}"),
+    ("PATCH", "/api/mcps/configs/{id}/projects"),
+    ("PUT", "/api/mcps/servers/{server_id}/access-policy"),
+    ("POST", "/api/projects/bootstrap"),
+];
+
+/// Whether this method and matched pattern is closed to a bridge token, code or not.
+pub fn person_only_route(method: &str, pattern: &str) -> bool {
+    PERSON_ONLY_ROUTES
         .iter()
         .any(|(m, p)| m.eq_ignore_ascii_case(method) && *p == pattern)
 }

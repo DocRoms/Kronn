@@ -87,6 +87,12 @@ describe('agentOrigin — a row that only confines', () => {
     expect(agentOrigin(t, capped)).toBe('access.agent.origin.followsWider:access.agent.origin.instanceException');
   });
 
+  // KT-2335 — one wording for the default access, before any level is set and after.
+  it('words an agent with nothing set anywhere as the default access', () => {
+    expect(agentOrigin(t, row({ source: 'default' }))).toBe('access.agent.origin.instance');
+    expect(agentOrigin(t, row({ source: 'instance' }))).toBe('access.agent.origin.instance');
+  });
+
   it('says nothing more for a row that grants, or one that gives what it stores', () => {
     expect(agentOrigin(t, row({ exception: true, row_level: 'full', level: 'full', grants: true })))
       .toBe('access.agent.origin.instanceException');

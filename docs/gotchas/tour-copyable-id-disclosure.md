@@ -8,17 +8,17 @@ click it to mention the object to an agent.
 - Discussion: `DetailHeader` renders the `idChip` slot after the title (and
   its favourite); `ChatHeader` fills it with `DiscussionIdPill`, which carries
   the `data-tour-id="discussion-id-pill"` anchor.
-  [src: file: frontend/src/components/ChatHeader.tsx:297] [src: file: frontend/src/components/DiscussionIdPill.tsx:18]
+  [src: file: frontend/src/components/ChatHeader.tsx:300#DiscussionIdPill] [src: file: frontend/src/components/DiscussionIdPill.tsx:43#discussion-id-pill]
 - Artifact: the same slot holds a `CopyIdPill`.
-  [src: file: frontend/src/pages/PagesPage.tsx:1390]
+  [src: file: frontend/src/pages/PagesPage.tsx:1460#CopyIdPill]
 - Workflow: `.wf-id-pill` in the same slot of `WorkflowDetail`.
-  [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1977]
+  [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1987#wf-id-pill]
 
 The required `copyable-ids` guided-tour step therefore opens nothing: the anchor
 is already on screen, and `revealCopyableIds` only brings the latest message id
 into view for the second spotlight. Keep the step required — the tour provider
 records a missing required selector as skipped, not as content that was shown.
-[src: file: frontend/src/components/tour/tourSteps.ts:279-296#revealCopyableIds] [src: file: frontend/src/components/tour/tourSteps.ts:523-534#copyable-ids]
+[src: file: frontend/src/components/tour/tourSteps.ts:298-316#revealCopyableIds] [src: file: frontend/src/components/tour/tourSteps.ts:533-542#copyable-ids]
 
 Do not move the id back into the « Détails » panel: `DiscussionDetailsSection`
 and the Artifact « Détails » tab deliberately do not render it.
@@ -30,5 +30,5 @@ action, at most two neutral secondary ones, « Détails » (`PanelRightOpen`
 icon, opens the page's vertical side panel) and the « … » menu, Delete last.
 The discussion has no solid button (Send is its primary action) and Invite is
 neutral; on an Artifact, Open is primary, Sync and Export are secondary, and
-the side panel has two tabs (Sync / Details), with no folded third row and no
+the side panel has two tabs (Linked workflows / Info), with no folded third row and no
 `localStorage` memory.

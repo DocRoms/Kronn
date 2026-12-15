@@ -191,8 +191,15 @@ async fn execute_claimed_action(
                     .await;
                 }
                 _ => {
-                    let diagnostic = response
-                        .error
+                    // An agents refusal is stored coded: the card words it (KT-2323).
+                    let coded = crate::workflows::run_preflight::coded_quick_prompt_refusal(
+                        &state,
+                        response.error_code.as_deref(),
+                        &response.error_params,
+                    )
+                    .await;
+                    let diagnostic = coded
+                        .or(response.error)
                         .unwrap_or_else(|| "Quick Prompt launch failed".into());
                     persist_completion(
                         &state,
@@ -323,12 +330,11 @@ async fn execute_claimed_action(
             }
         }
         DiscussionActionKind::Workflow => {
-            match crate::api::workflows::start_manual_run(
+            // An agents refusal stays coded: the card words it (KT-2323).
+            match crate::api::workflows::start_manual_run_coded(
                 &state,
                 &action.target_id,
                 variables,
-                Default::default(),
-                None,
                 launch.clone(),
             )
             .await

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { Button } from './ui/Button';
 import {
-  agents,
   config as configApi,
   orchestration,
   profiles,
@@ -10,8 +9,10 @@ import {
   type CampaignView,
 } from '../lib/api';
 import { useT } from '../lib/I18nContext';
-import { userError } from '../lib/userError';
+import { refusalMessage, userError } from '../lib/userError';
 import { orchestrationResolution } from './taskLaunchResolution';
+import { useTaskWorkers } from '../hooks/useTaskWorkers';
+import { TaskWorkerRoute } from './TaskWorkerRoute';
 import { AgentSwitchPicker } from './AgentSwitchPicker';
 import { ModelCatalogPicker } from './ModelCatalogPicker';
 import { AlertTriangle } from 'lucide-react';
@@ -24,7 +25,6 @@ import {
   isUnlimitedRounds,
 } from '../lib/reviewRounds';
 import type {
-  AgentDetection,
   AgentProfile,
   AgentType,
   DiscussionWorkspace,
@@ -48,18 +48,15 @@ interface Props {
   onLaunched: (executionId: string, campaign: CampaignView) => void;
 }
 
-function usable(detection: AgentDetection): boolean {
-  return detection.enabled
-    && (detection.auth_ready ?? true)
-    && (detection.installed || detection.runtime_available);
-}
-
 export function TaskLaunchDialog({
   ...props
 }: Props) {
+  const [createdId, setCreatedId] = useState<string | null>(null);
   if (!props.open) return null;
-  const formIdentity = `${props.taskReference}:${props.campaign?.run.id ?? 'new'}`;
-  return <TaskLaunchDialogContent key={formIdentity} {...props} />;
+  // A poll that discovers our own campaign must preserve the open form.
+  const id = props.campaign?.run.id;
+  const formIdentity = `${props.discussionId}:${props.projectId}:${props.taskReference}:${id && id !== createdId ? id : 'new'}`;
+  return <TaskLaunchDialogContent key={formIdentity} {...props} onCreated={setCreatedId} />;
 }
 
 function TaskLaunchDialogContent({
@@ -70,22 +67,27 @@ function TaskLaunchDialogContent({
   defaultAgent,
   defaultBranch,
   workspaces,
-  campaign,
+  campaign: existingCampaign,
+  onCreated,
   onClose,
   onLaunched,
-}: Props) {
+}: Props & { onCreated: (id: string) => void }) {
   const { t } = useT();
   const inFlight = useRef(false);
   const dialogRef = useRef<HTMLElement>(null);
-  const [detections, setDetections] = useState<AgentDetection[]>([]);
   const [availableProfiles, setAvailableProfiles] = useState<AgentProfile[]>([]);
+  const [created, setCreated] = useState<CampaignView | null>(null);
+  const campaign = existingCampaign ?? created;
+  const [cliLimit, setCliLimit] = useState<number | null>(null);
   const selected = campaign?.run.default_worker;
   const initialAgent = selected?.target.agent_type ?? defaultAgent;
   const [agent, setAgent] = useState<AgentType>(initialAgent);
+  const [session, setSession] = useState(selected?.target.cli_session_id ?? null);
   const [allowedAgents, setAllowedAgents] = useState<AgentType[]>(
     campaign?.run.allowed_agents.length ? campaign.run.allowed_agents : [initialAgent],
   );
   const [model, setModel] = useState(selected?.model ?? '');
+  const workers = useTaskWorkers(discussionId, projectId, campaign?.run.allowed_agents, agent, session, model);
   const [profileId, setProfileId] = useState(selected?.profile_id ?? '');
   // KT-2354 — a new campaign in another project targets that project's own
   // default branch, read from it; never the room's, never a guess.
@@ -123,10 +125,9 @@ function TaskLaunchDialogContent({
 
   useEffect(() => {
     let active = true;
-    Promise.all([agents.detect(), profiles.list()])
-      .then(([nextAgents, nextProfiles]) => {
+    profiles.list()
+      .then(nextProfiles => {
         if (!active) return;
-        setDetections(nextAgents.filter(usable));
         setAvailableProfiles(nextProfiles);
       })
       .catch(cause => {
@@ -206,42 +207,37 @@ function TaskLaunchDialogContent({
   const profilesForAgent = useMemo(() => availableProfiles, [availableProfiles]);
 
   const policyLocked = campaign !== null;
-  const hasFallbackAlternative = allowedAgents.some(value => value !== agent);
-  const pickerAgents = useMemo(() => {
-    const detected = detections.length
-      ? detections.map(item => item.agent_type)
-      : [defaultAgent];
-    const permitted = policyLocked && campaign?.run.allowed_agents.length
-      ? campaign.run.allowed_agents
-      : detected;
-    return Array.from(new Set([initialAgent, ...permitted]));
-  }, [campaign, defaultAgent, detections, initialAgent, policyLocked]);
-
+  const allowedFallbacks = allowedAgents.filter(value => workers.fallbacks.includes(value));
+  const hasFallbackAlternative = allowedFallbacks.some(value => value !== agent);
   const selectAgent = async (next: AgentType) => {
     if (next === agent) return;
     setAgent(next);
+    setSession(null);
     // A model override belongs to one runtime target.  Only an explicit target
     // choice clears it; opening or loading either picker must leave it intact.
     setModel('');
   };
 
   const submit = async () => {
-    if (inFlight.current) return;
+    if (inFlight.current || !workers.target) return;
     inFlight.current = true;
     setBusy(true);
     setError('');
+    setCliLimit(null);
+    let activeCampaign = campaign;
     try {
       const worker = {
-        target: { kind: 'agent' as const, agent_type: agent, cli_session_id: null, tier: null },
-        model: model.trim() || null,
-        profile_id: profileId || null,
+        target: workers.target,
+        model: session === null ? model.trim() || null : null,
+        profile_id: session === null ? profileId || null : null,
       };
-      const activeCampaign = campaign ?? await orchestration.createCampaign({
+      activeCampaign ??= await orchestration.createCampaign({
         discussion_id: discussionId,
         project_id: projectId,
         target_workspace_id: workspaceId || null,
         target_branch: branch.trim() || 'main',
         integration_strategy: 'two_phase_ff_only',
+        require_launchable_target: true,
         ...(roundsKnown
           ? { max_review_rounds: unlimitedRounds ? 'unlimited' as const : clampRounds(maxReviewRounds) }
           : {}),
@@ -252,19 +248,32 @@ function TaskLaunchDialogContent({
           .map(command => command.trim())
           .filter(Boolean)
           .map(command => ({ command, quick_exec_id: null, timeout_secs: null })),
-        allowed_agents: Array.from(new Set([...allowedAgents, agent])),
+        allowed_agents: Array.from(new Set([...allowedFallbacks, agent])),
         default_worker: worker,
         cancellation_cleanup_policy: 'preserve',
         auto_continue: autoContinue,
         quota_fallback: quotaFallback && hasFallbackAlternative,
       });
+      if (!campaign) onCreated(activeCampaign.run.id);
       const result = await orchestration.launch(activeCampaign.run.id, taskReference, {
         idempotencyKey: `ui:${activeCampaign.run.id}:${taskReference}`,
         worker,
       });
       onLaunched(result.execution.id, activeCampaign);
     } catch (cause) {
-      setError(userError(cause));
+      // A refused launch can leave a saved campaign. Reuse its policy and
+      // branch on retry, even if the plan has not refreshed yet.
+      if (activeCampaign && !campaign) setCreated(activeCampaign);
+      const message = refusalMessage(cause);
+      if (activeCampaign && message.includes('not launchable under the campaign policy')) {
+        const view = await orchestration.campaign(activeCampaign.run.id).catch(() => null);
+        const task = view?.candidates.find(item => item.task.reference === taskReference);
+        if (view && task?.reasons.some(reason => reason.code === 'cli_concurrency_limit')) {
+          setCliLimit(view.run.max_cli_concurrent_executions);
+          return;
+        }
+      }
+      setError(message);
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -298,28 +307,32 @@ function TaskLaunchDialogContent({
           <div className="orch-launch-catalogue-field">
             <AgentSwitchPicker
               currentAgent={agent}
-              availableAgents={pickerAgents}
+              availableAgents={workers.agents}
               onChange={selectAgent}
               disabled={busy}
               title={t('orch.config.agent')}
               ariaLabel={t('orch.config.agent')}
             />
           </div>
-          <div className="orch-launch-catalogue-field">
-            <ModelCatalogPicker
-              agent={agent}
-              value={model}
-              onChange={setModel}
-              disabled={busy}
-            />
-          </div>
-          <label>
-            <span>{t('orch.config.profile')}</span>
-            <select value={profileId} onChange={event => setProfileId(event.target.value)}>
-              <option value="">{t('orch.config.noProfile')}</option>
-              {profilesForAgent.map(profile => <option value={profile.id} key={profile.id}>{profile.name}</option>)}
-            </select>
-          </label>
+          <TaskWorkerRoute workers={workers} session={session} disabled={busy}
+            onChange={id => { setSession(id); setModel(''); }} />
+          {session === null && (workers.loading || workers.native) && <>
+            <div className="orch-launch-catalogue-field">
+              <ModelCatalogPicker
+                agent={agent}
+                value={model}
+                onChange={setModel}
+                disabled={busy}
+              />
+            </div>
+            <label>
+              <span>{t('orch.config.profile')}</span>
+              <select value={profileId} onChange={event => setProfileId(event.target.value)}>
+                <option value="">{t('orch.config.noProfile')}</option>
+                {profilesForAgent.map(profile => <option value={profile.id} key={profile.id}>{profile.name}</option>)}
+              </select>
+            </label>
+          </>}
           <label>
             <span>{t('orch.config.workspace')}</span>
             <select value={workspaceId} disabled={policyLocked} onChange={event => setWorkspaceId(event.target.value)}>
@@ -415,19 +428,19 @@ function TaskLaunchDialogContent({
           )}
         </div>
 
-        {!policyLocked && detections.length > 1 && (
+        {!policyLocked && workers.fallbacks.some(value => value !== agent) && (
           <fieldset className="orch-launch-fallbacks">
             <legend>{t('orch.config.fallbacks')}</legend>
-            {detections.map(item => (
-              <label key={item.agent_type}>
+            {workers.fallbacks.map(value => (
+              <label key={value}>
                 <input
                   type="checkbox"
-                  checked={allowedAgents.includes(item.agent_type)}
+                  checked={allowedAgents.includes(value)}
                   onChange={event => setAllowedAgents(previous => event.target.checked
-                    ? Array.from(new Set([...previous, item.agent_type]))
-                    : previous.filter(value => value !== item.agent_type))}
+                    ? Array.from(new Set([...previous, value]))
+                    : previous.filter(other => other !== value))}
                 />
-                {item.agent_type}
+                {value}
               </label>
             ))}
           </fieldset>
@@ -448,16 +461,19 @@ function TaskLaunchDialogContent({
           {t('orch.config.quotaFallback')}
         </label>
 
+        {cliLimit !== null && (
+          <div className="orch-launch-error" role="alert">{t('orch.config.cliLimit', cliLimit)}</div>
+        )}
         {error && (
           <div className="orch-launch-error" role="alert">
-            <strong>{error}</strong>
+            <strong>{orchestrationResolution(error) === 'integration_branch' ? t('orch.config.branchRefused') : error}</strong>
             <span>{t(`orch.resolution.${orchestrationResolution(error)}`)}</span>
           </div>
         )}
 
         <footer>
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>
-          <Button variant="primary" icon={busy ? <Loader2 size={13} className="spin" /> : undefined} onClick={() => void submit()} disabled={busy || !branch.trim()}>
+          <Button variant="primary" icon={busy ? <Loader2 size={13} className="spin" /> : undefined} onClick={() => void submit()} disabled={busy || !branch.trim() || !workers.target}>
             {busy ? t('orch.launching') : t('orch.launch')}
           </Button>
         </footer>

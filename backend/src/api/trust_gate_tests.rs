@@ -620,87 +620,98 @@ async fn run_saved(state: &AppState, id: &str) -> RunQuickExecResponse {
 /// line only because it runs under the vault sandbox. With none active (the
 /// setting is off, or the host has none), the line waits for a human as under
 /// Standard, and nothing is journalled as the level's.
-#[tokio::test]
-#[serial_test::serial]
-async fn under_trusted_without_a_vault_sandbox_an_agent_line_waits() {
-    for unprotected in ["no sandbox on this host", "setting off"] {
-        let state = state();
-        set_level(&state, TrustScope::Instance, None, TrustLevel::Trusted).await;
-        if unprotected == "setting off" {
-            crate::core::trust_sandbox::set_protect_vault(false);
-        } else {
-            crate::core::trust_sandbox::set_test_unavailable(Some(unprotected));
-        }
-        let created = crate::api::quick_execs::create_as_in(
-            state.clone(),
-            static_agent_line(),
-            true,
-            room("r"),
-        )
-        .await
-        .0
-        .data;
-        crate::core::trust_sandbox::set_test_unavailable(None);
-        crate::core::trust_sandbox::set_protect_vault(true);
-        let created = created.expect("saved");
-        assert_eq!(created.approved_by_trust, None, "{unprotected}");
-        assert_eq!(created.unmodelled_args_approved, None, "{unprotected}");
-        assert!(
-            grants_logged(&state, TrustApproval::QuickExecLine)
+#[test]
+fn under_trusted_without_a_vault_sandbox_an_agent_line_waits() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "under_trusted_without_a_vault_sandbox_an_agent_line_waits",
+        || async {
+            for unprotected in ["no sandbox on this host", "setting off"] {
+                let state = state();
+                set_level(&state, TrustScope::Instance, None, TrustLevel::Trusted).await;
+                if unprotected == "setting off" {
+                    crate::core::trust_sandbox::set_protect_vault(false);
+                } else {
+                    crate::core::trust_sandbox::set_test_unavailable(Some(unprotected));
+                }
+                let created = crate::api::quick_execs::create_as_in(
+                    state.clone(),
+                    static_agent_line(),
+                    true,
+                    room("r"),
+                )
                 .await
-                .is_empty(),
-            "{unprotected}"
-        );
-        let waiting = crate::core::inline_code::saved_quick_exec_waiting(
-            &stored_quick_exec(&state, &created.id).await,
-        );
-        assert!(waiting.is_some(), "{unprotected}: the line waits");
-    }
+                .0
+                .data;
+                crate::core::trust_sandbox::set_test_unavailable(None);
+                crate::core::trust_sandbox::set_protect_vault(true);
+                let created = created.expect("saved");
+                assert_eq!(created.approved_by_trust, None, "{unprotected}");
+                assert_eq!(created.unmodelled_args_approved, None, "{unprotected}");
+                assert!(
+                    grants_logged(&state, TrustApproval::QuickExecLine)
+                        .await
+                        .is_empty(),
+                    "{unprotected}"
+                );
+                let waiting = crate::core::inline_code::saved_quick_exec_waiting(
+                    &stored_quick_exec(&state, &created.id).await,
+                );
+                assert!(waiting.is_some(), "{unprotected}: the line waits");
+            }
+        },
+    );
 }
 
 /// KT-2212 — a line a level approved while a sandbox was active is refused at
 /// run time once none is: on `/run` (and so `qe_run`, page and discussion
 /// actions), the pending list and the shared rule every other path calls.
-#[tokio::test]
-#[serial_test::serial]
-async fn a_level_approved_agent_line_is_refused_at_run_time_once_the_sandbox_is_gone() {
-    let state = state();
-    home(&state, &["r"]).await;
-    set_level(&state, TrustScope::Instance, None, TrustLevel::Trusted).await;
-    let created = crate::api::quick_execs::create_as_in(
-        state.clone(),
-        at_home(static_agent_line()),
-        true,
-        room("r"),
-    )
-    .await
-    .0
-    .data
-    .unwrap();
-    assert_eq!(created.approved_by_trust, Some(true));
-    let stored = stored_quick_exec(&state, &created.id).await;
-    assert!(crate::core::inline_code::saved_quick_exec_waiting(&stored).is_none());
+#[test]
+fn a_level_approved_agent_line_is_refused_at_run_time_once_the_sandbox_is_gone() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "a_level_approved_agent_line_is_refused_at_run_time_once_the_sandbox_is_gone",
+        || async {
+            let state = state();
+            home(&state, &["r"]).await;
+            set_level(&state, TrustScope::Instance, None, TrustLevel::Trusted).await;
+            let created = crate::api::quick_execs::create_as_in(
+                state.clone(),
+                at_home(static_agent_line()),
+                true,
+                room("r"),
+            )
+            .await
+            .0
+            .data
+            .unwrap();
+            assert_eq!(created.approved_by_trust, Some(true));
+            let stored = stored_quick_exec(&state, &created.id).await;
+            assert!(crate::core::inline_code::saved_quick_exec_waiting(&stored).is_none());
 
-    crate::core::trust_sandbox::set_test_unavailable(Some("bwrap was uninstalled"));
-    let waiting = crate::core::inline_code::saved_quick_exec_waiting(&stored);
-    let run = run_saved(&state, &created.id).await;
-    let Json(pending) =
-        crate::api::quick_execs::pending_approvals(axum::extract::State(state.clone())).await;
-    crate::core::trust_sandbox::set_test_unavailable(None);
+            crate::core::trust_sandbox::set_test_unavailable(Some("bwrap was uninstalled"));
+            let waiting = crate::core::inline_code::saved_quick_exec_waiting(&stored);
+            let run = run_saved(&state, &created.id).await;
+            let Json(pending) =
+                crate::api::quick_execs::pending_approvals(axum::extract::State(state.clone()))
+                    .await;
+            crate::core::trust_sandbox::set_test_unavailable(None);
 
-    let (_, message) = waiting.expect("waits without a sandbox");
-    assert!(message.contains("sandbox du coffre"), "{message}");
-    assert!(message.contains("bwrap was uninstalled"), "{message}");
-    assert!(!run.success);
-    assert_eq!(run.exit_code, None, "the program never started");
-    assert!(
-        run.error
-            .as_deref()
-            .is_some_and(|error| error.contains("en attente d'activation")),
-        "{:?}",
-        run.error
+            let (_, message) = waiting.expect("waits without a sandbox");
+            assert!(message.contains("sandbox du coffre"), "{message}");
+            assert!(message.contains("bwrap was uninstalled"), "{message}");
+            assert!(!run.success);
+            assert_eq!(run.exit_code, None, "the program never started");
+            assert!(
+                run.error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("en attente d'activation")),
+                "{:?}",
+                run.error
+            );
+            assert!(pending.data.unwrap().iter().any(|p| p.id == created.id));
+        },
     );
-    assert!(pending.data.unwrap().iter().any(|p| p.id == created.id));
 }
 
 /// KT-2212 (C4) — the real path: the row a Trusted save stores is turned by
@@ -735,7 +746,8 @@ async fn under_trusted_the_stored_agent_line_runs_as_a_step_the_sandbox_wraps() 
         let stored = stored_quick_exec(&state, &item.id).await;
         let step = crate::api::quick_execs::run_step(&stored);
         let (program, launch) =
-            crate::workflows::exec_step::confined_for_level(&step, &stored.command, &stored.args);
+            crate::workflows::exec_step::confined_for_level(&step, &stored.command, &stored.args)
+                .unwrap();
         assert_eq!(program != "cat", wrapped, "{program} {launch:?}");
         assert_eq!(launch.last(), stored.args.last());
     }
@@ -1960,91 +1972,96 @@ async fn following_a_higher_instance_level_is_not_a_way_round_the_proof() {
 
 /// A host with no sandbox does not refuse a level: the raise still needs the
 /// proof, and an acknowledgement that names the missing vault protection.
-#[tokio::test]
-#[serial]
-async fn a_host_without_a_sandbox_allows_a_level_but_the_acknowledgement_names_the_missing_protection(
-) {
-    let enrolled = enrolled();
-    let state = enrolled.state.clone();
-    crate::core::trust_sandbox::set_test_unavailable(Some("`bwrap` is not installed"));
-    let (status, Json(refused)) = crate::api::trust::put_instance(
-        State(state.clone()),
-        Confirm::default(),
-        set(TrustLevel::Trusted, true, Some(&enrolled.next_code())),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let message = refused.error.unwrap();
-    assert!(
-        message.contains("Kronn vault protection is unavailable on this machine")
-            && message.contains("no sandbox-exec or bubblewrap")
-            && message.contains("bwrap")
-            && message.contains("acknowledged_vault_unprotected"),
-        "{message}"
-    );
-    // The overview and the control state it too.
-    let (_, Json(overview)) = crate::api::trust::overview(State(state.clone())).await;
-    let sandbox = overview.data.unwrap().sandbox;
-    assert!(!sandbox.available && !sandbox.protected);
-    assert!(sandbox.protect_vault);
-    assert!(sandbox
-        .missing
-        .unwrap()
-        .contains("Kronn vault protection is unavailable on this machine"));
-    assert_eq!(instance_level(&state).await, TrustLevel::Standard);
+#[test]
+fn a_host_without_a_sandbox_allows_a_level_but_the_acknowledgement_names_the_missing_protection() {
+    crate::core::test_mode::in_own_process_async(module_path!(), "a_host_without_a_sandbox_allows_a_level_but_the_acknowledgement_names_the_missing_protection", || async {
+        let enrolled = enrolled();
+        let state = enrolled.state.clone();
+        crate::core::trust_sandbox::set_test_unavailable(Some("`bwrap` is not installed"));
+        let (status, Json(refused)) = crate::api::trust::put_instance(
+            State(state.clone()),
+            Confirm::default(),
+            set(TrustLevel::Trusted, true, Some(&enrolled.next_code())),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let message = refused.error.unwrap();
+        assert!(
+            message.contains("Kronn vault protection is unavailable on this machine")
+                && message.contains("no sandbox-exec or bubblewrap")
+                && message.contains("bwrap")
+                && message.contains("acknowledged_vault_unprotected"),
+            "{message}"
+        );
+        // The overview and the control state it too.
+        let (_, Json(overview)) = crate::api::trust::overview(State(state.clone())).await;
+        let sandbox = overview.data.unwrap().sandbox;
+        assert!(!sandbox.available && !sandbox.protected);
+        assert!(sandbox.protect_vault);
+        assert!(sandbox
+            .missing
+            .unwrap()
+            .contains("Kronn vault protection is unavailable on this machine"));
+        assert_eq!(instance_level(&state).await, TrustLevel::Standard);
 
-    // The acknowledgement alone is not enough: the proof is still required, and
-    // the refusal above did not spend the code.
-    let (status, _) = crate::api::trust::put_instance(
-        State(state.clone()),
-        Confirm::default(),
-        set_unprotected(TrustLevel::Trusted, None),
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, Json(granted)) = crate::api::trust::put_instance(
-        State(state.clone()),
-        Confirm::default(),
-        set_unprotected(TrustLevel::Trusted, Some(&enrolled.next_code())),
-    )
-    .await;
-    crate::core::trust_sandbox::set_test_unavailable(None);
-    assert_eq!(status, StatusCode::OK, "{:?}", granted.error);
-    assert_eq!(instance_level(&state).await, TrustLevel::Trusted);
+        // The acknowledgement alone is not enough: the proof is still required, and
+        // the refusal above did not spend the code.
+        let (status, _) = crate::api::trust::put_instance(
+            State(state.clone()),
+            Confirm::default(),
+            set_unprotected(TrustLevel::Trusted, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, Json(granted)) = crate::api::trust::put_instance(
+            State(state.clone()),
+            Confirm::default(),
+            set_unprotected(TrustLevel::Trusted, Some(&enrolled.next_code())),
+        )
+        .await;
+        crate::core::trust_sandbox::set_test_unavailable(None);
+        assert_eq!(status, StatusCode::OK, "{:?}", granted.error);
+        assert_eq!(instance_level(&state).await, TrustLevel::Trusted);
+    });
 }
 
 /// "Protect the Kronn vault from agents" off: the same acknowledgement is asked,
 /// naming the setting.
-#[tokio::test]
-#[serial]
-async fn with_the_vault_protection_off_the_raise_names_the_setting() {
-    let enrolled = enrolled();
-    let state = enrolled.state.clone();
-    crate::core::trust_sandbox::set_protect_vault(false);
-    let (status, Json(refused)) = crate::api::trust::put_instance(
-        State(state.clone()),
-        Confirm::default(),
-        set(TrustLevel::Full, true, Some(&enrolled.next_code())),
-    )
-    .await;
-    let (_, Json(overview)) = crate::api::trust::overview(State(state.clone())).await;
-    let sandbox = overview.data.unwrap().sandbox;
-    let (status_ack, _) = crate::api::trust::put_instance(
-        State(state.clone()),
-        Confirm::default(),
-        set_unprotected(TrustLevel::Full, Some(&enrolled.next_code())),
-    )
-    .await;
-    crate::core::trust_sandbox::set_protect_vault(true);
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(refused.error.unwrap().contains("protect_vault_from_agents"));
-    assert!(!sandbox.protect_vault && !sandbox.protected);
-    assert!(
-        sandbox.available,
-        "the host could confine; the owner chose not to"
+#[test]
+fn with_the_vault_protection_off_the_raise_names_the_setting() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "with_the_vault_protection_off_the_raise_names_the_setting",
+        || async {
+            let enrolled = enrolled();
+            let state = enrolled.state.clone();
+            crate::core::trust_sandbox::set_protect_vault(false);
+            let (status, Json(refused)) = crate::api::trust::put_instance(
+                State(state.clone()),
+                Confirm::default(),
+                set(TrustLevel::Full, true, Some(&enrolled.next_code())),
+            )
+            .await;
+            let (_, Json(overview)) = crate::api::trust::overview(State(state.clone())).await;
+            let sandbox = overview.data.unwrap().sandbox;
+            let (status_ack, _) = crate::api::trust::put_instance(
+                State(state.clone()),
+                Confirm::default(),
+                set_unprotected(TrustLevel::Full, Some(&enrolled.next_code())),
+            )
+            .await;
+            crate::core::trust_sandbox::set_protect_vault(true);
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(refused.error.unwrap().contains("protect_vault_from_agents"));
+            assert!(!sandbox.protect_vault && !sandbox.protected);
+            assert!(
+                sandbox.available,
+                "the host could confine; the owner chose not to"
+            );
+            assert_eq!(status_ack, StatusCode::OK);
+            assert_eq!(instance_level(&state).await, TrustLevel::Full);
+        },
     );
-    assert_eq!(status_ack, StatusCode::OK);
-    assert_eq!(instance_level(&state).await, TrustLevel::Full);
 }
 
 #[tokio::test]
@@ -2188,10 +2205,16 @@ async fn the_first_enrolment_needs_the_admin_secret_and_an_agent_without_it_gets
             crate::api::trust::enroll_proof(State(state), Confirm::default(), Json(request)).await
         }
     };
-    for refused in [None, Some(""), Some("kr-admin-not-the-secret")] {
+    // KT-2334: a secret that was sent but is wrong is not called missing.
+    for (refused, code) in [
+        (None, "admin_secret_missing"),
+        (Some(" "), "admin_secret_missing"),
+        (Some("kr-admin-not-the-secret"), "admin_secret_wrong"),
+    ] {
         let (status, Json(body)) = enroll(refused).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{refused:?}");
         assert!(body.data.is_none());
+        assert_eq!(body.error_code.as_deref(), Some(code), "{refused:?}");
     }
     assert!(
         !crate::core::trust_proof::status(dir.path(), 0)
@@ -5589,6 +5612,8 @@ async fn a_quick_prompt_run_by_a_held_agent_keeps_its_quick_exec_lines_waiting()
     let state = state();
     home(&state, &[]).await;
     state.config.write().await.encryption_secret = Some(crate::core::crypto::generate_secret());
+    // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+    state.declare_installed(&[AgentType::ClaudeCode]);
     set_level(&state, TrustScope::Instance, None, TrustLevel::Full).await;
     set_level(&state, TrustScope::Room, Some("held"), TrustLevel::Standard).await;
     let prompt = QuickPrompt {
@@ -6066,35 +6091,42 @@ async fn only_a_humans_proved_lift_resumes_the_levels_approvals() {
 /// again in the transaction that journals the grant and writes the line: gone
 /// after `approve_by_trust` (here, before `store_quick_exec` runs with its
 /// grant), the line is saved waiting and nothing is journalled.
-#[tokio::test]
-#[serial_test::serial]
-async fn a_sandbox_gone_before_the_write_saves_the_line_waiting() {
-    let state = state();
-    two_projects(&state).await;
-    set_level(&state, TrustScope::Room, Some("ra"), TrustLevel::Trusted).await;
-    let line = agent_create(&state, agent_line("pa", "wget", &["https://a.test"]), "ra").await;
-    assert_eq!(line.approved_by_trust, Some(true), "the level approves it");
-    let mut late = line.clone();
-    late.id = uuid::Uuid::new_v4().to_string();
-    late.name = format!("late {}", late.id);
-    let grant = crate::api::quick_execs::PendingGrant {
-        origin: room("ra"),
-        subject: "Quick Exec \u{ab} late \u{bb}".into(),
-        project_id: Some("pa".into()),
-    };
-    crate::core::trust_sandbox::set_test_unavailable(Some("bwrap was uninstalled"));
-    let stored = crate::api::quick_execs::store_quick_exec(&state, &late, true, Some(grant)).await;
-    crate::core::trust_sandbox::set_test_unavailable(None);
-    stored.expect("saved, waiting");
-    let stored = stored_quick_exec(&state, &late.id).await;
-    assert_eq!(stored.approved_by_trust, None);
-    assert_eq!(stored.unmodelled_args_approved, None);
-    assert_eq!(
-        grants_logged(&state, TrustApproval::QuickExecLine)
-            .await
-            .len(),
-        1,
-        "only the first line's grant"
+#[test]
+fn a_sandbox_gone_before_the_write_saves_the_line_waiting() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "a_sandbox_gone_before_the_write_saves_the_line_waiting",
+        || async {
+            let state = state();
+            two_projects(&state).await;
+            set_level(&state, TrustScope::Room, Some("ra"), TrustLevel::Trusted).await;
+            let line =
+                agent_create(&state, agent_line("pa", "wget", &["https://a.test"]), "ra").await;
+            assert_eq!(line.approved_by_trust, Some(true), "the level approves it");
+            let mut late = line.clone();
+            late.id = uuid::Uuid::new_v4().to_string();
+            late.name = format!("late {}", late.id);
+            let grant = crate::api::quick_execs::PendingGrant {
+                origin: room("ra"),
+                subject: "Quick Exec \u{ab} late \u{bb}".into(),
+                project_id: Some("pa".into()),
+            };
+            crate::core::trust_sandbox::set_test_unavailable(Some("bwrap was uninstalled"));
+            let stored =
+                crate::api::quick_execs::store_quick_exec(&state, &late, true, Some(grant)).await;
+            crate::core::trust_sandbox::set_test_unavailable(None);
+            stored.expect("saved, waiting");
+            let stored = stored_quick_exec(&state, &late.id).await;
+            assert_eq!(stored.approved_by_trust, None);
+            assert_eq!(stored.unmodelled_args_approved, None);
+            assert_eq!(
+                grants_logged(&state, TrustApproval::QuickExecLine)
+                    .await
+                    .len(),
+                1,
+                "only the first line's grant"
+            );
+        },
     );
 }
 
@@ -6302,50 +6334,55 @@ async fn a_human_approval_is_kept_only_for_the_whole_execution_it_was_given_for(
 /// nothing; the form then shows the box, and its tick is the human's own
 /// activation of the line (with the proof when one is enrolled), not an echo
 /// the server drops in favour of the level.
-#[tokio::test]
-#[serial_test::serial]
-async fn without_a_sandbox_the_human_tick_activates_a_level_approved_line() {
-    let state = state();
-    home(&state, &["r"]).await;
-    set_level(&state, TrustScope::Instance, None, TrustLevel::Trusted).await;
-    let created = crate::api::quick_execs::create_as_in(
-        state.clone(),
-        at_home(static_agent_line()),
-        true,
-        room("r"),
-    )
-    .await
-    .0
-    .data
-    .unwrap();
-    assert_eq!(created.approved_by_trust, Some(true));
-    crate::core::trust_sandbox::set_test_unavailable(Some("no bwrap here"));
-    let waiting = crate::core::inline_code::saved_quick_exec_waiting(
-        &stored_quick_exec(&state, &created.id).await,
+#[test]
+fn without_a_sandbox_the_human_tick_activates_a_level_approved_line() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "without_a_sandbox_the_human_tick_activates_a_level_approved_line",
+        || async {
+            let state = state();
+            home(&state, &["r"]).await;
+            set_level(&state, TrustScope::Instance, None, TrustLevel::Trusted).await;
+            let created = crate::api::quick_execs::create_as_in(
+                state.clone(),
+                at_home(static_agent_line()),
+                true,
+                room("r"),
+            )
+            .await
+            .0
+            .data
+            .unwrap();
+            assert_eq!(created.approved_by_trust, Some(true));
+            crate::core::trust_sandbox::set_test_unavailable(Some("no bwrap here"));
+            let waiting = crate::core::inline_code::saved_quick_exec_waiting(
+                &stored_quick_exec(&state, &created.id).await,
+            );
+            let (_, saved) = human_form_put(&state, &created, |form| {
+                form.unmodelled_args_approved = Some(true);
+            })
+            .await;
+            let activated = stored_quick_exec(&state, &created.id).await;
+            let now_waiting = crate::core::inline_code::saved_quick_exec_waiting(&activated);
+            crate::core::trust_sandbox::set_test_unavailable(None);
+            assert!(
+                waiting.is_some(),
+                "the level's mark alone waits without a sandbox"
+            );
+            assert_eq!(saved["success"], true, "{saved}");
+            assert_eq!(
+                activated.approved_by_trust, None,
+                "now the human's activation"
+            );
+            assert_eq!(activated.unmodelled_args_approved, Some(true));
+            assert_eq!(
+                activated.agent_written,
+                Some(true),
+                "still the agent's code"
+            );
+            assert!(now_waiting.is_none(), "the human activated it");
+        },
     );
-    let (_, saved) = human_form_put(&state, &created, |form| {
-        form.unmodelled_args_approved = Some(true);
-    })
-    .await;
-    let activated = stored_quick_exec(&state, &created.id).await;
-    let now_waiting = crate::core::inline_code::saved_quick_exec_waiting(&activated);
-    crate::core::trust_sandbox::set_test_unavailable(None);
-    assert!(
-        waiting.is_some(),
-        "the level's mark alone waits without a sandbox"
-    );
-    assert_eq!(saved["success"], true, "{saved}");
-    assert_eq!(
-        activated.approved_by_trust, None,
-        "now the human's activation"
-    );
-    assert_eq!(activated.unmodelled_args_approved, Some(true));
-    assert_eq!(
-        activated.agent_written,
-        Some(true),
-        "still the agent's code"
-    );
-    assert!(now_waiting.is_none(), "the human activated it");
 }
 
 /// KT-2212 (round 5, NIT) — an in-process save with no editor carries no
@@ -6800,43 +6837,49 @@ async fn a_command_outside_plain_ascii_or_a_denied_binary_is_refused_at_save() {
 /// approval of that very line: refused while it waited because the vault
 /// sandbox was gone, it does not run again on that approval once the sandbox
 /// is back. The withdrawal is journalled.
-#[tokio::test]
-#[serial_test::serial]
-async fn a_refusal_takes_back_the_levels_approval_of_the_refused_line() {
-    let state = state();
-    two_projects(&state).await;
-    set_level(&state, TrustScope::Room, Some("ra"), TrustLevel::Trusted).await;
-    let line = agent_create(&state, agent_line("pa", "wget", &["https://a.test"]), "ra").await;
-    assert_eq!(line.approved_by_trust, Some(true), "the level approves it");
-    crate::core::trust_sandbox::set_test_unavailable(Some("vault protection turned off"));
-    let stored = stored_quick_exec(&state, &line.id).await;
-    let waiting = crate::core::inline_code::saved_quick_exec_waiting(&stored).is_some();
-    if waiting {
-        refuse(&state, &stored).await;
-    }
-    crate::core::trust_sandbox::set_test_unavailable(None);
-    assert!(
-        waiting,
-        "with no sandbox the line waits, so the card offers a refusal"
+#[test]
+fn a_refusal_takes_back_the_levels_approval_of_the_refused_line() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "a_refusal_takes_back_the_levels_approval_of_the_refused_line",
+        || async {
+            let state = state();
+            two_projects(&state).await;
+            set_level(&state, TrustScope::Room, Some("ra"), TrustLevel::Trusted).await;
+            let line =
+                agent_create(&state, agent_line("pa", "wget", &["https://a.test"]), "ra").await;
+            assert_eq!(line.approved_by_trust, Some(true), "the level approves it");
+            crate::core::trust_sandbox::set_test_unavailable(Some("vault protection turned off"));
+            let stored = stored_quick_exec(&state, &line.id).await;
+            let waiting = crate::core::inline_code::saved_quick_exec_waiting(&stored).is_some();
+            if waiting {
+                refuse(&state, &stored).await;
+            }
+            crate::core::trust_sandbox::set_test_unavailable(None);
+            assert!(
+                waiting,
+                "with no sandbox the line waits, so the card offers a refusal"
+            );
+            let after = stored_quick_exec(&state, &line.id).await;
+            assert_eq!(after.approved_by_trust, None, "the level's mark is gone");
+            assert_eq!(after.unmodelled_args_approved, None, "and its approval");
+            assert!(
+                crate::core::inline_code::saved_quick_exec_waiting(&after).is_some(),
+                "the sandbox is back, the refused line still waits"
+            );
+            let withdrawn = withdrawn_logged(&state).await;
+            assert!(
+                withdrawn
+                    .iter()
+                    .any(|entry| entry.object_id.as_deref() == Some(line.id.as_str())),
+                "the withdrawal is journalled: {withdrawn:?}"
+            );
+            assert!(grants_logged(&state, TrustApproval::QuickExecLine)
+                .await
+                .iter()
+                .all(|grant| !grant.active));
+        },
     );
-    let after = stored_quick_exec(&state, &line.id).await;
-    assert_eq!(after.approved_by_trust, None, "the level's mark is gone");
-    assert_eq!(after.unmodelled_args_approved, None, "and its approval");
-    assert!(
-        crate::core::inline_code::saved_quick_exec_waiting(&after).is_some(),
-        "the sandbox is back, the refused line still waits"
-    );
-    let withdrawn = withdrawn_logged(&state).await;
-    assert!(
-        withdrawn
-            .iter()
-            .any(|entry| entry.object_id.as_deref() == Some(line.id.as_str())),
-        "the withdrawal is journalled: {withdrawn:?}"
-    );
-    assert!(grants_logged(&state, TrustApproval::QuickExecLine)
-        .await
-        .iter()
-        .all(|grant| !grant.active));
 }
 
 /// KT-2212 (round 8 review, item 3) — a block takes back what the level
@@ -9242,4 +9285,525 @@ async fn the_list_count_leaves_out_stale_phases() {
         summary.unsafe_step_count, 1,
         "the stale step is not counted"
     );
+}
+
+// ── KT-2332: an agent install checks its prerequisite before the code ───────
+
+/// What the strong gate leaves a conditional route for the loopback owner:
+/// the proof the request carried, nothing spent yet.
+async fn strong_carrying(code: Option<&str>) -> crate::api::strong_confirm::Strong {
+    strong_from(code, true).await
+}
+
+/// The same for a caller `auth_middleware` found local or with the token, or not.
+async fn strong_from(code: Option<&str>, trusted: bool) -> crate::api::strong_confirm::Strong {
+    use axum::extract::FromRequestParts;
+    let mut builder = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/agents/install");
+    if let Some(code) = code {
+        builder = builder.header(crate::api::strong_confirm::CONFIRM_HEADER, code);
+    }
+    let (mut parts, ()) = builder.body(()).unwrap().into_parts();
+    parts
+        .extensions
+        .insert(crate::api::strong_confirm::LocalOrToken(trusted));
+    crate::api::strong_confirm::Strong::from_request_parts(&mut parts, &())
+        .await
+        .unwrap()
+}
+
+async fn body_of(response: axum::response::Response) -> (StatusCode, serde_json::Value) {
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+/// KT-2332 review — an install runs the agent's installer on the host: a peer
+/// that is not local and has no token is refused even with auth off, as an
+/// uninstall already was. The loopback owner and a valid token still pass.
+/// The setup wizard's install route is gone: no screen called it.
+#[test]
+fn installing_an_agent_is_refused_to_a_tokenless_remote_peer_when_auth_is_off() {
+    use axum::http::Method;
+    let path = "/api/agents/install";
+    assert!(crate::is_destructive(&Method::POST, path));
+    for token_configured in [false, true] {
+        assert!(
+            !crate::auth_allows(&Method::POST, path, false, token_configured, false, false),
+            "a remote peer without a token, auth off, token_configured={token_configured}"
+        );
+    }
+    assert!(
+        crate::auth_allows(&Method::POST, path, false, true, true, false),
+        "local"
+    );
+    assert!(
+        crate::auth_allows(&Method::POST, path, false, true, false, true),
+        "token"
+    );
+    assert!(
+        crate::core::bridge_token::route_for("POST", path).is_none(),
+        "no bridge token has it"
+    );
+}
+
+/// A missing Node.js is refused with a code the screen words, before the
+/// strong confirmation: the code sent along is not spent, and serves the
+/// install once the prerequisite is there.
+#[tokio::test]
+#[serial]
+async fn an_install_refuses_a_missing_prerequisite_before_it_asks_for_the_code() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    let left = || {
+        crate::core::trust_proof::status(enrolled.dir.path(), 0)
+            .unwrap()
+            .recovery_codes_left
+    };
+    assert_eq!(left(), 10);
+
+    let code = enrolled.recovery[0].clone();
+    let missing = crate::api::agents::install_gate(
+        &state,
+        &strong_carrying(Some(&code)).await,
+        &AgentType::ClaudeCode,
+        |_| false,
+    )
+    .await
+    .expect_err("npm is missing");
+    let (status, refused) = body_of(missing).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["error_code"], "agent_prerequisite_missing");
+    assert_eq!(refused["error_params"]["program"], "Node.js");
+    assert_eq!(refused["error_params"]["url"], "https://nodejs.org");
+    assert_eq!(left(), 10, "the code was not spent");
+
+    // An agent with nothing to install is refused before the code too.
+    for nothing in [AgentType::Nvidia, AgentType::Custom] {
+        let refused = crate::api::agents::install_gate(
+            &state,
+            &strong_carrying(Some(&code)).await,
+            &nothing,
+            |_| true,
+        )
+        .await
+        .expect_err("nothing to install");
+        let (status, refused) = body_of(refused).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{nothing:?}");
+        assert_eq!(refused["error_code"], "validation");
+    }
+    assert_eq!(
+        left(),
+        10,
+        "no code spent on an agent with nothing to install"
+    );
+
+    // Without a code, a present prerequisite reaches the confirmation...
+    let asked = crate::api::agents::install_gate(
+        &state,
+        &strong_carrying(None).await,
+        &AgentType::ClaudeCode,
+        |_| true,
+    )
+    .await
+    .expect_err("the code is asked");
+    let (status, asked) = body_of(asked).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(asked["error_code"], "strong_confirmation_required");
+
+    // ...and the code kept above is accepted there, once.
+    crate::api::agents::install_gate(
+        &state,
+        &strong_carrying(Some(&code)).await,
+        &AgentType::ClaudeCode,
+        |_| true,
+    )
+    .await
+    .expect("the unspent code proves the install");
+    assert_eq!(left(), 9);
+}
+
+/// KT-2332 round 4 — a handler's `Strong::require` refuses the code of a
+/// caller neither local nor carrying the token before checking it: a
+/// stranger's wrong codes never lock the owner out.
+#[tokio::test]
+#[serial]
+async fn a_strangers_wrong_codes_never_count_toward_the_lockout() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    for _ in 0..=crate::core::trust_proof::MAX_FAILURES {
+        let refused = strong_from(Some("000000"), false)
+            .await
+            .require(&state)
+            .await
+            .expect_err("a stranger's code");
+        let (status, refused) = body_of(refused).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{refused}");
+        assert_eq!(refused["error_code"], "local_or_token_required");
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let status = crate::core::trust_proof::status(enrolled.dir.path(), now).unwrap();
+    assert_eq!(status.locked_for_secs, 0);
+    strong_carrying(Some(&enrolled.next_code()))
+        .await
+        .require(&state)
+        .await
+        .expect("the owner's code is checked, and accepted");
+}
+
+/// A trust route's caller as `auth_middleware` marked it, through the extractor.
+async fn confirm_from(code: Option<&str>, trusted: bool) -> Confirm {
+    use axum::extract::FromRequestParts;
+    let mut builder = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/config/agent-access");
+    if let Some(code) = code {
+        builder = builder.header(crate::api::strong_confirm::CONFIRM_HEADER, code);
+    }
+    let (mut parts, ()) = builder.body(()).unwrap().into_parts();
+    parts
+        .extensions
+        .insert(crate::api::strong_confirm::LocalOrToken(trusted));
+    let Ok(confirm) = Confirm::from_request_parts(&mut parts, &()).await;
+    confirm
+}
+
+/// KT-2332 round 5 — the routes that check their own code are open at the
+/// gate: should a stranger reach one, its code is refused before it is
+/// checked (none of its guesses, not even an empty one, counts toward the
+/// lockout) and it raises nothing. The owner's code still works.
+#[tokio::test]
+#[serial]
+async fn a_strangers_codes_on_the_routes_with_their_own_proof_never_lock_the_owner_out() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    let claude = AgentType::ClaudeCode;
+    let stranger =
+        |reply: Option<String>| assert_eq!(reply.as_deref(), Some("local_or_token_required"));
+    for _ in 0..=crate::core::trust_proof::MAX_FAILURES {
+        for code in [Some("000000"), None] {
+            let (status, reply) = switch(
+                &state,
+                confirm_from(code, false).await,
+                claude.clone(),
+                true,
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{:?}", reply.error);
+            stranger(reply.error_code);
+        }
+        let (status, Json(reply)) = crate::api::trust::renew_recovery_codes(
+            State(state.clone()),
+            confirm_from(Some("000000"), false).await,
+            Json(TrustProofRequest::default()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        stranger(reply.error_code);
+        let (status, Json(reply)) = crate::api::trust::disable_proof(
+            State(state.clone()),
+            confirm_from(Some("000000"), false).await,
+            Json(TrustProofRequest::default()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        stranger(reply.error_code);
+        let (status, Json(reply)) = crate::api::trust::put_instance(
+            State(state.clone()),
+            confirm_from(Some("000000"), false).await,
+            set_unprotected(TrustLevel::Full, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        stranger(reply.error_code);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let status = crate::core::trust_proof::status(enrolled.dir.path(), now).unwrap();
+    assert_eq!(status.locked_for_secs, 0);
+    assert!(!state.config.read().await.agents.full_access_for(&claude));
+    assert!(crate::core::trust_proof::is_enrolled(enrolled.dir.path()).unwrap());
+
+    let (status, reply) = switch(
+        &state,
+        confirm_from(Some(&enrolled.next_code()), true).await,
+        claude.clone(),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert!(reply.success, "{:?}", reply.error);
+    assert!(state.config.read().await.agents.full_access_for(&claude));
+}
+
+/// KT-2332 round 6 — the enrolment's first code from a stranger is refused
+/// with 401 before the admin secret is looked at (without the guard, the missing
+/// secret answers 403). The lockout check is a guard only: a confirmed
+/// enrolment never counts a failure on this path.
+#[tokio::test]
+#[serial]
+async fn a_strangers_first_code_is_refused_before_it_is_checked() {
+    let enrolled = enrolled();
+    for _ in 0..=crate::core::trust_proof::MAX_FAILURES {
+        let (status, Json(reply)) = crate::api::trust::confirm_proof(
+            State(enrolled.state.clone()),
+            confirm_from(Some("000000"), false).await,
+            Json(ConfirmTrustProofRequest {
+                code: "000000".to_owned(),
+                admin_secret: None,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{:?}", reply.error);
+        assert_eq!(reply.error_code.as_deref(), Some("local_or_token_required"));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let status = crate::core::trust_proof::status(enrolled.dir.path(), now).unwrap();
+    assert_eq!(status.locked_for_secs, 0);
+}
+
+/// Without an authenticator the confirmation alone raises, but never for a
+/// stranger the gate let through.
+#[tokio::test]
+#[serial]
+async fn without_an_enrolment_a_stranger_still_raises_nothing() {
+    let (state, _dir) = unenrolled();
+    let claude = AgentType::ClaudeCode;
+    let (status, reply) = switch(
+        &state,
+        confirm_from(None, false).await,
+        claude.clone(),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{:?}", reply.error);
+    assert_eq!(reply.error_code.as_deref(), Some("local_or_token_required"));
+    assert!(!state.config.read().await.agents.full_access_for(&claude));
+    let (status, reply) =
+        switch(&state, confirm_from(None, true).await, claude.clone(), true).await;
+    assert_eq!(status, StatusCode::OK, "{:?}", reply.error);
+    assert!(state.config.read().await.agents.full_access_for(&claude));
+}
+
+/// A Kronn Docker elevation card for a run of project `p1`: (room, card id).
+async fn elevation_card(state: &AppState, task: &str, number: i64) -> (String, String) {
+    let task = task.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO projects (id, name, path, created_at, updated_at) \
+                 VALUES ('p1', 'P', '/p', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT OR IGNORE INTO discussions (id, title, created_at, updated_at) \
+                 VALUES ('disc-elevation', 'D', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO planning_tasks (id, task_number, title, created_at, updated_at) \
+                 VALUES (?1, ?2, 'T', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                rusqlite::params![task, number],
+            )?;
+            let mut input = LaunchSingleTaskInput::new(task.clone(), "disc-elevation");
+            input.project_id = Some("p1".into());
+            let actor = OrchestrationActor {
+                kind: PlanningActorKind::Backend,
+                id: Some("orchestrator".into()),
+                session_id: None,
+                source_message_id: None,
+                token_declared: false,
+            };
+            let exec = crate::db::orchestration::launch_single_task(conn, &input, &actor)?
+                .execution
+                .id;
+            crate::db::orchestration::post_docker_elevation_card(conn, &exec)?;
+            let card: String = conn.query_row(
+                "SELECT id FROM discussion_questions WHERE source_message_id LIKE ?1",
+                [format!(
+                    "{}{exec}:%",
+                    crate::db::orchestration::DOCKER_ELEVATION_PREFIX
+                )],
+                |row| row.get(0),
+            )?;
+            Ok(("disc-elevation".to_owned(), card))
+        })
+        .await
+        .unwrap()
+}
+
+async fn answer_elevation(
+    state: &AppState,
+    card: &(String, String),
+    choice: &str,
+    strong: crate::api::strong_confirm::Strong,
+) -> (StatusCode, serde_json::Value) {
+    let request = crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+        selected_option_ids: vec![choice.to_owned()],
+        item_answers: vec![],
+        text: None,
+        idempotency_key: format!("{}-{choice}", card.1),
+    };
+    answer_card_as(state, card, request, true, strong).await
+}
+
+/// The answer handler as the middleware leaves it: `trusted` is a local caller
+/// or the operator token.
+async fn answer_card_as(
+    state: &AppState,
+    (room, card): &(String, String),
+    request: crate::db::discussion_questions::AnswerDiscussionQuestionRequest,
+    trusted: bool,
+    strong: crate::api::strong_confirm::Strong,
+) -> (StatusCode, serde_json::Value) {
+    body_of(
+        crate::api::discussion_questions::answer(
+            State(state.clone()),
+            Path((room.clone(), card.clone())),
+            crate::api::strong_confirm::LocalOrToken(trusted),
+            strong,
+            Json(request),
+        )
+        .await,
+    )
+    .await
+}
+
+/// KT-2332 review — answering Kronn's Docker elevation card with a scope opens
+/// Docker: with an authenticator enrolled it needs the code, and without it
+/// nothing is written and the card keeps waiting. A caller that is neither
+/// local nor carrying the token, or a malformed answer, is refused before the
+/// code is spent. Refusing asks nothing.
+#[tokio::test]
+#[serial]
+async fn opening_docker_from_an_elevation_card_needs_the_code_and_refusing_does_not() {
+    let enrolled = enrolled();
+    let state = enrolled.state.clone();
+    let left = || {
+        crate::core::trust_proof::status(enrolled.dir.path(), 0)
+            .unwrap()
+            .recovery_codes_left
+    };
+    let stored = |state: AppState| async move {
+        state
+            .db
+            .with_read_conn(|conn| {
+                Ok((
+                    crate::db::projects::validations_access(conn, "p1")?,
+                    crate::db::projects::discussion_capability_granted(
+                        conn,
+                        "disc-elevation",
+                        "validations_docker",
+                    )?,
+                ))
+            })
+            .await
+            .unwrap()
+    };
+    let card = elevation_card(&state, "task-elevation-1", 23321).await;
+
+    for choice in ["project", "discussion"] {
+        let (status, refused) =
+            answer_elevation(&state, &card, choice, strong_carrying(None).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{choice}");
+        assert_eq!(refused["error_code"], "strong_confirmation_required");
+    }
+    assert_eq!(
+        stored(state.clone()).await,
+        (ValidationsAccess::Sandbox, false),
+        "nothing granted without the code"
+    );
+    let pending = state
+        .db
+        .with_read_conn({
+            let id = card.1.clone();
+            move |conn| {
+                Ok(
+                    crate::db::discussion_questions::list(conn, "disc-elevation")?
+                        .questions
+                        .into_iter()
+                        .find(|question| question.id == id)
+                        .map(|question| question.state),
+                )
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        pending,
+        Some(crate::db::discussion_questions::DiscussionQuestionState::Pending)
+    );
+    assert_eq!(left(), 10);
+
+    let code = enrolled.recovery[0].clone();
+    let answering = |selected: &[&str], key: &str| {
+        crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
+            selected_option_ids: selected.iter().map(|id| (*id).to_owned()).collect(),
+            item_answers: vec![],
+            text: None,
+            idempotency_key: key.to_owned(),
+        }
+    };
+    let (status, remote) = answer_card_as(
+        &state,
+        &card,
+        answering(&["project"], "remote"),
+        false,
+        strong_carrying(Some(&code)).await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{remote}");
+    for (selected, key) in [
+        (&["deny", "project"][..], "two-choices"),
+        (&["project"], ""),
+    ] {
+        let (status, malformed) = answer_card_as(
+            &state,
+            &card,
+            answering(selected, key),
+            true,
+            strong_carrying(Some(&code)).await,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{selected:?} {key:?}: {malformed}"
+        );
+        assert_eq!(malformed["error_code"], "validation");
+    }
+    assert_eq!(
+        left(),
+        10,
+        "no code spent on a refused caller or a malformed answer"
+    );
+    assert_eq!(
+        stored(state.clone()).await,
+        (ValidationsAccess::Sandbox, false)
+    );
+
+    let (status, granted) =
+        answer_elevation(&state, &card, "project", strong_carrying(Some(&code)).await).await;
+    assert_eq!(status, StatusCode::OK, "{granted}");
+    assert_eq!(stored(state.clone()).await.0, ValidationsAccess::Docker);
+    assert_eq!(left(), 9, "the code was spent on the grant");
+
+    let other = elevation_card(&state, "task-elevation-2", 23322).await;
+    let (status, denied) =
+        answer_elevation(&state, &other, "deny", strong_carrying(None).await).await;
+    assert_eq!(status, StatusCode::OK, "{denied}");
+    assert!(!stored(state.clone()).await.1, "a refusal grants nothing");
+    assert_eq!(left(), 9, "a refusal asks for no code");
 }

@@ -1,23 +1,27 @@
+import { codex, ollama, openCode, workerRow } from './taskWorkerFixtures';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { buildApiMock } from '../../test/apiMock';
 
 const mocks = vi.hoisted(() => ({
-  detect: vi.fn(),
+  workerCatalogue: vi.fn(),
   profiles: vi.fn(),
   createCampaign: vi.fn(),
   launch: vi.fn(),
+  campaign: vi.fn(),
   catalog: vi.fn(),
   workers: vi.fn(),
   gitBranches: vi.fn(),
 }));
 
 vi.mock('../../lib/api', () => buildApiMock({
-  agents: { detect: mocks.detect as never },
   profiles: { list: mocks.profiles as never },
   orchestration: {
+    workerCatalogue: mocks.workerCatalogue as never,
     createCampaign: mocks.createCampaign as never,
     launch: mocks.launch as never,
+    campaign: mocks.campaign as never,
   },
   modelCatalogApi: { list: mocks.catalog as never },
   config: { getWorkers: mocks.workers as never },
@@ -46,10 +50,7 @@ const campaign = {
 describe('TaskLaunchDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.detect.mockResolvedValue([{
-      name: 'Codex', agent_type: 'Codex', installed: true, enabled: true,
-      runtime_available: false, auth_ready: true,
-    }]);
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex] });
     mocks.profiles.mockResolvedValue([]);
     mocks.createCampaign.mockResolvedValue(campaign);
     mocks.launch.mockResolvedValue({ execution: { id: 'exec-1' } });
@@ -71,8 +72,8 @@ describe('TaskLaunchDialog', () => {
       onLaunched: vi.fn(),
       ...overrides,
     };
-    render(<TaskLaunchDialog {...props} />);
-    return props;
+    const { rerender } = render(<TaskLaunchDialog {...props} />);
+    return { ...props, refreshCampaign: (updated: CampaignView) => rerender(<TaskLaunchDialog {...props} campaign={updated} />) };
   };
 
   it('says so, and guesses no branch, when another project\'s default branch cannot be read (KT-2354)', async () => {
@@ -95,9 +96,35 @@ describe('TaskLaunchDialog', () => {
     expect(screen.getByRole('button', { name: 'orch.launch' })).toBeDisabled();
   });
 
+  it('explains a room-wide CLI limit for this task and retries the saved campaign', async () => {
+    const props = renderDialog();
+    const launch = screen.getByRole('button', { name: 'orch.launch' });
+    await waitFor(() => expect(launch).toBeEnabled());
+    mocks.launch.mockRejectedValueOnce(new Error('requested task is not launchable under the campaign policy'));
+    mocks.campaign.mockResolvedValueOnce({
+      ...campaign,
+      run: { ...campaign.run, max_cli_concurrent_executions: 1 },
+      candidates: [
+        { task: { reference: 'KT-1' }, launchable: true, reasons: [] },
+        { task: { reference: 'KT-323' }, launchable: false, reasons: [{ code: 'cli_concurrency_limit' }] },
+      ],
+    });
+    fireEvent.click(launch);
+    expect(await screen.findByRole('alert')).toHaveTextContent('orch.config.cliLimit');
+    expect(mocks.campaign).toHaveBeenCalledWith('campaign-1');
+    // The discussion plan polls every five seconds, including while the form is open.
+    props.refreshCampaign(campaign);
+    expect(screen.getByRole('alert')).toHaveTextContent('orch.config.cliLimit');
+    expect(screen.getByTestId('launch-target-branch')).toBeDisabled();
+    fireEvent.click(launch);
+    await waitFor(() => expect(props.onLaunched).toHaveBeenCalledTimes(1));
+    expect(mocks.createCampaign).toHaveBeenCalledTimes(1);
+    expect(mocks.launch).toHaveBeenCalledTimes(2);
+  });
+
   it('creates one campaign and launches once even after a double click', async () => {
     const props = renderDialog();
-    await waitFor(() => expect(mocks.detect).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'orch.launch' })).toBeEnabled());
 
     const launch = screen.getByRole('button', { name: 'orch.launch' });
     fireEvent.click(launch);
@@ -109,6 +136,7 @@ describe('TaskLaunchDialog', () => {
       discussion_id: 'disc-1',
       target_branch: 'main',
       integration_strategy: 'two_phase_ff_only',
+      require_launchable_target: true,
       allowed_agents: ['Codex'],
     }));
     expect(mocks.launch).toHaveBeenCalledTimes(1);
@@ -118,20 +146,17 @@ describe('TaskLaunchDialog', () => {
   });
 
   it('searches the saved catalogue controls and clears an old model only after an explicit target change', async () => {
-    mocks.detect.mockResolvedValue([
-      { name: 'Codex', agent_type: 'Codex', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-      { name: 'OpenCode', agent_type: 'OpenCode', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-    ]);
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama, openCode] });
     mocks.catalog.mockResolvedValue({ targets: [{
-      runtime_target_id: 'agent:opencode', agent_type: 'OpenCode', stale: false, live_refresh_ok: true,
-      models: [{ id: 'open-model', runtime_target_id: 'agent:opencode', agent_type: 'OpenCode',
+      runtime_target_id: 'agent:ollama', agent_type: 'Ollama', stale: false, live_refresh_ok: true,
+      models: [{ id: 'open-model', runtime_target_id: 'agent:ollama', agent_type: 'Ollama',
         model_id: 'open-model', display_name: 'Open model', tier_assignment: null, provenance: 'live',
         availability: 'available', capabilities: ['chat'], reasoning_modes: [], manual_origin: false,
         first_seen_at: '2026-09-09T00:00:00Z', last_checked_at: '2026-09-09T00:00:00Z',
         created_at: '2026-09-09T00:00:00Z', updated_at: '2026-09-09T00:00:00Z' }],
     }] });
     const props = renderDialog();
-    await waitFor(() => expect(mocks.detect).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'orch.launch' })).toBeEnabled());
 
     const model = screen.getByRole('combobox', { name: 'wiz.model' });
     fireEvent.focus(model);
@@ -141,9 +166,9 @@ describe('TaskLaunchDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'orch.config.agent' }));
     const search = screen.getByRole('searchbox', { name: 'agentPicker.search' });
-    fireEvent.change(search, { target: { value: 'opencode' } });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'OpenCode' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'orch.config.agent' })).toHaveTextContent('OpenCode'));
+    fireEvent.change(search, { target: { value: 'ollama' } });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ollama' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'orch.config.agent' })).toHaveTextContent('Ollama'));
     expect(screen.getByRole('combobox', { name: 'wiz.model' })).toHaveValue('');
 
     fireEvent.focus(screen.getByRole('combobox', { name: 'wiz.model' }));
@@ -153,10 +178,10 @@ describe('TaskLaunchDialog', () => {
 
     await waitFor(() => expect(props.onLaunched).toHaveBeenCalled());
     expect(mocks.createCampaign).toHaveBeenCalledWith(expect.objectContaining({
-      allowed_agents: expect.arrayContaining(['OpenCode']),
+      allowed_agents: expect.arrayContaining(['Ollama']),
       default_worker: expect.objectContaining({
         target: expect.objectContaining({
-          kind: 'agent', agent_type: 'OpenCode', cli_session_id: null,
+          kind: 'discussion_agent', agent_type: 'Ollama', cli_session_id: null,
         }),
         model: 'open-model',
       }),
@@ -164,17 +189,88 @@ describe('TaskLaunchDialog', () => {
     expect(mocks.launch).toHaveBeenCalledWith('campaign-1', 'KT-323', expect.objectContaining({
       worker: expect.objectContaining({
         target: expect.objectContaining({
-          kind: 'agent', agent_type: 'OpenCode', cli_session_id: null,
+          kind: 'discussion_agent', agent_type: 'Ollama', cli_session_id: null,
         }),
       }),
     }));
+  });
+
+  it('distinguishes an installed ACP from a joined session and never auto-picks a peer', async () => {
+    const peer = (id: number) => workerRow({ kind: 'cli', agent_type: 'OpenCode', cli_session_id: id });
+    mocks.workerCatalogue.mockResolvedValueOnce({ workers: [codex, ollama, openCode] })
+      .mockResolvedValue({ workers: [codex, ollama, openCode, peer(7), peer(8)] });
+    renderDialog({ defaultAgent: 'OpenCode' });
+    expect(await screen.findByText('orch.config.joinCli')).toBeInTheDocument();
+    expect(mocks.workerCatalogue).toHaveBeenCalledWith('disc-1', 'project-1');
+    const launch = screen.getByRole('button', { name: 'orch.launch' });
+    expect(launch).toBeDisabled();
+    expect(screen.queryByRole('checkbox', { name: 'OpenCode' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'orch.config.refreshWorkers' }));
+    const picker = await screen.findByRole('combobox', { name: 'orch.config.session' });
+    expect(launch).toBeDisabled();
+    fireEvent.change(picker, { target: { value: '8' } });
+    expect(screen.queryByRole('combobox', { name: 'wiz.model' })).toBeNull();
+    fireEvent.click(launch);
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledWith('campaign-1', 'KT-323', expect.objectContaining({
+      worker: { target: peer(8).worker, model: null, profile_id: null },
+    })));
+  });
+
+  it('does not silently replace a departed CLI with a native worker or another session', async () => {
+    const target = { kind: 'cli' as const, agent_type: 'Codex' as const, cli_session_id: 7 };
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, workerRow({ ...target, cli_session_id: 9 })] });
+    renderDialog({ campaign: { ...campaign, run: { ...campaign.run, target_branch: 'main', default_worker: { target } } } });
+    expect(await screen.findByText('orch.config.sessionGone')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'orch.launch' })).toBeDisabled();
+    expect(mocks.launch).not.toHaveBeenCalled();
+  });
+
+  it('lets the user replace a refused default model without offering it as a fallback', async () => {
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, {
+      ...ollama, available: false, reasons: [{ code: 'model_unavailable', detail: 'default unavailable' }],
+    }] });
+    renderDialog({ defaultAgent: 'Ollama' });
+    expect(await screen.findByText('orch.config.chooseModel')).toBeInTheDocument();
+    const launch = screen.getByRole('button', { name: 'orch.launch' });
+    expect(launch).toBeDisabled();
+    expect(screen.queryByRole('checkbox', { name: 'Ollama' })).toBeNull();
+    const model = screen.getByRole('combobox', { name: 'wiz.model' });
+    fireEvent.focus(model);
+    fireEvent.change(model, { target: { value: 'another-model' } });
+    fireEvent.keyDown(model, { key: 'Enter' });
+    expect(launch).toBeEnabled();
+  });
+
+  it('keeps the form locked on a catalogue failure and retries in the same discussion', async () => {
+    mocks.workerCatalogue.mockRejectedValueOnce(new Error('offline'));
+    renderDialog();
+    const retry = await screen.findByRole('button', { name: 'orch.config.refreshWorkers' });
+    expect(screen.getByRole('button', { name: 'orch.launch' })).toBeDisabled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'orch.launch' })).toBeEnabled());
+    expect(mocks.workerCatalogue).toHaveBeenLastCalledWith('disc-1', 'project-1');
+  });
+
+  it('explains a long ownership refusal and lets the user correct the branch in place', async () => {
+    const reason = 'integration_target_owner_checkout: main at /tmp/test-project/' + 'a'.repeat(220);
+    mocks.createCampaign.mockRejectedValueOnce(new ApiRequestError(reason, 'validation', { error: reason }));
+    renderDialog();
+    const launch = screen.getByRole('button', { name: 'orch.launch' });
+    await waitFor(() => expect(launch).toBeEnabled());
+    fireEvent.click(launch);
+    expect(await screen.findByRole('alert')).toHaveTextContent('orch.resolution.integration_branch');
+    expect(mocks.launch).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId('launch-target-branch'), { target: { value: 'integration' } });
+    fireEvent.click(launch);
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    expect(mocks.createCampaign).toHaveBeenLastCalledWith(expect.objectContaining({ target_branch: 'integration' }));
   });
 
   // KT-1564 — a provider fallback on quota is its own opt-in, never implied by
   // the allowed agents; with no alternative to fall back to it cannot be set.
   it('keeps the quota fallback off and unavailable while no other agent is allowed', async () => {
     const props = renderDialog();
-    await waitFor(() => expect(mocks.detect).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'orch.launch' })).toBeEnabled());
     const toggle = screen.getByRole('checkbox', { name: 'orch.config.quotaFallback' });
     expect(toggle).not.toBeChecked();
     expect(toggle).toBeDisabled();
@@ -187,16 +283,13 @@ describe('TaskLaunchDialog', () => {
   });
 
   it('sends quota_fallback: true once another agent is allowed and the toggle is turned on', async () => {
-    mocks.detect.mockResolvedValue([
-      { name: 'Codex', agent_type: 'Codex', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-      { name: 'OpenCode', agent_type: 'OpenCode', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-    ]);
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama, openCode] });
     const props = renderDialog();
     const toggle = await screen.findByRole('checkbox', { name: 'orch.config.quotaFallback' });
     expect(toggle).toBeDisabled();
 
-    // Allowing OpenCode gives the fallback somewhere to go: only then can it be set.
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'OpenCode' }));
+    // Allowing Ollama gives the fallback somewhere to go: only then can it be set.
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Ollama' }));
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
@@ -206,7 +299,7 @@ describe('TaskLaunchDialog', () => {
     await waitFor(() => expect(props.onLaunched).toHaveBeenCalled());
     expect(mocks.createCampaign).toHaveBeenLastCalledWith(expect.objectContaining({
       quota_fallback: true,
-      allowed_agents: expect.arrayContaining(['Codex', 'OpenCode']),
+      allowed_agents: expect.arrayContaining(['Codex', 'Ollama']),
     }));
   });
 
@@ -274,6 +367,7 @@ describe('TaskLaunchDialog', () => {
   it('leaves the limit out while the Workers default is still loading, so the server applies it', async () => {
     mocks.workers.mockReturnValue(new Promise(() => {}));
     const props = renderDialog();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'orch.launch' })).toBeEnabled());
     expect(screen.getByTestId('launch-review-rounds')).toHaveValue(null);
     fireEvent.click(screen.getByRole('button', { name: 'orch.launch' }));
     await waitFor(() => expect(props.onLaunched).toHaveBeenCalled());
@@ -330,10 +424,7 @@ describe('TaskLaunchDialog', () => {
   });
 
   it('keeps the dialog open when Escape closes the agent picker portal and restores focus to its trigger', async () => {
-    mocks.detect.mockResolvedValue([
-      { name: 'Codex', agent_type: 'Codex', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-      { name: 'OpenCode', agent_type: 'OpenCode', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-    ]);
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama, openCode] });
     const props = renderDialog();
     const agent = await screen.findByRole('button', { name: 'orch.config.agent' });
     fireEvent.click(agent);
@@ -348,10 +439,7 @@ describe('TaskLaunchDialog', () => {
 
   // KT-1701 — the picker popover is portaled to <body>; it must outrank the dialog backdrop.
   it('opens the agent picker above the launch dialog backdrop', async () => {
-    mocks.detect.mockResolvedValue([
-      { name: 'Codex', agent_type: 'Codex', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-      { name: 'OpenCode', agent_type: 'OpenCode', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-    ]);
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama, openCode] });
     renderDialog();
     const trigger = await screen.findByRole('button', { name: 'orch.config.agent' });
     fireEvent.click(trigger);
@@ -411,17 +499,15 @@ describe('TaskLaunchDialog', () => {
   });
 
   it('does not offer agents outside a locked campaign policy', async () => {
-    mocks.detect.mockResolvedValue([
-      { name: 'Codex', agent_type: 'Codex', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-      { name: 'OpenCode', agent_type: 'OpenCode', installed: true, enabled: true, runtime_available: false, auth_ready: true },
-    ]);
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama, openCode] });
     renderDialog({ campaign });
-    await waitFor(() => expect(mocks.detect).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'orch.launch' })).toBeEnabled());
     expect(screen.queryByRole('button', { name: 'orch.config.agent' })).not.toBeInTheDocument();
-    expect(screen.queryByText('OpenCode')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ollama')).not.toBeInTheDocument();
   });
 
   it('maps runtime failures to an actionable recovery instead of raw prose', () => {
+    expect(orchestrationResolution('integration_target_owner_checkout: main at /tmp/test-project')).toBe('integration_branch');
     expect(orchestrationResolution('Fast-forward conflict')).toBe('resolve_git');
     expect(orchestrationResolution('Validation command failed')).toBe('fix_tests');
     expect(orchestrationResolution('Provider quota expired')).toBe('reassign_agent');

@@ -683,15 +683,15 @@ pub fn worker_context_pressure(
 }
 
 pub fn max_calls_for_tool(name: &str, run_mode: crate::agents::tools::ToolRunMode) -> usize {
-    // Reading several small files is legitimate repository analysis. Keep the
-    // stricter anti-loop cap for API/MCP calls, where varying arguments caused
-    // the observed 47-call paid loop. Exact duplicate reads are still stopped
-    // separately after one replay, and the context-sized round cap remains.
+    // Keep API/MCP calls bounded: varied arguments once produced a 47-call
+    // paid loop. Duplicate reads and the context-sized round cap still apply.
     match (run_mode, name) {
         (crate::agents::tools::ToolRunMode::Audit, name) if is_audit_deliverable_tool(name) => {
             MAX_AUDIT_WRITE_CALLS
         }
         (crate::agents::tools::ToolRunMode::Audit, "search_text") => MAX_AUDIT_SEARCH_CALLS,
+        // A room may check each repository before and after a commit.
+        (crate::agents::tools::ToolRunMode::General, "git_status") => 2 * MAX_CALLS_PER_TOOL,
         (_, "read_file") => MAX_READ_FILE_CALLS,
         (_, "web_fetch") => MAX_WEB_FETCH_CALLS,
         (_, "api_call" | "qa_run") => MAX_API_ENUMERATION_CALLS,
@@ -1911,6 +1911,7 @@ pub struct AgentProcess {
     pub agent_type: AgentType,
     pub rx: mpsc::Receiver<String>,
     pub stderr_capture: Arc<Mutex<Vec<String>>>,
+    pub http_tool_inputs: crate::agents::tools::HttpToolInputs,
     /// Usage emitted by structured transports such as ACP. This is process
     /// telemetry, not a log scrape, so callers can attribute a completed run
     /// even when the transport has no stderr token marker.
@@ -2456,10 +2457,10 @@ impl AgentIo for AgentProcess {
                     "Terminating process tree for agent PID {} with taskkill",
                     pid
                 );
-                if let Ok(output) = crate::core::cmd::tool_cmd("taskkill")
-                    .args(&["/PID", &pid.to_string(), "/T", "/F"])
-                    .output()
-                    .await
+                if let Ok(output) =
+                    tokio::process::Command::from(crate::core::cmd::taskkill_tree(pid))
+                        .output()
+                        .await
                 {
                     if !output.status.success() {
                         tracing::warn!("taskkill returned non-zero status: {:?}", output.status);
@@ -2815,6 +2816,7 @@ pub struct AcpSessionStore {
     discussion_id: String,
     turn_id: String,
     cli_print_started: Arc<std::sync::atomic::AtomicBool>,
+    mcp_requests: Arc<Mutex<Vec<crate::db::discussion_mcp::Tool>>>,
 }
 
 impl AcpSessionStore {
@@ -2824,7 +2826,36 @@ impl AcpSessionStore {
             discussion_id: discussion_id.into(),
             turn_id: uuid::Uuid::new_v4().to_string(),
             cli_print_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            mcp_requests: Arc::default(),
         }
+    }
+
+    pub(crate) async fn mcp_permissions(&self) -> crate::db::discussion_mcp::Permissions {
+        let id = self.discussion_id.clone();
+        self.db
+            .with_read_conn(move |conn| crate::db::discussion_mcp::permissions(conn, &id))
+            .await
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn request_tool(&self, tool: crate::db::discussion_mcp::Tool) {
+        if let Ok(mut requests) = self.mcp_requests.lock() {
+            if requests.len() < 8 && !requests.contains(&tool) {
+                requests.push(tool);
+            }
+        }
+    }
+
+    pub fn take_tool_requests(&self) -> Vec<crate::db::discussion_mcp::Request> {
+        self.mcp_requests
+            .lock()
+            .map(|mut tools| {
+                tools
+                    .drain(..)
+                    .map(crate::db::discussion_mcp::Request::new)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn runtime(agent_type: &AgentType) -> Option<&'static str> {
@@ -4355,18 +4386,29 @@ pub enum LaunchPolicy<'a> {
 }
 
 impl LaunchPolicy<'_> {
-    /// Applies the policy to `args`, which end with the prompt.
-    pub fn apply(&self, agent: &AgentType, work_dir: &Path, args: &mut Vec<String>) {
+    /// Applies the policy to `args`, which end with the prompt. KT-2273 — `Err`
+    /// when a rule cannot spell a path: the launch is refused.
+    pub fn apply(
+        &self,
+        agent: &AgentType,
+        work_dir: &Path,
+        args: &mut Vec<String>,
+    ) -> Result<(), String> {
         match self {
-            Self::Repos(policy) => policy.apply(agent, work_dir, args),
+            Self::Repos(policy) => policy.apply(agent, work_dir, args)?,
             Self::Claude(rules) => {
-                let prompt = args.pop().expect("command builder ends with a prompt");
-                args.extend(rules.iter().cloned());
-                crate::core::vault_guard::fold_vault_into_claude_settings(args, &[]);
-                args.push(prompt);
+                let mut with_rules = args.clone();
+                let prompt = with_rules
+                    .pop()
+                    .expect("command builder ends with a prompt");
+                with_rules.extend(rules.iter().cloned());
+                crate::core::vault_guard::fold_vault_into_claude_settings(&mut with_rules, &[])?;
+                with_rules.push(prompt);
+                *args = with_rules;
             }
             Self::Vault => {}
         }
+        Ok(())
     }
 }
 
@@ -5333,6 +5375,10 @@ pub async fn start_agent_classified(
                 "OPENAI_API_KEY"
             };
             let worker_args = if task_worker {
+                // KT-2273 — the rules are built first: a path no rule spells
+                // refuses the worker before any process starts.
+                let args =
+                    adapter_task_worker_args(config.agent_type, &work_dir, config.project_path)?;
                 if *config.agent_type == AgentType::ClaudeCode {
                     probe_claude_task_worker_auth(
                         "claude",
@@ -5341,15 +5387,12 @@ pub async fn start_agent_classified(
                     )
                     .await?;
                 }
-                Some(adapter_task_worker_args(
-                    config.agent_type,
-                    &work_dir,
-                    config.project_path,
-                )?)
+                Some(args)
             } else {
                 launch_policy
                     .as_ref()
                     .map(|policy| adapter_launch_args(config.agent_type, &work_dir, policy))
+                    .transpose()?
             };
             let launch = AdapterLaunchOptions {
                 worker_context: config.task_worker_context.cloned(),
@@ -5408,10 +5451,10 @@ pub async fn start_agent_classified(
             // A task worker never resumes: its worktree is fresh and its
             // conversation starts with the task, not with a room's history.
             (!task_worker).then_some(config.cli_resume_id).flatten(),
-        );
+        )?;
 
     if let Some(policy) = &launch_policy {
-        policy.apply(config.agent_type, &work_dir, &mut args);
+        policy.apply(config.agent_type, &work_dir, &mut args)?;
     }
     if *config.agent_type == AgentType::ClaudeCode {
         hold_claude_setting_sources(
@@ -5681,6 +5724,7 @@ pub async fn start_agent_classified(
         agent_type: config.agent_type.clone(),
         rx,
         stderr_capture,
+        http_tool_inputs: Default::default(),
         usage,
         stderr_task: stderr_handle,
         http_cancel: None,
@@ -5883,7 +5927,7 @@ fn adapter_task_worker_args(
         true,
         Some(work_dir),
         None,
-    );
+    )?;
     if *agent == AgentType::ClaudeCode {
         let root = crate::core::scanner::resolve_host_path(project_path);
         insert_claude_mcp_config(&mut args, claude_task_worker_mcp_config(&root)?, true);
@@ -6005,6 +6049,7 @@ async fn start_adapted_acp(
                 discussion_id,
                 scope,
             )
+            .with_discussion_store(request.session_store.clone())
             .with_launch_options(launch),
         ),
         other => return Err(format!("{other:?} has no ACP adapter")),
@@ -6029,7 +6074,7 @@ pub fn adapter_policy_args(
     agent_type: &AgentType,
     work_dir: &Path,
     policy: &super::read_only_repos::ReadOnlyRepos,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     adapter_launch_args(agent_type, work_dir, &LaunchPolicy::Repos(policy))
 }
 
@@ -6038,10 +6083,10 @@ pub fn adapter_launch_args(
     agent_type: &AgentType,
     work_dir: &Path,
     policy: &LaunchPolicy<'_>,
-) -> Vec<String> {
-    let mut args = direct_launch_args(agent_type, "", work_dir, policy);
+) -> Result<Vec<String>, String> {
+    let mut args = direct_launch_args(agent_type, "", work_dir, policy)?;
     args.pop();
-    args
+    Ok(args)
 }
 
 /// The direct CLI route's command line for a policy-confined launch: the CLI's
@@ -6053,7 +6098,7 @@ pub fn direct_policy_args(
     prompt: &str,
     work_dir: &Path,
     policy: &super::read_only_repos::ReadOnlyRepos,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     direct_launch_args(agent_type, prompt, work_dir, &LaunchPolicy::Repos(policy))
 }
 
@@ -6063,12 +6108,12 @@ pub fn direct_launch_args(
     prompt: &str,
     work_dir: &Path,
     policy: &LaunchPolicy<'_>,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let (_, _, mut args, _, _, _) = agent_command_with_task_worker_policy(
         agent_type, prompt, false, "", None, None, false, None, None,
-    );
-    policy.apply(agent_type, work_dir, &mut args);
-    args
+    )?;
+    policy.apply(agent_type, work_dir, &mut args)?;
+    Ok(args)
 }
 
 /// Bounds of a readiness probe's ACP handshake (KT-1107).
@@ -6326,6 +6371,26 @@ pub mod test_acp_routes {
 /// capture. ACP has no stdout event stream to carry it, and the reply channel
 /// is text; this is the third channel both other transports already use.
 pub const ACP_TOOL_MARKER: &str = "[acp-tool] ";
+
+/// ACP may announce "shell" and later retitle the same invocation to a
+/// command. Carry its id from the first announcement so both updates merge.
+/// Only older transports without an id need the name-only marker.
+pub fn acp_call_marker(id: Option<&str>, name: &str) -> String {
+    use crate::agents::tool_trace::{safe_excerpt, ToolTraceUpdate};
+    let Some(id) = id.filter(|id| !id.is_empty()) else {
+        return format!("{ACP_TOOL_MARKER}{name}");
+    };
+    ToolTraceUpdate {
+        id: safe_excerpt(id, 200),
+        name: (!name.is_empty() && name != "tool").then(|| safe_excerpt(name, 200)),
+        input: None,
+        status: None,
+        duration_ms: None,
+        urls: Vec::new(),
+        result_seen: false,
+    }
+    .marker()
+}
 
 /// How long a stop waits for `session/cancel` to be written before the agent's
 /// process is shut down regardless.
@@ -6607,12 +6672,7 @@ pub async fn run_acp_session(
     let event_agent_label = format!("{agent_type:?}");
     let event_agent_type = agent_type.clone();
     let event_work_dir = work_dir.to_path_buf();
-    // KT-932 — the turn's progress clock. Every event the agent produces beats
-    // it, so what ends a turn is a silence, not a long run: an agent that keeps
-    // streaming is never cut however long it takes.
     let model_idle_limit = idle_timeout.unwrap_or(idle_watchdog::DEFAULT_IDLE_TIMEOUT);
-    let idle = IdleWatchdog::new(model_idle_limit);
-    let forwarder_idle = idle.clone();
     // KT-932 follow-up — while a tool call is open, OpenCode (or any ACP
     // agent) emits no frame at all: a `cargo test` or a build legitimately
     // runs well past the model's own delay. Spend this much wider bound on
@@ -6651,6 +6711,12 @@ pub async fn run_acp_session(
         },
         Some(model_idle_limit),
     );
+    // KT-932 — the turn's progress clock. Every event the agent produces beats
+    // it, so what ends a turn is a silence, not a long run: an agent that keeps
+    // streaming is never cut however long it takes. KT-2408 — it starts with the
+    // silence the bubble counts, after the lifeline spawn, never before it.
+    let idle = IdleWatchdog::new(model_idle_limit);
+    let forwarder_idle = idle.clone();
     let forwarder_progress = run_progress.clone();
     let stall_progress = run_progress.clone();
 
@@ -6665,6 +6731,8 @@ pub async fn run_acp_session(
         let forwarder_error = persistence_error.clone();
         let event_store = session_store.clone();
         let forwarder = tokio::spawn(async move {
+            let started = std::time::Instant::now();
+            let mut tool_timer = crate::agents::tool_trace::ToolCallTimer::default();
             while let Some(event) = event_rx.recv().await {
                 forwarder_idle.beat();
                 if let Some(progress) = forwarder_progress.as_ref() {
@@ -6705,7 +6773,7 @@ pub async fn run_acp_session(
                         // tool list on completion, which is exactly the two
                         // places this belongs.
                         if let Ok(mut capture) = forwarder_stderr.lock() {
-                            capture.push(format!("{ACP_TOOL_MARKER}{name}"));
+                            capture.push(acp_call_marker(id.as_deref(), &name));
                         }
                         // KT-932 follow-up — a tool call is open: measure
                         // silence against ITS OWN wider bound, not the
@@ -6737,7 +6805,9 @@ pub async fn run_acp_session(
                     }
                     AcpSessionEvent::ToolTrace(trace) => {
                         if let Ok(mut capture) = forwarder_stderr.lock() {
-                            capture.push(trace.marker());
+                            capture.push(
+                                tool_timer.marker(trace, started.elapsed().as_millis() as u64),
+                            );
                         }
                     }
                     // KT-1777 — its own channel, never the stderr capture.
@@ -6880,6 +6950,7 @@ pub async fn run_acp_session(
         agent_type: process_agent_type,
         rx,
         stderr_capture,
+        http_tool_inputs: Default::default(),
         usage,
         stderr_task: None,
         http_cancel: Some(cancel),
@@ -7031,7 +7102,7 @@ pub fn acp_project_mcp_servers(
                 && mcp_command_missing(&command, Path::new(project_path))
             {
                 tracing::warn!(
-                    "MCP server '{id}' command '{command}' not found in PATH — not declared to the ACP session"
+                    "MCP server '{id}': its command is not found in PATH — not declared to the ACP session"
                 );
                 return None;
             }
@@ -7102,12 +7173,15 @@ const GEMINI_KRONN_POLICY: &str = "[[rule]]\nmcpName = \"kronn-internal\"\ntoolN
 /// Path of the policy file for `--policy`, written under the Kronn data
 /// directory when missing or stale. `None` when it cannot be written: the run
 /// then degrades to Gemini's default confirmation behaviour, never to `--yolo`.
+/// Replaced whole: a launch reading it meanwhile never sees it truncated (KT-2357).
+/// The replacement is a temp file renamed in `policies/`, so a read-only folder
+/// with a stale policy also gives `None`.
 fn gemini_kronn_policy_path() -> Option<String> {
     let dir = crate::core::config::config_dir().ok()?.join("policies");
     let path = dir.join("gemini-kronn-internal.toml");
     if std::fs::read_to_string(&path).ok().as_deref() != Some(GEMINI_KRONN_POLICY) {
         std::fs::create_dir_all(&dir).ok()?;
-        std::fs::write(&path, GEMINI_KRONN_POLICY).ok()?;
+        crate::core::atomic_file::atomic_write_shared(&path, GEMINI_KRONN_POLICY).ok()?;
     }
     Some(path.to_string_lossy().into_owned())
 }
@@ -9467,6 +9541,19 @@ struct HttpToolExecTrace {
     turn: u32,
     name: String,
     ok: bool,
+    #[serde(default)]
+    duration_ms: Option<u64>,
+}
+
+/// HTTP calls have no CLI tool id. Only pair the execution receipt with the
+/// redacted line written under the same capture lock immediately after it.
+pub fn http_tool_duration(receipt: &str, body: &str) -> Option<u64> {
+    let raw = receipt.strip_prefix(HTTP_TOOL_EXEC_TRACE_PREFIX)?;
+    let trace: HttpToolExecTrace = serde_json::from_str(raw).ok()?;
+    let name = body.strip_prefix("[kronn-internal: ")?.split_once('(')?.0;
+    (trace.version == 1 && trace.name == name)
+        .then_some(trace.duration_ms)
+        .flatten()
 }
 
 fn bounded_http_tool_name(name: &str) -> String {
@@ -9537,12 +9624,12 @@ pub fn is_loop_refusal(outcome: &crate::agents::tools::ToolOutcome) -> bool {
 
 /// Which refusals of the current round reached the room transcript: every
 /// `[kronn-internal: …]` stderr line becomes one room message.
-#[derive(Default)]
-struct RefusalTraces {
+struct RefusalTraces<'a> {
+    inputs: &'a crate::agents::tools::HttpToolInputs,
     written: std::collections::HashMap<String, usize>,
 }
 
-impl RefusalTraces {
+impl RefusalTraces<'_> {
     /// Trace a refusal unless its tool already has its share. Returns whether
     /// the caller may also write its own per-call diagnostic.
     fn push(
@@ -9558,7 +9645,7 @@ impl RefusalTraces {
         let admitted = *count <= MAX_REFUSAL_TRACES_PER_TOOL;
         if let Ok(mut se) = stderr.lock() {
             if admitted {
-                se.push(crate::agents::tools::trace_line(&logged));
+                self.inputs.push(&mut se, &logged);
             } else if *count == MAX_REFUSAL_TRACES_PER_TOOL + 1 {
                 se.push(format!(
                     "{backend} stops listing refused `{}` calls after {MAX_REFUSAL_TRACES_PER_TOOL}; later ones are counted, not traced",
@@ -9570,14 +9657,21 @@ impl RefusalTraces {
     }
 }
 
-fn push_http_tool_exec_trace(stderr: &Arc<Mutex<Vec<String>>>, turn: u32, name: &str, ok: bool) {
+fn push_http_tool_exec_trace(
+    capture: &mut Vec<String>,
+    turn: u32,
+    name: &str,
+    ok: bool,
+    duration_ms: u64,
+) {
     let trace = HttpToolExecTrace {
         version: 1,
         turn,
         name: bounded_http_tool_name(name),
         ok,
+        duration_ms: Some(duration_ms),
     };
-    if let (Ok(encoded), Ok(mut capture)) = (serde_json::to_string(&trace), stderr.lock()) {
+    if let Ok(encoded) = serde_json::to_string(&trace) {
         capture.push(format!("{HTTP_TOOL_EXEC_TRACE_PREFIX}{encoded}"));
     }
 }
@@ -9919,20 +10013,37 @@ pub const REPLAY_HOLD_MAX_BYTES: usize = 512;
 pub struct ReplayHold {
     held: String,
     active: bool,
+    blocks: TextBlockJoiner,
 }
 
 impl ReplayHold {
     pub fn new(active: bool) -> Self {
         Self {
-            held: String::new(),
             active,
+            ..Self::default()
+        }
+    }
+
+    /// A tool round can end with visible prose. Separate the next answer only
+    /// when its first visible text survives replay and thinking filters.
+    pub fn begin_attempt(&mut self, active: bool) {
+        self.held.clear();
+        self.active = active;
+        self.blocks.block_ended();
+    }
+
+    fn visible(&mut self, text: String) -> String {
+        if text.is_empty() {
+            text
+        } else {
+            self.blocks.join(text)
         }
     }
 
     /// The part of `visible` that may be sent now.
     pub fn push(&mut self, visible: String) -> String {
         if !self.active {
-            return visible;
+            return self.visible(visible);
         }
         self.held.push_str(&visible);
         if self.held.len() > REPLAY_HOLD_MAX_BYTES {
@@ -9944,7 +10055,8 @@ impl ReplayHold {
     /// The attempt stands: everything held is due, and later text streams live.
     pub fn release(&mut self) -> String {
         self.active = false;
-        std::mem::take(&mut self.held)
+        let text = std::mem::take(&mut self.held);
+        self.visible(text)
     }
 
     /// The attempt is replayed: what it held was never shown.
@@ -11047,6 +11159,8 @@ pub async fn start_ollama_http_with_idle(
     // The last chunk has `done: true` and includes token counts.
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(256);
     let stderr_clone = stderr_capture.clone();
+    let http_tool_inputs = crate::agents::tools::HttpToolInputs::default();
+    let inputs = http_tool_inputs.clone();
     // Successful workflows do not persist arbitrary stderr, so expose the
     // notice in the run output too. It precedes (never splits) the JSON envelope.
     if let Some(notice) = format_fallback_notice {
@@ -11100,7 +11214,7 @@ pub async fn start_ollama_http_with_idle(
             }
         }
         use crate::agents::tools::{
-            assistant_tool_call_message, tool_result_message, trace_line, ToolCallAccumulator,
+            assistant_tool_call_message, tool_result_message, ToolCallAccumulator,
         };
         let mut response = response;
         let mut provider_attempt = initial_provider_attempt;
@@ -11214,6 +11328,7 @@ pub async fn start_ollama_http_with_idle(
         // declared, the reply came back with zero text. The user then saw a failed run
         // with none of the work, though the tools HAD run.
         let mut emitted_text = false;
+        let mut replay_hold = ReplayHold::default();
         let mut asked_for_answer = false;
         let mut audit_deliverable_written = false;
         // Set once Kronn has told an audit to write now (window or convergence).
@@ -11263,7 +11378,7 @@ pub async fn start_ollama_http_with_idle(
             let mut thinking_filter = LeadingThinkingFilter::default();
             // Only an Ollama turn offering tools can hit the replayed
             // unreadable-tool-call failure.
-            let mut replay_hold = ReplayHold::new(
+            replay_hold.begin_attempt(
                 !is_openai_wire
                     && !used_format_fallback
                     && provider_attempt < HTTP_PROVIDER_MAX_ATTEMPTS
@@ -11631,7 +11746,7 @@ pub async fn start_ollama_http_with_idle(
                      the model did not produce the requested synthesis. Treat the \
                      answer as partial and retry with a narrower request if needed."
                 );
-                if tx.send(fallback).await.is_err() {
+                if tx.send(replay_hold.visible(fallback)).await.is_err() {
                     finish(&mut lifeline, false).await;
                     return;
                 }
@@ -12313,7 +12428,10 @@ pub async fn start_ollama_http_with_idle(
 
             // Execute, then feed the results back as the next turn's history.
             let mut results = Vec::with_capacity(calls.len());
-            let mut refusal_traces = RefusalTraces::default();
+            let mut refusal_traces = RefusalTraces {
+                inputs: &inputs,
+                written: Default::default(),
+            };
             let mut budget_refusals = 0usize;
             let mut delivered_this_turn = false;
             let mut failed_edit_this_turn = false;
@@ -12485,10 +12603,8 @@ pub async fn start_ollama_http_with_idle(
                             }),
                         };
                         if let Ok(mut se) = stderr_clone.lock() {
-                            se.push(trace_line(&logged_refusal(
-                                &refusal,
-                                &declared_tools_for_turn,
-                            )));
+                            inputs
+                                .push(&mut se, &logged_refusal(&refusal, &declared_tools_for_turn));
                             se.push(format!(
                                 "{backend} refused a prelocalized {} call outside its frozen target at turn {turn}",
                                 worker_repair_stage_for_turn.label()
@@ -12515,10 +12631,7 @@ pub async fn start_ollama_http_with_idle(
                         }),
                     };
                     if let Ok(mut se) = stderr_clone.lock() {
-                        se.push(trace_line(&logged_refusal(
-                            &refusal,
-                            &declared_tools_for_turn,
-                        )));
+                        inputs.push(&mut se, &logged_refusal(&refusal, &declared_tools_for_turn));
                         se.push(format!(
                             "{backend} refused syntax repair outside its preconstructed target at turn {turn}"
                         ));
@@ -12550,10 +12663,7 @@ pub async fn start_ollama_http_with_idle(
                         }),
                     };
                     if let Ok(mut se) = stderr_clone.lock() {
-                        se.push(trace_line(&logged_refusal(
-                            &refusal,
-                            &declared_tools_for_turn,
-                        )));
+                        inputs.push(&mut se, &logged_refusal(&refusal, &declared_tools_for_turn));
                         se.push(format!(
                             "{backend} refused finalization read_file beyond the {}-call refresh budget at turn {turn}",
                             WORKER_FINALIZATION_READ_FILE_CALLS
@@ -12598,10 +12708,7 @@ pub async fn start_ollama_http_with_idle(
                         }),
                     };
                     if let Ok(mut se) = stderr_clone.lock() {
-                        se.push(trace_line(&logged_refusal(
-                            &refusal,
-                            &declared_tools_for_turn,
-                        )));
+                        inputs.push(&mut se, &logged_refusal(&refusal, &declared_tools_for_turn));
                         se.push(format!(
                             "{backend} refused finalization `{}` beyond the {}-call combined Git inspection budget at turn {turn}",
                             call.name, WORKER_FINALIZATION_GIT_INSPECTION_CALLS
@@ -12701,7 +12808,7 @@ pub async fn start_ollama_http_with_idle(
                     continue;
                 }
 
-                let mut fresh_execution = false;
+                let mut execution_ms = None;
                 let outcome = match seen_calls.get(&signature) {
                     Some((previous_ok, previous)) => {
                         let repeats = repeated_calls.entry(signature.clone()).or_insert(0);
@@ -12756,7 +12863,6 @@ pub async fn start_ollama_http_with_idle(
                         // happen after the external system accepted the call.
                         // From this point onward no provider retry is safe.
                         external_effect_observed = true;
-                        fresh_execution = true;
                         if let Some(progress) = run_progress.as_ref() {
                             // Its category only, before it runs; no inactivity
                             // bound applies while Kronn executes it.
@@ -12765,6 +12871,7 @@ pub async fn start_ollama_http_with_idle(
                             ));
                             progress.idle_limit(None);
                         }
+                        let tool_started = std::time::Instant::now();
                         let fresh = tokio::select! {
                             biased;
                             _ = task_cancel.cancelled() => {
@@ -12779,10 +12886,12 @@ pub async fn start_ollama_http_with_idle(
                             }
                             outcome = exec.execute(call) => outcome,
                         };
+                        execution_ms = Some(tool_started.elapsed().as_millis() as u64);
                         seen_calls.insert(signature, (fresh.ok, fresh.content.clone()));
                         fresh
                     }
                 };
+                let fresh_execution = execution_ms.is_some();
                 let mut outcome = outcome;
                 let edit_tool = matches!(
                     call.name.as_str(),
@@ -13023,12 +13132,6 @@ pub async fn start_ollama_http_with_idle(
                             open_tool_circuits.insert(call.name.clone());
                         }
                     }
-                    push_http_tool_exec_trace(
-                        &stderr_clone,
-                        current_http_turn,
-                        &call.name,
-                        outcome.ok,
-                    );
                 }
                 tracing::info!(
                     target: "kronn::agent::tools",
@@ -13041,7 +13144,16 @@ pub async fn start_ollama_http_with_idle(
                     // same bounded tracing as the other refusals.
                     refusal_traces.push(&stderr_clone, backend, &outcome, &declared_tools_for_turn);
                 } else if let Ok(mut se) = stderr_clone.lock() {
-                    se.push(trace_line(&outcome));
+                    if let Some(ms) = execution_ms {
+                        push_http_tool_exec_trace(
+                            &mut se,
+                            current_http_turn,
+                            &call.name,
+                            outcome.ok,
+                            ms,
+                        );
+                    }
+                    inputs.push(&mut se, &outcome);
                 }
                 results.push(outcome);
             }
@@ -13516,9 +13628,10 @@ pub async fn start_ollama_http_with_idle(
                 // to paraphrase a successful protocol action. Keep one small,
                 // non-model acknowledgement so child-run accounting does not
                 // misclassify this successful worker as an empty response.
-                let _ = tx
-                    .send("DeliveryManifest submitted to Kronn.".to_string())
-                    .await;
+                replay_hold.begin_attempt(false);
+                let acknowledgement =
+                    replay_hold.push("DeliveryManifest submitted to Kronn.".to_string());
+                let _ = tx.send(acknowledgement).await;
                 break true;
             }
 
@@ -13830,6 +13943,7 @@ pub async fn start_ollama_http_with_idle(
         agent_type: agent_type.clone(),
         rx,
         stderr_capture,
+        http_tool_inputs,
         usage,
         stderr_task: None,
         http_cancel: Some(http_cancel),
@@ -14063,8 +14177,7 @@ const CLAUDE_HOOK_ALLOW: &str = r#"{"hookSpecificOutput":{"hookEventName":"Permi
 /// refusal only looks at the file itself, not at a directory above it. So the
 /// script (see [`CLAUDE_CARGO_HOOK_SCRIPT`]) checks the path itself and says
 /// nothing, which leaves the ask and so the refusal, unless it holds.
-fn claude_project_cargo_hooks(work_dir: &Path) -> serde_json::Value {
-    let root = work_dir.to_string_lossy();
+fn claude_project_cargo_hooks(root: &str) -> serde_json::Value {
     let root = root.trim_end_matches('/');
     let command = CLAUDE_CARGO_HOOK_SCRIPT
         .replace("__ROOT__", &crate::workflows::template::shell_quote(root))
@@ -14154,11 +14267,28 @@ pub fn claude_task_worker_settings(work_dir: &Path) -> Result<String, String> {
     let lane = crate::core::task_worker_env::WorkerLane::for_worktree(&work_dir)?;
     let caches =
         crate::core::task_worker_env::SharedCaches::discover(lane.main_checkout.as_deref());
+    claude_task_worker_document(&lane, &caches)
+}
+
+/// [`claude_task_worker_settings`] for a resolved lane and its caches. KT-2273 —
+/// every path is written through `claude_rule_text`: one no rule spells (a
+/// worker-made `a[b]/.git`, a cache that is not UTF-8) refuses the worker.
+pub fn claude_task_worker_document(
+    lane: &crate::core::task_worker_env::WorkerLane,
+    caches: &crate::core::task_worker_env::SharedCaches,
+) -> Result<String, String> {
+    use crate::agents::read_only_repos::claude_rule_text;
+    let texts = |paths: Vec<PathBuf>| -> Result<Vec<String>, String> {
+        paths
+            .iter()
+            .map(|path| claude_rule_text(path).map(std::borrow::Cow::into_owned))
+            .collect()
+    };
     // KT-1745 — the `.git` pointer of the worktree is the repository Kronn's own
     // git commands in it trust: the worker reads it, never writes or replaces it
     // (the shell through `denyWrite`, the file tools through a permission rule).
-    let git_pointer = lane.worktree.join(".git");
-    let mut permission_deny = crate::core::vault_guard::claude_permission_deny();
+    let git_pointer = claude_rule_text(&lane.worktree.join(".git"))?.to_string();
+    let mut permission_deny = crate::core::vault_guard::claude_permission_deny()?;
     // …and so is the `.git` of every repository that EXISTS in the worktree now (a
     // submodule: its configuration is read by commands that look inside it). A
     // repository the worker creates later (`git init vendor/pkg`, terraform git
@@ -14166,20 +14296,21 @@ pub fn claude_task_worker_settings(work_dir: &Path) -> Result<String, String> {
     // refuses to stage or to run git in a new one.
     let mut nested_git: Vec<String> = Vec::new();
     for entry in crate::core::task_worker_sandbox::nested_git_entries(&lane.worktree) {
-        let text = entry.to_string_lossy().into_owned();
+        let text = claude_rule_text(&entry)?.to_string();
         nested_git.push(format!("{text}/**"));
         nested_git.push(text);
     }
     nested_git.sort();
     nested_git.dedup();
     for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
-        permission_deny.push(format!("{tool}(/{})", git_pointer.to_string_lossy()));
+        permission_deny.push(format!("{tool}(/{git_pointer})"));
         for pattern in &nested_git {
             permission_deny.push(format!("{tool}(/{pattern})"));
         }
     }
-    let mut deny_write = vec![git_pointer.to_string_lossy().into_owned()];
+    let mut deny_write = vec![git_pointer];
     deny_write.extend(nested_git.iter().cloned());
+    let root = claude_rule_text(&lane.worktree)?;
     serde_json::to_string(&serde_json::json!({
         "sandbox": {
             "enabled": true,
@@ -14188,17 +14319,17 @@ pub fn claude_task_worker_settings(work_dir: &Path) -> Result<String, String> {
             "allowUnsandboxedCommands": false,
             "excludedCommands": [],
             "filesystem": {
-                "allowWrite": lane.write_roots(),
+                "allowWrite": texts(lane.write_roots())?,
                 "denyWrite": deny_write,
-                "allowRead": lane.read_roots(&caches),
+                "allowRead": texts(lane.read_roots(caches))?,
                 // KT-1495 — the Kronn data directory: `allowRead` is additive, so
                 // without this the worker's shell reads the keys and the database.
-                "denyRead": crate::core::vault_guard::claude_sandbox_deny_read(),
+                "denyRead": crate::core::vault_guard::claude_sandbox_deny_read()?,
             },
             "network": { "allowLocalBinding": true }
         },
         "permissions": { "deny": permission_deny },
-        "hooks": claude_project_cargo_hooks(&work_dir)
+        "hooks": claude_project_cargo_hooks(&root)
     }))
     .map_err(|error| format!("Unable to encode the Claude task-worker sandbox policy: {error}"))
 }
@@ -14881,6 +15012,17 @@ pub fn insert_claude_mcp_config(args: &mut Vec<String>, config: String, strict: 
     args.insert(mcp_index + 1, config);
 }
 
+/// A provider command: binary, npx package, arguments, API key variable, stderr
+/// and output modes.
+pub type AgentCommand = (
+    &'static str,
+    Option<&'static str>,
+    Vec<String>,
+    &'static str,
+    StderrMode,
+    OutputMode,
+);
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn agent_command(
     agent_type: &AgentType,
@@ -14888,14 +15030,7 @@ pub fn agent_command(
     full_access: bool,
     mcp_context: &str,
     model_flag: Option<&str>,
-) -> (
-    &'static str,
-    Option<&'static str>,
-    Vec<String>,
-    &'static str,
-    StderrMode,
-    OutputMode,
-) {
+) -> Result<AgentCommand, String> {
     agent_command_with_task_worker_policy(
         agent_type,
         prompt,
@@ -15043,15 +15178,8 @@ pub fn agent_command_with_task_worker_policy(
     // `None` starts fresh, which is what every agent but Claude Code does and
     // what Claude Code itself does on its first turn.
     resume_conversation_id: Option<&str>,
-) -> (
-    &'static str,
-    Option<&'static str>,
-    Vec<String>,
-    &'static str,
-    StderrMode,
-    OutputMode,
-) {
-    match agent_type {
+) -> Result<AgentCommand, String> {
+    Ok(match agent_type {
         AgentType::ClaudeCode => {
             let mut args = vec![
                 "--print".into(),
@@ -15088,28 +15216,12 @@ pub fn agent_command_with_task_worker_policy(
                 args.push("--setting-sources".into());
                 args.push(String::new());
                 args.push("--settings".into());
-                let settings = task_work_dir
-                    .and_then(|path| claude_task_worker_settings(path).ok())
-                    .unwrap_or_else(|| {
-                        // Production task-worker launches always provide the
-                        // managed worktree. This invalid path keeps direct
-                        // builder calls fail-closed and deterministic.
-                        serde_json::json!({
-                            "sandbox": {
-                                "enabled": true,
-                                "failIfUnavailable": true,
-                                "autoAllowBashIfSandboxed": true,
-                                "allowUnsandboxedCommands": false,
-                                "excludedCommands": [],
-                                "filesystem": {
-                                    "allowWrite": [],
-                                    "denyRead": crate::core::vault_guard::claude_sandbox_deny_read(),
-                                }
-                            },
-                            "permissions": { "deny": crate::core::vault_guard::claude_permission_deny() }
-                        })
-                        .to_string()
-                    });
+                // KT-2273 — production task workers always carry their managed
+                // worktree; without it, or with a path no rule spells, no settings
+                // are written and the worker is refused.
+                let settings = claude_task_worker_settings(task_work_dir.ok_or_else(|| {
+                    "Claude task worker cannot start without its managed worktree".to_string()
+                })?)?;
                 args.push(settings);
                 // Task workers need repository I/O, not nested agents,
                 // browsers, worktree creation or arbitrary MCP capabilities.
@@ -15133,7 +15245,7 @@ pub fn agent_command_with_task_worker_policy(
             // directory, in full access too (a deny rule outranks the mode). A task
             // worker carries the same rules in its own settings above.
             if !task_worker {
-                if let Some(settings) = crate::core::vault_guard::claude_vault_settings() {
+                if let Some(settings) = crate::core::vault_guard::claude_vault_settings()? {
                     args.push("--settings".into());
                     args.push(settings);
                 }
@@ -15421,7 +15533,7 @@ pub fn agent_command_with_task_worker_policy(
             StderrMode::Merge,
             OutputMode::Text,
         ),
-    }
+    })
 }
 
 /// Linux `ARG_MAX` per-argument limit. Above ~128 KiB a single argv element
@@ -16097,13 +16209,15 @@ pub fn try_spawn_granted(
             confinement.is_some(),
             codex_registered,
         )?;
+        // KT-2273 — refused where the sandbox text is written: a path that is
+        // not UTF-8 would be confined at another path.
         let (program, wrapped_args, outcome) = crate::core::vault_guard::wrap_launch(
             confinement.as_ref(),
             sandbox,
             &roots,
             final_cmd,
             final_args,
-        );
+        )?;
         match outcome {
             crate::core::vault_guard::Confined::Unchanged(why) => {
                 tracing::debug!("Kronn vault not sandboxed for this launch: {why}");

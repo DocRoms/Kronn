@@ -1,9 +1,9 @@
 /**
- * UI text check (KT-1879) — the glossary and the French register.
+ * UI text check (KT-1879) — the glossary and the register (fr « vous », zh « 您 »).
  *
  * Reads `src/lib/i18n/glossary.json` (one term per concept and per locale, the
  * synonyms to avoid, the register) and reports every label of the four locale
- * files that uses a synonym, or a « tu » form in French.
+ * files that uses a synonym, a « tu » form in French or « 你 » in Chinese.
  *
  * Existing labels are not rewritten by this check: `terms-baseline.json`
  * records each label that already breaks a rule (hash of its text + the rules
@@ -34,13 +34,14 @@ const DOC_PATH = 'docs/conventions/ui-text.md';
 
 // ── Text preparation ─────────────────────────────────────────────────────
 // Code, templates and URLs are not prose: a `git worktree` command or a
-// {{state.run}} variable is not a word choice.
+// {{state.run}} variable is not a word choice. A URL ends at the first
+// non-ASCII character, so zh prose glued to it (no space) is still checked.
 function stripNonProse(text) {
   return text
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]*`/g, ' ')
     .replace(/\{\{[^}]*\}\}/g, ' ')
-    .replace(/https?:\/\/\S+/g, ' ');
+    .replace(/https?:\/\/[!-~]+/g, ' ');
 }
 
 /** FNV-1a, 32 bits: enough to tell whether a label's text changed. */
@@ -63,7 +64,9 @@ function synonymRegex(locale, source) {
 }
 
 // The register rule keeps « veux-tu » in view: only letters and digits join.
-function registerRegex(source) {
+// zh has no word boundaries: « 你 » counts anywhere, « 你的 » and « 你好 » too.
+function registerRegex(locale, source) {
+  if (locale === 'zh') return new RegExp(`(?:${source})`, 'gu');
   return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`, 'giu');
 }
 
@@ -128,7 +131,7 @@ export function compileGlossary(glossary) {
         id: `register:${locale}:${source}`,
         cluster: `register:${locale}`,
         source,
-        re: registerRegex(source),
+        re: registerRegex(locale, source),
         allow: register.allow ?? [],
       });
     }
@@ -184,7 +187,7 @@ export function validateGlossary(glossary) {
     if (!LOCALES.includes(locale)) errors.push(`register: unknown locale ${locale}`);
     if (!register.use) errors.push(`register ${locale}: no 'use'`);
     for (const source of register.forbidden ?? []) {
-      compile(`register ${locale}: '${source}'`, () => registerRegex(source));
+      compile(`register ${locale}: '${source}'`, () => registerRegex(locale, source));
     }
     for (const source of register.imperatives ?? []) {
       compile(`register ${locale}: imperative '${source}'`, () => imperativeRegex(source));
@@ -249,7 +252,7 @@ export function buildBaseline({ dictionaries, glossary, previous, acceptNew = fa
     const entries = {};
     for (const [key, text] of Object.entries(dictionaries[locale] ?? {})) {
       const hash = hashLabel(text);
-      // The register has no baseline: « vous » everywhere is an owner decision.
+      // The register has no baseline: « vous » and « 您 » everywhere are owner decisions.
       let found = findViolations(compiled, locale, text).filter(id => !isRegisterRule(id));
       if (!acceptNew) {
         const before = previous?.labels?.[locale]?.[key];
@@ -328,8 +331,8 @@ export function formatReport({ failures, resolved }) {
   if (failures.length) {
     out.push(
       '',
-      `${failures.length} label(s) use a synonym of a term of ${GLOSSARY_PATH} or « tu » in French.`,
-      'Use the glossary term (or « vous »). If the word means something else in this label, add the exact phrase',
+      `${failures.length} label(s) use a synonym of a term of ${GLOSSARY_PATH}, « tu » in French or « 你 » in Chinese.`,
+      'Use the glossary term (or « vous », « 您 »). If the word means something else in this label, add the exact phrase',
       `to the concept's "allow" list, or the key and its reason to register.<locale>.allowKeys. Rules: ${DOC_PATH}`,
     );
   }
@@ -383,7 +386,7 @@ async function main(argv) {
     return 1;
   }
   if (text) console.warn(text);
-  console.log(`✓ No new synonym or « tu » form (${glossary.concepts.length} concepts, ${LOCALES.length} locales).`);
+  console.log(`✓ No new synonym, « tu » or « 你 » form (${glossary.concepts.length} concepts, ${LOCALES.length} locales).`);
   return 0;
 }
 

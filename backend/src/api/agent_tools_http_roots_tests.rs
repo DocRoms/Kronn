@@ -176,7 +176,7 @@ async fn full_access_reaches_every_registered_project_and_lowering_applies_at_on
 }
 
 #[tokio::test]
-async fn full_access_keeps_a_read_grant_read() {
+async fn full_access_temporarily_supersedes_a_read_grant() {
     let rooms = rooms().await;
     set_room(&rooms, TrustLevel::Full, Some(("b", "read"))).await;
     let agent = executor(&rooms);
@@ -188,14 +188,23 @@ async fn full_access_keeps_a_read_grant_read() {
     .await;
     assert!(read.ok, "{}", read.content);
     let target = rooms.other.join("notes.txt");
-    let refused = run(
+    let written = run(
         &agent,
         "write_file",
         json!({"path": target, "content": "x\n"}),
     )
     .await;
+    assert!(written.ok, "{}", written.content);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "x\n");
+    set_room(&rooms, TrustLevel::Standard, None).await;
+    let refused = run(
+        &agent,
+        "write_file",
+        json!({"path": rooms.other.join("other.txt"), "content": "y"}),
+    )
+    .await;
     assert!(!refused.ok, "{}", refused.content);
-    assert!(!target.exists());
+    assert!(!rooms.other.join("other.txt").exists());
 }
 
 fn content_sha(root: &std::path::Path, relative: &str) -> String {
@@ -547,7 +556,7 @@ async fn below_full_access_git_commit_is_neither_offered_nor_run() {
 }
 
 #[tokio::test]
-async fn a_room_commit_refuses_two_repositories_a_read_grant_and_a_credential() {
+async fn a_full_room_commit_stays_in_one_repository_and_respects_credentials() {
     let rooms = rooms().await;
     identify(&rooms.own);
     identify(&rooms.other);
@@ -591,9 +600,9 @@ async fn a_room_commit_refuses_two_repositories_a_read_grant_and_a_credential() 
         json!({"files": [rooms.other.join("notes.md")], "message": "read grant"}),
     )
     .await;
-    assert!(!read.ok, "{}", read.content);
+    assert!(read.ok, "{}", read.content);
     assert_eq!(last_subject(&rooms.own), None);
-    assert_eq!(last_subject(&rooms.other), None);
+    assert_eq!(last_subject(&rooms.other).as_deref(), Some("read grant"));
 }
 
 // Review RED 1 — a run never offered git_commit (a debate round, or launched
@@ -980,4 +989,310 @@ fn a_worker_commit_refuses_a_path_git_would_unquote_after_settling() {
     );
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(tracked(repo.path()), "");
+}
+
+// KT-2419 — Ollama named another repository's file by a relative path: it settled
+// in the own repository, which had nothing left to commit, and the reason was empty.
+#[tokio::test]
+async fn a_room_commit_with_no_change_names_the_repository_it_settled_in() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    identify(&rooms.other);
+    set_room(&rooms, TrustLevel::Full, Some(("b", "code"))).await;
+    let agent = room_turn(&rooms).await;
+    let catalogue = agent.catalogue();
+    let files = catalogue
+        .iter()
+        .find(|tool| tool["function"]["name"] == "git_commit")
+        .and_then(|tool| {
+            tool["function"]["parameters"]["properties"]["files"]["description"].as_str()
+        })
+        .unwrap();
+    assert!(files.contains("absolute"), "{files}");
+    std::fs::write(rooms.own.join("notes.md"), "own\n").unwrap();
+    std::fs::write(rooms.other.join("notes.md"), "other\n").unwrap();
+    let first = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["notes.md"], "message": "own notes"}),
+    )
+    .await;
+    assert!(first.ok, "{}", first.content);
+    let again = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["notes.md"], "message": "other notes"}),
+    )
+    .await;
+    assert!(!again.ok, "{}", again.content);
+    let reason = again.content["error"].as_str().unwrap();
+    assert!(
+        reason.contains("no change") && reason.contains(rooms.own.to_string_lossy().as_ref()),
+        "{reason}"
+    );
+    assert_eq!(last_subject(&rooms.own).as_deref(), Some("own notes"));
+    assert_eq!(last_subject(&rooms.other), None);
+}
+
+// KT-2419: Liza edited the API from the front-end room. A relative path
+// pointed to a nonexistent file in the front end, even after git_status.
+#[tokio::test]
+async fn a_room_commit_reports_a_missing_file_in_the_own_repo_and_recovers_in_the_api() {
+    let rooms = rooms().await;
+    for repo in [&rooms.own, &rooms.other] {
+        identify(repo);
+        git_ok(repo, &["add", "src/lib.rs"]);
+    }
+    set_room(&rooms, TrustLevel::Full, Some(("b", "code"))).await;
+    let agent = room_turn(&rooms).await;
+    let target = rooms.other.join("user.js");
+    let write = exec(
+        &agent,
+        "write_file",
+        json!({"path": target, "content": "export const name = 'Liza';"}),
+    )
+    .await;
+    assert!(write.ok, "{}", write.content);
+    let refused = exec(
+        &agent,
+        "git_commit",
+        json!({"files": ["user.js"], "message": "profile"}),
+    )
+    .await;
+    assert!(!refused.ok);
+    let reason = refused.content["error"].as_str().unwrap();
+    assert!(
+        reason.contains(rooms.own.to_str().unwrap()) && reason.contains("absolute"),
+        "{reason}"
+    );
+    assert_eq!(last_subject(&rooms.own), None);
+    assert_eq!(last_subject(&rooms.other), None);
+    let status = exec(&agent, "git_status", json!({"path": rooms.other})).await;
+    assert!(status.ok, "{}", status.content);
+    assert_eq!(status.content["repository"], json!(rooms.other));
+    assert_eq!(write.content["path"], json!(target));
+    assert_eq!(write.call.arguments["path"], json!(target));
+    let read = exec(&agent, "read_file", json!({"path": target})).await;
+    assert!(read.ok, "{}", read.content);
+    assert_eq!(read.content["path"], write.content["path"]);
+    let retry = exec(
+        &agent,
+        "git_commit",
+        json!({"files": [write.content["path"]], "message": "profile"}),
+    )
+    .await;
+    assert!(retry.ok, "{}", retry.content);
+    assert_eq!(last_subject(&rooms.own), None);
+    assert_eq!(last_subject(&rooms.other).as_deref(), Some("profile"));
+    git_ok(&rooms.other, &["cat-file", "-e", "HEAD:user.js"]);
+    for repo in [&rooms.own, &rooms.other] {
+        let staged = crate::core::cmd::sync_cmd("git", crate::core::child_env::ChildRoute::Tool)
+            .arg("-C")
+            .arg(repo)
+            .args(["diff", "--name-only", "--cached"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&staged.stdout).trim(), "src/lib.rs");
+    }
+}
+
+// All six READMEs share a name. A repository supplied like git_status.path
+// must never be silently ignored, even when both checkouts have changes.
+#[tokio::test]
+async fn a_room_commit_obeys_the_status_root_and_never_redirects_a_conflicting_path() {
+    let rooms = rooms().await;
+    for repo in [&rooms.own, &rooms.other] {
+        identify(repo);
+        std::fs::write(repo.join("README.md"), "changed").unwrap();
+    }
+    set_room(&rooms, TrustLevel::Full, Some(("b", "code"))).await;
+    let agent = room_turn(&rooms).await;
+    let room_tools = agent.catalogue();
+    let schema = room_tools
+        .iter()
+        .find(|t| t["function"]["name"] == "git_commit")
+        .unwrap();
+    assert_eq!(
+        schema["function"]["parameters"]["properties"]["path"]["type"],
+        "string"
+    );
+    let worker = KronnToolExecutor::arc_for_worker_room(
+        rooms.state.clone(),
+        Some("room-a".into()),
+        AgentType::Ollama,
+        None,
+        None,
+        None,
+    );
+    let worker_tools = worker.catalogue();
+    let schema = worker_tools
+        .iter()
+        .find(|t| t["function"]["name"] == "git_commit")
+        .unwrap();
+    assert!(schema["function"]["parameters"]["properties"]
+        .get("path")
+        .is_none());
+    let commit = |path: Value, file: Value| {
+        exec(
+            &agent,
+            "git_commit",
+            json!({"path": path, "files":[file], "message":"docs"}),
+        )
+    };
+    for (root, file) in [
+        (json!(rooms.other), json!(rooms.own.join("README.md"))),
+        (json!(rooms.other.join("src")), json!("README.md")),
+        (json!(rooms.other), json!(" README.md")),
+        (json!(""), json!("README.md")),
+        (json!(false), json!("README.md")),
+    ] {
+        let denied = commit(root, file).await;
+        assert!(!denied.ok, "{}", denied.content);
+        assert_eq!(last_subject(&rooms.own), None);
+        assert_eq!(last_subject(&rooms.other), None);
+    }
+    let accepted = commit(json!(rooms.other), json!("README.md")).await;
+    assert!(accepted.ok, "{}", accepted.content);
+    assert_eq!(last_subject(&rooms.own), None);
+    assert_eq!(last_subject(&rooms.other).as_deref(), Some("docs"));
+
+    set_room(&rooms, TrustLevel::Full, Some(("b", "read"))).await;
+    std::fs::write(rooms.other.join("next.md"), "next").unwrap();
+    let accepted = commit(json!(rooms.other), json!("next.md")).await;
+    assert!(accepted.ok, "{}", accepted.content);
+    assert_eq!(tracked(&rooms.other), "README.md\nnext.md");
+    assert_eq!(last_subject(&rooms.own), None);
+
+    set_room(&rooms, TrustLevel::Standard, None).await;
+    std::fs::write(rooms.other.join("held.md"), "held").unwrap();
+    let denied = commit(json!(rooms.other), json!("held.md")).await;
+    assert!(!denied.ok, "{}", denied.content);
+    assert_eq!(tracked(&rooms.other), "README.md\nnext.md");
+    assert_eq!(last_subject(&rooms.own), None);
+}
+
+#[tokio::test]
+async fn isolated_workspace_owns_relative_writes_and_commits_even_at_full_access() {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    git_ok(&rooms.own, &["add", "src/lib.rs"]);
+    git_ok(&rooms.own, &["commit", "-qm", "base"]);
+    git_ok(&rooms.own, &["branch", "-M", "main"]);
+    let wt =
+        crate::core::worktree::create_discussion_worktree(&rooms.own, "own", "isolated", "main")
+            .unwrap();
+    let checkout = std::path::PathBuf::from(&wt.path);
+    rooms.state.db.with_conn(move |conn| {
+        conn.execute("UPDATE discussions SET workspace_mode='Isolated',workspace_path=?1,worktree_branch=?2 WHERE id='room-a'",[wt.path,wt.branch])?;
+        Ok(())
+    }).await.unwrap();
+    set_room(&rooms, TrustLevel::Full, Some(("b", "code"))).await;
+    let agent = room_turn(&rooms).await;
+    let write = exec(
+        &agent,
+        "write_file",
+        json!({"path":"test.md","content":"isolated"}),
+    )
+    .await;
+    assert!(write.ok, "{}", write.content);
+    assert!(!rooms.own.join("test.md").exists());
+    assert!(checkout.join("test.md").exists());
+    let committed = exec(
+        &agent,
+        "git_commit",
+        json!({"path":".","files":["test.md"],"message":"worktree"}),
+    )
+    .await;
+    assert!(committed.ok, "{}", committed.content);
+    assert_eq!(last_subject(&checkout).as_deref(), Some("worktree"));
+    assert_eq!(last_subject(&rooms.own).as_deref(), Some("base"));
+    let main_file = rooms.own.join("wrong.md");
+    assert!(
+        !exec(
+            &agent,
+            "write_file",
+            json!({"path":main_file,"content":"no"})
+        )
+        .await
+        .ok
+    );
+    assert!(!main_file.exists());
+    assert!(
+        exec(
+            &agent,
+            "write_file",
+            json!({"path":rooms.other.join("other.md"),"content":"ok"})
+        )
+        .await
+        .ok
+    );
+
+    // Revalidate at each call, even if the discussion was valid at launch.
+    git_ok(&checkout, &["switch", "-qc", "different"]);
+    assert!(
+        !exec(
+            &agent,
+            "write_file",
+            json!({"path":"wrong.md","content":"no"})
+        )
+        .await
+        .ok
+    );
+    rooms
+        .state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE discussions SET workspace_path=NULL WHERE id='room-a'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(
+        !exec(
+            &agent,
+            "write_file",
+            json!({"path":"wrong.md","content":"no"})
+        )
+        .await
+        .ok
+    );
+    assert!(!main_file.exists());
+    assert!(!checkout.join("wrong.md").exists());
+}
+
+#[tokio::test]
+async fn http_prompt_identifies_the_primary_project_separately_from_additional_grants() {
+    let rooms = rooms().await;
+    set_room(&rooms, TrustLevel::Full, Some(("b", "code"))).await;
+    let own = rooms.own.clone();
+    let prompt = rooms
+        .state
+        .db
+        .with_conn(move |conn| {
+            conn.execute("UPDATE projects SET name='cynthia-01' WHERE id='a'", [])?;
+            conn.execute("UPDATE projects SET name='cynthia-02' WHERE id='b'", [])?;
+            Ok(crate::agents::room_reach::http_room_access(
+                conn,
+                "room-a",
+                &AgentType::Ollama,
+                &own,
+            )?
+            .unwrap()
+            .plan
+            .prompt())
+        })
+        .await
+        .unwrap();
+    let (own, grants) = prompt.split_once("Granted projects:").unwrap();
+    assert!(
+        own.contains("cynthia-01") && own.contains("`.`"),
+        "{prompt}"
+    );
+    assert!(
+        grants.contains("cynthia-02") && !grants.contains("cynthia-01"),
+        "{prompt}"
+    );
 }

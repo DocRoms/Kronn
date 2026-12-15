@@ -69,7 +69,7 @@ describe('ProjectLaneSeedsSetting (KT-1438)', () => {
 
     fireEvent.click(screen.getByTestId('project-lane-seeds-suggest'));
     await waitFor(() => expect(screen.getByTestId('project-lane-seeds-candidates')).toBeInTheDocument());
-    expect(screen.getByText(/16\.0 MB/)).toBeInTheDocument();
+    expect(screen.getByText(/16 Mo/)).toBeInTheDocument();
     expect(screen.getByText(/projects\.laneSeeds\.sizeUnknown/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('project-lane-seeds-candidate-application/public/images'));

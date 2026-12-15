@@ -1,0 +1,2567 @@
+//! KT-2369 to KT-2371 — contacts and shared discussions between Kronn
+//! instances, through the production router, its sockets and two real servers
+//! on loopback.
+
+use super::*;
+
+const SECOND: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// An instance with P2P on, served on loopback, known by `pseudo`. With
+/// `loopback_domain` its invite code names 127.0.0.1 whatever the build
+/// advertises by default (the tests that are not about the address).
+async fn instance(pseudo: &str, loopback_domain: bool) -> (AppState, std::net::SocketAddr) {
+    let state = test_state();
+    enable_p2p(&state).await;
+    let addr = start_test_server(state.clone()).await;
+    {
+        let mut cfg = state.config.write().await;
+        cfg.server.runtime_port = Some(addr.port());
+        cfg.server.pseudo = Some(pseudo.into());
+        if loopback_domain {
+            cfg.server.domain = Some("127.0.0.1".into());
+        }
+    }
+    (state, addr)
+}
+
+fn router(state: &AppState) -> Router {
+    build_router_with_auth(state.clone(), false)
+}
+
+/// `POST /api/contacts/pairing-offer`, optionally for an existing contact.
+async fn offer(state: &AppState, contact_id: Option<&str>) -> Value {
+    let body = match contact_id {
+        Some(id) => serde_json::json!({ "contact_id": id }),
+        None => serde_json::json!({}),
+    };
+    post_json(router(state), "/api/contacts/pairing-offer", body)
+        .await
+        .1
+}
+
+async fn add_code(state: &AppState, code: &str) -> Value {
+    post_json(
+        router(state),
+        "/api/contacts",
+        serde_json::json!({ "invite_code": code }),
+    )
+    .await
+    .1
+}
+
+async fn contact_named(state: &AppState, pseudo: &str) -> Option<kronn::models::Contact> {
+    let pseudo = pseudo.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            Ok(kronn::db::contacts::list_contacts(conn)?
+                .into_iter()
+                .find(|c| c.pseudo == pseudo))
+        })
+        .await
+        .unwrap()
+}
+
+/// Alice adds Bob's pairing code: (Alice's id for Bob, Bob's id for Alice).
+async fn pair(alice: &AppState, bob: &AppState) -> (String, String) {
+    let code = offer(bob, None).await;
+    let code = code["data"]
+        .as_str()
+        .expect("Bob's pairing code")
+        .to_owned();
+    let added = add_code(alice, &code).await;
+    assert_eq!(added["success"], true, "{added}");
+    (
+        contact_named(alice, "Bob").await.unwrap().id,
+        contact_named(bob, "Alice").await.unwrap().id,
+    )
+}
+
+/// A human-only shared discussion whose members are `members`.
+async fn shared_room(state: &AppState, id: &str, shared_id: &str, members: &[&str]) {
+    let (id, shared_id) = (id.to_owned(), shared_id.to_owned());
+    let members = serde_json::to_string(members).unwrap();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, participants_json,
+                 created_at, updated_at, message_count, workspace_mode, no_agent,
+                 shared_id, shared_with_json)
+                 VALUES (?1, 'Shared', 'ClaudeCode', 'fr', '[]', datetime('now'),
+                 datetime('now'), 0, 'Direct', 1, ?2, ?3)",
+                rusqlite::params![id, shared_id, members],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// KT-2401 — a discussion created here and shared with `contact_id` through
+/// the route the settings panel uses: its shared id.
+async fn share_new_room(state: &AppState, id: &str, contact_id: &str) -> String {
+    let disc_id = id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, participants_json,
+                 created_at, updated_at, message_count, workspace_mode, no_agent,
+                 shared_with_json)
+                 VALUES (?1, 'Offline share', 'ClaudeCode', 'fr', '[]', datetime('now'),
+                 datetime('now'), 0, 'Direct', 1, '[]')",
+                rusqlite::params![disc_id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, shared) = post_json(
+        router(state),
+        &format!("/api/discussions/{id}/share"),
+        serde_json::json!({ "contact_ids": [contact_id] }),
+    )
+    .await;
+    assert_eq!(shared["success"], true, "{shared}");
+    shared["data"].as_str().unwrap().to_owned()
+}
+
+/// Whether `state` received, within 15 s, the discussion shared as `shared_id`.
+async fn receives_room(state: &AppState, shared_id: &str) -> bool {
+    let deadline = tokio::time::Instant::now() + 15 * SECOND;
+    loop {
+        let sid = shared_id.to_owned();
+        let held = state
+            .db
+            .with_conn(move |conn| kronn::db::discussions::find_discussion_by_shared_id(conn, &sid))
+            .await
+            .unwrap()
+            .is_some();
+        if held || tokio::time::Instant::now() >= deadline {
+            return held;
+        }
+        tokio::time::sleep(SECOND / 5).await;
+    }
+}
+
+/// KT-2401 — the members of discussion `id` its share has not reached yet.
+async fn share_pending(state: &AppState, id: &str) -> Value {
+    get_json(router(state), &format!("/api/discussions/{id}"))
+        .await
+        .1["data"]["share_pending"]
+        .clone()
+}
+
+/// A message typed here, through the route the composer uses.
+async fn type_message(state: &AppState, disc_id: &str, content: &str) -> String {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/discussions/{disc_id}/messages"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&serde_json::json!({ "content": content, "target_agent": null }))
+                .unwrap(),
+        ))
+        .unwrap();
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            45678,
+        ))));
+    let resp = router(state).oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let _ = resp.into_body().collect().await.unwrap();
+    let detail = get_json(router(state), &format!("/api/discussions/{disc_id}"))
+        .await
+        .1;
+    detail["data"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["content"] == content)
+        .expect("the typed message")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn message_content(state: &AppState, message_id: &str) -> String {
+    let id = message_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            Ok(
+                conn.query_row("SELECT content FROM messages WHERE id = ?1", [&id], |row| {
+                    row.get::<_, String>(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// The admitted peer `TestPeer` on `addr`, as a raw socket.
+async fn test_peer_socket(
+    state: &AppState,
+    addr: std::net::SocketAddr,
+) -> (WsSink, futures::stream::SplitStream<WsStream>) {
+    // P2P off refuses a peer at the upgrade.
+    enable_p2p(state).await;
+    let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
+        .await
+        .unwrap();
+    let (mut sender, mut receiver) = StreamExt::split(ws);
+    ws_send_presence(state, &mut sender, &mut receiver).await;
+    (sender, receiver)
+}
+
+async fn send_frame(sender: &mut WsSink, frame: Value) {
+    sender
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            frame.to_string().into(),
+        ))
+        .await
+        .unwrap();
+}
+
+/// A raw JSON frame of type `kind` from `receiver` within `wait`.
+async fn next_frame_of_type<R>(
+    receiver: &mut R,
+    kind: &str,
+    wait: std::time::Duration,
+) -> Option<Value>
+where
+    R: futures::Stream<
+            Item = Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + Unpin,
+{
+    tokio::time::timeout(wait, async {
+        while let Some(Ok(frame)) = StreamExt::next(receiver).await {
+            if let tokio_tungstenite::tungstenite::Message::Text(text) = frame {
+                let value: Value = serde_json::from_str(text.as_ref()).unwrap_or(Value::Null);
+                if value["type"] == kind {
+                    return Some(value);
+                }
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn revision_frame(shared_id: &str, target: &str, previous: &str, key: &str) -> Value {
+    serde_json::json!({
+        "type": "message_revised",
+        "shared_discussion_id": shared_id,
+        "event_id": format!("ev-{key}"),
+        "target_message_id": target,
+        "previous_content_hash": kronn::db::discussions::content_hash(previous),
+        "expected_revision": "r0",
+        "revision": chrono::Utc::now().to_rfc3339(),
+        "content": "rewritten by the peer",
+        "idempotency_key": format!("idem-{key}"),
+        "from_pseudo": "TestPeer",
+        "from_invite_code": TEST_PEER_CODE,
+    })
+}
+
+/// D3 — a peer revises the messages it wrote, never one written here: a
+/// revision also discards the replies after its target.
+#[tokio::test]
+async fn kt2369_a_peer_revises_only_the_messages_it_wrote() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-revise", "s-revise", &[&member]).await;
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+
+    let ours = type_message(&state, "d-revise", "written here").await;
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "chat_message",
+            "shared_discussion_id": "s-revise",
+            "message_id": "m-peer",
+            "from_pseudo": "TestPeer",
+            "from_avatar_email": null,
+            "from_invite_code": TEST_PEER_CODE,
+            "content": "written by the peer",
+            "timestamp": chrono::Utc::now().timestamp_millis(),
+        }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        message_content(&state, "m-peer").await,
+        "written by the peer"
+    );
+
+    send_frame(
+        &mut peer,
+        revision_frame("s-revise", &ours, "written here", "ours"),
+    )
+    .await;
+    send_frame(
+        &mut peer,
+        revision_frame("s-revise", "m-peer", "written by the peer", "theirs"),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    assert_eq!(
+        message_content(&state, &ours).await,
+        "written here",
+        "a peer revised a message written on this instance"
+    );
+    assert_eq!(
+        message_content(&state, "m-peer").await,
+        "rewritten by the peer"
+    );
+    // The transcript tells which messages came from a peer: those are not
+    // offered « Edit and resend » here.
+    let detail = get_json(router(&state), "/api/discussions/d-revise")
+        .await
+        .1;
+    assert_eq!(
+        detail["data"]["peer_messages"]["m-peer"], "TestPeer",
+        "{detail}"
+    );
+    assert!(detail["data"]["peer_messages"].get(&ours).is_none());
+}
+
+/// D6 — the ping is the authenticated link, not the peer's public health route:
+/// a peer that no longer knows us is never online, a linked one is.
+#[tokio::test]
+async fn kt2369_ping_is_online_only_for_an_authenticated_link() {
+    let (alice, alice_addr) = instance("Alice", true).await;
+    let (bob, bob_addr) = instance("Bob", true).await;
+    let (bob_id, bob_side) = pair(&alice, &bob).await;
+    assert!(bob_addr.port() > 0);
+    // Bob deletes Alice: his health route still answers.
+    let (_, deleted) = delete_json(router(&bob), &format!("/api/contacts/{bob_side}")).await;
+    assert_eq!(deleted["success"], true);
+    let ping = get_json(router(&alice), &format!("/api/contacts/{bob_id}/ping"))
+        .await
+        .1;
+    assert_eq!(
+        ping["data"], false,
+        "a peer that refuses us shows online: {ping}"
+    );
+
+    // TestPeer presents its pairing secret on Alice's socket: linked.
+    let (_peer, _rx) = test_peer_socket(&alice, alice_addr).await;
+    let linked = test_contact_id(TEST_PEER_CODE);
+    let mut ping = Value::Null;
+    for _ in 0..20 {
+        ping = get_json(router(&alice), &format!("/api/contacts/{linked}/ping"))
+            .await
+            .1;
+        if ping["data"] == true {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(ping["data"], true, "{ping}");
+}
+
+/// D6 and D5 — a dial the peer refuses never shows the contact online, and the
+/// refusal reaches the interface: the contact is to re-pair, and an event says so.
+#[tokio::test]
+async fn kt2369_a_refused_dial_is_never_online_and_turns_the_contact_to_repair() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, bob_side) = pair(&alice, &bob).await;
+    let (_, deleted) = delete_json(router(&bob), &format!("/api/contacts/{bob_side}")).await;
+    assert_eq!(deleted["success"], true);
+    let bob_code = contact_named(&alice, "Bob").await.unwrap().invite_code;
+
+    let mut bus = alice.ws_broadcast.subscribe();
+    let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    let mut changed = None;
+    let deadline = tokio::time::Instant::now() + 20 * SECOND;
+    while tokio::time::Instant::now() < deadline && changed.is_none() {
+        let Ok(Ok(event)) = tokio::time::timeout(SECOND, bus.recv()).await else {
+            continue;
+        };
+        let event = serde_json::to_value(&event).unwrap();
+        assert!(
+            !(event["type"] == "presence"
+                && event["from_invite_code"] == bob_code.as_str()
+                && event["online"] == true),
+            "a peer that refuses us was shown online: {event}"
+        );
+        if event["type"] == "contact_changed" && event["contact_id"] == bob_id.as_str() {
+            changed = Some(event);
+        }
+    }
+    dialer.abort();
+    let changed = changed.expect("the refusal never reached the interface");
+    assert_eq!(changed["change"], "needs_repair", "{changed}");
+    assert_eq!(
+        contact_named(&alice, "Bob").await.unwrap().status,
+        "needs_repair"
+    );
+}
+
+/// Round 2 — a refusal turns a contact to re-pair, but proves nothing: an
+/// impostor at the peer's address refuses the same way. When the peer proves
+/// the pairing again, both sides come back with no new code.
+#[tokio::test]
+async fn kt2369_a_contact_turned_to_repair_by_a_refusal_comes_back_on_a_proof() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    for (state, id) in [(&alice, bob_id.clone()), (&bob, alice_id)] {
+        let demoted = state
+            .db
+            .with_conn(move |conn| kronn::db::contacts::demote_to_repair(conn, &id))
+            .await
+            .unwrap();
+        assert!(demoted);
+    }
+
+    let mut bus = alice.ws_broadcast.subscribe();
+    let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    let mut restored = false;
+    let deadline = tokio::time::Instant::now() + 20 * SECOND;
+    while tokio::time::Instant::now() < deadline {
+        while let Ok(event) = bus.try_recv() {
+            let event = serde_json::to_value(&event).unwrap();
+            restored |= event["type"] == "contact_changed"
+                && event["contact_id"] == bob_id.as_str()
+                && event["change"] == "restored";
+        }
+        if restored && contact_named(&bob, "Alice").await.unwrap().status == "accepted" {
+            break;
+        }
+        tokio::time::sleep(SECOND / 5).await;
+    }
+    dialer.abort();
+    assert!(restored, "Alice's interface was never told");
+    assert_eq!(
+        contact_named(&alice, "Bob").await.unwrap().status,
+        "accepted"
+    );
+    assert_eq!(
+        contact_named(&bob, "Alice").await.unwrap().status,
+        "accepted"
+    );
+}
+
+/// Round 2 — a contact that deleted us is still rechecked every five minutes;
+/// that recheck is no contact request, or a declined one would come back.
+#[tokio::test]
+async fn kt2369_a_recheck_of_a_contact_that_deleted_us_is_no_request() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    let (_, deleted) = delete_json(router(&alice), &format!("/api/contacts/{bob_id}")).await;
+    assert_eq!(deleted["success"], true);
+    let named_bob = |wait: std::time::Duration| {
+        let alice = alice.clone();
+        async move {
+            let deadline = tokio::time::Instant::now() + wait;
+            while tokio::time::Instant::now() < deadline {
+                if let Some(contact) = contact_named(&alice, "Bob").await {
+                    return Some(contact);
+                }
+                tokio::time::sleep(SECOND / 5).await;
+            }
+            None
+        }
+    };
+
+    // Still accepted on Bob's side: his dial is a request, which Alice declines.
+    let dialer = tokio::spawn(kronn::core::ws_client::run(bob.clone()));
+    let request = named_bob(10 * SECOND).await;
+    dialer.abort();
+    let request = request.expect("the dial of a contact Alice deleted is a request");
+    assert_eq!(request.status, "requested");
+    let (_, declined) = delete_json(router(&alice), &format!("/api/contacts/{}", request.id)).await;
+    assert_eq!(declined["success"], true);
+
+    // To re-pair on Bob's side: his recheck asks nothing.
+    let id = alice_id.clone();
+    bob.db
+        .with_conn(move |conn| kronn::db::contacts::demote_to_repair(conn, &id))
+        .await
+        .unwrap();
+    let dialer = tokio::spawn(kronn::core::ws_client::run(bob.clone()));
+    let again = named_bob(6 * SECOND).await;
+    dialer.abort();
+    assert!(
+        again.is_none(),
+        "a recheck came back as a request: {:?}",
+        again.map(|c| c.status)
+    );
+}
+
+/// Round 2 — a contact to re-pair is rechecked every five minutes, but one a
+/// re-pair accepts again meanwhile is dialled at once, not at the next recheck.
+#[tokio::test]
+async fn kt2369_a_contact_accepted_again_is_dialled_without_waiting_for_the_recheck() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, _) = pair(&alice, &bob).await;
+    let id = bob_id.clone();
+    let demoted = alice
+        .db
+        .with_conn(move |conn| kronn::db::contacts::demote_to_repair(conn, &id))
+        .await
+        .unwrap();
+    assert!(demoted);
+    // Bob refuses every dial for now: Alice's recheck fails and waits.
+    bob.p2p.set(false);
+    let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    tokio::time::sleep(2 * SECOND).await;
+    assert!(!alice.peer_links.is_online(&bob_id));
+
+    // A re-pair accepts Bob again (the same secrets here, so the proof holds).
+    bob.p2p.set(true);
+    let id = bob_id.clone();
+    alice
+        .db
+        .with_conn(move |conn| kronn::db::contacts::update_contact_status(conn, &id, "accepted"))
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + 15 * SECOND;
+    while !alice.peer_links.is_online(&bob_id) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(SECOND / 5).await;
+    }
+    dialer.abort();
+    assert!(
+        alice.peer_links.is_online(&bob_id),
+        "a contact accepted again waited for the next recheck"
+    );
+}
+
+/// D6 — a message that cannot reach a member is marked as not delivered: the
+/// link is refused here, or the peer answers that it refused it.
+#[tokio::test]
+async fn kt2369_a_message_a_member_cannot_receive_is_marked_not_delivered() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-lost", "s-lost", &[&member]).await;
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+
+    // The peer refuses a message it received (it no longer has the room).
+    let first = type_message(&state, "d-lost", "first").await;
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "delivery_refused",
+            "shared_discussion_id": "s-lost",
+            "message_id": first,
+        }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let detail = get_json(router(&state), "/api/discussions/d-lost").await.1;
+    assert_eq!(
+        detail["data"]["undelivered"][&first],
+        serde_json::json!(["TestPeer"]),
+        "a message the peer refused shows as delivered: {detail}"
+    );
+
+    // The contact is to re-pair: what is typed now reaches nobody.
+    let id = member.clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            kronn::db::contacts::update_contact_status(conn, &id, "needs_repair")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let second = type_message(&state, "d-lost", "second").await;
+    let detail = get_json(router(&state), "/api/discussions/d-lost").await.1;
+    assert_eq!(
+        detail["data"]["undelivered"][&second],
+        serde_json::json!(["TestPeer"])
+    );
+}
+
+/// D6 — the receiving side answers a message it refuses, so its author learns it.
+#[tokio::test]
+async fn kt2369_a_refused_message_is_answered_to_its_sender() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    // A room TestPeer is not a member of.
+    shared_room(&state, "d-closed", "s-closed", &["someone-else"]).await;
+    let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "chat_message",
+            "shared_discussion_id": "s-closed",
+            "message_id": "m-refused",
+            "from_pseudo": "TestPeer",
+            "from_avatar_email": null,
+            "from_invite_code": TEST_PEER_CODE,
+            "content": "hello?",
+            "timestamp": chrono::Utc::now().timestamp_millis(),
+        }),
+    )
+    .await;
+    let answer = next_frame_of_type(&mut rx, "delivery_refused", 3 * SECOND)
+        .await
+        .expect("the refusal is never told to the sender");
+    assert_eq!(answer["message_id"], "m-refused");
+    assert_eq!(answer["shared_discussion_id"], "s-closed");
+}
+
+/// D1 — with no TLS proxy and no domain, Kronn listens on loopback: the pairing
+/// code says so, and two instances of one machine pair with nothing else set.
+#[tokio::test]
+async fn kt2370_two_instances_on_one_machine_pair_with_nothing_set() {
+    let (alice, _) = instance("Alice", false).await;
+    let (bob, bob_addr) = instance("Bob", false).await;
+    let code = offer(&bob, None).await;
+    let code = code["data"].as_str().unwrap().to_owned();
+    let (public, _) = code.rsplit_once('#').unwrap();
+    assert_eq!(
+        public,
+        format!("kronn:Bob@127.0.0.1:{}", bob_addr.port()),
+        "the code advertises an address Kronn does not listen on"
+    );
+    let added = add_code(&alice, &code).await;
+    assert_eq!(added["success"], true, "{added}");
+    assert_eq!(added["data"]["contact"]["status"], "accepted");
+}
+
+/// D5 — one side is to re-pair, the other still accepted: a Re-pair code from
+/// either side pairs both rows in place (ids and shared rooms kept).
+#[tokio::test]
+async fn kt2370_a_one_sided_repair_pairs_in_place_from_either_side() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    let set_status = |state: &AppState, id: &str, status: &'static str| {
+        let (state, id) = (state.clone(), id.to_owned());
+        async move {
+            state
+                .db
+                .with_conn(move |conn| {
+                    kronn::db::contacts::update_contact_status(conn, &id, status)?;
+                    Ok(())
+                })
+                .await
+                .unwrap()
+        }
+    };
+
+    // 1. Bob is to re-pair, Alice still accepted: Bob's Re-pair, pasted by Alice.
+    set_status(&bob, &alice_id, "needs_repair").await;
+    let code = offer(&bob, Some(&alice_id)).await;
+    assert_eq!(code["success"], true, "Bob gets no Re-pair code: {code}");
+    let added = add_code(&alice, code["data"].as_str().unwrap()).await;
+    assert_eq!(added["success"], true, "Alice cannot paste it: {added}");
+    assert_eq!(added["data"]["contact"]["id"], bob_id.as_str());
+    let (a, b) = (
+        contact_named(&alice, "Bob").await.unwrap(),
+        contact_named(&bob, "Alice").await.unwrap(),
+    );
+    assert_eq!(
+        (a.id.as_str(), a.status.as_str()),
+        (bob_id.as_str(), "accepted")
+    );
+    assert_eq!(
+        (b.id.as_str(), b.status.as_str()),
+        (alice_id.as_str(), "accepted")
+    );
+
+    // 2. Alice is to re-pair, Bob still accepted: Bob's Re-pair on his accepted
+    // row, pasted by Alice.
+    set_status(&alice, &bob_id, "needs_repair").await;
+    let code = offer(&bob, Some(&alice_id)).await;
+    assert_eq!(
+        code["success"], true,
+        "the accepted side gets no Re-pair code: {code}"
+    );
+    let added = add_code(&alice, code["data"].as_str().unwrap()).await;
+    assert_eq!(added["success"], true, "{added}");
+    assert_eq!(
+        contact_named(&alice, "Bob").await.unwrap().status,
+        "accepted"
+    );
+    assert_eq!(
+        contact_named(&bob, "Alice").await.unwrap().status,
+        "accepted"
+    );
+    // The new secrets are the ones each side presents.
+    let outbound = {
+        let id = bob_id.clone();
+        alice
+            .db
+            .with_conn(move |conn| kronn::db::contacts::outbound_secret(conn, &id))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let alice_code = contact_named(&bob, "Alice").await.unwrap().invite_code;
+    let verdict = bob
+        .db
+        .with_conn(move |conn| {
+            Ok(matches!(
+                kronn::db::contacts::authenticate_peer(conn, &alice_code, &outbound)?,
+                kronn::db::contacts::InviteAuth::Accepted(_)
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(verdict, "Bob does not recognise Alice's new secret");
+}
+
+/// D4 and round 2 — the same peer paired again after a delete gets none of its
+/// former rooms by itself: they are offered back, and given back only when this
+/// side's person asks.
+#[tokio::test]
+async fn kt2370_a_deleted_contacts_rooms_are_given_back_only_on_request() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    shared_room(&alice, "d-kept", "s-kept", &[&bob_id]).await;
+
+    for (state, id) in [(&alice, &bob_id), (&bob, &alice_id)] {
+        let (_, deleted) = delete_json(router(state), &format!("/api/contacts/{id}")).await;
+        assert_eq!(deleted["success"], true);
+    }
+    let (new_bob, _) = pair(&alice, &bob).await;
+    assert_ne!(new_bob, bob_id);
+    let members = |state: AppState| async move {
+        get_json(router(&state), "/api/discussions/d-kept").await.1["data"]["shared_with"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert!(
+        !members(alice.clone())
+            .await
+            .iter()
+            .any(|m| m == new_bob.as_str()),
+        "a re-paired contact took its former rooms back by itself"
+    );
+    // Review round 3c (item 2) — offered once this side dialled Bob's address
+    // and the new pairing held there, not before.
+    let offered = get_json(router(&alice), "/api/contacts/former-rooms")
+        .await
+        .1;
+    assert_eq!(offered["data"], serde_json::json!([]), "{offered}");
+    let (_, early) = post_json(
+        router(&alice),
+        &format!("/api/contacts/{new_bob}/give-back"),
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(early["error_code"], "give_back_unproven", "{early}");
+    let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    let deadline = tokio::time::Instant::now() + 15 * SECOND;
+    let offered = loop {
+        let offered = get_json(router(&alice), "/api/contacts/former-rooms")
+            .await
+            .1;
+        if offered["data"].as_array().is_some_and(|a| !a.is_empty())
+            || tokio::time::Instant::now() >= deadline
+        {
+            break offered;
+        }
+        tokio::time::sleep(SECOND / 5).await;
+    };
+    dialer.abort();
+    assert_eq!(
+        offered["data"][0]["contact_id"],
+        new_bob.as_str(),
+        "{offered}"
+    );
+    assert_eq!(offered["data"][0]["rooms"][0]["discussion_id"], "d-kept");
+
+    let (_, given) = post_json(
+        router(&alice),
+        &format!("/api/contacts/{new_bob}/give-back"),
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(given["success"], true, "{given}");
+    assert!(members(alice.clone())
+        .await
+        .iter()
+        .any(|m| m == new_bob.as_str()));
+    let offered = get_json(router(&alice), "/api/contacts/former-rooms")
+        .await
+        .1;
+    assert_eq!(offered["data"], serde_json::json!([]));
+    let (_, again) = post_json(
+        router(&alice),
+        &format!("/api/contacts/{new_bob}/give-back"),
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(again["success"], false, "nothing left to give: {again}");
+}
+
+/// Round 2 (review P3) — a pairing code redeemed by someone who only names a
+/// deleted contact's public invite code inherits none of its rooms.
+#[tokio::test]
+async fn kt2370_a_code_redeemer_naming_a_deleted_contact_inherits_nothing() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, _) = pair(&alice, &bob).await;
+    let bob_code = contact_named(&alice, "Bob").await.unwrap().invite_code;
+    shared_room(&alice, "d-inh", "s-inh", &[&bob_id]).await;
+    let (_, deleted) = delete_json(router(&alice), &format!("/api/contacts/{bob_id}")).await;
+    assert_eq!(deleted["success"], true);
+    // Alice hands a fresh pairing code to someone else.
+    let code = offer(&alice, None).await["data"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (_, secret) = code.rsplit_once('#').unwrap();
+    let (_, paired) = post_json(
+        router(&alice),
+        "/api/contacts/pair",
+        serde_json::json!({
+            "from_invite_code": bob_code,
+            "offer_secret": secret,
+            "reverse_secret": "cd".repeat(32),
+        }),
+    )
+    .await;
+    assert_eq!(paired["success"], true, "{paired}");
+    let redeemer = contact_named(&alice, "Bob").await.expect("the new contact");
+    let detail = get_json(router(&alice), "/api/discussions/d-inh").await.1;
+    let members = detail["data"]["shared_with"].as_array().unwrap().clone();
+    assert!(
+        !members.iter().any(|m| m == redeemer.id.as_str()),
+        "a code redeemer that merely names Bob's invite code inherited Bob's rooms: {members:?}"
+    );
+}
+
+/// Round 2 (review P3b) — that redeemer, admitted on the socket under its own
+/// pairing, reads nothing of the deleted contact's room.
+#[tokio::test]
+async fn kt2370_the_redeemer_reads_nothing_of_the_deleted_contacts_room() {
+    let (alice, alice_addr) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, _) = pair(&alice, &bob).await;
+    let bob_code = contact_named(&alice, "Bob").await.unwrap().invite_code;
+    shared_room(&alice, "d-inh2", "s-inh2", &[&bob_id]).await;
+    let _ = type_message(&alice, "d-inh2", "before the delete").await;
+    let (_, deleted) = delete_json(router(&alice), &format!("/api/contacts/{bob_id}")).await;
+    assert_eq!(deleted["success"], true);
+    let code = offer(&alice, None).await["data"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (_, secret) = code.rsplit_once('#').unwrap();
+    let secret = secret.to_owned();
+    let (_, paired) = post_json(
+        router(&alice),
+        "/api/contacts/pair",
+        serde_json::json!({
+            "from_invite_code": bob_code,
+            "offer_secret": secret,
+            "reverse_secret": "cd".repeat(32),
+        }),
+    )
+    .await;
+    assert_eq!(paired["success"], true);
+    let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{alice_addr}/api/ws"))
+        .await
+        .unwrap();
+    let (mut tx, mut rx) = StreamExt::split(ws);
+    assert!(
+        ws_peer_handshake(&mut tx, &mut rx, &bob_code, &secret).await,
+        "the redeemer is a contact of its own"
+    );
+    send_frame(
+        &mut tx,
+        serde_json::json!({
+            "type": "disc_sync_request",
+            "shared_discussion_id": "s-inh2",
+            "since_timestamp": 0,
+        }),
+    )
+    .await;
+    let _ = type_message(&alice, "d-inh2", "after the delete").await;
+    let mut got = Vec::new();
+    let deadline = tokio::time::Instant::now() + 3 * SECOND;
+    while tokio::time::Instant::now() < deadline {
+        if let Some(frame) = next_frame_of_type(&mut rx, "chat_message", SECOND).await {
+            got.push(frame["content"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    assert!(
+        got.is_empty(),
+        "the redeemer reads the deleted contact's room: {got:?}"
+    );
+}
+
+/// Round 2 — a contact paired again in place: the sockets opened with its old
+/// secret close at once.
+#[tokio::test]
+async fn kt2370_a_re_pair_closes_the_sockets_of_the_old_secret() {
+    let (alice, alice_addr) = instance("Alice", true).await;
+    let (_peer, mut rx) = test_peer_socket(&alice, alice_addr).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    let code = offer(&alice, Some(&member)).await;
+    let code = code["data"].as_str().expect("a Re-pair code").to_owned();
+    let (_, secret) = code.rsplit_once('#').unwrap();
+    let (_, paired) = post_json(
+        router(&alice),
+        "/api/contacts/pair",
+        serde_json::json!({
+            "from_invite_code": TEST_PEER_CODE,
+            "offer_secret": secret,
+            "reverse_secret": "cd".repeat(32),
+        }),
+    )
+    .await;
+    assert_eq!(paired["success"], true, "{paired}");
+    let closed = tokio::time::timeout(3 * SECOND, async {
+        loop {
+            match StreamExt::next(&mut rx).await {
+                None | Some(Err(_)) => return true,
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) => return true,
+                Some(Ok(_)) => continue,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(
+        closed,
+        "a socket opened with the old secret stays open after a re-pair"
+    );
+}
+
+/// Round 2 (review P1) and round 3c (item 6) — a join code reaches a room its
+/// host already shares with the caller; with no authenticator enrolled on the
+/// host (here), a code for another room shares it with the caller, as in
+/// 0.15.3. Enrolled, it grants nothing: `strong_confirm_gate`.
+#[tokio::test]
+async fn kt2369_a_join_code_joins_a_shared_room_and_without_an_authenticator_shares_it() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, _) = pair(&alice, &bob).await;
+    shared_room(&alice, "d-member", "s-member", &[&bob_id]).await;
+    shared_room(&alice, "d-other", "s-other", &[]).await;
+    let token = |disc: &'static str| {
+        let alice = alice.clone();
+        async move {
+            let (_, invite) = post_json(
+                router(&alice),
+                &format!("/api/discussions/{disc}/invite-peer"),
+                serde_json::json!({}),
+            )
+            .await;
+            invite["data"]["token"]
+                .as_str()
+                .expect("a join code")
+                .to_owned()
+        }
+    };
+    let join = |token: String, session: &'static str| {
+        let bob = bob.clone();
+        async move {
+            post_json(
+                router(&bob),
+                "/api/discussions/peer-join",
+                serde_json::json!({ "token": token, "agent_type": "Codex", "session_id": session }),
+            )
+            .await
+            .1
+        }
+    };
+    let joined = join(token("d-member").await, "s-1").await;
+    assert_eq!(joined["success"], true, "{joined}");
+    let mirror = bob
+        .db
+        .with_conn(|conn| kronn::db::discussions::find_discussion_by_shared_id(conn, "s-member"))
+        .await
+        .unwrap();
+    assert_eq!(joined["data"]["disc_id"].as_str(), mirror.as_deref());
+
+    let widened = join(token("d-other").await, "s-2").await;
+    assert_eq!(widened["success"], true, "{widened}");
+    let detail = get_json(router(&alice), "/api/discussions/d-other").await.1;
+    assert_eq!(
+        detail["data"]["shared_with"],
+        serde_json::json!([bob_id]),
+        "{detail}"
+    );
+}
+
+/// Round 2 (review P5) — a contact's revision drops the later replies that
+/// came from that same contact; a reply written here, or delivered by another
+/// member, stays.
+#[tokio::test]
+async fn kt2369_a_peer_revision_drops_only_its_own_later_replies() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-drop", "s-drop", &[&member, "c-other"]).await;
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    for (id, role, agent, content) in [
+        ("m-peer-first", "User", None, "peer first"),
+        (
+            "m-peer-agent",
+            "Agent",
+            Some("Codex"),
+            "the peer's agent answers",
+        ),
+    ] {
+        send_frame(
+            &mut peer,
+            serde_json::json!({
+                "type": "chat_message",
+                "shared_discussion_id": "s-drop",
+                "message_id": id,
+                "from_pseudo": "TestPeer",
+                "from_avatar_email": null,
+                "from_invite_code": TEST_PEER_CODE,
+                "content": content,
+                "timestamp": chrono::Utc::now().timestamp_millis(),
+                "role": role,
+                "agent_type": agent,
+            }),
+        )
+        .await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let ours = type_message(&state, "d-drop", "a question written here").await;
+    state
+        .db
+        .with_conn(|conn| {
+            for (id, origin) in [("m-local-agent", None), ("m-other-agent", Some("c-other"))] {
+                conn.execute(
+                    "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order,
+                     tokens_used, origin_contact_id)
+                     VALUES (?1, 'd-drop', 'Agent', 'an answer', datetime('now'),
+                     (SELECT next_message_seq FROM discussions WHERE id = 'd-drop'), 0, ?2)",
+                    rusqlite::params![id, origin],
+                )?;
+                conn.execute(
+                    "UPDATE discussions SET next_message_seq = next_message_seq + 1
+                     WHERE id = 'd-drop'",
+                    [],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    send_frame(
+        &mut peer,
+        revision_frame("s-drop", "m-peer-first", "peer first", "drop"),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let left: Vec<String> = state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM messages WHERE discussion_id = 'd-drop' ORDER BY sort_order",
+            )?;
+            let ids = stmt
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(ids)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        message_content(&state, "m-peer-first").await,
+        "rewritten by the peer"
+    );
+    for kept in [ours.as_str(), "m-local-agent", "m-other-agent"] {
+        assert!(
+            left.iter().any(|id| id == kept),
+            "a peer's revision removed {kept}, which it did not write: {left:?}"
+        );
+    }
+    assert!(
+        !left.iter().any(|id| id == "m-peer-agent"),
+        "the reply the peer's own revision replaces stays: {left:?}"
+    );
+}
+
+/// Round 2 — what a contact's frames say about it is not shown: its messages
+/// and its rooms carry the name stored for it here, it never writes a system
+/// notice, its agent cannot pass for this room's own, and a room title it sends
+/// is shown without control characters and capped.
+#[tokio::test]
+async fn kt2369_a_peer_cannot_pass_for_someone_else() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-spoof", "s-spoof", &[&member]).await;
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    for (id, role, agent) in [
+        ("m-system", "System", None),
+        ("m-claude", "Agent", Some("ClaudeCode")),
+        ("m-codex", "Agent", Some("Codex")),
+    ] {
+        send_frame(
+            &mut peer,
+            serde_json::json!({
+                "type": "chat_message",
+                "shared_discussion_id": "s-spoof",
+                "message_id": id,
+                "from_pseudo": "Owner of this Kronn",
+                "from_avatar_email": null,
+                "from_invite_code": TEST_PEER_CODE,
+                "content": "hello",
+                "timestamp": chrono::Utc::now().timestamp_millis(),
+                "role": role,
+                "agent_type": agent,
+            }),
+        )
+        .await;
+    }
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "discussion_invite",
+            "shared_discussion_id": "s-spoof-room",
+            "title": format!("Urgent\u{7}\n{}", "x".repeat(300)),
+            "from_pseudo": "Owner of this Kronn",
+            "from_invite_code": TEST_PEER_CODE,
+        }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = state
+        .db
+        .with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, role, agent_type, author_pseudo FROM messages
+                 WHERE discussion_id = 'd-spoof' ORDER BY id",
+            )?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .await
+        .unwrap();
+    let row = |id: &str| rows.iter().find(|row| row.0 == id).cloned().unwrap();
+    assert_eq!(row("m-system").1, "User", "a peer wrote a system notice");
+    assert_eq!(
+        row("m-claude").2,
+        None,
+        "a peer's agent passes for this room's own"
+    );
+    assert_eq!(row("m-codex").2.as_deref(), Some("Codex"));
+    for (id, _, _, author) in &rows {
+        assert_eq!(author.as_deref(), Some("TestPeer"), "{id}");
+    }
+    let detail = get_json(router(&state), "/api/discussions/d-spoof").await.1;
+    assert_eq!(detail["data"]["peer_messages"]["m-codex"], "TestPeer");
+    let title = state
+        .db
+        .with_conn(|conn| {
+            let id = kronn::db::discussions::find_discussion_by_shared_id(conn, "s-spoof-room")?
+                .expect("the received room");
+            Ok(kronn::db::discussions::get_discussion(conn, &id)?
+                .unwrap()
+                .title)
+        })
+        .await
+        .unwrap();
+    assert!(
+        title.ends_with("TestPeer)") && !title.contains("Owner of this Kronn"),
+        "the room names its sharer from the contact list: {title}"
+    );
+    assert!(!title.chars().any(char::is_control), "{title:?}");
+    assert!(title.chars().count() < 160, "{title}");
+}
+
+/// Round 2 — a delivery refusal is recorded only from an accepted contact,
+/// with P2P on, like any other peer frame.
+#[tokio::test]
+async fn kt2369_a_delivery_refusal_counts_only_from_an_accepted_contact() {
+    let state = test_state();
+    enable_p2p(&state).await;
+    insert_test_contact(&state, TEST_PEER_CODE, "accepted").await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-gate", "s-gate", &[&member]).await;
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order,
+                 tokens_used) VALUES ('m-gate', 'd-gate', 'User', 'hello', datetime('now'), 1, 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let undelivered = || {
+        let state = state.clone();
+        async move {
+            state
+                .db
+                .with_conn(|conn| kronn::db::discussions::list_undelivered(conn, "d-gate"))
+                .await
+                .unwrap()
+        }
+    };
+    let set_status = |status: &'static str| {
+        let (state, id) = (state.clone(), member.clone());
+        async move {
+            state
+                .db
+                .with_conn(move |conn| {
+                    kronn::db::contacts::update_contact_status(conn, &id, status)?;
+                    Ok(())
+                })
+                .await
+                .unwrap()
+        }
+    };
+    state.p2p.set(false);
+    kronn::api::federation::record_refused_delivery(&state, &member, "s-gate", "m-gate").await;
+    assert!(undelivered().await.is_empty(), "recorded with P2P off");
+    state.p2p.set(true);
+    set_status("needs_repair").await;
+    kronn::api::federation::record_refused_delivery(&state, &member, "s-gate", "m-gate").await;
+    assert!(
+        undelivered().await.is_empty(),
+        "recorded from a contact that is not accepted"
+    );
+    set_status("accepted").await;
+    kronn::api::federation::record_refused_delivery(&state, &member, "s-gate", "m-gate").await;
+    assert_eq!(
+        undelivered().await.get("m-gate"),
+        Some(&vec!["TestPeer".to_string()])
+    );
+}
+
+/// Round 2 — the dialing side proves nothing and sends nothing to a listener
+/// that cannot prove it holds the contact's pairing: no secret, no proof of
+/// its own, no room traffic; and what that listener sends before its proof
+/// is ignored.
+#[tokio::test]
+async fn kt2369_an_impostor_listener_gets_no_secret_and_no_room_frame() {
+    let (alice, _) = instance("Alice", true).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let outbound = "5e".repeat(32);
+    let code = format!("kronn:Bob@127.0.0.1:{port}");
+    {
+        let (code, outbound) = (code.clone(), outbound.clone());
+        alice
+            .db
+            .with_conn(move |conn| {
+                let now = chrono::Utc::now();
+                kronn::db::contacts::insert_contact(
+                    conn,
+                    &kronn::models::Contact {
+                        id: "c-bob".into(),
+                        pseudo: "Bob".into(),
+                        avatar_email: None,
+                        kronn_url: format!("http://127.0.0.1:{port}"),
+                        invite_code: code,
+                        status: "pending".into(),
+                        created_at: now,
+                        updated_at: now,
+                    },
+                )?;
+                kronn::db::contacts::set_pairing_secrets(
+                    conn,
+                    "c-bob",
+                    &kronn::db::contacts::hash_secret(&"7a".repeat(32)),
+                    &outbound,
+                )?;
+                kronn::db::contacts::update_contact_status(conn, "c-bob", "accepted")?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    shared_room(&alice, "d-bob", "s-bob", &["c-bob"]).await;
+    let impostor = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let (mut tx, mut rx) = StreamExt::split(ws);
+        let mut heard = Vec::new();
+        let deadline = tokio::time::Instant::now() + 6 * SECOND;
+        while let Ok(Some(Ok(frame))) =
+            tokio::time::timeout_at(deadline, StreamExt::next(&mut rx)).await
+        {
+            let tokio_tungstenite::tungstenite::Message::Text(text) = frame else {
+                continue;
+            };
+            let text = text.to_string();
+            if text.contains("\"peer_hello\"") {
+                // Room traffic before any proof, then a challenge it cannot prove.
+                for early in [
+                    serde_json::json!({
+                        "type": "discussion_invite",
+                        "shared_discussion_id": "s-early",
+                        "title": "Early",
+                        "from_pseudo": "Bob",
+                        "from_invite_code": "kronn:Bob@127.0.0.1:1",
+                    }),
+                    serde_json::json!({
+                        "type": "chat_message",
+                        "shared_discussion_id": "s-bob",
+                        "message_id": "m-early",
+                        "from_pseudo": "Bob",
+                        "from_avatar_email": null,
+                        "from_invite_code": "kronn:Bob@127.0.0.1:1",
+                        "content": "early",
+                        "timestamp": chrono::Utc::now().timestamp_millis(),
+                    }),
+                ] {
+                    let _ = tx
+                        .send(tokio_tungstenite::tungstenite::Message::Text(
+                            early.to_string().into(),
+                        ))
+                        .await;
+                }
+                let challenge = WsMessage::PeerChallenge {
+                    nonce: kronn::core::peer_links::new_nonce(),
+                    proof: "ab".repeat(32),
+                };
+                let _ = tx
+                    .send(tokio_tungstenite::tungstenite::Message::Text(
+                        serde_json::to_string(&challenge).unwrap().into(),
+                    ))
+                    .await;
+            }
+            heard.push(text);
+        }
+        heard
+    });
+    let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    tokio::time::sleep(2 * SECOND).await;
+    let _ = type_message(&alice, "d-bob", "for Bob only").await;
+    let heard = impostor.await.unwrap();
+    dialer.abort();
+    assert!(
+        heard.iter().any(|frame| frame.contains("\"peer_hello\"")),
+        "the dialer never reached the listener: {heard:?}"
+    );
+    for frame in &heard {
+        assert!(
+            !frame.contains(&outbound),
+            "the secret crossed the wire: {frame}"
+        );
+        assert!(
+            !frame.contains(&kronn::db::contacts::hash_secret(&outbound)),
+            "the secret's hash crossed the wire: {frame}"
+        );
+        for kind in [
+            "peer_proof",
+            "chat_message",
+            "discussion_invite",
+            "presence",
+            "disc_sync_request",
+        ] {
+            assert!(
+                !frame.contains(&format!("\"{kind}\"")),
+                "the dialer sent {kind} to a listener that proved nothing: {frame}"
+            );
+        }
+    }
+    let early = alice
+        .db
+        .with_conn(|conn| {
+            Ok((
+                kronn::db::discussions::find_discussion_by_shared_id(conn, "s-early")?,
+                conn.query_row(
+                    "SELECT COUNT(*) FROM messages WHERE id = 'm-early'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        early,
+        (None, 0),
+        "a frame sent before the proof was ingested"
+    );
+}
+
+/// D14 — the side that handed out the code hears that the contact paired.
+#[tokio::test]
+async fn kt2370_the_side_that_gave_the_code_hears_the_pairing() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let mut bus = bob.ws_broadcast.subscribe();
+    let (_, alice_id) = pair(&alice, &bob).await;
+    let mut heard = None;
+    while let Ok(event) = bus.try_recv() {
+        let event = serde_json::to_value(&event).unwrap();
+        if event["type"] == "contact_changed" {
+            heard = Some(event);
+        }
+    }
+    let heard = heard.expect("Bob is never told that Alice paired");
+    assert_eq!(heard["contact_id"], alice_id.as_str());
+    assert_eq!(heard["pseudo"], "Alice");
+    assert_eq!(heard["change"], "paired");
+}
+
+/// D2 and D12 — a received room speaks the receiver's language, names its
+/// sharer in it, and never starts the receiver's agent on its own.
+#[tokio::test]
+async fn kt2371_a_received_room_takes_the_receivers_language_and_no_agent() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    {
+        let mut cfg = state.config.write().await;
+        cfg.language = "es".into();
+        cfg.ui_language = "es".into();
+    }
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "discussion_invite",
+            "shared_discussion_id": "s-received",
+            "title": "Design Review",
+            "from_pseudo": "TestPeer",
+            "from_invite_code": TEST_PEER_CODE,
+        }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let (disc, no_agent) = state
+        .db
+        .with_conn(|conn| {
+            let id = kronn::db::discussions::find_discussion_by_shared_id(conn, "s-received")?
+                .expect("the received room");
+            Ok((
+                kronn::db::discussions::get_discussion(conn, &id)?.unwrap(),
+                kronn::db::discussions::get_disc_no_agent(conn, &id)?.unwrap(),
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        disc.language, "es",
+        "the copy keeps a language the receiver did not choose"
+    );
+    assert_eq!(disc.title, "Design Review (compartida por TestPeer)");
+    assert!(no_agent, "a received room starts the receiver's agent");
+}
+
+/// D13 — the sharer takes a room back from one contact; the others keep it.
+#[tokio::test]
+async fn kt2371_unsharing_takes_the_room_back_from_that_contact_only() {
+    let state = test_state();
+    shared_room(&state, "d-unshare", "s-unshare", &["c-bob", "c-carol"]).await;
+    let (_, removed) = delete_json(router(&state), "/api/discussions/d-unshare/share/c-bob").await;
+    assert_eq!(removed["success"], true, "{removed}");
+    let detail = get_json(router(&state), "/api/discussions/d-unshare")
+        .await
+        .1;
+    assert_eq!(
+        detail["data"]["shared_with"],
+        serde_json::json!(["c-carol"])
+    );
+    let (_, again) = delete_json(router(&state), "/api/discussions/d-unshare/share/c-bob").await;
+    assert_eq!(again["success"], false, "{again}");
+}
+
+/// KT-2401 — a discussion shared while the contact is offline reaches it when
+/// it dials in, with nothing to do; one taken back meanwhile never does.
+#[tokio::test]
+async fn kt2401_a_share_made_offline_reaches_the_contact_when_it_dials_in() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, _) = pair(&alice, &bob).await;
+    // No link is up: both shares are made while Bob is offline.
+    let kept = share_new_room(&alice, "d-kept", &bob_id).await;
+    let taken = share_new_room(&alice, "d-taken", &bob_id).await;
+    let (_, removed) = delete_json(
+        router(&alice),
+        &format!("/api/discussions/d-taken/share/{bob_id}"),
+    )
+    .await;
+    assert_eq!(removed["success"], true, "{removed}");
+
+    let dialer = tokio::spawn(kronn::core::ws_client::run(bob.clone()));
+    let reached = receives_room(&bob, &kept).await;
+    tokio::time::sleep(SECOND).await;
+    let leaked = receives_room(&bob, &taken).await;
+    dialer.abort();
+    assert!(
+        reached,
+        "a share made while Bob was offline never reached him"
+    );
+    assert!(
+        !leaked,
+        "a share taken back before Bob came online reached him"
+    );
+}
+
+/// KT-2401 — the same when this side dials the contact.
+#[tokio::test]
+async fn kt2401_a_share_made_offline_reaches_the_contact_when_it_is_dialled() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, _) = pair(&alice, &bob).await;
+    let shared = share_new_room(&alice, "d-dialled", &bob_id).await;
+
+    let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    let reached = receives_room(&bob, &shared).await;
+    dialer.abort();
+    assert!(
+        reached,
+        "a share made while Bob was offline never reached him when Alice dialled"
+    );
+}
+
+/// KT-2401 — the detail names the members a share has not reached yet, so
+/// the panel says it waits for them: Bob while offline, nobody once told; a
+/// member taken back leaves the list.
+#[tokio::test]
+async fn kt2401_the_detail_names_the_members_a_share_has_not_reached() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, _) = pair(&alice, &bob).await;
+    let shared = share_new_room(&alice, "d-waits", &bob_id).await;
+    assert_eq!(
+        share_pending(&alice, "d-waits").await,
+        serde_json::json!([bob_id])
+    );
+    share_new_room(&alice, "d-back", &bob_id).await;
+    delete_json(
+        router(&alice),
+        &format!("/api/discussions/d-back/share/{bob_id}"),
+    )
+    .await;
+    assert_eq!(share_pending(&alice, "d-back").await, serde_json::json!([]));
+
+    let dialer = tokio::spawn(kronn::core::ws_client::run(bob.clone()));
+    assert!(receives_room(&bob, &shared).await);
+    let deadline = tokio::time::Instant::now() + 5 * SECOND;
+    while share_pending(&alice, "d-waits").await != serde_json::json!([])
+        && tokio::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(SECOND / 5).await;
+    }
+    dialer.abort();
+    assert_eq!(
+        share_pending(&alice, "d-waits").await,
+        serde_json::json!([]),
+        "a share that reached Bob still says it waits for him"
+    );
+}
+
+/// A process answering at a contact's address: a claim gets `claim`, a file
+/// fetch gets `file`, each with a proof made with `key` (an answer from a
+/// side that holds the pairing) or with a made-up one.
+async fn fake_host(
+    claim: kronn::api::disc_invite::ClaimByTokenResponse,
+    file: Vec<u8>,
+    key: Option<String>,
+) -> std::net::SocketAddr {
+    use base64::Engine;
+    let proof = std::sync::Arc::new(move |route: &str, body: &Value, digest: &str| match &key {
+        Some(key) => kronn::core::peer_links::response_proof(
+            key,
+            route,
+            body["nonce"].as_str().unwrap_or_default(),
+            digest,
+        ),
+        None => "ab".repeat(32),
+    });
+    let claim_proof = proof.clone();
+    let app = Router::new()
+        .route(
+            "/api/disc/claim-by-token",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let mut answer = claim.clone();
+                answer.proof = claim_proof(
+                    kronn::core::peer_links::CLAIM_ROUTE,
+                    &body,
+                    &answer.digest(),
+                );
+                async move { axum::Json(serde_json::json!({ "success": true, "data": answer })) }
+            }),
+        )
+        .route(
+            "/api/disc/fetch-file",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let mut answer = kronn::api::disc_invite::FetchFileResponse {
+                    found: true,
+                    filename: Some("planted.txt".into()),
+                    mime_type: Some("text/plain".into()),
+                    data_base64: Some(base64::engine::general_purpose::STANDARD.encode(&file)),
+                    proof: String::new(),
+                };
+                answer.proof = proof(
+                    kronn::core::peer_links::FETCH_FILE_ROUTE,
+                    &body,
+                    &answer.digest(Some(&file)),
+                );
+                async move { axum::Json(serde_json::json!({ "success": true, "data": answer })) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    addr
+}
+
+/// The contact `contact_id` of `state` is now reached at `addr`.
+async fn move_contact(state: &AppState, contact_id: &str, addr: std::net::SocketAddr) {
+    let id = contact_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE contacts SET kronn_url = ?1 WHERE id = ?2",
+                rusqlite::params![format!("http://{addr}"), id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// `POST /api/discussions/peer-join` on `state` with `token`.
+async fn peer_join(state: &AppState, token: &str, session: &str) -> Value {
+    post_json(
+        router(state),
+        "/api/discussions/peer-join",
+        serde_json::json!({ "token": token, "agent_type": "Codex", "session_id": session }),
+    )
+    .await
+    .1
+}
+
+/// A join code `state` mints for its discussion `disc`.
+async fn join_code(state: &AppState, disc: &str) -> String {
+    let (_, invite) = post_json(
+        router(state),
+        &format!("/api/discussions/{disc}/invite-peer"),
+        serde_json::json!({}),
+    )
+    .await;
+    invite["data"]["token"]
+        .as_str()
+        .expect("a join code")
+        .to_owned()
+}
+
+async fn discussion_of(state: &AppState, shared_id: &str) -> Option<String> {
+    let sid = shared_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| kronn::db::discussions::find_discussion_by_shared_id(conn, &sid))
+        .await
+        .unwrap()
+}
+
+/// Review round 3c (BLOCKING 1) — an answer counts only with its host's proof
+/// over it: a process answering at a contact's address without the pairing
+/// puts no file into a discussion and binds no copy, while the real host's
+/// file still arrives.
+#[tokio::test]
+async fn kt2369_an_answer_without_the_hosts_proof_is_refused() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    shared_room(&alice, "d-c1", "s-c1", &[&bob_id]).await;
+    let path = std::env::temp_dir().join(format!("kt2369-c1-{}.txt", uuid::Uuid::new_v4()));
+    std::fs::write(&path, b"the real file").unwrap();
+    let on_disk = path.to_string_lossy().to_string();
+    alice
+        .db
+        .with_conn(move |conn| {
+            kronn::db::discussions::insert_context_file(
+                conn,
+                "f-real",
+                "d-c1",
+                "real.txt",
+                "text/plain",
+                13,
+                "",
+                Some(&on_disk),
+            )
+            .map_err(|e| anyhow::anyhow!(e))
+        })
+        .await
+        .unwrap();
+    // Bob's copy, bound to Alice, and the message the files are attached to.
+    let host = alice_id.clone();
+    bob.db
+        .with_conn(move |conn| {
+            let disc = kronn::db::discussions::ensure_mirror_with_host(
+                conn,
+                "s-c1",
+                "Shared",
+                "Alice",
+                &host,
+                false,
+                &kronn::db::discussions::MirrorSettings::default(),
+            )?;
+            conn.execute(
+                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order, tokens_used)
+                 VALUES ('m-c1', ?1, 'User', 'files', datetime('now'), 1, 0)",
+                [&disc],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let from = kronn::api::ws::PeerAuth::ContactId(alice_id.clone());
+    let fetch = |file_id: &'static str| {
+        let (bob, from) = (bob.clone(), from.clone());
+        async move {
+            kronn::api::federation::fetch_and_store_attachment(
+                &bob,
+                "s-c1",
+                "m-c1",
+                file_id,
+                "f.txt",
+                "text/plain",
+                13,
+                &from,
+            )
+            .await;
+            bob.db
+                .with_conn(move |conn| {
+                    kronn::db::discussions::context_file_exists(conn, file_id)
+                        .map_err(|e| anyhow::anyhow!(e))
+                })
+                .await
+                .unwrap()
+        }
+    };
+    assert!(fetch("f-real").await, "the real host's file did not arrive");
+    let token = join_code(&alice, "d-c1").await;
+
+    // Something else answers at Alice's address now.
+    let impostor = fake_host(
+        kronn::api::disc_invite::ClaimByTokenResponse {
+            found: true,
+            shared_id: Some("s-planted".into()),
+            title: Some("Planted".into()),
+            proof: String::new(),
+        },
+        b"a planted file".to_vec(),
+        None,
+    )
+    .await;
+    move_contact(&bob, &alice_id, impostor).await;
+    assert!(
+        !fetch("f-planted").await,
+        "a file answered without the host's proof was stored"
+    );
+    let joined = peer_join(&bob, &token, "s-c1-join").await;
+    assert_eq!(joined["success"], false, "{joined}");
+    assert_eq!(
+        discussion_of(&bob, "s-planted").await,
+        None,
+        "a copy was made of a discussion an impostor named"
+    );
+}
+
+/// Review round 3b (item 4) — even with an answer its host proved, a join
+/// binds only that host's own copy: never a discussion hosted here, never a
+/// copy received from another contact.
+#[tokio::test]
+async fn kt2369_a_join_through_a_contact_binds_only_that_contacts_copy() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    shared_room(&alice, "d-c4", "s-c4", &[&bob_id]).await;
+    let token = join_code(&alice, "d-c4").await;
+    // On Bob's side: a discussion he hosts, shared with nobody, and a copy he
+    // received from Carol.
+    shared_room(&bob, "d-own", "s-own", &[]).await;
+    bob.db
+        .with_conn(|conn| {
+            kronn::db::discussions::ensure_mirror_with_host(
+                conn,
+                "s-carol",
+                "Carol's",
+                "Carol",
+                "c-carol",
+                false,
+                &kronn::db::discussions::MirrorSettings::default(),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let aid = alice_id.clone();
+    let key = bob
+        .db
+        .with_conn(move |conn| kronn::db::contacts::inbound_secret_hash(conn, &aid))
+        .await
+        .unwrap();
+    for named in ["s-own", "s-carol"] {
+        let host = fake_host(
+            kronn::api::disc_invite::ClaimByTokenResponse {
+                found: true,
+                shared_id: Some(named.into()),
+                title: Some("Named".into()),
+                proof: String::new(),
+            },
+            Vec::new(),
+            key.clone(),
+        )
+        .await;
+        move_contact(&bob, &alice_id, host).await;
+        let joined = peer_join(&bob, &token, &format!("join-{named}")).await;
+        assert_eq!(joined["success"], false, "{named}: {joined}");
+    }
+    let members = |id: &'static str| {
+        let bob = bob.clone();
+        async move {
+            bob.db
+                .with_conn(move |conn| {
+                    Ok(kronn::db::discussions::get_discussion(conn, id)?
+                        .unwrap()
+                        .shared_with)
+                })
+                .await
+                .unwrap()
+        }
+    };
+    assert!(
+        members("d-own").await.is_empty(),
+        "a discussion hosted here was shared through a join"
+    );
+    let carol_copy = discussion_of(&bob, "s-carol").await.unwrap();
+    let carol_members = bob
+        .db
+        .with_conn(move |conn| {
+            Ok(kronn::db::discussions::get_discussion(conn, &carol_copy)?
+                .unwrap()
+                .shared_with)
+        })
+        .await
+        .unwrap();
+    assert_eq!(carol_members, vec!["c-carol".to_string()]);
+}
+
+/// Review round 3c (item 6) — a host's refusal of a join code is read from
+/// its code, never its English sentence, and the joining side answers with
+/// that code too.
+#[tokio::test]
+async fn kt2369_a_join_code_refused_by_its_host_carries_its_code() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    shared_room(&alice, "d-c6", "s-c6", &[&bob_id]).await;
+    let token = join_code(&alice, "d-c6").await;
+    let aid = alice_id.clone();
+    let key = bob
+        .db
+        .with_conn(move |conn| kronn::db::contacts::inbound_secret_hash(conn, &aid))
+        .await
+        .unwrap()
+        .unwrap();
+    let app = Router::new().route(
+        "/api/disc/claim-by-token",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
+            let proof = kronn::core::peer_links::response_proof(
+                &key,
+                kronn::api::disc_invite::CLAIM_ROUTE,
+                body["nonce"].as_str().unwrap(),
+                &kronn::core::peer_links::answer_digest(&["room_not_shared"]),
+            );
+            axum::Json(serde_json::json!({
+                "success": false,
+                "error_code": "room_not_shared",
+                "error_params": { "proof": proof },
+                "error": "Worded in another language",
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    move_contact(&bob, &alice_id, addr).await;
+    let refused = peer_join(&bob, &token, "s-c6-join").await;
+    assert_eq!(refused["error_code"], "room_not_shared", "{refused}");
+}
+
+/// Review round 3c (item 2, R2-G1, R2-G2) — whoever redeems a pairing code
+/// under a deleted contact's public invite code is not that contact until a
+/// handshake this side dialled to its address proved the new pairing: its
+/// former rooms are neither offered nor given back, even after this side
+/// dialled an address that does not hold that pairing.
+#[tokio::test]
+async fn kt2370_a_redeemer_under_a_deleted_contacts_code_is_given_nothing_back() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, _) = pair(&alice, &bob).await;
+    let bob_code = contact_named(&alice, "Bob").await.unwrap().invite_code;
+    shared_room(&alice, "d-g2", "s-g2", &[&bob_id]).await;
+    let (_, deleted) = delete_json(router(&alice), &format!("/api/contacts/{bob_id}")).await;
+    assert_eq!(deleted["success"], true);
+    let code = offer(&alice, None).await["data"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (_, offer_secret) = code.rsplit_once('#').unwrap();
+    let (_, paired) = post_json(
+        router(&alice),
+        "/api/contacts/pair",
+        serde_json::json!({
+            "from_invite_code": bob_code,
+            "offer_secret": offer_secret,
+            "reverse_secret": "cd".repeat(32),
+        }),
+    )
+    .await;
+    assert_eq!(paired["success"], true, "{paired}");
+    let redeemer = contact_named(&alice, "Bob").await.unwrap().id;
+    let not_given = |label: &'static str| {
+        let (alice, redeemer) = (alice.clone(), redeemer.clone());
+        async move {
+            let offered = get_json(router(&alice), "/api/contacts/former-rooms")
+                .await
+                .1;
+            assert_eq!(offered["data"], serde_json::json!([]), "{label}: {offered}");
+            let (_, given) = post_json(
+                router(&alice),
+                &format!("/api/contacts/{redeemer}/give-back"),
+                serde_json::json!({}),
+            )
+            .await;
+            assert_eq!(
+                given["error_code"], "give_back_unproven",
+                "{label}: {given}"
+            );
+            let detail = get_json(router(&alice), "/api/discussions/d-g2").await.1;
+            assert!(
+                !detail["data"]["shared_with"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m == redeemer.as_str()),
+                "{label}: {detail}"
+            );
+        }
+    };
+    not_given("before any dial").await;
+    // Bob's Kronn still answers at that address, with the former pairing.
+    let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    tokio::time::sleep(3 * SECOND).await;
+    dialer.abort();
+    not_given("after a dial the address refused").await;
+}
+
+/// Review round 3c (item 5, R2-O1) — a message of a shared discussion written
+/// before Kronn recorded origins is listed as such, so no edit is offered, and
+/// the server's refusal carries its code.
+#[tokio::test]
+async fn kt2369_a_message_of_unknown_origin_is_listed_and_its_edit_refused_with_a_code() {
+    let state = test_state();
+    shared_room(&state, "d-o1", "s-o1", &["c-x"]).await;
+    let id = type_message(&state, "d-o1", "written before the upgrade").await;
+    let mid = id.clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE messages SET origin_contact_id = 'unknown-origin' WHERE id = ?1",
+                [&mid],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let detail = get_json(router(&state), "/api/discussions/d-o1").await.1;
+    assert_eq!(detail["data"]["unknown_origin"], serde_json::json!([id]));
+    let (_, revised) = post_json(
+        router(&state),
+        "/api/discussions/d-o1/messages/revise",
+        serde_json::json!({
+            "message_id": id,
+            "content": "edited",
+            "expected_revision": "r0",
+            "idempotency_key": uuid::Uuid::new_v4().to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(revised["success"], false, "{revised}");
+    assert_eq!(revised["error_code"], "message_origin_unknown", "{revised}");
+    assert_eq!(
+        message_content(&state, &id).await,
+        "written before the upgrade"
+    );
+}
+
+/// Review round 3b (items 2 and 5) — what a peer sends is stored as its
+/// contact's message and re-broadcast as stored: under the stored name and
+/// code, never as this side's agent (a plan action in it proposes nothing),
+/// and only under an id this side never used and that is none of Kronn's own.
+#[tokio::test]
+async fn kt2369_a_peers_message_is_stored_and_re_broadcast_as_a_contacts() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-peer", "s-peer", &[&member]).await;
+    let mine = type_message(&state, "d-peer", "written here").await;
+    let mut bus = state.ws_broadcast.subscribe();
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    let fence =
+        "```kronn-plan-action\n{\"action\":\"create_many\",\"tasks\":[{\"title\":\"A\"}]}\n```";
+    let long_id = "m".repeat(129);
+    for (id, content) in [
+        ("m-plan", fence),
+        (mine.as_str(), "overwritten by a peer"),
+        ("kronn-notice-1", "under a reserved id"),
+        (long_id.as_str(), "under an id too long"),
+        ("m with spaces", "under an id out of shape"),
+    ] {
+        send_frame(
+            &mut peer,
+            serde_json::json!({
+                "type": "chat_message",
+                "shared_discussion_id": "s-peer",
+                "message_id": id,
+                "from_pseudo": "Owner of this Kronn",
+                "from_avatar_email": null,
+                "from_invite_code": "kronn:Owner@127.0.0.1:1",
+                "content": content,
+                "timestamp": chrono::Utc::now().timestamp_millis(),
+                "role": "Agent",
+                "agent_type": "Codex",
+            }),
+        )
+        .await;
+    }
+    let frame = tokio::time::timeout(5 * SECOND, async {
+        loop {
+            match bus.recv().await {
+                Ok(msg) => {
+                    let frame = serde_json::to_value(&msg).unwrap();
+                    if frame["type"] == "chat_message" && frame["message_id"] == "m-plan" {
+                        return frame;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(e) => panic!("{e}"),
+            }
+        }
+    })
+    .await
+    .expect("the peer's message is re-broadcast");
+    assert_eq!(frame["from_pseudo"], "TestPeer", "{frame}");
+    assert_eq!(frame["from_invite_code"], TEST_PEER_CODE, "{frame}");
+    assert_eq!(frame["agent_type"], "Codex", "{frame}");
+    tokio::time::sleep(SECOND / 2).await;
+    assert_eq!(message_content(&state, &mine).await, "written here");
+    let (stored, proposals) = state
+        .db
+        .with_conn(|conn| {
+            let stored = conn
+                .prepare("SELECT id FROM messages WHERE discussion_id = 'd-peer' ORDER BY id")?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let proposals: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM planning_proposals WHERE discussion_id = 'd-peer'",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok((stored, proposals))
+        })
+        .await
+        .unwrap();
+    assert_eq!(proposals, 0, "a peer's message proposed a plan action here");
+    let mut expected = vec!["m-plan".to_string(), mine.clone()];
+    expected.sort();
+    assert_eq!(
+        stored, expected,
+        "a message under a reserved or malformed id was stored"
+    );
+}
+
+/// Review round 3b (item 7b) — an older Kronn is told to update whether P2P is
+/// on or off here: the answer says nothing of this side's setting.
+#[tokio::test]
+async fn kt2369_an_older_peer_is_told_to_update_whatever_the_p2p_setting() {
+    for on in [false, true] {
+        let state = test_state();
+        if on {
+            enable_p2p(&state).await;
+        }
+        let secret = "ab".repeat(32);
+        for (route, body) in [
+            (
+                "/api/disc/claim-by-token",
+                serde_json::json!({ "token": "t", "from_invite_code": "kronn:Old@127.0.0.1:1", "secret": secret }),
+            ),
+            (
+                "/api/disc/fetch-file",
+                serde_json::json!({ "file_id": "f", "from_invite_code": "kronn:Old@127.0.0.1:1", "secret": secret }),
+            ),
+        ] {
+            let (_, answer) = post_json(router(&state), route, body).await;
+            assert_eq!(
+                answer["error"],
+                kronn::api::ws::WS_OUTDATED_REASON,
+                "P2P {on}, {route}: {answer}"
+            );
+        }
+    }
+}
+
+/// KT-2369 (owner decision, review round 3b item 6) — a plain kronn: code that
+/// names another machine is refused with its address and the way out, and
+/// nothing is stored; so is a code this side would be dialled back at in
+/// plain on the network.
+#[tokio::test]
+async fn kt2369_a_plain_address_on_the_network_is_refused() {
+    let (alice, alice_addr) = instance("Alice", true).await;
+    let added = add_code(
+        &alice,
+        &format!("kronn:Bob@192.168.1.9:3140#{}", "ab".repeat(32)),
+    )
+    .await;
+    assert_eq!(added["error_code"], "contact_plain_address", "{added}");
+    assert_eq!(added["error_params"]["address"], "192.168.1.9:3140");
+    assert!(
+        added["error"].as_str().unwrap().contains("kronns:"),
+        "{added}"
+    );
+    assert!(contact_named(&alice, "Bob").await.is_none());
+
+    let (bob, _) = instance("Bob", true).await;
+    let code = offer(&bob, None).await["data"].as_str().unwrap().to_owned();
+    alice.config.write().await.server.domain = Some("192.168.1.8".into());
+    let added = add_code(&alice, &code).await;
+    assert_eq!(added["error_code"], "contact_plain_address", "{added}");
+    assert_eq!(
+        added["error_params"]["address"],
+        format!("192.168.1.8:{}", alice_addr.port())
+    );
+    assert!(contact_named(&alice, "Bob").await.is_none());
+}
+
+/// KT-2369 (owner decision, review round 3b item 6) — with
+/// `KRONN_ALLOW_PLAIN_CONTACTS=1` a plain address on the network passes that
+/// check, and the contact list says its messages travel in clear.
+#[tokio::test]
+async fn kt2369_the_insecure_lan_opt_in_lets_a_plain_address_through_and_says_so() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_the_insecure_lan_opt_in_lets_a_plain_address_through_and_says_so",
+    ) {
+        return;
+    }
+    kronn::core::child_env::set_var("KRONN_ALLOW_INSECURE_LAN", "1");
+    kronn::core::child_env::set_var("KRONN_ALLOW_PLAIN_CONTACTS", "0");
+    assert!(!kronn::db::contacts::insecure_lan_allowed());
+    kronn::core::child_env::set_var("KRONN_ALLOW_INSECURE_LAN", "0");
+    kronn::core::child_env::set_var("KRONN_ALLOW_PLAIN_CONTACTS", "1");
+    let (alice, _) = instance("Alice", true).await;
+    // Nothing answers there: refused as unreachable, past the plain check.
+    let added = add_code(&alice, &format!("kronn:Bob@0.0.0.0:1#{}", "ab".repeat(32))).await;
+    assert_eq!(added["error_code"], "contact_peer_unreachable", "{added}");
+    let (bob, _) = instance("Bob", true).await;
+    pair(&alice, &bob).await;
+    let bob_id = contact_named(&alice, "Bob").await.unwrap().id;
+    move_contact(&alice, &bob_id, "192.168.1.9:3140".parse().unwrap()).await;
+    let listed = get_json(router(&alice), "/api/contacts").await.1;
+    let bob = listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == bob_id.as_str())
+        .cloned()
+        .unwrap();
+    assert_eq!(bob["transport"], "plain_allowed", "{bob}");
+}
+
+/// KT-2401 — a discussion hosted here and shared with `member` that has not
+/// reached it yet, last changed at `updated_at`.
+async fn pending_room(state: &AppState, id: &str, title: &str, member: &str, updated_at: &str) {
+    let (id, title, member, at) = (
+        id.to_owned(),
+        title.to_owned(),
+        member.to_owned(),
+        updated_at.to_owned(),
+    );
+    state
+        .db
+        .with_conn(move |conn| {
+            let members = serde_json::to_string(&[&member])?;
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, participants_json,
+                 created_at, updated_at, message_count, workspace_mode, no_agent,
+                 shared_id, shared_with_json, share_pending_json)
+                 VALUES (?1, ?2, 'ClaudeCode', 'fr', '[]', ?3, ?3, 0, 'Direct', 1, ?4, ?5, ?5)",
+                rusqlite::params![id, title, at, format!("s-{id}"), members],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// Whether message `message_id` is stored here within `wait`.
+async fn stored_within(state: &AppState, message_id: &str, wait: std::time::Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let id = message_id.to_owned();
+        let held = state
+            .db
+            .with_conn(move |conn| kronn::db::discussions::message_id_known(conn, &id))
+            .await
+            .unwrap();
+        if held || tokio::time::Instant::now() >= deadline {
+            return held;
+        }
+        tokio::time::sleep(SECOND / 10).await;
+    }
+}
+
+/// Review round 4 (finding 1) — the shares that waited for a contact are
+/// written by the socket's send half, each checked right before it goes out: a
+/// contact that stops reading never holds the receive half, and a share taken
+/// back meanwhile is never sent.
+#[tokio::test]
+async fn kt2401_waiting_shares_never_hold_the_socket_and_none_outlives_its_unshare() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-live", "s-live", &[&member]).await;
+    // Far more than the socket buffers hold: the first ones fill them.
+    let big = "x".repeat(1 << 20);
+    for i in 0..24 {
+        pending_room(
+            &state,
+            &format!("d-big-{i:02}"),
+            &format!("{i} {big}"),
+            &member,
+            &format!("2026-01-01T00:00:{i:02}+00:00"),
+        )
+        .await;
+    }
+    for i in 0..3 {
+        pending_room(
+            &state,
+            &format!("d-late-{i}"),
+            "Taken back",
+            &member,
+            &format!("2026-01-01T00:01:{i:02}+00:00"),
+        )
+        .await;
+    }
+    let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
+    // The contact reads nothing for a while.
+    tokio::time::sleep(2 * SECOND).await;
+    for i in 0..3 {
+        let (_, removed) = delete_json(
+            router(&state),
+            &format!("/api/discussions/d-late-{i}/share/{member}"),
+        )
+        .await;
+        assert_eq!(removed["success"], true, "{removed}");
+    }
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "chat_message",
+            "shared_discussion_id": "s-live",
+            "message_id": "m-while-stalled",
+            "from_pseudo": "TestPeer",
+            "from_avatar_email": null,
+            "from_invite_code": TEST_PEER_CODE,
+            "content": "sent while not reading",
+            "timestamp": chrono::Utc::now().timestamp_millis(),
+        }),
+    )
+    .await;
+    let stored = stored_within(&state, "m-while-stalled", 5 * SECOND).await;
+    let mut received = Vec::new();
+    while let Some(frame) = next_frame_of_type(&mut rx, "discussion_invite", 5 * SECOND).await {
+        received.push(frame["shared_discussion_id"].as_str().unwrap().to_owned());
+    }
+    assert!(
+        stored,
+        "a contact that stopped reading held the receive half"
+    );
+    assert!(!received.is_empty(), "no waiting share reached the contact");
+    let leaked: Vec<_> = received
+        .iter()
+        .filter(|s| s.starts_with("s-d-late-"))
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "shares taken back before they were sent reached the contact: {leaked:?}"
+    );
+}
+
+/// Review round 4 (finding 2) — a deleted contact leaves no share waiting for
+/// it.
+#[tokio::test]
+async fn kt2401_a_deleted_contact_leaves_no_share_waiting() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, _) = pair(&alice, &bob).await;
+    share_new_room(&alice, "d-gone", &bob_id).await;
+    assert_eq!(
+        share_pending(&alice, "d-gone").await,
+        serde_json::json!([bob_id])
+    );
+    let (_, deleted) = delete_json(router(&alice), &format!("/api/contacts/{bob_id}")).await;
+    assert_eq!(deleted["success"], true, "{deleted}");
+    assert_eq!(
+        share_pending(&alice, "d-gone").await,
+        serde_json::json!([]),
+        "a deleted contact still has a share waiting for it"
+    );
+}
+
+/// Review round 4 (finding 2) — the shares waiting for one contact are
+/// bounded: past the bound, the oldest stops waiting.
+#[tokio::test]
+async fn kt2401_the_shares_waiting_for_a_contact_are_bounded() {
+    let state = test_state();
+    let member = test_contact_id(TEST_PEER_CODE);
+    let total = 130;
+    for i in 0..total {
+        pending_room(
+            &state,
+            &format!("d-many-{i:03}"),
+            "Many",
+            &member,
+            &format!("2026-01-01T00:{:02}:{:02}+00:00", i / 60, i % 60),
+        )
+        .await;
+    }
+    let m = member.clone();
+    let (waiting, newest_waits) = state
+        .db
+        .with_conn(move |conn| {
+            // One more share: the bound applies.
+            conn.execute(
+                "UPDATE discussions SET share_pending_json = '[]', updated_at = '2026-01-02T00:00:00+00:00'
+                 WHERE id = 'd-many-129'",
+                [],
+            )?;
+            kronn::db::discussions::update_share_pending(conn, "d-many-129", std::slice::from_ref(&m), &[])?;
+            let waiting = kronn::db::discussions::pending_shares_for(conn, &m)?;
+            let newest = waiting.iter().any(|(sid, _)| sid == "s-d-many-129");
+            Ok((waiting.len(), newest))
+        })
+        .await
+        .unwrap();
+    assert!(waiting <= 100, "{waiting} shares wait for one contact");
+    assert!(newest_waits, "the newest share was dropped");
+}
+
+/// Review round 4 (finding 4) — a refusal answered at a contact's address
+/// without its proof is no answer: the join reads as no contact holding the
+/// room, never as « not shared with you ».
+#[tokio::test]
+async fn kt2369_an_unproved_refusal_counts_as_no_answer() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    shared_room(&alice, "d-r4", "s-r4", &[&bob_id]).await;
+    let token = join_code(&alice, "d-r4").await;
+    let app = Router::new().route(
+        "/api/disc/claim-by-token",
+        axum::routing::post(|| async {
+            axum::Json(serde_json::json!({
+                "success": false,
+                "error_code": "room_not_shared",
+                "error": "not shared",
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    move_contact(&bob, &alice_id, addr).await;
+    let joined = peer_join(&bob, &token, "s-r4-join").await;
+    assert_eq!(joined["success"], false, "{joined}");
+    assert_ne!(
+        joined["error_code"], "room_not_shared",
+        "an unproved refusal was taken for the host's: {joined}"
+    );
+}
+
+/// What `tracing` writes on this thread while the guard lives.
+fn capture_logs() -> (
+    tracing::subscriber::DefaultGuard,
+    std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+) {
+    #[derive(Clone)]
+    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Sink {
+        type Writer = Sink;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+    let buffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(Sink(buffer.clone()))
+        .finish();
+    (tracing::subscriber::set_default(subscriber), buffer)
+}
+
+/// KT-2409 — a peer's message this side fails to save is logged with its room
+/// and id (never its text), answered with a refusal its sender shows, and never
+/// re-broadcast.
+#[tokio::test]
+async fn kt2409_a_peer_message_that_cannot_be_saved_is_logged_and_refused() {
+    let (_guard, logs) = capture_logs();
+    let state = test_state();
+    enable_p2p(&state).await;
+    insert_test_contact(&state, TEST_PEER_CODE, "accepted").await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-full", "s-full", &[&member]).await;
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "CREATE TEMP TRIGGER kt2409_refuse BEFORE INSERT ON main.messages
+                 BEGIN SELECT RAISE(ABORT, 'forced failure'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut bus = state.ws_broadcast.subscribe();
+    let frame: WsMessage = serde_json::from_value(serde_json::json!({
+        "type": "chat_message",
+        "shared_discussion_id": "s-full",
+        "message_id": "m-lost",
+        "from_pseudo": "TestPeer",
+        "from_avatar_email": null,
+        "from_invite_code": TEST_PEER_CODE,
+        "content": "words that stay private",
+        "timestamp": chrono::Utc::now().timestamp_millis(),
+    }))
+    .unwrap();
+    let ingest = kronn::api::ws::ingest_relayable_frame(
+        &state,
+        &frame,
+        &kronn::api::ws::PeerAuth::ContactId(member.clone()),
+    )
+    .await;
+    assert_eq!(ingest, kronn::api::ws::Ingest::Refused, "{ingest:?}");
+    assert!(
+        kronn::api::ws::delivery_refusal(&frame).is_some(),
+        "the sender is answered with a refusal"
+    );
+    assert!(
+        bus.try_recv().is_err(),
+        "a message that was not saved was broadcast"
+    );
+    assert!(!stored_within(&state, "m-lost", SECOND / 10).await);
+    let logs = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    let line = logs
+        .lines()
+        .find(|line| line.contains("WARN") && line.contains("m-lost"))
+        .unwrap_or_else(|| panic!("no WARN names the message: {logs}"));
+    assert!(line.contains("s-full"), "the WARN names no room: {line}");
+    assert!(
+        !logs.contains("words that stay private"),
+        "the log carries the message's text: {logs}"
+    );
+}
+
+/// `POST /api/contacts/{id}/chat` on `state`: the discussion it opens.
+async fn open_chat(state: &AppState, contact_id: &str) -> String {
+    let (_, chat) = post_json(
+        router(state),
+        &format!("/api/contacts/{contact_id}/chat"),
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(chat["success"], true, "{chat}");
+    chat["data"].as_str().unwrap().to_owned()
+}
+
+/// KT-2410 — « Chat » opens the one-to-one chat with a contact, whichever side
+/// created it, or a new one: never a group room shared with that contact, nor
+/// a room that contact hosts.
+#[tokio::test]
+async fn kt2410_chat_opens_the_one_to_one_chat_never_a_group_or_a_contacts_room() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (bob_id, alice_id) = pair(&alice, &bob).await;
+    // Listed before any chat: a group room shared with Bob, and a room Bob hosts.
+    shared_room(&alice, "d-group", "s-group", &[&bob_id, "c-carol"]).await;
+    let host = bob_id.clone();
+    let bobs_room = alice
+        .db
+        .with_conn(move |conn| {
+            kronn::db::discussions::ensure_mirror_with_host(
+                conn,
+                "s-bobs",
+                "Bob's room",
+                "Bob",
+                &host,
+                false,
+                &kronn::db::discussions::MirrorSettings::default(),
+            )
+        })
+        .await
+        .unwrap();
+    let chat = open_chat(&alice, &bob_id).await;
+    assert!(
+        chat != "d-group" && chat != bobs_room,
+        "« Chat » opened a room that is not the one-to-one chat"
+    );
+    assert_eq!(
+        open_chat(&alice, &bob_id).await,
+        chat,
+        "« Chat » made a second chat instead of opening the first"
+    );
+
+    // Bob receives the chat Alice created; his « Chat » opens that one.
+    let shared_id = alice
+        .db
+        .with_conn({
+            let chat = chat.clone();
+            move |conn| {
+                Ok(kronn::db::discussions::get_discussion(conn, &chat)?
+                    .unwrap()
+                    .shared_id
+                    .unwrap())
+            }
+        })
+        .await
+        .unwrap();
+    let dialer = tokio::spawn(kronn::core::ws_client::run(bob.clone()));
+    let reached = receives_room(&bob, &shared_id).await;
+    dialer.abort();
+    assert!(reached, "Alice's chat never reached Bob");
+    assert_eq!(
+        Some(open_chat(&bob, &alice_id).await),
+        discussion_of(&bob, &shared_id).await,
+        "Bob's « Chat » did not open the chat Alice created"
+    );
+}

@@ -7,13 +7,15 @@ import {
   PanelsTopLeft, RotateCcw, Save, Star, Table2, Trash2, Upload, Workflow, X,
 } from 'lucide-react';
 import type {
-  LivePage, LivePageDatasetUsage, LivePageDetail, LivePageDiscussionLink, LivePagePublication,
+  LivePage, LivePageDatasetKind, LivePageDatasetUsage, LivePageDetail, LivePageDiscussionLink, LivePagePublication,
   LivePageRevision, LivePageRevisionSummary, LivePageWorkflowLink, Project, StepArtifactFolder, StepArtifactLink,
 } from '../types/generated';
 import { artifactRowLabel, folderLabel, visibleRunFolders } from '../lib/stepArtifacts';
 import { docs as docsApi, pages as pagesApi, workflows as workflowsApi } from '../lib/api';
 import { datasetRecords, recordsToRows } from '../lib/live-page-csv';
-import { formatBytes, pageHtmlWeight } from '../lib/live-page-weight';
+import { pageHtmlWeight } from '../lib/live-page-weight';
+import { useFormatBytes } from '../hooks/useFormatBytes';
+import { runStatusLabel } from '../lib/automationLabels';
 import { replayQueue } from '../lib/live-page-replay';
 import { HtmlWeightBadge } from '../components/HtmlWeightBadge';
 import { DatasetWeightBadge } from '../components/DatasetWeightBadge';
@@ -47,6 +49,7 @@ import { LivePageDatasetControls, LivePageDatasetUsageLine } from '../components
 import { RunStatusCard } from '../components/RunStatusCard';
 import { LivePageActionOverlay } from '../components/LivePageActionOverlay';
 import { LivePageTrustedActions } from '../components/LivePageTrustedActions';
+import { DisabledWorkflowsReview } from '../components/workflows/DisabledWorkflowsReview';
 import { LivePageResources } from '../components/LivePageResources';
 import { DefaultTodoOffer } from '../components/DefaultTodoOffer';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
@@ -58,7 +61,7 @@ import { CollectionShell, type CollectionSectionsContext } from '../components/C
 import type { CollectionRowModel } from '../components/CollectionRow';
 import type { CollectionSection } from '../components/CollectionSection';
 import { useToast } from '../hooks/useToast';
-import { getProjectGroup } from '../lib/constants';
+import { getProjectGroup, SMART_SECTIONS_MIN_ITEMS } from '../lib/constants';
 import { HtmlCodeEditor, HtmlRevisionDiff } from '../components/HtmlCodeEditor';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
@@ -87,6 +90,7 @@ import {
 } from '../lib/live-page-navigation';
 import '../components/DiscussionToolPanel.css';
 import './DiscussionsPage.css';
+import { configRefusalText, runFailureText, workflowLaunchRefusal } from '../lib/agentLaunch';
 import './PagesPage.css';
 
 type ArtifactPanelTab = 'sync' | 'details';
@@ -102,7 +106,8 @@ interface PageNavigationPreference {
 // The last launch of a linked workflow, from this tab: what the side panel
 // shows per workflow, so "run all" reports each one on its own.
 interface WorkflowRun {
-  state: 'running' | 'success' | 'error';
+  /** `lost`: the connection broke, not the run (KT-2386). */
+  state: 'running' | 'success' | 'error' | 'lost';
   message?: string;
   card: RunStatusCardModel;
 }
@@ -115,6 +120,12 @@ interface HtmlConflict {
 }
 
 /** The revision a refused HTML save says the Page has now, when the answer names one. */
+const DATASET_KIND_KEYS: Record<LivePageDatasetKind, string> = {
+  snapshot: 'pages.datasetKind.snapshot',
+  time_series: 'pages.datasetKind.timeSeries',
+  collection: 'pages.datasetKind.collection',
+};
+
 function conflictingRevision(refusal: ApiRequestError): string | null {
   const named = (refusal.body as { current_revision_id?: unknown } | undefined)?.current_revision_id;
   return typeof named === 'string' ? named : null;
@@ -225,6 +236,7 @@ export function PagesPage({
   onNavigateDiscussion,
 }: PagesPageProps) {
   const { locale, t, tp } = useT();
+  const formatBytes = useFormatBytes();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const isMobile = useIsMobile();
   const [initialPageNavigation] = useState(readPageNavigation);
@@ -236,7 +248,7 @@ export function PagesPage({
   );
   const [detail, setDetail] = useState<LivePageDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:pages:sidebarCollapsed', isMobile);
+  const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:pages:sidebarCollapsed', isMobile, selectedId);
   const [error, setError] = useState<string | null>(null);
   const [linkedWorkflows, setLinkedWorkflows] = useState<LivePageWorkflowLink[]>([]);
   const [recentPublications, setRecentPublications] = useState<LivePagePublication[]>([]);
@@ -292,7 +304,8 @@ export function PagesPage({
   const closeImport = useCallback(() => setImportOpen(false), []);
   const openImport = useCallback(() => setImportOpen(true), []);
   const artifactExportInFlight = useRef(false);
-  type ArtifactExportFile = { pageId: string; filename: string; blob: Blob };
+  const { toast, ToastContainer } = useToast();
+  type ArtifactExportFile = { pageId: string; title: string; filename: string; blob: Blob };
   const [pendingArtifactExport, setPendingArtifactExport] = useState<(ArtifactExportFile & { cited: CitedObject[]; excluded: string[] }) | null>(null);
   const [pendingArtifactBusy, setPendingArtifactBusy] = useState(false);
   const [pendingArtifactError, setPendingArtifactError] = useState<string | null>(null);
@@ -305,8 +318,10 @@ export function PagesPage({
     setPendingArtifactError(null);
     setPendingArtifactExport(null);
   };
-  const finishArtifactExport = async ({ pageId, filename, blob }: ArtifactExportFile) => {
+  const finishArtifactExport = async ({ pageId, title, filename, blob }: ArtifactExportFile) => {
     triggerDownload(filename, blob);
+    // KT-2324 — the download says it happened, as a workflow export does.
+    toast(t('pages.exportDone', title), 'success');
     const notice = await exportRedactionNotice(blob, t, tp);
     if (notice) setExportNotice({ pageId, text: notice });
   };
@@ -319,7 +334,7 @@ export function PagesPage({
       const bundle = await pagesApi.exportArtifact(detail.id);
       if (request !== artifactRebuild.current) return;
       const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
-      const pending = { pageId: detail.id, filename: `${detail.slug}.kronn-artifact.json`, blob };
+      const pending = { pageId: detail.id, title: detail.title, filename: `${detail.slug}.kronn-artifact.json`, blob };
       setError(null);
       // What the steps cite by id is summed up before the file leaves.
       const cited = citedIn(bundle);
@@ -346,6 +361,7 @@ export function PagesPage({
     moveAnchor: movePageActionAnchor,
     handleChanged: handlePageActionChanged,
     reload: reloadPageActions,
+    actions: pageOffers,
   } = useLivePageActions(() => setError(t('disc.action.unavailablePageAction')));
   const [bridgeChannel] = useState(channelId);
   const selectedIdRef = useRef(selectedId);
@@ -576,11 +592,19 @@ export function PagesPage({
           patchWorkflowRun(workflow.id, run => ({
             ...run,
             state: success ? 'success' : 'error',
-            message: success ? t('pages.workflowRunSuccess') : t('pages.workflowRunFailed', result.status),
+            message: success ? t('pages.workflowRunSuccess') : t('pages.workflowRunFailed', runStatusLabel(t, result.status)),
           }));
           reloadLaunchPage();
         },
-        message => {
+        (error, refusal, lost) => {
+          if (lost) {
+            // The connection broke, not the run: never shown as failed; the message says if Kronn confirmed it.
+            patchWorkflowRun(workflow.id, run => ({ ...run, state: 'lost', message: error }));
+            reloadLaunchPage();
+            return;
+          }
+          const message = workflowLaunchRefusal(t, error) ?? configRefusalText(t, refusal?.code, refusal?.params)
+            ?? runFailureText(t, error) ?? error;
           patchWorkflowRun(workflow.id, run => ({
             state: 'error',
             message,
@@ -599,6 +623,19 @@ export function PagesPage({
       workflowLocksRef.current.delete(workflow.id);
     }
   }, [loadDetail, patchWorkflowRun, t]);
+
+  // KT-2324 — the workflows an Artifact runs: those that publish to it and those its actions launch.
+  const pageWorkflowIds = useMemo(() => [...new Set([
+    ...linkedWorkflows.map(workflow => workflow.id),
+    ...pageOffers.filter(action => action.kind === 'workflow').map(action => action.target_id),
+  ])], [linkedWorkflows, pageOffers]);
+  // Once enabled, the Page's buttons and approvals read the workflows again.
+  const refreshPageWorkflows = (pageId: string) => {
+    void reloadPageActionTrusts();
+    void pagesApi.workflows(pageId)
+      .then(links => { if (selectedIdRef.current === pageId) setLinkedWorkflows(links); })
+      .catch(() => { /* the next reload of the Page reads them */ });
+  };
 
   // What the button label counts and what a click replays: one definition
   // (`replayQueue`), so the count never promises a run the click skips.
@@ -755,9 +792,14 @@ export function PagesPage({
   }, [bridgeChannel, detail, t]);
 
   const selectedDataset = detail?.datasets.find(dataset => dataset.id === selectedDatasetId) ?? null;
-  const selectedDatasetRecords = useMemo(
+  const selectedDatasetAllRecords = useMemo(
     () => selectedDataset ? datasetRecords(selectedDataset) : [],
     [selectedDataset],
+  );
+  // A board's column markers (`sentinel: true`) are the page's bookkeeping, not its data.
+  const selectedDatasetRecords = useMemo(
+    () => selectedDatasetAllRecords.filter(record => record.sentinel !== true),
+    [selectedDatasetAllRecords],
   );
 
   const exportDatasetCsv = useCallback(async () => {
@@ -938,7 +980,6 @@ export function PagesPage({
   }, []);
 
   // ─── The list: row data and sections, the shell draws them (KT-1893) ───
-  const { toast, ToastContainer } = useToast();
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
   const getPageId = useCallback((page: LivePage) => page.id, []);
   const getPagePath = useCallback((page: LivePage) => livePagePath(page.id), []);
@@ -1023,7 +1064,9 @@ export function PagesPage({
     const visibleIds = new Set(visibleItems.map(page => page.id));
     const folders = selectionMode ? [] : visibleRunFolders(runFolders, pagesById, page => visibleIds.has(page.id));
     const loose = active.filter(page => selectionMode || !runFolderPageIds.has(page.id));
-    const recent = selectionMode ? [] : loose.filter(page => !page.pinned).sort(byMostRecentlyUpdated).slice(0, 10);
+    // As in Projects and Discussions: a recent section only on a large collection (KT-2335).
+    const smart = !selectionMode && pages.length >= SMART_SECTIONS_MIN_ITEMS;
+    const recent = !smart ? [] : loose.filter(page => !page.pinned).sort(byMostRecentlyUpdated).slice(0, 10);
     const archived = visibleItems.filter(page => page.archived);
     const toggle = (id: string) => () => toggleSection(id);
 
@@ -1502,6 +1545,13 @@ export function PagesPage({
               }}
             />
             <div className="live-pages-relations">
+              {/* KT-2324 — an imported Artifact's workflows arrive disabled: said before any action fails. */}
+              <DisabledWorkflowsReview
+                key={detail.id}
+                workflowIds={pageWorkflowIds}
+                banner={count => tp('pages.disabledWorkflows.banner', count)}
+                onEnabled={() => refreshPageWorkflows(detail.id)}
+              />
               <LivePageTrustedActions trusts={pageActionTrusts} onChanged={reloadPageActionTrusts} />
               <LivePageResources pageId={detail.id} onNavigateWorkflow={onNavigateWorkflow ? workflowId => onNavigateWorkflow(workflowId) : undefined} />
               {linkedDiscussions.length > 0 && (
@@ -1536,9 +1586,9 @@ export function PagesPage({
                         <option key={dataset.id} value={dataset.id}>{dataset.name} · {formatBytes(dataset.data_size_bytes)}</option>
                       ))}
                     </select>
-                    <span>{selectedDataset.kind}</span>
+                    <span>{t(DATASET_KIND_KEYS[selectedDataset.kind])}</span>
                   </div>
-                  <div>
+                  <div className="live-pages-dataset-actions">
                     <button type="button" onClick={() => void exportDatasetCsv()} disabled={datasetExportBusy || selectedDatasetRecords.length === 0}><Table2 size={13} />CSV</button>
                     <button type="button" onClick={exportDatasetJson}><Braces size={13} />JSON</button>
                     <button type="button" onClick={() => setSelectedDatasetId(null)} aria-label={t('pages.closeDataset')}><X size={13} /></button>
@@ -1552,7 +1602,9 @@ export function PagesPage({
                     </table>
                     {selectedDatasetRecords.length > 100 && <small>{t('pages.datasetPreviewLimit', selectedDatasetRecords.length)}</small>}
                   </div>
-                ) : <pre>{JSON.stringify(selectedDataset.current, null, 2)}</pre>}
+                ) : selectedDatasetAllRecords.length > 0
+                  ? <p className="live-pages-dataset-empty">{t('pages.datasetNoRows')}</p>
+                  : <pre>{JSON.stringify(selectedDataset.current, null, 2)}</pre>}
                 <LivePageDatasetUsageLine dataset={selectedDataset} usage={datasetUsage.find(item => item.name === selectedDataset.name)} />
                 <LivePageDatasetControls
                   key={`${selectedDataset.id}:${selectedDataset.max_points}:${selectedDataset.max_age_days ?? ''}`}
@@ -1694,11 +1746,11 @@ export function PagesPage({
           tabTestIdPrefix="live-page-panel-tab-"
           panels={{
             details: {
-              label: t('pages.headerDetails'),
+              label: t('pages.panelRail.info'),
               icon: <Info size={18} />,
               render: () => (
             <div className="disc-tool-panel-body live-pages-details-body">
-              <section className="live-pages-details-section" aria-label={t('pages.headerDetails')}>
+              <section className="live-pages-details-section" aria-label={t('pages.panelRail.info')}>
                 <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
                 <div className="live-pages-revision">
                   <Activity size={13} /> {t('pages.revisionSummary', detail.data_revision, detail.revision.revision)}
@@ -1716,8 +1768,7 @@ export function PagesPage({
               ),
             },
             sync: {
-              label: t('pages.panelRail.sync'),
-              description: t('pages.syncAction'),
+              label: t('pages.linkedWorkflows'),
               icon: <History size={18} />,
               render: () => (
           <div className="disc-tool-panel-body live-pages-sync-body">
@@ -1791,7 +1842,7 @@ export function PagesPage({
                             >
                               {run.state === 'success'
                                 ? <CheckCircle2 size={11} aria-hidden="true" />
-                                : <X size={11} aria-hidden="true" />}
+                                : run.state === 'error' && <X size={11} aria-hidden="true" />}
                               {run.message}
                             </small>
                           ) : run ? (

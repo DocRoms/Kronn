@@ -222,11 +222,11 @@ const ROUTES: PageRoute[] = [
         },
       },
       {
-        // QuickPromptForm.tsx — "Nouveau prompt" (qp.new) in that dialog.
+        // QuickPromptForm.tsx — "Nouveau Quick Prompt" (qp.new) in that dialog.
         name: 'quick prompt form', kind: ['form'],
         open: async page => {
           await page.locator('[data-tour-id="automation-actions"]').click();
-          await page.locator('.automation-action-modal').getByRole('button', { name: 'Nouveau prompt' }).click();
+          await page.locator('.automation-action-modal').getByRole('button', { name: 'Nouveau Quick Prompt' }).click();
           return opened(page, '.qp-form');
         },
       },

@@ -40,7 +40,7 @@ override changes the plumbing, not the process model.
 ### Bounded host check — September 8, 2026
 
 The native commands above match the compiled dispatch table.
-[src: file: backend/src/acp.rs:248-255#native_acp_command]
+[src: file: backend/src/acp.rs:237#native_acp_command]
 These checks inspect help/version metadata, not authentication, negotiated
 capabilities, provider availability or successful prompts.
 
@@ -91,11 +91,14 @@ first turn; history-tool discovery remains deferred until the third user
 message. This instruction contract does not imply a live provider validation
 or change session-resume and pricing limitations.
 [src: file: backend/src/api/disc_prompts.rs:1123-1153#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
-[src: file: backend/src/acp.rs:1693-1732#native_session_mcp_servers]
+[src: file: backend/src/acp.rs:1687#native_session_mcp_servers]
 
-The orchestration database must also read back every native provider name it
-writes. OpenCode launch, reload and idempotent replay are covered as one native
-execution, with no fallback to Custom; unknown provider strings remain errors.
+The database test for OpenCode covers identity persistence and idempotent
+replay below the launch checks. A native ACP session can coordinate tasks in a
+discussion. To assign a task to OpenCode, have its CLI join that discussion
+and select the exact session. Direct native ACP lacks the worker permission
+scope and delivery context, including in Full Access.
+[src: file: backend/src/agents/runner.rs:4209-4227#task_worker_route_policy]
 [src: file: backend/src/db/agent_dispatch.rs:204-218#agent_type_from_db]
 [src: file: backend/src/db/orchestration_tests.rs:4701-4734#opencode_worker_launch_reload_and_replay_keep_one_native_execution]
 
@@ -116,9 +119,9 @@ the same job.
   not qualify live model behavior or KT-577's long-lived Claude process.
   See [native ACP continuity](../gotchas/native-acp-resume-continuity.md) for the
   negotiated `session/resume` contract and exact proof boundaries.
-  [src: file: backend/src/agents/runner.rs:2872-2932#load_completed_checkpoint]
-  [src: file: backend/src/api/discussions/streaming.rs:3209-3340#resume_with_delta_if_possible]
-  [src: file: backend/src/api/discussions/streaming.rs:9980-10313#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
+  [src: file: backend/src/agents/runner.rs:2904#load_completed_checkpoint]
+  [src: file: backend/src/api/discussions/streaming.rs:3237#resume_with_delta_if_possible]
+  [src: file: backend/src/api/discussions/streaming.rs:10045#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 - **Kronn does not yet normalize ACP's optional session cost.** The current
   upstream v1 schema supports `usage_update.cost` as a cumulative amount with
   an explicit currency; this is not a per-turn USD price. Kronn's native ACP
@@ -127,7 +130,7 @@ the same job.
   reads Claude, Codex and Gemini logs. Missing cost therefore remains unknown,
   never free. This is an implementation limit, not a protocol prohibition.
   [ACP v1 UsageUpdate, checked 2026-09-08](https://agentclientprotocol.com/protocol/v1/schema#usageupdate)
-  [src: file: backend/src/acp.rs:1545-1579#usage_from_prompt_result]
+  [src: file: backend/src/acp.rs:1534#usage_from_prompt_result]
   [src: file: backend/src/acp/claude_adapter.rs:573-590#Cost]
 - **Statistics distinguish missing cost from a recorded zero.** Token-usage
   aggregates retain recorded amounts, fresh pricing estimates and unpriced
@@ -151,7 +154,7 @@ the same job.
   nor the worker permission scope. `task_worker_route_policy` decides this for
   worker preparation and for every launch route; an exact joined CLI session
   of the same agent stays eligible.
-  [src: file: backend/src/agents/runner.rs:4171-4189#task_worker_route_policy]
+  [src: file: backend/src/agents/runner.rs:4209#task_worker_route_policy]
   The direct Copilot worker preflight keeps a four-second deadline and awaits
   process collection on timeout. Its [timeout regression](../gotchas/copilot-preflight-timeout.md)
   uses controlled time and an owned child, not a startup PID-file race.
@@ -171,8 +174,8 @@ successful run. The runner tests exercise this path with a fake ACP transport
 for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
-[src: file: backend/src/agents/runner.rs:6858-6868#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:17385-17666#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:6888#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:17531#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2988-3525#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)
@@ -189,8 +192,8 @@ read; opening a selector additionally refreshes stale CLI targets in the
 background, preserving visible options and configuration. Claude's
 initialization-only SDK catalogue is independent of the ACP execution toggle.
 See [Claude discovery and freshness](../gotchas/claude-catalogue-discovery.md).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:272-273#useModelCatalogSnapshot]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:957-969#SearchableSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:289#useModelCatalogSnapshot]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:999#SearchableSelect]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-194#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-74#useModelCatalogSnapshot]
 [src: file: backend/src/core/model_catalog/mod.rs:420-430#discover_inner]
@@ -227,6 +230,6 @@ only on an actual target/tier change, distinguishes an absent connection from
 explicit null, and preserves historical message models. Isolated API tests
 cover this path, not provider inference or a new browser qualification.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
-[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1414-1422#currentConnectionId]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1423-1440#agentSettingsForSelection]
+[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1424#currentConnectionId]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1556#agentSettingsForSelection]
 [src: file: backend/tests/discussion_target_model.rs:98-219#changing_agent_clears_the_previous_explicit_model]

@@ -13,6 +13,7 @@
 // never waits on it, and anything it could not confirm reads as "not checked",
 // never as "up to date".
 
+import { OLLAMA_CONTEXT_FLOOR, OLLAMA_CONTEXT_OVERRIDE_MAX } from '../../lib/constants';
 import { useT } from '../../lib/I18nContext';
 import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { ollama as ollamaApi, config as configApi, modelCatalogApi, type OllamaPullProgress } from '../../lib/api';
@@ -59,8 +60,6 @@ interface PullState {
   error?: string;
 }
 
-const CONTEXT_FLOOR = 2_048;
-const CONTEXT_OVERRIDE_MAX = 1_048_576;
 /** The user's own fold of the download block; absent until they touch it. */
 const DOWNLOAD_FOLD_KEY = 'kronn:ollamaDownloadOpen';
 
@@ -282,7 +281,7 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
     const parsed = Number(raw);
     if (!reset && (
       raw === '' || !Number.isInteger(parsed)
-      || parsed < CONTEXT_FLOOR || parsed > CONTEXT_OVERRIDE_MAX
+      || parsed < OLLAMA_CONTEXT_FLOOR || parsed > OLLAMA_CONTEXT_OVERRIDE_MAX
     )) {
       setContextFeedback(prev => ({
         ...prev,
@@ -754,8 +753,8 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
                         <input
                           id={`ollama-context-${model.name}`}
                           type="number"
-                          min={CONTEXT_FLOOR}
-                          max={CONTEXT_OVERRIDE_MAX}
+                          min={OLLAMA_CONTEXT_FLOOR}
+                          max={OLLAMA_CONTEXT_OVERRIDE_MAX}
                           step={1024}
                           value={contextDrafts[model.name] ?? ''}
                           placeholder={t('ollama.contextAuto')}

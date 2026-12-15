@@ -322,9 +322,9 @@ fn unconfined_root(project: &ProjectInput, every_project: bool) -> Option<Access
             Some(root(project, RootMode::Read, Some(Reason::HooksPathIsRoot)))
         }
         ProjectKind::Own => Some(root(project, RootMode::Own, None)),
-        // A read grant stays read at every level, as `edit_access` says; Accès
-        // complet opens the projects the room did not open.
-        ProjectKind::Opened(ScopeAccess::Read | ScopeAccess::Plan) => {
+        // Full project reach supersedes the saved grant for this decision.
+        // An unconfined runtime alone (e.g. a migrated switch) does not.
+        ProjectKind::Opened(ScopeAccess::Read | ScopeAccess::Plan) if !every_project => {
             Some(root(project, RootMode::Read, Some(Reason::ReadOnlyGrant)))
         }
         ProjectKind::Opened(_) => Some(root(project, RootMode::Write, None)),
@@ -931,7 +931,7 @@ mod tests {
 
     // KT-2103 — Accès complet writes every project: a read grant does not narrow it.
     #[test]
-    fn full_access_keeps_a_read_grant_read_and_writes_the_projects_not_opened() {
+    fn full_access_writes_read_plan_and_unopened_projects() {
         let projects = everything();
         let mut checked = 0;
         for agent in &AGENTS {
@@ -943,7 +943,7 @@ mod tests {
                 checked += 1;
                 for name in ["read", "plan"] {
                     let id = format!("{name}-{:?}", CheckoutState::Openable);
-                    assert_eq!(mode_of(&access, &id), Some(RootMode::Read), "{agent:?}");
+                    assert_eq!(mode_of(&access, &id), Some(RootMode::Write), "{agent:?}");
                 }
                 assert_eq!(
                     mode_of(&access, "closed"),
@@ -1086,7 +1086,10 @@ mod tests {
                             if agent == AgentType::ClaudeCode && host.in_container && !full {
                                 continue;
                             }
-                            let decided = edit_access(&agent, unconfined, access, checkout);
+                            // RoomReach uses Code for this turn at Full. An unconfined
+                            // container alone still passes the saved grant to edit_access.
+                            let turn_access = if full { ScopeAccess::Code } else { access };
+                            let decided = edit_access(&agent, unconfined, turn_access, checkout);
                             let out = effective_access(&input(&agent, level, host, &projects));
                             let edits = out.root(Some("p")).is_some_and(AccessRoot::edits);
                             assert_eq!(

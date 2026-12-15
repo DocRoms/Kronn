@@ -4311,7 +4311,7 @@ fn a_long_failure_output_keeps_its_head_and_its_tail() {
 #[test]
 fn a_failure_output_is_redacted_before_it_reaches_the_room() {
     let mut output = String::from(
-        "PDOException: postgres://app:Sup3rS3cretPw@db.internal:5432/kronn refused\n\
+        "PDOException: postgres://app:Sup3rS3cretPw@db.example.test:5432/kronn refused\n\
              Authorization: Bearer abc123def456ghi789jkl\n",
     );
     output.push_str(&"#1 /app/vendor/doctrine/Connection.php\n".repeat(300));
@@ -4997,6 +4997,7 @@ async fn observability_is_bounded_correlated_and_redacted() {
 /// The whole saga on a real repo: the child does work, the parent moves on, and
 /// the integration has to reconcile the two without ever rewriting the parent.
 #[tokio::test]
+#[serial_test::parallel]
 async fn integrates_an_approved_execution_by_fast_forward() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -5372,6 +5373,7 @@ async fn a_tag_named_like_the_target_branch_never_stands_for_it() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn refused_integration_on_a_doubly_checked_out_target_is_held_and_announced() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -5485,6 +5487,7 @@ async fn refused_integration_on_a_doubly_checked_out_target_is_held_and_announce
 /// leaves the checkout untouched; the next attempt, once the run is over,
 /// advances the same worktree.
 #[tokio::test]
+#[serial_test::parallel]
 async fn integration_into_a_worktree_a_run_is_using_waits_for_the_run_to_finish() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -5796,6 +5799,7 @@ async fn integrate_around_a_concurrent_landing(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
 async fn an_integration_landing_during_another_ones_validation_makes_it_rebuild() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -5861,6 +5865,7 @@ async fn an_integration_landing_during_another_ones_validation_makes_it_rebuild(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
 async fn a_conflict_with_what_landed_meanwhile_goes_back_to_the_worker() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -5897,6 +5902,7 @@ async fn a_conflict_with_what_landed_meanwhile_goes_back_to_the_worker() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_target_that_keeps_moving_parks_the_integration_then_resumes() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -6123,6 +6129,7 @@ async fn assert_apply_refusal_parks_and_resumes(case: ApplyRefusal) {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn every_refused_apply_parks_blocked_with_a_code_and_resumes() {
     for case in [
         ApplyRefusal::DirtyTarget,
@@ -6133,6 +6140,7 @@ async fn every_refused_apply_parks_blocked_with_a_code_and_resumes() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_refusal_between_anchor_and_apply_is_interrupted_with_a_rebuild_decision() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -6196,6 +6204,7 @@ async fn a_refusal_between_anchor_and_apply_is_interrupted_with_a_rebuild_decisi
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_backup_ref_refusal_holds_the_approval_before_the_anchor() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -6247,6 +6256,7 @@ async fn a_backup_ref_refusal_holds_the_approval_before_the_anchor() {
 /// The live shape of a stuck row: `Applying`, its candidate built on a tip the
 /// target has since left, no process driving it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_orphaned_apply_on_a_moved_target_is_rebuilt_at_boot() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -6417,16 +6427,19 @@ async fn assert_pinned_target_checkout_integration(main_dirty: bool) {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn pinned_target_checkout_does_not_advance_another_clean_branch() {
     assert_pinned_target_checkout_integration(false).await;
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn pinned_target_checkout_ignores_unrelated_project_modifications() {
     assert_pinned_target_checkout_integration(true).await;
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn pinned_target_checkout_resumes_after_boot_and_public_apply_block() {
     for boot in [true, false] {
         let repo = init_repo();
@@ -6654,6 +6667,7 @@ async fn pin_unchecked_out_target(db: &Database, repo: &Path, execution: &TaskEx
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_integrates_by_compare_and_swap_without_touching_a_checkout() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -7053,6 +7067,7 @@ async fn the_sweep_fetches_origin_to_see_a_merge_made_on_the_remote() {
 /// into a feature branch that the default branch now holds; landing on a
 /// feature branch does not.
 #[tokio::test]
+#[serial_test::parallel]
 async fn landing_on_the_default_branch_sweeps_the_awaiting_tasks_a_feature_landing_does_not() {
     for into_default in [true, false] {
         let repo = init_repo();
@@ -7200,6 +7215,7 @@ async fn a_task_awaiting_its_merge_no_longer_blocks_the_next_launch() {
 /// KT-1519: a campaign whose last task is integrated into a feature branch
 /// completes (that task awaits its merge, nothing is left to run).
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_campaign_completes_when_its_tasks_are_integrated_awaiting_their_merge() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -7261,6 +7277,7 @@ async fn a_campaign_completes_when_its_tasks_are_integrated_awaiting_their_merge
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_that_moves_during_validation_is_rebuilt_never_overwritten() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -7311,6 +7328,7 @@ async fn an_unchecked_out_target_that_moves_during_validation_is_rebuilt_never_o
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_resumes_an_armed_apply_after_boot_or_a_block() {
     for boot in [true, false] {
         let repo = init_repo();
@@ -7352,6 +7370,7 @@ async fn an_unchecked_out_target_resumes_an_armed_apply_after_boot_or_a_block() 
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_that_moved_is_rebuilt_on_recovery_not_parked() {
     for boot in [true, false] {
         let repo = init_repo();
@@ -7393,6 +7412,7 @@ async fn an_unchecked_out_target_that_moved_is_rebuilt_on_recovery_not_parked() 
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unchecked_out_target_that_already_holds_the_candidate_closes_idempotently() {
     for boot in [true, false] {
         let repo = init_repo();
@@ -7559,6 +7579,7 @@ fn every_kept_recovery_decision_is_one_resume_accepts() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn interrupted_apply_already_landed_resumes_to_done_without_replaying_git() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -7607,6 +7628,7 @@ async fn interrupted_apply_already_landed_resumes_to_done_without_replaying_git(
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn stale_run_validations_decision_on_an_applying_interruption_is_rederived() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -7645,6 +7667,7 @@ async fn stale_run_validations_decision_on_an_applying_interruption_is_rederived
 
 // KT-801 — the multi-thread flavour mirrors the production runtime.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
 async fn a_slow_validation_replayed_after_a_restart_does_not_delay_health() {
     use tower::ServiceExt;
     let repo = init_repo();
@@ -7866,6 +7889,7 @@ async fn kt2225_validation_runs(
 /// timeout) while a validation runs: the request future is dropped, yet the
 /// gate's result is recorded, the next gate runs and the row reaches `Done`.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_resume_whose_request_is_dropped_mid_validation_still_runs_the_next_gate() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -7938,6 +7962,7 @@ async fn recovery_view_of(
 /// KT-2225 DoD 1 — `/resume` answers once the resume is accepted, not when its
 /// validations end; the running resume keeps its slot until it does.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_resume_answers_at_once_and_its_integration_goes_on() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -8188,6 +8213,7 @@ async fn a_background_resume_that_fails_after_the_window_is_reported() {
 /// without a restart: the status stops calling it in progress, the sweep (or the
 /// resume itself) interrupts it with its decision, and the resume completes it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_integration_whose_driver_is_gone_becomes_resumable_without_a_restart() {
     for via_sweep in [true, false] {
         let repo = init_repo();
@@ -8323,6 +8349,7 @@ async fn a_worker_interrupted_by_a_restart_is_woken_before_serving() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn dirty_apply_block_resumes_after_the_parent_is_cleaned() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -8653,6 +8680,100 @@ async fn principal_resume_refuses_non_recoverable_execution_state() {
 }
 
 #[tokio::test]
+async fn http_merge_conflict_waits_for_a_git_capable_worker_without_dispatching() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, child) = approved_execution_with_commit(
+        &db,
+        repo.path(),
+        "http-conflict",
+        "README.md",
+        "worker version",
+        vec![],
+    )
+    .await;
+    let id = execution.id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET worker_agent_type='Ollama',
+             worker_target_kind='discussion_agent' WHERE id=?1",
+            [id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    std::fs::write(repo.path().join("README.md"), "parent version").unwrap();
+    assert!(git(repo.path(), &["commit", "-am", "parent conflict"])
+        .status
+        .success());
+    let tip = git_rev(repo.path(), "main");
+    let worker_tip = git_rev(&child, "HEAD");
+    run_integration(&db, &execution.id).await.unwrap();
+    let after = exec_of(&db, &execution.id).await;
+    assert_eq!(after.status, TaskExecutionStatus::ChangesRequested);
+    assert_eq!(after.attempt_no, execution.attempt_no + 1);
+    assert_eq!(after.workspace_id, execution.workspace_id);
+    assert_eq!(after.sub_discussion_id, execution.sub_discussion_id);
+    assert_eq!(git_rev(repo.path(), "main"), tip);
+    assert_eq!(git_rev(&child, "HEAD"), worker_tip);
+    let id = execution.id.clone();
+    let jobs = db
+        .with_conn(move |conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM agent_dispatch_jobs WHERE dedupe_key=?1",
+                [format!("orch-rework:{id}:1")],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(jobs, 0);
+    let (room, notice) = message_row(&db, &format!("orch-integration-refused:{}:1", execution.id))
+        .await
+        .unwrap();
+    assert_eq!(room, execution.parent_discussion_id);
+    assert!(
+        notice.contains("README.md") && notice.contains("task_exec_reassign"),
+        "{notice}"
+    );
+    assert!(!notice.contains("task_exec_resume"), "{notice}");
+    // A restart must not revive the worker that could not merge.
+    for _ in 0..2 {
+        let moved = db
+            .with_conn(crate::db::orchestration::reconcile_stale_task_executions)
+            .await
+            .unwrap();
+        assert!(!moved.contains(&execution.id), "{moved:?}");
+        let held = exec_of(&db, &execution.id).await;
+        assert_eq!(held.status, TaskExecutionStatus::ChangesRequested);
+        assert_eq!(held.attempt_no, after.attempt_no);
+    }
+    db.with_conn(move |conn| {
+        let reassign = |selection| {
+            crate::db::orchestration::reassign_execution_worker(
+                conn,
+                &after.id,
+                &selection,
+                "resolve the conflict",
+                &backend_actor(),
+            )
+        };
+        let refusal = reassign(selection_of(&after)).unwrap_err();
+        assert!(
+            refusal.to_string().contains("Git shell access"),
+            "{refusal}"
+        );
+        reassign(claude_selection())?;
+        let moved = crate::db::orchestration::reconcile_stale_task_executions(conn)?;
+        assert!(moved.contains(&after.id));
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn integration_conflict_returns_to_worker_without_losing_lineage() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -8789,6 +8910,7 @@ async fn two_lanes_on_overview(db: &Database, repo: &Path, key: &str, gone: bool
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_citation_only_conflict_is_settled_by_the_integration_without_the_worker() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -8907,6 +9029,7 @@ async fn recover_by_rebuilding(
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_recovered_rebuild_settles_and_journals_a_citation_only_conflict() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -9334,6 +9457,7 @@ async fn a_red_validation_after_approval_relaunches_the_native_worker_with_its_o
 /// sent back; Kronn posts its elevation card; a human grant on the
 /// discussion lets the resumed integration re-run the validation and land.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_docker_refusal_is_held_with_an_elevation_card_and_a_grant_lands_the_delivery() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -9588,6 +9712,7 @@ async fn every_send_back_after_approval_notifies_the_principal_that_approved() {
 /// the same validations again and the SAME approved delivery lands, with no new
 /// delivery and without re-running what already passed on that candidate.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_principal_reruns_the_same_validations_without_a_new_delivery() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -9661,6 +9786,7 @@ async fn the_principal_reruns_the_same_validations_without_a_new_delivery() {
 /// DoD-3 — the same request works for a native worker, and stands its
 /// relaunched dispatch down instead of leaving two actors on the worktree.
 #[tokio::test]
+#[serial_test::parallel]
 async fn revalidating_stands_down_the_relaunched_native_worker() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -9725,6 +9851,7 @@ async fn revalidating_stands_down_the_relaunched_native_worker() {
 /// the send-back relaunched before the integration takes the lane: its stream
 /// is signalled and its recorded session is settled.
 #[tokio::test]
+#[serial_test::parallel]
 async fn revalidating_a_sent_back_delivery_ends_the_relaunched_workers_turn() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -9826,6 +9953,7 @@ async fn revalidating_a_sent_back_delivery_ends_the_relaunched_workers_turn() {
 /// principal's own wake): re-validating ends the worker's turn only, so that
 /// turn of the principal is left alone.
 #[tokio::test]
+#[serial_test::parallel]
 async fn revalidating_never_ends_a_turn_of_the_parent_room() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -18301,6 +18429,12 @@ impl crate::workflows::quota_wait::QuotaProbe for StubQuotaProbe {
     }
 }
 
+/// `RECHECK_REQUESTS` is process-wide: a test that reads it runs alone in a
+/// copy of this binary, out of reach of another test's `request_recheck()` (KT-2395).
+fn alone<F: std::future::Future<Output = ()>>(test: &str, body: impl FnOnce() -> F) {
+    crate::core::test_mode::in_own_process_async(module_path!(), test, body);
+}
+
 fn rechecker_with(
     probe: &std::sync::Arc<StubQuotaProbe>,
 ) -> crate::workflows::quota_wait::QuotaRechecker {
@@ -18329,9 +18463,9 @@ async fn messages_of(db: &Database, discussion_id: &str) -> Vec<crate::models::D
         .unwrap()
 }
 
-#[tokio::test]
-async fn a_quota_escalation_with_no_announced_reset_resumes_on_its_worker_when_the_provider_answers(
-) {
+#[test]
+fn a_quota_escalation_with_no_announced_reset_resumes_on_its_worker_when_the_provider_answers() {
+    alone("a_quota_escalation_with_no_announced_reset_resumes_on_its_worker_when_the_provider_answers", || async {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let was = escalate_claude_without_reset(&db, repo.path(), 1)
@@ -18435,6 +18569,7 @@ async fn a_quota_escalation_with_no_announced_reset_resumes_on_its_worker_when_t
         .executions
         .is_empty());
     assert_eq!(probe.asked().len(), 1);
+    });
 }
 
 #[tokio::test]
@@ -18466,125 +18601,140 @@ async fn the_room_line_of_a_resumed_quota_escalation_speaks_the_rooms_language()
     assert!(line.content.contains("Plus aucune action humaine"));
 }
 
-#[tokio::test]
-async fn a_login_or_key_change_asks_the_provider_about_quota_escalations_at_once() {
-    let repo = init_repo();
-    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let was = escalate_claude_without_reset(&db, repo.path(), 1)
-        .await
-        .remove(0);
-    let state = quota_test_state(&db);
-    let probe = StubQuotaProbe::new(Some(true));
-    let rechecker = rechecker_with(&probe);
-    let t0 = chrono::Utc::now();
-    assert!(rechecker
-        .recheck_pass(&state, t0)
-        .await
-        .executions
-        .is_empty());
-    assert!(probe.asked().is_empty());
+#[test]
+fn a_login_or_key_change_asks_the_provider_about_quota_escalations_at_once() {
+    alone(
+        "a_login_or_key_change_asks_the_provider_about_quota_escalations_at_once",
+        || async {
+            let repo = init_repo();
+            let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+            let was = escalate_claude_without_reset(&db, repo.path(), 1)
+                .await
+                .remove(0);
+            let state = quota_test_state(&db);
+            let probe = StubQuotaProbe::new(Some(true));
+            let rechecker = rechecker_with(&probe);
+            let t0 = chrono::Utc::now();
+            assert!(rechecker
+                .recheck_pass(&state, t0)
+                .await
+                .executions
+                .is_empty());
+            assert!(probe.asked().is_empty());
 
-    crate::workflows::quota_wait::request_recheck();
-    let resumed = rechecker
-        .recheck_pass(&state, t0 + chrono::Duration::minutes(1))
-        .await;
-    assert_eq!(resumed.executions, vec![was.id.clone()]);
-    assert_eq!(probe.asked().len(), 1);
-}
-
-#[tokio::test]
-async fn several_executions_escalated_by_one_outage_all_resume_after_one_successful_probe() {
-    let repo = init_repo();
-    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let before = escalate_claude_without_reset(&db, repo.path(), 3).await;
-    assert!(claude_quota_blocked(&db).await);
-    let state = quota_test_state(&db);
-    let probe = StubQuotaProbe::new(Some(true));
-    let rechecker = rechecker_with(&probe);
-    let t0 = chrono::Utc::now();
-    rechecker.recheck_pass(&state, t0).await;
-    let mut resumed = rechecker
-        .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
-        .await
-        .executions;
-    resumed.sort();
-    let mut expected = before.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
-    expected.sort();
-    assert_eq!(resumed, expected);
-    assert_eq!(
-        probe.asked(),
-        vec![AgentType::ClaudeCode],
-        "one probe for all"
+            crate::workflows::quota_wait::request_recheck();
+            let resumed = rechecker
+                .recheck_pass(&state, t0 + chrono::Duration::minutes(1))
+                .await;
+            assert_eq!(resumed.executions, vec![was.id.clone()]);
+            assert_eq!(probe.asked().len(), 1);
+        },
     );
-    for was in &before {
-        let back = exec_of(&db, &was.id).await;
-        assert_eq!(back.status, TaskExecutionStatus::Working);
-        assert_eq!(back.worker_agent_type.as_deref(), Some("ClaudeCode"));
-        assert_eq!(
-            back.worker_model, was.worker_model,
-            "each keeps its own model, not its sibling's"
-        );
-        assert_ne!(back.dispatch_job_id, was.dispatch_job_id);
-    }
-    assert!(!claude_quota_blocked(&db).await);
 }
 
-#[tokio::test]
-async fn a_provider_still_refusing_or_silent_keeps_every_escalation_without_a_dispatch() {
-    let repo = init_repo();
-    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let before = escalate_claude_without_reset(&db, repo.path(), 2).await;
-    let state = quota_test_state(&db);
-    let t0 = chrono::Utc::now();
-    for verdict in [Some(false), None] {
-        let probe = StubQuotaProbe::new(verdict);
-        let rechecker = rechecker_with(&probe);
-        rechecker.recheck_pass(&state, t0).await;
-        assert!(rechecker
-            .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
-            .await
-            .executions
-            .is_empty());
-        assert!(rechecker
-            .recheck_pass(&state, t0 + chrono::Duration::minutes(30))
-            .await
-            .executions
-            .is_empty());
-        assert_eq!(probe.asked().len(), 1, "{verdict:?}: asked once in 30 min");
-        rechecker
-            .recheck_pass(&state, t0 + chrono::Duration::minutes(42))
-            .await;
-        assert_eq!(
-            probe.asked().len(),
-            2,
-            "{verdict:?}: asked again after 20 min"
-        );
-    }
-    for was in &before {
-        let still = exec_of(&db, &was.id).await;
-        assert_eq!(still.status, TaskExecutionStatus::Escalated);
-        assert_eq!(
-            still.dispatch_job_id, was.dispatch_job_id,
-            "no new dispatch was enqueued"
-        );
-        let child = was.sub_discussion_id.clone().unwrap();
-        let jobs: i64 = db
-            .with_conn(move |conn| {
-                Ok(conn.query_row(
-                    "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE discussion_id = ?1",
-                    [&child],
-                    |row| row.get(0),
-                )?)
-            })
-            .await
-            .unwrap();
-        assert_eq!(jobs, 1, "only the refused dispatch exists");
-    }
-    assert!(claude_quota_blocked(&db).await);
-    assert!(messages_of(&db, &before[0].parent_discussion_id)
-        .await
-        .iter()
-        .all(|message| !message.id.starts_with("provider-quota-resumed:")));
+#[test]
+fn several_executions_escalated_by_one_outage_all_resume_after_one_successful_probe() {
+    alone(
+        "several_executions_escalated_by_one_outage_all_resume_after_one_successful_probe",
+        || async {
+            let repo = init_repo();
+            let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+            let before = escalate_claude_without_reset(&db, repo.path(), 3).await;
+            assert!(claude_quota_blocked(&db).await);
+            let state = quota_test_state(&db);
+            let probe = StubQuotaProbe::new(Some(true));
+            let rechecker = rechecker_with(&probe);
+            let t0 = chrono::Utc::now();
+            rechecker.recheck_pass(&state, t0).await;
+            let mut resumed = rechecker
+                .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
+                .await
+                .executions;
+            resumed.sort();
+            let mut expected = before.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+            expected.sort();
+            assert_eq!(resumed, expected);
+            assert_eq!(
+                probe.asked(),
+                vec![AgentType::ClaudeCode],
+                "one probe for all"
+            );
+            for was in &before {
+                let back = exec_of(&db, &was.id).await;
+                assert_eq!(back.status, TaskExecutionStatus::Working);
+                assert_eq!(back.worker_agent_type.as_deref(), Some("ClaudeCode"));
+                assert_eq!(
+                    back.worker_model, was.worker_model,
+                    "each keeps its own model, not its sibling's"
+                );
+                assert_ne!(back.dispatch_job_id, was.dispatch_job_id);
+            }
+            assert!(!claude_quota_blocked(&db).await);
+        },
+    );
+}
+
+#[test]
+fn a_provider_still_refusing_or_silent_keeps_every_escalation_without_a_dispatch() {
+    alone(
+        "a_provider_still_refusing_or_silent_keeps_every_escalation_without_a_dispatch",
+        || async {
+            let repo = init_repo();
+            let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+            let before = escalate_claude_without_reset(&db, repo.path(), 2).await;
+            let state = quota_test_state(&db);
+            let t0 = chrono::Utc::now();
+            for verdict in [Some(false), None] {
+                let probe = StubQuotaProbe::new(verdict);
+                let rechecker = rechecker_with(&probe);
+                rechecker.recheck_pass(&state, t0).await;
+                assert!(rechecker
+                    .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
+                    .await
+                    .executions
+                    .is_empty());
+                assert!(rechecker
+                    .recheck_pass(&state, t0 + chrono::Duration::minutes(30))
+                    .await
+                    .executions
+                    .is_empty());
+                assert_eq!(probe.asked().len(), 1, "{verdict:?}: asked once in 30 min");
+                rechecker
+                    .recheck_pass(&state, t0 + chrono::Duration::minutes(42))
+                    .await;
+                assert_eq!(
+                    probe.asked().len(),
+                    2,
+                    "{verdict:?}: asked again after 20 min"
+                );
+            }
+            for was in &before {
+                let still = exec_of(&db, &was.id).await;
+                assert_eq!(still.status, TaskExecutionStatus::Escalated);
+                assert_eq!(
+                    still.dispatch_job_id, was.dispatch_job_id,
+                    "no new dispatch was enqueued"
+                );
+                let child = was.sub_discussion_id.clone().unwrap();
+                let jobs: i64 = db
+                    .with_conn(move |conn| {
+                        Ok(conn.query_row(
+                            "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE discussion_id = ?1",
+                            [&child],
+                            |row| row.get(0),
+                        )?)
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(jobs, 1, "only the refused dispatch exists");
+            }
+            assert!(claude_quota_blocked(&db).await);
+            assert!(messages_of(&db, &before[0].parent_discussion_id)
+                .await
+                .iter()
+                .all(|message| !message.id.starts_with("provider-quota-resumed:")));
+        },
+    );
 }
 
 /// How an escalation stops being one the provider re-check may resume.
@@ -18663,47 +18813,54 @@ async fn spoil_the_escalation(
     }
 }
 
-#[tokio::test]
-async fn an_escalation_that_is_not_a_quota_one_or_was_taken_over_is_never_probed_or_resumed() {
-    for how in [
-        Spoiled::AnotherReason,
-        Spoiled::OwnerChangedWorker,
-        Spoiled::RunAwaitsHuman,
-        Spoiled::RunPaused,
-        Spoiled::TaskDone,
-        Spoiled::ResetAnnounced,
-    ] {
-        let repo = init_repo();
-        let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-        let state = quota_test_state(&db);
-        let was = escalate_claude_without_reset(&db, repo.path(), 1)
-            .await
-            .remove(0);
-        assert_eq!(
-            db.with_read_conn(crate::db::orchestration::executions_escalated_on_unannounced_quota)
-                .await
-                .unwrap()
-                .len(),
-            1,
-            "the control: it is listed before being spoiled"
-        );
-        spoil_the_escalation(&db, &state, &was, how).await;
-        let before = exec_of(&db, &was.id).await;
+#[test]
+fn an_escalation_that_is_not_a_quota_one_or_was_taken_over_is_never_probed_or_resumed() {
+    alone(
+        "an_escalation_that_is_not_a_quota_one_or_was_taken_over_is_never_probed_or_resumed",
+        || async {
+            for how in [
+                Spoiled::AnotherReason,
+                Spoiled::OwnerChangedWorker,
+                Spoiled::RunAwaitsHuman,
+                Spoiled::RunPaused,
+                Spoiled::TaskDone,
+                Spoiled::ResetAnnounced,
+            ] {
+                let repo = init_repo();
+                let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+                let state = quota_test_state(&db);
+                let was = escalate_claude_without_reset(&db, repo.path(), 1)
+                    .await
+                    .remove(0);
+                assert_eq!(
+                    db.with_read_conn(
+                        crate::db::orchestration::executions_escalated_on_unannounced_quota
+                    )
+                    .await
+                    .unwrap()
+                    .len(),
+                    1,
+                    "the control: it is listed before being spoiled"
+                );
+                spoil_the_escalation(&db, &state, &was, how).await;
+                let before = exec_of(&db, &was.id).await;
 
-        let probe = StubQuotaProbe::new(Some(true));
-        let rechecker = rechecker_with(&probe);
-        let t0 = chrono::Utc::now();
-        rechecker.recheck_pass(&state, t0).await;
-        let resumed = rechecker
-            .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
-            .await;
-        assert!(resumed.executions.is_empty(), "{how:?}");
-        assert!(probe.asked().is_empty(), "{how:?}: no provider is asked");
-        let after = exec_of(&db, &was.id).await;
-        assert_eq!(after.status, before.status, "{how:?}");
-        assert_eq!(after.worker_agent_type, before.worker_agent_type, "{how:?}");
-        assert_eq!(after.dispatch_job_id, before.dispatch_job_id, "{how:?}");
-    }
+                let probe = StubQuotaProbe::new(Some(true));
+                let rechecker = rechecker_with(&probe);
+                let t0 = chrono::Utc::now();
+                rechecker.recheck_pass(&state, t0).await;
+                let resumed = rechecker
+                    .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
+                    .await;
+                assert!(resumed.executions.is_empty(), "{how:?}");
+                assert!(probe.asked().is_empty(), "{how:?}: no provider is asked");
+                let after = exec_of(&db, &was.id).await;
+                assert_eq!(after.status, before.status, "{how:?}");
+                assert_eq!(after.worker_agent_type, before.worker_agent_type, "{how:?}");
+                assert_eq!(after.dispatch_job_id, before.dispatch_job_id, "{how:?}");
+            }
+        },
+    );
 }
 
 #[tokio::test]
@@ -26069,6 +26226,7 @@ async fn approval_requires_the_delivered_sha_in_the_review_decision() {
 /// KT-544: approving a delivery must leave exactly ONE derived report in
 /// the parent discussion, and a replayed approval must not add a second.
 #[tokio::test]
+#[serial_test::parallel]
 async fn approving_a_delivery_publishes_one_derived_report_in_the_parent() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -26185,6 +26343,7 @@ async fn approving_a_delivery_publishes_one_derived_report_in_the_parent() {
 /// checkpoint immediately. Merely returning Approved strands the execution:
 /// no public MCP action exists to start the protected integration afterward.
 #[tokio::test]
+#[serial_test::parallel]
 async fn approved_review_continues_through_protected_integration() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -26253,6 +26412,7 @@ async fn mark_dod_post_integration_in_db(db: &Database, exec_id: &str, dod_id: &
 /// with the item pending, leaves the task open, lists it as a live check and
 /// closes only when it is ticked with evidence.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_pending_post_integration_dod_integrates_but_keeps_the_task_open() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -26514,6 +26674,7 @@ async fn task_of(db: &Database, exec_id: &str) -> crate::models::PlanningTaskDet
 /// task that holds it: the delivery integrates, the item leaves this task
 /// and an event names the carrier.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unmet_dod_carried_to_an_open_task_integrates_and_is_detached() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -27542,6 +27703,7 @@ fn approve_with_evidence(repo_head: &str, dod_id: &str, evidence: &str) -> Strin
 /// KT-1262 — end to end: the approve that integrates leaves the DoD ticked
 /// with the principal's evidence on the item, and the task done.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_integrating_approve_ticks_the_dod_with_the_principal_evidence() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -27700,6 +27862,7 @@ fn held_validation(control: &Path) -> ValidationSpec {
 /// controlled validation is running, then abort it and prove the detached
 /// job reaches its terminal checkpoint.
 #[tokio::test]
+#[serial_test::parallel]
 async fn aborted_review_transport_does_not_orphan_validating_integration() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -27777,6 +27940,7 @@ async fn aborted_review_transport_does_not_orphan_validating_integration() {
 /// task cross into integration, so neither validation nor application is
 /// duplicated.
 #[tokio::test]
+#[serial_test::parallel]
 async fn concurrent_review_retries_share_one_durable_integration_claim() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
@@ -28238,6 +28402,7 @@ async fn lane_target_events(db: &Database, action: &'static str) -> i64 {
 /// KT-1256 — DoD 1: an integrated execution's clean worktree is removed
 /// and its lane target goes with it; the main target stays.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_integrated_executions_lane_target_is_removed_with_its_clean_worktree() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28279,6 +28444,7 @@ async fn an_integrated_executions_lane_target_is_removed_with_its_clean_worktree
 /// KT-1256 — DoD 1, cancellation: `RemoveIfClean` takes the lane target
 /// with the checkout.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_cancelled_executions_lane_target_is_removed_with_its_clean_worktree() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28443,6 +28609,7 @@ async fn cancelled_with_policy(
 /// later by the sweep, which proves the execution finished and unused, with
 /// its diff saved, its branch kept and its lane build dir purged.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_dirty_worktree_survives_the_cancel_and_is_released_by_the_sweep() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28498,6 +28665,7 @@ async fn a_dirty_worktree_survives_the_cancel_and_is_released_by_the_sweep() {
 
 /// KT-1397 — a clean cancel still removes its checkout and lane right away.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_clean_worktree_is_still_removed_at_cancel_time() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28573,6 +28741,7 @@ async fn kept_reasons(db: &Database, exec_id: &str) -> Vec<String> {
 /// KT-1397 — a checkout whose diff cannot be saved is never removed, and
 /// the reason is recorded once, however many sweeps meet it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unsaveable_diff_keeps_the_worktree_and_records_why_once() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28604,6 +28773,7 @@ async fn an_unsaveable_diff_keeps_the_worktree_and_records_why_once() {
 /// sparse file stands for untracked build output `.gitignore` misses) keep
 /// the checkout, write no patch, and record a kept reason once.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_oversized_uncommitted_tree_keeps_the_worktree_and_records_why() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28635,6 +28805,7 @@ async fn an_oversized_uncommitted_tree_keeps_the_worktree_and_records_why() {
 /// KT-1397 — Failed executions reach their terminal state at runtime: the
 /// periodic entry point (the one the disk scheduler calls) releases them.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_periodic_release_takes_a_failed_executions_checkout() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28654,6 +28825,7 @@ async fn the_periodic_release_takes_a_failed_executions_checkout() {
 /// KT-2118 — an integrated checkout the sweep releases later goes the way an
 /// integrated one goes at once: the room's workspace pointer is cleared too.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_releases_an_integrated_checkout_like_the_integration_does() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28751,6 +28923,7 @@ fn dir_name(path: &str) -> String {
 /// KT-1646 — a finished execution releases its worktree when it is clean,
 /// keeping the branch and dropping its lane; the workspace row is retired.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_clean_finished_worktree_is_reclaimed_and_its_branch_kept() {
     for status in ["Done", "Failed", "Cancelled"] {
         let repo = init_repo();
@@ -28791,6 +28964,7 @@ async fn a_clean_finished_worktree_is_reclaimed_and_its_branch_kept() {
 /// KT-1646 — the sweep takes a clean finished checkout without waiting for
 /// the idle window, which only guards the dirty ones.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_releases_a_clean_finished_checkout_without_the_idle_window() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28814,6 +28988,7 @@ async fn the_sweep_releases_a_clean_finished_checkout_without_the_idle_window() 
 /// KT-1646 — a dirty finished worktree is kept untouched and listed by name;
 /// an execution still running is never a candidate.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_dirty_finished_worktree_is_kept_and_listed() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -28844,6 +29019,7 @@ async fn a_dirty_finished_worktree_is_kept_and_listed() {
 /// runs while the single database connection is held: a slow disk would
 /// freeze every API request. The checkout is claimed for the whole span.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_removal_holds_no_database_connection_and_keeps_the_claim() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -28884,6 +29060,7 @@ async fn the_removal_holds_no_database_connection_and_keeps_the_claim() {
 /// not take the same checkout, and once released nothing brings it back: a
 /// finished execution stays finished and its retired workspace has no path.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_reassign_racing_a_release_is_refused_and_nothing_is_revived() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -28992,6 +29169,7 @@ async fn a_reassign_racing_a_release_is_refused_and_nothing_is_revived() {
 /// worktree of a finished execution and no longer refuses. Platform-agnostic:
 /// the catalogue measure is injected.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_launch_over_the_worktree_cap_reclaims_a_clean_finished_worktree() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29039,6 +29217,7 @@ async fn a_launch_within_the_worktree_cap_reclaims_nothing() {
 /// finished execution's worktree a human can review and remove (its
 /// directory name, never a path).
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_refused_launch_names_the_finished_worktrees_a_human_can_remove() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29172,6 +29351,7 @@ async fn leave_session(db: &Database, session_pk: i64) {
 /// worker is still attached nothing is touched, and the execution is not
 /// rewritten either way.
 #[tokio::test]
+#[serial_test::parallel]
 async fn closing_a_task_releases_the_clean_worktree_of_its_unfinished_execution() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29219,6 +29399,7 @@ async fn closing_a_task_releases_the_clean_worktree_of_its_unfinished_execution(
 /// reported by name, with the reason recorded once; an archived task counts
 /// as closed, an open one does not.
 #[tokio::test]
+#[serial_test::parallel]
 async fn closing_a_task_keeps_and_reports_a_dirty_worktree() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29254,6 +29435,7 @@ async fn closing_a_task_keeps_and_reports_a_dirty_worktree() {
 /// KT-1676 — a worktree kept by a cancel with `preserve` is released once
 /// its task is closed, as long as it is clean.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_preserved_worktree_is_released_when_its_task_closes() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29303,6 +29485,7 @@ async fn checkout_holding_an_ignored_file(
 /// KT-2084 — closing a task releases its checkout holding an ignored file too: the file is
 /// copied into the execution's evidence first.
 #[tokio::test]
+#[serial_test::parallel]
 async fn closing_a_task_releases_a_checkout_holding_an_ignored_file_with_a_copy() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29324,6 +29507,7 @@ async fn closing_a_task_releases_a_checkout_holding_an_ignored_file_with_a_copy(
 /// KT-2084 — a `RemoveIfClean` cancel takes a checkout whose only extra is an ignored file,
 /// copied into the execution's evidence first.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_remove_if_clean_cancel_copies_an_ignored_file_before_the_release() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29349,6 +29533,7 @@ async fn a_remove_if_clean_cancel_copies_an_ignored_file_before_the_release() {
 /// KT-1676 — the periodic and boot sweeps take the worktrees of tasks that
 /// were closed while no hook ran (a restart, an update from a workflow).
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_releases_the_worktree_of_a_task_closed_by_hand() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29371,6 +29556,7 @@ async fn the_sweep_releases_the_worktree_of_a_task_closed_by_hand() {
 /// KT-2084 — the sweep's line for a closed task's checkout says where its ignored files were
 /// copied.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_line_of_a_closed_task_names_where_its_ignored_files_went() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29490,6 +29676,7 @@ async fn a_registration_naming_another_lane_costs_it_nothing_when_a_checkout_goe
 /// them clean checkouts of finished or closed tasks. The launch reclaims
 /// them and is accepted; the dirty one and the one a running task uses stay.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_launch_at_65_worktrees_reclaims_the_eight_that_are_finished() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29558,6 +29745,7 @@ async fn a_launch_at_65_worktrees_reclaims_the_eight_that_are_finished() {
 /// frees it: a dirty finished checkout, one a running task uses and one
 /// Kronn never created. No path is exposed.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_refusal_names_what_blocks_and_how_to_free_it() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29623,6 +29811,7 @@ async fn a_refusal_names_what_blocks_and_how_to_free_it() {
 /// for the idle window, with a reason recorded once; the same checkout with
 /// no idle window is released.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_recently_written_checkout_keeps_its_worktree_for_the_idle_window() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29664,6 +29853,7 @@ async fn a_recently_written_checkout_keeps_its_worktree_for_the_idle_window() {
 /// KT-1397 — staged-only work is saved by the sweep too: both patches land
 /// in the execution's evidence directory and the event names them.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_saves_staged_only_work_before_releasing() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -29692,6 +29882,7 @@ async fn the_sweep_saves_staged_only_work_before_releasing() {
 /// KT-1397 — DoD 1/2: a Cancelled (kept by policy) and a Failed execution
 /// are released by the boot pass; a recent finish waits for its idle time.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_boot_pass_releases_finished_worktrees_and_their_lanes() {
     for status in ["Cancelled", "Failed"] {
         let repo = init_repo();
@@ -29863,6 +30054,7 @@ impl LaneFixture {
 /// KT-1256 — an unmarked `wt-*` is never Kronn's to delete, finished
 /// execution or not: it is reported and left exactly as it was.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unmarked_wt_directory_survives_the_sweep() {
     let fx = lane_fixture().await;
     fx.cancel().await;
@@ -29898,6 +30090,7 @@ async fn a_marked_lane_of_a_live_execution_survives_the_sweep() {
 /// KT-1256 — a finished execution whose dirty worktree is preserved keeps
 /// its lane target with it.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_marked_lane_of_a_finished_execution_with_a_kept_dirty_worktree_survives() {
     let fx = lane_fixture().await;
     std::fs::write(
@@ -29981,6 +30174,7 @@ async fn a_marked_lane_whose_execution_is_unknown_survives_the_sweep() {
 /// KT-1256 — the named reclaim re-judges each path: it takes a finished
 /// execution's clean-worktree lane and refuses an unmarked one.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_named_reclaim_takes_only_what_the_sweep_would() {
     let fx = lane_fixture().await;
     fx.cancel().await;
@@ -30059,6 +30253,7 @@ async fn an_unmarked_lane_whose_worktree_is_gone_is_removed_by_lineage() {
 /// KT-1397 — an unmarked lane whose worktree still exists is never taken
 /// on lineage alone, finished execution or not, whatever the scope.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_unmarked_lane_with_a_live_worktree_survives_by_lineage() {
     let fx = lane_fixture().await;
     fx.strip_marker();
@@ -30642,6 +30837,7 @@ async fn a_foreign_build_dir_is_purgeable_per_entry_once_quiet_and_nothing_live_
 /// offered, with its `target/`, once quiet. A checkout a row names is never
 /// offered; one with uncommitted work is refused; the branch stays.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_ownerless_worktree_and_its_target_are_purgeable_per_entry_and_an_owned_one_never() {
     use crate::core::disk_usage::{DiskKind, DiskState};
     let fx = lane_fixture().await;
@@ -34522,6 +34718,7 @@ async fn an_interrupted_execution_with_a_consumed_decision_is_rearmed_and_resume
 /// decision claims the apply already landed (`idempotent_close`); it did not,
 /// and the resume must apply it instead of closing on a claim.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_stranded_integration_decision_is_rederived_from_git_not_reused() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
@@ -35231,6 +35428,7 @@ async fn review_is_idempotent_on_a_second_decision() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn approved_review_retries_integration_after_dirty_parent_is_committed() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -36564,6 +36762,54 @@ async fn the_task_exec_tools_validate_max_review_rounds_and_refuse_unknown_argum
     );
 }
 
+#[tokio::test]
+async fn immediate_campaign_launch_keeps_a_refused_target_editable() {
+    let repo = init_repo();
+    crate::core::worktree::ownership_seam::enforce_for(repo.path());
+    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+    let (_, parent_id, _) = seed(&db, repo.path()).await;
+    let create = |branch: &str| {
+        let request = serde_json::json!({
+            "discussion_id": parent_id,
+            "target_branch": branch,
+            "require_launchable_target": true,
+        });
+        create_campaign(
+            State(state_for(&db)),
+            Json(serde_json::from_value(request).unwrap()),
+        )
+    };
+    for (branch, reason) in [
+        ("main", "integration_target_owner_checkout"),
+        ("missing", "is not a local branch"),
+    ] {
+        let Json(refused) = create(branch).await;
+        assert!(!refused.success, "unexpected campaign for {branch}");
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains(reason),
+            "{:?}",
+            refused.error
+        );
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM orchestration_runs").await,
+            0
+        );
+    }
+    assert!(git(repo.path(), &["branch", "integration", "main"])
+        .status
+        .success());
+    let Json(accepted) = create("integration").await;
+    assert!(accepted.success, "{:?}", accepted.error);
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM orchestration_runs").await,
+        1
+    );
+}
+
 /// Campaigns: the run takes Settings > Workers unless the dialog sends its own.
 #[tokio::test]
 async fn a_campaign_takes_the_workers_default_unless_the_dialog_sends_its_own() {
@@ -37477,6 +37723,7 @@ async fn a_room_agent_identity_is_the_principal_only_with_that_agents_own_grant(
 /// makes the caller the principal or the worker only when the grant itself
 /// can hold that role, on every execution route.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_declared_session_holds_a_role_only_with_a_grant_that_can_hold_it() {
     use crate::core::bridge_token::BridgeCaller;
     let repo = init_repo();
@@ -39207,9 +39454,11 @@ async fn answer_card(
     key: &str,
 ) -> crate::db::discussion_questions::DiscussionQuestion {
     let id = decision_card_id(&state.db, room, key).await;
-    let (status, axum::Json(response)) = crate::api::discussion_questions::answer(
+    let response = crate::api::discussion_questions::answer(
         axum::extract::State(state.clone()),
         axum::extract::Path((room.to_string(), id)),
+        crate::api::strong_confirm::LocalOrToken(true),
+        crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
                 selected_option_ids: vec!["yes".into()],
@@ -39220,8 +39469,19 @@ async fn answer_card(
         ),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::OK, "{:?}", response.error);
-    let card = response.data.expect("the answered card");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let response: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        status,
+        axum::http::StatusCode::OK,
+        "{:?}",
+        response["error"]
+    );
+    let card: crate::db::discussion_questions::DiscussionQuestion =
+        serde_json::from_value(response["data"].clone()).expect("the answered card");
     assert_eq!(
         card.state,
         crate::db::discussion_questions::DiscussionQuestionState::Answered
@@ -40301,6 +40561,7 @@ fn the_backends_own_group_is_never_a_worker_session() {
 /// worker may still run, the reason is recorded once, and the next pass
 /// removes it once nothing is left.
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_checkout_stays_while_a_worker_session_may_still_run() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -40799,6 +41060,7 @@ async fn a_native_worker_never_reviews_its_own_delivery_even_when_the_run_allows
 /// worker's turn that still runs, then integrates: the call site of the native
 /// tool, not only the function it calls.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_principal_approving_through_its_tool_ends_the_workers_turn_then_integrates() {
     use crate::agents::tools::ToolCall;
     let repo = init_repo();
@@ -41316,6 +41578,7 @@ async fn a_worker_process_surviving_its_stop_holds_the_integration() {
 /// KT-2118 item 15 — once the stop finds nothing left (the survivor gone, or never there),
 /// the integration runs as before and the session is settled.
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_approved_integration_with_no_surviving_process_integrates() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -41657,6 +41920,7 @@ async fn a_pending_worker_dispatch_refuses_a_recovered_apply() {
 /// a surviving worker process refuses it and the target does not move; once nothing
 /// survives the resume integrates.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_surviving_worker_process_holds_a_recovered_apply() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
@@ -42052,6 +42316,7 @@ async fn kt2239_the_hold_speaks_the_language_of_an_english_room() {
 /// `Interrupted` with its gated decision, nothing is deferred or applied, and
 /// no validation runs. The principal's resume still lands it afterwards.
 #[tokio::test]
+#[serial_test::parallel]
 async fn kt2239_a_restart_neither_reruns_nor_escalates_a_timed_out_gate() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -42119,6 +42384,7 @@ async fn kt2239_a_restart_neither_reruns_nor_escalates_a_timed_out_gate() {
 /// same candidate: the gate that passed is not replayed, the one cut by its
 /// limit runs again, and the same candidate lands with no new delivery.
 #[tokio::test]
+#[serial_test::parallel]
 async fn kt2239_resume_reruns_the_timed_out_gate_on_the_same_candidate() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();
@@ -42187,6 +42453,7 @@ async fn kt2239_resume_reruns_the_timed_out_gate_on_the_same_candidate() {
 /// refs as they are and rebuilds the candidate once, instead of rerunning the
 /// long gate on the stale candidate first.
 #[tokio::test]
+#[serial_test::parallel]
 async fn kt2239_a_resume_after_the_target_moved_rebuilds_instead_of_rerunning_the_stale_candidate()
 {
     let repo = init_repo();
@@ -42492,6 +42759,7 @@ async fn kt2239_approve_with(db: &Database, exec_id: &str, evidence: &str) -> St
 /// of the earlier approve (0): the approve verified every item, so the
 /// integration is not refused, and the landed delivery's report is published.
 #[tokio::test]
+#[serial_test::parallel]
 async fn kt2239_a_revalidation_reads_the_dod_evidence_of_the_approved_attempt() {
     let repo = init_repo();
     let control = tempfile::tempdir().unwrap();

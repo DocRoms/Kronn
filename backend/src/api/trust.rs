@@ -43,19 +43,33 @@ pub use crate::api::strong_confirm::CONFIRM_HEADER;
 /// bridge gate (a live bridge token), never by what the request says; the UI
 /// channel is a browser request (it carries an `Origin`), a label for the
 /// journal and not a privilege.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Confirm {
     channel: Channel,
     header: Option<String>,
+    /// `strong_confirm::may_present_proof` of the request: a stranger's code is
+    /// never checked, so it never counts toward the lockout (KT-2332).
+    trusted: bool,
 }
 
-crate::debug_without_secrets!(Confirm { channel; masked: header });
+crate::debug_without_secrets!(Confirm { channel, trusted; masked: header });
+
+/// An in-process call (a test): the owner, on the HTTP channel.
+#[cfg(any(test, feature = "test-support"))]
+impl Default for Confirm {
+    fn default() -> Self {
+        Self::on(Channel::default())
+    }
+}
 
 impl Confirm {
+    /// An in-process call (a test) on `channel`, from the owner.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn on(channel: Channel) -> Self {
         Self {
             channel,
             header: None,
+            trusted: true,
         }
     }
 
@@ -113,7 +127,11 @@ impl<S: Send + Sync> FromRequestParts<S> for Confirm {
             .map(str::trim)
             .filter(|code| !code.is_empty())
             .map(str::to_owned);
-        Ok(Self { channel, header })
+        Ok(Self {
+            channel,
+            header,
+            trusted: crate::api::strong_confirm::may_present_proof(&parts.extensions),
+        })
     }
 }
 
@@ -273,6 +291,21 @@ fn proof_refusal<T: Serialize>(error: ProofError) -> Reply<T> {
     refused(status, code, &error.to_string())
 }
 
+/// KT-2332 — a caller neither local, nor with the operator token, nor a bridge
+/// token never has a code checked (even an empty one would count toward the
+/// lockout the owner then meets), nor raises anything.
+#[allow(clippy::result_large_err)]
+fn refuse_a_strangers_code<T: Serialize>(confirm: &Confirm) -> Result<(), Reply<T>> {
+    if confirm.trusted {
+        return Ok(());
+    }
+    Err(refused(
+        StatusCode::UNAUTHORIZED,
+        ApiErrorCode::LocalOrTokenRequired,
+        crate::api::strong_confirm::STRANGERS_CODE,
+    ))
+}
+
 /// Check a proof of the strong confirmation, off the async worker (it reads and
 /// writes the record). The code comes from the body field or the
 /// `X-Kronn-Confirm` header, whatever the channel; it is spent on this route and
@@ -285,6 +318,7 @@ async fn require_proof<T: Serialize>(
     route: &str,
     object: &str,
 ) -> Result<(), Reply<T>> {
+    refuse_a_strangers_code(confirm)?;
     let (key, dir) = proof_store::<T>(state).await?;
     let code = confirm.code(body_proof).unwrap_or_default();
     let binding = Binding {
@@ -344,6 +378,8 @@ async fn require_raise_proof<T: Serialize>(
     route: &str,
     object: &str,
 ) -> Result<(), Reply<T>> {
+    // Not even the confirmation alone raises for a stranger.
+    refuse_a_strangers_code(confirm)?;
     if code_required(confirm).await {
         return require_proof(state, confirm, body_proof, route, object).await;
     }
@@ -2072,25 +2108,33 @@ async fn require_admin_secret<T: Serialize>(
     presented: Option<String>,
     route: &str,
 ) -> Result<(), Reply<T>> {
-    let presented = presented.map(|secret| secret.trim().to_owned());
-    let authenticated = match presented.filter(|secret| !secret.is_empty()) {
-        Some(secret) => state
-            .db
-            .with_conn(move |conn| {
-                crate::db::human_credentials::admin_secret_authenticates(
-                    conn,
-                    &crate::db::human_credentials::Secret::new(secret),
-                )
-            })
-            .await
-            .map_err(internal)?,
-        None => false,
+    // KT-2334: a missing secret and a wrong one are told apart, each with its
+    // own code; neither says anything about the secret itself.
+    let Some(secret) = presented
+        .map(|secret| secret.trim().to_owned())
+        .filter(|secret| !secret.is_empty())
+    else {
+        return Err(refused(
+            StatusCode::FORBIDDEN,
+            ApiErrorCode::AdminSecretMissing,
+            "the first enrolment needs the Kronn admin secret: paste the content of the human-admin-secret file from the Kronn data directory",
+        ));
     };
+    let authenticated = state
+        .db
+        .with_conn(move |conn| {
+            crate::db::human_credentials::admin_secret_authenticates(
+                conn,
+                &crate::db::human_credentials::Secret::new(secret),
+            )
+        })
+        .await
+        .map_err(internal)?;
     if !authenticated {
         return Err(refused(
             StatusCode::FORBIDDEN,
-            ApiErrorCode::Validation,
-            "the first enrolment needs the Kronn admin secret: paste the content of the human-admin-secret file from the Kronn data directory",
+            ApiErrorCode::AdminSecretWrong,
+            "this is not the current Kronn admin secret: paste the content of the human-admin-secret file from the Kronn data directory again",
         ));
     }
     let (route, channel) = (route.to_owned(), confirm.channel);
@@ -2182,6 +2226,10 @@ pub async fn confirm_proof(
     Json(request): Json<ConfirmTrustProofRequest>,
 ) -> Reply<TrustRecoveryCodes> {
     if let Some(refusal) = refuse_secret_to_agent(&confirm) {
+        return refusal;
+    }
+    // A wrong first code counts toward the same lockout as any other.
+    if let Err(refusal) = refuse_a_strangers_code(&confirm) {
         return refusal;
     }
     let (key, dir) = match proof_store::<TrustRecoveryCodes>(&state).await {

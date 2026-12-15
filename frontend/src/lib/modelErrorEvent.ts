@@ -1,5 +1,17 @@
+import { OLLAMA_CONTEXT_FLOOR, OLLAMA_CONTEXT_OVERRIDE_MAX } from './constants';
+
 const AGENT_ERROR_PREFIX = '[kronn:agent-error]\n';
 const LEGACY_MODEL_ERROR_PREFIX = '[kronn:model-error]\n';
+
+/** The structured context of an oversized-prompt refusal, when raising the
+ *  local model's window is the remedy. Present only when the backend knows
+ *  the per-model override can fix the limit (Ollama, machine-bound window). */
+export interface AgentErrorContext {
+  model: string;
+  window_tokens: number;
+  model_limit: number | null;
+  origin: 'machine_ceiling' | 'model_estimate' | 'model_override';
+}
 
 export interface AgentErrorEvent {
   kind: 'model_error' | 'agent_error';
@@ -9,6 +21,30 @@ export interface AgentErrorEvent {
   tier: 'economy' | 'default' | 'reasoning';
   retry_dispatch_id: string | null;
   retried: boolean;
+  context?: AgentErrorContext | null;
+}
+
+const CONTEXT_ORIGINS = ['machine_ceiling', 'model_estimate', 'model_override'] as const;
+
+function parseAgentErrorContext(value: unknown): AgentErrorContext | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.model !== 'string' || candidate.model.trim() === '') return null;
+  if (typeof candidate.window_tokens !== 'number'
+    || !Number.isSafeInteger(candidate.window_tokens)
+    || candidate.window_tokens < OLLAMA_CONTEXT_FLOOR
+    || candidate.window_tokens >= OLLAMA_CONTEXT_OVERRIDE_MAX) return null;
+  if (candidate.model_limit !== null
+    && (typeof candidate.model_limit !== 'number'
+      || !Number.isSafeInteger(candidate.model_limit)
+      || candidate.model_limit <= candidate.window_tokens)) return null;
+  if (!CONTEXT_ORIGINS.includes(candidate.origin as AgentErrorContext['origin'])) return null;
+  return {
+    model: candidate.model,
+    window_tokens: candidate.window_tokens,
+    model_limit: candidate.model_limit as number | null,
+    origin: candidate.origin as AgentErrorContext['origin'],
+  };
 }
 
 export function parseAgentErrorEvent(content: string): AgentErrorEvent | null {
@@ -31,6 +67,8 @@ export function parseAgentErrorEvent(content: string): AgentErrorEvent | null {
         ? parsed.retry_dispatch_id
         : null,
       retried: parsed.retried === true,
+      // Validated separately: a malformed context must not discard the card.
+      context: parseAgentErrorContext(parsed.context),
     } as AgentErrorEvent;
   } catch {
     return null;

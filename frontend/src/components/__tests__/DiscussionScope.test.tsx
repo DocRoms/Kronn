@@ -134,6 +134,21 @@ describe('DiscussionAccessChip', () => {
 });
 
 describe('DiscussionScopeSection', () => {
+  it('explains full access without asking to add a project or changing the saved grants', async () => {
+    api.scope.mockResolvedValue(scope({
+      full_access_projects: { p1: 'front', p2: 'API' }, grants: [grant({ access: 'read' })],
+    }));
+    renderSection();
+    expect(await screen.findByText('access.projects.full')).toBeTruthy();
+    expect(screen.getByText('access.projects.saved')).toBeTruthy();
+    expect(screen.queryByLabelText('access.projects.project')).toBeNull();
+    api.scope.mockResolvedValue(scope({ grants: [grant({ access: 'read' })] }));
+    fireEvent(window, new Event('kronn:trust-changed'));
+    expect(await screen.findByLabelText('access.projects.project')).toBeTruthy();
+    expect(screen.queryByText('access.projects.full')).toBeNull();
+    expect(api.grantScope).not.toHaveBeenCalled();
+  });
+
   it('opens a project in Lecture or Modification, nothing else', async () => {
     api.scope.mockResolvedValue(scope());
     api.grantScope.mockResolvedValue(grant({ access: 'code' }));

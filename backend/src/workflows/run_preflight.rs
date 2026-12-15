@@ -15,6 +15,8 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use serde::{Deserialize, Serialize};
+
 use crate::models::{AgentType, AgentsConfig, StepType, Workflow, WorkflowRun, WorkflowStep};
 use crate::AppState;
 
@@ -30,6 +32,218 @@ pub struct PlannedStep {
     /// `None` for a step of the run's own workflow; for a sub-workflow's
     /// step, the way the run reaches it.
     pub within: Option<String>,
+    /// The step's 1-based position in its own workflow.
+    pub position: usize,
+    /// The name of the sub-workflow the step belongs to, when it is a child's.
+    pub sub_workflow: Option<String>,
+}
+
+pub use crate::models::launch_refusal::{
+    agents_unavailable_error, parse_agents_unavailable, RefusedLaunch, UnavailableAgent,
+    AGENTS_UNAVAILABLE,
+};
+use crate::models::launch_refusal::{refusal_params, refusal_sentence};
+
+/// The coded refusal in English (see [`refusal_sentence`]); any other error
+/// unchanged.
+pub fn readable_launch_refusal(error: String) -> String {
+    if let Some(missing) = parse_agents_unavailable(&error) {
+        return refusal_sentence(RefusedLaunch::Workflow, &missing);
+    }
+    match crate::models::launch_refusal::parse_config_refusal(&error) {
+        Some(refusal) => refusal.sentence,
+        None => error,
+    }
+}
+
+/// A launch refusal as an API answer: the English sentence for agents, the
+/// code and its values for the interface; any other error as it was.
+pub fn launch_refusal_response<T: Serialize>(error: String) -> crate::models::ApiResponse<T> {
+    if let Some(missing) = parse_agents_unavailable(&error) {
+        return refused(RefusedLaunch::Workflow, &missing);
+    }
+    match crate::models::launch_refusal::parse_config_refusal(&error) {
+        Some(refusal) => crate::models::ApiResponse::err_coded(
+            config_refusal_code(refusal.code),
+            refusal.sentence,
+        )
+        .with_error_params(refusal.params),
+        None => crate::models::ApiResponse::err(error),
+    }
+}
+
+/// The API code of a configuration refusal's code.
+pub fn config_refusal_code(code: &str) -> crate::models::ApiErrorCode {
+    use crate::models::launch_refusal::{CHILD_DISABLED, FOREACH_NEEDS_PROJECT};
+    use crate::models::ApiErrorCode;
+    match code {
+        FOREACH_NEEDS_PROJECT => ApiErrorCode::SubWorkflowForeachNeedsProject,
+        CHILD_DISABLED => ApiErrorCode::SubWorkflowChildDisabled,
+        _ => ApiErrorCode::SubWorkflowForeachNeedsWorktree,
+    }
+}
+
+fn refused<T: Serialize>(
+    launch: RefusedLaunch<'_>,
+    missing: &[UnavailableAgent],
+) -> crate::models::ApiResponse<T> {
+    crate::models::ApiResponse::err_coded(
+        crate::models::ApiErrorCode::AgentsUnavailable,
+        refusal_sentence(launch, missing),
+    )
+    .with_error_params(refusal_params(launch, missing))
+}
+
+/// The agents of `targets` (each with the connection it runs on) that cannot
+/// start here, by the run preflight's rule: a connection is left to its own checks.
+pub async fn unstartable_agents(
+    state: &AppState,
+    targets: &[(AgentType, Option<&str>)],
+) -> Vec<UnavailableAgent> {
+    let usable = usable_agents(state).await;
+    let config = state.config.read().await;
+    let mut missing: Vec<UnavailableAgent> = Vec::new();
+    for (agent, connection_id) in targets {
+        if !super::step_agents::target_can_launch(agent, *connection_id, &usable, &config.agents)
+            && !missing.iter().any(|item| &item.agent == agent)
+        {
+            missing.push(UnavailableAgent::launch(
+                agent.clone(),
+                &config.disabled_agents,
+            ));
+        }
+    }
+    missing
+}
+
+/// KT-2323 — whether `agent` can start here, by the launch's rules: the
+/// preflight's (installed or runnable, not turned off) and a native agent's enable.
+pub fn agent_start(
+    agent: &AgentType,
+    usable: &[AgentType],
+    config: &crate::models::AppConfig,
+) -> crate::core::model_catalog::AgentStart {
+    use crate::core::model_catalog::AgentStart;
+    if !super::step_agents::agent_can_launch(agent, usable, &config.agents) {
+        return if config.disabled_agents.contains(agent) {
+            AgentStart::TurnedOff
+        } else {
+            AgentStart::NotInstalled
+        };
+    }
+    if crate::agents::runner::requires_explicit_full_access(agent)
+        && !crate::core::config::saved_native_enabled(agent)
+    {
+        return AgentStart::NativeNotEnabled;
+    }
+    AgentStart::Ready
+}
+
+/// KT-2323 — the refusal of a Quick Prompt launch, answered before anything is
+/// created, when an agent it runs cannot start here.
+pub async fn quick_prompt_launch_refusal<T: Serialize>(
+    state: &AppState,
+    quick_prompt: &str,
+    targets: &[(AgentType, Option<&str>)],
+) -> Option<crate::models::ApiResponse<T>> {
+    let missing = unstartable_agents(state, targets).await;
+    (!missing.is_empty()).then(|| refused(RefusedLaunch::QuickPrompt(quick_prompt), &missing))
+}
+
+/// KT-2323 — the refusal of a discussion whose agents cannot start here,
+/// answered before anything is stored.
+pub async fn discussion_launch_refusal<T: Serialize>(
+    state: &AppState,
+    targets: &[(AgentType, Option<&str>)],
+) -> Option<crate::models::ApiResponse<T>> {
+    let missing = unstartable_agents(state, targets).await;
+    (!missing.is_empty()).then(|| refused(RefusedLaunch::Discussion, &missing))
+}
+
+/// A Quick Prompt refusal answered by `qp_run`, in the coded form a launch
+/// card stores: its agents, as they stand in Settings now.
+pub async fn coded_quick_prompt_refusal(
+    state: &AppState,
+    error_code: Option<&str>,
+    error_params: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    if error_code != Some(AGENTS_UNAVAILABLE) {
+        return None;
+    }
+    let disabled = state.config.read().await.disabled_agents.clone();
+    let missing: Vec<UnavailableAgent> = error_params
+        .get("agents")?
+        .split(',')
+        .filter_map(|name| serde_json::from_value(serde_json::Value::String(name.into())).ok())
+        .map(|agent| UnavailableAgent::launch(agent, &disabled))
+        .collect();
+    (!missing.is_empty()).then(|| agents_unavailable_error(&missing))
+}
+
+/// The agents installed (or runnable through their fallback) and enabled in
+/// Settings, as the Agents page shows them.
+pub async fn usable_agents(state: &AppState) -> Vec<AgentType> {
+    let mut detections = crate::agents::detect_all_cached(false).await;
+    crate::agents::apply_configured_status(&mut detections, &*state.config.read().await);
+    let usable = detections
+        .into_iter()
+        .filter(|d| (d.installed || d.runtime_available) && d.enabled)
+        .map(|d| d.agent_type)
+        .collect();
+    with_declared_installs(state, usable).await
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+async fn with_declared_installs(_state: &AppState, usable: Vec<AgentType>) -> Vec<AgentType> {
+    usable
+}
+
+/// Adds the agents a test declared installed (KT-2323), still minus the
+/// ones turned off in Settings.
+#[cfg(any(test, feature = "test-support"))]
+async fn with_declared_installs(state: &AppState, mut usable: Vec<AgentType>) -> Vec<AgentType> {
+    let declared = state
+        .installed_for_tests
+        .lock()
+        .map(|agents| agents.clone())
+        .unwrap_or_default();
+    let config = state.config.read().await;
+    for agent in declared {
+        if !config.disabled_agents.contains(&agent) && !usable.contains(&agent) {
+            usable.push(agent);
+        }
+    }
+    usable
+}
+
+/// A test ACP route stands in for the agent binary, so the preflight does not
+/// depend on what the host has installed. Routes are keyed by the directory the
+/// agents will run in, known here unless the run creates a fresh worktree.
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_routed(
+    project_path: &str,
+    inherited_workspace: Option<&str>,
+    workspace_requested: bool,
+) -> bool {
+    let repo_path = crate::core::scanner::resolve_host_path(project_path);
+    let main_dir = if repo_path.exists() {
+        repo_path.to_string_lossy().to_string()
+    } else {
+        project_path.to_string()
+    };
+    let dir = if project_path.is_empty() || !repo_path.exists() {
+        Some(main_dir)
+    } else if let Some(inherited) =
+        inherited_workspace.filter(|path| std::path::Path::new(path).exists())
+    {
+        Some(inherited.to_string())
+    } else {
+        (!workspace_requested).then_some(main_dir)
+    };
+    dir.is_some_and(|dir| {
+        crate::agents::runner::resolve_agent_work_dir(Some(&dir), &dir)
+            .is_ok_and(|dir| crate::agents::runner::test_acp_routes::is_routed(&dir))
+    })
 }
 
 impl PlannedStep {
@@ -43,22 +257,40 @@ impl PlannedStep {
 
     /// The agent the step, or its `multi_agent_review` reviewer (KT-2057),
     /// needs and cannot launch here; `None` when both can start.
+    pub fn unavailable_agent(
+        &self,
+        usable: &[AgentType],
+        agents_config: &AgentsConfig,
+    ) -> Option<UnavailableAgent> {
+        let step = &self.step;
+        let missing = |agent: &AgentType, reviewer: bool| UnavailableAgent {
+            step: step.name.clone(),
+            position: self.position,
+            agent: agent.clone(),
+            reviewer,
+            sub_workflow: self.sub_workflow.clone(),
+            turned_off: false,
+        };
+        if !super::step_agents::step_can_launch(step, usable, agents_config) {
+            return Some(missing(&step.agent, false));
+        }
+        let reviewer = super::steps::reviewer_step_for(step, step.multi_agent_review.as_ref()?);
+        (!super::step_agents::step_can_launch(&reviewer, usable, agents_config))
+            .then(|| missing(&reviewer.agent, true))
+    }
+
+    /// [`Self::unavailable_agent`] as the run's refusal says it.
     pub fn missing_agent(
         &self,
         usable: &[AgentType],
         agents_config: &AgentsConfig,
     ) -> Option<String> {
-        let step = &self.step;
-        if !super::step_agents::step_can_launch(step, usable, agents_config) {
-            return Some(self.describe(format!("'{}' needs {:?}", step.name, step.agent)));
-        }
-        let reviewer = super::steps::reviewer_step_for(step, step.multi_agent_review.as_ref()?);
-        (!super::step_agents::step_can_launch(&reviewer, usable, agents_config)).then(|| {
-            self.describe(format!(
-                "'{}' reviewer needs {:?}",
-                step.name, reviewer.agent
-            ))
-        })
+        let missing = self.unavailable_agent(usable, agents_config)?;
+        let role = if missing.reviewer { " reviewer" } else { "" };
+        Some(self.describe(format!(
+            "'{}'{role} needs {:?}",
+            missing.step, missing.agent
+        )))
     }
 }
 
@@ -81,16 +313,28 @@ pub async fn planned_agent_steps(
     workflow: &Workflow,
     run: &WorkflowRun,
 ) -> Vec<PlannedStep> {
-    let run_id = run.id.as_str();
+    planned_agent_steps_at(state, workflow, &run.id, run_depth(run)).await
+}
+
+/// [`planned_agent_steps`] for a run `run_id` at `depth`, which may not be
+/// recorded yet: without pins, its references read as they are now.
+pub async fn planned_agent_steps_at(
+    state: &AppState,
+    workflow: &Workflow,
+    run_id: &str,
+    depth: usize,
+) -> Vec<PlannedStep> {
     let mut planned = Vec::new();
     // A child is judged once per project it runs in: a multi-project child
     // runs in its parent's project (`child_project_id`).
     let mut seen: HashSet<(String, Option<String>)> =
         HashSet::from([(workflow.id.clone(), workflow.project_id.clone())]);
     let mut queue: VecDeque<(Workflow, Option<String>, usize)> =
-        VecDeque::from([(workflow.clone(), None, run_depth(run))]);
+        VecDeque::from([(workflow.clone(), None, depth)]);
     while let Some((current, within, depth)) = queue.pop_front() {
-        for step in &current.steps {
+        let sub_workflow = within.as_ref().map(|_| current.name.clone());
+        for (index, step) in current.steps.iter().enumerate() {
+            let position = index + 1;
             match step.step_type {
                 StepType::Agent => {
                     let mut hydrated = step.clone();
@@ -110,6 +354,8 @@ pub async fn planned_agent_steps(
                         unloaded,
                         batch: false,
                         within: within.clone(),
+                        position,
+                        sub_workflow: sub_workflow.clone(),
                     });
                 }
                 StepType::BatchQuickPrompt => {
@@ -130,6 +376,8 @@ pub async fn planned_agent_steps(
                         unloaded: loaded.err(),
                         batch: true,
                         within: within.clone(),
+                        position,
+                        sub_workflow: sub_workflow.clone(),
                     });
                 }
                 StepType::SubWorkflow if !super::sub_workflow_step::child_depth_exceeds(depth) => {
@@ -224,6 +472,8 @@ mod tests {
             unloaded: None,
             batch: false,
             within: None,
+            position: 2,
+            sub_workflow: None,
         }
     }
 
@@ -250,6 +500,45 @@ mod tests {
         assert_eq!(
             child.missing_agent(&usable, &agents),
             Some("sub-workflow `enfant` (step 'lancer'): 'auteur' needs Codex".into())
+        );
+    }
+
+    // KT-2323 — the refusal names the step by its name and position, and the
+    // agent, for the interface to phrase; nothing in it is a sentence.
+    #[test]
+    fn a_missing_agent_is_coded_with_its_step_position_and_role() {
+        let agents = crate::core::config::default_config().agents;
+        let usable = [AgentType::ClaudeCode];
+        let mut child = planned(AgentType::ClaudeCode, Some(AgentType::Codex));
+        child.within = Some("sub-workflow `enfant` (step 'lancer')".into());
+        child.sub_workflow = Some("enfant".into());
+        let reviewer = child
+            .unavailable_agent(&usable, &agents)
+            .expect("reviewer missing");
+        assert_eq!(
+            reviewer,
+            UnavailableAgent {
+                step: "auteur".into(),
+                position: 2,
+                agent: AgentType::Codex,
+                reviewer: true,
+                sub_workflow: Some("enfant".into()),
+                turned_off: false,
+            }
+        );
+        let author = planned(AgentType::Vibe, None)
+            .unavailable_agent(&usable, &agents)
+            .expect("author missing");
+        let error = agents_unavailable_error(std::slice::from_ref(&author));
+        let (code, list) = error.split_once(':').expect("code, then the list");
+        assert_eq!(code, AGENTS_UNAVAILABLE);
+        assert_eq!(
+            serde_json::from_str::<Vec<UnavailableAgent>>(list).unwrap(),
+            vec![author]
+        );
+        assert_eq!(
+            list,
+            r#"[{"step":"auteur","position":2,"agent":"Vibe","reviewer":false}]"#
         );
     }
 }

@@ -695,7 +695,8 @@ TOOLS = [
             "Post to the bound room. Human decision: `kronn-question` fence "
             "(`tool_manual disc_question_list`); if refused, fix what `invalid_cards` says, then repost. "
             "NEVER invent a pseudo: the human is `@user`; "
-            "native aliases are `@claude`, `@codex`, `@vibe`, `@gemini`, `@kiro`, "
+            "a report starts no native turn. Mention a recipient to hand off: "
+            "`@claude`, `@codex`, `@opencode`, `@vibe`, `@gemini`, `@kiro`, "
             "`@copilot`, `@ollama`; a joined CLI requires its exact `@…-cli[-N]` alias "
             "from `disc_meta`; ambiguous bare aliases are refused. POSTING ALSO LISTENS unless "
             "`wait_for_reply:false`; `last_sort_order` is a write receipt, not a "
@@ -930,13 +931,13 @@ TOOLS = [
     {
         "name": "agent_list",
         "description": (
-            "List the worker identities this principal room can pass verbatim to "
-            "task_exec_prepare: native HTTP providers, host CLIs and exact joined CLI "
-            "sessions. Reports configured, probed reachable and available separately with "
-            "secret-free reason codes. Call this before choosing a worker, then preflight its "
-            "`worker` object."
+            "List workers and media connections. Compare configured, reachable and "
+            "available separately. For task_exec_prepare copy an available worker "
+            "verbatim. OpenCode needs a joined CLI session, not a direct ACP launch. "
+            "Read reason codes for unavailable workers. Media slots are independent "
+            "of task availability."
         ),
-        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "inputSchema": {"type": "object", "properties": {"project_id": {"type": "string", "description": "Optional target project with code access in this discussion."}}, "required": []},
     },
     {
         "name": "task_exec_prepare",
@@ -1477,9 +1478,7 @@ TOOLS = [
     {
         "name": "workflow_run_get",
         "description": (
-            "Full detail of ONE run, incl per-step results (step_name, status, "
-            "duration_ms, tokens, kind, agent, truncated output) to debrief a "
-            "failed/finished run. Full agent output: `workflow_run_discussions`."
+            "Run steps. output_truncated=true means preview only. Use SubWorkflow for full results."
         ),
         "inputSchema": {
             "type": "object",
@@ -5205,6 +5204,7 @@ def call_disc_create(args):
 
 _MENTION_TARGETS = {
     "claude": "ClaudeCode",
+    "opencode": "OpenCode",
     "codex": "Codex",
     "vibe": "Vibe",
     "gemini": "GeminiCli",
@@ -6229,16 +6229,16 @@ def _task_exec_scope_contract(args, tool_name):
     return intent, scope
 
 
-def call_agent_list(_args):
+def call_agent_list(args):
     _require_fresh_bridge("agent_list")
     # A read of the bound discussion's catalogue, like disc_meta. It requires no
     # room identity: an agent Kronn launched in a plain discussion has none, and
     # without this list it could never learn a media connection id.
     body = {"parent_discussion_id": _disc_id()}
-    # Still sent when this bridge has one. A backend older than this script (a
-    # checkout switched before the restart, a Docker image behind the host)
-    # requires it, and refused every room with a 422 without it; a current
-    # backend ignores it.
+    if args.get("project_id") is not None:
+        body["project_id"] = args["project_id"]
+    # Older backends still require the bridge identity on this read.
+    # A current backend ignores it.
     source_agent = _agent_type_for_session()
     source_session_id = _session_id_for_caller()
     if source_agent and source_agent != "Unknown" and source_session_id:
@@ -8272,6 +8272,9 @@ def call_mcp_list(_args):
         entry.get("server_id"): entry.get("policy") or {}
         for entry in data.get("access_policies") or []
     }
+    # KT-2343 — plugins whose description Kronn holds back from agents (sent
+    # empty): a stored config could not be decrypted to mask what it repeats.
+    withheld = [w for w in data.get("withheld_descriptions") or [] if isinstance(w, str)]
     for s in data.get("servers") or []:
         spec = s.get("api_spec") or {}
         if not spec:
@@ -8412,7 +8415,9 @@ def call_mcp_list(_args):
         })
         if s.get("id") in policies:
             _apply_access_policy(out_servers[-1], policies[s.get("id")])
-    return {
+        if s.get("id") in withheld:
+            out_servers[-1]["description_withheld"] = True
+    listed = {
         "captured_at": captured_at,
         "configs": out_configs,
         "servers_with_api": out_servers,
@@ -8434,6 +8439,9 @@ def call_mcp_list(_args):
             "masked or resolved value into a template."
         ),
     }
+    if withheld:
+        listed["withheld_descriptions"] = withheld
+    return listed
 
 
 # Allowlist of (name, version) → backend path. Keeps the surface tight
@@ -8673,10 +8681,9 @@ def call_workflow_runs(args):
 
 
 def call_workflow_run_get(args):
-    """Full detail of ONE workflow run, incl per-step results — for debriefing
-    a finished/failed run (which step failed, durations, tokens). Step outputs
-    are truncated to keep the payload manageable; for an agent's produced
-    content read the run's discussions via `workflow_run_discussions`."""
+    """Run detail for debriefing. A shortened output has output_truncated=true,
+    empty output and a display-only output_preview. Pass results between
+    workflows via SubWorkflow. For agent content, see workflow_run_discussions."""
     wid = args.get("workflow_id") or args.get("id")
     rid = args.get("run_id")
     if not wid or not rid:
@@ -8686,8 +8693,10 @@ def call_workflow_run_get(args):
         steps = []
         for s in run["step_results"]:
             out = s.get("output")
-            if isinstance(out, str) and len(out) > 1500:
-                out = out[:1500] + f"… [truncated, {len(s['output'])} chars total]"
+            preview = s.get("output_preview")
+            if s.get("output_truncated") or isinstance(preview, str) or (isinstance(out, str) and len(out) > 1500):
+                preview = (preview if isinstance(preview, str) else out or "")[:1500]
+                out = ""
             step_dict = {
                 "step_name": s.get("step_name"),
                 "status": s.get("status"),
@@ -8697,6 +8706,8 @@ def call_workflow_run_get(args):
                 "step_agent": s.get("step_agent"),
                 "output": out,
             }
+            if isinstance(preview, str):
+                step_dict.update(output_preview=preview, output_truncated=True)
             for field in ["step_model", "step_api_plugin_slug", "step_api_endpoint_path", "envelope_detected", "child_run_id", "agent_provenance", "cached_prompt_tokens", "cache_write_prompt_tokens", "last_activity"]:
                 val = s.get(field)
                 if val is not None:
@@ -10356,11 +10367,11 @@ TOOL_MANUALS = {
     ),
     "agent_list": (
         "Use `agent_list()` before `task_exec_prepare` when the worker identity is not "
-        "already known. Copy one entry's `worker` object unchanged; it is the same typed "
+        "already known. For another granted repository pass its `project_id`. Copy the available `worker` unchanged. It is the typed "
         "MessageTarget accepted by preflight. Native HTTP providers use "
         "`kind: discussion_agent`, punctual host processes use `kind: agent`, and an "
         "already joined CLI uses `kind: cli` plus its exact `cli_session_id`. Joined CLI "
-        "tiers are empty because that transport ignores per-turn tier overrides.\n\n"
+        "tiers are empty. OpenCode can chat over ACP but direct task launch returns worker_capability. Use the exact joined CLI row.\n\n"
         "`configured` and `reachable` are independent observations. The strict invariant is "
         "`available => configured && reachable`; a configured provider can be temporarily "
         "down, while a public endpoint such as NVIDIA's catalogue can answer before an "
@@ -10374,8 +10385,8 @@ TOOL_MANUALS = {
         "`unreachable` (with `unreachable_reason`: dns, refused, timeout, tls, http_status, "
         "invalid_endpoint or connect) or `unverified` (no fresh probe). `reachable` is true "
         "only when verified: a saved address is configuration, never connectivity. A named "
-        "connection that is not verified stays listed, media included, but is not "
-        "`available`.\n\n"
+        "connection stays listed with its media even when verified but ineligible for task delivery. Check "
+        "`available` before choosing a task worker.\n\n"
         "Unavailable entries remain visible with stable `reasons[].code`; details are fixed "
         "backend phrases and never contain keys, endpoints, hostnames or raw upstream errors. "
         "Provider probes run in parallel under a short global bound. After choosing an "
@@ -10395,7 +10406,7 @@ TOOL_MANUALS = {
         "selecting one Todo task and a typed worker. Native HTTP providers use "
         "`{kind: \"discussion_agent\", agent_type: \"Ollama\"|\"LiteLlm\"|\"Nvidia\", "
         "tier?: ...}`; a punctual host process uses `{kind: \"agent\", "
-        "agent_type: \"ClaudeCode\"|\"Codex\"|...}`; an already joined CLI uses "
+        "agent_type: \"ClaudeCode\"|\"Codex\"}`; an already joined CLI uses "
         "`{kind: \"cli\", agent_type, cli_session_id}` with the exact active id. Provider "
         "equality is not identity, and a transport fallback MUST change `kind`.\n\n"
         "**Local-worker contract.** Ollama preflight proves transport readiness, not task "
@@ -10985,7 +10996,7 @@ TOOL_MANUALS["task_update"] = (
 TOOL_MANUALS["room_scope"] = (
     "A room has one primary project: its working directory, where what it creates "
     "lands, and, below Accès complet, the only project whose API configs and credentials "
-    "it may use. A human "
+    "it may use. When full_access_projects is present, every listed project (id to name) is open for code without a request. Saved grants apply again below Full. A human "
     "may also grant it other projects: read (tasks, rooms, runs, pages), plan "
     "(planning only: create and edit tasks there, `project_ids` naming it; its files "
     "stay read-only; formerly called write) or code (plan, and you edit that project's "

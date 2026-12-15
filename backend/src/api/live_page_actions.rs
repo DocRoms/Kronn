@@ -249,7 +249,8 @@ async fn start_trusted_run(
                 .map_err(|refusal| refusal.to_string()),
             )
         });
-    let (workflow, run) = crate::api::workflows::create_manual_run_admitted(
+    // An agents refusal stays coded: the card words it (KT-2323).
+    let (workflow, run) = crate::api::workflows::create_manual_run_coded(
         state,
         &action.target_id,
         variables,
@@ -328,8 +329,15 @@ async fn execute_claimed_action(
                         .await;
                 }
                 _ => {
-                    let diagnostic = response
-                        .error
+                    // An agents refusal is stored coded: the card words it (KT-2323).
+                    let coded = crate::workflows::run_preflight::coded_quick_prompt_refusal(
+                        &state,
+                        response.error_code.as_deref(),
+                        &response.error_params,
+                    )
+                    .await;
+                    let diagnostic = coded
+                        .or(response.error)
                         .unwrap_or_else(|| "Quick Prompt launch failed".into());
                     persist_completion(
                         &state,
@@ -463,12 +471,10 @@ async fn execute_claimed_action(
             let started = if action.trusted == Some(true) {
                 start_trusted_run(&state, &action, variables, launch.clone()).await
             } else {
-                crate::api::workflows::start_manual_run(
+                crate::api::workflows::start_manual_run_coded(
                     &state,
                     &action.target_id,
                     variables,
-                    Default::default(),
-                    None,
                     launch.clone(),
                 )
                 .await

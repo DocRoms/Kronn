@@ -513,3 +513,46 @@ async fn a_human_step_edit_invalidates_the_approval_even_once_reverted() {
     assert!(claim_without_approving(&state).await.is_err());
     assert_eq!(run_count(&state).await, 0);
 }
+
+/// KT-2324 — a Page action on a disabled workflow ends on the stable code its
+/// card words in the UI language, never on an English sentence alone.
+#[tokio::test]
+async fn an_action_on_a_disabled_workflow_ends_on_the_stable_code() {
+    let state = state();
+    state
+        .db
+        .with_conn(|conn| {
+            let mut disabled = workflow();
+            disabled.enabled = false;
+            setup(conn, &disabled, None, &block("todo-move", BOUND));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let Json(launched) = launch(
+        State(state.clone()),
+        Path(ACTION.into()),
+        Json(LaunchLivePageActionRequest {
+            variables: HashMap::new(),
+            bindings: HashMap::from([("ticket".into(), "T-1".into())]),
+            step_agents: None,
+            trusted: None,
+        }),
+    )
+    .await;
+    let launched = launched.data.expect("the launch is claimed");
+    let mut settled = launched.clone();
+    for _ in 0..500 {
+        let Json(read) = get(State(state.clone()), Path(launched.id.clone())).await;
+        settled = read.data.expect("the launch is readable");
+        if settled.state != DiscussionActionState::Launching {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(settled.state, DiscussionActionState::PreflightFailed);
+    let diagnostic = settled.diagnostic.unwrap_or_default();
+    let code = format!("{}:", crate::api::workflows::WORKFLOW_DISABLED_CODE);
+    assert!(diagnostic.starts_with(&code), "{diagnostic}");
+    assert_eq!(run_count(&state).await, 0, "nothing ran");
+}

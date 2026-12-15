@@ -183,6 +183,8 @@ fn refusal_outcome(step: &WorkflowStep, refusal: String) -> StepOutcome {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     }
@@ -426,6 +428,8 @@ pub async fn execute_step(
                     quota_wait: None,
                     terminal_stop: None,
                     output_bytes: None,
+                    output_truncated: None,
+                    output_preview: None,
                 },
                 condition_action: None,
             };
@@ -515,6 +519,8 @@ pub async fn execute_step(
                     quota_wait: None,
                     terminal_stop: None,
                     output_bytes: None,
+                    output_truncated: None,
+                    output_preview: None,
                 },
                 condition_action: None,
             };
@@ -563,6 +569,8 @@ pub async fn execute_step(
                     quota_wait: None,
                     terminal_stop: None,
                     output_bytes: None,
+                    output_truncated: None,
+                    output_preview: None,
                 },
                 condition_action: None,
             };
@@ -954,6 +962,8 @@ pub async fn execute_step(
                                         quota_wait: None,
                                         terminal_stop: None,
                                         output_bytes: None,
+                                        output_truncated: None,
+                                        output_preview: None,
                                     },
                                     condition_action: None,
                                 };
@@ -1100,6 +1110,8 @@ pub async fn execute_step(
                         quota_wait: None,
                         terminal_stop: None,
                         output_bytes: None,
+                        output_truncated: None,
+                        output_preview: None,
                     },
                     condition_action,
                 };
@@ -1161,6 +1173,8 @@ pub async fn execute_step(
                             quota_wait: Some(quota),
                             terminal_stop: None,
                             output_bytes: None,
+                            output_truncated: None,
+                            output_preview: None,
                         },
                         condition_action: None,
                     };
@@ -1204,6 +1218,8 @@ pub async fn execute_step(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -2525,6 +2541,8 @@ fn fail_fast_on_refs(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     })

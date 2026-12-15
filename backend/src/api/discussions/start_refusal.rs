@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::prompt_limit::PromptLimit;
+use crate::agents::runner::CtxCapOrigin;
 use crate::core::endpoint_reachability::{StartRefusal, UnreachableReason, SHARED, START_BUDGET};
 use crate::models::setup::HttpEndpoints;
 use crate::models::{
@@ -70,8 +71,9 @@ fn card(
     detail: &str,
     tier: ModelTier,
     retry_dispatch_id: Option<&str>,
+    context: Option<serde_json::Value>,
 ) -> String {
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "kind": kind,
         "status": status,
         "summary": summary,
@@ -80,7 +82,32 @@ fn card(
         "retry_dispatch_id": retry_dispatch_id,
         "retried": false,
     });
+    if let Some(context) = context {
+        payload["context"] = context;
+    }
     format!("[kronn:agent-error]\n{payload}")
+}
+
+fn raisable_context(limit: &PromptLimit) -> Option<serde_json::Value> {
+    if limit.ceiling_bound
+        || limit.window_tokens >= crate::agents::runner::OLLAMA_NUM_CTX_OVERRIDE_MAX
+    {
+        return None;
+    }
+    let (origin, model_limit) = match &limit.local_window {
+        Some(CtxCapOrigin::MachineCeiling { model_limit }) => {
+            ("machine_ceiling", Some(*model_limit))
+        }
+        Some(CtxCapOrigin::ModelEstimate { model_limit }) => ("model_estimate", Some(*model_limit)),
+        Some(CtxCapOrigin::ModelOverride) => ("model_override", None),
+        _ => return None,
+    };
+    Some(serde_json::json!({
+        "model": limit.model,
+        "window_tokens": limit.window_tokens,
+        "model_limit": model_limit,
+        "origin": origin,
+    }))
 }
 
 fn unreachable_phrase(language: &str, reason: UnreachableReason) -> &'static str {
@@ -145,6 +172,7 @@ pub fn unreachable_card(
         &detail,
         tier,
         retry_dispatch_id,
+        None,
     )
 }
 
@@ -245,11 +273,26 @@ pub fn preflight_refusal_summary(
         ("es", AgentType::LiteLlm) => "Ajustes › Agentes y modelos › LiteLLM",
         ("zh", AgentType::LiteLlm) => "设置 › 代理与模型 › LiteLLM",
         (_, AgentType::LiteLlm) => "Settings › Agents and models › LiteLLM",
+        ("fr", _) => "Réglages › Agents et modèles",
         ("es", _) => "Ajustes › Agentes y modelos",
         ("zh", _) => "设置 › 代理与模型",
         _ => "Settings › Agents and models",
     };
     let next = remedy(language, &failure.recommended_action, settings);
+    // Failing to load a catalogue (including a CLI that never started) says
+    // nothing about whether the provider would accept this particular model.
+    use ModelUnavailableReason as R;
+    if matches!(
+        failure.reason,
+        R::ProviderError | R::AuthRequired | R::Timeout | R::CliMissing | R::InvalidCatalog
+    ) {
+        return match language {
+            "fr" => format!("Échec de la vérification du modèle « {model} » pour {label} ({why}, {since}). {next}"),
+            "es" => format!("{label} no pudo verificar el modelo «{model}» ({why}, {since}). {next}"),
+            "zh" => format!("{label} 无法验证模型“{model}”（{why}，{since}）。{next}"),
+            _ => format!("{label} could not verify model “{model}” ({why}, {since}). {next}"),
+        };
+    }
     match language {
         "fr" => {
             format!("{label} refuse le modèle « {model} » : {why} (constaté le {since}). {next}")
@@ -289,6 +332,7 @@ pub fn preflight_refusal_card(
         &crate::core::model_catalog::preflight_refusal_diagnostic(failure),
         tier,
         retry_dispatch_id,
+        None,
     )
 }
 
@@ -348,6 +392,7 @@ pub fn prompt_too_large_card(
         detail,
         tier,
         retry_dispatch_id,
+        raisable_context(limit),
     )
 }
 
@@ -380,6 +425,7 @@ pub fn unexplained_end_card(
         reason,
         tier,
         retry_dispatch_id,
+        None,
     )
 }
 
@@ -430,6 +476,7 @@ pub fn quota_exhausted_card(
         provider_message,
         tier,
         retry_dispatch_id,
+        None,
     )
 }
 

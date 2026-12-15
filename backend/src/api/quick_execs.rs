@@ -2452,10 +2452,11 @@ mod tests {
         // The step the run builds is what `confined_for_level` decides on.
         let args = by_level.exec_args.clone();
         let (program, launch) =
-            crate::workflows::exec_step::confined_for_level(&by_level, "cat", &args);
+            crate::workflows::exec_step::confined_for_level(&by_level, "cat", &args).unwrap();
         assert_ne!(program, "cat", "a level-approved line was not wrapped");
         assert_eq!(launch.last(), args.last());
-        let (program, _) = crate::workflows::exec_step::confined_for_level(&by_human, "cat", &args);
+        let (program, _) =
+            crate::workflows::exec_step::confined_for_level(&by_human, "cat", &args).unwrap();
         assert_eq!(program, "cat");
     }
 

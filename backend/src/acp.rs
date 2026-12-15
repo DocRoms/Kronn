@@ -36,9 +36,8 @@ pub use permission_broker::{
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::disallowed_methods)] // test fixtures: a scripted agent warmed up once
 pub mod test_support {
+    #[cfg(not(unix))]
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     /// Write an executable shell fixture and return its path. The adapters
@@ -115,33 +114,21 @@ for line in sys.stdin:
     #[cfg(unix)]
     pub fn write_fake_opencode(dir: &Path) -> PathBuf {
         let path = dir.join("opencode");
-        fs::write(
+        crate::core::test_mode::write_executable(
             &path,
-            format!("#!/usr/bin/env python3{OPENCODE_ACP_FIXTURE}"),
-        )
-        .expect("write fake opencode");
-        let mut perms = fs::metadata(&path)
-            .expect("stat fake opencode")
-            .permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).expect("chmod fake opencode");
+            &format!("#!/usr/bin/env python3{OPENCODE_ACP_FIXTURE}"),
+        );
         path
     }
 
     pub fn write_fixture_script(dir: &Path, body: &str) -> PathBuf {
         let path = dir.join("fixture-cli");
-        fs::write(
-            &path,
-            format!("#!/bin/sh\n[ -n \"$KRONN_FIXTURE_WARMUP\" ] && exit 0\n{body}\n"),
-        )
-        .expect("write fixture script");
+        let script = format!("#!/bin/sh\n[ -n \"$KRONN_FIXTURE_WARMUP\" ] && exit 0\n{body}\n");
+        #[cfg(not(unix))]
+        fs::write(&path, script).expect("write fixture script");
         #[cfg(unix)]
         {
-            let mut perms = fs::metadata(&path)
-                .expect("stat fixture script")
-                .permissions();
-            perms.set_mode(0o755);
-            fs::set_permissions(&path, perms).expect("chmod fixture script");
+            crate::core::test_mode::write_executable(&path, &script);
             // A fresh executable's first exec waits for the host's scan (about
             // 0.2 s idle, seconds under load); pay it here, not inside the
             // timeout a test measures.
@@ -940,8 +927,8 @@ fn native_family(agent: AcpAgent) -> crate::core::child_env::AgentFamily {
 }
 
 /// `program args` behind the vault sandbox, or unchanged when the owner turned
-/// the protection off or the host has none (never an error: nothing that works
-/// today is refused).
+/// the protection off or the host has none. `Err` only when a path the sandbox
+/// must hide is not UTF-8 (KT-2273): it could not be hidden.
 ///
 /// KT-1656 — it also hides the credential files of the home that `family` does
 /// not own (a Gemini runtime cannot read `~/.codex`).
@@ -950,7 +937,7 @@ fn vault_confined(
     full_access: bool,
     program: &str,
     args: &[&str],
-) -> (String, Vec<String>) {
+) -> Result<(String, Vec<String>), String> {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let (program, args, _) = crate::core::vault_guard::wrap_launch(
         crate::core::vault_guard::launch_confinement_for(
@@ -964,8 +951,8 @@ fn vault_confined(
         &crate::core::vault_guard::LaunchRoots::default().with_run_artifacts(&[]),
         program.to_owned(),
         args,
-    );
-    (program, args)
+    )?;
+    Ok((program, args))
 }
 
 /// The subprocess of a native ACP session: its command, working directory and
@@ -984,7 +971,7 @@ fn native_command(
     // to the OS sandbox, like every other agent launch (`runner::try_spawn`).
     // The arguments appended later (the bridge declaration) land after the
     // program's own, behind the launcher.
-    let (program, args) = vault_confined(family, launch.full_access, program, args);
+    let (program, args) = vault_confined(family, launch.full_access, program, args)?;
     let mut command = crate::core::cmd::async_cmd(&program, route);
     command.args(&args).current_dir(cwd);
     child_env::reset(command.as_std_mut(), route);
@@ -2456,48 +2443,54 @@ mod tests {
     /// appended afterwards land behind them). Off the sandbox, or on a host with
     /// none, the launch is exactly what it was.
     #[test]
-    #[serial_test::serial]
     fn a_native_runtime_starts_behind_the_vault_sandbox_and_keeps_its_arguments() {
-        let stubs = tempfile::tempdir().unwrap();
-        let stub = agent_stub(stubs.path(), "gemini", "exit 0");
-        let project = tempfile::tempdir().unwrap();
-        let cwd = project.path().to_string_lossy().into_owned();
+        crate::core::test_mode::in_own_process(
+            module_path!(),
+            "a_native_runtime_starts_behind_the_vault_sandbox_and_keeps_its_arguments",
+            || {
+                let stubs = tempfile::tempdir().unwrap();
+                let stub = agent_stub(stubs.path(), "gemini", "exit 0");
+                let project = tempfile::tempdir().unwrap();
+                let cwd = project.path().to_string_lossy().into_owned();
 
-        // No wrap unless the vault tests opt in: the command is the program.
-        let command = native_command(
-            AcpAgent::GeminiCli,
-            &stub,
-            &["--acp"],
-            &cwd,
-            &Default::default(),
-        )
-        .unwrap();
-        assert_eq!(command.as_std().get_program(), stub.as_str());
+                // No wrap unless the vault tests opt in: the command is the program.
+                let command = native_command(
+                    AcpAgent::GeminiCli,
+                    &stub,
+                    &["--acp"],
+                    &cwd,
+                    &Default::default(),
+                )
+                .unwrap();
+                assert_eq!(command.as_std().get_program(), stub.as_str());
 
-        assert_eq!(
-            vault_confined(
-                crate::core::child_env::AgentFamily::Other,
-                true,
-                &stub,
-                &["--acp"]
-            ),
-            (stub.clone(), vec!["--acp".to_string()])
+                assert_eq!(
+                    vault_confined(
+                        crate::core::child_env::AgentFamily::Other,
+                        true,
+                        &stub,
+                        &["--acp"]
+                    ),
+                    Ok((stub.clone(), vec!["--acp".to_string()]))
+                );
+                crate::core::vault_guard::set_test_wrap(true);
+                let wrapped = vault_confined(
+                    crate::core::child_env::AgentFamily::Other,
+                    true,
+                    &stub,
+                    &["--acp"],
+                )
+                .unwrap();
+                crate::core::vault_guard::set_test_wrap(false);
+                match crate::core::trust_sandbox::confinement() {
+                    Some(confinement) => {
+                        assert_eq!(wrapped.0, confinement.mechanism().launcher());
+                        assert_eq!(wrapped.1[wrapped.1.len() - 2..], [stub.as_str(), "--acp"]);
+                    }
+                    None => assert_eq!(wrapped, (stub.clone(), vec!["--acp".to_string()])),
+                }
+            },
         );
-        crate::core::vault_guard::set_test_wrap(true);
-        let wrapped = vault_confined(
-            crate::core::child_env::AgentFamily::Other,
-            true,
-            &stub,
-            &["--acp"],
-        );
-        crate::core::vault_guard::set_test_wrap(false);
-        match crate::core::trust_sandbox::confinement() {
-            Some(confinement) => {
-                assert_eq!(wrapped.0, confinement.mechanism().launcher());
-                assert_eq!(wrapped.1[wrapped.1.len() - 2..], [stub.as_str(), "--acp"]);
-            }
-            None => assert_eq!(wrapped, (stub.clone(), vec!["--acp".to_string()])),
-        }
     }
 
     #[test]
@@ -3641,6 +3634,7 @@ mod tests {
                     input: None,
                     status: None,
                     urls: vec![],
+                    duration_ms: None,
                     result_seen: false,
                 }),
                 AcpSessionEvent::TextDelta("Bonjour 🦀".into()),
@@ -3725,6 +3719,7 @@ mod tests {
                         input: None,
                         status: Some(status.into()),
                         urls: vec![],
+                        duration_ms: None,
                         result_seen: false,
                     }),
                 ],
@@ -3754,6 +3749,7 @@ mod tests {
                         input: None,
                         status: Some("in_progress".into()),
                         urls: vec![],
+                        duration_ms: None,
                         result_seen: false,
                     }),
                 ],
@@ -3783,6 +3779,7 @@ mod tests {
                     input: None,
                     status: None,
                     urls: vec![],
+                    duration_ms: None,
                     result_seen: false,
                 }),
             ]

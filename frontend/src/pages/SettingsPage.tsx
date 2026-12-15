@@ -40,7 +40,7 @@ import { STT_MODELS, getSttModelId, setSttModelId } from '../lib/stt-models';
 import { TTS_VOICES, getTtsVoiceId, setTtsVoiceId } from '../lib/tts-models';
 import { setAuthToken, type NetworkExposure } from '../lib/api';
 import { ApiRequestError } from '../lib/apiRequestError';
-import { isStrongRequired } from '../lib/strongConfirm';
+import { isStrongDeclined, isStrongRequired } from '../lib/strongConfirm';
 
 /** The owner closed the authenticator dialog: nothing failed, so nothing is announced. */
 const cancelledConfirmation = (error: unknown) =>
@@ -525,7 +525,7 @@ export function SettingsPage({
           <div className="flex-row gap-4 set-section-header-lg" data-tour-id="settings-agents">
             <Cpu size={14} className="text-accent" />
             <span className="font-semibold text-lg">{t('config.agents')}</span>
-            <span className="set-accordion-count">{agents.length}</span>
+            <span className="set-accordion-count">{tp('config.agentReadyCount', agents.filter(isUsable).length)}</span>
           </div>
           <p className="set-hint">{t('config.agentsHint')}</p>
           <div className="set-agent-runtime-settings mb-8">
@@ -1224,7 +1224,7 @@ export function SettingsPage({
 
     // P2 — recovery passphrase for the MCP-secrets encryption key.
     'settings-recovery': <RecoverySection toast={toast} t={t} />,
-    'settings-authenticator': <TrustProofSection toast={toast} />,
+    'settings-authenticator': <TrustProofSection />,
     'settings-trust': <TrustSection toast={toast} />,
 
     'settings-server': (
@@ -1533,8 +1533,8 @@ export function SettingsPage({
                       toast(tp('config.importPathWarning', result.invalid_paths.length), 'info');
                     }
                     toast(t('config.importSuccess'), 'success');
-                  } catch {
-                    toast(t('config.importError'), 'error');
+                  } catch (err) {
+                    if (!isStrongDeclined(err)) toast(t('config.importError'), 'error');
                   }
                 };
                 input.click();
@@ -1554,9 +1554,12 @@ export function SettingsPage({
             <Settings2 size={14} className="text-accent" />
             <span className="font-semibold text-lg">{t('config.general')}</span>
           </div>
-          <p className="text-muted text-md mb-8 set-general-config-path">
-            {t('config.configFile')} : <code className="set-code">~/.config/kronn/config.toml</code>
-          </p>
+          {/* KT-2335 — the file the backend reads: the platform's data directory or KRONN_DATA_DIR. */}
+          {dbInfo?.config_path && (
+            <p className="text-muted text-md mb-8 set-general-config-path">
+              {t('config.configFile')} <code className="set-code">{dbInfo.config_path}</code>
+            </p>
+          )}
           <div className="set-inner-divider" style={{ paddingTop: 16 }}>
             <Button icon={<HelpCircle size={12} />} onClick={() => {
               clearTourProgress();

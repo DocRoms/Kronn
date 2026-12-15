@@ -1,4 +1,4 @@
-import { KeyRound, Plus, RefreshCw, Star } from 'lucide-react';
+import { KeyRound, Plus, RefreshCw, ShieldAlert, ShieldX, Star } from 'lucide-react';
 import { Button } from '../ui/Button';
 import type { McpConfigDisplay, PluginInterface } from '../../types/generated';
 import { accessHealth, isAvailableLocally } from './pluginHealth';
@@ -36,19 +36,48 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
     hasEndpointDrift: (driftBySlug[config.server_id]?.length ?? 0) > 0,
   });
   const states = scopedConfigs.map(healthFor);
-  const errorCount = states.filter(stateValue => stateValue === 'error').length;
-  const warningCount = states.filter(stateValue => stateValue === 'warning').length;
-  const mcpCount = scopedConfigs.filter(config => config.interfaces.includes('mcp')).length;
-  const localCount = scopedConfigs.filter(isAvailableLocally).length;
+  // KT-2355 — a launch nobody approved, or one no program can receive, is
+  // loaded nowhere: each has its own group and count.
+  const toApprove = scopedConfigs.filter(config => config.launch_review);
+  const toFix = scopedConfigs.filter(config => config.env_invalid != null);
+  const loaded = scopedConfigs.filter(config => !config.launch_review && config.env_invalid == null);
+  const errorCount = scopedConfigs.filter((config, at) => states[at] === 'error' && config.env_invalid == null).length;
+  const warningCount = scopedConfigs.filter((config, at) => states[at] === 'warning' && !config.launch_review).length;
+  const mcpCount = loaded.filter(config => config.interfaces.includes('mcp')).length;
+  const localCount = loaded.filter(isAvailableLocally).length;
+  const card = (config: McpConfigDisplay, access: PluginInterface) => {
+    const health = accessHealth(config, access, healthContext(config));
+    return <button
+      type="button"
+      className="mcp-access-card"
+      data-state={health.state}
+      key={config.id}
+      onClick={() => setSelectedConfigId(config.id)}
+    >
+      <span className="mcp-access-card-heading">
+        <strong>{config.label}</strong>
+        {config.effective_preferred_interface === access && config.interfaces.length > 1 && (
+          <span className="mcp-used-access"><Star size={10} />{t('mcp.usedByAgent')}</span>
+        )}
+      </span>
+      <PluginHealthBadge health={health} t={t} />
+    </button>;
+  };
 
   return <section className="mcp-project-overview" data-testid="mcp-project-overview">
     <header className="mcp-project-overview-header collection-detail-header">
       <div className="mcp-project-overview-heading">
         <h2>{t('mcp.projectOverviewTitle', scopeLabel)}</h2>
         <div className="mcp-project-summary" aria-label={t('mcp.projectSummary')}>
-          <span><strong>{scopedConfigs.length}</strong>{t('mcp.summary.plugins')}</span>
-          <span><strong>{mcpCount}</strong>{t('mcp.summary.mcp')}</span>
-          <span><strong>{localCount}</strong>{t('mcp.summary.local')}</span>
+          <span><strong>{scopedConfigs.length}</strong>{tp('mcp.summary.plugins', scopedConfigs.length)}</span>
+          <span><strong>{mcpCount}</strong>{tp('mcp.summary.mcp', mcpCount)}</span>
+          <span><strong>{localCount}</strong>{tp('mcp.summary.local', localCount)}</span>
+          {toApprove.length > 0 && (
+            <span data-state="warning" data-testid="mcp-summary-to-approve"><strong>{toApprove.length}</strong>{t('mcp.summary.toApprove')}</span>
+          )}
+          {toFix.length > 0 && (
+            <span data-state="error" data-testid="mcp-summary-to-fix"><strong>{toFix.length}</strong>{t('mcp.summary.toFix')}</span>
+          )}
           <span data-state="error"><strong>{errorCount}</strong>{t('mcp.summary.errors')}</span>
           <span data-state="warning"><strong>{warningCount}</strong>{t('mcp.summary.warnings')}</span>
         </div>
@@ -90,6 +119,12 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
         <li>{tp('mcp.rescanCreated', rescanPreview.configs_created)}</li>
         <li>{tp('mcp.rescanMerged', rescanPreview.configs_merged)}</li>
         <li>{tp('mcp.rescanDeleted', rescanPreview.configs_deleted)}</li>
+        {rescanPreview.label_clashes.length > 0 && (
+          <li>{tp('mcp.rescanLabelClashes', rescanPreview.label_clashes.length, rescanPreview.label_clashes.join(', '))}</li>
+        )}
+        {rescanPreview.env_invalid.length > 0 && (
+          <li data-testid="mcp-rescan-env-invalid">{tp('mcp.rescanEnvInvalid', rescanPreview.env_invalid.length, rescanPreview.env_invalid.join(', '))}</li>
+        )}
         <li>{tp('mcp.rescanProjects', rescanPreview.projects_affected)}</li>
       </ul>
       <div className="mcp-rescan-preview-actions">
@@ -99,8 +134,33 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
     </div>}
 
     <div className="mcp-access-lanes">
+      {toApprove.length > 0 && <section className="mcp-access-lane mcp-approve-lane" data-access="approve" data-testid="mcp-approve-lane">
+        <header>
+          <span className="mcp-access-label"><ShieldAlert size={12} aria-hidden="true" /></span>
+          <div>
+            <h3>{t('mcp.projectLane.approve.title')}</h3>
+            <p>{t('mcp.projectLane.approve.hint')}</p>
+          </div>
+        </header>
+        <div className="mcp-access-lane-list">
+          {toApprove.map(config => card(config, 'mcp'))}
+        </div>
+      </section>}
+      {toFix.length > 0 && <section className="mcp-access-lane mcp-fix-lane" data-access="fix" data-testid="mcp-fix-lane">
+        <header>
+          <span className="mcp-access-label"><ShieldX size={12} aria-hidden="true" /></span>
+          <div>
+            <h3>{t('mcp.projectLane.fix.title')}</h3>
+            <p>{t('mcp.projectLane.fix.hint')}</p>
+          </div>
+        </header>
+        <div className="mcp-access-lane-list">
+          {toFix.map(config => card(config, 'mcp'))}
+        </div>
+      </section>}
       {ACCESS_ORDER.map(access => {
-        const laneConfigs = scopedConfigs.filter(config => config.interfaces.includes(access));
+        // An MCP launch to approve sits in its own group, not among the loaded ones.
+        const laneConfigs = (access === 'mcp' ? loaded : scopedConfigs).filter(config => config.interfaces.includes(access));
         return <section className="mcp-access-lane" key={access} data-access={access}>
           <header>
             <span className="mcp-access-label">{t(`mcp.interface.${access}`)}</span>
@@ -110,24 +170,7 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
             </div>
           </header>
           <div className="mcp-access-lane-list">
-            {laneConfigs.map(config => {
-              const health = accessHealth(config, access, healthContext(config));
-              return <button
-                type="button"
-                className="mcp-access-card"
-                data-state={health.state}
-                key={config.id}
-                onClick={() => setSelectedConfigId(config.id)}
-              >
-                <span className="mcp-access-card-heading">
-                  <strong>{config.label}</strong>
-                  {config.effective_preferred_interface === access && config.interfaces.length > 1 && (
-                    <span className="mcp-used-access"><Star size={10} />{t('mcp.usedByAgent')}</span>
-                  )}
-                </span>
-                <PluginHealthBadge health={health} t={t} />
-              </button>;
-            })}
+            {laneConfigs.map(config => card(config, access))}
             {laneConfigs.length === 0 && <p className="mcp-access-lane-empty">{t('mcp.projectLane.empty')}</p>}
           </div>
         </section>;

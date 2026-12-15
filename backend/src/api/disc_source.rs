@@ -780,35 +780,20 @@ pub async fn disc_append(
         }
         None => legacy_requested_target,
     };
-    // Resolve the whole presence snapshot in one DB turn, then feed the pure
-    // shared routing policy. On lookup failure we fail closed as a no-agent
-    // room: this live MCP caller is already a proven peer, so duplicate native
-    // responders are worse than leaving the turn to peers that have the
-    // message. This is deliberately asymmetric with the human HTTP path, where
-    // no proven peer owner means falling back to the durable local runner.
-    let (
-        no_agent_room,
-        native_principal_is_eligible,
-        legacy_target_is_eligible,
-        author_is_workflow_step,
-    ) = if routing_candidate {
+    // A report without a recipient is complete. A human message can still
+    // use the room default. Only a legacy one-shot target needs a presence
+    // lookup: typed targets already distinguish native and joined identities.
+    let mut dispatch_routes = Vec::new();
+    if routing_candidate && (!requested_targets.is_empty() || legacy_requested_target.is_some()) {
         let did = req.disc_id.clone();
-        let native_agent = format!("{:?}", disc.agent);
-        let legacy_target = legacy_requested_target
+        let legacy = legacy_requested_target
             .as_ref()
             .map(|target| format!("{target:?}"));
-        let author = author_cli_session_id;
-        state
+        let (no_agent, target_live) = state
             .db
-            .with_conn(move |conn| {
+            .with_read_conn(move |conn| {
                 let no_agent = crate::db::discussions::disc_is_no_agent(conn, &did)?;
-                let native_eligible =
-                    crate::db::discussion_sessions::count_eligible_responders_for_agent(
-                        conn,
-                        &did,
-                        &native_agent,
-                    )? > 0;
-                let target_eligible = match legacy_target {
+                let target_live = match legacy {
                     Some(target) => {
                         crate::db::discussion_sessions::count_eligible_responders_for_agent(
                             conn, &did, &target,
@@ -816,40 +801,24 @@ pub async fn disc_append(
                     }
                     None => false,
                 };
-                let workflow_step = match author {
-                    Some(session_pk) => {
-                        crate::db::workflow_step_rooms::session_identity(conn, session_pk)?
-                            .is_some()
-                    }
-                    None => false,
-                };
-                Ok((no_agent, native_eligible, target_eligible, workflow_step))
+                Ok((no_agent, target_live))
             })
             .await
-            .unwrap_or((true, false, true, true))
-    } else {
-        (true, false, false, false)
-    };
-    let dispatch_routes = if requested_targets.is_empty() {
-        // A native runner also supplies its runtime session id to the MCP
-        // bridge. Only a joined CLI author may implicitly hand the turn back
-        // to the principal; otherwise the runner's own append starts it again.
-        // Explicit targets remain available to native agents.
-        vec![route_joined_peer_turn(
-            routing_candidate
-                && (author_cli_session_id.is_some() || legacy_requested_target.is_some()),
-            no_agent_room,
-            legacy_requested_target.as_ref(),
-            legacy_target_is_eligible,
-            native_principal_is_eligible,
-            author_is_workflow_step,
-        )]
-    } else {
-        requested_targets
-            .iter()
-            .map(|target| route_human_turn(no_agent_room, Some(target)))
-            .collect::<Vec<_>>()
-    };
+            .unwrap_or((true, true));
+        if requested_targets.is_empty() {
+            dispatch_routes.push(route_joined_peer_turn(
+                no_agent,
+                legacy_requested_target.as_ref(),
+                target_live,
+            ));
+        } else {
+            dispatch_routes.extend(
+                requested_targets
+                    .iter()
+                    .map(|target| route_human_turn(no_agent, Some(target))),
+            );
+        }
+    }
     let mut dispatch_agents = Vec::<Option<AgentType>>::new();
     for route in &dispatch_routes {
         let agent = match route {
@@ -1174,17 +1143,8 @@ pub async fn disc_append(
         }
     }
 
-    // Room routing is intentionally asymmetric:
-    // - a HUMAN message skips Kronn's native runner while joined MCP peers
-    //   are live (messaging.rs), so the user does not get two answers;
-    // - a joined PEER's reply wakes the native principal only when no live
-    //   session of that principal's agent type already owns the room. A live
-    //   Claude peer can wake an absent Codex principal, while a live Codex MCP
-    //   session must not spawn a second Codex process for its own append.
-    //
-    // The durable CLI author identity above distinguishes joined peers from
-    // native runners that also carry a session id. Bulk appends, duplicates
-    // and no-agent rooms never trigger execution.
+    // Notify only after the targeted append and its jobs have committed.
+    // Reports, duplicate imports and exact CLI replies have no native job.
     let appended_live_turn =
         is_live_peer_turn(live_agent_append, req.session_id.as_deref(), appended);
     if appended_live_turn && !dispatch_agents.is_empty() {
@@ -2673,7 +2633,66 @@ mod tests {
 
     #[tokio::test]
     #[serial]
-    async fn live_peer_append_commits_a_durable_native_dispatch() {
+    async fn joined_cli_report_does_not_restart_opencode_with_either_handoff_policy() {
+        let _mode = crate::core::anti_halluc::ModeOverride::set("off");
+        let (state, _tmp) = lint_state(false).await;
+        state.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE discussions SET agent='OpenCode', no_agent=0, agent_handoffs_disabled=1 WHERE id='d-lint'", [])?;
+            crate::db::discussion_sessions::create_session(conn,"d-lint","Codex",Some("joined-session"),"peer")?;
+            Ok(())
+        }).await.unwrap();
+        let reply = append_as(
+            &state,
+            vec![agent_msg("report", "Three repositories updated.")],
+            Some("joined-session"),
+        )
+        .await;
+        assert_eq!(reply.appended, 1);
+        state.config.write().await.server.agent_handoffs_enabled = true;
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE discussions SET agent_handoffs_disabled=0 WHERE id='d-lint'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let reply = append_as(
+            &state,
+            vec![agent_msg("report2", "@user Finished.")],
+            Some("joined-session"),
+        )
+        .await;
+        assert_eq!(reply.appended, 1);
+        state
+            .db
+            .with_conn(|conn| {
+                assert!(crate::db::disc_source::message_id_for_source_id(
+                    conn, "d-lint", "report"
+                )?
+                .is_some());
+                assert!(
+                    crate::db::agent_dispatch::find_active_for_discussion(conn, "d-lint")?
+                        .is_none()
+                );
+                assert!(!conn.query_row(
+                    "SELECT awaiting_agent FROM discussions WHERE id='d-lint'",
+                    [],
+                    |row| row.get::<_, bool>(0)
+                )?);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn targeted_live_peer_append_commits_a_durable_native_dispatch() {
         let _mode = crate::core::anti_halluc::ModeOverride::set("off");
         let (state, _tmp) = lint_state(false).await;
         state
@@ -2695,12 +2714,9 @@ mod tests {
             .await
             .unwrap();
 
-        append_as(
-            &state,
-            vec![agent_msg("s-durable", "réponse du pair")],
-            Some("joined-session"),
-        )
-        .await;
+        let mut message = agent_msg("s-durable", "@claude relis cette réponse");
+        message.targets = vec![MessageTarget::discussion_agent(AgentType::ClaudeCode)];
+        append_as(&state, vec![message], Some("joined-session")).await;
 
         let (job, awaiting) = state
             .db
@@ -3594,7 +3610,7 @@ mod tests {
     #[serial]
     async fn a_workflow_step_report_never_wakes_the_native_principal() {
         // KT-1253: a Codex room with a Claude workflow step joined by room_id.
-        // No Codex session is present, so an ordinary joined CLI wakes Codex.
+        // Neither an ordinary CLI nor a workflow step owes a native reply by default.
         let _mode = crate::core::anti_halluc::ModeOverride::set("off");
         let (state, _tmp) = lint_state(false).await;
         state
@@ -3695,8 +3711,8 @@ mod tests {
         append_as(&state, vec![handback], Some("human-cli")).await;
         assert_eq!(
             jobs(state.clone()).await,
-            2,
-            "an ordinary joined CLI still hands the turn back to the native principal"
+            1,
+            "a joined CLI report also stays in the room without a second native turn"
         );
     }
 
@@ -3937,7 +3953,7 @@ mod tests {
 
     #[tokio::test]
     #[serial]
-    async fn reply_to_a_native_message_keeps_legacy_untargeted_routing() {
+    async fn reply_to_a_native_message_does_not_invent_a_cli_target() {
         let _mode = crate::core::anti_halluc::ModeOverride::set("off");
         let (state, _tmp) = lint_state(false).await;
         state
@@ -4716,7 +4732,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_fresh_live_peer_turn_wakes_the_native_agent() {
+    fn only_a_fresh_live_peer_turn_can_notify_a_native_target() {
         assert!(is_live_peer_turn(true, Some("joined-session"), 1));
         assert!(
             !is_live_peer_turn(true, None, 1),

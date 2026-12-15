@@ -7,6 +7,7 @@ import { loadDraft } from '../../lib/chat-drafts';
 import { clearReplyDraft, loadReplyDraft } from '../../lib/chat-reply-drafts';
 import type { DiscussionMessage, ExecutionDiscussionLink } from '../../types/generated';
 import type * as ApiModule from '../../lib/api';
+import type * as AssetsPanelModule from '../../components/DiscussionAssetsPanel';
 
 // Mock SpeechSynthesis API
 const mockCancel = vi.fn();
@@ -152,11 +153,14 @@ vi.mock('../../lib/api', () => ({
     source: vi.fn().mockResolvedValue(null),
   },
   contacts: {
+    startChat: vi.fn(),
     list: vi.fn().mockResolvedValue([]),
     add: vi.fn(),
     delete: vi.fn(),
     inviteCode: vi.fn().mockResolvedValue('kronn:test@localhost:3456'),
     ping: vi.fn().mockResolvedValue(false),
+    formerRooms: vi.fn().mockResolvedValue([]),
+    giveBack: vi.fn().mockResolvedValue([]),
   },
   workflows: {
     listBatchRunSummaries: vi.fn().mockResolvedValue([]),
@@ -242,12 +246,26 @@ vi.mock('../../components/DiscussionPlanPanel', () => ({
   ),
 }));
 
+// KT-2201 — the launch callback the assets panel was given, so a test can report a launch.
+const assetsPanel = vi.hoisted(() => ({ onMediaLaunched: undefined as ((jobId: string, messageId: string) => void) | undefined }));
+vi.mock('../../components/DiscussionAssetsPanel', async importOriginal => {
+  const actual = await importOriginal<typeof AssetsPanelModule>();
+  return {
+    ...actual,
+    DiscussionAssetsPanel: (props: Parameters<typeof actual.DiscussionAssetsPanel>[0]) => {
+      assetsPanel.onMediaLaunched = props.onMediaLaunched;
+      return <actual.DiscussionAssetsPanel {...props} />;
+    },
+  };
+});
+
 vi.mock('../../hooks/useWebSocket', () => ({
   useWebSocket: vi.fn(() => ({ connected: false, connectionState: 'connecting' })),
 }));
 
 import {
   agents as agentsApi,
+  contacts as contactsApi,
   discussions as discussionsApi,
   workflows as workflowsApi,
   externalApi as externalApiConnections,
@@ -337,9 +355,9 @@ afterEach(() => {
   // is shared across specs in this file.
 });
 
-// Contacts is collapsed by default in the sidebar (see the V2 section migration
-// in DiscussionsPage). Specs that read the contact rows seed the expanded state
-// themselves instead of inheriting it from an earlier spec.
+// Contacts may be collapsed by an earlier spec's stored preference (see the V2
+// section migration in DiscussionsPage). Specs that read the contact rows seed
+// the expanded state themselves instead of inheriting it from an earlier spec.
 const seedContactsExpanded = () => {
   localStorage.setItem('kronn:discSidebarSectionsV2', '1');
   localStorage.setItem('kronn:discCollapsedGroups', JSON.stringify([]));
@@ -1165,8 +1183,10 @@ describe('DiscussionsPage', () => {
         />,
       );
 
-      // The sidebar starts open on mobile and covers the screen: a panel that
-      // opens now must wait, not render hidden beneath it.
+      // KT-2320 — the room opens with the list closed; once the list is
+      // opened it covers the screen: a panel that opens now must wait, not
+      // render hidden beneath it.
+      fireEvent.click(await screen.findByRole('button', { name: 'Ouvrir la barre latérale des discussions' }));
       fireEvent.click(await screen.findByTestId('disc-header-details-btn'));
       expect(screen.queryByTestId('panel-switcher')).not.toBeInTheDocument();
 
@@ -1175,6 +1195,60 @@ describe('DiscussionsPage', () => {
     } finally {
       mobile(false);
     }
+  });
+
+  // KT-2320 — on a phone the list is a drawer over the room.
+  describe('phone width: a link to a room opens on it', () => {
+    const phone = (matches: boolean) => Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: matches && query.includes('767'),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+    const list = () => screen.queryByRole('complementary', { name: 'Discussions' });
+    const roomPage = (props: { initialActiveDiscussionId?: string; openDiscussionId?: string; addressToken?: object }) => (
+      <DiscussionsPage
+        projects={[]} agents={[]}
+        allDiscussions={[makeListDiscussion('d-phone-a', 0), makeListDiscussion('d-phone-b', 0)]}
+        configLanguage="fr" agentAccess={null}
+        refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop}
+        toast={toastFn} {...liftedProps()} {...props}
+      />
+    );
+    beforeEach(() => {
+      phone(true);
+      vi.mocked(discussionsApi.get).mockImplementation(async id => makeListDiscussion(id, 0));
+    });
+    afterEach(() => phone(false));
+
+    it('opens a deep link on the room, the list closed behind its opener', async () => {
+      await wrap(roomPage({ initialActiveDiscussionId: 'd-phone-a' }));
+      expect(await screen.findByTestId('disc-room-header')).toBeInTheDocument();
+      expect(list()).toBeNull();
+      const opener = screen.getByRole('button', { name: 'Ouvrir la barre latérale des discussions' });
+      await act(async () => { fireEvent.click(opener); });
+      expect(list()).toBeInTheDocument();
+    });
+
+    it('opens the bare address on the list', async () => {
+      await wrap(roomPage({}));
+      expect(list()).toBeInTheDocument();
+    });
+
+    it('closes the open list when a link names another room', async () => {
+      const view = await wrap(roomPage({ initialActiveDiscussionId: 'd-phone-a' }));
+      const opener = await screen.findByRole('button', { name: 'Ouvrir la barre latérale des discussions' });
+      await act(async () => { fireEvent.click(opener); });
+      expect(list()).toBeInTheDocument();
+
+      await act(async () => {
+        view.rerender(<I18nProvider>{roomPage({ initialActiveDiscussionId: 'd-phone-a', openDiscussionId: 'd-phone-b', addressToken: {} })}</I18nProvider>);
+      });
+      expect(list()).toBeNull();
+    });
   });
 
   it('sidebar shows message_count not messages.length', async () => {
@@ -1597,7 +1671,7 @@ describe('DiscussionsPage', () => {
 
     // The "thinking" / running indicator should be visible
     const body = document.body.textContent ?? '';
-    expect(body).toContain('ClaudeCode');
+    expect(body).toContain('Claude Code travaille');
   });
 
   it('persists a queued follow-up immediately and reconciles its receipt once', async () => {
@@ -1851,7 +1925,7 @@ describe('DiscussionsPage', () => {
     const response = await screen.findByTestId('streaming-agent-Custom');
     expect(response).toHaveTextContent('OpenRouter');
     expect(response).toHaveTextContent('Les 1 919 caractères déjà analysés restent visibles.');
-    expect(response).toHaveTextContent('Backend redémarré — brouillon sauvegardé');
+    expect(response).toHaveTextContent('Backend redémarré — brouillon enregistré');
     // Recovering, the recovery line speaks: no working block claims it runs.
     expect(response.querySelector('[data-testid="agent-working"]')).toBeNull();
   });
@@ -2003,6 +2077,81 @@ describe('DiscussionsPage', () => {
     expect(screen.getAllByText('Analyse locale déjà reçue avant la coupure.')).toHaveLength(1);
     expect(document.body).toHaveTextContent('Connexion au flux interrompue');
     expect(document.querySelector('[data-testid="agent-working"]')).toBeNull();
+  });
+
+  // Round 5 (NIT 10) — a send lost before its receipt may have been saved: resending
+  // the same message reuses its id, which the backend answers as a duplicate.
+  describe('a send lost before its receipt', () => {
+    const lostThenResent = async (resend: string, saved = true) => {
+      const fullDisc = { ...makeListDiscussion('d-lost-send', 0), messages: [] };
+      vi.mocked(discussionsApi.get).mockResolvedValue(fullDisc);
+      vi.mocked(discussionsApi.sendMessageStream).mockReset();
+      vi.mocked(discussionsApi.sendMessageStream)
+        .mockImplementationOnce(async (_discId, _payload, _onText, _onDone, onError, _signal, onStart) => {
+          onStart?.();
+          onError?.('lost before the receipt');
+        })
+        .mockImplementationOnce(async (_discId, payload, _onText, onDone, _onError, _signal, onStart, _onLog, onAccepted) => {
+          onStart?.();
+          onAccepted?.({ message_id: payload.client_message_id!, sort_order: 1, duplicate: saved });
+          onDone?.();
+        });
+
+      function StatefulDiscussion() {
+        const [sendingMap, setSendingMap] = useState<Record<string, boolean>>({});
+        const [streamingMap, setStreamingMap] = useState<Record<string, string>>({});
+        const [sendingStartMap, setSendingStartMap] = useState<Record<string, number>>({});
+        const [queuedMap, setQueuedMap] = useState<Record<string, boolean>>({});
+        const abortControllers = useRef<Record<string, AbortController>>({});
+        return (
+          <DiscussionsPage
+            projects={[]} agents={[]} allDiscussions={[fullDisc]} configLanguage="fr" agentAccess={null}
+            refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop} toast={toastFn}
+            initialActiveDiscussionId="d-lost-send"
+            sendingMap={sendingMap} setSendingMap={setSendingMap}
+            queuedMap={queuedMap} setQueuedMap={setQueuedMap}
+            sendingStartMap={sendingStartMap} setSendingStartMap={setSendingStartMap}
+            streamingMap={streamingMap} setStreamingMap={setStreamingMap}
+            noteStreamTick={noop} abortControllers={abortControllers}
+            cleanupStream={(discId) => {
+              delete abortControllers.current[discId];
+              setSendingMap(previous => ({ ...previous, [discId]: false }));
+            }}
+            markDiscussionSeen={noop} onActiveDiscussionChange={noop} lastSeenMsgCount={{}}
+          />
+        );
+      }
+
+      await wrap(<StatefulDiscussion />);
+      const send = async (text: string) => {
+        const chatInput = document.querySelector('textarea') as HTMLTextAreaElement;
+        await act(async () => { fireEvent.change(chatInput, { target: { value: text } }); });
+        await act(async () => {
+          fireEvent.click(document.querySelector('button.disc-send-btn[data-variant="primary"]') as HTMLButtonElement);
+          await new Promise(resolve => setTimeout(resolve, 10));
+        });
+      };
+      await send('Lancer la revue');
+      await waitFor(() => expect(discussionsApi.sendMessageStream).toHaveBeenCalledTimes(1));
+      await send(resend);
+      await waitFor(() => expect(discussionsApi.sendMessageStream).toHaveBeenCalledTimes(2));
+      const [first, second] = vi.mocked(discussionsApi.sendMessageStream).mock.calls;
+      return { first: first[1].client_message_id, second: second[1].client_message_id };
+    };
+
+    it.each([
+      ['saved before the stream broke: the backend answers the resend as a duplicate', true],
+      ['not saved: the resend posts it', false],
+    ])('is resent under the same id, %s', async (_case, saved) => {
+      const { first, second } = await lostThenResent('Lancer la revue', saved);
+      expect(first).toMatch(/^[0-9a-f-]{36}$/i);
+      expect(second).toBe(first);
+    });
+
+    it('an edited draft is a new message with its own id', async () => {
+      const { first, second } = await lostThenResent('Lancer la revue complète');
+      expect(second).not.toBe(first);
+    });
   });
 
   it('does not call a stream interrupted while the server still runs the agent', async () => {
@@ -2583,14 +2732,22 @@ describe('DiscussionsPage', () => {
       />
     );
 
-    // Burst: the second event lands while the first relist is still pending.
-    await act(async () => { emitRunUpdated(); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
-    await act(async () => { emitRunUpdated(); });
+    // KT-2364 — on the fake clock: on the real one a loaded host stretched these
+    // gaps past the debounce, and the relist read "running" before the settle.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // Burst: the second event lands while the first relist is still pending.
+      await act(async () => { emitRunUpdated(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      await act(async () => { emitRunUpdated(); });
 
-    // The first schedule would fire about here, still reading "running".
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)); });
-    settledServerSide = true;
+      // The first schedule would fire about here, still reading "running".
+      await act(async () => { await vi.advanceTimersByTimeAsync(160); });
+      settledServerSide = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    } finally {
+      vi.useRealTimers();
+    }
 
     // A relist must still be owed, and it must see the settled job.
     await waitFor(
@@ -2598,6 +2755,126 @@ describe('DiscussionsPage', () => {
         .toHaveAttribute('data-media-asset-id', 'asset-burst'),
       { timeout: 3_000 },
     );
+  });
+
+  // KT-2201 — a discussion with one media anchor, and that job's run in a given state.
+  const ownMediaDiscussion = () => ({
+    ...makeListDiscussion('d-own', 1),
+    messages: [
+      { id: 'm-own', role: 'User', channel: 'main', content: 'un hibou', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null, source_msg_id: 'kronn-media-anchor:run-own' },
+    ],
+  } satisfies Discussion);
+  const ownMediaRun = (status: SharedRun['status'], assetId: string | null): SharedRun => ({
+    id: 'run-own',
+    kind: 'media',
+    source_id: 'connection',
+    project_id: null,
+    discussion_id: 'd-own',
+    status,
+    started_at: null,
+    finished_at: null,
+    duration_ms: null,
+    result: { schema_version: 1, message_id: 'm-own', modality: 'image', model: 'stub/image', asset_id: assetId },
+    diagnostic: null,
+    created_at: '2026-01-01T00:00:02Z',
+    updated_at: '2026-01-01T00:00:02Z',
+  });
+  const ownMediaBubble = () => document.querySelector('[data-media-run-id="run-own"]');
+
+  // KT-2201 — a relist shared the read still in flight from before the event and
+  // drew the job as it was: the bubble never got its asset. Aborting a relist per
+  // event cost a request each.
+  it('relists once more after the relist in flight and drops the answer it superseded', async () => {
+    const disc = ownMediaDiscussion();
+    vi.mocked(discussionsApi.get).mockResolvedValue(disc);
+    const reads: Array<{ signal?: AbortSignal; answer: (runs: SharedRun[]) => void }> = [];
+    vi.mocked(runsApi.list).mockImplementation((filters, signal) => {
+      if (filters?.kind !== 'media') return Promise.resolve([]);
+      return new Promise<SharedRun[]>(resolve => { reads.push({ signal, answer: resolve }); });
+    });
+    const { useWebSocket } = await import('../../hooks/useWebSocket');
+    const wsHandlers = new Set<(msg: { type: string; run_id: string }) => void>();
+    vi.mocked(useWebSocket).mockImplementation(handler => {
+      wsHandlers.add(handler as (msg: { type: string; run_id: string }) => void);
+      return { connected: true, connectionState: 'connected' };
+    });
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[disc]}
+        configLanguage="fr"
+        agentAccess={null}
+        refetchDiscussions={noop}
+        refetchProjects={noop}
+        onNavigate={noop}
+        toast={toastFn}
+        initialActiveDiscussionId={disc.id}
+        {...liftedProps()}
+      />
+    );
+    await waitFor(() => expect(reads).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        await act(async () => { for (const handler of wsHandlers) handler({ type: 'shared_run_updated', run_id: 'run-own' }); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    // One relist in flight at a time, never aborted for an event.
+    expect(reads).toHaveLength(1);
+    expect(reads[0].signal?.aborted).toBe(false);
+
+    await act(async () => { reads[0].answer([ownMediaRun('success', 'asset-stale')]); });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(ownMediaBubble()).toBeNull();
+    // Each a request of its own: a shared one would answer with a read already in flight.
+    expect(reads[1].signal).toBeInstanceOf(AbortSignal);
+
+    await act(async () => { reads[1].answer([ownMediaRun('success', 'asset-own')]); });
+    await waitFor(() => expect(ownMediaBubble()).toHaveAttribute('data-media-asset-id', 'asset-own'));
+    expect(reads).toHaveLength(2);
+  });
+
+  // KT-2201 — the launch read only places the bubble: answering after a relist, it
+  // drew the job as it was at launch and took its asset away.
+  it('keeps the relisted job when the launch read answers after it', async () => {
+    assetsPanel.onMediaLaunched = undefined;
+    const disc = ownMediaDiscussion();
+    vi.mocked(discussionsApi.get).mockResolvedValue(disc);
+    vi.mocked(runsApi.list).mockImplementation(async filters => (filters?.kind === 'media' ? [ownMediaRun('success', 'asset-own')] : []));
+    let answerLaunchRead!: (run: SharedRun) => void;
+    vi.mocked(runsApi.get).mockImplementation((_id, signal) => (signal
+      ? Promise.resolve(ownMediaRun('success', 'asset-own'))
+      : new Promise<SharedRun>(resolve => { answerLaunchRead = resolve; })));
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[disc]}
+        configLanguage="fr"
+        agentAccess={null}
+        refetchDiscussions={noop}
+        refetchProjects={noop}
+        onNavigate={noop}
+        toast={toastFn}
+        initialActiveDiscussionId={disc.id}
+        {...liftedProps()}
+      />
+    );
+    await waitFor(() => expect(ownMediaBubble()).toHaveAttribute('data-media-asset-id', 'asset-own'));
+    await openPanel(/^Fichiers$/);
+    await waitFor(() => expect(assetsPanel.onMediaLaunched).toBeTypeOf('function'));
+
+    act(() => { assetsPanel.onMediaLaunched!('run-own', 'm-own'); });
+    await waitFor(() => expect(answerLaunchRead).toBeTypeOf('function'));
+    await act(async () => { answerLaunchRead(ownMediaRun('queued', null)); });
+    expect(ownMediaBubble()).toHaveAttribute('data-media-asset-id', 'asset-own');
   });
 
   it('ignores a late media relist from the discussion that was just left', async () => {
@@ -2619,8 +2896,10 @@ describe('DiscussionsPage', () => {
     let resolveSecond!: (runs: SharedRun[]) => void;
     const firstRuns = new Promise<SharedRun[]>(resolve => { resolveFirst = resolve; });
     const secondRuns = new Promise<SharedRun[]>(resolve => { resolveSecond = resolve; });
-    vi.mocked(runsApi.list).mockImplementation(async filters => {
+    const signals: Record<string, AbortSignal | undefined> = {};
+    vi.mocked(runsApi.list).mockImplementation(async (filters, signal) => {
       if (filters?.kind !== 'media') return [];
+      signals[filters.discussionId ?? ''] = signal;
       return filters.discussionId === first.id ? firstRuns : secondRuns;
     });
     const mediaRun = (id: string, discussionId: string, messageId: string): SharedRun => ({
@@ -2656,6 +2935,9 @@ describe('DiscussionsPage', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Discussion d-media-b —/ }));
+    // KT-2201 — leaving A drops its relist in flight.
+    await waitFor(() => expect(signals[second.id]).toBeInstanceOf(AbortSignal));
+    expect(signals[first.id]?.aborted).toBe(true);
     resolveSecond([mediaRun('run-b', second.id, 'm-media-b')]);
     await waitFor(() => expect(document.querySelector('[data-media-run-id="run-b"]')).not.toBeNull());
 
@@ -2821,6 +3103,71 @@ describe('DiscussionsPage', () => {
 
     expect(lifted.abortControllers.current.d1).toBeUndefined();
     vi.mocked(useWebSocket).mockImplementation(() => ({ connected: false, connectionState: 'connecting' }));
+  });
+
+  it('offers a paired contact its former rooms from its row and gives nothing until asked', async () => {
+    // KT-2370 — a pairing gives a deleted contact's rooms to nobody by itself
+    // and opens no dialog: the contact's row offers them, and only a
+    // confirmation from there gives them back.
+    seedContactsExpanded();
+    vi.mocked(discussionsApi.get).mockResolvedValue(makeListDiscussion('d1', 1));
+    vi.mocked(contactsApi.list).mockResolvedValue([
+      { id: 'c1', pseudo: 'Alice', avatar_email: null, kronn_url: 'https://alice.example', invite_code: 'kronns:Alice@alice.example', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
+    ]);
+    vi.mocked(contactsApi.formerRooms).mockResolvedValue([
+      { contact_id: 'c1', rooms: [{ discussion_id: 'd1', title: 'Revue de version' }] },
+    ]);
+    vi.mocked(contactsApi.giveBack).mockResolvedValue(['d1']);
+    const refetch = vi.fn();
+    const lifted = liftedProps();
+    const { useWebSocket } = await import('../../hooks/useWebSocket');
+    let fire: Parameters<typeof useWebSocket>[0] | undefined;
+    vi.mocked(useWebSocket).mockImplementation((onMessage) => {
+      fire = onMessage;
+      return { connected: true, connectionState: 'connected' };
+    });
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[makeListDiscussion('d1', 1)]}
+        configLanguage="fr"
+        agentAccess={null}
+        refetchDiscussions={refetch}
+        refetchProjects={noop}
+        onNavigate={noop}
+        toast={toastFn}
+        initialActiveDiscussionId="d1"
+        {...lifted}
+      />
+    );
+    vi.mocked(discussionsApi.get).mockClear();
+    refetch.mockClear();
+
+    await act(async () => {
+      fire?.({ type: 'contact_changed', contact_id: 'c1', pseudo: 'Alice', change: 'paired' });
+    });
+
+    const offer = await screen.findByTestId('contact-giveback-c1');
+    expect(screen.queryByTestId('contact-giveback-rooms')).toBeNull();
+    expect(contactsApi.giveBack).not.toHaveBeenCalled();
+    expect(refetch).not.toHaveBeenCalled();
+
+    await act(async () => { fireEvent.click(offer); });
+    expect(await screen.findByTestId('contact-giveback-rooms')).toHaveTextContent('Revue de version');
+    expect(contactsApi.giveBack).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: "Redonner l'accès" }));
+    });
+
+    expect(contactsApi.giveBack).toHaveBeenCalledWith('c1');
+    expect(refetch).toHaveBeenCalled();
+    expect(vi.mocked(discussionsApi.get)).toHaveBeenCalledWith('d1');
+    vi.mocked(useWebSocket).mockImplementation(() => ({ connected: false, connectionState: 'connecting' }));
+    vi.mocked(contactsApi.list).mockResolvedValue([]);
+    vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
   });
 
   it('marks a child queued on batch_run_child_queued WITHOUT refetching the list', async () => {
@@ -5351,12 +5698,56 @@ describe('DiscussionsPage', () => {
     expect(vi.mocked(discussionsApi.runAgent)).not.toHaveBeenCalled();
   });
 
+  it('« Chat » opens the one-to-one chat the server names, never a group room shared with the contact', async () => {
+    // KT-2410 — the room listed first is a group room shared with Alice; the
+    // click asks the server, which opens the one-to-one chat (or creates it).
+    seedContactsExpanded();
+    vi.mocked(contactsApi.list).mockResolvedValue([
+      { id: 'c1', pseudo: 'Alice', avatar_email: null, kronn_url: 'https://alice.example', invite_code: 'kronns:Alice@alice.example', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
+    ]);
+    vi.mocked(contactsApi.startChat).mockReset();
+    vi.mocked(contactsApi.startChat).mockResolvedValue('d-chat');
+    vi.mocked(discussionsApi.get).mockImplementation(async id => makeListDiscussion(id, 0));
+    const group = { ...makeListDiscussion('d-group', 2), shared_id: 's-group', shared_with: ['c1', 'c2'] };
+    const chat = { ...makeListDiscussion('d-chat', 0), shared_id: 'chat-1', shared_with: ['c1'] };
+    vi.mocked(toastFn).mockClear();
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[group, chat]}
+        configLanguage="fr"
+        agentAccess={null}
+        refetchDiscussions={noop}
+        refetchProjects={noop}
+        onNavigate={noop}
+        toast={toastFn}
+        {...liftedProps()}
+      />
+    );
+    const open = await waitFor(() => {
+      const row = document.querySelector('.disc-contact-open') as HTMLElement | null;
+      expect(row).not.toBeNull();
+      return row as HTMLElement;
+    });
+    vi.mocked(discussionsApi.get).mockClear();
+    await act(async () => { fireEvent.click(open); });
+
+    expect(contactsApi.startChat).toHaveBeenCalledWith('c1');
+    await waitFor(() => expect(discussionsApi.get).toHaveBeenCalledWith('d-chat'));
+    expect(discussionsApi.get).not.toHaveBeenCalledWith('d-group');
+    // An existing chat opens without announcing a new one.
+    expect(toastFn).not.toHaveBeenCalledWith(expect.anything(), 'success');
+    vi.mocked(contactsApi.list).mockResolvedValue([]);
+  });
+
   it('shows contacts section in sidebar when contacts exist', async () => {
     seedContactsExpanded();
     // Mock contacts.list to return contacts
     const { contacts: contactsApi } = await import('../../lib/api');
     vi.mocked(contactsApi.list).mockResolvedValue([
-      { id: 'c1', pseudo: 'PeerOne', avatar_email: null, kronn_url: 'http://100.64.1.2:3456', invite_code: 'kronn:peerone@100.64.1.2:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+      { id: 'c1', pseudo: 'PeerOne', avatar_email: null, kronn_url: 'http://100.64.1.2:3456', invite_code: 'kronn:peerone@100.64.1.2:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
     ]);
     vi.mocked(contactsApi.ping).mockResolvedValue(true);
 
@@ -5386,8 +5777,9 @@ describe('DiscussionsPage', () => {
   it('shows WS connection indicator in contacts section', async () => {
     const { contacts: contactsApi } = await import('../../lib/api');
     vi.mocked(contactsApi.list).mockResolvedValue([
-      { id: 'c1', pseudo: 'PeerAlpha', avatar_email: null, kronn_url: 'http://10.0.0.1:3456', invite_code: 'kronn:PeerAlpha@10.0.0.1:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+      { id: 'c1', pseudo: 'PeerAlpha', avatar_email: null, kronn_url: 'http://10.0.0.1:3456', invite_code: 'kronn:PeerAlpha@10.0.0.1:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
     ]);
+    vi.mocked(contactsApi.ping).mockResolvedValue(false);
 
     await wrap(
       <DiscussionsPage
@@ -5411,6 +5803,67 @@ describe('DiscussionsPage', () => {
     expect(body).toContain('0/1');
   });
 
+  // KT-2372 (D10) — the socket connects before the list loads, so its refresh
+  // saw no contact: the list itself asks, at once, not at the 30-second poll.
+  it('shows an online contact online right after load', async () => {
+    seedContactsExpanded();
+    const { contacts: contactsApi } = await import('../../lib/api');
+    vi.mocked(contactsApi.list).mockResolvedValue([
+      { id: 'c1', pseudo: 'PeerAlpha', avatar_email: null, kronn_url: 'http://127.0.0.1:3456', invite_code: 'kronn:PeerAlpha@127.0.0.1:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
+    ]);
+    vi.mocked(contactsApi.ping).mockClear();
+    vi.mocked(contactsApi.ping).mockResolvedValue(true);
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[]}
+        configLanguage="fr"
+        agentAccess={null}
+        refetchDiscussions={noop}
+        refetchProjects={noop}
+        onNavigate={noop}
+        toast={toastFn}
+        {...liftedProps()}
+      />
+    );
+    await act(async () => { await new Promise(r => setTimeout(r, 50)); });
+
+    expect(vi.mocked(contactsApi.ping)).toHaveBeenCalledWith('c1');
+    expect(document.body.textContent ?? '').toContain('1/1');
+    expect(document.querySelector('.disc-contact-dot')?.getAttribute('data-online')).toBe('true');
+    vi.mocked(contactsApi.ping).mockResolvedValue(false);
+  });
+
+  // KT-2372 (D22) — a fresh install shows its contacts: nothing collapsed yet.
+  it('opens the Contacts section on a fresh install', async () => {
+    localStorage.removeItem('kronn:discSidebarSectionsV2');
+    localStorage.removeItem('kronn:discCollapsedGroups');
+    const { contacts: contactsApi } = await import('../../lib/api');
+    vi.mocked(contactsApi.list).mockResolvedValue([
+      { id: 'c1', pseudo: 'PeerFresh', avatar_email: null, kronn_url: 'http://127.0.0.1:3456', invite_code: 'kronn:PeerFresh@127.0.0.1:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
+    ]);
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[]}
+        configLanguage="fr"
+        agentAccess={null}
+        refetchDiscussions={noop}
+        refetchProjects={noop}
+        onNavigate={noop}
+        toast={toastFn}
+        {...liftedProps()}
+      />
+    );
+    await act(async () => { await new Promise(r => setTimeout(r, 50)); });
+
+    expect(document.body.textContent ?? '').toContain('PeerFresh');
+  });
+
   it('updates contact online status when useWebSocket mock is configured', async () => {
     // Override the mock to call the handler with a presence message
     const { useWebSocket } = await import('../../hooks/useWebSocket');
@@ -5429,7 +5882,7 @@ describe('DiscussionsPage', () => {
 
     const { contacts: contactsApi } = await import('../../lib/api');
     vi.mocked(contactsApi.list).mockResolvedValue([
-      { id: 'c1', pseudo: 'PeerAlpha', avatar_email: null, kronn_url: 'http://10.0.0.1:3456', invite_code: 'kronn:PeerAlpha@10.0.0.1:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+      { id: 'c1', pseudo: 'PeerAlpha', avatar_email: null, kronn_url: 'http://10.0.0.1:3456', invite_code: 'kronn:PeerAlpha@10.0.0.1:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
     ]);
 
     await wrap(
@@ -5544,7 +5997,8 @@ describe('DiscussionsPage', () => {
     fireEvent.click(addBtn!);
 
     // Should show the input field with placeholder
-    const input = document.querySelector('input[placeholder="kronn:pseudo@host:port"]');
+    // KT-2372 — the placeholder shows the pairing code, not the bare address.
+    const input = document.querySelector('input[placeholder^="Code d\'appairage : kronn:pseudo@"]');
     expect(input).toBeTruthy();
   });
 
@@ -5552,7 +6006,7 @@ describe('DiscussionsPage', () => {
     seedContactsExpanded();
     const { contacts: contactsApi } = await import('../../lib/api');
     vi.mocked(contactsApi.list).mockResolvedValue([
-      { id: 'c1', pseudo: 'PeerAlpha', avatar_email: null, kronn_url: 'http://10.0.0.1:3456', invite_code: 'kronn:PeerAlpha@10.0.0.1:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+      { id: 'c1', pseudo: 'PeerAlpha', avatar_email: null, kronn_url: 'http://10.0.0.1:3456', invite_code: 'kronn:PeerAlpha@10.0.0.1:3456', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
     ]);
 
     await wrap(
@@ -6323,6 +6777,34 @@ describe('DiscussionsPage — what a batch delete kept', () => {
   } as Project;
   const child = (id: string): Discussion =>
     ({ ...makeListDiscussion(id, 2), project_id: project.id, workflow_run_id: 'run-k' });
+
+  it('reveals and scrolls to the requested execution in a folded mixed project', async () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    const visited: string[] = [];
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true, value(this: HTMLElement) { if (this.dataset.sectionId) visited.push(this.dataset.sectionId); },
+    });
+    const key = 'kronn:discCollapsedGroups';
+    const saved = localStorage.getItem(key);
+    try {
+      localStorage.setItem(key, JSON.stringify(['__projects__', project.id, 'batch-only::run-k']));
+      render(
+        <I18nProvider>
+          <DiscussionsPage
+            projects={[project]} agents={[]} configLanguage="fr" agentAccess={null}
+            allDiscussions={[child('b1'), { ...child('chat'), workflow_run_id: null }]}
+            refetchDiscussions={vi.fn()} refetchProjects={vi.fn()} onNavigate={vi.fn()} toast={vi.fn()}
+            {...liftedProps()} focusBatchId="run-k"
+          />
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(visited).toContain('batch::run-k'));
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+      if (saved == null) localStorage.removeItem(key); else localStorage.setItem(key, saved);
+    }
+  });
 
   /** The batch deleted from its menu; the last toast's options. */
   const deleteTheBatch = async (toast: ToastFn, kind: string, text: string) => {

@@ -19,6 +19,8 @@ export interface TabsProps {
   /** Accessible name of the tab list, required: what the tabs switch between. */
   label: string;
   tabs: readonly TabItem[];
+  /** Shared actions placed beside the list, outside tab keyboard navigation. */
+  actions?: ReactNode;
   /** Selected tab, when the caller holds the state. */
   value?: string;
   /** First selected tab when the component holds the state (default: the first enabled tab). */
@@ -31,7 +33,7 @@ export interface TabsProps {
 /** KT-1880 — tabs with the WAI-ARIA roles (tablist, tab, tabpanel): one tab
  *  in the Tab order, the arrows move between tabs and select them, Home and
  *  End go to the first and last, a disabled tab is skipped. */
-export function Tabs({ label, tabs, value, defaultValue, onChange, size = 'md', className }: TabsProps) {
+export function Tabs({ label, tabs, actions, value, defaultValue, onChange, size = 'md', className }: TabsProps) {
   const base = useId();
   const firstEnabled = tabs.find(tab => !tab.disabled)?.id;
   const [own, setOwn] = useState(defaultValue ?? firstEnabled);
@@ -61,33 +63,36 @@ export function Tabs({ label, tabs, value, defaultValue, onChange, size = 'md', 
     refs.current.get(id)?.focus();
   };
 
+  const list = (
+    <div role="tablist" aria-label={label} className="ui-tabs-list" onKeyDown={onKeyDown}>
+      {tabs.map(tab => {
+        const isSelected = tab.id === selected;
+        return (
+          <button
+            key={tab.id}
+            ref={el => { if (el) refs.current.set(tab.id, el); else refs.current.delete(tab.id); }}
+            type="button"
+            role="tab"
+            id={tabId(tab.id)}
+            className="ui-tab"
+            aria-selected={isSelected}
+            aria-controls={tab.panel !== undefined ? panelId(tab.id) : undefined}
+            tabIndex={isSelected ? 0 : -1}
+            disabled={tab.disabled}
+            onClick={() => select(tab.id)}
+          >
+            {tab.icon && <span className="ui-tab-icon" aria-hidden="true">{tab.icon}</span>}
+            <span>{tab.label}</span>
+            {tab.badge !== undefined && <span className="ui-tab-badge">{tab.badge}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
   const active = tabs.find(tab => tab.id === selected);
   return (
     <div className={className ? `ui-tabs ${className}` : 'ui-tabs'} data-size={size}>
-      <div role="tablist" aria-label={label} className="ui-tabs-list" onKeyDown={onKeyDown}>
-        {tabs.map(tab => {
-          const isSelected = tab.id === selected;
-          return (
-            <button
-              key={tab.id}
-              ref={el => { if (el) refs.current.set(tab.id, el); else refs.current.delete(tab.id); }}
-              type="button"
-              role="tab"
-              id={tabId(tab.id)}
-              className="ui-tab"
-              aria-selected={isSelected}
-              aria-controls={tab.panel !== undefined ? panelId(tab.id) : undefined}
-              tabIndex={isSelected ? 0 : -1}
-              disabled={tab.disabled}
-              onClick={() => select(tab.id)}
-            >
-              {tab.icon && <span className="ui-tab-icon" aria-hidden="true">{tab.icon}</span>}
-              <span>{tab.label}</span>
-              {tab.badge !== undefined && <span className="ui-tab-badge">{tab.badge}</span>}
-            </button>
-          );
-        })}
-      </div>
+      {actions ? <div className="ui-tabs-header">{list}{actions}</div> : list}
       {active?.panel !== undefined && (
         <div
           role="tabpanel"

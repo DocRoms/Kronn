@@ -897,7 +897,8 @@ mod unix {
             String::new(),
             &[world.worktree.join(".git")],
             std::slice::from_ref(&world.worktree),
-        );
+        )
+        .unwrap();
         assert!(profile.contains("(literal "), "{profile}");
         assert!(profile.contains("[gG][iI][tT]"), "{profile}");
         assert!(profile.contains("deny file-write*"), "{profile}");
@@ -1279,6 +1280,54 @@ mod unix {
         let tree = git(&world.worktree, &["ls-tree", "HEAD", "lib"]);
         assert!(tree.starts_with("160000 commit "), "{tree}");
         assert!(tree.contains(&head), "{tree} must carry {head}");
+    }
+
+    #[test]
+    fn a_pointer_bump_under_gitmodules_ignore_all_is_still_committed() {
+        let world = world_with_submodule();
+        fs::write(
+            world.worktree.join(".gitmodules"),
+            "[submodule \"lib\"]\n\tpath = lib\n\turl = ./upstream-lib\n\tignore = all\n",
+        )
+        .unwrap();
+        let sub = world.worktree.join("lib");
+        git(&sub, &["config", "user.email", "t@t.test"]);
+        git(&sub, &["config", "user.name", "T"]);
+        for (round, worker) in [("worker", true), ("owner", false)] {
+            fs::write(sub.join(format!("{round}.txt")), round).unwrap();
+            git(&sub, &["add", "."]);
+            git(&sub, &["commit", "-q", "-m", round]);
+            let head = git(&sub, &["rev-parse", "HEAD"]);
+            let files = ["lib".to_string()];
+            let commit = || {
+                if worker {
+                    run_git_commit_for_worker(
+                        &world.worktree,
+                        &files,
+                        "bump lib",
+                        false,
+                        false,
+                        None,
+                        WorkerCommitHooks::Off,
+                    )
+                } else {
+                    crate::api::git_ops::run_git_commit(
+                        &world.worktree,
+                        &files,
+                        "bump lib",
+                        false,
+                        false,
+                    )
+                }
+            };
+            let made = commit();
+            assert!(made.is_ok(), "{round}: {made:?}");
+            let tree = git(&world.worktree, &["ls-tree", "HEAD", "lib"]);
+            assert!(tree.contains(&head), "{round}: {tree} must carry {head}");
+            fs::write(sub.join("code.txt"), "local edit").unwrap();
+            let refused = commit().unwrap_err();
+            assert!(refused.contains("no change in `lib`"), "{refused}");
+        }
     }
 
     #[test]
@@ -1796,6 +1845,7 @@ mod unix {
     /// registration outside `modules`, or the main checkout's modules are refused, for git and
     /// for a delete's judgement alike.
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_gitfile_outside_its_registration_modules_is_refused() {
         let world = world_with_submodule();
         let common = world.root().join(".git");

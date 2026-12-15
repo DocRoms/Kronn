@@ -37,6 +37,8 @@ const REFUSED_SENTINEL: &str = "\0kronn-refused-docs-location";
 pub enum DocsDirSource {
     ProjectOverride,
     Detected,
+    /// No candidate folder exists yet: `docs/`, which an audit creates.
+    Default,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,48 +70,99 @@ impl Resolution {
     }
 }
 
+/// Why a typed folder is refused before the disk is read (KT-2335): the API
+/// sends its code for the interface to word, next to the English sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputProblem {
+    Empty,
+    TooLong,
+    Control,
+    Absolute,
+    Parent,
+    InGit,
+    Root,
+}
+
+impl InputProblem {
+    pub fn code(self) -> crate::models::ApiErrorCode {
+        use crate::models::ApiErrorCode;
+        match self {
+            Self::Empty => ApiErrorCode::DocsDirEmpty,
+            Self::TooLong => ApiErrorCode::DocsDirTooLong,
+            Self::Control => ApiErrorCode::DocsDirControl,
+            Self::Absolute => ApiErrorCode::DocsDirAbsolute,
+            Self::Parent => ApiErrorCode::DocsDirParent,
+            Self::InGit => ApiErrorCode::DocsDirInGit,
+            Self::Root => ApiErrorCode::DocsDirRoot,
+        }
+    }
+
+    /// The values its sentence names: the folder as typed, and the byte limit.
+    pub fn params(self, input: &str) -> std::collections::BTreeMap<String, String> {
+        std::collections::BTreeMap::from([
+            ("folder".to_owned(), input.trim().to_owned()),
+            ("max".to_owned(), MAX_SETTING_BYTES.to_string()),
+        ])
+    }
+
+    fn sentence(self, trimmed: &str) -> String {
+        match self {
+            Self::Empty => "the AI doc folder is empty".into(),
+            Self::TooLong => format!("the AI doc folder is longer than {MAX_SETTING_BYTES} bytes"),
+            Self::Control => "the AI doc folder contains a control character".into(),
+            Self::Absolute => format!(
+                "`{trimmed}` is absolute — the AI doc folder must be relative to the project root"
+            ),
+            Self::Parent => format!(
+                "`{trimmed}` contains `..` — the AI doc folder must stay inside the project"
+            ),
+            Self::InGit => {
+                format!("`{trimmed}` points into `.git` — choose a folder of the working tree")
+            }
+            Self::Root => "the AI doc folder cannot be the project root itself".into(),
+        }
+    }
+}
+
 /// Normalize a user-supplied folder: relative, `/`-separated, no `.`/empty
 /// segments, no `..`, not the root itself, never inside `.git`.
 pub fn normalize_relative(input: &str) -> Result<String, String> {
+    checked_relative(input).map_err(|problem| problem.sentence(input.trim()))
+}
+
+/// What `normalize_relative` refuses in `input`, as a code; None when it accepts it.
+pub fn input_problem(input: &str) -> Option<InputProblem> {
+    checked_relative(input).err()
+}
+
+fn checked_relative(input: &str) -> Result<String, InputProblem> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return Err("the AI doc folder is empty".into());
+        return Err(InputProblem::Empty);
     }
     if trimmed.len() > MAX_SETTING_BYTES {
-        return Err(format!(
-            "the AI doc folder is longer than {MAX_SETTING_BYTES} bytes"
-        ));
+        return Err(InputProblem::TooLong);
     }
     if trimmed.chars().any(char::is_control) {
-        return Err("the AI doc folder contains a control character".into());
+        return Err(InputProblem::Control);
     }
     let unified = trimmed.replace('\\', "/");
     let bytes = unified.as_bytes();
     let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
     if unified.starts_with('/') || drive || Path::new(&unified).is_absolute() {
-        return Err(format!(
-            "`{trimmed}` is absolute — the AI doc folder must be relative to the project root"
-        ));
+        return Err(InputProblem::Absolute);
     }
     let mut parts: Vec<&str> = Vec::new();
     for part in unified.split('/') {
         match part {
             "" | "." => {}
-            ".." => {
-                return Err(format!(
-                    "`{trimmed}` contains `..` — the AI doc folder must stay inside the project"
-                ))
-            }
-            ".git" => {
-                return Err(format!(
-                    "`{trimmed}` points into `.git` — choose a folder of the working tree"
-                ))
-            }
+            ".." => return Err(InputProblem::Parent),
+            ".git" => return Err(InputProblem::InGit),
             other => parts.push(other),
         }
     }
     if parts.is_empty() {
-        return Err("the AI doc folder cannot be the project root itself".into());
+        return Err(InputProblem::Root);
     }
     Ok(parts.join("/"))
 }
@@ -193,7 +246,11 @@ pub fn resolve(root: &Path, project_override: Option<&str>) -> Resolution {
             return detected(root.join(rel));
         }
     }
-    detected(root.join("docs"))
+    Resolution {
+        dir: root.join("docs"),
+        source: DocsDirSource::Default,
+        refused: None,
+    }
 }
 
 // ─── Process-wide configuration ─────────────────────────────────────────────
@@ -535,6 +592,31 @@ mod tests {
         assert!(normalize_relative(&"a".repeat(300)).is_err());
     }
 
+    /// KT-2335 — each refusal a person can type has its code, and the API's
+    /// params name the folder as typed.
+    #[test]
+    fn input_problem_codes_each_typed_refusal() {
+        for (input, problem) in [
+            ("  ", InputProblem::Empty),
+            ("/etc", InputProblem::Absolute),
+            ("C:\\docs", InputProblem::Absolute),
+            ("../hors-du-depot", InputProblem::Parent),
+            (".git/x", InputProblem::InGit),
+            ("./", InputProblem::Root),
+            ("a\u{7}b", InputProblem::Control),
+        ] {
+            assert_eq!(input_problem(input), Some(problem), "{input:?}");
+        }
+        assert_eq!(input_problem(&"a".repeat(300)), Some(InputProblem::TooLong));
+        assert_eq!(input_problem(" ./context/ "), None);
+        assert_eq!(InputProblem::Parent.code().as_str(), "docs_dir_parent");
+        assert_eq!(InputProblem::Parent.params(" ../x ")["folder"], "../x");
+        assert_eq!(
+            normalize_relative("../x").unwrap_err(),
+            "`../x` contains `..` — the AI doc folder must stay inside the project"
+        );
+    }
+
     #[test]
     fn unconfigured_resolution_is_the_historical_order() {
         let t = tmp();
@@ -542,11 +624,14 @@ mod tests {
         let r = resolve(root, None);
         assert_eq!(
             (r.dir, r.source),
-            (root.join("docs"), DocsDirSource::Detected)
+            (root.join("docs"), DocsDirSource::Default)
         );
 
         std::fs::create_dir_all(root.join("ai")).unwrap();
-        assert_eq!(resolve(root, None).dir, root.join("ai"));
+        assert_eq!(
+            (resolve(root, None).dir, resolve(root, None).source),
+            (root.join("ai"), DocsDirSource::Detected)
+        );
         std::fs::create_dir_all(root.join("doc")).unwrap();
         assert_eq!(resolve(root, None).dir, root.join("doc"));
         mkfile(root, "ai/index.md");

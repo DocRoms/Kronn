@@ -1,7 +1,8 @@
 .planning-page {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 56px);
+  /* KT-2394 — under the bar, as tall as it publishes on every screen. */
+  height: calc(100vh - var(--app-bar-h, 56px));
   min-height: 0;
   margin: -24px -20px;
   background: var(--kr-bg-base);
@@ -94,9 +95,10 @@
   color: var(--kr-text-primary);
 }
 
+/* KT-2398 — under the bar as tall as it publishes: the phone's second row of tabs stays uncovered. */
 .planning-create-modal-backdrop {
   position: fixed;
-  inset: 56px 0 0;
+  inset: var(--app-bar-h, 56px) 0 0;
   z-index: var(--kr-z-modal);
   display: grid;
   place-items: center;
@@ -667,7 +669,7 @@
 }
 
 .planning-detail-projects select,
-.planning-detail-form > select {
+.planning-detail-discussions select {
   width: 100%;
   padding: 7px 8px;
   border: 1px solid var(--kr-border);
@@ -758,6 +760,18 @@
   font-size: var(--kr-fs-xs);
 }
 
+/* KT-2330 — what an edit changed, one field per line. */
+.planning-detail-event-changes {
+  display: grid;
+  gap: var(--kr-sp-1);
+  margin: 0;
+  padding: 0;
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-fs-xs);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 .planning-blocker-create {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -803,8 +817,25 @@
   align-items: center;
 }
 
-.planning-detail-links button svg:last-child {
+/* The add button's only icon is its first: it stays on the left (KT-2330). */
+.planning-detail-links button:not(.planning-add-row) svg:last-child {
   margin-left: auto;
+}
+
+/* KT-2330 — both add buttons (criterion, link) sit at the start of their section. */
+.planning-detail-form .planning-add-row {
+  align-items: center;
+  justify-self: start;
+}
+
+.planning-tags-field {
+  display: grid;
+  gap: var(--kr-sp-2);
+}
+
+.planning-field-hint {
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-xs);
 }
 
 .planning-save {
@@ -837,7 +868,7 @@
 
   .planning-create-modal {
     width: 100%;
-    max-height: calc(100dvh - 56px);
+    max-height: calc(100dvh - var(--app-bar-h, 56px));
     border-right: 0;
     border-bottom: 0;
     border-left: 0;

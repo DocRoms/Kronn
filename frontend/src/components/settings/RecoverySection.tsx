@@ -160,6 +160,14 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
     triggerDownload('kronn-recovery-code.txt', new Blob([recoveryCode + '\n'], { type: 'text/plain' }));
   };
 
+  // KT-2334 — a key no passphrase protects is one warning, not three: the
+  // actionable one (create the phrase) first, then the copy count, then the nudge.
+  const besideData = !!status && !status.key_locked && status.config_holds_key;
+  const unprotected = besideData ? 'beside-data'
+    : status && !status.key_locked && !status.matches_key && status.copies < 2 ? 'single-copy'
+      : configured === false && !recoveryCode ? 'nudge'
+        : null;
+
   return (
     <div id="settings-recovery" className="set-card">
       {confirmDialog}
@@ -205,7 +213,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
             <span>{t('settings.recovery.invalidWarning', (status.invalid_sources ?? []).join(', '))}</span>
           </div>
         )}
-        {status && !status.key_locked && !status.matches_key && status.copies < 2 && (
+        {unprotected === 'single-copy' && status && (
           <div className="set-expose-warn" data-testid="recovery-single-copy">
             <AlertTriangle size={13} />
             <span>{t('settings.recovery.singleCopyWarning', status.copies)}</span>
@@ -229,7 +237,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
             <span>{status.config_set_aside}</span>
           </div>
         )}
-        {status && !status.key_locked && status.config_holds_key && (
+        {unprotected === 'beside-data' && status && (
           <div className="set-expose-warn" data-testid="recovery-key-beside-data">
             <AlertTriangle size={13} />
             <div className="flex-col gap-3">
@@ -342,7 +350,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
           />
         )}
 
-        {configured === false && !recoveryCode && (
+        {unprotected === 'nudge' && (
           <div className="set-expose-warn" data-testid="recovery-nudge">
             <AlertTriangle size={13} />
             <span>{t('settings.recovery.nudge')}</span>

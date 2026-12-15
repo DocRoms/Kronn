@@ -1066,6 +1066,66 @@ fn only_real_agent_main_fences_persist_and_same_key_deduplicates() {
 }
 
 #[test]
+fn mcp_access_requires_a_real_request_and_a_confirmed_human_answer() {
+    use crate::db::discussion_mcp as mcp;
+    let conn = database();
+    let tool = mcp::Tool {
+        server: "Playwright".into(),
+        tool: "browser_navigate".into(),
+        fingerprint: "project-launch".into(),
+    };
+    let card = mcp::Request::new(tool.clone());
+    let markdown = card.markdown("fr");
+    // Neither model prose nor replaying a real fence on another message
+    // can open an actionable permission card.
+    card.record(&conn, "d", "genuine").unwrap();
+    crate::db::discussions::insert_message(&conn, "d", &message("forged", markdown.clone()))
+        .unwrap();
+    assert_eq!(list(&conn, "d").unwrap().pending_count, 0);
+    crate::db::discussions::insert_message(&conn, "d", &message("genuine", markdown)).unwrap();
+    assert_eq!(
+        mcp::permissions(&conn, "d").unwrap().pending,
+        std::slice::from_ref(&tool)
+    );
+    let mut choice = request();
+    choice.selected_option_ids = vec![mcp::ALLOW.into()];
+    let id = "question:genuine:0";
+    assert!(answer(&conn, "d", id, &choice, "Human", None).is_err());
+    assert_eq!(dispatch_count(&conn), 0);
+    assert!(mcp::permissions(&conn, "d").unwrap().approved.is_empty());
+    for _ in 0..2 {
+        answer_with_confirmation(&conn, "d", id, &choice, "Human", None, true).unwrap();
+    }
+    assert_eq!(dispatch_count(&conn), 1);
+    let known = mcp::permissions(&conn, "d").unwrap();
+    assert!(known.pending.is_empty());
+    assert_eq!(known.approved, [tool]);
+    assert!(mcp::permissions(&conn, "elsewhere")
+        .unwrap()
+        .approved
+        .is_empty());
+}
+
+#[test]
+fn refusing_an_mcp_tool_does_not_dispatch_or_grant() {
+    use crate::db::discussion_mcp as mcp;
+    let conn = database();
+    let card = mcp::Request::new(mcp::Tool {
+        server: "Playwright".into(),
+        tool: "browser_navigate".into(),
+        fingerprint: "project-launch".into(),
+    });
+    card.record(&conn, "d", "m").unwrap();
+    crate::db::discussions::insert_message(&conn, "d", &message("m", card.markdown("en"))).unwrap();
+    let mut choice = request();
+    choice.selected_option_ids = vec![mcp::DENY.into()];
+    answer(&conn, "d", "question:m:0", &choice, "Human", None).unwrap();
+    assert_eq!(dispatch_count(&conn), 0);
+    let known = mcp::permissions(&conn, "d").unwrap();
+    assert!(known.approved.is_empty() && known.pending.is_empty());
+}
+
+#[test]
 fn answer_replay_is_exact_and_routes_once_to_the_native_requester() {
     let conn = database();
     insert(&conn, "m", payload());

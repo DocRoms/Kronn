@@ -473,11 +473,15 @@ impl Snapshot {
 
     /// `git` against the copy: the copy as git directory, the switches that turn off what a
     /// repository could name for git to run, no optional lock, no lazy fetch, no implicit
-    /// bare repository, C messages.
+    /// bare repository, C messages. Replace refs and grafts are never read (KT-2100): a
+    /// worker writes both (`refs/replace` and `info/grafts` of a shared common directory
+    /// too), and either gives a commit other parents, so a commit no one saved would read as
+    /// reached.
     // User-global filters (e.g. git-lfs) assigned by in-tree attributes still run; they are the user's own programs.
     pub fn command(&self) -> Command {
         // lane-git-allow: pinned to Kronn's own copy of the repository's git state.
         let mut command = crate::core::cmd::git_cmd();
+        command.arg("--no-replace-objects");
         command.arg(format!("--git-dir={}", self.dir.display()));
         if let Some(work_tree) = &self.work_tree {
             command.arg(format!("--work-tree={}", work_tree.display()));
@@ -498,9 +502,12 @@ impl Snapshot {
             .env("GIT_ATTR_NOSYSTEM", "1")
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_GRAFT_FILE", NO_GRAFT_FILE)
             .env("LC_ALL", "C")
             .env_remove("GIT_EXTERNAL_DIFF")
             .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_REPLACE_REF_BASE")
             .current_dir(self.work_tree.as_deref().unwrap_or(&self.dir));
         #[cfg(any(test, feature = "test-support"))]
         if let Some(file) = TRACE.with(|trace| trace.borrow().clone()) {
@@ -589,7 +596,8 @@ impl Snapshot {
     }
 
     /// Copies the loose refs of `git_dir` (`refs/**`), plain names only, bounded in count and
-    /// depth; a link or anything but a file or a folder refuses.
+    /// depth; a link or anything but a file or a folder refuses. `refs/replace` is left out
+    /// (KT-2100): a replacement is never read in a judgement.
     fn copy_refs(&self, git_dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(self.dir.join("refs")).map_err(|error| {
             format!("cannot create the refs of {}: {error}", self.dir.display())
@@ -618,6 +626,9 @@ impl Snapshot {
                     )));
                 };
                 let entry = format!("{relative}/{name}");
+                if entry == "refs/replace" {
+                    continue;
+                }
                 let meta = std::fs::symlink_metadata(git_dir.join(&entry))
                     .map_err(|error| refuse(format!("cannot be read ({entry}: {error})")))?;
                 if meta.is_dir() {
@@ -745,12 +756,37 @@ fn varint_length(bytes: &[u8]) -> Option<usize> {
     (used <= 10).then_some(used)
 }
 
+/// `GIT_GRAFT_FILE` of a judgement: a file that reads as no grafts.
+pub const NO_GRAFT_FILE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+/// The settings that keep git reading each commit's real parents (KT-2100): no replace ref,
+/// no commit-graph (one read from an alternate too could give a commit other parents).
+const REAL_PARENTS: [&str; 2] = ["core.useReplaceRefs=false", "core.commitGraph=false"];
+
+/// `command` made to read each commit's real parents (KT-2100): replace refs, grafts and
+/// commit-graphs are not read. A worker writes all three in a shared common directory, and
+/// any of them makes a commit no one saved read as reached. For a judgement git command
+/// built elsewhere than [`Snapshot::command`]; call it before the subcommand's arguments.
+pub fn real_parents_only(command: &mut Command) {
+    command.arg("--no-replace-objects");
+    for setting in REAL_PARENTS {
+        command.arg("-c").arg(setting);
+    }
+    command
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", NO_GRAFT_FILE)
+        .env_remove("GIT_REPLACE_REF_BASE");
+}
+
 /// The switches a judgement adds to the lane's. A copied index's untracked cache would
-/// let git skip a folder it records as unchanged: it is never used.
-fn judge_settings() -> [String; 2] {
+/// let git skip a folder it records as unchanged: it is never used. Each commit's real
+/// parents only ([`REAL_PARENTS`]).
+fn judge_settings() -> [String; 4] {
     [
         "safe.bareRepository=explicit".to_string(),
         "core.untrackedCache=false".to_string(),
+        REAL_PARENTS[0].to_string(),
+        REAL_PARENTS[1].to_string(),
     ]
 }
 

@@ -77,6 +77,8 @@ Ollama **decision models** answer typed questions with a probability. See [Ollam
 A **room** is a discussion that several agents join, across projects if you allow it.
 The orchestrator splits the work into worker lanes, each in its own git worktree, reviews each delivery against its Definition of Done, then integrates the result into a single PR. See [task orchestration](docs/guides/task-orchestration.md).
 
+**Your machines, one discussion:** pair the Kronn of your Mac, your Windows PC (native or WSL) and your Linux box, or a colleague's, and share a discussion; each side answers with its own agents, on its own OS. Off by default. See [contacts and shared discussions](docs/guides/contacts-and-shared-discussions.md).
+
 <p align="center"><img src="docs/screenshots/orchestration-flow.svg" alt="Task orchestration from left to right: a room, its principal, worker lanes each in a git worktree, a review against the Definition of Done that can send the work back to the same worker, integration by Kronn, and one pull request you merge" /></p>
 
 ### Workflows

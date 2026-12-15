@@ -50,8 +50,15 @@ impl Drop for DispatchHandoffGuard {
             return;
         };
         let job_id = self.job_id.clone();
+        // KT-2323 — a start that panicked panics again on every free requeue:
+        // the turn ends with its card instead of staying queued for ever.
+        let panicked = std::thread::panicking();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
+                if panicked {
+                    end_turn_after_start_panic(&state, &job_id).await;
+                    return;
+                }
                 let retry_id = job_id.clone();
                 match state
                     .db
@@ -76,6 +83,27 @@ impl Drop for DispatchHandoffGuard {
             });
         }
     }
+}
+
+/// The message a turn whose start panicked ends with.
+const START_PANIC_REASON: &str = "the agent could not be started: Kronn failed while preparing it";
+
+async fn end_turn_after_start_panic(state: &AppState, job_id: &str) {
+    let lookup = job_id.to_string();
+    match state
+        .db
+        .with_read_conn(move |conn| crate::db::agent_dispatch::get(conn, &lookup))
+        .await
+    {
+        Ok(Some(job)) if job.status == crate::db::agent_dispatch::DispatchStatus::Running => {
+            if !end_turn_runtime_unavailable(state, &job, START_PANIC_REASON).await {
+                tracing::error!("Unable to end dispatch {job_id} after its start panicked");
+            }
+        }
+        Ok(_) => {}
+        Err(error) => tracing::error!("Unable to read dispatch {job_id} after a panic: {error}"),
+    }
+    state.agent_dispatch_notify.notify_one();
 }
 
 pub struct DispatchSettlement {
@@ -3560,6 +3588,102 @@ mod chain_render_tests {
         })
         .await
         .expect("handoff guard requeues promptly");
+    }
+
+    /// KT-2323 — a start that panics while it holds the claim ends the turn
+    /// with a card, instead of a free requeue that panics again for ever.
+    #[tokio::test]
+    async fn a_panicked_start_ends_the_turn_instead_of_requeuing_it() {
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            let now = chrono::Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO discussions (id, title, created_at, updated_at)
+                 VALUES ('d-panic', 'Panic', ?1, ?1)",
+                [&now],
+            )?;
+            conn.execute(
+                "INSERT INTO messages
+                 (id, discussion_id, role, content, timestamp, sort_order, received_at)
+                 VALUES ('u-panic', 'd-panic', 'User', 'go', ?1, 1, ?1)",
+                [&now],
+            )?;
+            conn.execute(
+                "UPDATE discussions SET next_message_seq = 2 WHERE id = 'd-panic'",
+                [],
+            )?;
+            crate::db::agent_dispatch::enqueue_for_latest_user(
+                conn,
+                crate::db::agent_dispatch::NewLatestUserDispatch {
+                    id: "j-panic",
+                    discussion_id: "d-panic",
+                    dedupe_key: "message:u-panic",
+                    agent_override: None,
+                    chain_prompt_ids: &[],
+                    batch_item: None,
+                    group_id: None,
+                    group_concurrency_limit: None,
+                },
+            )?;
+            crate::db::agent_dispatch::claim(conn, "j-panic")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let state = crate::AppState::new_defaults(
+            Arc::new(RwLock::new(crate::core::config::default_config())),
+            db,
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+
+        let guarded = state.clone();
+        let start = tokio::spawn(async move {
+            let _guard = DispatchHandoffGuard::new(guarded, "j-panic".into());
+            panic!("the start failed");
+        });
+        assert!(start.await.unwrap_err().is_panic());
+
+        let system_cards = || async {
+            state
+                .db
+                .with_conn(|conn| {
+                    let mut statement = conn.prepare(
+                        "SELECT content FROM messages
+                         WHERE discussion_id = 'd-panic' AND role = 'System'",
+                    )?;
+                    let rows = statement
+                        .query_map([], |row| row.get::<_, String>(0))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(rows)
+                })
+                .await
+                .unwrap()
+        };
+        // The card is the turn's last write: once it is there, the turn has ended.
+        let cards = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let cards = system_cards().await;
+                if !cards.is_empty() {
+                    break cards;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the panicked start ends with a card");
+        let job = state
+            .db
+            .with_conn(|conn| crate::db::agent_dispatch::get(conn, "j-panic"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            job.status,
+            crate::db::agent_dispatch::DispatchStatus::Failed,
+            "never queued again: {job:?}"
+        );
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(cards[0].contains(super::START_PANIC_REASON), "{cards:?}");
     }
 
     #[tokio::test]

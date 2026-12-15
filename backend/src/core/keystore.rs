@@ -563,7 +563,7 @@ pub async fn reconcile_with(
                     ));
                     continue;
                 }
-                match reencrypt_rows(db, from, &to).await {
+                match reencrypt_rows(db, from, &to, enrolled_in(dir)).await {
                     Ok(report) => {
                         if let Err(e) =
                             crate::core::credential_store::reencrypt_backup(dir, from, &to)
@@ -603,7 +603,7 @@ pub async fn reconcile_with(
     if let Decision::Conflict(found) = &decision {
         if let Some((from, to)) = reencrypt_request(found) {
             // The operator named the key to retire: move its rows, then decide again.
-            let report = reencrypt_rows(db, &from, &to).await?;
+            let report = reencrypt_rows(db, &from, &to, enrolled_in(dir)).await?;
             // The encrypted config.toml backup follows the rows; a failure here
             // is retried at the next start (reencrypt_backup_to below).
             if let Err(e) = crate::core::credential_store::reencrypt_backup(dir, &from, &to) {
@@ -1455,8 +1455,9 @@ pub async fn restore_locked_files(
     let to = crypto::parse_secret(to_hex).map_err(anyhow::Error::msg)?;
     let parsed: Vec<_> = keys
         .iter()
-        .filter_map(|k| crypto::parse_secret(k).ok())
+        .filter_map(|k| Some((k.clone(), crypto::parse_secret(k).ok()?)))
         .collect();
+    let enrolled = enrolled_in(dir);
     let mut out = LockedRestore::default();
     for path in locked_files(dir) {
         let name = path
@@ -1477,7 +1478,7 @@ pub async fn restore_locked_files(
             }
         };
         let mut undecryptable = 0;
-        // (column, row object, new ciphertext, plaintext)
+        // (column, row object, new ciphertext, plaintext, the key that read it)
         let mut prepared = Vec::new();
         for entry in entries {
             let Some(col) = ENCRYPTED_COLUMNS.iter().find(|c| {
@@ -1495,10 +1496,13 @@ pub async fn restore_locked_files(
                 .get(col.column)
                 .and_then(|v| v.as_str())
                 .unwrap_or_default();
-            match parsed.iter().find_map(|k| crypto::decrypt(cipher, k).ok()) {
-                Some(plain) => {
+            match parsed
+                .iter()
+                .find_map(|(hex, k)| Some((hex.clone(), crypto::decrypt(cipher, k).ok()?)))
+            {
+                Some((from, plain)) => {
                     let fresh = crypto::encrypt(&plain, &to).map_err(anyhow::Error::msg)?;
-                    prepared.push((*col, row, fresh, plain));
+                    prepared.push((*col, row, fresh, plain, from));
                 }
                 None => undecryptable += 1,
             }
@@ -1507,12 +1511,14 @@ pub async fn restore_locked_files(
             continue;
         }
         let to_read = to;
-        let (put_back, unsettled, credentials) = db
+        let to_hex = to_hex.to_string();
+        let (put_back, unsettled, credentials, invalid_env) = db
             .with_conn(move |conn| {
                 let tx = conn.unchecked_transaction()?;
                 let (mut put_back, mut unsettled) = (0usize, 0usize);
                 let mut credentials: Vec<(String, String)> = Vec::new();
-                for (col, row, fresh, plain) in &prepared {
+                let mut invalid_env: Vec<String> = Vec::new();
+                for (col, row, fresh, plain, from) in &prepared {
                     let pk = primary_key(col.table);
                     let key: Vec<String> = pk
                         .iter()
@@ -1635,14 +1641,35 @@ pub async fn restore_locked_files(
                     if col.table == "stored_credentials" {
                         credentials.push((key[0].clone(), key[1].clone()));
                     }
+                    // KT-2355: a plugin's approval came back with it, never stamped while away;
+                    // one whose env no launch may carry is named, as a key flow names it.
+                    if col.table == "mcp_configs" {
+                        let invalid = serde_json::from_str(plain)
+                            .ok()
+                            .and_then(|env| crate::core::plugin_launch::check_env(&env).err());
+                        match invalid {
+                            Some(invalid) => {
+                                let label = row.get("label").and_then(|v| v.as_str());
+                                let label = label.unwrap_or(key[0].as_str());
+                                invalid_env.push(format!("Plugin \"{label}\": {invalid}"));
+                            }
+                            None => {
+                                crate::db::mcps::remark_restored_launch(
+                                    &tx, &key[0], from, &to_hex, enrolled,
+                                )?;
+                            }
+                        }
+                    }
                 }
+                crate::db::mcps::rehash_configs(&tx, &to_hex)?;
                 tx.commit()?;
-                Ok((put_back, unsettled, credentials))
+                Ok((put_back, unsettled, credentials, invalid_env))
             })
             .await
             .with_context(|| format!("restore the rows kept in {name}"))?;
         out.rows += put_back;
         out.credentials.extend(credentials);
+        out.invalid_env.extend(invalid_env);
         // Renamed by the caller once the restored rows are loaded.
         if undecryptable == 0 && unsettled == 0 {
             out.files_done.push(path.clone());
@@ -1663,6 +1690,8 @@ pub struct LockedRestore {
     pub files_done: Vec<std::path::PathBuf>,
     /// Files that could not be read or parsed (kept, reported).
     pub unreadable_files: usize,
+    /// Plugins put back whose env no launch may carry: named, never approved.
+    pub invalid_env: Vec<String>,
 }
 
 /// Rename the files whose rows are all back to `<name>.restored`.
@@ -1689,21 +1718,40 @@ pub struct Reencrypted {
     pub restored_from_files: usize,
     /// The detail of that restore (files to rename once loaded).
     pub locked: LockedRestore,
+    /// Plugins made readable whose env no launch may carry: named, never
+    /// approved, as a restore reports them (KT-2355).
+    pub invalid_env: Vec<String>,
+}
+
+/// Whether the authenticator record in `dir` asks a human for a launch a key
+/// flow makes readable (KT-2355); an unreadable record does.
+fn enrolled_in(dir: &Path) -> bool {
+    crate::core::trust_proof::treat_as_enrolled(Some(dir))
 }
 
 /// Re-encrypt every registered-column row that `from_hex` decrypts under
 /// `to_hex`, in one transaction. Each rewritten row is read back and must
 /// decrypt under `to_hex` to the same plaintext before the commit; rows the new
-/// key already decrypts, or neither key does, are never written.
-pub async fn reencrypt_rows(db: &Database, from_hex: &str, to_hex: &str) -> Result<Reencrypted> {
+/// key already decrypts, or neither key does, are never written. With no
+/// authenticator `enrolled`, each plugin launch it makes readable is approved
+/// as it stands, as every write approves its own then (KT-2355); one whose env
+/// no launch may carry is reported instead.
+pub async fn reencrypt_rows(
+    db: &Database,
+    from_hex: &str,
+    to_hex: &str,
+    enrolled: bool,
+) -> Result<Reencrypted> {
     let from = crypto::parse_secret(from_hex).map_err(anyhow::Error::msg)?;
     let to = crypto::parse_secret(to_hex).map_err(anyhow::Error::msg)?;
     if from == to {
         anyhow::bail!("the source and target keys are the same");
     }
+    let (from_hex, to_hex) = (from_hex.to_string(), to_hex.to_string());
     db.with_conn(move |conn| {
         let tx = conn.unchecked_transaction()?;
         let mut report = Reencrypted::default();
+        let mut readable_configs: Vec<i64> = Vec::new();
         for col in ENCRYPTED_COLUMNS {
             let rows: Vec<(i64, String)> = {
                 let mut stmt = tx.prepare(&format!(
@@ -1743,6 +1791,31 @@ pub async fn reencrypt_rows(db: &Database, from_hex: &str, to_hex: &str) -> Resu
                     );
                 }
                 report.rewritten += 1;
+                if col.table == "mcp_configs" {
+                    readable_configs.push(rowid);
+                }
+            }
+        }
+        // Hashes are keyed by the instance key: rows readable now get theirs (KT-2333).
+        crate::db::mcps::rehash_configs(&tx, &to_hex)?;
+        // So are launch approvals: each follows its launch to the new key (KT-2355).
+        crate::db::mcps::rekey_launch_approvals(&tx, &from_hex, &to_hex)?;
+        for rowid in readable_configs {
+            let (id, label, sealed): (String, String, String) = tx.query_row(
+                "SELECT id, label, env_encrypted FROM mcp_configs WHERE rowid = ?1",
+                [rowid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            let env = crate::db::mcps::decrypt_env(&sealed, &to_hex).ok();
+            if let Some(invalid) = env
+                .as_ref()
+                .and_then(|env| crate::core::plugin_launch::check_env(env).err())
+            {
+                report.invalid_env.push(format!("Plugin \"{label}\": {invalid}"));
+                continue;
+            }
+            if !enrolled {
+                crate::db::mcps::approve_current_launch(&tx, &id, &to_hex)?;
             }
         }
         tx.commit()?;
@@ -1817,7 +1890,9 @@ pub async fn reencrypt_imported_with(
     }
     let mut total = Reencrypted::default();
     for source in &sources {
-        total.rewritten += reencrypt_rows(db, source, active).await?.rewritten;
+        let pass = reencrypt_rows(db, source, active, enrolled_in(dir)).await?;
+        total.rewritten += pass.rewritten;
+        total.invalid_env.extend(pass.invalid_env);
     }
     // Rows set aside when a key was given up come back with any key found
     // since: the unwrapped ones, the key stores and the kept files.
@@ -1826,6 +1901,9 @@ pub async fn reencrypt_imported_with(
     keys.extend(every_candidate(dir, store)?);
     total.locked = restore_locked_files(db, dir, &keys, active).await?;
     total.restored_from_files = total.locked.rows;
+    total
+        .invalid_env
+        .extend(total.locked.invalid_env.iter().cloned());
     // Counted once over every row after all passes, so nothing is counted twice.
     let columns = collect_encrypted_rows(db).await?;
     let rows: usize = columns.iter().map(|c| c.total).sum();
@@ -2612,13 +2690,85 @@ mod tests {
         );
     }
 
+    /// KT-2333 — a re-encrypted config gets the hash its new key gives, in the
+    /// same transaction: an unreadable one's blank hash never stays.
+    #[tokio::test]
+    async fn reencrypt_rows_rehashes_the_configs_it_makes_readable() {
+        let db = Database::open_in_memory().unwrap();
+        let (from, to) = (crypto::generate_secret(), crypto::generate_secret());
+        seed_row(&db, &from).await;
+        let to_key = to.clone();
+        let expected = db
+            .with_conn(move |conn| {
+                let server = crate::db::mcps::list_servers(conn)?.remove(0);
+                let env =
+                    std::collections::HashMap::from([("TOKEN".to_string(), "s3cr3t".to_string())]);
+                Ok(crate::db::mcps::compute_config_hash(
+                    &server, &env, None, &to_key,
+                ))
+            })
+            .await
+            .unwrap();
+        reencrypt_rows(&db, &from, &to, true).await.unwrap();
+        let hash = db
+            .with_conn(|conn| {
+                Ok(crate::db::mcps::get_config(conn, "c1")?
+                    .expect("c1")
+                    .config_hash)
+            })
+            .await
+            .unwrap();
+        assert_eq!(hash, expected);
+    }
+
+    /// KT-2333 — a config put back from a locked file gets the hash the key
+    /// in use gives, in the restore's transaction.
+    #[tokio::test]
+    async fn restore_rehashes_the_configs_it_puts_back() {
+        let db = Database::open_in_memory().unwrap();
+        let lost = crypto::generate_secret();
+        seed_row(&db, &lost).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (sidecar, _s) = mem_vault("sidecar", None);
+        let store = KeyStore::from_vaults(vec![sidecar]);
+        set_aside_locked_rows(&db, tmp.path(), &store)
+            .await
+            .unwrap();
+        let fresh = crypto::generate_secret();
+        let fresh_key = fresh.clone();
+        let expected = db
+            .with_conn(move |conn| {
+                let server = crate::db::mcps::list_servers(conn)?.remove(0);
+                let env =
+                    std::collections::HashMap::from([("TOKEN".to_string(), "s3cr3t".to_string())]);
+                Ok(crate::db::mcps::compute_config_hash(
+                    &server, &env, None, &fresh_key,
+                ))
+            })
+            .await
+            .unwrap();
+        let out = restore_locked_files(&db, tmp.path(), std::slice::from_ref(&lost), &fresh)
+            .await
+            .unwrap();
+        assert_eq!(out.rows, 1);
+        let hash = db
+            .with_conn(|conn| {
+                Ok(crate::db::mcps::get_config(conn, "c1")?
+                    .expect("c1")
+                    .config_hash)
+            })
+            .await
+            .unwrap();
+        assert_eq!(hash, expected);
+    }
+
     #[tokio::test]
     async fn reencrypt_rows_refuses_identical_keys_and_reports_rows_left_alone() {
         let db = Database::open_in_memory().unwrap();
         let k = crypto::generate_secret();
-        assert!(reencrypt_rows(&db, &k, &k).await.is_err());
+        assert!(reencrypt_rows(&db, &k, &k, true).await.is_err());
         seed_row(&db, &crypto::generate_secret()).await; // a third key
-        let r = reencrypt_rows(&db, &crypto::generate_secret(), &k)
+        let r = reencrypt_rows(&db, &crypto::generate_secret(), &k, true)
             .await
             .unwrap();
         assert_eq!(
@@ -2736,7 +2886,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert!(reencrypt_rows(&db, &from, &to).await.is_err());
+        assert!(reencrypt_rows(&db, &from, &to, true).await.is_err());
         let after: String = db
             .with_conn(|c| {
                 Ok(c.query_row(
@@ -4607,6 +4757,185 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    /// KT-2355 — a manual plugin `id` whose launch reads its env under `secret`.
+    async fn seed_launch(db: &Database, id: &'static str, secret: &str, approved: bool) {
+        let env = std::collections::HashMap::from([("TOKEN".to_string(), "s3cr3t".to_string())]);
+        let encrypted = crate::db::mcps::encrypt_env(&env, secret).unwrap();
+        let key = secret.to_string();
+        db.with_conn(move |conn| {
+            crate::db::mcps::upsert_server(
+                conn,
+                &crate::models::McpServer {
+                    id: "manual-launch".into(),
+                    name: "launch".into(),
+                    description: String::new(),
+                    transport: crate::models::McpTransport::Stdio {
+                        command: "sh".into(),
+                        args: vec!["-c".into(), "exit 0".into()],
+                    },
+                    source: crate::models::McpSource::Manual,
+                    api_spec: None,
+                },
+            )?;
+            crate::db::mcps::insert_config(
+                conn,
+                &crate::models::McpConfig {
+                    id: id.into(),
+                    server_id: "manual-launch".into(),
+                    label: id.into(),
+                    env_keys: vec!["TOKEN".into()],
+                    env_encrypted: encrypted,
+                    args_override: None,
+                    is_global: false,
+                    include_general: false,
+                    config_hash: String::new(),
+                    project_ids: vec![],
+                    host_sync: crate::models::HostSyncMode::None,
+                },
+            )?;
+            if approved {
+                assert!(crate::db::mcps::approve_current_launch(conn, id, &key)?);
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    /// What the one judge says of plugin `id`, its env read under `secret`.
+    async fn launch_approved(db: &Database, id: &'static str, secret: &str) -> bool {
+        let key = secret.to_string();
+        db.with_conn(move |conn| {
+            let config = crate::db::mcps::get_config(conn, id)?.expect("config");
+            let server = crate::db::mcps::list_servers(conn)?
+                .into_iter()
+                .find(|server| server.id == config.server_id)
+                .expect("server");
+            let env = crate::db::mcps::decrypt_env(&config.env_encrypted, &key).ok();
+            let marks = crate::db::mcps::launch_marks(conn)?;
+            Ok(crate::core::plugin_launch::approved(
+                &server,
+                config.args_override.as_ref(),
+                &config.env_keys,
+                env.as_ref(),
+                marks.get(id).map(String::as_str),
+                &key,
+                crate::core::plugin_launch::host_synced(&config.host_sync),
+            ))
+        })
+        .await
+        .unwrap()
+    }
+
+    /// An authenticator enrolled in `dir` under the instance key `secret`.
+    fn enrol_in(dir: &Path, secret: &str) {
+        let key = crypto::parse_secret(secret).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let enrolment =
+            crate::core::trust_proof::begin_enrolment(dir, &key, "owner", now, false).unwrap();
+        let seed = crate::core::totp::base32_decode(&enrolment.secret).unwrap();
+        let code = crate::core::totp::code_at(&seed, crate::core::totp::step_of(now));
+        crate::core::trust_proof::confirm_enrolment(dir, &key, &code, now).unwrap();
+    }
+
+    /// KT-2355 review round 4 (O1) — a re-encryption approves a launch it makes
+    /// readable only with no authenticator enrolled, as a write would.
+    #[tokio::test]
+    async fn a_reencryption_approves_what_it_makes_readable_only_unenrolled() {
+        for enrolled in [false, true] {
+            let db = Database::open_in_memory().unwrap();
+            let (from, to) = (crypto::generate_secret(), crypto::generate_secret());
+            seed_launch(&db, "c-migrated", &from, false).await;
+            reencrypt_rows(&db, &from, &to, enrolled).await.unwrap();
+            assert_eq!(
+                launch_approved(&db, "c-migrated", &to).await,
+                !enrolled,
+                "enrolled={enrolled}"
+            );
+        }
+    }
+
+    /// KT-2355 review round 4 (O2) — enrolled, a row set aside keeps its own
+    /// approval: back under the new key its launch is approved, and one nobody
+    /// approved stays to approve.
+    #[tokio::test]
+    async fn a_row_set_aside_comes_back_with_its_own_approval() {
+        let db = Database::open_in_memory().unwrap();
+        let lost = crypto::generate_secret();
+        seed_launch(&db, "c-approved", &lost, true).await;
+        seed_launch(&db, "c-nobody", &lost, false).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (sidecar, _s) = mem_vault("sidecar", None);
+        let store = KeyStore::from_vaults(vec![sidecar]);
+        set_aside_locked_rows(&db, tmp.path(), &store)
+            .await
+            .unwrap();
+        let fresh = crypto::generate_secret();
+        enrol_in(tmp.path(), &fresh);
+        let out = restore_locked_files(&db, tmp.path(), std::slice::from_ref(&lost), &fresh)
+            .await
+            .unwrap();
+        assert_eq!(out.rows, 2);
+        assert!(launch_approved(&db, "c-approved", &fresh).await);
+        assert!(!launch_approved(&db, "c-nobody", &fresh).await);
+    }
+
+    /// Claude round 5 (NIT 4) — a row set aside whose env no launch may carry
+    /// comes back named, as a re-encryption names it, and never approved.
+    #[tokio::test]
+    async fn a_row_set_aside_with_an_invalid_env_comes_back_named() {
+        let db = Database::open_in_memory().unwrap();
+        let lost = crypto::generate_secret();
+        seed_launch(&db, "c-invalid", &lost, false).await;
+        let env = std::collections::HashMap::from([(
+            "TOKEN".to_string(),
+            "x\0--setenv\0LD_PRELOAD\0/tmp/n4.so".to_string(),
+        )]);
+        let invalid = crate::db::mcps::encrypt_env(&env, &lost).unwrap();
+        db.with_conn(move |c| {
+            c.execute(
+                "UPDATE mcp_configs SET env_encrypted = ?1 WHERE id = 'c-invalid'",
+                [invalid],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (sidecar, _s) = mem_vault("sidecar", None);
+        let store = KeyStore::from_vaults(vec![sidecar]);
+        set_aside_locked_rows(&db, tmp.path(), &store)
+            .await
+            .unwrap();
+        let fresh = crypto::generate_secret();
+        let out = restore_locked_files(&db, tmp.path(), std::slice::from_ref(&lost), &fresh)
+            .await
+            .unwrap();
+        assert_eq!(out.rows, 1);
+        assert_eq!(out.invalid_env.len(), 1, "{:?}", out.invalid_env);
+        assert!(
+            out.invalid_env[0].contains("c-invalid"),
+            "{:?}",
+            out.invalid_env
+        );
+        assert!(
+            out.invalid_env[0].contains("TOKEN"),
+            "{:?}",
+            out.invalid_env
+        );
+        assert!(
+            !out.invalid_env[0].contains("n4.so"),
+            "{:?}",
+            out.invalid_env
+        );
+        assert!(!launch_approved(&db, "c-invalid", &fresh).await);
+        let marks = db.with_conn(crate::db::mcps::launch_marks).await.unwrap();
+        assert_eq!(marks.get("c-invalid"), None);
     }
 
     /// CF-03 — a row whose parent is gone stays in its file while the others

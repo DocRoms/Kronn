@@ -55,14 +55,17 @@ function proj(id: string, name: string, path: string, path_exists?: boolean, upd
   } as Project;
 }
 
-function renderList(projects: Project[], loading = false, onAddProject?: () => void) {
+function renderList(
+  projects: Project[], loading = false, onAddProject?: () => void,
+  driftByProject: Record<string, DriftCheckResponse> = {},
+) {
   return render(
     <ProjectList
       projects={projects}
       loading={loading}
       discussions={[]}
       discussionsByProject={{}}
-      driftByProject={{}}
+      driftByProject={driftByProject}
       agents={[]}
       allSkills={[]}
       mcpConfigs={[]}
@@ -164,6 +167,32 @@ describe('ProjectList — missing-path banner', () => {
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Alpha.*collection\.selectItem/ }));
     expect(screen.getByRole('checkbox', { name: /Alpha.*collection\.selectItem/ })).toBeChecked();
+  });
+
+  it('opens a link to a project on a phone on that project, and closes the open list when a link names another (KT-2320)', () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const projects = [proj('p1', 'Alpha', '/repos/alpha', true), proj('p2', 'Beta', '/repos/beta', true)];
+    const list = (expandedId: string | null) => (
+      <ProjectList
+        projects={projects}
+        discussions={[]} discussionsByProject={{}} driftByProject={{}} agents={[]} allSkills={[]} mcpConfigs={[]} workflows={[]}
+        configLanguage="fr" toast={noop} onNavigate={noop} onSetDiscPrefill={noop} onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop} onRefetch={noop} onRefetchDiscussions={noop} onRefetchSkills={noop} onRefetchDrift={noop}
+        expandedId={expandedId} onSetExpandedId={noop}
+      />
+    );
+    const drawer = () => screen.queryByRole('complementary', { name: 'projects.title' });
+    const view = render(list(null));
+    expect(drawer()).toBeInTheDocument();
+
+    view.unmount();
+    const linked = render(list('p1'));
+    expect(drawer()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
+    expect(drawer()).toBeInTheDocument();
+    linked.rerender(list('p2'));
+    expect(drawer()).toBeNull();
+    expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');
   });
 
   it('selects a project through the shared flat-list row contract', () => {
@@ -379,10 +408,11 @@ describe('ProjectList — missing-path banner', () => {
   });
 
   it('renders persistent Favorites, Recent, and canonical All sections', async () => {
-    const projects = Array.from({ length: 12 }, (_, index) => {
+    // Recents need a large workspace (SMART_SECTIONS_MIN_ITEMS), as in Discussions.
+    const projects = Array.from({ length: 22 }, (_, index) => {
       const number = index + 1;
       const suffix = String(number).padStart(2, '0');
-      return number === 12 ? { ...proj(
+      return number === 22 ? { ...proj(
         `p${number}`,
         `Project ${suffix}`,
         `/repos/project-${suffix}`,
@@ -404,35 +434,50 @@ describe('ProjectList — missing-path banner', () => {
     const all = section('all');
     expect([...all.parentElement!.children].map(node => node.getAttribute('data-section-id')).filter(Boolean))
       .toEqual(['favorites', 'recent', 'all']);
-    expect(within(favorites).getByText('Project 12')).toBeInTheDocument();
+    expect(within(favorites).getByText('Project 22')).toBeInTheDocument();
     expect(within(recent).getAllByText(/^Project /).map(node => node.textContent)).toEqual([
-      'Project 11', 'Project 10', 'Project 09', 'Project 08', 'Project 07',
-      'Project 06', 'Project 05', 'Project 04', 'Project 03', 'Project 02',
+      'Project 21', 'Project 20', 'Project 19', 'Project 18', 'Project 17',
+      'Project 16', 'Project 15', 'Project 14', 'Project 13', 'Project 12',
     ]);
-    expect(within(recent).queryByText('Project 12')).toBeNull();
-    expect(all.querySelectorAll('.collection-row')).toHaveLength(12);
+    expect(within(recent).queryByText('Project 22')).toBeNull();
+    expect(all.querySelectorAll('.collection-row')).toHaveLength(22);
 
-    const favoriteCanonicalRow = item('p12')!;
-    expect(favoriteCanonicalRow.querySelector('.collection-row-meta')).toHaveTextContent('/repos/project-12');
-    expect(within(favoriteCanonicalRow).getByRole('button', { name: 'wf.unpin · Project 12' }))
+    const favoriteCanonicalRow = item('p22')!;
+    expect(favoriteCanonicalRow.querySelector('.collection-row-meta')).toHaveTextContent('/repos/project-22');
+    expect(within(favoriteCanonicalRow).getByRole('button', { name: 'wf.unpin · Project 22' }))
       .toHaveClass('kr-favorite-toggle');
     expect(item('p1')).toHaveAttribute('data-selected', 'true');
 
     const recentToggle = within(recent).getByRole('button', { name: /disc\.recent/ });
     fireEvent.click(recentToggle);
     expect(recentToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(within(recent).queryByText('Project 11')).toBeNull();
+    expect(within(recent).queryByText('Project 21')).toBeNull();
     expect(localStorage.getItem('kronn:project-sidebar-collapsed-sections')).toContain('recent');
 
     view.unmount();
     renderList(projects);
     const persistedRecent = section('recent');
     expect(within(persistedRecent).getByRole('button', { name: /disc\.recent/ })).toHaveAttribute('aria-expanded', 'false');
-    expect(within(persistedRecent).queryByText('Project 11')).toBeNull();
+    expect(within(persistedRecent).queryByText('Project 21')).toBeNull();
 
-    fireEvent.change(screen.getByRole('searchbox', { name: 'projects.search' }), { target: { value: 'Project 11' } });
-    await waitFor(() => expect(within(persistedRecent).getByText('Project 11')).toBeInTheDocument());
+    fireEvent.change(screen.getByRole('searchbox', { name: 'projects.search' }), { target: { value: 'Project 21' } });
+    await waitFor(() => expect(within(persistedRecent).getByText('Project 21')).toBeInTheDocument());
     expect(within(persistedRecent).getByRole('button', { name: /disc\.recent/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  // KT-2335 — one project showed twice, under RÉCENTS and under TOUS.
+  it('lists a small workspace once, without a Recent section', () => {
+    renderList([proj('p1', 'Alpha', '/repos/alpha', true), proj('p2', 'Beta', '/repos/beta', true)]);
+    expect([...document.querySelectorAll('[data-section-id]')].map(node => node.getAttribute('data-section-id')))
+      .toEqual(['all']);
+    expect(document.querySelectorAll('[data-row-id="p1"]')).toHaveLength(1);
+  });
+
+  it('detects repositories behind a folder icon, not the search magnifier', () => {
+    renderList([proj('p1', 'Alpha', '/repos/alpha', true)], false, vi.fn());
+    const detect = screen.getByTestId('detect-repos-btn');
+    expect(detect.querySelector('svg.lucide-folder-search')).not.toBeNull();
+    expect(detect.querySelector('svg.lucide-search')).toBeNull();
   });
 
   it('opens the existing add-project flow from the primary header action', () => {
@@ -558,7 +603,7 @@ describe('ProjectList — missing-path banner', () => {
 //   row markers    Docker up, hidden project
 //   row badges     missing path, tech debt, stale docs
 //   row meta       path · discussions · plugins · workflows
-//   sections       Favorites, Recent (10), All; folding persisted, undone by a search or a selection
+//   sections       Favorites, Recent (10, from 20 projects), All; folding persisted, undone by a search or a selection
 //   list bar       "Detect repositories", "+" add, "…" sort by (4 + reverse) / select several, filter → panel
 describe('Projects list row (KT-1893 inventory)', () => {
   beforeEach(() => {
@@ -566,6 +611,18 @@ describe('Projects list row (KT-1893 inventory)', () => {
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps validated projects with incomplete docs in the attention filter', () => {
+    const projects = ['clean', 'incomplete'].map(id => ({
+      ...proj(id, id, '/repos/' + id, true), audit_status: 'Validated' as const,
+    }));
+    renderList(projects, false, undefined, {
+      incomplete: { stale_sections: [], placeholder_docs: [{}] } as unknown as DriftCheckResponse,
+    });
+    showProjects('attention');
+    expect(item('incomplete')).toHaveTextContent('audit.placeholderDocs 1');
+    expect(item('clean')).toBeNull();
+  });
 
   it('keeps every row action, marker, badge, status, section and list-bar entry', async () => {
     dockerRunning.mockResolvedValueOnce({ project_ids: ['p1'], checked_at: '2026-08-30T08:00:00Z' });
@@ -589,7 +646,7 @@ describe('Projects list row (KT-1893 inventory)', () => {
           p1: [{ id: 'd1', title: 'Chat', archived: false } as Discussion],
           p3: [{ id: 'd2', title: 'Validation audit AI', archived: false } as Discussion],
         }}
-        driftByProject={{ p1: { stale_sections: [{}] } as unknown as DriftCheckResponse }}
+        driftByProject={{ p1: { stale_sections: [{}], placeholder_docs: [{}, {}] } as unknown as DriftCheckResponse }}
         agents={[]} allSkills={[]}
         mcpConfigs={[{ is_global: true, project_ids: [] } as unknown as McpConfigDisplay]}
         workflows={[{ project_id: 'p1' } as WorkflowSummary]}
@@ -604,9 +661,18 @@ describe('Projects list row (KT-1893 inventory)', () => {
     expect(within(row).getByRole('img', { name: 'projects.master.pathMissing' })).toHaveTextContent('projects.master.pathMissing');
     expect(within(row).getByRole('img', { name: 'projects.techDebtBadge 2' })).toHaveTextContent('projects.row.techDebt 2');
     expect(within(row).getByRole('img', { name: 'projects.row.stale 1' })).toBeInTheDocument();
-    expect(row.querySelector('.collection-row-meta')).toHaveTextContent(
-      '/repos/alpha · projects.row.discussions 1 · projects.row.plugins 1 · projects.row.workflows 1',
-    );
+    const alerts = row.querySelector<HTMLElement>('.collection-row-alerts')!;
+    expect(alerts).toHaveTextContent('audit.placeholderDocs 2');
+    expect(alerts).toHaveTextContent('projects.row.stale 1');
+    expect(alerts).toHaveTextContent('projects.row.techDebt 2');
+    expect(alerts).toHaveTextContent('projects.master.pathMissing');
+    expect(row.querySelector('.collection-row-title')).not.toContainElement(alerts);
+    const meta = row.querySelector<HTMLElement>('.collection-row-meta')!;
+    expect(within(meta).getByTitle('/repos/alpha')).toHaveTextContent('/repos/alpha');
+    for (const kind of ['discussions', 'plugins', 'workflows']) {
+      expect(within(meta).getByRole('img', { name: `projects.row.${kind} 1` })).toHaveTextContent('1');
+    }
+    expect(item('p2')!.querySelector('.collection-row-alerts')).toBeNull();
     const status = (id: string) => item(id)!.querySelector('.collection-row-status');
     expect(status('p1')).toHaveTextContent('projects.master.status.validated');
     expect(status('p2')).toHaveTextContent('projects.master.status.toValidate');
@@ -620,7 +686,7 @@ describe('Projects list row (KT-1893 inventory)', () => {
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     expect([...document.querySelectorAll('[data-section-id]')].map(node => node.getAttribute('data-section-id')))
-      .toEqual(['favorites', 'recent', 'all']);
+      .toEqual(['favorites', 'all']);
 
     fireEvent.click(screen.getByRole('button', { name: 'projects.detect.title' }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();

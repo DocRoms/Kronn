@@ -92,6 +92,8 @@ vi.mock('../../../lib/api', () => buildApiMock({
 }));
 
 import { AgentsSection } from '../AgentsSection';
+import { ApiRequestError } from '../../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../../lib/strongConfirm';
 import { chooseCardMenuItem, openCardMenuItem } from '../../../test/cardMenu';
 
 const t = (key: string, ...args: (string | number)[]) =>
@@ -379,7 +381,7 @@ describe('AgentsSection — per-agent concurrency', () => {
     renderSection({
       agents: [
         makeAgent({ name: 'Nvidia', agent_type: 'Nvidia', installed: true }),
-        makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true }),
+        makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode', installed: true, enabled: true }),
       ],
     });
     expect(screen.queryByTestId('agent-concurrency-Nvidia')).toBeNull();
@@ -448,6 +450,32 @@ describe('AgentsSection — install action', () => {
         'error',
       ),
     );
+  });
+
+  // KT-2332 — a missing prerequisite is told on the card, from its code, not in a toast.
+  it('tells a missing prerequisite on the agent\'s install row, with no toast', async () => {
+    installMock.mockRejectedValueOnce(new ApiRequestError(
+      'Node.js is required. Install it from https://nodejs.org',
+      'agent_prerequisite_missing',
+      { success: false, error: 'Node.js is required.', error_code: 'agent_prerequisite_missing', error_params: { program: 'Node.js', url: 'https://nodejs.org' } },
+    ));
+    const { toastFn } = renderSection({ agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode' })] });
+    fireEvent.click(screen.getByText(/setup\.install/));
+    const refusal = await screen.findByTestId('agent-install-refusal-ClaudeCode');
+    expect(refusal.textContent).toBe('refusal.agentPrerequisiteMissing:Node.js,https://nodejs.org');
+    expect(toastFn).not.toHaveBeenCalled();
+  });
+
+  it('says nothing when the owner closes the code dialog of an install', async () => {
+    installMock.mockRejectedValueOnce(new StrongConfirmDeclined(
+      new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),
+    ));
+    const { toastFn } = renderSection({ agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode' })] });
+    fireEvent.click(screen.getByText(/setup\.install/));
+    await waitFor(() => expect(installMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText(/setup\.install/).closest('button')).not.toBeDisabled());
+    expect(toastFn).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('agent-install-refusal-ClaudeCode')).toBeNull();
   });
 
   it('re-entry guard blocks a second install while the first is in flight', async () => {
@@ -1002,6 +1030,15 @@ describe('AgentsSection — runtime-available rendering', () => {
     expect(screen.queryByText(/agentRuntimeWarning.npxFallback/)).toBeNull();
   });
 
+  // KT-2335 — the npx explanation is said once for the fleet, not on every card.
+  it('explains the npx fallback once however many agents use it', () => {
+    renderSection({ agents: [
+      makeAgent({ name: 'AgentCodex', agent_type: 'Codex', installed: false, runtime_available: true, path: null, version: null, fallback_command: ['npx', '--yes', '@openai/codex'] }),
+      makeAgent({ name: 'AgentGemini', agent_type: 'GeminiCli', installed: false, runtime_available: true, path: null, version: null, fallback_command: ['npx', '--yes', '@google/gemini-cli'] }),
+    ] });
+    expect(screen.getAllByText('agentRuntimeWarning.npxFallback')).toHaveLength(1);
+  });
+
   it('names the CLI copy Kronn runs and the one it shadows', () => {
     renderSection({
       agents: [makeAgent({
@@ -1436,6 +1473,29 @@ describe('AgentsSection — ready, to finish and to install', () => {
     expect(screen.queryByTestId('agent-install-row-Codex')).toBeNull();
     expect(screen.queryByTestId('agent-cli-none-ready')).toBeNull();
     expect(screen.getByTestId('agent-ready-count')).toHaveTextContent('config.agentReadyCount.one:1');
+  });
+
+  it('keeps a paused CLI compact, then shows the sign-in step before its models', () => {
+    const kiro = makeAgent({
+      name: 'Kiro', agent_type: 'Kiro', installed: true, runtime_available: true, enabled: false,
+      auth_ready: true, auth_setup_command: 'kiro-cli login',
+    });
+    renderSection({ agents: [kiro] });
+    expect(screen.getByTestId('agent-status-Kiro')).toHaveAttribute('data-state', 'disabled');
+    expect(screen.queryByTestId('agent-install-row-Kiro')).toBeNull();
+    expect(screen.queryByTestId('agent-models-Kiro')).toBeNull();
+    expect(document.querySelector('.set-agent-header-fields')).toBeNull();
+    expect(screen.queryByText('kiro-cli login')).toBeNull();
+    cleanup();
+
+    renderSection({ agents: [{ ...kiro, enabled: true, auth_ready: false }] });
+    expect(screen.getByTestId('agent-status-Kiro')).toHaveAttribute('data-state', 'auth-required');
+    expect(screen.getByText('kiro-cli login')).toBeTruthy();
+    expect(screen.queryByTestId('agent-models-Kiro')).toBeNull();
+    cleanup();
+
+    renderSection({ agents: [{ ...kiro, enabled: true }] });
+    expect(screen.getByTestId('agent-models-Kiro')).toBeTruthy();
   });
 
   it('keeps the way to finish an agent awaiting its sign-in: its configure button and its command', () => {

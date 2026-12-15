@@ -47,17 +47,20 @@ fn default_scan_path() -> Option<String> {
 
 /// GET /api/setup/status
 /// Returns current setup state with auto-detected repos.
-/// Fast path: if config exists and scan_paths are set, skip the expensive
-/// agent detection + filesystem scan — setup is already complete.
+/// Fast path: once the wizard's last step completed setup, skip the expensive
+/// filesystem scan.
 pub async fn get_status(State(state): State<AppState>) -> Json<ApiResponse<SetupStatus>> {
     let is_first = config::is_first_run().await.unwrap_or(true);
 
     let config = state.config.read().await;
     let scan_paths_set = !config.scan.paths.is_empty();
+    // KT-2331 — a scan path saved mid-wizard must not end setup: the wizard
+    // still waits for the repositories under it.
+    let completed = !is_first && config.setup_completed.unwrap_or(true);
 
     // Fast path: setup already completed — skip expensive scan & agent detection.
     // This makes the wizard→dashboard transition instant on Windows/WSL.
-    if !is_first && scan_paths_set {
+    if completed {
         // Light agent detection: reuse cached results or run in background.
         // For the status check we only need to know if at least one is installed,
         // so we still detect but the scan is skipped entirely.
@@ -72,7 +75,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<ApiResponse<Setup
             is_first_run: false,
             current_step: SetupStep::Complete,
             agents_detected,
-            scan_paths_set: true,
+            scan_paths_set,
             repos_detected: vec![], // Skip scan — projects page will load them
             default_scan_path: default_scan_path(),
             scan_paths_explored: config.scan.paths.clone(),
@@ -82,7 +85,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<ApiResponse<Setup
         }));
     }
 
-    // Full path: first run or scan paths not yet configured.
+    // Full path: setup not completed yet.
     // Run agent detection and repo scan IN PARALLEL to halve the wait time.
     let mut scan_paths: Vec<String> = if scan_paths_set {
         config.scan.paths.clone()
@@ -131,7 +134,8 @@ pub async fn get_status(State(state): State<AppState>) -> Json<ApiResponse<Setup
     } else if repos_detected.is_empty() && !scan_paths_set {
         SetupStep::ScanPaths
     } else {
-        SetupStep::Complete
+        // Complete only once the wizard's last step says so (fast path above).
+        SetupStep::Detection
     };
 
     Json(ApiResponse::ok(SetupStatus {
@@ -191,28 +195,18 @@ pub async fn set_scan_paths(
     }
 }
 
-/// POST /api/setup/install-agent
-/// Install an agent
-pub async fn install_agent(
-    State(state): State<AppState>,
-    Json(agent_type): Json<AgentType>,
-) -> Json<ApiResponse<String>> {
-    match agents::install_agent(&agent_type).await {
-        Ok(output) => {
-            agents::invalidate_detect_cache();
-            super::agents::resync_mcp_configs_after_install(&state).await;
-            Json(ApiResponse::ok(output))
-        }
-        Err(e) => Json(ApiResponse::err(format!("Install failed: {}", e))),
-    }
-}
-
 /// POST /api/setup/complete
-/// Mark setup as complete
+/// Mark setup as complete: the wizard's last step, and only it (KT-2331).
 pub async fn complete(State(state): State<AppState>) -> Json<ApiResponse<()>> {
-    let config = state.config.read().await;
+    // Changed on a copy, adopted only once saved.
+    let mut live = state.config.write().await;
+    let mut config = live.clone();
+    config.setup_completed = Some(true);
     match config::save(&config).await {
-        Ok(_) => Json(ApiResponse::ok(())),
+        Ok(_) => {
+            *live = config;
+            Json(ApiResponse::ok(()))
+        }
         Err(e) => Json(ApiResponse::err(format!("Failed to finalize: {}", e))),
     }
 }
@@ -744,14 +738,17 @@ pub async fn save_default_docs_dir(
         Some(raw) => match crate::core::docs_location::normalize_relative(raw) {
             Ok(rel) => Some(rel),
             Err(reason) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(ApiResponse::<Option<String>>::err_coded(
-                        ApiErrorCode::Validation,
-                        reason,
-                    )),
-                )
-                    .into_response()
+                // KT-2335 — the code and the folder, for the interface to word.
+                let response = match crate::core::docs_location::input_problem(raw) {
+                    Some(problem) => {
+                        ApiResponse::<Option<String>>::err_coded(problem.code(), reason)
+                            .with_error_params(problem.params(raw))
+                    }
+                    None => {
+                        ApiResponse::<Option<String>>::err_coded(ApiErrorCode::Validation, reason)
+                    }
+                };
+                return (StatusCode::BAD_REQUEST, Json(response)).into_response();
             }
         },
     };
@@ -793,9 +790,20 @@ pub async fn save_workers_config(
     State(state): State<AppState>,
     Json(mut value): Json<WorkersConfig>,
 ) -> Response {
-    // KT-1750 — validated below; stored trimmed, an emptied field as unset.
-    if let Ok(commit) = value.commit.clone().normalized() {
-        value.commit = commit;
+    // KT-1750 — stored trimmed, an emptied field as unset; KT-2335: a refused
+    // identity carries its code for the interface.
+    match value.commit.clone().normalized() {
+        Ok(commit) => value.commit = commit,
+        Err(problem) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ApiResponse::<WorkersConfig>::err_coded(
+                    problem.code(),
+                    format!("commit: {problem}"),
+                )),
+            )
+                .into_response();
+        }
     }
     // KT-1742 — a blank first-build command or compiler entry is none.
     value.lane_warm = value.lane_warm.normalized();
@@ -1907,6 +1915,9 @@ pub async fn db_info(State(state): State<AppState>) -> Json<ApiResponse<DbInfo>>
     let size_bytes = std::fs::metadata(state.db.path())
         .map(|m| m.len())
         .unwrap_or(0);
+    let config_path = crate::core::config::config_path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
 
     // Count custom skills/directives/profiles (file-based, not in DB)
     let custom_skill_count = crate::core::skills::list_all_skills()
@@ -1940,6 +1951,7 @@ pub async fn db_info(State(state): State<AppState>) -> Json<ApiResponse<DbInfo>>
                 custom_skill_count,
                 custom_profile_count,
                 custom_directive_count,
+                config_path,
             })
         })
         .await
@@ -2814,6 +2826,11 @@ fn import_clear_statements(data: &DbExport) -> Vec<&'static str> {
         stmts.push("DELETE FROM learning_rejections");
     }
     if !data.projects.is_empty() {
+        // The cascade unlinks every config: none stays CLI-synced with no project (KT-2333).
+        stmts.push(
+            "UPDATE mcp_configs SET host_sync = 'None' WHERE is_global = 0 \
+             AND id IN (SELECT config_id FROM mcp_config_projects)",
+        );
         stmts.push("DELETE FROM projects");
     }
     stmts
@@ -3007,7 +3024,26 @@ pub async fn do_import_db(
     let projects = data.projects.clone();
     let discussions = data.discussions.clone();
     let mcp_servers = data.mcp_servers.clone();
-    let mcp_configs = data.mcp_configs.clone();
+    // A backup carries no config hash (KT-2333): this instance keys its own.
+    let hash_key = state.config.read().await.encryption_secret.clone();
+    // KT-2355: an env no launch may carry is not restored, as a scan skips it.
+    // A backup of another machine still lists its names readable: they are checked.
+    let mut mcp_configs = data.mcp_configs.clone();
+    mcp_configs.retain(|config| {
+        let env = hash_key
+            .as_ref()
+            .and_then(|key| crate::db::mcps::decrypt_env(&config.env_encrypted, key).ok());
+        match crate::core::plugin_launch::invalid_entry(env.as_ref(), &config.env_keys) {
+            Some(invalid) => {
+                warnings.push(format!(
+                    "Plugin \"{}\" not restored: {invalid}",
+                    config.label
+                ));
+                false
+            }
+            None => true,
+        }
+    });
     let contacts = data.contacts.clone();
     let quick_prompts = data.quick_prompts.clone();
     let quick_prompt_versions = data.quick_prompt_versions.clone();
@@ -3040,6 +3076,11 @@ pub async fn do_import_db(
         ),
         None => None,
     };
+    // KT-2355: a restored launch is approved as it stands only with no
+    // authenticator enrolled; otherwise it waits for a human's approval.
+    let approve_launches = !crate::api::strong_confirm::is_enrolled()
+        .await
+        .unwrap_or(true);
     let (pruned, dropped_github) = state
         .db
         .with_conn(move |conn| {
@@ -3094,6 +3135,13 @@ pub async fn do_import_db(
             }
             for c in &mcp_configs {
                 crate::db::mcps::insert_config(&tx, c).map_err(|e| fail("MCP config", e))?;
+            }
+            if let Some(key) = &hash_key {
+                crate::db::mcps::rehash_configs(&tx, key).map_err(|e| fail("MCP config", e))?;
+                if approve_launches {
+                    crate::db::mcps::approve_every_launch(&tx, key)
+                        .map_err(|e| fail("MCP config", e))?;
+                }
             }
             if let Some(entries) = &api_access_policies {
                 tx.execute("DELETE FROM api_access_policies", [])?;
@@ -3752,6 +3800,10 @@ pub async fn start_new_key(
         .auth_token
         .clone()
         .filter(|_| cfg.server.auth_enabled && !cfg.server.auth_token_session_only);
+    // KT-2355: the plugin steps a start with the new key runs (the seal).
+    let secret = cfg.encryption_secret.clone();
+    drop(cfg);
+    crate::core::mcp_scanner::prepare_plugins_in(&state.db, secret).await;
     Json(ApiResponse::ok(StartNewKeyResponse {
         kept_file: set_aside.file,
         rows: set_aside.rows as u32,
@@ -4112,7 +4164,7 @@ pub async fn restore_recovery(
                 .auth_token
                 .clone()
                 .filter(|_| config.server.auth_token_session_only);
-            if let Err(e) = crate::core::credential_store::boot(
+            let booted = crate::core::credential_store::boot(
                 &mut config,
                 state.db.clone(),
                 &dir,
@@ -4120,22 +4172,36 @@ pub async fn restore_recovery(
                 session_token.as_deref(),
                 crate::core::credential_store::BootMode::Restore,
             )
-            .await
-            {
-                tracing::error!("Credential store after key restore: {e:#}");
-                // The status and the locked screen then say "fix and restart".
-                crate::core::credential_store::record_boot_failure(&dir, Some(format!("{e:#}")));
-                return Json(ApiResponse::err(format!(
+            .await;
+            match &booted {
+                Err(e) => {
+                    tracing::error!("Credential store after key restore: {e:#}");
+                    // The status and the locked screen then say "fix and restart".
+                    crate::core::credential_store::record_boot_failure(
+                        &dir,
+                        Some(format!("{e:#}")),
+                    );
+                }
+                Ok(_) => {
+                    // Loaded now: a failure recorded at start no longer applies.
+                    crate::core::credential_store::record_boot_failure(&dir, None);
+                    if config.server.auth_token.is_some() {
+                        config.server.auth_locked = false;
+                    }
+                }
+            }
+            // KT-2355: the key is in place either way: the plugin steps a start
+            // with it runs (the seal).
+            let secret = config.encryption_secret.clone();
+            drop(config);
+            crate::core::mcp_scanner::prepare_plugins_in(&state.db, secret).await;
+            match booted {
+                Err(e) => Json(ApiResponse::err(format!(
                     "The key was restored, but loading the stored credentials failed: {e:#}. \
                      Restart Kronn; nothing was deleted."
-                )));
+                ))),
+                Ok(_) => Json(ApiResponse::ok(())),
             }
-            // Loaded now: a failure recorded at start no longer applies.
-            crate::core::credential_store::record_boot_failure(&dir, None);
-            if config.server.auth_token.is_some() {
-                config.server.auth_locked = false;
-            }
-            Json(ApiResponse::ok(()))
         }
         Err(e) => Json(ApiResponse::err(e.to_string())),
     }
@@ -4150,6 +4216,9 @@ pub struct ReencryptResponse {
     pub untouched: u32,
     /// Rows put back from the files kept when a key was given up.
     pub restored_from_files: u32,
+    /// KT-2355 — the plugins made readable whose env no launch may carry: named,
+    /// never approved, to be corrected in their configuration.
+    pub invalid_env: Vec<String>,
 }
 
 /// POST /api/config/recovery/reencrypt — re-encrypt secrets imported from
@@ -4219,6 +4288,7 @@ pub async fn reencrypt_imported(
                 already_current: r.already_current as u32,
                 untouched: r.untouched as u32,
                 restored_from_files: r.restored_from_files as u32,
+                invalid_env: r.invalid_env,
             }))
         }
         Err(e) => Json(ApiResponse::err(e.to_string())),
@@ -5645,6 +5715,62 @@ mod tests {
         assert!(pos("mcp_configs") < pos("mcp_servers"));
     }
 
+    /// KT-2333 — an import that replaces the projects unlinks every config:
+    /// none stays synced to the local CLIs with no project left.
+    #[test]
+    fn an_import_of_projects_stops_the_cli_sync_of_the_configs_it_unlinks() {
+        use crate::models::{HostSyncMode, McpConfig, McpServer, McpSource, McpTransport};
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, name, path, created_at, updated_at) \
+             VALUES ('p1', 'p1', '/p1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let server = McpServer {
+            id: "srv".into(),
+            name: "srv".into(),
+            description: String::new(),
+            transport: McpTransport::Stdio {
+                command: "echo".into(),
+                args: vec![],
+            },
+            source: McpSource::Manual,
+            api_spec: None,
+        };
+        crate::db::mcps::upsert_server(&conn, &server).unwrap();
+        for (id, projects) in [("linked", vec!["p1".to_string()]), ("user-level", vec![])] {
+            let config = McpConfig {
+                id: id.into(),
+                server_id: "srv".into(),
+                label: id.into(),
+                env_keys: vec![],
+                env_encrypted: String::new(),
+                args_override: None,
+                is_global: false,
+                include_general: false,
+                config_hash: String::new(),
+                project_ids: projects,
+                host_sync: HostSyncMode::GlobalOnly,
+            };
+            crate::db::mcps::insert_config(&conn, &config).unwrap();
+        }
+        let mut exp = empty_export();
+        exp.projects = crate::db::projects::list_projects(&conn).unwrap();
+        for stmt in import_clear_statements(&exp) {
+            conn.execute(stmt, []).unwrap();
+        }
+        let sync = |id: &str| {
+            crate::db::mcps::get_config(&conn, id)
+                .unwrap()
+                .unwrap()
+                .host_sync
+        };
+        assert_eq!(sync("linked"), HostSyncMode::None);
+        assert_eq!(sync("user-level"), HostSyncMode::GlobalOnly);
+    }
+
     // ─── clamp_stall_timeout_min (0.7.0 — 60 min cap was too aggressive
     //    for heavy implements; bumped to 120). ─────────────────────────
 
@@ -5947,6 +6073,78 @@ mod tests {
         }
     }
 
+    fn git_repo(root: &std::path::Path, name: &str) {
+        let path = root.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&path)
+            .status()
+            .unwrap();
+        assert!(init.success());
+    }
+
+    /// KT-2331 — the wizard saves its scan path, then reads the status: the
+    /// repositories under it are listed until the last step completes setup.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_saved_scan_path_is_scanned_until_the_last_step_completes_setup() {
+        with_data_dir(|_| async {
+            // No dot in the path: the scanner reports a repository under one as hidden.
+            let root = tempfile::Builder::new()
+                .prefix("kt2331-")
+                .tempdir()
+                .unwrap();
+            git_repo(root.path(), "alpha");
+            git_repo(root.path(), "beta");
+            let state = test_state();
+
+            let request = SetScanPathsRequest {
+                paths: vec![root.path().to_string_lossy().into_owned()],
+            };
+            let saved = set_scan_paths(State(state.clone()), Json(request)).await;
+            assert!(saved.0.success, "{:?}", saved.0.error);
+
+            let status = get_status(State(state.clone())).await.0.data.unwrap();
+            let mut names: Vec<&str> = status
+                .repos_detected
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["alpha", "beta"]);
+            assert!(!matches!(status.current_step, SetupStep::Complete));
+
+            assert!(complete(State(state.clone())).await.0.success);
+            let status = get_status(State(state.clone())).await.0.data.unwrap();
+            assert!(matches!(status.current_step, SetupStep::Complete));
+            assert!(
+                status.repos_detected.is_empty(),
+                "the fast path skips the scan"
+            );
+            let saved = config::load().await.unwrap().unwrap();
+            assert_eq!(saved.setup_completed, Some(true), "a restart keeps it");
+        })
+        .await;
+    }
+
+    /// KT-2331 — a config saved before the flag existed came from a completed setup.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_config_from_before_the_flag_keeps_the_fast_path() {
+        with_data_dir(|_| async {
+            let state = test_state();
+            {
+                let mut config = state.config.write().await;
+                config.setup_completed = None;
+                config::save(&config).await.unwrap();
+            }
+            let status = get_status(State(state)).await.0.data.unwrap();
+            assert!(matches!(status.current_step, SetupStep::Complete));
+        })
+        .await;
+    }
+
     async fn seed_project_with_github_token(state: &AppState, project: &str, cipher: &str) {
         let (project, cipher) = (project.to_string(), cipher.to_string());
         state
@@ -6057,6 +6255,57 @@ mod tests {
                 "{:?}",
                 result.warnings
             );
+        })
+        .await;
+    }
+
+    /// KT-2333 — a backup carries no config hash (a digest of the secrets), and
+    /// an import keys a fresh one, so identical configs are still found.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_backup_carries_no_config_hash_and_an_import_rekeys_it() {
+        with_data_dir(|_| async {
+            let state = test_state();
+            let key = state.config.read().await.encryption_secret.clone().unwrap();
+            let env = std::collections::HashMap::from([("T".to_string(), "v".to_string())]);
+            let enc = crate::db::mcps::encrypt_env(&env, &key).unwrap();
+            state
+                .db
+                .with_conn(move |conn| {
+                    conn.execute(
+                        "INSERT INTO mcp_servers (id, name, transport, command, args_json) \
+                         VALUES ('s1','github','stdio','npx','[]')",
+                        [],
+                    )?;
+                    conn.execute(
+                        "INSERT INTO mcp_configs (id, server_id, label, env_encrypted, env_keys_json, config_hash) \
+                         VALUES ('c1','s1','local', ?1, '[\"T\"]', 'stored-hash')",
+                        [enc],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let export = build_export(&state).await.unwrap();
+            let text = serde_json::to_string(&export).unwrap();
+            assert!(!text.contains("config_hash"), "a backup names no hash");
+            assert!(!text.contains("stored-hash"));
+            let back: crate::models::db::DbExport = serde_json::from_str(&text).unwrap();
+            do_import_db(&state, &back, ContextBlobs::default()).await.unwrap();
+            let (stored, expected) = state
+                .db
+                .with_conn(move |conn| {
+                    let config = crate::db::mcps::get_config(conn, "c1")?.unwrap();
+                    let server = crate::db::mcps::list_servers(conn)?
+                        .into_iter()
+                        .find(|server| server.id == "s1")
+                        .unwrap();
+                    let expected = crate::db::mcps::compute_config_hash(&server, &env, None, &key);
+                    Ok((config.config_hash, expected))
+                })
+                .await
+                .unwrap();
+            assert_eq!(stored, expected);
         })
         .await;
     }

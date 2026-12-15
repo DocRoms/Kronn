@@ -138,6 +138,9 @@ describe('what a toast may say', () => {
     expect(isServerFailureMessage('Server error (HTTP 500) — oops')).toBe(true);
     expect(isServerFailureMessage('HTTP 503')).toBe(true);
     expect(isServerFailureMessage('Impossible de contacter le serveur. Vérifiez votre connexion.')).toBe(true);
+    // KT-2335 — userError words it in the interface's language.
+    expect(isServerFailureMessage('Cannot reach the server. Check your connection.')).toBe(true);
+    expect(isServerFailureMessage('无法连接服务器。请检查网络连接。')).toBe(true);
     expect(isServerFailureMessage('Server error (HTTP 422) — missing field')).toBe(false);
     expect(isServerFailureMessage('Project path does not exist')).toBe(false);
   });

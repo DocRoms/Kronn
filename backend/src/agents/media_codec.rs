@@ -1331,10 +1331,10 @@ mod tests {
 
         // A self-hosted NIM lives wherever the client put it, so an explicit
         // override must win.
-        let self_hosted = "https://nim.internal:8000";
+        let self_hosted = "https://nim.example.test:8000";
         assert!(c
             .image_url(self_hosted)
-            .starts_with("https://nim.internal:8000/"));
+            .starts_with("https://nim.example.test:8000/"));
     }
 
     #[test]

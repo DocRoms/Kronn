@@ -148,6 +148,30 @@ pub struct DiscussionDetail {
     /// reading that field alone announces a destination that receives nothing.
     #[serde(default)]
     pub default_targets: Vec<MessageTarget>,
+    /// KT-2369 — the messages a contact delivered in a shared discussion, by
+    /// id, with the author's pseudo: only that author edits them.
+    #[serde(default)]
+    pub peer_messages: HashMap<String, String>,
+    /// KT-2369 — the members each message did not reach, by message id (an
+    /// empty pseudo is a deleted contact).
+    #[serde(default)]
+    pub undelivered: HashMap<String, Vec<String>>,
+    /// KT-2371 — the contact this discussion was received from; None for a
+    /// discussion hosted here. Only its host takes a member's access back.
+    #[serde(default)]
+    pub received_from: Option<String>,
+    /// KT-2369 — the messages older than 0.15.4 of a shared discussion: who
+    /// wrote them cannot be told, so none is offered an edit.
+    #[serde(default)]
+    pub unknown_origin: Vec<String>,
+    /// KT-2401 — the members this discussion's share has not reached yet:
+    /// each gets it as soon as its link comes up.
+    #[serde(default)]
+    pub share_pending: Vec<String>,
+    /// KT-2369 — a copy made before Kronn recorded hosts whose host cannot be
+    /// told: it is neither shared further nor announced.
+    #[serde(default)]
+    pub host_unknown: bool,
 }
 
 /// A bounded read-only view for monitoring several rooms without loading their
@@ -386,11 +410,10 @@ pub struct DiscussionMessage {
     /// Kronn message (created via the UI / API, not imported).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_msg_id: Option<String>,
-    /// 0.8.5 — wall-clock duration of the agent reply, in milliseconds.
-    /// Captured by the streaming layer (delta between agent run start
-    /// and message commit). NULL on User / System messages and on
-    /// legacy rows (pre-migration 057). Used by the QP-metrics
-    /// aggregator to compute "avg first-reply duration" per QP version.
+    /// Elapsed milliseconds for an agent reply or a single tool call.
+    /// Agent timing spans the run up to message commit. A tool System message
+    /// only carries timing when both running and terminal events were observed
+    /// for that invocation. Absent for untimed messages and older traces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
     /// 0.8.7 anti-hallucination P2 — the lint report for this agent message
@@ -897,9 +920,15 @@ pub struct SendMessageRequest {
     #[serde(default)]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub assistant_secrets: crate::db::assistant_conversations::TransientSecrets,
+    /// KT-2343 — the custom-API helper's description, sent apart from
+    /// `content`: the server places it at the top of the message as an agent
+    /// reads it stored, never as sent.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub assistant_description: Option<String>,
 }
 
-crate::debug_without_secrets!(SendMessageRequest { content, channel, targets, target_all, target_agents, target_agent, client_message_id, publication_proof, defer_dispatch, reply_to_message_id, assistant_secrets; masked: publication_grant });
+crate::debug_without_secrets!(SendMessageRequest { content, channel, targets, target_all, target_agents, target_agent, client_message_id, publication_proof, defer_dispatch, reply_to_message_id, assistant_secrets; masked: publication_grant, assistant_description });
 
 /// Atomic edit/resend request. `expected_revision` is the opaque timestamp
 /// exposed on the target message. `idempotency_key` is generated once by the
@@ -954,6 +983,20 @@ pub struct RetryAgentDispatchResponse {
     pub trigger_message_id: String,
     pub agent_type: AgentType,
     pub duplicate: bool,
+}
+
+/// The `accepted` event of a sent message: it is stored.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MessageAcceptedReceipt {
+    pub message_id: String,
+    pub sort_order: i64,
+    pub duplicate: bool,
+    /// KT-2343 — with an `assistant_description` only: whether the description
+    /// placed differs from the one sent (something in it was masked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description_masked: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

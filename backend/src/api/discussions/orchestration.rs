@@ -1171,6 +1171,7 @@ fn orchestration_event_sse(
     mut rx: tokio::sync::mpsc::Receiver<AgentStreamEvent>,
 ) -> Sse<SseStream> {
     let stream: SseStream = Box::pin(async_stream::try_stream! {
+        let mut ended = false;
         while let Some(evt) = rx.recv().await {
             match evt {
                 AgentStreamEvent::Start => {
@@ -1185,9 +1186,11 @@ fn orchestration_event_sse(
                     yield Event::default().event("chunk").data(data.to_string());
                 }
                 AgentStreamEvent::Done { data } => {
+                    ended = true;
                     yield Event::default().event("done").data(data.to_string());
                 }
                 AgentStreamEvent::Error { data } => {
+                    ended = true;
                     yield Event::default().event("error").data(data.to_string());
                 }
                 AgentStreamEvent::System { data } => {
@@ -1208,6 +1211,13 @@ fn orchestration_event_sse(
                     );
                 }
             }
+        }
+        // KT-2386 — the debate stopped without its last word (a room stop):
+        // the interface reads an end without one as a lost connection.
+        if !ended {
+            yield Event::default().event("done").data(
+                serde_json::json!({ "status": "stopped" }).to_string()
+            );
         }
     });
 
@@ -1236,6 +1246,33 @@ mod tests {
         assert!(text.contains("late answer"), "{text}");
         assert!(!text.contains("event: error"), "{text}");
         assert!(text.contains(": keepalive"), "{text}");
+    }
+
+    /// KT-2386 — a debate that stops before its last word (a room stop) still
+    /// ends its stream: the interface reads an end without one as a lost
+    /// connection to a debate that goes on.
+    #[tokio::test]
+    async fn a_debate_that_stops_early_still_ends_its_stream() {
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let text = serde_json::json!({ "text": "round 1" });
+        tx.send(AgentStreamEvent::System { data: text })
+            .await
+            .unwrap();
+        drop(tx);
+        let stopped = crate::core::sse_limits::sse_text(orchestration_event_sse(rx)).await;
+        assert!(stopped.contains("event: done"), "{stopped}");
+        assert!(stopped.contains(r#""status":"stopped""#), "{stopped}");
+
+        // A debate that said its last word ends once.
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let done = serde_json::json!({ "status": "complete" });
+        tx.send(AgentStreamEvent::Done { data: done })
+            .await
+            .unwrap();
+        drop(tx);
+        let complete = crate::core::sse_limits::sse_text(orchestration_event_sse(rx)).await;
+        assert_eq!(complete.matches("event: done").count(), 1, "{complete}");
+        assert!(!complete.contains("stopped"), "{complete}");
     }
 
     #[test]

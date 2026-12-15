@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { ANCHOR_GAP, VIEWPORT_MARGIN, anchoredStyle, useAnchoredStyle } from './anchor';
+import { ANCHOR_GAP, VIEWPORT_MARGIN, anchoredStyle, roomBelow, useAnchoredStyle, useRoomBelow } from './anchor';
 
 const viewport = { width: 1000, height: 900 };
 const box = { top: 100, bottom: 130, left: 200, right: 240 };
@@ -91,6 +91,19 @@ describe('anchoredStyle', () => {
     });
   });
 
+  it('KT-2327: opens no layer over the app\'s top bar from an anchor under it', () => {
+    const anchor = { top: 300, bottom: 332, left: 400, right: 432 };
+    const tall = { width: 160, height: 600 };
+    const short = { width: 1000, height: 400 };
+    // Above is still the better side, but its room ends at the bar's bottom (51 px).
+    expect(anchoredStyle(anchor, tall, short, 'bottom', 'end', 51)).toEqual({
+      position: 'fixed', top: 51 + VIEWPORT_MARGIN, left: 432 - 160, maxHeight: 300 - ANCHOR_GAP - VIEWPORT_MARGIN - 51,
+    });
+    // An anchor inside the bar itself is not under it: the window's edge is its limit.
+    const inBar = { top: 10, bottom: 42, left: 400, right: 432 };
+    expect(anchoredStyle(inBar, small, viewport, 'top', 'center', 51).top).toBe(42 + ANCHOR_GAP);
+  });
+
   it('measures its gap and margin in the spacing tokens', () => {
     const tokens = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'styles', 'tokens.css'), 'utf8');
     expect(tokens).toContain(`--kr-space-1: ${ANCHOR_GAP}px;`);
@@ -162,6 +175,17 @@ describe('useAnchoredStyle', () => {
     expect(renders()).toBe(count);
   });
 
+  it('KT-2327: reads the top bar the app publishes as --app-bar-h', () => {
+    document.documentElement.style.setProperty('--app-bar-h', '80px');
+    try {
+      // 100 px above the anchor, a 40 px layer would reach 56 px: inside the bar, so it opens below.
+      const { hook } = mount({ value: 40 });
+      expect(hook.result.current.style.top).toBe(130 + ANCHOR_GAP);
+    } finally {
+      document.documentElement.style.removeProperty('--app-bar-h');
+    }
+  });
+
   it('follows a size change of the layer, without a scroll or a resize', () => {
     vi.stubGlobal('ResizeObserver', FakeResizeObserver);
     const height = { value: 50 };
@@ -174,5 +198,39 @@ describe('useAnchoredStyle', () => {
     expect(hook.result.current.style.top).toBe(100 - ANCHOR_GAP - 80);
     hook.unmount();
     expect(observer.observed).toEqual([]);
+  });
+});
+
+// KT-2394 — a popover in the flow under its trigger (a list's « … » menu, its
+// filters) stops at the window's bottom margin and scrolls inside.
+describe('useRoomBelow', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('is the room from the layer\'s top to the window\'s bottom margin, never below 0', () => {
+    expect(roomBelow(147, 320)).toBe(320 - VIEWPORT_MARGIN - 147);
+    expect(roomBelow(400, 320)).toBe(0);
+  });
+
+  it('caps the open layer to that room, follows a scroll outside it, and lets go once closed', () => {
+    const layer = document.createElement('div');
+    const list = document.createElement('ul');
+    layer.append(list);
+    document.body.append(layer);
+    const top = { value: 147 };
+    const rect = vi.spyOn(layer, 'getBoundingClientRect').mockImplementation(() => ({ top: top.value } as DOMRect));
+    const layerRef = { current: layer };
+    const hook = renderHook(({ open }) => useRoomBelow(layerRef, open), { initialProps: { open: true } });
+    expect(layer.style.maxHeight).toBe(`${window.innerHeight - VIEWPORT_MARGIN - 147}px`);
+    top.value = 100;
+    rect.mockClear();
+    act(() => { list.dispatchEvent(new Event('scroll', { bubbles: true })); });
+    expect(rect).not.toHaveBeenCalled();
+    act(() => { document.dispatchEvent(new Event('scroll')); });
+    expect(layer.style.maxHeight).toBe(`${window.innerHeight - VIEWPORT_MARGIN - 100}px`);
+    hook.rerender({ open: false });
+    expect(layer.style.maxHeight).toBe('');
   });
 });

@@ -8,6 +8,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use super::acp_start::AcpStartFailure;
+use super::login::{login_status, Login};
 use super::runner::{self, AcpProbeBounds};
 use crate::models::{
     AgentDetection, AgentReadiness, AgentReadinessReason, AgentReadinessStatus, AgentType,
@@ -109,13 +110,6 @@ fn detection_for<'a>(ctx: &'a ProbeContext, agent: &AgentType) -> Option<&'a Age
     ctx.detections
         .iter()
         .find(|detection| &detection.agent_type == agent)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Login {
-    SignedIn,
-    SignedOut,
-    Unknown,
 }
 
 async fn check(ctx: &ProbeContext, agent: &AgentType) -> AgentReadiness {
@@ -223,59 +217,6 @@ fn session_failure(agent: &AgentType, failure: AcpStartFailure) -> AgentReadines
     result.servers = failure.servers;
     result.detail = failure.detail;
     result
-}
-
-/// The CLI's own, model-free sign-in status command, where one exists.
-fn login_command(agent: &AgentType) -> Option<&'static [&'static str]> {
-    match agent {
-        AgentType::ClaudeCode => Some(&["auth", "status", "--json"]),
-        AgentType::Codex => Some(&["login", "status"]),
-        AgentType::Kiro => Some(&["whoami"]),
-        _ => None,
-    }
-}
-
-async fn login_status(agent: &AgentType, binary: Option<&str>, bound: Duration) -> Login {
-    let (Some(args), Some(binary)) = (login_command(agent), binary) else {
-        return Login::Unknown;
-    };
-    let family = crate::core::child_env::AgentFamily::from_agent_type(agent);
-    let mut command = crate::core::cmd::discovery_cmd(binary, family);
-    command
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
-    match tokio::time::timeout(bound, command.output()).await {
-        Ok(Ok(output)) => parse_login(
-            agent,
-            output.status.success(),
-            &String::from_utf8_lossy(&output.stdout),
-            &String::from_utf8_lossy(&output.stderr),
-        ),
-        _ => Login::Unknown,
-    }
-}
-
-/// Only a recognised answer is trusted: anything else, an unknown subcommand
-/// included, stays unknown.
-fn parse_login(agent: &AgentType, success: bool, stdout: &str, stderr: &str) -> Login {
-    let text = format!("{stdout}\n{stderr}").to_lowercase();
-    match agent {
-        AgentType::ClaudeCode => serde_json::from_str::<serde_json::Value>(stdout.trim())
-            .ok()
-            .and_then(|status| status.get("loggedIn").and_then(|value| value.as_bool()))
-            .map_or(Login::Unknown, |signed_in| {
-                if signed_in {
-                    Login::SignedIn
-                } else {
-                    Login::SignedOut
-                }
-            }),
-        AgentType::Codex | AgentType::Kiro if text.contains("not logged in") => Login::SignedOut,
-        AgentType::Codex if success && text.contains("logged in") => Login::SignedIn,
-        AgentType::Kiro if success && !text.trim().is_empty() => Login::SignedIn,
-        _ => Login::Unknown,
-    }
 }
 
 #[cfg(all(test, feature = "full-tests"))]

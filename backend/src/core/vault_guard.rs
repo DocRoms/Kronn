@@ -46,11 +46,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::agents::read_only_repos::claude_rule_text;
 use crate::core::artifacts_reach::{ArtifactsReach, ClaudeReach};
 use crate::core::child_env::AgentFamily;
 use crate::core::home_credentials;
 use crate::core::task_worker_sandbox::{
-    real_path, seatbelt_literal, seatbelt_regex_escape, Mechanism,
+    real_path, sandbox_text, seatbelt_literal, seatbelt_regex_escape, Mechanism,
 };
 use crate::core::trust_sandbox::{self, LevelConfinement};
 
@@ -402,16 +403,18 @@ fn codex_git_allow_list(mode: CodexMode, roots: &LaunchRoots) -> (Vec<PathBuf>, 
 /// The Seatbelt profile that replaces Codex's own sandbox: allow by default
 /// (the network, the Kronn API port and every read stay open, as they are for
 /// Codex's own process), no write outside the mode's roots, the data directory
-/// neither read nor written. The last matching rule wins.
+/// neither read nor written. The last matching rule wins. `Err` names a path
+/// that is not UTF-8 (KT-2273): Seatbelt would close another path.
 pub fn codex_seatbelt_profile(
     mode: CodexMode,
     roots: &LaunchRoots,
     protected: &[PathBuf],
-) -> String {
+) -> Result<String, String> {
+    let writable = codex_writable(mode, roots);
     let mut profile = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
     profile.push_str("(allow file-write*\n  (subpath \"/dev\")\n");
-    for dir in codex_writable(mode, roots) {
-        profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(&dir)));
+    for dir in &writable {
+        profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)?));
     }
     profile.push_str(")\n");
     // A `.git` created below a writable root during the turn is a repository the
@@ -426,7 +429,7 @@ pub fn codex_seatbelt_profile(
         for top in tops {
             profile.push_str(&format!(
                 "(deny file-write* (regex #\"^{}/.+/\\.[gG][iI][tT](/.*)?$\"))\n",
-                seatbelt_regex_escape(&top)
+                seatbelt_regex_escape(&top)?
             ));
         }
     }
@@ -435,14 +438,14 @@ pub fn codex_seatbelt_profile(
     if !read_only.is_empty() || !sealed.is_empty() {
         profile.push_str("(deny file-write*\n");
         for dir in read_only.iter().chain(&sealed) {
-            profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
+            profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)?));
         }
         profile.push_str(")\n");
     }
     if !reopened.is_empty() {
         profile.push_str("(allow file-write*\n");
         for path in &reopened {
-            profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(path)));
+            profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(path)?));
         }
         profile.push_str(")\n");
         // A closed path inside a reopened one (`objects/info`) is closed again.
@@ -453,7 +456,7 @@ pub fn codex_seatbelt_profile(
         if !again.is_empty() {
             profile.push_str("(deny file-write*\n");
             for dir in again {
-                profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)));
+                profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)?));
             }
             profile.push_str(")\n");
         }
@@ -464,25 +467,23 @@ pub fn codex_seatbelt_profile(
     // the room's secrets.
     profile.push_str(&crate::agents::read_only_repos::disk_secret_seatbelt_rules());
     profile.push_str(&trust_sandbox::seatbelt_hide_rules(&codex_hidden(
-        roots,
-        protected,
-        &codex_writable(mode, roots),
-    )));
+        roots, protected, &writable,
+    ))?);
     if let Some(artifacts) = &roots.artifacts {
-        profile.push_str(&artifacts.seatbelt_rules());
+        profile.push_str(&artifacts.seatbelt_rules()?);
     }
-    profile
+    Ok(profile)
 }
 
 /// The `bwrap` arguments that replace Codex's own sandbox: the filesystem
 /// read-only, each existing writable root bound read-write, the data directory
 /// an empty tmpfs, the host network kept. Later mounts win, so the tmpfs of the
-/// data directory comes last.
+/// data directory comes last. `Err` names a path that is not UTF-8 (KT-2273).
 pub fn codex_bubblewrap_args(
     mode: CodexMode,
     roots: &LaunchRoots,
     protected: &[PathBuf],
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     // Own PID namespace and a fresh `/proc`: the host's `/proc` would let
     // `/proc/<backend pid>/root/<data dir>` walk around the tmpfs.
     let mut args: Vec<String> = [
@@ -513,7 +514,7 @@ pub fn codex_bubblewrap_args(
         .filter(|dir| dir.exists() && !outside.contains(dir))
         .collect();
     for dir in &writable {
-        let text = dir.to_string_lossy().into_owned();
+        let text = sandbox_text(dir)?.to_string();
         args.extend(["--bind".to_string(), text.clone(), text]);
     }
     let read_only: Vec<PathBuf> = codex_read_only_inside(mode, roots)
@@ -525,31 +526,41 @@ pub fn codex_bubblewrap_args(
     // folder between a writable root and a closed name is bound onto itself
     // first, so it is a mount point the kernel refuses to rename (EBUSY).
     for dir in pinned_ancestors(&read_only, &writable) {
-        let text = dir.to_string_lossy().into_owned();
+        let text = sandbox_text(&dir)?.to_string();
         args.extend(["--bind".to_string(), text.clone(), text]);
     }
     // The own `.git` read-only whole: a mount point, so it cannot be renamed or
     // replaced, and no name in it is created. Commits are made outside the turn.
     for dir in sealed.iter().filter(|dir| dir.exists()) {
-        let text = dir.to_string_lossy().into_owned();
+        let text = sandbox_text(dir)?.to_string();
         args.extend(["--ro-bind".to_string(), text.clone(), text]);
     }
     for dir in &read_only {
-        let text = dir.to_string_lossy().into_owned();
+        let text = sandbox_text(dir)?.to_string();
         args.extend(["--ro-bind".to_string(), text.clone(), text]);
     }
     args.extend(trust_sandbox::bubblewrap_hide_args(&codex_hidden(
         roots, protected, &writable,
-    )));
+    ))?);
     if let Some(artifacts) = &roots.artifacts {
-        args.extend(artifacts.bubblewrap_mounts());
+        args.extend(artifacts.bubblewrap_mounts()?);
     }
     args.extend(
         ["--share-net", "--die-with-parent", "--"]
             .into_iter()
             .map(String::from),
     );
-    args
+    Ok(args)
+}
+
+/// KT-2273 — `path` as given or resolved, whichever is not UTF-8: the room's
+/// early, readable refusal (the sandbox writers refuse such a path anyway).
+pub(crate) fn unspelled(path: &Path) -> Option<PathBuf> {
+    if path.to_str().is_none() {
+        return Some(path.to_path_buf());
+    }
+    let real = real_path(path);
+    real.to_str().is_none().then_some(real)
 }
 
 /// The folders strictly between a writable root and each closed path, shallow
@@ -587,79 +598,92 @@ fn pinned_ancestors(closed: &[PathBuf], writable: &[PathBuf]) -> Vec<PathBuf> {
 /// `--new-session` is dropped from the Linux arguments: the agent is its own
 /// process-group leader (`setpgid` before the exec, so a cancellation takes the
 /// whole tree), and `setsid` refuses a group leader. An agent has no terminal.
+///
+/// `Err` (KT-2273) when a path written into the profile or the arguments is not
+/// UTF-8: the launch is refused, never confined at a lossy path.
 pub fn wrap_launch(
     confinement: Option<&LevelConfinement>,
     sandbox: LaunchSandbox,
     roots: &LaunchRoots,
     program: String,
     args: Vec<String>,
-) -> (String, Vec<String>, Confined) {
+) -> Result<(String, Vec<String>, Confined), String> {
     let Some(confinement) = confinement else {
-        return (
+        return Ok((
             program,
             args,
             Confined::Unchanged("vault protection is off or the host has no sandbox"),
-        );
+        ));
     };
     match sandbox {
         LaunchSandbox::Own => {
-            return (
+            return Ok((
                 program,
                 args,
                 Confined::Unchanged("the CLI starts a sandbox of its own"),
-            );
+            ));
         }
         LaunchSandbox::Codex(mode) => {
             let Some(without) = codex_without_its_sandbox(&args) else {
-                return (
+                return Ok((
                     program,
                     args,
                     Confined::Unchanged("a Codex launch that is not `exec`"),
-                );
+                ));
             };
             let mut wrapped = match confinement.mechanism() {
                 Mechanism::Seatbelt => vec![
                     "-p".to_string(),
-                    codex_seatbelt_profile(mode, roots, confinement.protected()),
+                    codex_seatbelt_profile(mode, roots, confinement.protected())?,
                 ],
                 Mechanism::Bubblewrap => {
-                    codex_bubblewrap_args(mode, roots, confinement.protected())
+                    codex_bubblewrap_args(mode, roots, confinement.protected())?
                 }
             };
             wrapped.push(program);
             wrapped.extend(without);
-            return (
+            return Ok((
                 confinement.mechanism().launcher().to_string(),
                 wrapped,
                 Confined::Replaced,
-            );
+            ));
         }
         LaunchSandbox::None => {}
     }
-    let (launcher, mut wrapped) = confinement.wrap(&program, &args);
+    let (launcher, mut wrapped) = confinement.wrap(&program, &args)?;
     wrapped.retain(|arg| arg != "--new-session");
     if let Some(artifacts) = &roots.artifacts {
-        close_artifacts(confinement.mechanism(), artifacts, &mut wrapped);
+        close_artifacts(confinement.mechanism(), artifacts, &mut wrapped)?;
     }
-    (launcher, wrapped, Confined::Wrapped)
+    Ok((launcher, wrapped, Confined::Wrapped))
 }
 
 /// KT-1587 — the run artifacts root closed in a wrapped launch: its Seatbelt
 /// profile gets the rules last, its `bwrap` mounts come before the `--` that
 /// ends the options.
-fn close_artifacts(mechanism: Mechanism, artifacts: &ArtifactsReach, wrapped: &mut Vec<String>) {
+fn close_artifacts(
+    mechanism: Mechanism,
+    artifacts: &ArtifactsReach,
+    wrapped: &mut Vec<String>,
+) -> Result<(), String> {
     match mechanism {
         Mechanism::Seatbelt => {
-            if let Some(profile) = wrapped.get_mut(1) {
-                profile.push_str(&artifacts.seatbelt_rules());
-            }
+            let rules = artifacts.seatbelt_rules()?;
+            wrapped
+                .get_mut(1)
+                .ok_or_else(|| {
+                    "the sandbox profile to close the run artifacts in is missing".to_string()
+                })?
+                .push_str(&rules);
         }
         Mechanism::Bubblewrap => {
-            if let Some(end) = wrapped.iter().position(|arg| arg == "--") {
-                wrapped.splice(end..end, artifacts.bubblewrap_mounts());
-            }
+            let end = wrapped.iter().position(|arg| arg == "--").ok_or_else(|| {
+                "the `bwrap` arguments to close the run artifacts in have no `--`".to_string()
+            })?;
+            wrapped.splice(end..end, artifacts.bubblewrap_mounts()?);
         }
     }
+    Ok(())
 }
 
 /// The confinement an agent launch gets on this host: `None` when the owner
@@ -679,11 +703,12 @@ pub fn launch_confinement() -> Option<LevelConfinement> {
 
 /// The data directory as Claude's rules name it: `Read(//abs/path/**)`, the
 /// double slash being Claude's spelling of a path from the filesystem root.
-pub fn claude_rule(tool: &str, dir: &Path) -> String {
-    format!(
+/// `Err` for a path that is not UTF-8 (KT-2273): a lossy rule denies nothing.
+pub fn claude_rule(tool: &str, dir: &Path) -> Result<String, String> {
+    Ok(format!(
         "{tool}(/{}/**)",
-        dir.to_string_lossy().trim_end_matches('/')
-    )
+        claude_rule_text(dir)?.trim_end_matches('/')
+    ))
 }
 
 /// The directories to hide, as given and as resolved, when the owner kept the
@@ -700,8 +725,8 @@ fn hidden_dirs() -> Vec<PathBuf> {
 /// `permissions.deny` for every Claude launch: the Read, Edit and Write tools
 /// refuse the data directory, `--dangerously-skip-permissions` included (a deny
 /// rule is checked before the permission mode).
-fn claude_vault_permission_deny() -> Vec<String> {
-    hidden_dirs()
+fn claude_vault_permission_deny(hidden: &[PathBuf]) -> Result<Vec<String>, String> {
+    hidden
         .iter()
         .flat_map(|dir| {
             ["Read", "Edit", "Write"]
@@ -713,11 +738,11 @@ fn claude_vault_permission_deny() -> Vec<String> {
 
 /// The Read tool's rule for a credential store (KT-1656): `Read(//abs/dir/**)`
 /// for a directory, `Read(//abs/file)` for a file, which `/**` would not match.
-fn claude_credential_rule(path: &Path) -> String {
+fn claude_credential_rule(path: &Path) -> Result<String, String> {
     if path.is_dir() {
         claude_rule("Read", path)
     } else {
-        format!("Read(/{})", path.to_string_lossy())
+        Ok(format!("Read(/{})", claude_rule_text(path)?))
     }
 }
 
@@ -735,14 +760,27 @@ fn claude_credential_stores() -> Vec<PathBuf> {
 /// when Claude's own sandbox is `sandboxed`), and the run artifacts root either
 /// denied whole (no grant) or closed but for the grant (a deny beats an allow,
 /// so the other run directories are named one by one).
-fn claude_reach(granted: &[PathBuf], sandboxed: bool) -> ClaudeReach {
-    let mut permission_deny = claude_vault_permission_deny();
+fn claude_reach(granted: &[PathBuf], sandboxed: bool) -> Result<ClaudeReach, String> {
+    claude_reach_over(
+        &hidden_dirs(),
+        &claude_credential_stores(),
+        granted,
+        sandboxed,
+    )
+}
+
+/// [`claude_reach`] over the given hidden directories and credential stores.
+pub(crate) fn claude_reach_over(
+    hidden: &[PathBuf],
+    stores: &[PathBuf],
+    granted: &[PathBuf],
+    sandboxed: bool,
+) -> Result<ClaudeReach, String> {
+    let mut permission_deny = claude_vault_permission_deny(hidden)?;
     if sandboxed {
-        permission_deny.extend(
-            claude_credential_stores()
-                .iter()
-                .map(|path| claude_credential_rule(path)),
-        );
+        for path in stores {
+            permission_deny.push(claude_credential_rule(path)?);
+        }
     }
     let mut reach = ClaudeReach {
         permission_deny,
@@ -750,36 +788,44 @@ fn claude_reach(granted: &[PathBuf], sandboxed: bool) -> ClaudeReach {
         withheld: Vec::new(),
     };
     if let Some(artifacts) = ArtifactsReach::for_launch(granted) {
-        let artifacts = artifacts.claude_reach();
+        let artifacts = artifacts.claude_reach()?;
         reach.permission_deny.extend(artifacts.permission_deny);
         reach.sandbox_allow_read = artifacts.sandbox_allow_read;
         reach.withheld = artifacts.withheld;
     }
-    reach
+    Ok(reach)
 }
 
 /// `permissions.deny` of a Claude whose settings enable its own sandbox: the
 /// vault rules, the Read tool refused the credential stores of the home
 /// (KT-1656), and the run artifacts root whole, this launch having no grant
 /// (KT-1587).
-pub fn claude_permission_deny() -> Vec<String> {
-    claude_reach(&[], true).permission_deny
+pub fn claude_permission_deny() -> Result<Vec<String>, String> {
+    Ok(claude_reach(&[], true)?.permission_deny)
 }
 
 /// `sandbox.filesystem.denyRead` of Claude's own sandbox (the task workers):
 /// the data directory, the credential stores of the home (KT-1656) and the run
 /// artifacts root (KT-1587), a granted run directory being re-opened by
 /// `allowRead`.
-pub fn claude_sandbox_deny_read() -> Vec<String> {
-    let mut dirs: Vec<String> = hidden_dirs()
-        .into_iter()
-        .chain(claude_credential_stores())
-        .map(|dir| dir.to_string_lossy().into_owned())
-        .collect();
+pub fn claude_sandbox_deny_read() -> Result<Vec<String>, String> {
+    claude_sandbox_deny_read_over(&hidden_dirs(), &claude_credential_stores())
+}
+
+/// [`claude_sandbox_deny_read`] over the given hidden directories and stores.
+pub(crate) fn claude_sandbox_deny_read_over(
+    hidden: &[PathBuf],
+    stores: &[PathBuf],
+) -> Result<Vec<String>, String> {
+    let mut dirs: Vec<String> = hidden
+        .iter()
+        .chain(stores)
+        .map(|dir| claude_rule_text(dir).map(std::borrow::Cow::into_owned))
+        .collect::<Result<_, _>>()?;
     if let Some(artifacts) = ArtifactsReach::for_launch(&[]) {
-        dirs.extend(artifacts.claude_sandbox_deny());
+        dirs.extend(artifacts.claude_sandbox_deny()?);
     }
-    dirs
+    Ok(dirs)
 }
 
 /// KT-2103 — a path of Claude's sandbox settings (`denyRead`, `denyWrite`,
@@ -820,12 +866,14 @@ pub fn claude_sandbox_entries<'a>(
 
 /// The `--settings` value every Claude launch without a sandbox of its own
 /// carries, or `None` when the protection is off.
-pub fn claude_vault_settings() -> Option<String> {
-    let deny = claude_reach(&[], false).permission_deny;
+pub fn claude_vault_settings() -> Result<Option<String>, String> {
+    let deny = claude_reach(&[], false)?.permission_deny;
     if deny.is_empty() {
-        return None;
+        return Ok(None);
     }
-    serde_json::to_string(&serde_json::json!({ "permissions": { "deny": deny } })).ok()
+    serde_json::to_string(&serde_json::json!({ "permissions": { "deny": deny } }))
+        .map(Some)
+        .map_err(|error| format!("Unable to encode the Claude vault settings: {error}"))
 }
 
 /// A policy that brings its own Claude `--settings` (the read-only repositories)
@@ -837,8 +885,14 @@ pub fn claude_vault_settings() -> Option<String> {
 ///
 /// `granted` is the typed run artifacts grant of the policy (KT-1587): never
 /// derived from `args`, which carry the prompt.
-pub fn fold_vault_into_claude_settings(args: &mut Vec<String>, granted: &[PathBuf]) {
-    let vault = claude_vault_settings();
+///
+/// KT-2273 — `Err` when a rule cannot spell a path: `args` is left untouched
+/// (it is only changed once nothing can fail) and the launch is refused.
+pub fn fold_vault_into_claude_settings(
+    args: &mut Vec<String>,
+    granted: &[PathBuf],
+) -> Result<(), String> {
+    let vault = claude_vault_settings()?;
     let standalone = vault.as_ref().and_then(|vault| {
         args.windows(2)
             .position(|pair| pair[0] == "--settings" && &pair[1] == vault)
@@ -848,14 +902,14 @@ pub fn fold_vault_into_claude_settings(args: &mut Vec<String>, granted: &[PathBu
             && Some(at) != standalone
             && args.get(at + 1).is_some_and(|value| value.starts_with('{'))
     }) else {
-        return;
+        return Ok(());
     };
     let Ok(mut settings) = serde_json::from_str::<serde_json::Value>(&args[own + 1]) else {
-        return;
+        return Ok(());
     };
     let sandboxed = settings["sandbox"]["enabled"] == true;
     if vault.is_none() && !sandboxed {
-        return;
+        return Ok(());
     }
     let push_unique = |target: &mut serde_json::Value, values: Vec<serde_json::Value>| {
         if !target.is_array() {
@@ -875,13 +929,18 @@ pub fn fold_vault_into_claude_settings(args: &mut Vec<String>, granted: &[PathBu
             .collect::<Vec<_>>()
     };
     // The protected directories are literal paths, whatever their names hold.
+    let deny_read = if sandboxed {
+        claude_sandbox_deny_read()?
+    } else {
+        Vec::new()
+    };
     let literals = || {
-        claude_sandbox_deny_read()
-            .into_iter()
-            .map(|dir| ClaudeSandboxPath::Literal(dir).entry())
+        deny_read
+            .iter()
+            .map(|dir| ClaudeSandboxPath::Literal(dir.clone()).entry())
             .collect::<Vec<_>>()
     };
-    let reach = claude_reach(granted, sandboxed);
+    let reach = claude_reach(granted, sandboxed)?;
     push_unique(
         &mut settings["permissions"]["deny"],
         strings(reach.permission_deny),
@@ -917,13 +976,14 @@ pub fn fold_vault_into_claude_settings(args: &mut Vec<String>, granted: &[PathBu
             && reach
                 .withheld
                 .iter()
-                .any(|dir| args[at + 1] == dir.to_string_lossy())
+                .any(|dir| Path::new(&args[at + 1]) == dir.as_path())
         {
             args.drain(at..at + 2);
         } else {
             at += 1;
         }
     }
+    Ok(())
 }
 
 /// The tier of home credential stores a launch loses (KT-1656), from its real
@@ -968,6 +1028,14 @@ pub fn launch_confinement_for(
     ))
 }
 
+/// KT-2355 — a plugin launch Kronn starts itself (a probe), whose command or
+/// arguments a caller may have written: an agent launch's confinement, for a
+/// process that owns no agent CLI's login and keeps the tool stores a plugin
+/// may wrap (`glab`, `az`).
+pub fn plugin_launch_confinement() -> Option<LevelConfinement> {
+    launch_confinement_for(AgentFamily::Other, LaunchSandbox::None, true)
+}
+
 /// [`launch_confinement_for`] for a Codex room launch: the profile is what lets
 /// it write, so it exists whatever the vault setting says and whether or not the
 /// home holds a store to hide. `None` only when the host has no sandbox, and the
@@ -1000,9 +1068,14 @@ fn confinement_hiding(stores: Vec<PathBuf>) -> Option<LevelConfinement> {
 #[cfg(any(test, feature = "test-support"))]
 static TEST_WRAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Tests opt into the real wrap of `try_spawn`.
+/// Tests opt into the real wrap of `try_spawn`. It changes every launch of the
+/// process, so only a test run alone through `test_mode::in_own_process` may.
 #[cfg(any(test, feature = "test-support"))]
 pub fn set_test_wrap(on: bool) {
+    assert!(
+        crate::core::test_mode::alone_in_process(),
+        "set_test_wrap outside a process of its own: run the test through test_mode::in_own_process"
+    );
     TEST_WRAP.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 

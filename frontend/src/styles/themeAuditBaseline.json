@@ -88,9 +88,6 @@
       "colour": 1,
       "breakpoint": 1
     },
-    "components/ContextHelp.css": {
-      "breakpoint": 1
-    },
     "components/CopyIdPill.css": {
       "font-size": 1,
       "radius": 1
@@ -231,8 +228,6 @@
       "breakpoint": 1
     },
     "components/TrustLevel.css": {
-      "font-size": 2,
-      "radius": 3,
       "colour": 1
     },
     "components/VersionHistory.css": {

@@ -17,13 +17,15 @@ export interface DiscussionRowMetaProps {
   contextLabel?: string;
   sourceAgents?: readonly { source_agent: string; diverged: boolean }[] | null;
   importedBy?: { pseudo: string | null; avatarEmail: string | null } | null;
+  /** KT-2371 — the room's native agent is off: no agent is named, as in its header. */
+  noAgent?: boolean;
   t: (key: string, ...args: (string | number)[]) => string;
 }
 
 /** KT-1892 — the one meta line of a discussion row: project, messages, agent,
  *  last activity, then the bound CLIs and the import provenance. */
 export function DiscussionRowMeta({
-  disc, agentName, agentModel, agentText, contextLabel, sourceAgents, importedBy, t,
+  disc, agentName, agentModel, agentText, contextLabel, sourceAgents, importedBy, noAgent = false, t,
 }: DiscussionRowMetaProps) {
   const { locale, tp } = useT();
   const when = formatRelativeTime(disc.updated_at, locale);
@@ -34,7 +36,9 @@ export function DiscussionRowMeta({
       {contextLabel && <>{contextLabel}{' · '}</>}
       {tp('disc.row.messageCount', messages)}
       {' · '}
-      <span className="disc-item-agent" title={agentText}><AgentIdentity size="compact" name={agentName} model={agentModel} /></span>
+      {noAgent
+        ? <span className="disc-item-agent" data-testid="disc-row-no-agent">{agentText}</span>
+        : <span className="disc-item-agent" title={agentText}><AgentIdentity size="compact" name={agentName} model={agentModel} /></span>}
       {when && <>{' · '}<span className="disc-item-relative-time" title={new Date(disc.updated_at).toLocaleString(locale)}>{when}</span></>}
     </span>
     {((sourceAgents?.length ?? 0) > 0 || importedBy) && (

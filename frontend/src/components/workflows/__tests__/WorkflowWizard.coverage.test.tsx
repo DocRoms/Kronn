@@ -421,15 +421,11 @@ describe('WorkflowWizard — full summary recap', () => {
         concurrency_limit: 3,
       }),
     });
-    // All seven type chips render on the summary.
-    expect(screen.getByText('API')).toBeInTheDocument();
-    expect(screen.getByText('NOTIFY')).toBeInTheDocument();
-    expect(screen.getByText('GATE')).toBeInTheDocument();
-    expect(screen.getByText('EXEC')).toBeInTheDocument();
-    expect(screen.getByText('BATCH API')).toBeInTheDocument();
-    expect(screen.getByText('JSON')).toBeInTheDocument();
-    expect(screen.getByText('COLLECT')).toBeInTheDocument();
-    expect(screen.getByText('TRANSFORM')).toBeInTheDocument();
+    // KT-2328 — each type chip reads the step type's name, never an English code like AGENT or NOTIFY.
+    expect(Array.from(document.querySelectorAll('.wf-summary-step-type'), chip => chip.textContent)).toEqual([
+      'wiz.stepTypeAgent', 'wiz.stepTypeApiCall', 'wiz.stepTypeNotify', 'wiz.stepTypeGate', 'wiz.stepTypeExec',
+      'wiz.stepTypeBatchApi', 'wiz.stepTypeJsonData', 'wiz.stepTypeCollectApiData', 'wiz.stepTypeTransformData',
+    ]);
     // Notify host parsed from the webhook URL.
     expect(screen.getByText(/hooks\.slack\.com/)).toBeInTheDocument();
     // Agent step badges: condition count, retry, timeout, delay.

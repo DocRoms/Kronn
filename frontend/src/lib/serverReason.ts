@@ -5,6 +5,7 @@
 // Kronn did not write (a provider's answer, a CLI's stderr) has no code: it
 // is quoted as received under a localized sentence.
 import type { CatalogReasonCode, ModelUnavailableReason } from '../types/generated';
+import { settingsSectionOf } from './routes';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -23,6 +24,13 @@ export interface ServerReason {
  * labels are the navigation's own keys, so a rename follows.
  */
 export const agentsSettingsPath = (t: Translate) => [t('nav.config'), t('settings.pages.agents.title')].join(' › ');
+
+/** A Settings section as the navigation names it: the tab, its sub-page, the section (KT-2335). */
+export const settingsSectionPath = (t: Translate, anchor: string) => {
+  const section = settingsSectionOf(anchor);
+  if (!section) return t('nav.config');
+  return [t('nav.config'), t(`settings.pages.${section.page}.title`), t(section.title)].join(' › ');
+};
 
 /** Where an agent's full access is turned on: the Agents section, the agent, the switch. */
 export const fullAccessSettingsPath = (t: Translate, agent: string) =>
@@ -55,6 +63,7 @@ const SENTENCES: Sentences = {
   discovery_timeout: t => t('serverReason.discoveryTimeout'),
   agent_cli_missing: (t, c) => t('serverReason.agentCliMissing', c.agent),
   agent_auth_required: (t, c) => t('serverReason.agentAuthRequired', c.agent),
+  agent_turned_off: (t, c) => t('serverReason.agentTurnedOff', c.agent, agentsSettingsPath(t)),
   catalog_invalid: (t, c) => t('serverReason.catalogInvalid', c.agent),
   catalog_too_large: (t, c) => t('serverReason.catalogTooLarge', c.agent),
   discovery_failed: (t, c) => t('serverReason.discoveryFailed', c.agent),

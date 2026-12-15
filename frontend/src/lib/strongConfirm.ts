@@ -5,6 +5,7 @@
 // then repeats the very same request with the grant in `X-Kronn-Grant`. A
 // second protected action asks again.
 import { ApiRequestError } from './apiRequestError';
+import { describeStrongAction, type StrongAction } from './strongActions';
 
 export const STRONG_CONFIRMATION_REQUIRED = 'strong_confirmation_required';
 export const CONFIRM_HEADER = 'X-Kronn-Confirm';
@@ -14,11 +15,32 @@ const MAX_ASKS = 5;
 
 export interface StrongPrompt {
   method: string;
+  /** The `/api/…` path, without its query. */
   path: string;
+  /** What the dialog names, built from the call before the prompt is kept:
+   *  never the request body, which can hold a passphrase or a key (KT-2332). */
+  action: StrongAction;
   /** Why the previous code was refused, when this is a retry. */
   message: string | null;
+  /** The stable code of that refusal, which the dialog words itself. */
+  messageCode?: string;
   answer: (code: string | null) => void;
 }
+
+/** The owner closed the dialog: the action is simply not done, nothing to report
+ *  (KT-2332). Keeps the refusal's code, so older checks still see it. */
+export class StrongConfirmDeclined extends ApiRequestError {
+  constructor(refused: ApiRequestError) {
+    super(refused.message, refused.code, refused.body);
+    this.name = 'StrongConfirmDeclined';
+  }
+}
+
+export const isStrongDeclined = (error: unknown): error is StrongConfirmDeclined =>
+  error instanceof StrongConfirmDeclined;
+
+/** The path of a call without its query: what a grant is bound to. */
+const callPath = (path: string) => path.split('?')[0];
 
 type Listener = () => void;
 type Minter = (method: string, path: string, code: string) => Promise<string>;
@@ -51,12 +73,19 @@ export function subscribeStrongPrompt(listener: Listener): () => void {
 }
 
 /** Ask the owner for the code of `method path`; `null` when they decline. */
-export function askStrongCode(method: string, path: string, message: string | null): Promise<string | null> {
+export function askStrongCode(
+  method: string,
+  path: string,
+  message: string | null,
+  details: { action?: StrongAction; messageCode?: string } = {},
+): Promise<string | null> {
   return new Promise(resolve => {
     const prompt: StrongPrompt = {
       method,
-      path,
+      path: callPath(path),
+      action: details.action ?? describeStrongAction(method, path),
       message,
+      messageCode: details.messageCode,
       answer: code => {
         resolve(code);
         advance();
@@ -74,21 +103,28 @@ export function askStrongCode(method: string, path: string, message: string | nu
 export const isStrongRequired = (code: string | undefined | null): boolean =>
   code === STRONG_CONFIRMATION_REQUIRED;
 
-/** The path of a call without its query: what a grant is bound to. */
-const callPath = (path: string) => path.split('?')[0];
+interface Refusal { message: string | null; code?: string }
 
 /** Ask for the code until it yields a grant (or, with no minter, a code header).
- *  `null` when the owner declines or runs out of tries. */
-async function proofHeaders(method: string, path: string, message: string | null): Promise<Record<string, string> | null> {
-  let shown = message;
+ *  `declined` when the owner closes the dialog, `null` when they run out of tries. */
+async function proofHeaders(
+  method: string,
+  path: string,
+  refusal: Refusal,
+  action: StrongAction,
+): Promise<Record<string, string> | 'declined' | null> {
+  let shown = refusal;
   for (let asked = 0; asked < MAX_ASKS; asked += 1) {
-    const code = await askStrongCode(method, path, shown);
-    if (code === null) return null;
+    const code = await askStrongCode(method, path, shown.message, { action, messageCode: shown.code });
+    if (code === null) return 'declined';
     if (!mint) return { [CONFIRM_HEADER]: code };
     try {
       return { [GRANT_HEADER]: await mint(method, callPath(path), code) };
     } catch (error) {
-      shown = error instanceof Error ? error.message : String(error);
+      shown = {
+        message: error instanceof Error ? error.message : String(error),
+        code: error instanceof ApiRequestError ? error.code : undefined,
+      };
     }
   }
   return null;
@@ -96,12 +132,15 @@ async function proofHeaders(method: string, path: string, message: string | null
 
 /** Run a request, and when the server asks for the strong confirmation, ask the
  *  owner for the code and run it again with the grant it buys. `path` is the
- *  `/api/…` path of the call; `attempt` receives the extra headers to add. */
+ *  `/api/…` path of the call; `attempt` receives the extra headers to add;
+ *  `body` is what the call sends: only the words the dialog names are kept. */
 export async function withStrongConfirm<T>(
   method: string,
   path: string,
   attempt: (extraHeaders: Record<string, string>) => Promise<T>,
+  body?: unknown,
 ): Promise<T> {
+  const action = describeStrongAction(method, path, body);
   let headers: Record<string, string> = {};
   for (let asked = 0; ; asked += 1) {
     try {
@@ -110,16 +149,25 @@ export async function withStrongConfirm<T>(
       if (!(error instanceof ApiRequestError) || !isStrongRequired(error.code) || asked >= MAX_ASKS) {
         throw error;
       }
-      const granted = await proofHeaders(method, path, Object.keys(headers).length > 0 ? error.message : null);
+      const retry = Object.keys(headers).length > 0;
+      const granted = await proofHeaders(
+        method,
+        path,
+        retry ? { message: error.message, code: error.code } : { message: null },
+        action,
+      );
+      if (granted === 'declined') throw new StrongConfirmDeclined(error);
       if (granted === null) throw error;
       headers = granted;
     }
   }
 }
 
-/** `fetch` for the calls that read the raw response (downloads, uploads). */
+/** `fetch` for the calls that read the raw response (downloads, uploads).
+ *  Closing the dialog rejects with `StrongConfirmDeclined`, as `withStrongConfirm`. */
 export async function strongFetch(url: string, init: RequestInit & { method?: string }, path: string): Promise<Response> {
   const method = init.method ?? 'GET';
+  const action = describeStrongAction(method, path);
   const callWith = (extra: Record<string, string>) =>
     fetch(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), ...extra } });
   let response = await callWith({});
@@ -127,7 +175,15 @@ export async function strongFetch(url: string, init: RequestInit & { method?: st
     if (response.status !== 403 && response.status !== 429) return response;
     const body = await response.clone().json().catch(() => null) as { error_code?: string; error?: string } | null;
     if (!isStrongRequired(body?.error_code)) return response;
-    const granted = await proofHeaders(method, path, asked > 0 ? body?.error ?? null : null);
+    const granted = await proofHeaders(
+      method,
+      path,
+      asked > 0 ? { message: body?.error ?? null, code: body?.error_code } : { message: null },
+      action,
+    );
+    if (granted === 'declined') {
+      throw new StrongConfirmDeclined(new ApiRequestError(body?.error ?? '', body?.error_code, body));
+    }
     if (granted === null) return response;
     response = await callWith(granted);
   }

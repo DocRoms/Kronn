@@ -432,16 +432,18 @@ async fn a_native_ollama_stream_that_goes_mute_fails_the_run_and_frees_the_model
     let ollama =
         SimulatedOllama::start(vec![Generation::Dies { chunks: 2 }, Generation::Quick]).await;
     let started = std::time::Instant::now();
-    let mut running = start_native(&ollama.base, Some(Duration::from_secs(1)), None, None)
+    let mut running = start_native(&ollama.base, Some(LIVING_IDLE), None, None)
         .await
         .expect("the run starts");
 
-    let text = drain(&mut running).await;
+    let text = tokio::time::timeout(ROOMY, drain(&mut running))
+        .await
+        .expect("the silence ends the run");
     let silence = started.elapsed();
 
     assert_eq!(text, "tok0tok1", "what arrived before the silence is kept");
     assert!(
-        silence >= Duration::from_secs(1) && silence < Duration::from_secs(8),
+        silence >= LIVING_IDLE && silence < LIVING_IDLE + SETTLE,
         "the run ended on the silence, not before and not never: {silence:?}"
     );
     let status = running.child.wait().await.expect("lifeline");
@@ -453,7 +455,8 @@ async fn a_native_ollama_stream_that_goes_mute_fails_the_run_and_frees_the_model
             .any(crate::agents::idle_watchdog::is_stall_reason),
         "the failure says why: {reason}"
     );
-    assert!(reason.contains("Ollama sent no data for 1 s"), "{reason}");
+    let said = format!("Ollama sent no data for {} s", LIVING_IDLE.as_secs());
+    assert!(reason.contains(&said), "{reason}");
     assert!(
         crate::workflows::steps::is_stall_error(&reason),
         "a step's on_timeout routing still recognises it: {reason}"
@@ -468,13 +471,17 @@ async fn a_native_ollama_stream_that_goes_mute_fails_the_run_and_frees_the_model
 async fn a_native_ollama_model_that_never_starts_fails_the_start_and_frees_the_model() {
     let ollama = SimulatedOllama::start(vec![Generation::Mute, Generation::Quick]).await;
     let started = std::time::Instant::now();
-    let error = match start_native(&ollama.base, Some(Duration::from_secs(1)), None, None).await {
+    let start = start_native(&ollama.base, Some(Duration::from_secs(1)), None, None);
+    let error = match tokio::time::timeout(ROOMY, start)
+        .await
+        .expect("the silence ends the start")
+    {
         Ok(_) => panic!("a model that says nothing cannot have started a run"),
         Err(error) => error,
     };
 
     assert!(
-        started.elapsed() >= Duration::from_secs(1) && started.elapsed() < Duration::from_secs(8),
+        started.elapsed() >= Duration::from_secs(1) && started.elapsed() < SETTLE,
         "{:?}",
         started.elapsed()
     );
@@ -500,22 +507,27 @@ async fn a_native_ollama_model_that_never_starts_fails_the_start_and_frees_the_m
 #[tokio::test]
 #[serial]
 async fn a_slow_but_living_native_ollama_run_is_not_cut() {
-    // A first token after 700 ms, then a token every 400 ms for 2.4 s: 3.1 s in
-    // all against a 1 s delay. A budget on the whole run would have cut
-    // it; a silence limit never sees one.
+    // A first token after 0.5 s, then a token every 0.5 s: 32.5 s in all against
+    // the delay. A budget on the whole run would have cut it; a silence limit
+    // never sees one.
     let ollama = SimulatedOllama::start(vec![Generation::Alive {
-        first_after: Duration::from_millis(700),
-        every: Duration::from_millis(400),
-        chunks: 6,
+        first_after: Duration::from_millis(500),
+        every: Duration::from_millis(500),
+        chunks: 64,
     }])
     .await;
-    let mut running = start_native(&ollama.base, Some(Duration::from_secs(1)), None, None)
+    let mut running = start_native(&ollama.base, Some(LIVING_IDLE), None, None)
         .await
         .expect("the run starts");
 
     let text = drain(&mut running).await;
 
-    assert_eq!(text, "tok0tok1tok2tok3tok4tok5");
+    assert_eq!(
+        text,
+        (0..64).map(|i| format!("tok{i}")).collect::<String>(),
+        "{}",
+        stderr_of(&running)
+    );
     assert!(
         running.child.wait().await.expect("lifeline").success(),
         "{}",
@@ -645,8 +657,10 @@ async fn a_local_tool_running_longer_than_the_idle_delay_is_not_mistaken_for_a_s
 
 /// An `opencode acp` stand-in, started with `python3`. On a prompt it does one
 /// of three things, chosen by `FIXTURE_MODE`:
-/// - `hold_ollama` — what OpenCode does with a local model: opens a connection
-///   to the model server and waits on it, saying nothing over ACP;
+/// - `hold_ollama` — what OpenCode does with a local model: waits on a request
+///   to the model server, saying nothing over ACP. The request is sent at
+///   start-up, so a stalled interpreter cannot outlast the delay before it
+///   reaches the server (KT-2389);
 /// - `hold_fd` — the same without a network: it and a helper it starts both hold
 ///   fd 3, a pipe the test keeps the other end of, and say nothing over ACP;
 /// - `slow_alive` — a model that thinks for a long time, reporting each thought,
@@ -665,10 +679,17 @@ def update(kind, text):
         "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}})
 
 mode = os.environ["FIXTURE_MODE"]
+# An interpreter slow to come up, as on a loaded host.
+time.sleep(float(os.environ.get("FIXTURE_SLOW_START", "0")))
 if mode.startswith("mute_"):
     # Holds the line from the start, like a runtime whose MCP servers are up.
     subprocess.Popen(["sleep", "3600"], close_fds=False)
     os.write(3, b"up")
+if mode == "hold_ollama":
+    conn = socket.create_connection(("127.0.0.1", int(os.environ["OLLAMA_PORT"])))
+    body = b'{"model":"sim-model","stream":true}'
+    conn.sendall(b"POST /api/chat HTTP/1.1\r\nHost: sim\r\nContent-Length: %d\r\n\r\n%s"
+                 % (len(body), body))
 for line in sys.stdin:
     message = json.loads(line)
     method = message.get("method")
@@ -689,10 +710,6 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "idle-session"}})
     elif method == "session/prompt":
         if mode == "hold_ollama":
-            conn = socket.create_connection(("127.0.0.1", int(os.environ["OLLAMA_PORT"])))
-            body = b'{"model":"sim-model","stream":true}'
-            conn.sendall(b"POST /api/chat HTTP/1.1\r\nHost: sim\r\nContent-Length: %d\r\n\r\n%s"
-                         % (len(body), body))
             while conn.recv(4096):
                 pass
             time.sleep(3600)
@@ -702,8 +719,8 @@ for line in sys.stdin:
             time.sleep(3600)
         elif mode == "tool_updates":
             # Two overlapping tools, progress only, never a word of text
-            # until the answer: busy, not silent.
-            for index in range(8):
+            # until the answer, 32 s later: busy, not silent.
+            for index in range(80):
                 time.sleep(0.4)
                 for call in ("build", "tests"):
                     send({"jsonrpc": "2.0", "method": "session/update", "params": {
@@ -718,7 +735,7 @@ for line in sys.stdin:
             update("agent_message_chunk", "built and tested")
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif mode == "slow_alive":
-            for index in range(5):
+            for index in range(64):
                 time.sleep(0.5)
                 update("agent_thought_chunk", "thinking %d" % index)
             update("agent_message_chunk", "the answer")
@@ -824,6 +841,25 @@ struct AcpRun<'a> {
     idle: Option<Duration>,
     cancel: Option<&'a tokio_util::sync::CancellationToken>,
     timeouts: Option<crate::acp::AcpRequestTimeouts>,
+    slow_start: Option<Duration>,
+    /// Told before the first startup request, a `mute_` stand-in being up.
+    up: Option<&'a StandInUp>,
+}
+
+/// When a `mute_` stand-in came up: a bound measured from there counts
+/// Kronn's own start, not the interpreter's.
+#[cfg(unix)]
+#[derive(Default)]
+struct StandInUp {
+    at: std::sync::OnceLock<std::time::Instant>,
+    notify: Notify,
+}
+
+#[cfg(unix)]
+impl StandInUp {
+    fn elapsed(&self) -> Duration {
+        self.at.get().expect("the stand-in came up").elapsed()
+    }
 }
 
 #[cfg(unix)]
@@ -842,6 +878,9 @@ async fn try_start_acp_agent(
     command
         .args(["-c", ACP_AGENT])
         .env("FIXTURE_MODE", run.mode);
+    if let Some(delay) = run.slow_start {
+        command.env("FIXTURE_SLOW_START", delay.as_secs_f64().to_string());
+    }
     if let Some(port) = run.ollama_port {
         command.env("OLLAMA_PORT", port.to_string());
     }
@@ -871,6 +910,18 @@ async fn try_start_acp_agent(
     let transport: Arc<dyn crate::acp::AcpTransport> = Arc::new(transport);
     if let Some(line) = run.line {
         line.release_write();
+        // Python's own start-up (seconds on a loaded host) is over before the
+        // first startup bound runs (KT-2360).
+        if run.mode.starts_with("mute_") {
+            assert!(
+                line.wait_for(LineState::Data, ROOMY).await,
+                "the stand-in agent comes up"
+            );
+        }
+    }
+    if let Some(up) = run.up {
+        let _ = up.at.set(std::time::Instant::now());
+        up.notify.notify_one();
     }
     let tokens = crate::models::setup::TokensConfig {
         anthropic: None,
@@ -896,13 +947,27 @@ async fn try_start_acp_agent(
     .await
 }
 
-/// Startup budgets a test can wait out.
+/// A bound no answer of the stand-in comes near, even on a loaded host: the
+/// timeout that ends a test whose own bound failed to.
+const ROOMY: Duration = Duration::from_secs(120);
+
+/// The longest a test waits, from the stand-in being up, for what must end it:
+/// Kronn's own part took 16 s at load 83, and [`ROOMY`] fires 60 s later still.
+const SETTLE: Duration = Duration::from_secs(60);
+
+/// The silence delay of a run that must stay alive: sixty times a stand-in's
+/// longest pause (0.5 s). Scheduler stalls beat 1 s at load 20 to 83, and 10 s
+/// at load 40 to 55 (KT-2389). Each living run lasts longer than this delay.
+const LIVING_IDLE: Duration = Duration::from_secs(30);
+
+/// Startup budgets no answer reaches: a test that checks a phase's bound
+/// shortens that one alone.
 #[cfg(unix)]
-fn short_timeouts() -> crate::acp::AcpRequestTimeouts {
+fn startup_timeouts() -> crate::acp::AcpRequestTimeouts {
     crate::acp::AcpRequestTimeouts {
-        control: Duration::from_secs(1),
-        session_setup: Duration::from_secs(2),
-        prompt: Duration::from_secs(60),
+        control: ROOMY,
+        session_setup: ROOMY,
+        prompt: ROOMY,
     }
 }
 
@@ -918,12 +983,23 @@ async fn a_mute_startup_phase_fails_fast(mode: &str, phase: &str, bound: Duratio
             "Ghost": {"command": "kronn-test-no-such-mcp-command"}}}"#,
     )
     .unwrap();
-    let started = std::time::Instant::now();
+    let timeouts = match phase {
+        "initialize" => crate::acp::AcpRequestTimeouts {
+            control: bound,
+            ..startup_timeouts()
+        },
+        _ => crate::acp::AcpRequestTimeouts {
+            session_setup: bound,
+            ..startup_timeouts()
+        },
+    };
+    let up = StandInUp::default();
     let error = match try_start_acp_agent(
         AcpRun {
             mode,
             line: Some(&line),
-            timeouts: Some(short_timeouts()),
+            timeouts: Some(timeouts),
+            up: Some(&up),
             ..Default::default()
         },
         &project,
@@ -933,9 +1009,14 @@ async fn a_mute_startup_phase_fails_fast(mode: &str, phase: &str, bound: Duratio
         Ok(_) => panic!("{mode}: a runtime that never answers must not start"),
         Err(error) => error,
     };
-    let waited = started.elapsed();
+    let waited = up.elapsed();
+    // Under the phase's default too: a start that fell back to it kept no bound.
+    let default = match phase {
+        "initialize" => crate::acp::AcpRequestTimeouts::DEFAULT.control,
+        _ => crate::acp::AcpRequestTimeouts::DEFAULT.session_setup,
+    };
     assert!(
-        waited >= bound && waited < bound + Duration::from_secs(5),
+        waited >= bound && waited < SETTLE.min(default),
         "{mode}: failed on its own bound: {waited:?}"
     );
     let timeout = crate::agents::acp_start::AcpStartFailure::from_error(&error)
@@ -945,8 +1026,7 @@ async fn a_mute_startup_phase_fails_fast(mode: &str, phase: &str, bound: Duratio
         serde_json::json!(phase)
     );
     assert!(
-        line.wait_for(LineState::Closed, Duration::from_secs(10))
-            .await,
+        line.wait_for(LineState::Closed, SETTLE).await,
         "{mode}: the runtime and what it started are killed"
     );
     error
@@ -959,8 +1039,13 @@ async fn an_acp_runtime_that_never_answers_initialize_is_stopped_with_its_phase(
     let error =
         a_mute_startup_phase_fails_fast("mute_initialize", "initialize", Duration::from_secs(1))
             .await;
+    // The header's seconds are the measured wait, rounded; the helper checks the timing.
+    let timeout = crate::agents::acp_start::AcpStartFailure::from_error(&error).unwrap();
     assert!(
-        error.contains("OpenCode did not answer initialization within 1 s"),
+        error.contains(&format!(
+            "OpenCode did not answer initialization within {} s",
+            timeout.secs
+        )),
         "{error}"
     );
 }
@@ -978,7 +1063,10 @@ async fn an_acp_runtime_that_never_opens_its_session_names_the_project_servers()
         "the project server is named; one whose command is missing was never declared"
     );
     assert!(
-        error.contains("OpenCode did not open its session within 2 s"),
+        error.contains(&format!(
+            "OpenCode did not open its session within {} s",
+            timeout.secs
+        )),
         "{error}"
     );
 }
@@ -991,24 +1079,26 @@ async fn an_acp_runtime_that_never_opens_its_session_names_the_project_servers()
 #[serial]
 async fn an_acp_run_busy_with_tool_updates_outlives_the_delay() {
     let project = tempfile::tempdir().unwrap();
+    let started = std::time::Instant::now();
     let mut running = start_acp_agent(
         AcpRun {
             mode: "tool_updates",
-            idle: Some(Duration::from_secs(1)),
-            timeouts: Some(short_timeouts()),
+            idle: Some(LIVING_IDLE),
+            timeouts: Some(startup_timeouts()),
             ..Default::default()
         },
         &project,
     )
     .await;
     assert!(running.activity_watched());
-    let started = std::time::Instant::now();
     let text = drain(&mut running).await;
+    // Counted from before the start, which only adds to the 32 s of updates.
     assert!(
-        started.elapsed() > Duration::from_secs(3),
-        "busy past the 1 s delay"
+        started.elapsed() > LIVING_IDLE,
+        "busy past the delay: {:?}",
+        started.elapsed()
     );
-    assert_eq!(text, "built and tested");
+    assert_eq!(text, "built and tested", "{}", stderr_of(&running));
     assert!(running.child.wait().await.expect("lifeline").success());
 }
 
@@ -1018,14 +1108,30 @@ async fn an_acp_run_busy_with_tool_updates_outlives_the_delay() {
 #[tokio::test]
 #[serial]
 async fn an_acp_session_refused_by_the_runtime_is_a_settled_start_failure() {
+    a_refused_session_is_settled_at_once(None).await;
+}
+
+/// KT-2360 — the same refusal from an interpreter that takes 1.5 s to come up,
+/// as Python does on a loaded host: its start-up is no startup phase's time.
+#[cfg(unix)] // relies on POSIX process groups and signals
+#[tokio::test]
+#[serial]
+async fn a_slow_interpreter_start_leaves_a_refused_session_in_its_phase() {
+    a_refused_session_is_settled_at_once(Some(Duration::from_millis(1_500))).await;
+}
+
+#[cfg(unix)]
+async fn a_refused_session_is_settled_at_once(slow_start: Option<Duration>) {
     let line = AgentLine::open();
     let project = tempfile::tempdir().unwrap();
-    let started = std::time::Instant::now();
+    let up = StandInUp::default();
     let Err(error) = try_start_acp_agent(
         AcpRun {
             mode: "mute_error_session",
             line: Some(&line),
-            timeouts: Some(short_timeouts()),
+            timeouts: Some(startup_timeouts()),
+            slow_start,
+            up: Some(&up),
             ..Default::default()
         },
         &project,
@@ -1035,8 +1141,9 @@ async fn an_acp_session_refused_by_the_runtime_is_a_settled_start_failure() {
         panic!("a refused session must not start");
     };
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "no wait on a bound"
+        up.elapsed() < SETTLE,
+        "no wait on a bound: {:?}",
+        up.elapsed()
     );
     let failure = crate::agents::acp_start::AcpStartFailure::from_error(&error)
         .unwrap_or_else(|| panic!("a structured start failure: {error}"));
@@ -1051,10 +1158,7 @@ async fn an_acp_session_refused_by_the_runtime_is_a_settled_start_failure() {
             .is_some_and(|detail| detail.contains("MCP config rejected by the runtime")),
         "{failure:?}"
     );
-    assert!(
-        line.wait_for(LineState::Closed, Duration::from_secs(10))
-            .await
-    );
+    assert!(line.wait_for(LineState::Closed, SETTLE).await);
 }
 
 /// A stop during startup ends the start at once and kills the runtime.
@@ -1066,20 +1170,20 @@ async fn stopping_during_startup_ends_the_start_and_kills_the_runtime() {
     let project = tempfile::tempdir().unwrap();
     let cancel = tokio_util::sync::CancellationToken::new();
     let stopper = cancel.clone();
+    let up = Arc::new(StandInUp::default());
+    let stand_in = up.clone();
     tokio::spawn(async move {
+        stand_in.notify.notified().await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         stopper.cancel();
     });
-    let started = std::time::Instant::now();
     let Err(error) = try_start_acp_agent(
         AcpRun {
             mode: "mute_session",
             line: Some(&line),
             cancel: Some(&cancel),
-            timeouts: Some(crate::acp::AcpRequestTimeouts {
-                session_setup: Duration::from_secs(60),
-                ..short_timeouts()
-            }),
+            timeouts: Some(startup_timeouts()),
+            up: Some(&*up),
             ..Default::default()
         },
         &project,
@@ -1089,15 +1193,12 @@ async fn stopping_during_startup_ends_the_start_and_kills_the_runtime() {
         panic!("a stopped start must not start");
     };
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        started.elapsed()
+        up.elapsed() < SETTLE,
+        "the stop, not the session bound, ended it: {:?}",
+        up.elapsed()
     );
     assert!(error.contains("ACP start cancelled"), "{error}");
-    assert!(
-        line.wait_for(LineState::Closed, Duration::from_secs(10))
-            .await
-    );
+    assert!(line.wait_for(LineState::Closed, SETTLE).await);
 }
 
 /// The delay a reasoning-only turn must outlive: twelve thoughts 0.5 s apart
@@ -1280,26 +1381,29 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_
 async fn an_acp_prompt_that_never_answers_fails_on_the_delay_and_is_killed() {
     let line = AgentLine::open();
     let project = tempfile::tempdir().unwrap();
-    let started = std::time::Instant::now();
     let mut running = start_acp_agent(
         AcpRun {
             mode: "mute_prompt",
             line: Some(&line),
             idle: Some(Duration::from_secs(1)),
-            timeouts: Some(short_timeouts()),
+            timeouts: Some(startup_timeouts()),
             ..Default::default()
         },
         &project,
     )
     .await;
+    let started = std::time::Instant::now();
     assert!(drain(&mut running).await.is_empty());
-    assert!(started.elapsed() < Duration::from_secs(15));
+    assert!(
+        started.elapsed() < SETTLE,
+        "the delay, not the prompt bound, ended it: {:?}",
+        started.elapsed()
+    );
     assert!(!running.child.wait().await.expect("lifeline").success());
     let reason = running.captured_stderr_flushed().await.join("\n");
     assert!(reason.contains(idle_watchdog::NO_FIRST_TOKEN), "{reason}");
     assert!(
-        line.wait_for(LineState::Closed, Duration::from_secs(10))
-            .await,
+        line.wait_for(LineState::Closed, SETTLE).await,
         "the silent runtime is killed with its process group"
     );
 }
@@ -1360,14 +1464,18 @@ async fn an_acp_agent_stuck_on_a_mute_model_fails_the_run_and_frees_the_model() 
         &project,
     )
     .await;
+    let prompted = std::time::Instant::now();
 
-    let text = drain(&mut running).await;
-    let silence = started.elapsed();
+    let text = tokio::time::timeout(ROOMY, drain(&mut running))
+        .await
+        .expect("the silence ends the run");
 
     assert!(text.is_empty(), "the agent never said anything: {text:?}");
+    // Python's start-up is no silence: the ceiling counts from the prompt.
     assert!(
-        silence >= Duration::from_secs(1) && silence < Duration::from_secs(15),
-        "ended on the silence, without anyone killing it by hand: {silence:?}"
+        started.elapsed() >= Duration::from_secs(1) && prompted.elapsed() < SETTLE,
+        "ended on the silence, without anyone killing it by hand: {:?} after the prompt",
+        prompted.elapsed()
     );
     let status = running.child.wait().await.expect("lifeline");
     assert!(!status.success(), "a stalled agent is a failed run");
@@ -1443,14 +1551,18 @@ async fn an_acp_agent_that_goes_quiet_fails_the_run_and_releases_its_connection(
         &project,
     )
     .await;
+    let prompted = std::time::Instant::now();
 
-    let text = drain(&mut running).await;
-    let silence = started.elapsed();
+    let text = tokio::time::timeout(ROOMY, drain(&mut running))
+        .await
+        .expect("the silence ends the run");
 
     assert!(text.is_empty(), "{text:?}");
+    // Python's start-up is no silence: the ceiling counts from the prompt.
     assert!(
-        silence >= Duration::from_secs(1) && silence < Duration::from_secs(15),
-        "ended on the silence, nobody killed it by hand: {silence:?}"
+        started.elapsed() >= Duration::from_secs(1) && prompted.elapsed() < SETTLE,
+        "ended on the silence, nobody killed it by hand: {:?} after the prompt",
+        prompted.elapsed()
     );
     assert!(!running.child.wait().await.expect("lifeline").success());
     let reason = running.captured_stderr_flushed().await.join("\n");
@@ -1473,9 +1585,9 @@ async fn an_acp_agent_that_goes_quiet_fails_the_run_and_releases_its_connection(
     );
 }
 
-/// DoD 2 for ACP — five thoughts, half a second apart, then the answer. The
-/// answer is 2.5 s from the start and the only TEXT is at the very end: what
-/// keeps the run alive against a 1 s delay is the thought frames, which carry
+/// DoD 2 for ACP — sixty-four thoughts, half a second apart, then the answer.
+/// The answer is 32 s from the start and the only TEXT is at the very end: what
+/// keeps the run alive against the delay is the thought frames, which carry
 /// nothing to show and everything to prove.
 #[cfg(unix)] // relies on POSIX process groups and signals
 #[tokio::test]
@@ -1485,7 +1597,7 @@ async fn a_slow_but_living_acp_agent_is_not_cut() {
     let mut running = start_acp_agent(
         AcpRun {
             mode: "slow_alive",
-            idle: Some(Duration::from_secs(1)),
+            idle: Some(LIVING_IDLE),
             ..Default::default()
         },
         &project,
@@ -1494,7 +1606,7 @@ async fn a_slow_but_living_acp_agent_is_not_cut() {
 
     let text = drain(&mut running).await;
 
-    assert_eq!(text, "the answer");
+    assert_eq!(text, "the answer", "{}", stderr_of(&running));
     let status = running.child.wait().await.expect("lifeline");
     let diagnostics = running.captured_stderr_flushed().await.join("\n");
     assert!(status.success(), "{diagnostics}");
@@ -1992,7 +2104,7 @@ async fn until_progress(
     what: &str,
     mut condition: impl FnMut(&crate::models::AgentRunProgress) -> bool,
 ) -> crate::models::AgentRunProgress {
-    tokio::time::timeout(Duration::from_secs(30), async {
+    tokio::time::timeout(HTTP_IDLE, async {
         loop {
             let snapshot = progress.snapshot();
             if condition(&snapshot) {
@@ -2036,7 +2148,11 @@ impl crate::agents::tools::ToolExecutor for GatedTool {
     }
 }
 
-const HTTP_IDLE: Duration = Duration::from_secs(20);
+/// The request budget of the gated runs, shown on their progress. The test
+/// opens each gate itself, and waits for a phase as long as the request would:
+/// a loaded host took more than 30 s to reach one (KT-2389).
+const HTTP_IDLE_MS: u32 = 120_000;
+const HTTP_IDLE: Duration = Duration::from_millis(HTTP_IDLE_MS as u64);
 
 /// Before the response headers come, the bubble already waits for the model,
 /// with the first-token deadline the transport enforces.
@@ -2053,7 +2169,7 @@ async fn http_progress_waits_for_the_model_with_its_deadline_before_the_headers(
     })
     .await;
     assert!(!start.is_finished(), "the server holds its headers");
-    assert_eq!(waiting.idle_limit_ms, Some(20_000));
+    assert_eq!(waiting.idle_limit_ms, Some(HTTP_IDLE_MS));
     assert_eq!(
         waiting.timeline.iter().map(|m| m.phase).collect::<Vec<_>>(),
         vec![AgentRunPhase::Preparing, AgentRunPhase::WaitingModel]
@@ -2136,7 +2252,7 @@ async fn http_progress_shows_a_tool_while_it_runs_then_the_wait_for_the_next_ans
         p.phase == AgentRunPhase::WaitingNextAnswer
     })
     .await;
-    assert_eq!(next.idle_limit_ms, Some(20_000));
+    assert_eq!(next.idle_limit_ms, Some(HTTP_IDLE_MS));
     assert_eq!(
         next.timeline.last().map(|m| m.phase),
         Some(AgentRunPhase::WaitingModel),
@@ -2171,10 +2287,10 @@ async fn http_progress_gives_each_attempt_its_own_deadline() {
     })
     .await;
     let retry = until_progress(&progress, "the retry's wait", |p| {
-        p.phase == AgentRunPhase::WaitingModel && p.idle_limit_ms == Some(20_000)
+        p.phase == AgentRunPhase::WaitingModel && p.idle_limit_ms == Some(HTTP_IDLE_MS)
     })
     .await;
-    assert!(retry.silent_ms < 20_000);
+    assert!(retry.silent_ms < HTTP_IDLE_MS);
     let limits: Vec<Option<u32>> = progress
         .history()
         .into_iter()
@@ -2183,7 +2299,7 @@ async fn http_progress_gives_each_attempt_its_own_deadline() {
         .collect();
     assert_eq!(
         limits,
-        vec![Some(20_000), None, Some(20_000)],
+        vec![Some(HTTP_IDLE_MS), None, Some(HTTP_IDLE_MS)],
         "first attempt, backoff, second attempt"
     );
 
@@ -2249,11 +2365,11 @@ async fn http_progress_restarts_the_deadline_when_the_headers_come() {
         at_headers
             .iter()
             .any(|entry| entry.phase == AgentRunPhase::WaitingModel
-                && entry.limit_ms == Some(20_000)
+                && entry.limit_ms == Some(HTTP_IDLE_MS)
                 && entry.silence_restarted),
         "the body's bound, published with a restarted silence: {at_headers:?}"
     );
-    assert_eq!(progress.snapshot().idle_limit_ms, Some(20_000));
+    assert_eq!(progress.snapshot().idle_limit_ms, Some(HTTP_IDLE_MS));
 
     ollama.gate.notify_one();
     drain(&mut running).await;

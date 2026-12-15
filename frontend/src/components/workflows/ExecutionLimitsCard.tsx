@@ -76,26 +76,13 @@ export function ExecutionLimitsCard({ value, onChange, t }: ExecutionLimitsCardP
     : t('wf.guards.summaryDefaults', DEFAULT_TIMEOUT_MIN, DEFAULT_MAX_LLM, DEFAULT_LOOP_REVISITS);
 
   return (
-    <div className="wf-section" style={{ marginTop: 16 }}>
-      <button
-        type="button"
-        onClick={() => setExpanded(e => !e)}
-        style={{
-          all: 'unset',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          width: '100%',
-          padding: '8px 0',
-          fontSize: '0.95em',
-          fontWeight: 600,
-        }}
-      >
+    <div className="wf-section wf-retention-card">
+      {/* KT-2325 — the same heading as the other sections of the Config page. */}
+      <button type="button" className="wf-retention-toggle" aria-expanded={expanded} onClick={() => setExpanded(e => !e)}>
         {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         <Shield size={14} />
         <span>{t('wf.guards.title')}</span>
-        <span className="text-muted" style={{ fontSize: '0.85em', fontWeight: 400, marginLeft: 8 }}>
+        <span className="text-muted wf-retention-summary">
           {summary}
         </span>
       </button>

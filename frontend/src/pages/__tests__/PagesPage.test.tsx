@@ -60,15 +60,19 @@ vi.mock('../../lib/api', () => ({
   pages: {
     list: vi.fn(), get: vi.fn(), data: vi.fn(), revisions: vi.fn(), revision: vi.fn(), workflows: vi.fn(), publications: vi.fn(), discussions: vi.fn(),
     actions: vi.fn(), actionLaunches: vi.fn(() => Promise.resolve([])), getAction: vi.fn(), cancelAction: vi.fn(), launchAction: vi.fn(),
+    actionTrusts: vi.fn(() => Promise.resolve([])),
     update: vi.fn(), delete: vi.fn(), updateHtml: vi.fn(),
     datasetUsage: vi.fn(() => Promise.resolve([])), resources: vi.fn(() => Promise.resolve([])), deleteDataset: vi.fn(), updateDataset: vi.fn(), publish: vi.fn(),
     exportArtifact: vi.fn(), previewImport: vi.fn(), importArtifact: vi.fn(),
-    defaultTodo: vi.fn(() => Promise.resolve({ state: 'installed', page_id: null, workflow_ids: [], own_page_id: null })),
+    defaultTodo: vi.fn(() => Promise.resolve({ state: 'installed', page_id: null, workflow_ids: [], own_page_id: null, update_available: false })),
     installDefaultTodo: vi.fn(),
     runFolders: vi.fn(() => Promise.resolve([])), deleteRunFolder: vi.fn(),
   },
   // The card reads a workflow's Agent steps (KT-1025); none here.
-  workflows: { triggerStream: vi.fn(), get: vi.fn(() => Promise.resolve({ steps: [] })) },
+  workflows: {
+    triggerStream: vi.fn(), get: vi.fn(() => Promise.resolve({ steps: [] })),
+    autoDisabled: vi.fn(() => Promise.resolve([])), reenable: vi.fn(() => Promise.resolve([])),
+  },
   agents: { detect: vi.fn(() => Promise.resolve([])) },
 }));
 vi.mock('../../lib/downloadBlob', () => ({ triggerDownload: vi.fn() }));
@@ -187,6 +191,47 @@ describe('PagesPage', () => {
     expect(JSON.parse(await blob.text())).toEqual(bundle);
   });
 
+  it('says the Artifact export happened (KT-2324)', async () => {
+    vi.mocked(pagesApi.exportArtifact).mockResolvedValue({ kind: 'kronn.artifact', version: 1, artifact: { html: '<h1>A</h1>' } } as never);
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    fireEvent.click(screen.getByText('pages.export'));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalled());
+    expect(await screen.findByText('pages.exportDone:Adobe Signals')).toBeInTheDocument();
+  });
+
+  it('says up front that the Artifact\'s workflows are disabled and offers one review (KT-2324)', async () => {
+    const disabled = (id: string, name: string) => ({
+      id, name, project_id: null, trigger: { type: 'Manual' as const }, reason: 'imported' as const,
+      disabled_at: page.created_at, disabled_by: 'import', summary: 'imported from an artifact',
+      enabled: false, pending_lines: [], unlisted_approvals: 0, sub_workflow_ids: [],
+    });
+    const offer: LivePageAction = {
+      id: 'page-action:page-1:add', live_page_id: 'page-1', live_page_revision_id: 'rev-2',
+      action_ref: 'add', kind: 'workflow', target_id: 'wf-add', target_name: 'Ma Todo — ajouter',
+      project_id: null, project_name: null, state: 'proposed', shared_run_id: null, values: [],
+      result_discussion_id: null, deep_link: null, diagnostic: null, launched_at: null,
+      finished_at: null, created_at: page.created_at, updated_at: page.updated_at, stale_source: false, binding_key: null,
+    };
+    vi.mocked(pagesApi.actions).mockResolvedValue([offer]);
+    vi.mocked(workflowsApi.autoDisabled).mockResolvedValue([
+      disabled('wf-1', 'Adobe cron'), disabled('wf-add', 'Ma Todo — ajouter'), disabled('wf-other', 'Elsewhere'),
+    ]);
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    const notice = await screen.findByTestId('disabled-workflows-review');
+    expect(within(notice).getByTestId('auto-disabled-banner')).toHaveTextContent('pages.disabledWorkflows.banner:2');
+    expect(workflowsApi.reenable).not.toHaveBeenCalled();
+    fireEvent.click(within(notice).getByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
+    vi.mocked(workflowsApi.autoDisabled).mockResolvedValue([]);
+    fireEvent.click(within(notice).getByRole('button', { name: 'wf.autoDisabled.reenableAll' }));
+    await waitFor(() => expect(workflowsApi.reenable).toHaveBeenCalledWith(['wf-1', 'wf-add']));
+    await waitFor(() => expect(screen.queryByTestId('disabled-workflows-review')).toBeNull());
+    expect(await screen.findByRole('status')).toHaveTextContent('wf.autoDisabled.reenabled:2');
+  });
+
   it('ignores a late revision answer so the comparison matches the last pick', async () => {
     let answerLegacy: (revision: LivePageRevision) => void = () => {};
     vi.mocked(pagesApi.revisions).mockResolvedValue([detail.revision, legacyRevision, archivedRevision].map(summarize));
@@ -228,9 +273,9 @@ describe('PagesPage', () => {
     vi.mocked(pagesApi.list).mockResolvedValue([heavy]);
     vi.mocked(pagesApi.get).mockResolvedValue({ ...detail, html_size_bytes: heavy.html_size_bytes });
     render(<PagesPage />);
-    const pill = await screen.findByLabelText('pages.htmlWeight.veryHeavy:5.0 MB');
+    const pill = await screen.findByLabelText('pages.htmlWeight.veryHeavy:5 Mo');
     expect(pill).toHaveAttribute('data-weight', 'very-heavy');
-    expect(document.querySelector('.live-pages-weight-badge[data-weight="very-heavy"]')).toHaveTextContent('5.0 MB');
+    expect(document.querySelector('.live-pages-weight-badge[data-weight="very-heavy"]')).toHaveTextContent('5 Mo');
   });
 
   it('grades the weight of the datasets a workflow publishes, in the header and per dataset (KT-1525)', async () => {
@@ -251,13 +296,13 @@ describe('PagesPage', () => {
     // The Page total (summary 1.5 KB + 300 KB) is heavy: warned in the header, like the HTML.
     const header = (await screen.findAllByTestId('dataset-weight-badge'))[0];
     expect(header).toHaveAttribute('data-weight', 'heavy');
-    expect(header.getAttribute('aria-label')).toBe('pages.datasetWeight.heavy:pages.datasetWeight.total,301.5 KB');
+    expect(header.getAttribute('aria-label')).toBe('pages.datasetWeight.heavy:pages.datasetWeight.total,302 Ko');
     fireEvent.click(screen.getByTestId('live-page-refresh-menu'));
     const datasets = within(await screen.findByTestId('live-page-sync-datasets'));
     // Only the heavy dataset carries a badge, named; the light one stays plain.
     const badges = datasets.getAllByTestId('dataset-weight-badge');
     expect(badges).toHaveLength(1);
-    expect(badges[0].getAttribute('aria-label')).toBe('pages.datasetWeight.heavy:jira_issues,300.0 KB');
+    expect(badges[0].getAttribute('aria-label')).toBe('pages.datasetWeight.heavy:jira_issues,300 Ko');
     expect(badges[0].closest('li')).toHaveTextContent('jira_issues');
   });
 
@@ -271,7 +316,7 @@ describe('PagesPage', () => {
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
     openHeaderDetails();
-    const pill = await screen.findByLabelText('pages.htmlWeight.ok:31 B');
+    const pill = await screen.findByLabelText('pages.htmlWeight.ok:31 o');
     expect(pill).toHaveAttribute('data-weight', 'ok');
     expect(document.querySelector('.live-pages-weight-badge')).toBeNull();
   });
@@ -1450,8 +1495,11 @@ describe('PagesPage', () => {
     vi.mocked(pagesApi.get).mockImplementation(async id => id === secondPage.id ? { ...detail, ...secondPage } : detail);
     render(<PagesPage />);
     await screen.findByTestId('live-page-frame');
+    // KT-2320 — the bare address opens a Page on its own: a phone shows it, the list behind its opener.
+    expect(screen.queryByRole('complementary', { name: 'pages.title' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
-    expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-sidebar-rail');
+    expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');
     fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
     enterSelection();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Adobe Signals collection.selectItem' }));
@@ -1459,6 +1507,17 @@ describe('PagesPage', () => {
     expect(screen.getByRole('checkbox', { name: 'Adobe Signals collection.selectItem' })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'pages.mosaic.open:2' }));
     expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+
+  it('opens a link to a Page on a phone on that Page, the list closed behind its opener (KT-2320)', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const secondPage = { ...page, id: 'page-2', title: 'Audience', slug: 'audience' };
+    vi.mocked(pagesApi.list).mockResolvedValue([page, secondPage]);
+    vi.mocked(pagesApi.get).mockImplementation(async id => id === secondPage.id ? { ...detail, ...secondPage } : detail);
+    render(<PagesPage selectedPageId={secondPage.id} />);
+    await screen.findByTestId('live-page-frame');
+    expect(screen.queryByRole('complementary', { name: 'pages.title' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');
   });
 
   it('opens selected Pages in one external mosaic tab with count-specific presets', async () => {
@@ -1516,8 +1575,8 @@ describe('PagesPage', () => {
     fireEvent.click(screen.getByTestId('live-page-refresh-menu'));
     expect(refreshTrigger).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('live-page-recent-refreshes')).toBeVisible();
-    expect(screen.getAllByText('1.5 KB').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByTitle('pages.datasetSizeTitle:summary,1.5 KB')).toBeInTheDocument();
+    expect(screen.getAllByText('1,5 Ko').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByTitle('pages.datasetSizeTitle:summary,1,5 Ko')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Adobe cron' })).toHaveAttribute('href', '/workflows/wf-1');
     expect(screen.getByText('#page-1')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Adobe cron' }));
@@ -1692,6 +1751,26 @@ describe('PagesPage', () => {
     }));
   });
 
+  // KT-2328 — a board's column markers are bookkeeping: never shown as rows or columns.
+  it('previews a board dataset without its column markers', async () => {
+    const board = {
+      id: 'dataset-board', page_id: page.id, name: 'todo', kind: 'collection' as const,
+      current: [
+        { id: '__col_todo__', column: 'todo', sentinel: true },
+        { id: '__col_done__', column: 'done', sentinel: true },
+      ],
+      schema: null, max_points: 50_000, max_age_days: null, updated_at: page.updated_at, points: [], data_size_bytes: 120,
+    };
+    vi.mocked(pagesApi.get).mockResolvedValue({ ...detail, datasets: [board] });
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    fireEvent.click(screen.getByRole('button', { name: 'pages.datasetStorage' }));
+    expect(screen.getByText('pages.datasetKind.collection')).toBeInTheDocument();
+    expect(screen.getByText('pages.datasetNoRows')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'sentinel' })).toBeNull();
+    expect(screen.queryByText(/__col_/)).toBeNull();
+  });
+
   it('opens retained dataset values and exports a flattened CSV', async () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     vi.mocked(pagesApi.get).mockResolvedValue({
@@ -1709,8 +1788,8 @@ describe('PagesPage', () => {
     await screen.findByTestId('live-page-frame');
     fireEvent.click(screen.getByRole('button', { name: 'pages.datasetStorage' }));
     expect(screen.getByRole('combobox', { name: 'pages.datasetView:summary' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'summary · 1.5 KB' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'errors · 20 B' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'summary · 1,5 Ko' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'errors · 20 o' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'total' })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: '1240' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'CSV' }));
@@ -1863,6 +1942,11 @@ describe('PagesPage', () => {
     expect(sync).toHaveAttribute('data-state', 'error');
     expect(screen.getByTestId('live-page-sync-error-icon')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Network unavailable');
+
+    // A reason the server is known to give, in the interface language.
+    fireEvent.click(sync);
+    await act(async () => { failRun?.('Workflow run aborted: the pin was refused'); });
+    expect(screen.getByRole('alert')).toHaveTextContent('wf.runAborted:the pin was refused');
   });
 
   it('opens a vertical side panel with separate workflow, dataset and history zones', async () => {
@@ -1913,6 +1997,32 @@ describe('PagesPage', () => {
     expect(screen.getByText('pages.workflowSkipped')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('pages.workflowRunSuccess');
     expect(screen.getByRole('alert')).toHaveTextContent('Network unavailable');
+  });
+
+  // KT-2386 (round 4) — the connection broke, not the run: Kronn keeps running it, never shown as failed.
+  it('a linked run whose connection is lost is not shown as failed', async () => {
+    vi.mocked(workflowsApi.triggerStream).mockClear();
+    vi.mocked(pagesApi.workflows).mockResolvedValue([
+      { id: 'wf-1', name: 'Adobe cron', enabled: true, step_names: ['publish'] },
+      { id: 'wf-2', name: 'Weekly digest', enabled: true, step_names: ['publish'] },
+    ]);
+    vi.mocked(workflowsApi.triggerStream).mockImplementation(async (id, _onStart, _onStep, onDone, onError, _signal, _variables, _progress, onRunStart) => {
+      if (id === 'wf-1') onDone({ status: 'Success' });
+      else {
+        onRunStart?.('run-9');
+        (onError as (error: string, refusal?: unknown, lost?: { runId: string | null }) => void)('stream.runLost', undefined, { runId: 'run-9' });
+      }
+    });
+    render(<PagesPage />);
+    fireEvent.click(await screen.findByTestId('live-page-refresh-menu'));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.runAllWorkflowsCount:2' }));
+
+    await waitFor(() => expect(workflowsApi.triggerStream).toHaveBeenCalledTimes(2));
+    const lost = screen.getByLabelText('pages.runLinkedWorkflow:Weekly digest');
+    expect(lost).not.toHaveAttribute('data-state', 'error');
+    expect(lost).not.toBeDisabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('stream.runLost')).toBeInTheDocument();
   });
 
   it('"Run all workflows" starts each workflow once when clicked twice synchronously', async () => {
@@ -2090,7 +2200,7 @@ describe('PagesPage', () => {
     expect(workflowsApi.triggerStream).not.toHaveBeenCalled();
   });
 
-  it('orders recent shortcuts, excludes favorites, and keeps the complete canonical Page list', async () => {
+  it('orders recent shortcuts on a large collection, excludes favorites, and keeps the complete canonical Page list', async () => {
     const favorite = {
       ...page,
       id: 'favorite-page',
@@ -2099,7 +2209,8 @@ describe('PagesPage', () => {
       pinned: true,
       updated_at: '2026-08-31T10:00:00Z',
     };
-    const recentPages = Array.from({ length: 11 }, (_, index) => ({
+    // KT-2335 — Recent shows from SMART_SECTIONS_MIN_ITEMS Pages, as in Projects and Discussions.
+    const recentPages = Array.from({ length: 19 }, (_, index) => ({
       ...page,
       id: `recent-page-${index}`,
       title: `Recent Page ${index}`,
@@ -2120,7 +2231,7 @@ describe('PagesPage', () => {
     expect(within(recentSection).queryByText(favorite.title)).toBeNull();
     expect(within(favoriteSection).getByText(favorite.title)).toBeInTheDocument();
     expect(within(canonicalSection).getByText(favorite.title)).toBeInTheDocument();
-    expect(canonicalSection.querySelectorAll('.collection-row')).toHaveLength(12);
+    expect(canonicalSection.querySelectorAll('.collection-row')).toHaveLength(20);
 
     const recentToggle = within(recentSection).getByRole('button', { name: /disc\.recent/ });
     fireEvent.click(recentToggle);
@@ -2129,6 +2240,18 @@ describe('PagesPage', () => {
     await waitFor(() => expect(JSON.parse(
       localStorage.getItem('kronn:pageCollapsedSections') ?? '[]',
     )).toContain('recent'));
+  });
+
+  // KT-2335 — on a small collection Recent only repeated rows the full list shows.
+  it('lists each Page once on a small collection, without a Recent section', async () => {
+    const pages = Array.from({ length: 5 }, (_, index) => ({
+      ...page, id: `small-${index}`, title: `Small Page ${index}`, slug: `small-${index}`,
+    }));
+    vi.mocked(pagesApi.list).mockResolvedValue(pages);
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    expect(document.querySelector('[data-section-id="recent"]')).toBeNull();
+    expect(document.querySelectorAll('.collection-row')).toHaveLength(5);
   });
 
   it('searches, favorites and archives Pages with the library interactions', async () => {
@@ -2149,7 +2272,7 @@ describe('PagesPage', () => {
       // The Page appears in both Favorites and the complete list, but each row
       // must render one star only: the stateful favorite action itself.
       const rows = Array.from(container.querySelectorAll('.collection-row'));
-      expect(rows).toHaveLength(4);
+      expect(rows).toHaveLength(3);
       expect(rows.every(row => row.querySelectorAll('.lucide-star').length === 1)).toBe(true);
     });
 
@@ -2243,9 +2366,9 @@ describe('PagesPage', () => {
     render(<PagesPage />);
 
     await screen.findByTestId('live-page-frame');
-    const recentSection = screen.getByText('disc.recent').closest('.collection-section') as HTMLElement;
-    const first = within(recentSection).getByLabelText('pages.open:Adobe Signals');
-    const second = within(recentSection).getByLabelText('pages.open:Jira Delivery');
+    const listSection = document.querySelector('[data-section-id="projects"]') as HTMLElement;
+    const first = within(listSection).getByLabelText('pages.open:Adobe Signals');
+    const second = within(listSection).getByLabelText('pages.open:Jira Delivery');
     expect(first).toHaveAttribute('aria-current', 'true');
 
     first.focus();
@@ -2517,7 +2640,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(title.querySelector('.copy-id-pill')).not.toBeNull();
     });
 
-    it('opens the side panel on a Details tab holding the former folded metadata, and closes it', async () => {
+    it('opens Info from Details and keeps the Linked workflows tab distinct from its trigger', async () => {
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
       const toggle = screen.getByTestId('live-page-header-details-toggle');
@@ -2530,7 +2653,9 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       const panel = document.getElementById('live-page-side-panel')!;
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(toggle).toHaveAttribute('title', 'ui.detail.detailsHide');
-      expect(screen.getByTestId('live-page-panel-tab-details')).toHaveAttribute('aria-selected', 'true');
+      expect(within(panel).getByRole('tab', { name: 'pages.panelRail.info', selected: true })).toBeVisible();
+      const workflows = within(panel).getByRole('tab', { name: 'pages.linkedWorkflows', selected: false });
+      expect(workflows).toHaveAttribute('title', 'pages.linkedWorkflows');
       expect(panel).toHaveTextContent('pages.revisionSummary:3,2');
       expect(panel.querySelector('.live-page-slug-pill')).not.toBeNull();
       // The sync content is on the other tab.
@@ -2540,7 +2665,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(document.getElementById('live-page-side-panel')).toBeNull();
     });
 
-    it('switches between the Sync and Details tabs of the same panel', async () => {
+    it('switches between the Linked workflows and Info tabs of the same panel', async () => {
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
       const sync = screen.getByTestId('live-page-refresh-menu');
@@ -2556,6 +2681,10 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(details).toHaveAttribute('aria-expanded', 'true');
       expect(sync).toHaveAttribute('aria-expanded', 'false');
 
+      fireEvent.click(screen.getByRole('tab', { name: 'pages.linkedWorkflows' }));
+      expect(screen.getByRole('tabpanel', { name: 'pages.linkedWorkflows' })).toBeVisible();
+      expect(screen.getByTestId('live-page-panel-tab-sync')).toHaveAttribute('aria-selected', 'true');
+      fireEvent.click(details);
       // The header buttons are toggles for their own tab only.
       fireEvent.click(sync);
       expect(screen.getByTestId('live-page-sync-workflows')).toBeInTheDocument();
@@ -2826,7 +2955,7 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
 //   row star       add to / remove from Favorites
 //   row title      the Artifact's title; in a run folder its execution · model, the title as tooltip
 //   row meta       slug (run folder: the step), heavy HTML weight badge
-//   sections       Favorites, Recent (10), Run renders (folder « … »: mosaic, delete the folder),
+//   sections       Favorites, Recent (10, from 20 Artifacts), Run renders (folder « … »: mosaic, delete the folder),
 //                  Projects (no project, organisations, project folders), Archives; folding persisted
 //   list bar       Import (page action), « … » select several / refresh; collapse
 //   selection      mosaic layouts, archive, restore, delete
@@ -2846,7 +2975,7 @@ describe('Artifacts list row (KT-1893 inventory)', () => {
     }]);
     // The offer re-reads its state on every list change; the next spec gets the default back.
     const installed = vi.mocked(pagesApi.defaultTodo).getMockImplementation();
-    vi.mocked(pagesApi.defaultTodo).mockResolvedValue({ state: 'removed', page_id: null, workflow_ids: [], own_page_id: null });
+    vi.mocked(pagesApi.defaultTodo).mockResolvedValue({ state: 'removed', page_id: null, workflow_ids: [], own_page_id: null, update_available: false });
     onTestFinished(() => { vi.mocked(pagesApi.defaultTodo).mockImplementation(installed!); });
     render(<PagesPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never]} />);
     await screen.findByTestId('live-page-frame');
@@ -2854,7 +2983,7 @@ describe('Artifacts list row (KT-1893 inventory)', () => {
 
     // Sections, and the project tree nested under Projects.
     const top = Array.from(document.querySelectorAll('.collection-shell-sections > .collection-section'), node => node.getAttribute('data-section-id'));
-    expect(top).toEqual(['favorites', 'recent', 'run-folders', 'projects', 'archives']);
+    expect(top).toEqual(['favorites', 'run-folders', 'projects', 'archives']);
     const projects = document.querySelector('[data-section-id="projects"]') as HTMLElement;
     expect(projects.querySelector('[data-section-id="__global__"]')).not.toBeNull();
     expect(projects.querySelector('[data-section-id="p-alpha"]')).not.toBeNull();

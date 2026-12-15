@@ -90,7 +90,7 @@ pub mod message_file_links;
 pub mod model_dir;
 pub mod network_outage;
 pub mod oauth2_cache;
-pub mod ollama_registry;
+pub mod plugin_launch;
 pub mod power_guard;
 pub mod pricing;
 pub mod project_toolchains;

@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useRef } from 'react';
 import { ChevronRight, ChevronLeft, MousePointerClick } from 'lucide-react';
 import { useTour } from './TourProvider';
+import { groupLabelKey } from './tourSteps';
 import { useTourPositioning } from './useTourPositioning';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { useT } from '../../lib/I18nContext';
@@ -186,10 +187,8 @@ export function TourOverlay() {
         aria-describedby={descId}
         tabIndex={-1}
       >
-        {/* Group label (act name) */}
-        {currentStep.groupKey && (
-          <div className="tour-group-label">{t(currentStep.groupKey)}</div>
-        )}
+        {/* The act, or the page it shows under its navigation name */}
+        <div className="tour-group-label">{t(groupLabelKey(currentStep))}</div>
 
         {/* Step counter */}
         <div className="tour-step-counter">

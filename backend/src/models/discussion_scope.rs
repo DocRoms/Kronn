@@ -331,7 +331,12 @@ pub struct DiscussionScopeRequest {
 pub struct DiscussionScope {
     pub discussion_id: String,
     pub primary_project_id: Option<String>,
-    /// Active grants.
+    /// Registered project ids and names with code access while the room is at Full.
+    /// Saved grants remain intact and resume when the level drops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub full_access_projects: Option<std::collections::HashMap<String, String>>,
+    /// Saved grants.
     pub grants: Vec<DiscussionProjectGrant>,
     /// Revoked grants, newest first: the journal.
     pub revoked: Vec<DiscussionProjectGrant>,

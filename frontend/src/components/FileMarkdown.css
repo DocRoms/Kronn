@@ -1,0 +1,22 @@
+.rr-markdown { max-height: 480px; font-size: var(--kr-fs-base); line-height: 1.55; padding: var(--kr-sp-2) var(--kr-sp-3); overflow: auto; border: 1px solid var(--kr-border-subtle); border-radius: var(--kr-radius-sm); background: var(--kr-bg-raised); overflow-wrap: anywhere; }
+.rr-markdown > :first-child { margin-top: 0; }
+.rr-markdown > :last-child { margin-bottom: 0; }
+.rr-markdown h1,
+.rr-markdown h2,
+.rr-markdown h3,
+.rr-markdown h4 { margin: var(--kr-sp-3) 0 var(--kr-sp-2); font-size: var(--kr-fs-md); }
+.rr-markdown p,
+.rr-markdown ul,
+.rr-markdown ol,
+.rr-markdown blockquote,
+.rr-markdown table { margin: 0 0 var(--kr-sp-2); }
+.rr-markdown ul,
+.rr-markdown ol { padding-left: 20px; }
+.rr-markdown code { padding: 0 4px; font-size: var(--kr-fs-sm); border-radius: var(--kr-radius-sm); background: var(--kr-bg-input); }
+.rr-markdown pre { margin: 0 0 var(--kr-sp-2); padding: 8px; overflow: auto; border-radius: var(--kr-radius-sm); background: var(--kr-bg-input); }
+.rr-markdown pre code { padding: 0; background: none; }
+.rr-markdown table { border-collapse: collapse; }
+.rr-markdown th,
+.rr-markdown td { padding: 4px 8px; border: 1px solid var(--kr-border-subtle); text-align: left; }
+.rr-markdown blockquote { padding-left: var(--kr-sp-3); border-left: 3px solid var(--kr-border-medium); color: var(--kr-text-muted); }
+.rr-markdown a { color: var(--kr-text-primary); text-decoration: underline; }

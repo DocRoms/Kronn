@@ -159,7 +159,7 @@ describe('ProfileForm', () => {
     fireEvent.change(field(form, 'profiles.personaName'), { target: { value: 'Rae' } });
     fireEvent.change(field(form, 'profiles.role'), { target: { value: 'Reads diffs' } });
     fireEvent.change(field(form, 'profiles.avatar'), { target: { value: '🔎' } });
-    fireEvent.change(field(form, 'profiles.defaultEngine'), { target: { value: 'ClaudeCode' } });
+    fireEvent.change(within(form).getByRole('combobox', { name: 'profiles.defaultEngine' }), { target: { value: 'ClaudeCode' } });
     fireEvent.change(within(form).getByRole('combobox', { name: 'profiles.category' }), { target: { value: 'Business' } });
     fireEvent.change(field(form, 'profiles.persona *'), { target: { value: 'Be precise.' } });
     expect(save).toBeEnabled();
@@ -168,6 +168,20 @@ describe('ProfileForm', () => {
       name: 'Reviewer', persona_name: 'Rae', role: 'Reads diffs', avatar: '🔎', color: '#c8a0ff',
       category: 'Business', persona_prompt: 'Be precise.', default_engine: 'ClaudeCode',
     });
+  });
+
+  // KT-2326 — the default agent is picked from the known agents, the colour shows as a swatch.
+  it('offers the known agents as the default one, and keeps a value saved before the list', () => {
+    render(<ProfileForm editProfile={profile({ default_engine: 'claude-code' })} onSave={vi.fn()} onCancel={noop} />);
+    const form = screen.getByRole('region', { name: 'instructions.profile.editTitle' });
+    const engine = within(form).getByRole('combobox', { name: 'profiles.defaultEngine' });
+    expect(engine).toHaveValue('claude-code');
+    const options = within(engine).getAllByRole('option').map(option => option.getAttribute('value'));
+    expect(options).toEqual(expect.arrayContaining(['', 'claude-code', 'ClaudeCode', 'Codex']));
+    const swatch = form.querySelector('input[type="color"]');
+    expect(swatch).toHaveValue('#8b5cf6');
+    fireEvent.change(swatch!, { target: { value: '#112233' } });
+    expect(within(form).getByText('#112233')).toBeInTheDocument();
   });
 
   it('edits a custom profile, and shows why the server refused', async () => {

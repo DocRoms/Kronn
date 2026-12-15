@@ -31,6 +31,50 @@ fn room() -> Vec<String> {
 }
 
 #[test]
+fn full_room_runs_workers_everywhere_without_rewriting_saved_grants() {
+    use crate::models::{TrustLevel, TrustScope};
+    let conn = connection();
+    for (id, access) in [("p2", ScopeAccess::Read), ("p3", ScopeAccess::Plan)] {
+        grant(
+            &conn,
+            "room",
+            Some(id),
+            access,
+            ScopeGrantSource::Link,
+            "human",
+        )
+        .unwrap();
+    }
+    let before = granted_projects(&conn, &room()).unwrap();
+    let runs = |id| room_runs_workers_on(&conn, "room", Some("p1"), id).unwrap();
+    trust(&conn, TrustScope::Room, Some("room"), TrustLevel::Full);
+    conn.execute("INSERT INTO projects(id,name,path,created_at,updated_at) SELECT 'p4','p4','p4',created_at,updated_at FROM projects WHERE id='p1'", []).unwrap();
+    for id in ["p2", "p3", "p4"] {
+        assert!(runs(id), "{id}");
+    }
+    let scope = scope_of(&conn, "room").unwrap().unwrap();
+    assert!(scope.requestable.is_empty());
+    assert_eq!(scope.full_access_projects.unwrap().len(), 4);
+    let limited = scope_for_caller(&conn, "room", false).unwrap().unwrap();
+    assert!(limited.full_access_projects.is_none());
+    assert_eq!(limited.requestable, ["p4"]);
+    assert!(!runs("not-a-project"));
+    assert!(!room_runs_workers_on(&conn, "general", None, "p4").unwrap());
+    assert_eq!(granted_projects(&conn, &room()).unwrap(), before);
+    for level in [TrustLevel::Trusted, TrustLevel::Standard] {
+        trust(&conn, TrustScope::Room, Some("room"), level);
+        assert!(scope_of(&conn, "room")
+            .unwrap()
+            .unwrap()
+            .full_access_projects
+            .is_none());
+        assert!(runs("p1"));
+        assert!(!runs("p2") && !runs("p3") && !runs("p4"));
+        assert_eq!(granted_projects(&conn, &room()).unwrap(), before);
+    }
+}
+
+#[test]
 fn a_grant_opens_its_project_and_a_revoke_closes_it_for_good() {
     let conn = connection();
     let read = grant(

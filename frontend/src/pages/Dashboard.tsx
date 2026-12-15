@@ -22,15 +22,17 @@ import { fullAccessRequiredText } from '../lib/serverReason';
 import { AgentSwitchPicker } from '../components/AgentSwitchPicker';
 import { requiresFullAccessToRun } from '../lib/agentFullAccess';
 import { hydrateTtsVoicesFromBackend } from '../lib/tts-models';
-import { userError } from '../lib/userError';
+import { localizedRefusal, userError } from '../lib/userError';
+import { isStrongDeclined } from '../lib/strongConfirm';
 import { TourProvider } from '../components/tour/TourProvider';
 import { KronnMark } from '../components/KronnMark';
+import { FolderPicker } from '../components/setup/FolderPicker';
 import { TourOverlay } from '../components/tour/TourOverlay';
 import { TourHelpButton } from '../components/tour/TourHelpButton';
 import { Button } from '../components/ui/Button';
 import { fetchSttModelId } from '../lib/stt-models';
 import { readActiveDiscussionId, writeActiveDiscussionId } from '../lib/dashboard-navigation';
-import { DEFAULT_PAGE, PAGE_PATHS, pathToPage, settingsSectionOf, type DashboardPage } from '../lib/routes';
+import { DEFAULT_PAGE, PAGE_PATHS, isLandingPath, pathToPage, settingsSectionOf, type DashboardPage } from '../lib/routes';
 import type { DashboardOutletContext, DiscussionPrefill } from '../lib/dashboardContext';
 import { useKronnNavigate } from '../hooks/useKronnNavigate';
 import { PRELOADED_ROUTES } from '../routes/lazyRoutes';
@@ -55,9 +57,26 @@ const canAudit = (a: { installed: boolean; runtime_available: boolean; enabled: 
 /** A nav counter shows at most "99+" so the pill stays small; the exact count is in its title. */
 const navCount = (n: number) => (n > 99 ? '99+' : String(n));
 
+/** KT-2385 — where a new project goes. A path too long for the line is cut in
+ *  its middle: its end, from the separator before it, names the project's own folder. */
+function NewProjectFolder({ sentence, folder }: { sentence: (path: string) => string; folder: string }) {
+  const [before, after = ''] = sentence('{0}').split('{0}');
+  const cut = Math.max(0, folder.lastIndexOf('/'), folder.lastIndexOf('\\'));
+  return (
+    <p className="dash-new-folder" data-testid="new-project-folder" title={folder}>
+      <span className="dash-new-folder-text">{before}</span>
+      <bdi className="dash-new-folder-path">
+        <span className="dash-new-folder-head">{folder.slice(0, cut)}</span>
+        <span className="dash-new-folder-tail">{folder.slice(cut)}</span>
+      </bdi>
+      {after && <span className="dash-new-folder-text">{after}</span>}
+    </p>
+  );
+}
+
 // Sort score for project readiness
 export function Dashboard({ onReset }: DashboardProps) {
-  const { t, tp } = useT();
+  const { t, tp, locale } = useT();
   // The complete desktop nav is wider than a tablet viewport once every
   // collection route is enabled. Switch to its compact rendering before it
   // can widen the document and push a page sidebar outside the viewport.
@@ -68,6 +87,9 @@ export function Dashboard({ onReset }: DashboardProps) {
   useAppBarHeight(navRef);
   // The address names the page: back, forward and reload all follow it.
   const { pathname } = useLocation();
+  // Sticky: Projects opens its first project on its own, which replaces the landing address.
+  const [landingReached, setLandingReached] = useState(() => isLandingPath(pathname));
+  if (!landingReached && isLandingPath(pathname)) setLandingReached(true);
   const nav = useKronnNavigate();
   // KT-1923 — a tour step on Settings names the section it shows: the tour
   // opens its sub-page, without the section's anchor. The anchor would start
@@ -380,6 +402,8 @@ export function Dashboard({ onReset }: DashboardProps) {
   }, [allDiscussions]);
 
   const totalUnseen = useMemo(() => allDiscussions.reduce((acc, disc) => {
+    // An archived discussion is listed apart: its messages are not « to read » (KT-2335).
+    if (disc.archived) return acc;
     // 0.8.7 — basis excludes System messages so tool-call breadcrumbs +
     // cached-summary lines don't inflate the top-level "to read" counter.
     const unseen = unseenBasis(disc) - (lastSeenMsgCount[disc.id] ?? 0);
@@ -461,12 +485,28 @@ export function Dashboard({ onReset }: DashboardProps) {
     if (trackerMcps.length > 0) setBootstrapTrackerMcp(trackerMcps[0].id);
   }, [showBootstrap, mcpOverview.configs]);
   const [newProjectMode, setNewProjectMode] = useState<'bootstrap' | 'clone' | 'folder'>('bootstrap');
+  // KT-2385 — the folder a created or cloned project goes in, read again as its name is typed.
+  const [newProjectFolder, setNewProjectFolder] = useState<string | null>(null);
   const [folderPath, setFolderPath] = useState('');
   const [folderName, setFolderName] = useState('');
   const [folderLoading, setFolderLoading] = useState(false);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [cloneUrl, setCloneUrl] = useState('');
   const [cloneName, setCloneName] = useState('');
   const [cloneLoading, setCloneLoading] = useState(false);
+  useEffect(() => {
+    if (!showBootstrap || newProjectMode === 'folder') return;
+    const typed = newProjectMode === 'clone' ? { url: cloneUrl, name: cloneName } : { name: bootstrapName };
+    let cancelled = false;
+    // Typing reads the folder once the name settles; an empty form reads it at once.
+    const timer = setTimeout(() => {
+      Promise.resolve()
+        .then(() => projectsApi.newFolder(typed))
+        .then(folder => { if (!cancelled) setNewProjectFolder(folder ?? null); })
+        .catch(() => { if (!cancelled) setNewProjectFolder(null); });
+    }, typed.name?.trim() || typed.url?.trim() ? 250 : 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [showBootstrap, newProjectMode, bootstrapName, cloneUrl, cloneName]);
   const [discoveredRepos, setDiscoveredRepos] = useState<RemoteRepo[]>([]);
   const [discoverLoading, setDiscoverLoading] = useState(false);
   const [discoverSources, setDiscoverSources] = useState<string[]>([]);
@@ -531,9 +571,10 @@ export function Dashboard({ onReset }: DashboardProps) {
       await refetch();
       // Navigate to discussions with auto-run on the bootstrap discussion
       nav.toDiscussion(res.discussion_id, { autoRun: true });
-      toast(`Projet "${bootstrapName}" cree`, 'success');
+      toast(t('projects.bootstrap.created', bootstrapName.trim()), 'success');
     } catch (e) {
-      toast(`Erreur: ${e}`, 'error');
+      // A declined code created nothing: the form stays as it was (KT-2342).
+      if (!isStrongDeclined(e)) toast(localizedRefusal(e, t, tp, locale), 'error');
     } finally {
       setBootstrapLoading(false);
     }
@@ -541,11 +582,10 @@ export function Dashboard({ onReset }: DashboardProps) {
 
   const handleClone = async () => {
     if (!cloneUrl.trim()) return;
-    const agent = agents.find(a => canAudit(a))?.agent_type;
-    if (!agent) { toast('No usable agent found', 'error'); return; }
     setCloneLoading(true);
     try {
-      await projectsApi.clone({ url: cloneUrl.trim(), name: cloneName.trim() || null, agent });
+      // A clone is a git clone and a scan: it needs no agent (KT-2335).
+      await projectsApi.clone({ url: cloneUrl.trim(), name: cloneName.trim() || null });
       setShowBootstrap(false);
       setCloneUrl('');
       setCloneName('');
@@ -595,11 +635,9 @@ export function Dashboard({ onReset }: DashboardProps) {
   };
 
   const handleCloneDiscovered = async (repo: RemoteRepo) => {
-    const agent = agents.find(a => isUsable(a))?.agent_type;
-    if (!agent) { toast('No usable agent found', 'error'); return; }
     setCloneLoading(true);
     try {
-      await projectsApi.clone({ url: repo.clone_url, name: repo.name, agent });
+      await projectsApi.clone({ url: repo.clone_url, name: repo.name });
       // Mark as cloned in local state
       setDiscoveredRepos(prev => prev.map(r => r.full_name === repo.full_name ? { ...r, already_cloned: true } : r));
       await refetch();
@@ -636,7 +674,11 @@ export function Dashboard({ onReset }: DashboardProps) {
       return next;
     });
   }, []);
-  const openAddProject = useCallback(() => setShowBootstrap(true), []);
+  // Only Bootstrap runs an agent: with none usable, the modal opens on the local folder (KT-2335).
+  const openAddProject = () => {
+    if (bootstrapAgents.length === 0) setNewProjectMode('folder');
+    setShowBootstrap(true);
+  };
 
   const outletContext: DashboardOutletContext = {
     projects,
@@ -691,7 +733,7 @@ export function Dashboard({ onReset }: DashboardProps) {
     <div className="dash-app">
       <BootHold active={!firstDataSettled} phase={backendHealth === 'down' ? 'slow' : 'opening'} />
       <ToastContainer />
-      <TourProvider setPage={openTourPage}>
+      <TourProvider setPage={openTourPage} landingReached={landingReached}>
       {/* Nav */}
       <nav className="dash-nav" ref={navRef}>
         <div className="dash-nav-brand" data-mobile={isMobile}>
@@ -821,7 +863,12 @@ export function Dashboard({ onReset }: DashboardProps) {
             role="dialog"
             aria-modal="true"
             aria-labelledby="bootstrap-modal-title"
-            onKeyDown={e => { if (e.key === 'Escape' && !bootstrapLoading && !cloneLoading) setShowBootstrap(false); }}
+            onKeyDown={e => {
+              if (e.key !== 'Escape' || bootstrapLoading || cloneLoading) return;
+              // Handled: the phone project list would also close on it.
+              e.preventDefault();
+              setShowBootstrap(false);
+            }}
           >
             <div className="dash-modal-header">
               <h3 id="bootstrap-modal-title" className="dash-modal-title">{t('projects.bootstrap')}</h3>
@@ -869,6 +916,9 @@ export function Dashboard({ onReset }: DashboardProps) {
                     autoFocus
                   />
                 </label>
+                {newProjectFolder && (
+                  <NewProjectFolder sentence={path => t('projects.bootstrap.folder', path)} folder={newProjectFolder} />
+                )}
                 <label className="dash-field" style={{ marginBottom: 16 }}>
                   <span className="dash-field-label">{t('projects.bootstrap.desc')}</span>
                   <textarea
@@ -1066,6 +1116,9 @@ export function Dashboard({ onReset }: DashboardProps) {
                     placeholder="my-project"
                   />
                 </label>
+                {newProjectFolder && (
+                  <NewProjectFolder sentence={path => t('projects.clone.folder', path)} folder={newProjectFolder} />
+                )}
                 <div className="flex-row gap-4 mb-8">
                   <Button
                     variant="primary"
@@ -1199,17 +1252,49 @@ export function Dashboard({ onReset }: DashboardProps) {
               </div>
             )}
             {newProjectMode === 'folder' && (
-              <div>
+              // A form: Enter in either field adds the folder (KT-2335).
+              <form
+                data-testid="add-folder-form"
+                onSubmit={async e => {
+                  e.preventDefault();
+                  if (!folderPath.trim() || folderLoading) return;
+                  setFolderLoading(true);
+                  try {
+                    await projectsApi.addFolder({ path: folderPath.trim(), name: folderName.trim() || undefined });
+                    toast(t('projects.folder.success'), 'success');
+                    setShowBootstrap(false);
+                    setFolderPath('');
+                    setFolderName('');
+                    refetch();
+                  } catch (err) {
+                    toast(userError(err), 'error');
+                  } finally {
+                    setFolderLoading(false);
+                  }
+                }}
+              >
                 <p className="text-sm text-muted mb-4">{t('projects.folder.hint')}</p>
-                <label className="dash-field">
-                  <span className="dash-field-label">{t('projects.folder.path')}</span>
-                  <input
-                    value={folderPath} onChange={e => setFolderPath(e.target.value)}
-                    className="dash-field-input"
-                    placeholder="/home/user/my-docs"
-                    autoFocus
-                  />
-                </label>
+                <div className="dash-field">
+                  <label className="dash-field-label" htmlFor="add-folder-path">{t('projects.folder.path')}</label>
+                  <div className="dash-field-row">
+                    <input
+                      id="add-folder-path"
+                      value={folderPath} onChange={e => setFolderPath(e.target.value)}
+                      className="dash-field-input"
+                      placeholder="/home/user/my-docs"
+                      autoFocus
+                      data-testid="add-folder-path"
+                    />
+                    <Button
+                      size="lg"
+                      onClick={() => setPickingFolder(true)}
+                      icon={<FolderOpen size={14} />}
+                      data-testid="add-folder-browse"
+                    >
+                      {t('setup.browse')}
+                    </Button>
+                  </div>
+                </div>
                 <label className="dash-field" style={{ marginBottom: 16 }}>
                   <span className="dash-field-label">{t('projects.folder.name')}</span>
                   <input
@@ -1219,34 +1304,32 @@ export function Dashboard({ onReset }: DashboardProps) {
                   />
                 </label>
                 <Button
+                  type="submit"
                   variant="primary"
                   size="lg"
-                  onClick={async () => {
-                    if (!folderPath.trim()) return;
-                    setFolderLoading(true);
-                    try {
-                      await projectsApi.addFolder({ path: folderPath.trim(), name: folderName.trim() || undefined });
-                      toast(t('projects.folder.success'), 'success');
-                      setShowBootstrap(false);
-                      setFolderPath('');
-                      setFolderName('');
-                      refetch();
-                    } catch (e) {
-                      toast(userError(e), 'error');
-                    } finally {
-                      setFolderLoading(false);
-                    }
-                  }}
                   disabled={folderLoading || !folderPath.trim()}
                   className="dash-submit-btn"
                   icon={folderLoading ? <Loader2 size={16} className="spin" /> : <FolderOpen size={16} />}
+                  data-testid="add-folder-submit"
                 >
                   {folderLoading ? '...' : t('projects.folder.add')}
                 </Button>
-              </div>
+              </form>
             )}
           </div>
         </div>
+      )}
+      {/* Beside the modal, not in it: its Escape closes the picker alone. */}
+      {showBootstrap && pickingFolder && (
+        <FolderPicker
+          single
+          selected={folderPath.trim() ? [folderPath.trim()] : []}
+          onConfirm={paths => {
+            if (paths[0]) setFolderPath(paths[0]);
+            setPickingFolder(false);
+          }}
+          onClose={() => setPickingFolder(false)}
+        />
       )}
 
       {/* Content */}

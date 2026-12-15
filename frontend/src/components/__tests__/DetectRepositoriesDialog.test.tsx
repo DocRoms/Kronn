@@ -40,6 +40,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('Detect repositories', () => {
+  // KT-2335 — focus stayed on the page, so Escape never reached the dialog.
+  it('takes the focus on open and closes on Escape', async () => {
+    const { onClose } = await openDialog();
+    const dialog = screen.getByTestId('detect-repos');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('lists the repositories found, all checked, without the ones already projects or hidden', async () => {
     await openDialog();
     const rows = screen.getAllByTestId('detect-repos-row');

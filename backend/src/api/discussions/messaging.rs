@@ -44,15 +44,21 @@ fn sse_events(mut events: Vec<Event>) -> Sse<SseStream> {
     Sse::new(stream)
 }
 
-fn accepted_event(message_id: &str, sort_order: i64, duplicate: bool) -> Event {
-    Event::default().event("accepted").data(
-        serde_json::json!({
-            "message_id": message_id,
-            "sort_order": sort_order,
-            "duplicate": duplicate,
-        })
-        .to_string(),
-    )
+fn accepted_event(
+    message_id: &str,
+    sort_order: i64,
+    duplicate: bool,
+    description_masked: Option<bool>,
+) -> Event {
+    let receipt = MessageAcceptedReceipt {
+        message_id: message_id.to_string(),
+        sort_order,
+        duplicate,
+        description_masked,
+    };
+    Event::default()
+        .event("accepted")
+        .data(serde_json::to_string(&receipt).unwrap_or_default())
 }
 
 fn same_target_identity(left: &MessageTarget, right: &MessageTarget) -> bool {
@@ -507,6 +513,16 @@ pub async fn running_discussions(State(state): State<AppState>) -> Json<ApiRespo
     Json(ApiResponse::ok(resolved))
 }
 
+fn message_id_conflict() -> Sse<SseStream> {
+    let detail = serde_json::json!({
+        "error": "Message ID already used for a different message",
+        "code": "message_id_conflict"
+    });
+    sse_events(vec![Event::default()
+        .event("error")
+        .data(detail.to_string())])
+}
+
 /// POST /api/discussions/:id/messages
 pub async fn send_message(
     State(state): State<AppState>,
@@ -515,19 +531,36 @@ pub async fn send_message(
 ) -> Sse<SseStream> {
     // KT-1111 — before the content is stored, dispatched or even measured.
     let transient = std::mem::take(&mut req.assistant_secrets);
-    if let Err(error) = crate::api::assistant_conversations::protect_message(
+    let description = req.assistant_description.take();
+    let description_masked = match crate::api::assistant_conversations::protect_message(
         &state,
         &id,
         &mut req.content,
         &transient,
+        description.as_deref(),
     )
     .await
     {
-        tracing::warn!(target: "kronn::assistant", discussion_id = %id, "secret masking failed: {error}");
-        return sse_events(vec![Event::default().event("error").data(
-            serde_json::json!({ "error": "Secret masking failed" }).to_string(),
-        )]);
-    }
+        Ok(masked) => masked,
+        Err(error) => {
+            if let Some(outdated) =
+                error.downcast_ref::<crate::api::assistant_conversations::PageOutdated>()
+            {
+                return sse_events(vec![Event::default().event("error").data(
+                    serde_json::json!({
+                        "error": outdated.0,
+                        "error_code": crate::models::ApiErrorCode::PageOutdated.as_str(),
+                    })
+                    .to_string(),
+                )]);
+            }
+            tracing::warn!(target: "kronn::assistant", discussion_id = %id, "secret masking failed: {error}");
+            return sse_events(vec![Event::default().event("error").data(
+                serde_json::json!({ "error": "Secret masking failed" }).to_string(),
+            )]);
+        }
+    };
+    drop(description);
     // Input validation
     // KT-1529 — the hard ceiling first (cheap, before any DB work); the
     // model-derived limit follows once the targets are known.
@@ -647,10 +680,23 @@ pub async fn send_message(
                 ..
             }) => {
                 crate::api::federation::federate_message(&state, &id, &message).await;
-                sse_events(vec![accepted_event(&message_id, sort_order, false)])
+                sse_events(vec![accepted_event(
+                    &message_id,
+                    sort_order,
+                    false,
+                    description_masked,
+                )])
             }
             Ok(crate::db::discussions::InsertUserMessageOutcome::Duplicate { sort_order }) => {
-                sse_events(vec![accepted_event(&message_id, sort_order, true)])
+                sse_events(vec![accepted_event(
+                    &message_id,
+                    sort_order,
+                    true,
+                    description_masked,
+                )])
+            }
+            Ok(crate::db::discussions::InsertUserMessageOutcome::MessageIdConflict) => {
+                message_id_conflict()
             }
             Ok(crate::db::discussions::InsertUserMessageOutcome::PartialPending) => {
                 unreachable!("notes never participate in partial-response recovery")
@@ -825,6 +871,10 @@ pub async fn send_message(
     let publication_grant = req.publication_grant.clone();
     let publication_proof = req.publication_proof.clone();
 
+    let limits = {
+        let config = state.config.read().await;
+        crate::agents::runner::dispatch_concurrency_limits(&config)
+    };
     let insert_outcome = match state
         .db
         .with_conn(move |conn| {
@@ -846,13 +896,14 @@ pub async fn send_message(
                     mark_native_fallback,
                 )?
             } else {
-                crate::db::discussions::insert_user_message_with_dispatches(
+                crate::db::discussions::insert_user_message_with_dispatch_limits(
                     conn,
                     &disc_id,
                     &msg,
                     &targets_clone,
                     &dispatch_specs,
                     mark_native_fallback,
+                    &limits,
                 )?
             };
             if matches!(
@@ -964,7 +1015,15 @@ pub async fn send_message(
             (*message, sort_order, dispatch_job.map(|job| *job))
         }
         crate::db::discussions::InsertUserMessageOutcome::Duplicate { sort_order } => {
-            return sse_events(vec![accepted_event(&message_id, sort_order, true)]);
+            return sse_events(vec![accepted_event(
+                &message_id,
+                sort_order,
+                true,
+                description_masked,
+            )]);
+        }
+        crate::db::discussions::InsertUserMessageOutcome::MessageIdConflict => {
+            return message_id_conflict()
         }
         crate::db::discussions::InsertUserMessageOutcome::PartialPending => {
             // KT-251 DoD 3 — name the answer that is blocking. Without this the
@@ -996,7 +1055,7 @@ pub async fn send_message(
             )]);
         }
     };
-    let accepted = accepted_event(&message_id, sort_order, false);
+    let accepted = accepted_event(&message_id, sort_order, false, description_masked);
 
     // F9 — human-only disc: never spawn an agent. Persist + federate the human
     // message (done above) and stop. Guarantees true human↔human chat even on
@@ -1068,7 +1127,14 @@ pub async fn send_message(
     // between claim and execution.
     crate::api::federation::federate_message(&state, &id, &stored_user_msg).await;
     state.agent_dispatch_notify.notify_one();
-    stream.unwrap_or_else(|| sse_events(vec![accepted_event(&message_id, sort_order, false)]))
+    stream.unwrap_or_else(|| {
+        sse_events(vec![accepted_event(
+            &message_id,
+            sort_order,
+            false,
+            description_masked,
+        )])
+    })
 }
 
 /// POST /api/discussions/:id/messages/revise
@@ -1103,6 +1169,43 @@ pub async fn revise_message(
         return (
             StatusCode::BAD_REQUEST,
             Json(ApiResponse::<()>::err("Invalid idempotency_key")),
+        )
+            .into_response();
+    }
+    // KT-2369 — a message a contact delivered is its author's to edit, never this side's.
+    let (origin_disc, origin_message) = (id.clone(), request.message_id.clone());
+    let origin = state
+        .db
+        .with_conn(move |conn| {
+            crate::db::discussions::message_origin(conn, &origin_disc, &origin_message)
+        })
+        .await;
+    // An origin that cannot be read is refused like a contact's (fail closed).
+    let origin = match origin {
+        Ok(origin) => origin.flatten(),
+        Err(error) => {
+            tracing::warn!("revise: the message origin cannot be read: {error}");
+            Some(String::new())
+        }
+    };
+    if origin.as_deref() == Some(crate::db::discussions::UNKNOWN_ORIGIN) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ApiResponse::<()>::err_coded(
+                crate::models::ApiErrorCode::MessageOriginUnknown,
+                "This message of a shared discussion predates Kronn 0.15.4: who wrote it \
+                 cannot be told, so it is not edited",
+            )),
+        )
+            .into_response();
+    }
+    if origin.is_some() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ApiResponse::<()>::err_coded(
+                crate::models::ApiErrorCode::Validation,
+                "This message was written on another Kronn: only its author can edit it",
+            )),
         )
             .into_response();
     }
@@ -1174,6 +1277,10 @@ pub async fn revise_message(
         .map(|agent| (Uuid::new_v4().to_string(), agent))
         .collect::<Vec<_>>();
     let db_request = request.clone();
+    let limits = {
+        let config = state.config.read().await;
+        crate::agents::runner::dispatch_concurrency_limits(&config)
+    };
     let db_discussion_id = id.clone();
     let outcome = state
         .db
@@ -1186,7 +1293,7 @@ pub async fn revise_message(
                     dedupe_key: None,
                 })
                 .collect::<Vec<_>>();
-            Ok(crate::db::discussions::revise_message_with_dispatch(
+            Ok(crate::db::discussions::revise_message_with_dispatch_limits(
                 connection,
                 crate::db::discussions::ReviseMessageParams {
                     discussion_id: &db_discussion_id,
@@ -1197,6 +1304,7 @@ pub async fn revise_message(
                     targets: &targets,
                     dispatches: &dispatch_specs,
                 },
+                Some(&limits),
             ))
         })
         .await;
@@ -1285,7 +1393,8 @@ pub async fn revise_message(
             super::runtime::stream_claimed_dispatch_job(state.clone(), job, Some(revision_event))
                 .await
         }
-        None => None,
+        // The edit was accepted even if its resend must wait for a slot.
+        None => Some(sse_events(vec![revision_event])),
     };
     state.agent_dispatch_notify.notify_one();
     stream
@@ -2642,6 +2751,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2670,6 +2780,42 @@ mod tests {
             !msgs.iter().any(|m| m.role == MessageRole::Agent),
             "no agent reply — the connected agent answers, not Kronn's runner"
         );
+    }
+
+    #[tokio::test]
+    async fn a_reused_client_message_id_must_match_the_saved_text_and_channel() {
+        let disc = "d-content-collision";
+        let state = make_state_with_disc(disc).await;
+        for (text, channel, accepted) in [
+            ("payload-aaa", "note", true),
+            ("payload-aaa", "note", true),
+            ("payload-bbb", "note", false),
+            ("payload-aaa", "main", false),
+        ] {
+            let req: SendMessageRequest = serde_json::from_value(serde_json::json!({
+                "content": text,
+                "channel": channel,
+                "client_message_id":"50ddb122-3d5d-4d00-9001-f77e7c2ef450"
+            }))
+            .unwrap();
+            let response = send_message(State(state.clone()), Path(disc.into()), Json(req)).await;
+            let body = sse_body_to_string(response).await;
+            assert_eq!(body.contains("event: accepted"), accepted, "{body}");
+            if !accepted {
+                assert!(
+                    body.contains("event: error") && body.contains("message_id_conflict"),
+                    "{body}"
+                );
+                assert!(!body.contains("payload-aaa") && !body.contains("payload-bbb"));
+            }
+        }
+        let messages = state
+            .db
+            .with_conn(move |conn| crate::db::discussions::list_messages(conn, disc))
+            .await
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "payload-aaa");
     }
 
     #[tokio::test]
@@ -2716,6 +2862,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2739,6 +2886,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2748,6 +2896,18 @@ mod tests {
         assert!(
             !retry_body.contains("skipped_live_agents"),
             "duplicate request must stop after the receipt: {retry_body}"
+        );
+        let changed: SendMessageRequest = serde_json::from_value(serde_json::json!({
+            "content":"different request",
+            "client_message_id":client_message_id,
+            "targets":[MessageTarget::cli(AgentType::Codex,cli_session_id)]
+        }))
+        .unwrap();
+        let response = send_message(State(state.clone()), Path(disc.into()), Json(changed)).await;
+        let error = sse_body_to_string(response).await;
+        assert!(
+            error.contains("message_id_conflict") && !error.contains("event: accepted"),
+            "{error}"
         );
 
         let messages = state
@@ -2781,6 +2941,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2819,6 +2980,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -2877,6 +3039,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3345,6 +3508,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3460,6 +3624,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3489,7 +3654,7 @@ mod tests {
                 None,
                 None,
                 "test-dispatch".into(),
-                accepted_event("3d966785-b7b4-446b-8303-ac28f02a5427", 9, false),
+                accepted_event("3d966785-b7b4-446b-8303-ac28f02a5427", 9, false, None),
             )
             .await;
         let body = sse_body_to_string(response).await;
@@ -3521,6 +3686,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3579,6 +3745,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -3615,6 +3782,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -4526,6 +4694,7 @@ mod tests {
                 publication_grant: None,
                 publication_proof: None,
                 assistant_secrets: Default::default(),
+                assistant_description: None,
             }),
         )
         .await;
@@ -4662,6 +4831,7 @@ mod tests {
             publication_grant: grant,
             publication_proof: proof,
             assistant_secrets: Default::default(),
+            assistant_description: None,
         };
         let response = send_message(
             State(state.clone()),

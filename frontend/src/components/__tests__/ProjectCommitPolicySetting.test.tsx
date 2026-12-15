@@ -125,6 +125,22 @@ describe('ProjectCommitPolicySetting (KT-1750)', () => {
     expect(screen.getByTestId('project-commit-policy-signoff-always')).toBeChecked();
   });
 
+  // KT-2335 — the server's refusal of an e-mail is worded by the interface.
+  it('words a refused commit e-mail in the interface language', async () => {
+    policyMock.mockResolvedValue(view());
+    workspaceMock.mockResolvedValue({ hooks: {} });
+    setWorkspaceMock.mockRejectedValue(new ApiRequestError('the commit e-mail is not a valid address', 'commit_email_invalid'));
+    render(<ProjectCommitPolicySetting projectId="p1" t={t} />);
+    await waitFor(() => expect(screen.getByTestId('project-commit-policy-name')).not.toBeDisabled());
+
+    fireEvent.change(screen.getByTestId('project-commit-policy-name'), { target: { value: 'Bot' } });
+    fireEvent.change(screen.getByTestId('project-commit-policy-email'), { target: { value: 'bot@corp' } });
+    fireEvent.click(screen.getByTestId('project-commit-policy-save'));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('refusal.commitEmailInvalid'));
+    expect(screen.queryByText(/not a valid address/)).toBeNull();
+  });
+
   it('keeps the lane warm-up and the managed roots when it saves the identity', async () => {
     policyMock.mockResolvedValue(view());
     workspaceMock.mockResolvedValue({

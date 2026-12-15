@@ -23,8 +23,7 @@ pub struct StoredTools {
 }
 
 /// Why a pinned connection reads as unscanned when its stored scan is gone.
-pub const STORED_SCAN_UNREADABLE: &str =
-    "the stored tools/list answer or its scan could not be read";
+pub const STORED_SCAN_UNREADABLE: &str = crate::models::STORED_SCAN_UNREADABLE_TEXT;
 
 /// Record one complete answer: pin it when it is the first, else compare it
 /// with the pin. The first difference stays recorded, even if a later answer
@@ -156,11 +155,16 @@ pub fn list(conn: &Connection) -> Result<HashMap<String, StoredTools>> {
         };
         // A stored scan that no longer parses is never read as a clean one.
         let mut report = last_report_json.as_deref().map(|json| {
-            serde_json::from_str(json)
-                .unwrap_or_else(|_| ScanReport::unscanned(STORED_SCAN_UNREADABLE))
+            serde_json::from_str(json).unwrap_or_else(|_| {
+                ScanReport::unscanned(crate::models::ScanIncompleteReason::new(
+                    crate::models::ScanReasonCode::StoredScanUnreadable,
+                ))
+            })
         });
         if unreadable {
-            let missing = ScanReport::unscanned(STORED_SCAN_UNREADABLE);
+            let missing = ScanReport::unscanned(crate::models::ScanIncompleteReason::new(
+                crate::models::ScanReasonCode::StoredScanUnreadable,
+            ));
             report = Some(match report {
                 Some(stored) => crate::core::l0_scan::merge_reports(stored, missing),
                 None => missing,

@@ -67,6 +67,13 @@ export function WorkflowsRoute() {
     () => (usableAgentKey ? usableAgentKey.split('\n') : []) as AgentType[],
     [usableAgentKey],
   );
+  // Why an agent cannot start (not installed / turned off), keyed on content like the list above.
+  const agentStateKey = JSON.stringify(agents.map(a => [a.agent_type, a.installed, a.runtime_available, a.enabled]));
+  const agentStates = useMemo(
+    () => (JSON.parse(agentStateKey) as [string, boolean, boolean, boolean][])
+      .map(([agent_type, installed, runtime_available, enabled]) => ({ agent_type, installed, runtime_available, enabled })),
+    [agentStateKey],
+  );
   const navigateToBatch = useCallback(
     (batchRunId: string) => nav.toDiscussions({ focusBatch: { id: batchRunId, mode: 'batch' } }),
     [nav],
@@ -92,6 +99,7 @@ export function WorkflowsRoute() {
     <WorkflowsPage
       projects={ctx.projects}
       installedAgentTypes={installedAgentTypes}
+      agentStates={agentStates}
       agentAccess={ctx.agentAccess ?? undefined}
       configLanguage={ctx.configLanguage ?? undefined}
       toast={ctx.toast}

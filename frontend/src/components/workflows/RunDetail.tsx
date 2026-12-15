@@ -15,12 +15,17 @@ import { stepTokensUnknown } from './stepTokenStatus';
 import { parseForeachEnvelope, isZeroTokenItem } from '../../lib/foreach-envelope';
 import { collectSourceWeights, isHeavyOutput, stepOutputBytes } from '../../lib/heavyOutput';
 import { runPossibleSecrets } from '../../lib/docsPossibleSecrets';
-import { formatBytes } from '../../lib/live-page-weight';
+import { useFormatBytes } from '../../hooks/useFormatBytes';
+import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
+import { readableStepOutput, stepOutputPreview } from '../../lib/stepOutputText';
 import { useHeavyOutputThreshold } from '../../hooks/useHeavyOutputThreshold';
+import { Notice } from '../ui/Notice';
+import { StatusBadge } from '../ui/StatusBadge';
 import { HeavyOutputBadge, HeavyOutputNotice, SourceWeights } from './HeavyOutput';
 import { CopyIdPill } from '../CopyIdPill';
 import { splitStepNotices } from '../../lib/fallbackNotice';
 import { routedOutcome, type RoutedOutcome } from '../../lib/routedStep';
+import { liveStepName, liveStepResult } from '../../lib/liveStep';
 import { FallbackNoticeLine, StepFallbackHops } from '../FallbackNoticeLine';
 import { authRefusalSentence, runAuthRefusals } from '../../lib/authRefusal';
 import {
@@ -125,9 +130,7 @@ export function RunStatusTrail({
             data-status={status}
             data-current={index === timeline.length - 1}
           >
-            {status === 'StoppedByGuard'
-              ? t('wf.guards.stoppedBy.title')
-              : status === 'WaitingQuota' ? t('wf.quota.pausedShort') : status}
+            {runStatusLabel(t, status)}
           </span>
         </span>
       ))}
@@ -205,12 +208,10 @@ function FanOutProgress({
 function LiveStepStatus({
   run,
   step,
-  stepIndex,
   t,
 }: {
   run: WorkflowRun;
   step: WorkflowStep;
-  stepIndex: number;
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
   const [now, setNow] = useState(() => Date.now());
@@ -225,10 +226,10 @@ function LiveStepStatus({
   // scheduling gap between steps, which produced visible disagreement
   // between this view and WorkflowDetail's live-mini-dashboard. Old runs
   // pre-dating the field stay readable via the estimate fallback.
-  const currentStepResult = run.step_results[stepIndex];
+  const currentStepResult = liveStepResult(run.step_results, step.name);
   const runStart = new Date(run.started_at).getTime();
   const completedDurationMs = run.step_results
-    .slice(0, stepIndex)
+    .filter(sr => sr !== currentStepResult)
     .reduce((acc, sr) => acc + (sr.duration_ms || 0), 0);
   const stepStart = currentStepResult?.started_at
     ? new Date(currentStepResult.started_at).getTime()
@@ -714,6 +715,7 @@ function ProducedBranchesPanel({
 
 export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel, onResume, onDecide, onNavigateToWorkflow, onNavigateToRun }: RunDetailProps) {
   const { t, tp, locale } = useT();
+  const formatBytes = useFormatBytes();
   const heavyOutputKb = useHeavyOutputThreshold();
   const [expandedStep, setExpandedStep] = useState<number | null>(null);
   const statusTimeline = runStatusTimeline(run);
@@ -912,8 +914,10 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
       {run.status === 'Running' && workflowSteps && workflowSteps.length > 0 && (
         <div className="mt-4 py-2">
           {workflowSteps.map((ws_step, i) => {
-            const completed = run.step_results.find(sr => sr.step_name === ws_step.name);
-            const isNext = !completed && run.step_results.length === i;
+            // KT-2359 — the runner's in-flight row names the running step;
+            // the row count would point one step past it.
+            const isNext = ws_step.name === liveStepName(run.step_results, workflowSteps);
+            const completed = isNext ? undefined : run.step_results.find(sr => sr.step_name === ws_step.name);
             return (
               <div key={i} className="flex-row gap-3 text-sm" style={{ padding: '3px 0' }}>
                 <span
@@ -987,7 +991,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                 {isNext && ws_step.step_type?.type === 'SubWorkflow' && ws_step.sub_workflow_id ? (
                   <FanOutProgress childWorkflowId={ws_step.sub_workflow_id} t={t} />
                 ) : isNext ? (
-                  <LiveStepStatus run={run} step={ws_step} stepIndex={i} t={t} />
+                  <LiveStepStatus run={run} step={ws_step} t={t} />
                 ) : null}
               </div>
             );
@@ -1128,7 +1132,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       before the field shipped — fall back to nothing. */}
                   {sr.step_kind === 'ApiCall' && (
                     <span className="wf-step-kind-badge" data-kind="api">
-                      <Plug size={9} /> API
+                      <Plug size={9} /> {stepTypeLabel(t, 'ApiCall')}
                       {(sr.step_api_plugin_slug || sr.step_api_endpoint_path) && (
                         <span className="text-xs text-ghost" style={{ fontWeight: 400, marginLeft: 4 }}>
                           {sr.step_api_plugin_slug ?? '?'}
@@ -1139,22 +1143,22 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                   )}
                   {sr.step_kind === 'Notify' && (
                     <span className="wf-step-kind-badge" data-kind="notify">
-                      <Send size={9} /> NOTIFY
+                      <Send size={9} /> {stepTypeLabel(t, 'Notify')}
                     </span>
                   )}
                   {sr.step_kind === 'BatchQuickPrompt' && (
                     <span className="wf-step-kind-badge">
-                      <Layers size={9} /> BATCH
+                      <Layers size={9} /> {stepTypeLabel(t, 'BatchQuickPrompt')}
                     </span>
                   )}
                   {sr.step_kind === 'Gate' && (
                     <span className="wf-step-kind-badge" data-kind="gate">
-                      <Hand size={9} /> GATE
+                      <Hand size={9} /> {stepTypeLabel(t, 'Gate')}
                     </span>
                   )}
                   {sr.step_kind === 'Exec' && (
                     <span className="wf-step-kind-badge" data-kind="exec">
-                      <Terminal size={9} /> EXEC
+                      <Terminal size={9} /> {stepTypeLabel(t, 'Exec')}
                     </span>
                   )}
                   {sr.step_kind === 'CollectApiData' && (
@@ -1204,6 +1208,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                   <span className="text-ghost">
                     {sr.duration_ms > 0 ? `${(sr.duration_ms / 1000).toFixed(1)}s` : ''}
                   </span>
+                  {sr.output_truncated && <StatusBadge size="sm" tone="warning">{t('wf.outputPreviewOnly')}</StatusBadge>}
                   {heavyOutput && <HeavyOutputBadge bytes={outputBytes} />}
                   {routed ? (
                     <span className="wf-condition-badge" data-action="routed" title={t('wf.run.routedHint')} data-testid="wf-step-routed">
@@ -1224,7 +1229,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                   <span className="flex-1" />
                   {!isExpanded && sr.output && (
                     <span className="wf-step-output-preview">
-                      {sr.output.slice(0, 80)}
+                      {stepOutputPreview(sr.output, undefined, { t, tp })}
                     </span>
                   )}
                   <ChevronRight size={10} className={isExpanded ? 'wf-chevron-rotated text-ghost flex-shrink-0' : 'wf-chevron text-ghost flex-shrink-0'} />
@@ -1277,7 +1282,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                               {/* binary headline color (ok/failed); the 0 tk
                                   hint carries the per-type detail */}
                               <td style={{ color: it.status === 'Failed' ? (STATUS_COLORS['Failed'] ?? 'var(--kr-warning)') : (STATUS_COLORS['Success'] ?? 'var(--kr-success)') }}>
-                                {it.status}{isZeroTokenItem(it.status) ? ' · 0 tk' : ''}
+                                {runStatusLabel(t, it.status)}{isZeroTokenItem(it.status) ? ' · 0 tk' : ''}
                               </td>
                               {/* per-sub-run cost/timing — absent on runs from
                                   before the engine surfaced them, and on
@@ -1323,6 +1328,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       <HeavyOutputNotice stepName={sr.step_name} bytes={outputBytes} sources={sourceWeights} />
                     )}
                     {!heavyOutput && <SourceWeights sources={sourceWeights} />}
+                    {sr.output_truncated && <Notice tone="warning">{t('wf.outputPreviewHint')}</Notice>}
                     {(() => {
                       // KT-1518 — the step moved on its agent's fallback chain.
                       const { notices, rest } = splitStepNotices(sr.output ?? '');
@@ -1331,13 +1337,15 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                           <StepFallbackHops hops={sr.agent_provenance?.fallbacks ?? []} served={sr.step_model} />
                           {notices.map((notice, at) => <FallbackNoticeLine key={at} notice={notice} />)}
                           <div className="wf-step-output-code">
-                            {(notices.length > 0 ? rest : sr.output) || t('wf.noOutput')}
+                            {sr.output_truncated
+                              ? sr.output_preview
+                              : readableStepOutput(notices.length > 0 ? rest : sr.output ?? '') || t('wf.noOutput')}
                           </div>
                         </>
                       );
                     })()}
                     <div className="flex-row gap-6 mt-3 text-xs text-faint">
-                      <span>{t('wf.status')}: <span style={{ color: STATUS_COLORS[sr.status] ?? 'var(--kr-text-faint)' }}>{routed ? t('run.status.routed') : sr.status}</span></span>
+                      <span>{t('wf.status')}: <span style={{ color: STATUS_COLORS[sr.status] ?? 'var(--kr-text-faint)' }}>{runStatusLabel(t, routed ? 'Routed' : sr.status)}</span></span>
                       {sr.duration_ms > 0 && <span>{t('wf.duration')}: {(sr.duration_ms / 1000).toFixed(1)}s</span>}
                       <span data-testid="wf-step-output-size">{t('wf.heavyOutput.size')}: {formatBytes(outputBytes)}</span>
                       {stepTokensUnknown(sr)

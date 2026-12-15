@@ -1155,6 +1155,21 @@ mod tests {
             &make_message("a-remote", MessageRole::Agent, Some(AgentType::ClaudeCode)),
         )
         .unwrap();
+        // The reviser's own reply goes with its revision; another member's and
+        // a local one stay (KT-2369).
+        set_message_origin(&conn, "u-remote", "c-reviser").unwrap();
+        set_message_origin(&conn, "a-remote", "c-reviser").unwrap();
+        for (id, origin) in [("a-local", None), ("a-other", Some("c-other"))] {
+            insert_message(
+                &conn,
+                "d-remote-revise",
+                &make_message(id, MessageRole::Agent, Some(AgentType::ClaudeCode)),
+            )
+            .unwrap();
+            if let Some(origin) = origin {
+                set_message_origin(&conn, id, origin).unwrap();
+            }
+        }
 
         let previous_content_hash = content_hash("same content on both mirrors");
         let event = MessageRevisionEvent {
@@ -1174,10 +1189,11 @@ mod tests {
             created_at: Utc::now(),
         };
 
-        assert!(apply_remote_message_revision(&conn, &event).unwrap());
-        assert!(!apply_remote_message_revision(&conn, &event).unwrap());
+        assert!(apply_remote_message_revision(&conn, &event, "c-reviser").unwrap());
+        assert!(!apply_remote_message_revision(&conn, &event, "c-reviser").unwrap());
         let messages = list_messages(&conn, "d-remote-revise").unwrap();
-        assert_eq!(messages.len(), 1);
+        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["u-remote", "a-local", "a-other"]);
         assert_eq!(messages[0].content, "remote edit");
         let events: i64 = conn
             .query_row(
@@ -1273,7 +1289,10 @@ mod tests {
                 .unwrap();
             // A wire target must never turn a note into a conversation dispatch.
             let targets = [MessageTarget::agent(AgentType::Codex)];
-            assert!(apply_remote_message_revision_with_targets(&mirror, &event, &targets).unwrap());
+            assert!(apply_remote_message_revision_with_targets(
+                &mirror, &event, &targets, "c-host"
+            )
+            .unwrap());
             let after_messages = remote_note_main_messages(&mirror);
             assert_eq!(
                 serde_json::to_value(&after_messages).unwrap(),
@@ -1310,9 +1329,10 @@ mod tests {
             assert_eq!((jobs, tombstones), (0, 0));
             assert_eq!(summary, "unchanged main-thread summary");
             let applied = remote_note_projection(&mirror);
-            assert!(
-                !apply_remote_message_revision_with_targets(&mirror, &event, &targets).unwrap()
-            );
+            assert!(!apply_remote_message_revision_with_targets(
+                &mirror, &event, &targets, "c-host"
+            )
+            .unwrap());
             assert_eq!(
                 remote_note_projection(&mirror),
                 applied,
@@ -1337,7 +1357,7 @@ mod tests {
             .unwrap();
         let before = remote_note_projection(&mirror);
         mirror.execute_batch("CREATE TRIGGER refuse_remote_note_audit BEFORE INSERT ON message_revision_events BEGIN SELECT RAISE(ABORT, 'injected remote audit failure'); END;").unwrap();
-        let error = apply_remote_message_revision(&mirror, &event).unwrap_err();
+        let error = apply_remote_message_revision(&mirror, &event, "c-host").unwrap_err();
         assert!(error.to_string().contains("injected remote audit failure"));
         assert_eq!(remote_note_projection(&mirror), before);
         mirror
@@ -1345,9 +1365,9 @@ mod tests {
             .unwrap();
         let mut divergent = event.clone();
         divergent.previous_content_hash = content_hash("a different local revision");
-        assert!(!apply_remote_message_revision(&mirror, &divergent).unwrap());
+        assert!(!apply_remote_message_revision(&mirror, &divergent, "c-host").unwrap());
         assert_eq!(remote_note_projection(&mirror), before);
-        assert!(apply_remote_message_revision(&mirror, &event).unwrap());
+        assert!(apply_remote_message_revision(&mirror, &event, "c-host").unwrap());
         assert_eq!(
             remote_note_main_messages(&mirror).len(),
             3,
@@ -2019,6 +2039,75 @@ mod tests {
         );
         assert!(!awaiting_agent);
         assert_eq!(dispatch_count, 0);
+    }
+
+    #[test]
+    fn interactive_dispatch_limits_queue_sends_and_revisions_until_a_slot_opens() {
+        use crate::db::agent_dispatch::{claim_with_limits, get, mark_completed, DispatchStatus};
+        let conn = test_conn();
+        for id in ["first", "second", "edited"] {
+            insert_discussion(&conn, &make_discussion(id)).unwrap();
+        }
+        let limits = r#"{"Ollama":1,"__local_global":5}"#;
+        let targets = [MessageTarget::agent(AgentType::Ollama)];
+        let job = |id| UserDispatchSpec {
+            job_id: id,
+            agent_override: Some(&AgentType::Ollama),
+            dedupe_key: None,
+        };
+        for (room, id) in [("first", "j1"), ("second", "j2")] {
+            let msg = make_message(&format!("msg-{room}"), MessageRole::User, None);
+            let accepted = insert_user_message_with_dispatch_limits(
+                &conn,
+                room,
+                &msg,
+                &targets,
+                &[job(id)],
+                false,
+                limits,
+            )
+            .unwrap();
+            let InsertUserMessageOutcome::Inserted { dispatch_job, .. } = accepted else {
+                panic!("turn dropped")
+            };
+            assert_eq!(dispatch_job.is_some(), id == "j1");
+            assert_eq!(list_messages(&conn, room).unwrap().len(), 1);
+        }
+        let mut msg = make_message("edit-id", MessageRole::User, None);
+        msg.content = "before".into();
+        insert_message(&conn, "edited", &msg).unwrap();
+        let stamp = list_messages(&conn, "edited").unwrap()[0]
+            .timestamp
+            .to_rfc3339();
+        let edit = revise_message_with_dispatch_limits(
+            &conn,
+            ReviseMessageParams {
+                discussion_id: "edited",
+                message_id: "edit-id",
+                content: "after",
+                expected_revision: &stamp,
+                idempotency_key: "edited-once",
+                targets: &targets,
+                dispatches: &[job("j3")],
+            },
+            Some(limits),
+        )
+        .unwrap();
+        assert!(edit.claimed_dispatch.is_none());
+        assert_eq!(list_messages(&conn, "edited").unwrap()[0].content, "after");
+        for (previous, next) in [("j1", "j2"), ("j2", "j3")] {
+            assert_eq!(
+                get(&conn, next).unwrap().unwrap().status,
+                DispatchStatus::Pending
+            );
+            assert!(claim_with_limits(&conn, next, Some(limits))
+                .unwrap()
+                .is_none());
+            assert!(mark_completed(&conn, previous).unwrap());
+            assert!(claim_with_limits(&conn, next, Some(limits))
+                .unwrap()
+                .is_some());
+        }
     }
 
     #[test]
@@ -4660,5 +4749,37 @@ mod tests {
         assert_eq!(seen.total, 1, "{seen:?}");
         assert!(stored.contains(&marker), "{stored}");
         assert!(!stored.contains("t0kenNotShapedLikeAVendor01"), "{stored}");
+    }
+
+    /// KT-2371 — a copy's title is the sharer's, fit to show; a chat the sharer
+    /// opened with this side reads from this side.
+    #[test]
+    fn a_mirror_title_reads_from_the_receiver() {
+        let settings = MirrorSettings {
+            language: "fr".into(),
+            ui_language: "fr".into(),
+            own_pseudo: "Bob".into(),
+        };
+        // In this side's language, whatever the sharer's.
+        assert_eq!(
+            settings.title("Chat — Bob", "Alice"),
+            "Conversation — Alice"
+        );
+        let english = MirrorSettings {
+            ui_language: "en".into(),
+            ..settings.clone()
+        };
+        assert_eq!(english.title("聊天 — Bob", "Alice"), "Chat — Alice");
+        assert_eq!(
+            settings.title("Design", "Alice"),
+            "Design (partagée par Alice)"
+        );
+        let long = settings.title(&format!("A\u{1b}[31m\n{}", "x".repeat(400)), "Al\u{7}ice");
+        assert!(!long.chars().any(char::is_control), "{long:?}");
+        assert!(long.ends_with("(partagée par Al ice)"), "{long}");
+        assert!(
+            long.chars().count() <= MIRROR_TITLE_MAX_CHARS + 40,
+            "{long}"
+        );
     }
 }

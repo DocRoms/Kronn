@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isPlainLeftClick } from '../lib/newTabNavigation';
-import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Loader2, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock3, CornerDownRight, ExternalLink, Loader2, XCircle } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { formatDurationCompact } from '../lib/kronnToolParser';
 import { runsApi } from '../lib/api';
@@ -8,6 +8,7 @@ import { useWebSocket } from '../hooks/useWebSocket';
 import { mediaRunDetails } from '../lib/mediaRunResult';
 import { navigateAppTab } from '../lib/live-page-navigation';
 import { flatEntries, quickApiPreview } from '../lib/runResultPreview';
+import { runStatusLabel, stepTypeLabel } from '../lib/automationLabels';
 import {
   sharedRunStatusCardModel,
   type RunStatusCardModel,
@@ -64,9 +65,11 @@ function workflowSteps(result: unknown): RunStep[] | null {
   return read.length > 0 ? read : null;
 }
 
-function stepIcon(status: string) {
+// KT-2175 — a step its own rule routed is an outcome, never drawn as a failure.
+function stepIcon(status: string, routedLabel: string) {
   const normalized = status.toLowerCase();
   if (normalized === 'success') return <CheckCircle2 size={12} aria-hidden />;
+  if (normalized === 'routed') return <CornerDownRight size={12} role="img" aria-label={routedLabel} />;
   if (normalized === 'running' || normalized === 'pending') return <Loader2 className="spin" size={12} aria-hidden />;
   if (normalized === 'skipped') return <span className="run-status-card-step-dot" aria-hidden>–</span>;
   return <XCircle size={12} aria-hidden />;
@@ -125,11 +128,34 @@ export function RunStatusCard({ model: initialModel, runId, compact = false, hid
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+  // KT-2201 — one read in flight, a request of its own: one shared with a read sent before
+  // an event answered the old state and left the card « queued ». An event during the read
+  // asks for one more once it settles, and the superseded answer is never shown.
+  const reading = useRef<{ controller: AbortController; again: RunStatusCardModel['freshness'] | null } | null>(null);
   const hydrate = useCallback(async (freshness: RunStatusCardModel['freshness']) => {
     if (!runId || !visible) return;
-    try { setHydrated(sharedRunStatusCardModel(await runsApi.get(runId), freshness)); }
-    catch { setHydrated(current => current ? { ...current, freshness: 'unavailable' } : null); }
+    if (reading.current) {
+      reading.current.again = freshness;
+      return;
+    }
+    const read = { controller: new AbortController(), again: null as RunStatusCardModel['freshness'] | null };
+    reading.current = read;
+    for (let asked: typeof read.again = freshness; asked !== null && reading.current === read; asked = read.again) {
+      read.again = null;
+      try {
+        const run = await runsApi.get(runId, read.controller.signal);
+        if (reading.current === read && read.again === null) setHydrated(sharedRunStatusCardModel(run, asked));
+      } catch {
+        if (reading.current === read && read.again === null) setHydrated(current => current ? { ...current, freshness: 'unavailable' } : null);
+      }
+    }
+    if (reading.current === read) reading.current = null;
   }, [runId, visible]);
+  // Leaving the card or its run drops the read in flight.
+  useEffect(() => () => {
+    reading.current?.controller.abort();
+    reading.current = null;
+  }, [runId]);
   // KT-587 — `hydrate` awaits its fetch before writing, and the call says so
   // here rather than leaving the reader (and the linter) to trace it.
   useEffect(() => {
@@ -217,7 +243,10 @@ export function RunStatusCard({ model: initialModel, runId, compact = false, hid
           {showRunMeta && (
             <div className="run-status-card-meta">
               <span><Clock3 size={13} aria-hidden /> {duration == null ? t('run.durationUnavailable') : formatDurationCompact(duration)}</span>
-              {model.freshness && <span data-freshness={model.freshness}>{t(`run.freshness.${model.freshness}`)}</span>}
+              {/* A finished run's state is final: where it was read from tells nothing. */}
+              {model.freshness && (active || model.freshness === 'unavailable') && (
+                <span data-freshness={model.freshness}>{t(`run.freshness.${model.freshness}`)}</span>
+              )}
             </div>
           )}
           {progress && progressPercent != null && (
@@ -246,11 +275,10 @@ export function RunStatusCard({ model: initialModel, runId, compact = false, hid
           {steps && (
             <ol className="run-status-card-steps" data-testid="run-status-card-steps">
               {steps.map((step, index) => {
-                const kindKey = `wiz.stepType${step.kind === 'BatchQuickPrompt' ? 'BatchQP' : step.kind}`;
-                const kindLabel = step.kind ? (t(kindKey) === kindKey ? step.kind : t(kindKey)) : null;
+                const kindLabel = step.kind ? stepTypeLabel(t, step.kind) : null;
                 return (
                   <li key={`${index}-${step.name}`} data-status={step.status.toLowerCase()}>
-                    {stepIcon(step.status)}
+                    {stepIcon(step.status, t('run.status.routed'))}
                     <span className="run-status-card-step-name">{step.name}</span>
                     {kindLabel && <span className="run-status-card-step-kind">{kindLabel}</span>}
                     {step.durationMs != null && (
@@ -265,7 +293,7 @@ export function RunStatusCard({ model: initialModel, runId, compact = false, hid
             <div className="run-status-card-preview" data-testid="run-status-card-api-preview">
               {(apiPreview.summary || apiPreview.status) && (
                 <p className="run-status-card-summary" title={apiPreview.summary ?? undefined}>
-                  {apiPreview.status && <span className="run-status-card-summary-status">{apiPreview.status}</span>}
+                  {apiPreview.status && <span className="run-status-card-summary-status">{runStatusLabel(t, apiPreview.status)}</span>}
                   {apiPreview.summary}
                 </p>
               )}

@@ -16,8 +16,10 @@ import {
   projectsDefaultingToProfile,
   type InstructionKind,
 } from '../lib/agentInstructions';
+import { AGENT_LABELS, ALL_AGENT_TYPES } from '../lib/constants';
 import type {
   AgentProfile,
+  AgentType,
   CreateDirectiveRequest,
   CreateProfileRequest,
   Directive,
@@ -183,7 +185,7 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
         </span>
         <span className="skill-sheet-badge">{t(`profiles.${profile.category.toLowerCase()}`)}</span>
         <span className="skill-sheet-badge" data-origin={origin}>{t(ORIGIN_LABEL[origin])}</span>
-        {profile.default_engine && <span className="skill-sheet-badge">{profile.default_engine}</span>}
+        {profile.default_engine && <span className="skill-sheet-badge">{AGENT_LABELS[profile.default_engine] ?? profile.default_engine}</span>}
         {profile.token_estimate > 0 && (
           <span className="skill-sheet-badge" title={t('config.tokenCostHint')}>~{profile.token_estimate} tok</span>
         )}
@@ -337,10 +339,10 @@ function FormShell({ title, hint, saving, canSave, saveLabel, error, onSave, onC
       <div className="qe-form-grid">{children}</div>
       {error && <div className="wf-apicall-error mb-2" role="alert">{error}</div>}
       <div className="qp-form-actions">
-        <button className="wf-small-btn" type="button" onClick={onCancel}>{t('common.cancel')}</button>
         <button className="wf-create-btn" type="button" onClick={onSave} disabled={!canSave || saving}>
           <Save size={13} /> {saveLabel}
         </button>
+        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={onCancel}>{t('common.cancel')}</button>
       </div>
     </section>
   );
@@ -435,11 +437,19 @@ export function ProfileForm({ editProfile, onSave, onSavePersonaName, onCancel }
       </label>
       <label>
         <span>{t('profiles.color')}</span>
-        <input className="wf-input" type="color" value={color} onChange={event => setColor(event.target.value)} disabled={builtin} />
+        <span className="profile-form-color">
+          <input type="color" value={color} onChange={event => setColor(event.target.value)} disabled={builtin} />
+          <code>{color}</code>
+        </span>
       </label>
       <label>
         <span>{t('profiles.defaultEngine')}</span>
-        <input className="wf-input" value={defaultEngine} onChange={event => setDefaultEngine(event.target.value)} disabled={builtin} />
+        <select className="wf-select" value={defaultEngine} onChange={event => setDefaultEngine(event.target.value)} disabled={builtin}>
+          <option value="">{t('profiles.noDefaultEngine')}</option>
+          {/* A value saved before the list (a built-in's « claude-code ») stays choosable. */}
+          {defaultEngine && !ALL_AGENT_TYPES.includes(defaultEngine as AgentType) && <option value={defaultEngine}>{defaultEngine}</option>}
+          {ALL_AGENT_TYPES.map(agent => <option key={agent} value={agent}>{AGENT_LABELS[agent] ?? agent}</option>)}
+        </select>
       </label>
       <label className="qe-form-wide">
         <span>{t('profiles.persona')} *</span>

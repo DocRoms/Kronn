@@ -97,15 +97,24 @@ fn an_executable_is_a_bare_name_or_a_path_inside_the_repository_and_never_a_shel
 #[test]
 fn the_executables_of_a_worktree_are_those_of_its_project() {
     let _shared = test_guard::shared();
-    let project = tempfile::tempdir().unwrap();
-    let worktree = project
-        .path()
-        .join(".kronn/worktrees/task-kt-1751-aaaa1111");
+    // git looks for a repository in every parent folder, and a lane's temp folder
+    // lies inside the project's own checkout (`target/<lane>/.kronn-tmp`): there a
+    // plain temp folder is a sub-folder of that checkout, and a project registered
+    // there claims the whole checkout. So both folders are put inside a repository
+    // on purpose, and each is a repository of its own, wherever the temp folder is.
+    let scratch = tempfile::tempdir().unwrap();
+    let scratch = scratch.path().canonicalize().unwrap();
+    git_in(&scratch, &["init", "-q", "-b", "main"]);
+    let project = scratch.join("project");
+    let worktree = project.join(".kronn/worktrees/task-kt-1751-aaaa1111");
     std::fs::create_dir_all(&worktree).unwrap();
-    let other = tempfile::tempdir().unwrap();
+    git_in(&project, &["init", "-q", "-b", "main"]);
+    let other = scratch.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git_in(&other, &["init", "-q", "-b", "main"]);
 
     set_project(
-        project.path(),
+        &project,
         Some(&LaneWarmConfig {
             validation_executables: Some(vec!["composer".into(), "vendor/bin/phpunit".into()]),
             ..LaneWarmConfig::default()
@@ -116,11 +125,11 @@ fn the_executables_of_a_worktree_are_those_of_its_project() {
         vec!["composer".to_string(), "vendor/bin/phpunit".to_string()]
     );
     // A tree that belongs to no registered project gets nothing.
-    assert!(validation_executables_for(other.path()).is_empty());
+    assert!(validation_executables_for(&other).is_empty());
     // The union (what a launch that names no project is checked against).
     assert!(all_validation_executables().contains(&"composer".to_string()));
 
-    set_project(project.path(), None);
+    set_project(&project, None);
     assert!(validation_executables_for(&worktree).is_empty());
 }
 

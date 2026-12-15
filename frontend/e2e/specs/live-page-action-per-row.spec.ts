@@ -89,7 +89,12 @@ test.describe('Live Page inline action — each row is its own launch', () => {
     await page.getByTestId('page-action-overlay-previous').click();
     await expect(card).toHaveAttribute('data-detail', 'succeeded');
     await expect(output).toContainText('EW-7706');
-    await page.getByTestId('action-card-relaunch').click();
+    // KT-2375 — a success offers no relaunch since KT-2324 (it would add a
+    // duplicate): the row's button is the way back to a fresh offer.
+    await expect(card.getByTestId('action-card-relaunch')).toHaveCount(0);
+    await frame.locator('button:has-text("Framer EW-7706")').click();
+    await expect(card).toHaveCount(0);
+    await frame.locator('button:has-text("Framer EW-7706")').click();
     await expect(card).toHaveAttribute('data-detail', 'proposed');
   });
 });

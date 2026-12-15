@@ -175,7 +175,7 @@ const EDITOR_CHANGES: Record<EditorCase, [RegExp, (page: Page) => Promise<void>]
     await page.getByRole('textbox', { name: /^(Binaire|Binary)$/ }).first().fill('timeout');
   }],
   'setup-nice': [/Steps|Étapes/, async page => {
-    await page.getByRole('textbox', { name: /^Setup command$/ }).fill('nice');
+    await page.getByRole('textbox', { name: /^Commande de préparation$/ }).fill('nice');
   }],
   'source-nice': [/Steps|Étapes/, async page => {
     await page.getByRole('textbox', { name: /^(Binaire|Binary)$/ }).first().fill('nice');

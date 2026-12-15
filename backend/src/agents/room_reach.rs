@@ -68,6 +68,8 @@ fn checkout_state(files: Files) -> CheckoutState {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoomReachPlan {
+    /// The current project is distinct from the grants listed for an HTTP turn.
+    pub primary_name: Option<String>,
     pub granted: Vec<PlannedProject>,
     pub requestable: Vec<String>,
     /// The room's own repository cannot be opened for editing in a confined
@@ -363,6 +365,7 @@ pub fn plan_with(
         .map(|dir| super::read_only_repos::names_not_closable_yet(dir, cfg!(target_os = "linux")))
         .unwrap_or_default();
     RoomReachPlan {
+        primary_name: None,
         granted,
         requestable: reach.requestable,
         own_hooks_at_root,
@@ -544,10 +547,15 @@ impl RoomReachPlan {
         out
     }
 
-    /// The agent's context block; empty when the room reaches nothing and has
-    /// nothing to ask for.
+    #[cfg(test)]
     pub fn prompt(&self) -> String {
-        if self.granted.is_empty()
+        self.prompt_for_access(false)
+    }
+
+    /// The agent's context block, using the same project reach as this launch.
+    pub fn prompt_for_access(&self, every_project: bool) -> String {
+        if !every_project
+            && self.granted.is_empty()
             && self.requestable.is_empty()
             && !self.own_hooks_at_root
             && self.own_not_closable_yet.is_empty()
@@ -555,12 +563,21 @@ impl RoomReachPlan {
         {
             return String::new();
         }
-        let mut out = String::from(
-            "=== ROOM PROJECT SCOPE ===\n\n\
-             This room works in its own project. A human decides which other registered \
-             projects it reaches; the list below is read at every turn, so a grant or a \
-             revoke applies from your next one.\n",
-        );
+        let mut out = String::from("=== ROOM PROJECT SCOPE ===\n\n");
+        if every_project {
+            out.push_str(
+                "Full access covers all registered repositories. Use room_scope() to read \
+                 full_access_projects (id to name). No project request is needed. Saved grants \
+                 apply again when Full access ends. For a task in another project, pass its \
+                 project_id to agent_list.\n",
+            );
+        } else {
+            out.push_str(
+                "This room works in its own project. A human decides which other registered \
+                 projects it reaches; the list below is read at every turn, so a grant or a \
+                 revoke applies from your next one.\n",
+            );
+        }
         if self.native {
             out.push_str(if self.native_limited {
                 "\nYou are not confined by the system: Kronn's broker answers what your runtime \
@@ -598,8 +615,16 @@ impl RoomReachPlan {
             ));
         }
         if self.granted.is_empty() {
-            out.push_str("\nGranted projects: none.\n");
+            if !every_project {
+                out.push_str("\nGranted projects: none.\n");
+            }
         } else {
+            if let Some(name) = &self.primary_name {
+                out.push_str(&format!(
+                    "\nPrimary project: {} (current directory `.`). Use relative paths here. The grants below list additional projects only.\n",
+                    one_line(name)
+                ));
+            }
             out.push_str("\nGranted projects:\n");
             for entry in &self.granted {
                 out.push_str(&format!(
@@ -609,6 +634,9 @@ impl RoomReachPlan {
                     entry.files_line(self.native)
                 ));
             }
+        }
+        if every_project {
+            return out;
         }
         // A project nobody granted is never named here: project names reach the
         // LLM provider (KT-1417). The agent reads them on demand.
@@ -677,9 +705,10 @@ pub fn http_room_access(
     agent: &crate::models::AgentType,
     work_dir: &std::path::Path,
 ) -> anyhow::Result<Option<HttpRoomAccess>> {
-    let Some(project_id) = crate::db::discussions::get_discussion(conn, discussion_id)?
-        .and_then(|discussion| discussion.project_id)
-    else {
+    let Some(disc) = crate::db::discussions::get_discussion(conn, discussion_id)? else {
+        return Ok(None);
+    };
+    let Some(project_id) = disc.project_id else {
         return Ok(None);
     };
     // A shared directory (the home, the temp dir) is no repository: the single
@@ -704,8 +733,14 @@ pub fn http_room_access(
     };
     let every = crate::core::access_launch::discussion_access(agent, level.clone(), false, &[own])
         .every_project;
-    let reach = crate::db::discussion_scope::room_reach(conn, discussion_id)?;
-    let plan = http_plan(agent, work_dir, every, reach);
+    let mut reach = crate::db::discussion_scope::room_reach(conn, discussion_id)?;
+    if every {
+        reach.use_full_project_access();
+    }
+    let mut plan = http_plan(agent, work_dir, every, reach);
+    if !plan.granted.is_empty() {
+        plan.primary_name = crate::db::projects::get_project(conn, &project_id)?.map(|p| p.name);
+    }
     let access = crate::core::access_launch::discussion_access(
         agent,
         level,
@@ -716,6 +751,8 @@ pub fn http_room_access(
         Some(
             crate::db::projects::list_projects(conn)?
                 .into_iter()
+                // Full access must not reopen an isolated room's main checkout.
+                .filter(|project| disc.workspace_mode != "Isolated" || project.id != project_id)
                 .filter(|project| !project.path.trim().is_empty())
                 .map(|project| std::path::PathBuf::from(project.path))
                 .collect(),
@@ -737,6 +774,19 @@ mod tests {
     use crate::agents::read_only_repos::{
         ReadOnlyRepos, ROOM_SETTINGS_MAX_BYTES, SETTINGS_INLINE_MAX_BYTES,
     };
+
+    #[test]
+    fn full_room_scope_directs_agents_to_the_registry_without_requesting_grants() {
+        let plan = RoomReachPlan {
+            requestable: vec!["private-name".into()],
+            ..Default::default()
+        };
+        let prompt = plan.prompt_for_access(true);
+        assert!(prompt.contains("full_access_projects"));
+        assert!(!prompt.contains("private-name"));
+        assert!(!prompt.contains("room_scope({project"));
+        assert!(plan.prompt().contains("room_scope({project"));
+    }
 
     fn checkout(parent: &Path, name: &str) -> String {
         let path = parent.join(name);
@@ -801,7 +851,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let args = policy.args(&AgentType::ClaudeCode, &work);
+        let args = policy.args(&AgentType::ClaudeCode, &work).unwrap();
         let added: Vec<&String> = args
             .windows(2)
             .filter(|pair| pair[0] == "--add-dir")
@@ -916,7 +966,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let args = policy.args(&AgentType::ClaudeCode, &work);
+        let args = policy.args(&AgentType::ClaudeCode, &work).unwrap();
         // Both are added as directories; only the plan one is denied for edits.
         assert_eq!(added_dirs(&args), vec![api.clone(), infra.clone()]);
         let settings = settings_of(&args);
@@ -968,10 +1018,12 @@ mod tests {
             "the prompt",
             work,
             policy,
-        );
+        )
+        .unwrap();
         assert_eq!(direct.pop().as_deref(), Some("the prompt"));
         let adapter =
-            crate::agents::runner::adapter_policy_args(&AgentType::ClaudeCode, work, policy);
+            crate::agents::runner::adapter_policy_args(&AgentType::ClaudeCode, work, policy)
+                .unwrap();
         (direct, adapter)
     }
 
@@ -1070,7 +1122,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap());
 
         // Tools: Read, Edit and Write refuse them, files not yet on disk included.
         let deny = strings(&settings["permissions"]["deny"]);
@@ -1248,7 +1300,7 @@ mod tests {
         );
         let policy =
             ReadOnlyRepos::resolve_room_confined(&AgentType::ClaudeCode, &work, &[]).unwrap();
-        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap());
         let deny_write = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
         assert!(
             deny_write.contains(&work.display().to_string()),
@@ -1340,7 +1392,8 @@ mod tests {
                 unconfined,
                 "",
                 None,
-            );
+            )
+            .unwrap();
             if unconfined {
                 assert!(args.contains(&"--dangerously-skip-permissions".to_string()));
             } else {
@@ -1350,7 +1403,8 @@ mod tests {
                     &plan.checkouts(),
                 )
                 .unwrap()
-                .apply(&AgentType::ClaudeCode, &work, &mut args);
+                .apply(&AgentType::ClaudeCode, &work, &mut args)
+                .unwrap();
                 assert!(!args.contains(&"--dangerously-skip-permissions".to_string()));
                 assert!(args
                     .windows(2)
@@ -1830,7 +1884,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap());
         let deny = strings(&settings["permissions"]["deny"]);
         let deny_write = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
         // Git hooks and config, direnv, the agent CLIs' settings and hooks, the
@@ -1911,8 +1965,11 @@ mod tests {
         // A custom hooks directory the fixed names do not cover, relative to the
         // checkout and not on disk yet.
         set_hooks_path("tools/ci-hooks");
-        let settings =
-            settings_of(&code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(
+            &code_policy_of(&work, &infra)
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap(),
+        );
         let deny = strings(&settings["permissions"]["deny"]);
         let deny_write = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
         for tool in ["Edit", "Write"] {
@@ -1943,8 +2000,11 @@ mod tests {
 
         // husky v9: an absolute path under the tree reads the same.
         set_hooks_path(&format!("{infra}/.husky/_"));
-        let settings =
-            settings_of(&code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work));
+        let settings = settings_of(
+            &code_policy_of(&work, &infra)
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap(),
+        );
         assert!(strings(&settings["sandbox"]["filesystem"]["denyWrite"])
             .contains(&format!("{infra}/.husky/_")));
 
@@ -1956,11 +2016,17 @@ mod tests {
             .output()
             .unwrap();
         assert!(unset.status.success());
-        let baseline =
-            settings_of(&code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work));
+        let baseline = settings_of(
+            &code_policy_of(&work, &infra)
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap(),
+        );
         set_hooks_path("../elsewhere");
-        let outside =
-            settings_of(&code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work));
+        let outside = settings_of(
+            &code_policy_of(&work, &infra)
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap(),
+        );
         assert_eq!(
             outside["permissions"]["deny"], baseline["permissions"]["deny"],
             "a hooks directory outside the checkout must add no tool rule"
@@ -1981,7 +2047,11 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success());
-        let settings = settings_of(&code_policy_of(work, infra).args(&AgentType::ClaudeCode, work));
+        let settings = settings_of(
+            &code_policy_of(work, infra)
+                .args(&AgentType::ClaudeCode, work)
+                .unwrap(),
+        );
         (
             strings(&settings["permissions"]["deny"]),
             strings(&settings["sandbox"]["filesystem"]["denyWrite"]),
@@ -2077,7 +2147,8 @@ mod tests {
         let args = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap()
-            .args(&AgentType::ClaudeCode, &work);
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings = settings_of(&args);
         assert!(strings(&settings["permissions"]["deny"]).contains(&format!("Edit(/{infra}/**)")));
         assert!(!strings(&settings["sandbox"]["filesystem"]["allowWrite"]).contains(&infra));
@@ -2107,7 +2178,8 @@ mod tests {
             ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &writable.checkouts())
                 .unwrap()
                 .unwrap()
-                .args(&AgentType::ClaudeCode, &work);
+                .args(&AgentType::ClaudeCode, &work)
+                .unwrap();
         assert!(
             !strings(&settings_of(&args)["sandbox"]["filesystem"]["allowWrite"]).contains(&infra)
         );
@@ -2129,7 +2201,9 @@ mod tests {
             std::fs::write(certs.join(format!("fixture-{n}.pem")), "x").unwrap();
         }
 
-        let args = code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work);
+        let args = code_policy_of(&work, &infra)
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings = settings_of(&args);
         for list in ["denyRead", "denyWrite"] {
             let paths = strings(&settings["sandbox"]["filesystem"][list]);
@@ -2182,7 +2256,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .unwrap();
-        let args = policy.args(&AgentType::ClaudeCode, &work);
+        let args = policy.args(&AgentType::ClaudeCode, &work).unwrap();
         assert_eq!(added_dirs(&args), vec![infra.clone(), deploy.clone()]);
         let settings_arg = args
             .iter()
@@ -2207,7 +2281,7 @@ mod tests {
             );
         }
         let deny = strings(&settings["permissions"]["deny"]);
-        for rule in crate::core::vault_guard::claude_permission_deny() {
+        for rule in crate::core::vault_guard::claude_permission_deny().unwrap() {
             assert!(deny.contains(&rule), "vault rule missing: {rule}");
         }
     }
@@ -2266,7 +2340,9 @@ mod tests {
         std::fs::write(config.join("DEPLOY.KEY"), "x").unwrap();
         std::fs::write(config.join("Prod.Pem"), "x").unwrap();
 
-        let args = code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work);
+        let args = code_policy_of(&work, &infra)
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings = settings_of(&args);
         let deny = strings(&settings["permissions"]["deny"]);
         for list in ["denyRead", "denyWrite"] {
@@ -2323,7 +2399,9 @@ mod tests {
             std::fs::write(dir.join("K.PEM"), "x").unwrap();
         }
 
-        let args = code_policy_of(&work, &infra).args(&AgentType::ClaudeCode, &work);
+        let args = code_policy_of(&work, &infra)
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings = settings_of(&args);
         for list in ["denyRead", "denyWrite"] {
             let paths = strings(&settings["sandbox"]["filesystem"][list]);
@@ -2472,7 +2550,7 @@ mod tests {
                 ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
                     .unwrap()
                     .unwrap();
-            let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work));
+            let settings = settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap());
             let deny = strings(&settings["permissions"]["deny"]);
             let deny_read = strings(&settings["sandbox"]["filesystem"]["denyRead"]);
             let at = |rel: &str| root.join(rel).display().to_string();
@@ -2622,7 +2700,8 @@ mod tests {
             .unwrap()
             .unwrap();
         let args =
-            crate::agents::runner::adapter_policy_args(&AgentType::ClaudeCode, &work, &policy);
+            crate::agents::runner::adapter_policy_args(&AgentType::ClaudeCode, &work, &policy)
+                .unwrap();
         let deny_write = strings(&settings_of(&args)["sandbox"]["filesystem"]["denyWrite"]);
         for dir in crate::core::trust_sandbox::protected_dirs() {
             assert!(
@@ -2672,7 +2751,7 @@ mod tests {
                 .unwrap()
             {
                 Some(policy) => strings(
-                    &settings_of(&policy.args(&AgentType::ClaudeCode, &work))["sandbox"]
+                    &settings_of(&policy.args(&AgentType::ClaudeCode, &work).unwrap())["sandbox"]
                         ["filesystem"]["allowWrite"],
                 ),
                 None => vec![],
@@ -2768,7 +2847,7 @@ mod tests {
         let policy = ReadOnlyRepos::resolve_room(&agent, &work, &checkouts)
             .unwrap()
             .unwrap();
-        let args = policy.args(&agent, &work).join(" ");
+        let args = policy.args(&agent, &work).unwrap().join(" ");
         assert!(args.contains(&granted) && !args.contains(&ungranted));
 
         // Replaced by a link to a project that is not granted.
@@ -2843,7 +2922,8 @@ mod tests {
             let mut args = vec!["prompt".to_string()];
             policy
                 .unwrap()
-                .apply(&AgentType::ClaudeCode, &work, &mut args);
+                .apply(&AgentType::ClaudeCode, &work, &mut args)
+                .unwrap();
             // What the spawn does to the command line it hands over.
             crate::agents::read_only_repos::spill_large_settings(&mut args);
             assert_eq!(args.last().unwrap(), "prompt");
@@ -3063,7 +3143,8 @@ mod tests {
         let args = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &checkouts)
             .unwrap()
             .unwrap()
-            .args(&AgentType::ClaudeCode, &work);
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings: serde_json::Value =
             serde_json::from_str(args.iter().find(|arg| arg.starts_with('{')).unwrap()).unwrap();
         let denied = |list: &str, end: &str| {
@@ -3138,7 +3219,8 @@ mod tests {
         let args = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &checkouts)
             .unwrap()
             .unwrap()
-            .args(&AgentType::ClaudeCode, &work);
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let settings: serde_json::Value =
             serde_json::from_str(args.iter().find(|arg| arg.starts_with('{')).unwrap()).unwrap();
         let denied: Vec<&str> = settings["sandbox"]["filesystem"]["denyRead"]
@@ -3189,7 +3271,7 @@ mod tests {
                 &work,
                 &[verify(&mono), VerifiedCheckout::closed_at(closed).unwrap()],
             )
-            .map(|policy| policy.map(|policy| policy.args(&AgentType::ClaudeCode, &work)))
+            .map(|policy| policy.map(|policy| policy.args(&AgentType::ClaudeCode, &work).unwrap()))
         };
         for (parent, name) in [
             (Path::new(&mono), "acme [1]"),
@@ -3365,7 +3447,8 @@ mod tests {
         let args = ReadOnlyRepos::resolve_room(&AgentType::ClaudeCode, &work, &plan.checkouts())
             .unwrap()
             .expect("a policy that closes it")
-            .args(&AgentType::ClaudeCode, &work);
+            .args(&AgentType::ClaudeCode, &work)
+            .unwrap();
         let document = args.iter().find(|arg| arg.starts_with('{')).unwrap();
         let settings: serde_json::Value = serde_json::from_str(document).unwrap();
         for list in ["denyRead", "denyWrite"] {
@@ -3612,6 +3695,7 @@ mod tests {
             {
                 Some(policy) => policy
                     .args(&AgentType::ClaudeCode, &work)
+                    .unwrap()
                     .windows(2)
                     .filter(|pair| pair[0] == "--add-dir")
                     .map(|pair| pair[1].clone())

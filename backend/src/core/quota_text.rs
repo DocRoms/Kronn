@@ -158,7 +158,7 @@ pub fn announced_quota_reset(
     output: &str,
     now: chrono::DateTime<Utc>,
 ) -> Option<chrono::DateTime<Utc>> {
-    use chrono::{Datelike, NaiveDate, NaiveTime, TimeZone};
+    use chrono::{Datelike, NaiveDate, NaiveTime, Offset, TimeZone};
     static RESET_RE: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
         regex_lite::Regex::new(
             r"(?i)\bresets?\s+(?:at\s+)?(?:(?P<mon>[a-z]{3,9})\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?)?(?P<hour>\d{1,2})(?::(?P<min>\d{2}))?\s*(?P<ampm>am|pm)\s*\((?P<tz>[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)+|UTC)\)",
@@ -176,9 +176,13 @@ pub fn announced_quota_reset(
     }
     let pm = caps["ampm"].eq_ignore_ascii_case("pm");
     let time = NaiveTime::from_hms_opt(hour12 % 12 + if pm { 12 } else { 0 }, minute, 0)?;
-    let at = |date: NaiveDate| {
-        tz.from_local_datetime(&date.and_time(time))
-            .earliest()
+    // The instants a wall-clock time names on `date`: none in the hour the
+    // spring change skips, two in the hour the autumn change repeats.
+    let instants = |date: NaiveDate| {
+        let local = tz.from_local_datetime(&date.and_time(time));
+        [local.earliest(), local.latest()]
+            .into_iter()
+            .flatten()
             .map(|local| local.with_timezone(&Utc))
     };
     let today = now.with_timezone(&tz).date_naive();
@@ -196,19 +200,28 @@ pub fn announced_quota_reset(
             [today.year(), today.year() + 1]
                 .into_iter()
                 .find_map(|year| {
-                    at(NaiveDate::from_ymd_opt(year, month, day)?).filter(|when| *when > now)
+                    instants(NaiveDate::from_ymd_opt(year, month, day)?).find(|when| *when > now)
                 })?
         }
         _ => {
-            let same_day = at(today)?;
-            if same_day > now {
-                same_day
-            } else if now - same_day <= WALL_CLOCK_GRACE {
+            let reset = match instants(today).find(|same_day| now - *same_day <= WALL_CLOCK_GRACE) {
+                Some(same_day) if same_day > now => same_day,
                 // A reset read seconds after its minute is "now", not tomorrow's.
-                now + Duration::seconds(1)
-            } else {
-                at(today.succ_opt()?)?
-            }
+                Some(_) => now + Duration::seconds(1),
+                // Past, or in the hour the spring clock change skipped today.
+                None => instants(today.succ_opt()?).next()?,
+            };
+            // A time without a date is at most a day ahead, plus what a clock
+            // change in between shifts.
+            let offset = |at: chrono::DateTime<Utc>| {
+                Duration::seconds(i64::from(
+                    tz.offset_from_utc_datetime(&at.naive_utc())
+                        .fix()
+                        .local_minus_utc(),
+                ))
+            };
+            let shift = (offset(reset) - offset(now)).abs();
+            (reset - now <= Duration::days(1) + shift).then_some(reset)?
         }
     };
     (reset > now && reset <= now + chrono::Duration::days(45)).then_some(reset)
@@ -391,6 +404,53 @@ mod tests {
         assert_eq!(
             announced_quota_reset("resets 4:20pm (Europe/Paris)", utc("2026-09-27T14:30:00Z")),
             Some(utc("2026-09-28T14:20:00Z"))
+        );
+    }
+
+    /// In the hour the autumn clock change repeats, a reset named in its second
+    /// pass is an hour away, not a day: 2:45 CEST, then 2:30 CET comes.
+    #[test]
+    fn a_reset_in_the_hour_the_clock_change_repeats_is_its_second_pass() {
+        let now = utc("2026-10-25T00:45:00Z");
+        for text in [
+            "resets 2:30am (Europe/Paris)",
+            "resets Oct 25, 2:30am (Europe/Paris)",
+        ] {
+            assert_eq!(
+                announced_quota_reset(text, now),
+                Some(utc("2026-10-25T01:30:00Z")),
+                "{text}"
+            );
+        }
+    }
+
+    /// The evening of the spring clock change, a 2:30am reset is the next
+    /// night's: that day's 2:30am never existed (found by KT-2263's sweep).
+    #[test]
+    fn a_reset_in_the_hour_the_clock_change_skipped_is_the_next_nights() {
+        // 23:30 Paris (UTC+2 since 2:00 that night) on 29 March 2026.
+        assert_eq!(
+            announced_quota_reset("resets 2:30am (Europe/Paris)", utc("2026-03-29T21:30:00Z")),
+            Some(utc("2026-03-30T00:30:00Z"))
+        );
+    }
+
+    /// A time without a date is a day ahead at most, plus a clock change's
+    /// shift: never two days out because tonight's time is skipped.
+    #[test]
+    fn a_time_without_a_date_is_never_more_than_a_day_and_a_clock_change_ahead() {
+        // Midnight in Nuuk (UTC-2) on 28 March 2026: that night 23:00 jumps to 0:00.
+        assert_eq!(
+            announced_quota_reset(
+                "resets 11:58pm (America/Godthab)",
+                utc("2026-03-28T02:00:00Z")
+            ),
+            None
+        );
+        // 0:30 in Paris the night 2:00 jumps to 3:00: the next 2:30am is 25 h away.
+        assert_eq!(
+            announced_quota_reset("resets 2:30am (Europe/Paris)", utc("2026-03-28T23:30:00Z")),
+            Some(utc("2026-03-30T00:30:00Z"))
         );
     }
 }

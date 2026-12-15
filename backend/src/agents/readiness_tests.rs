@@ -304,45 +304,6 @@ async fn a_signed_out_cli_with_a_key_kronn_hands_it_is_unknown_not_refused() {
     assert_eq!(result.reason, AgentReadinessReason::LoginUnverified);
 }
 
-#[test]
-fn only_a_recognised_sign_in_answer_is_trusted() {
-    use super::Login::*;
-    let parse = super::parse_login;
-    assert_eq!(
-        parse(&AgentType::ClaudeCode, true, r#"{"loggedIn":true}"#, ""),
-        SignedIn
-    );
-    assert_eq!(
-        parse(&AgentType::ClaudeCode, false, r#"{"loggedIn":false}"#, ""),
-        SignedOut
-    );
-    assert_eq!(
-        parse(&AgentType::ClaudeCode, true, "Logged in", ""),
-        Unknown
-    );
-    assert_eq!(
-        parse(&AgentType::Codex, true, "Logged in using ChatGPT", ""),
-        SignedIn
-    );
-    assert_eq!(
-        parse(&AgentType::Codex, false, "", "Not logged in"),
-        SignedOut
-    );
-    assert_eq!(
-        parse(&AgentType::Codex, false, "", "unexpected argument"),
-        Unknown
-    );
-    assert_eq!(
-        parse(&AgentType::Kiro, false, "Not logged in", ""),
-        SignedOut
-    );
-    assert_eq!(
-        parse(&AgentType::Kiro, true, "user@example.com", ""),
-        SignedIn
-    );
-    assert_eq!(parse(&AgentType::OpenCode, true, "Logged in", ""), Unknown);
-}
-
 #[tokio::test]
 async fn a_blocking_mcp_server_is_caught_at_session_new_within_its_bound() {
     let project = Project::new();

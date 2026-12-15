@@ -5,7 +5,8 @@ import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { useObjectPins } from '../../hooks/useObjectPins';
 import { usePersistentSidebarOpen } from '../../hooks/usePersistentSidebarOpen';
 import { useCollectionView, type CollectionView } from '../../hooks/useCollectionView';
-import { userError } from '../../lib/userError';
+import { localizedRefusal, userError } from '../../lib/userError';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 import type { SelectionReason } from '../../lib/routes';
 import type { ApiAccessPolicy, McpConfigDisplay, McpDefinition, McpOverview, McpProbeResponse, McpSecurityStatus, McpRescanReport, HostSyncMode, PluginInterface, PluginKind, Project } from '../../types/generated';
 import { compactPluginCredentials } from '../../lib/pluginCredentials';
@@ -58,6 +59,8 @@ interface UsePluginListStateArgs {
   /** Owned selection: see `McpPageProps`. */
   selectedConfigId?: string | null;
   onSelectedConfigChange?: (configId: string | null, reason: SelectionReason) => void;
+  arrivalProjectId?: string | null;
+  onArrivalProjectApplied?: () => void;
   t: (key: string, ...args: (string | number)[]) => string;
   toast: ToastFn;
   isMobile: boolean;
@@ -69,7 +72,7 @@ interface UsePluginListStateArgs {
  *  delete) and the derived `visibleConfigs` list. Split out of the
  *  monolithic `useMcpPageState` (KT-830) to stay under the page's
  *  per-file line budget — this is the "liste + fiche" half. */
-export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded, initialSelectedConfigId, selectedConfigId: ownedConfigId, onSelectedConfigChange, t, toast, isMobile }: UsePluginListStateArgs) {
+export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded, initialSelectedConfigId, selectedConfigId: ownedConfigId, onSelectedConfigChange, arrivalProjectId, onArrivalProjectApplied, t, toast, isMobile }: UsePluginListStateArgs) {
   const { tp } = useT();
   const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
   const [editingLabelText, setEditingLabelText] = useState('');
@@ -90,7 +93,15 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   const setMcpHealthFilter = useCallback((value: 'all' | PluginHealthState) => setPluginFilter('health', value === 'all' ? '' : value), [setPluginFilter]);
   const setMcpSyncFilter = useCallback((value: 'all' | 'local' | 'none') => setPluginFilter('sync', value === 'all' ? '' : value), [setPluginFilter]);
   const setSelectedProjectId = useCallback((value: string) => setPluginFilter('project', value === '__all__' ? '' : value), [setPluginFilter]);
-  const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:plugins:sidebarCollapsed', isMobile);
+  // KT-2333 — a project's « plugins liés » link: the list shows exactly what it counted.
+  useEffect(() => {
+    if (!arrivalProjectId) return;
+    setSelectedProjectId(arrivalProjectId);
+    setMcpKindFilter('all');
+    setMcpHealthFilter('all');
+    setMcpSyncFilter('all');
+    onArrivalProjectApplied?.();
+  }, [arrivalProjectId, onArrivalProjectApplied, setSelectedProjectId, setMcpKindFilter, setMcpHealthFilter, setMcpSyncFilter]);
   const [collapsedMcpGroups, setCollapsedMcpGroups] = useState<Set<string>>(readCollapsedMcpGroups);
   const [selectedConfigIds, setSelectedConfigIds] = useState<Set<string>>(new Set());
   // KT-1896 — the favourite is the config's `pinned`, written through its API.
@@ -111,6 +122,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   }, [collapsedMcpGroups]);
   const [ownSelectedConfigId, setOwnSelectedConfigId] = useState<string | null>(initialSelectedConfigId ?? null);
   const selectedConfigId = ownedConfigId !== undefined ? ownedConfigId : ownSelectedConfigId;
+  const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:plugins:sidebarCollapsed', isMobile, selectedConfigId);
   const setSelectedConfigId = useCallback((configId: string | null, reason: SelectionReason = 'change') => {
     setOwnSelectedConfigId(configId);
     onSelectedConfigChange?.(configId, reason);
@@ -183,6 +195,22 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       toast(t('mcp.tokenCheck.failed', userError(error)), 'error');
     } finally {
       setCheckingTokenId(null);
+    }
+  });
+
+  // KT-2355 — a human approves the launch the card showed, by its digest: with
+  // an authenticator enrolled the call asks for the code first.
+  const [approvingLaunchId, setApprovingLaunchId] = useState<string | null>(null);
+  const handleApproveLaunch = useAsyncGuard(async (configId: string, digest: string) => {
+    setApprovingLaunchId(configId);
+    try {
+      await mcpsApi.approveLaunch(configId, digest);
+      refetchMcps();
+      toast(t('mcp.launchApproval.done'), 'success');
+    } catch (error) {
+      if (!isStrongDeclined(error)) toast(t('mcp.launchApproval.failed', userError(error)), 'error');
+    } finally {
+      setApprovingLaunchId(null);
     }
   });
 
@@ -325,6 +353,8 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       await mcpsApi.updateConfig(config.id, { is_global: nextGlobal });
       refetchMcps();
     } catch (e) {
+      // KT-2342: a declined code leaves the scope as stored.
+      if (isStrongDeclined(e)) return;
       console.warn('Failed to toggle global:', e);
       toast(t('common.actionFailed', userError(e)), 'error');
     }
@@ -340,6 +370,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       await mcpsApi.updateConfig(config.id, { include_general: nextGeneral });
       refetchMcps();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       console.warn('Failed to toggle general scope:', e);
       toast(t('common.actionFailed', userError(e)), 'error');
     }
@@ -354,6 +385,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       toast(t('mcp.access.saved'), 'success');
       return true;
     } catch (e) {
+      if (isStrongDeclined(e)) return false;
       toast(t('common.actionFailed', userError(e)), 'error');
       return false;
     }
@@ -364,6 +396,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       await mcpsApi.updateConfig(configId, { host_sync: mode });
       refetchMcps();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       console.warn('Failed to set host_sync:', e);
       toast(t('common.actionFailed', userError(e)), 'error');
     }
@@ -383,6 +416,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       await mcpsApi.setConfigProjects(configId, { project_ids: newIds });
       refetchMcps();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       console.warn('Failed to toggle project:', e);
       toast(t('common.actionFailed', userError(e)), 'error');
     }
@@ -446,7 +480,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       refetchMcps();
     } catch (e) {
       console.warn('Failed to save secrets:', e);
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
     } finally {
       setEditingEnvLoading(false);
     }
@@ -600,6 +634,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
 
     driftBySlug, securityByConfig, probeByConfig, probeTestedAtByConfig, probingConfigId, handleProbeConfig, handleSetPreferredInterface,
     checkingTokenId, checkingAllTokens, handleCheckToken, handleCheckAllTokens,
+    approvingLaunchId, handleApproveLaunch,
 
     handleDeleteMcpConfig, handleDeleteSelectedMcpConfigs,
     handleToggleConfigGlobal, handleToggleConfigGeneral, handleSetHostSync, handleToggleConfigProject,

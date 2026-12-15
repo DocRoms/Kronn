@@ -1,9 +1,9 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
-import { useParams } from 'react-router';
+import { useLocation, useParams } from 'react-router';
 import { useKronnNavigate } from '../hooks/useKronnNavigate';
 import { isUsable } from '../lib/constants';
 import { useDashboardContext } from '../lib/dashboardContext';
-import type { SelectionReason } from '../lib/routes';
+import { pluginsProjectFromSearch, type SelectionReason } from '../lib/routes';
 import { McpPage } from '../pages/McpPage';
 
 export function PluginsRoute() {
@@ -19,6 +19,14 @@ export function PluginsRoute() {
     if (id) nav.toPlugin(id);
     else nav.toPage('mcps', { replace: reason === 'restore' });
   }, [nav]);
+  // `?project=<id>` becomes the list's project filter, then leaves the address
+  // so a later reload keeps the filter the reader chose since.
+  const arrivalProjectId = pluginsProjectFromSearch(useLocation().search);
+  const dropArrivalProject = useCallback(() => {
+    const id = addressed.current;
+    if (id) nav.toPlugin(id, { replace: true });
+    else nav.toPage('mcps', { replace: true });
+  }, [nav]);
   return (
     <McpPage
       projects={ctx.projects}
@@ -28,6 +36,8 @@ export function PluginsRoute() {
       overviewLoaded={ctx.mcpOverviewLoaded}
       selectedConfigId={configId ?? null}
       onSelectedConfigChange={selectConfig}
+      arrivalProjectId={arrivalProjectId}
+      onArrivalProjectApplied={dropArrivalProject}
       installedAgentTypes={ctx.agents.filter(isUsable).map(a => a.agent_type)}
       configLanguage={ctx.configLanguage ?? undefined}
     />

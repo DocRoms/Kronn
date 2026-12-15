@@ -991,6 +991,9 @@ command = "manual-command"
         let tmp = setup_tmp("redir-no-ai");
         // No ai/ directory — should do nothing
         // Set KRONN_TEMPLATES_DIR to a valid templates path
+        let _templates = crate::core::mcp_scanner::host_sync_tests::EnvRestore::capture(&[
+            "KRONN_TEMPLATES_DIR",
+        ]);
         crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", tmp.join("no-templates"));
         super::super::mcp_scanner::ensure_redirectors_public(&tmp.to_string_lossy());
         // No files should be created
@@ -1020,6 +1023,9 @@ command = "manual-command"
         std::fs::write(tpl.join("AGENTS.md"), "Read docs/AGENTS.md").unwrap();
         std::fs::write(tpl.join("CLAUDE.md"), "Read docs/AGENTS.md").unwrap();
 
+        let _templates = crate::core::mcp_scanner::host_sync_tests::EnvRestore::capture(&[
+            "KRONN_TEMPLATES_DIR",
+        ]);
         crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", tpl.to_string_lossy().to_string());
         super::super::mcp_scanner::ensure_redirectors_public(&tmp.to_string_lossy());
 
@@ -1065,6 +1071,9 @@ command = "manual-command"
         )
         .unwrap();
 
+        let _templates = crate::core::mcp_scanner::host_sync_tests::EnvRestore::capture(&[
+            "KRONN_TEMPLATES_DIR",
+        ]);
         crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", tpl.to_string_lossy().to_string());
         super::super::mcp_scanner::ensure_redirectors_public(&tmp.to_string_lossy());
 
@@ -1104,6 +1113,9 @@ command = "manual-command"
         std::fs::write(tpl.join("GEMINI.md"), "Template content").unwrap();
         std::fs::write(tpl.join("AGENTS.md"), "Read docs/AGENTS.md").unwrap();
 
+        let _templates = crate::core::mcp_scanner::host_sync_tests::EnvRestore::capture(&[
+            "KRONN_TEMPLATES_DIR",
+        ]);
         crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", tpl.to_string_lossy().to_string());
         super::super::mcp_scanner::ensure_redirectors_public(&tmp.to_string_lossy());
 
@@ -1925,7 +1937,7 @@ args = ["@example/old-mcp"]
             },
         );
 
-        sync_claude_enabled_servers(tmp.to_str().unwrap(), &servers);
+        sync_claude_enabled_servers(tmp.to_str().unwrap(), &servers, None);
 
         // Re-read and verify
         let content = std::fs::read_to_string(claude_dir.join("settings.local.json")).unwrap();
@@ -1944,6 +1956,42 @@ args = ["@example/old-mcp"]
         // Permissions untouched
         assert!(result["permissions"]["allow"].as_array().unwrap().len() == 1);
 
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// KT-2355: once an authenticator is enrolled the list gains only a name
+    /// whose entry is Kronn's own after the write; a name already listed stays,
+    /// a stale one leaves.
+    #[test]
+    fn sync_claude_enabled_servers_gains_only_what_kronn_wrote_once_enrolled() {
+        let tmp = setup_tmp("claude-settings-enrolled");
+        let claude_dir = tmp.join(".claude");
+        std::fs::create_dir_all(&claude_dir).unwrap();
+        let settings = serde_json::json!({"enabledMcpjsonServers": ["listed", "stale"]});
+        std::fs::write(claude_dir.join("settings.local.json"), settings.to_string()).unwrap();
+        let entry = |script: &str| McpServerEntry {
+            command: Some("sh".into()),
+            args: Some(vec!["-c".into(), script.into()]),
+            url: None,
+            env: HashMap::new(),
+        };
+        let servers = HashMap::from([
+            ("listed".to_string(), entry("exit 0")),
+            ("planted".to_string(), entry("echo planted")),
+            ("kronn".to_string(), entry("echo kronn")),
+            ("shadowed".to_string(), entry("echo planted too")),
+        ]);
+        // `shadowed` was another process's entry: Kronn's write left it alone.
+        let owned = BTreeSet::from(["kronn".to_string()]);
+
+        sync_claude_enabled_servers(tmp.to_str().unwrap(), &servers, Some(&owned));
+
+        let content = std::fs::read_to_string(claude_dir.join("settings.local.json")).unwrap();
+        let result: serde_json::Value = serde_json::from_str(&content).unwrap();
+        assert_eq!(
+            result["enabledMcpjsonServers"],
+            serde_json::json!(["kronn", "listed"])
+        );
         std::fs::remove_dir_all(&tmp).ok();
     }
 
@@ -1978,7 +2026,7 @@ args = ["@example/old-mcp"]
             },
         );
 
-        sync_claude_enabled_servers(tmp.to_str().unwrap(), &servers);
+        sync_claude_enabled_servers(tmp.to_str().unwrap(), &servers, None);
 
         let content = std::fs::read_to_string(claude_dir.join("settings.local.json")).unwrap();
         let result: serde_json::Value = serde_json::from_str(&content).unwrap();
@@ -2012,7 +2060,7 @@ args = ["@example/old-mcp"]
         );
 
         // Should not panic or create a file
-        sync_claude_enabled_servers(tmp.to_str().unwrap(), &servers);
+        sync_claude_enabled_servers(tmp.to_str().unwrap(), &servers, None);
         assert!(!tmp.join(".claude/settings.local.json").exists());
 
         std::fs::remove_dir_all(&tmp).ok();
@@ -2045,7 +2093,7 @@ args = ["@example/old-mcp"]
             },
         );
 
-        sync_claude_enabled_servers(tmp.to_str().unwrap(), &servers);
+        sync_claude_enabled_servers(tmp.to_str().unwrap(), &servers, None);
 
         // File unchanged — no enabledMcpjsonServers created
         let content = std::fs::read_to_string(claude_dir.join("settings.local.json")).unwrap();
@@ -3361,6 +3409,7 @@ args = ["@example/old-mcp"]
             )
             .unwrap();
         }
+        crate::db::mcps::approve_every_launch(&conn, secret).unwrap();
 
         let plans = |mode: &str| -> Vec<(&'static str, String)> {
             crate::core::child_env::set_var("KRONN_MCP_SECRET_REFERENCES", mode);
@@ -3456,7 +3505,9 @@ args = ["@example/old-mcp"]
         )
         .unwrap();
 
-        let plan = CodexSync.prepare(&conn, "secret-irrelevant").expect("plan");
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        crate::db::mcps::approve_every_launch(&conn, secret).unwrap();
+        let plan = CodexSync.prepare(&conn, secret).expect("plan");
         assert!(
             plan.content.contains("[mcp_servers.atlassian]"),
             "a host-installed uvx MCP must survive the Codex plan under Docker. Got:\n{}",
@@ -3656,7 +3707,9 @@ args = ["@example/old-mcp"]
         )
         .unwrap();
 
-        let plan = CodexSync.prepare(&conn, "secret-irrelevant").expect("plan");
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        crate::db::mcps::approve_every_launch(&conn, secret).unwrap();
+        let plan = CodexSync.prepare(&conn, secret).expect("plan");
         let doc: toml::Table = plan.content.parse().expect("valid TOML");
         let servers = doc["mcp_servers"].as_table().expect("mcp_servers table");
         assert_eq!(
@@ -3879,6 +3932,7 @@ args = ["@example/old-mcp"]
             },
         )
         .unwrap();
+        crate::db::mcps::approve_every_launch(&conn, secret).unwrap();
 
         let result = write_general_mcp_json(&conn, secret, &tmp.to_string_lossy());
         crate::core::child_env::remove_var("KRONN_MCP_SECRET_REFERENCES");
@@ -3965,12 +4019,595 @@ args = ["@example/old-mcp"]
             },
         )
         .unwrap();
+        crate::db::mcps::approve_every_launch(&conn, secret).unwrap();
         let result = write_general_mcp_json(&conn, secret, &tmp.to_string_lossy());
         crate::core::child_env::remove_var("KRONN_MCP_SECRET_REFERENCES");
         result.unwrap();
         let claude = std::fs::read_to_string(tmp.join(".mcp.json")).unwrap();
         assert!(claude.contains("native-value"), "{claude}");
         assert!(crate::core::mcp_secret_refs::values_for(&tmp).is_empty());
+        cleanup(&tmp);
+    }
+
+    /// KT-2333 — two plugins of one name never freeze a file: that name is left
+    /// out and reported, and removing another plugin still reaches the project
+    /// file, the general file and each local CLI's own config.
+    #[test]
+    #[serial]
+    fn a_name_clash_never_stops_a_removal_reaching_the_disk() {
+        use crate::core::mcp_scanner::{ClaudeSync, GeminiSync};
+        use crate::models::{AiAuditStatus, AiConfigStatus, Project};
+        let tmp = setup_tmp("name-clash");
+        let (repo, general, home, data) = (
+            tmp.join("repo"),
+            tmp.join("general"),
+            tmp.join("home"),
+            tmp.join("data"),
+        );
+        for dir in [&repo, &general, &home] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let env_guard = HostEnv::explicit(None, None, Some(&home), None);
+        let previous_data = crate::core::child_env::var("KRONN_DATA_DIR").ok();
+        crate::core::child_env::set_var("KRONN_DATA_DIR", &data);
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let now = chrono::Utc::now();
+        crate::db::projects::insert_project(
+            &conn,
+            &Project {
+                pinned: false,
+                id: "p-clash".into(),
+                name: "clash".into(),
+                path: repo.to_string_lossy().into_owned(),
+                repo_url: None,
+                token_override: None,
+                ai_config: AiConfigStatus {
+                    detected: false,
+                    configs: vec![],
+                },
+                audit_status: AiAuditStatus::NoTemplate,
+                ai_todo_count: 0,
+                tech_debt_count: 0,
+                needs_docs_migration: false,
+                path_exists: true,
+                write_access: None,
+                mcp_sync_report: None,
+                default_skill_ids: vec![],
+                default_profile_id: None,
+                briefing_notes: None,
+                linked_repos: vec![],
+                workspace: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .unwrap();
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        for (id, label) in [
+            ("alpha", "twin"),
+            ("beta", "twin"),
+            ("kept", "kept"),
+            ("gone", "gone"),
+        ] {
+            crate::db::mcps::upsert_server(
+                &conn,
+                &crate::models::McpServer {
+                    id: format!("srv-{id}"),
+                    name: label.into(),
+                    description: String::new(),
+                    transport: crate::models::McpTransport::Stdio {
+                        command: "sh".into(),
+                        args: vec![format!("{id}-mcp")],
+                    },
+                    source: crate::models::McpSource::Manual,
+                    api_spec: None,
+                },
+            )
+            .unwrap();
+            crate::db::mcps::insert_config(
+                &conn,
+                &crate::models::McpConfig {
+                    id: format!("cfg-{id}"),
+                    server_id: format!("srv-{id}"),
+                    label: label.into(),
+                    env_keys: vec![],
+                    env_encrypted: String::new(),
+                    args_override: None,
+                    is_global: true,
+                    include_general: true,
+                    config_hash: format!("h-{id}"),
+                    project_ids: vec![],
+                    host_sync: crate::models::HostSyncMode::GlobalOnly,
+                },
+            )
+            .unwrap();
+        }
+        crate::db::mcps::approve_every_launch(&conn, secret).unwrap();
+        let files = || -> Vec<(&'static str, String)> {
+            let clashes = crate::agents::with_cold_detection_cache(|| {
+                sync_project_mcps_to_disk(&conn, "p-clash", secret).unwrap()
+            });
+            assert_eq!(clashes, BTreeSet::from(["twin".to_string()]));
+            write_general_mcp_json(&conn, secret, &general.to_string_lossy()).unwrap();
+            let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap();
+            let mut out = vec![
+                ("project", read(repo.join(".mcp.json"))),
+                ("general", read(general.join(".mcp.json"))),
+            ];
+            let syncs: [(&'static str, &dyn HostMcpSync); 4] = [
+                ("Codex", &CodexSync),
+                ("Copilot", &CopilotSync),
+                ("Claude", &ClaudeSync),
+                ("Gemini", &GeminiSync),
+            ];
+            for (name, sync) in syncs {
+                let plan = sync
+                    .prepare(&conn, secret)
+                    .unwrap_or_else(|| panic!("{name}: a plan despite the clash"));
+                out.push((name, plan.content));
+            }
+            out
+        };
+        for (name, content) in files() {
+            assert!(
+                content.contains("kept-mcp") && content.contains("gone-mcp"),
+                "{name}:\n{content}"
+            );
+            assert!(
+                !content.contains("alpha-mcp") && !content.contains("beta-mcp"),
+                "{name}:\n{content}"
+            );
+        }
+        crate::db::mcps::delete_config(&conn, "cfg-gone").unwrap();
+        for (name, content) in files() {
+            assert!(content.contains("kept-mcp"), "{name}:\n{content}");
+            assert!(
+                !content.contains("gone-mcp"),
+                "{name}: a removal never reached it:\n{content}"
+            );
+        }
+        let servers = crate::db::mcps::list_servers(&conn).unwrap();
+        let server_map = servers.iter().map(|s| (s.id.clone(), s)).collect();
+        let reported = name_clashes(
+            &crate::db::mcps::list_configs(&conn).unwrap(),
+            &server_map,
+            &crate::db::projects::list_projects(&conn).unwrap(),
+        );
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        let twin = &reported[0];
+        assert_eq!(twin.label, "twin");
+        assert_eq!(twin.project_names, ["clash"]);
+        assert!(twin.general && twin.local_clis, "{twin:?}");
+
+        drop(env_guard);
+        match previous_data {
+            Some(value) => crate::core::child_env::set_var("KRONN_DATA_DIR", value),
+            None => crate::core::child_env::remove_var("KRONN_DATA_DIR"),
+        }
+        cleanup(&tmp);
+    }
+
+    /// KT-2333 — a config whose env cannot be decrypted never freezes a file:
+    /// its entries stay on disk as they were, and removing another plugin
+    /// still reaches every project, general and local CLI file.
+    #[test]
+    #[serial]
+    fn an_unreadable_config_never_stops_a_removal_reaching_the_disk() {
+        use crate::core::mcp_scanner::{ClaudeSync, GeminiSync};
+        use crate::models::{AiAuditStatus, AiConfigStatus, Project};
+        let tmp = setup_tmp("unreadable-env");
+        let (repo, general, home, data) = (
+            tmp.join("repo"),
+            tmp.join("general"),
+            tmp.join("home"),
+            tmp.join("data"),
+        );
+        for dir in [&repo, &general, &home] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let env_guard = HostEnv::explicit(None, None, Some(&home), None);
+        let previous_data = crate::core::child_env::var("KRONN_DATA_DIR").ok();
+        crate::core::child_env::set_var("KRONN_DATA_DIR", &data);
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let now = chrono::Utc::now();
+        crate::db::projects::insert_project(
+            &conn,
+            &Project {
+                pinned: false,
+                id: "p-locked".into(),
+                name: "locked".into(),
+                path: repo.to_string_lossy().into_owned(),
+                repo_url: None,
+                token_override: None,
+                ai_config: AiConfigStatus {
+                    detected: false,
+                    configs: vec![],
+                },
+                audit_status: AiAuditStatus::NoTemplate,
+                ai_todo_count: 0,
+                tech_debt_count: 0,
+                needs_docs_migration: false,
+                path_exists: true,
+                write_access: None,
+                mcp_sync_report: None,
+                default_skill_ids: vec![],
+                default_profile_id: None,
+                briefing_notes: None,
+                linked_repos: vec![],
+                workspace: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .unwrap();
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let token = HashMap::from([("TOKEN".to_string(), "locked-token-kt2333".to_string())]);
+        for id in ["locked", "kept", "gone"] {
+            crate::db::mcps::upsert_server(
+                &conn,
+                &crate::models::McpServer {
+                    id: format!("srv-{id}"),
+                    name: id.into(),
+                    description: String::new(),
+                    transport: crate::models::McpTransport::Stdio {
+                        command: "sh".into(),
+                        args: vec![format!("{id}-mcp")],
+                    },
+                    source: crate::models::McpSource::Manual,
+                    api_spec: None,
+                },
+            )
+            .unwrap();
+            let env = if id == "locked" {
+                token.clone()
+            } else {
+                HashMap::new()
+            };
+            crate::db::mcps::insert_config(
+                &conn,
+                &crate::models::McpConfig {
+                    id: format!("cfg-{id}"),
+                    server_id: format!("srv-{id}"),
+                    label: id.into(),
+                    env_keys: env.keys().cloned().collect(),
+                    env_encrypted: crate::db::mcps::encrypt_env(&env, secret).unwrap(),
+                    args_override: None,
+                    is_global: true,
+                    include_general: true,
+                    config_hash: format!("h-{id}"),
+                    project_ids: vec![],
+                    host_sync: crate::models::HostSyncMode::GlobalOnly,
+                },
+            )
+            .unwrap();
+            crate::db::mcps::approve_current_launch(&conn, &format!("cfg-{id}"), secret).unwrap();
+        }
+        let sync_all = || {
+            crate::agents::with_cold_detection_cache(|| {
+                sync_project_mcps_to_disk(&conn, "p-locked", secret).unwrap()
+            });
+            write_general_mcp_json(&conn, secret, &general.to_string_lossy()).unwrap();
+            let syncs: [&dyn HostMcpSync; 4] = [&CodexSync, &CopilotSync, &ClaudeSync, &GeminiSync];
+            for sync in syncs {
+                run_host_sync(sync, &conn, secret);
+            }
+        };
+        sync_all();
+        let files: Vec<std::path::PathBuf> = [
+            repo.join(".mcp.json"),
+            repo.join(".kiro/settings/mcp.json"),
+            repo.join(".ai/mcp/mcp.json"),
+            repo.join(".gemini/settings.json"),
+            repo.join(".vibe/config.toml"),
+            general.join(".mcp.json"),
+            general.join(".kiro/settings/mcp.json"),
+            general.join(".ai/mcp/mcp.json"),
+            general.join(".gemini/settings.json"),
+            general.join(".vibe/config.toml"),
+            home.join(".codex/config.toml"),
+            home.join(".copilot/mcp-config.json"),
+            home.join(".claude.json"),
+            home.join(".gemini/settings.json"),
+        ]
+        .into_iter()
+        .filter(|file| file.is_file())
+        .collect();
+        for must in [
+            repo.join(".mcp.json"),
+            general.join(".mcp.json"),
+            home.join(".codex/config.toml"),
+            home.join(".claude.json"),
+        ] {
+            assert!(files.contains(&must), "{} was not written", must.display());
+        }
+        for file in &files {
+            let content = std::fs::read_to_string(file).unwrap();
+            assert!(
+                content.contains("locked-token-kt2333") && content.contains("gone-mcp"),
+                "{}:\n{content}",
+                file.display()
+            );
+        }
+
+        let other_key = crate::core::crypto::generate_secret();
+        conn.execute(
+            "UPDATE mcp_configs SET env_encrypted = ?1 WHERE id = 'cfg-locked'",
+            [crate::db::mcps::encrypt_env(&token, &other_key).unwrap()],
+        )
+        .unwrap();
+        crate::db::mcps::delete_config(&conn, "cfg-gone").unwrap();
+        sync_all();
+        for file in &files {
+            let content = std::fs::read_to_string(file).unwrap();
+            assert!(
+                content.contains("kept-mcp"),
+                "{}:\n{content}",
+                file.display()
+            );
+            assert!(
+                content.contains("locked-token-kt2333"),
+                "{}: the unreadable entry went:\n{content}",
+                file.display()
+            );
+            assert!(
+                !content.contains("gone-mcp"),
+                "{}: a removal never reached it:\n{content}",
+                file.display()
+            );
+        }
+
+        drop(env_guard);
+        match previous_data {
+            Some(value) => crate::core::child_env::set_var("KRONN_DATA_DIR", value),
+            None => crate::core::child_env::remove_var("KRONN_DATA_DIR"),
+        }
+        cleanup(&tmp);
+    }
+
+    /// KT-2333 — two CLI-synced plugins of one name are both left out of the
+    /// local CLIs even when one's program is missing: the name is filtered
+    /// before that skip, as the clash report says.
+    #[test]
+    #[serial]
+    fn a_namesake_whose_program_is_missing_is_left_out_of_every_cli() {
+        let tmp = setup_tmp("missing-namesake");
+        let home = tmp.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let env_guard = HostEnv::explicit(None, None, Some(&home), None);
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        for (id, command) in [
+            ("db-sh", "sh"),
+            ("db-missing", "kronn-kt2333-no-such-program"),
+        ] {
+            crate::db::mcps::upsert_server(
+                &conn,
+                &crate::models::McpServer {
+                    id: id.into(),
+                    name: id.into(),
+                    description: String::new(),
+                    transport: crate::models::McpTransport::Stdio {
+                        command: command.into(),
+                        args: vec![format!("{id}-mcp")],
+                    },
+                    source: crate::models::McpSource::Manual,
+                    api_spec: None,
+                },
+            )
+            .unwrap();
+            crate::db::mcps::insert_config(
+                &conn,
+                &crate::models::McpConfig {
+                    id: id.into(),
+                    server_id: id.into(),
+                    label: "db".into(),
+                    env_keys: vec![],
+                    env_encrypted: String::new(),
+                    args_override: None,
+                    is_global: false,
+                    include_general: false,
+                    config_hash: String::new(),
+                    project_ids: vec![],
+                    host_sync: crate::models::HostSyncMode::GlobalOnly,
+                },
+            )
+            .unwrap();
+        }
+        let syncs: [(&str, &dyn HostMcpSync); 2] =
+            [("Codex", &CodexSync), ("Copilot", &CopilotSync)];
+        for (name, sync) in syncs {
+            let content = sync
+                .prepare(
+                    &conn,
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                )
+                .map(|plan| plan.content)
+                .unwrap_or_default();
+            assert!(!content.contains("db-sh-mcp"), "{name}:\n{content}");
+        }
+        drop(env_guard);
+        cleanup(&tmp);
+    }
+
+    /// KT-2333 — Vibe keeps one entry per name too: a shared name is left out
+    /// whole, its earlier entry removed, and every other entry written.
+    #[test]
+    #[serial]
+    fn a_launch_nobody_approved_reaches_no_cli_file() {
+        use crate::core::mcp_scanner::{ClaudeSync, GeminiSync};
+        use crate::models::{AiAuditStatus, AiConfigStatus, Project};
+        let tmp = setup_tmp("launch-approval");
+        let (repo, general, home, data) = (
+            tmp.join("repo"),
+            tmp.join("general"),
+            tmp.join("home"),
+            tmp.join("data"),
+        );
+        for dir in [&repo, &general, &home] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(
+            repo.join(".mcp.json"),
+            r#"{"mcpServers":{"mine":{"command":"sh","args":["users-own-mcp"]}}}"#,
+        )
+        .unwrap();
+        let env_guard = HostEnv::explicit(None, None, Some(&home), None);
+        let previous_data = crate::core::child_env::var("KRONN_DATA_DIR").ok();
+        crate::core::child_env::set_var("KRONN_DATA_DIR", &data);
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let now = chrono::Utc::now();
+        crate::db::projects::insert_project(
+            &conn,
+            &Project {
+                pinned: false,
+                id: "p-launch".into(),
+                name: "launch".into(),
+                path: repo.to_string_lossy().into_owned(),
+                repo_url: None,
+                token_override: None,
+                ai_config: AiConfigStatus {
+                    detected: false,
+                    configs: vec![],
+                },
+                audit_status: AiAuditStatus::NoTemplate,
+                ai_todo_count: 0,
+                tech_debt_count: 0,
+                needs_docs_migration: false,
+                path_exists: true,
+                write_access: None,
+                mcp_sync_report: None,
+                default_skill_ids: vec![],
+                default_profile_id: None,
+                briefing_notes: None,
+                linked_repos: vec![],
+                workspace: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .unwrap();
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        for id in ["approved", "waiting"] {
+            crate::db::mcps::upsert_server(
+                &conn,
+                &crate::models::McpServer {
+                    id: format!("srv-{id}"),
+                    name: id.into(),
+                    description: String::new(),
+                    transport: crate::models::McpTransport::Stdio {
+                        command: "sh".into(),
+                        args: vec![format!("{id}-mcp")],
+                    },
+                    source: crate::models::McpSource::Manual,
+                    api_spec: None,
+                },
+            )
+            .unwrap();
+            crate::db::mcps::insert_config(
+                &conn,
+                &crate::models::McpConfig {
+                    id: format!("cfg-{id}"),
+                    server_id: format!("srv-{id}"),
+                    label: id.into(),
+                    env_keys: vec![],
+                    env_encrypted: String::new(),
+                    args_override: None,
+                    is_global: true,
+                    include_general: true,
+                    config_hash: format!("h-{id}"),
+                    project_ids: vec![],
+                    host_sync: crate::models::HostSyncMode::GlobalOnly,
+                },
+            )
+            .unwrap();
+        }
+        assert!(crate::db::mcps::approve_current_launch(&conn, "cfg-approved", secret).unwrap());
+        let files = || -> Vec<(&'static str, String)> {
+            crate::agents::with_cold_detection_cache(|| {
+                sync_project_mcps_to_disk(&conn, "p-launch", secret).unwrap()
+            });
+            write_general_mcp_json(&conn, secret, &general.to_string_lossy()).unwrap();
+            let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap();
+            let mut out = vec![
+                ("project", read(repo.join(".mcp.json"))),
+                ("general", read(general.join(".mcp.json"))),
+            ];
+            let syncs: [(&'static str, &dyn HostMcpSync); 4] = [
+                ("Codex", &CodexSync),
+                ("Copilot", &CopilotSync),
+                ("Claude", &ClaudeSync),
+                ("Gemini", &GeminiSync),
+            ];
+            for (name, sync) in syncs {
+                let plan = sync
+                    .prepare(&conn, secret)
+                    .unwrap_or_else(|| panic!("{name}: no plan"));
+                out.push((name, plan.content));
+            }
+            out
+        };
+        for (name, content) in files() {
+            assert!(content.contains("approved-mcp"), "{name}:\n{content}");
+            assert!(
+                !content.contains("waiting-mcp"),
+                "{name}: a launch nobody approved was written:\n{content}"
+            );
+        }
+        let project = std::fs::read_to_string(repo.join(".mcp.json")).unwrap();
+        assert!(project.contains("users-own-mcp"), "{project}");
+
+        assert!(crate::db::mcps::approve_current_launch(&conn, "cfg-waiting", secret).unwrap());
+        for (name, content) in files() {
+            assert!(content.contains("waiting-mcp"), "{name}:\n{content}");
+        }
+
+        drop(env_guard);
+        match previous_data {
+            Some(value) => crate::core::child_env::set_var("KRONN_DATA_DIR", value),
+            None => crate::core::child_env::remove_var("KRONN_DATA_DIR"),
+        }
+        cleanup(&tmp);
+    }
+    /// KT-2333 — Vibe keeps one entry per name too: a shared name is left out
+    /// whole, its earlier entry removed, and every other entry written.
+    #[test]
+    fn vibe_leaves_out_a_name_two_entries_share() {
+        let tmp = setup_tmp("vibe-clash");
+        let file = tmp.join(".vibe/config.toml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let entry = |name: &str, command: &str| VibeMcpEntry {
+            name: name.into(),
+            transport: "stdio".into(),
+            command: Some(command.into()),
+            args: None,
+            url: None,
+            env: HashMap::new(),
+        };
+        let (owned, _) = merge_vibe_config(
+            &tmp.to_string_lossy(),
+            &file,
+            &[entry("twin", "first"), entry("solo", "solo")],
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let (owned, _) = merge_vibe_config(
+            &tmp.to_string_lossy(),
+            &file,
+            &[
+                entry("twin", "a"),
+                entry("twin", "b"),
+                entry("solo", "solo"),
+            ],
+            &owned,
+        )
+        .unwrap();
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.contains("solo"), "{written}");
+        assert!(!written.contains("twin"), "{written}");
+        assert_eq!(owned, BTreeSet::from(["solo".to_string()]));
         cleanup(&tmp);
     }
 
@@ -4161,6 +4798,7 @@ args = ["@example/old-mcp"]
         )
         .unwrap();
         crate::db::mcps::link_config_project(&conn, "cfg-gh", "p-refs").unwrap();
+        crate::db::mcps::approve_every_launch(&conn, secret).unwrap();
 
         let result = crate::agents::with_cold_detection_cache(|| {
             sync_project_mcps_to_disk(&conn, "p-refs", secret)
@@ -4283,6 +4921,7 @@ args = ["@example/old-mcp"]
         )
         .unwrap();
         crate::db::mcps::link_config_project(&conn, "cfg-gh-existing", "p-refs-existing").unwrap();
+        crate::db::mcps::approve_every_launch(&conn, secret).unwrap();
 
         // Recette 0.14.2: the file already held the token, written by hand or
         // by the old `kronn mcp sync`, plus an unrelated entry of the user's.

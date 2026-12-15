@@ -6,7 +6,11 @@ vi.mock('../../lib/api', () => ({
   pages: { publish: vi.fn(), deleteDataset: vi.fn(), updateDataset: vi.fn() },
 }));
 vi.mock('../../lib/I18nContext', () => ({
-  useT: () => ({ locale: 'en', t: (key: string, ...args: unknown[]) => [key, ...args].join('|') }),
+  useT: () => ({
+    locale: 'en',
+    t: (key: string, ...args: unknown[]) => [key, ...args].join('|'),
+    tp: (key: string, count: number) => `${key}#${count}`,
+  }),
 }));
 
 import { pages as pagesApi } from '../../lib/api';
@@ -135,7 +139,9 @@ describe('LivePageDatasetUsageLine', () => {
     render(<LivePageDatasetUsageLine dataset={dataset()} usage={usage} />);
     expect(screen.getByText('pages.dataset.writers|Reviews')).toBeInTheDocument();
     expect(screen.getByText('pages.dataset.htmlUnreferenced')).toBeInTheDocument();
-    expect(screen.getByText('pages.dataset.buttons|move')).toBeInTheDocument();
+    // KT-2328 — a count of the Artifact's buttons, never their internal action ids.
+    expect(screen.getByText('pages.dataset.buttons#1')).toBeInTheDocument();
+    expect(screen.queryByText(/move/)).toBeNull();
   });
 
   it('says when nothing writes it', () => {

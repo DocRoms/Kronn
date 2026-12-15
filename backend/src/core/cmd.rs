@@ -226,8 +226,8 @@ pub mod real_agent_guard {
     /// The allowance for the calling test, when it is a `live_vault_probe_*`
     /// and [`LIVE_PROBE_GATE`] is `1`; `None` for every other caller. It is
     /// process-wide (the agent is started from tasks and blocking threads the
-    /// probe does not name), so the probes run under `#[serial]` and the gate
-    /// is only ever set for a run narrowed to them.
+    /// probe does not name), so each probe runs alone in a process of its own
+    /// and the gate is only ever set for a run narrowed to them.
     #[cfg(any(test, feature = "test-support"))]
     pub fn allow_live_probe() -> Option<LiveProbeAllowance> {
         let gate = crate::core::child_env::var(LIVE_PROBE_GATE).ok();
@@ -791,6 +791,42 @@ pub fn own_process_group(cmd: &mut std::process::Command) {
     let _ = cmd;
 }
 
+/// SIGKILL to the process group `pgid`, by kill(2) and never through a `kill`
+/// program: procps-ng 4.0 reads `kill -9 -10313` as `kill(-1)`, every process
+/// the backend may signal (KT-2378). Group 0, group 1 and the backend's own
+/// group are refused and logged.
+#[cfg(unix)]
+pub fn kill_group(pgid: u32) {
+    // SAFETY: getpgrp(2) only reads this process's group.
+    let own = unsafe { libc::getpgrp() };
+    let Some(group) = group_to_kill(pgid, own) else {
+        tracing::warn!("Refused to kill process group {pgid}: not a child's own group");
+        return;
+    };
+    // SAFETY: a plain signal to a group checked above.
+    unsafe {
+        libc::kill(-group, libc::SIGKILL);
+    }
+}
+
+/// The group [`kill_group`] may signal: never 0 (the caller's own group),
+/// 1 (every process) nor `own`.
+#[cfg(unix)]
+fn group_to_kill(pgid: u32, own: libc::pid_t) -> Option<libc::pid_t> {
+    libc::pid_t::try_from(pgid)
+        .ok()
+        .filter(|group| *group > 1 && *group != own)
+}
+
+/// `taskkill /T /F` on `pid`: Windows stops a process with every process it
+/// started, as [`kill_group`] does on unix.
+#[cfg(any(windows, test))]
+pub fn taskkill_tree(pid: u32) -> std::process::Command {
+    let mut stop = sync_tool_cmd("taskkill");
+    stop.args(["/PID", &pid.to_string(), "/T", "/F"]);
+    stop
+}
+
 /// Kills the process group `child` leads (see [`own_process_group`]) and reaps it.
 pub fn kill_process_group(child: &mut std::process::Child) {
     #[cfg(unix)]
@@ -1023,6 +1059,33 @@ pub mod hostile_git {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// KT-2378 — a group kill never reaches group 0 (the backend's own group),
+    /// group 1 (every process) nor the backend's own group by its number.
+    #[cfg(unix)] // process groups are POSIX
+    #[test]
+    fn a_group_kill_refuses_every_group_but_a_childs_own() {
+        let own = 4_242;
+        for refused in [0, 1, 4_242, u32::MAX] {
+            assert_eq!(group_to_kill(refused, own), None, "{refused}");
+        }
+        assert_eq!(group_to_kill(4_243, own), Some(4_243));
+    }
+
+    /// KT-2396 — Windows stops an agent with its whole tree, through the
+    /// program Windows has, never a `kill` it lacks.
+    #[test]
+    fn the_windows_stop_ends_the_whole_tree_with_taskkill() {
+        let stop = taskkill_tree(4_242);
+        let program = std::path::Path::new(stop.get_program())
+            .file_stem()
+            .unwrap();
+        assert!(program.eq_ignore_ascii_case("taskkill"), "{program:?}");
+        assert_eq!(
+            stop.get_args().collect::<Vec<_>>(),
+            ["/PID", "4242", "/T", "/F"]
+        );
+    }
 
     /// KT-1595 round 12: a driver whose name is not UTF-8 is turned off by its
     /// exact bytes; a lossy name would turn off another driver and let it run.
@@ -1684,6 +1747,9 @@ mod tests {
             // take_process_environment_where: the live reads and writes;
             // the test fixtures of the spawn sites (`probe`)
             ("backend/src/core/child_env.rs", 7),
+            // test support only: a test re-run alone in a copy of its binary
+            // (in_own_process_with), and the fixture writer (write_executable)
+            ("backend/src/core/test_mode.rs", 2),
             // test builds only: fixtures
             ("backend/src/lib.rs", 1),
             ("backend/src/layer0.rs", 1),

@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import {
   PAGE_PATHS, automationPath, designSystemPath, discussionComparePath, discussionPath, livePagePath, planningTaskPath, pluginPath,
+  pluginsPath,
   projectPath, settingsSectionPath, settingsSubPagePath, workflowPath,
   workflowReviewPath,
   type AutomationIntent, type AutomationSelection, type DashboardPage, type DesignSystemLocation, type DiscussionsIntent,
@@ -47,6 +48,8 @@ export interface KronnNavigate {
   toDesignSystem: (location?: DesignSystemLocation, options?: KronnNavigateOptions) => void;
   /** The Plugins page with this config open. */
   toPlugin: (configId: string, options?: KronnNavigateOptions) => void;
+  /** The Plugins page, filtered on a project when one is given. */
+  toPlugins: (projectId?: string | null, options?: KronnNavigateOptions) => void;
   /** The Artifacts page with this Page open. */
   toLivePage: (pageId: string, options?: KronnNavigateOptions) => void;
 }
@@ -124,6 +127,9 @@ export function useKronnNavigate(): KronnNavigate {
     },
     toPlugin: (configId, options) => {
       void navigateRef.current(pluginPath(configId), { replace: options?.replace });
+    },
+    toPlugins: (projectId, options) => {
+      void navigateRef.current(pluginsPath(projectId), { replace: options?.replace });
     },
     toLivePage: (pageId, options) => {
       void navigateRef.current(livePagePath(pageId), { replace: options?.replace });

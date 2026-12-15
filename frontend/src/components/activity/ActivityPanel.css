@@ -223,6 +223,17 @@ button.activity-row-link:hover .activity-row-name {
   text-overflow: ellipsis;
 }
 
+/* A flex row draws no ellipsis itself: the detail, the one long part, ends with its own. */
+.activity-row-meta > :not(.activity-row-detail) {
+  flex-shrink: 0;
+}
+
+.activity-row-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .activity-row-sep {
   opacity: 0.6;
 }

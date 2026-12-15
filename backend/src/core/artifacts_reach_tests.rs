@@ -118,8 +118,15 @@ fn a_link_inside_the_root_is_never_a_grant() {
     // The victim is not opened by the link either: no rule names the link's
     // target as granted.
     let reach = ArtifactsReach::new(root.clone(), &grant(&root.join(LINKED)));
-    assert!(!reach.seatbelt_rules().contains("(allow file-read*"));
-    assert!(reach.bubblewrap_mounts().iter().all(|mount| mount != OTHER));
+    assert!(!reach
+        .seatbelt_rules()
+        .unwrap()
+        .contains("(allow file-read*"));
+    assert!(reach
+        .bubblewrap_mounts()
+        .unwrap()
+        .iter()
+        .all(|mount| mount != OTHER));
 }
 
 #[test]
@@ -148,12 +155,14 @@ fn an_uppercase_spelling_never_becomes_a_grant() {
 fn seatbelt_denies_the_root_then_reopens_the_own_run_for_reads_only() {
     let (_temp, root) = root_with_two_runs();
     let own = root.join(OWN);
-    let rules = ArtifactsReach::new(root.clone(), &grant(&own)).seatbelt_rules();
+    let rules = ArtifactsReach::new(root.clone(), &grant(&own))
+        .seatbelt_rules()
+        .unwrap();
     let deny = rules.find("(deny file-read* file-write*").unwrap();
     let allow = rules.find("(allow file-read*\n").unwrap();
     assert!(deny < allow, "a later rule wins: {rules}");
-    assert!(rules.contains(&format!("(subpath {})", seatbelt_literal(&root))));
-    assert!(rules.contains(&format!("(subpath {})", seatbelt_literal(&own))));
+    assert!(rules.contains(&format!("(subpath {})", seatbelt_literal(&root).unwrap())));
+    assert!(rules.contains(&format!("(subpath {})", seatbelt_literal(&own).unwrap())));
     assert!(!rules.contains(OTHER), "{rules}");
     assert!(!rules.contains("(allow file-write*"), "{rules}");
 }
@@ -161,8 +170,10 @@ fn seatbelt_denies_the_root_then_reopens_the_own_run_for_reads_only() {
 #[test]
 fn seatbelt_without_a_grant_only_denies() {
     let (_temp, root) = root_with_two_runs();
-    let rules = ArtifactsReach::new(root.clone(), &[]).seatbelt_rules();
-    assert!(rules.contains(&format!("(subpath {})", seatbelt_literal(&root))));
+    let rules = ArtifactsReach::new(root.clone(), &[])
+        .seatbelt_rules()
+        .unwrap();
+    assert!(rules.contains(&format!("(subpath {})", seatbelt_literal(&root).unwrap())));
     assert!(!rules.contains("(allow"), "{rules}");
 }
 
@@ -171,11 +182,16 @@ fn seatbelt_without_a_grant_only_denies() {
 #[test]
 fn seatbelt_denies_renaming_or_cloning_a_folder_above_the_root() {
     let (_temp, root) = root_with_two_runs();
-    let above = trust_sandbox::seatbelt_ancestor_rules(std::slice::from_ref(&root));
-    let parent = format!("(literal {})", seatbelt_literal(root.parent().unwrap()));
+    let above = trust_sandbox::seatbelt_ancestor_rules(std::slice::from_ref(&root)).unwrap();
+    let parent = format!(
+        "(literal {})",
+        seatbelt_literal(root.parent().unwrap()).unwrap()
+    );
     assert!(above.contains(&parent), "{above}");
     for granted in [Vec::new(), grant(&root.join(OWN))] {
-        let rules = ArtifactsReach::new(root.clone(), &granted).seatbelt_rules();
+        let rules = ArtifactsReach::new(root.clone(), &granted)
+            .seatbelt_rules()
+            .unwrap();
         assert!(rules.ends_with(&above), "{rules}");
     }
 }
@@ -184,7 +200,9 @@ fn seatbelt_denies_renaming_or_cloning_a_folder_above_the_root() {
 fn bubblewrap_covers_the_root_and_binds_the_own_run_back_read_only() {
     let (_temp, root) = root_with_two_runs();
     let own = root.join(OWN);
-    let mounts = ArtifactsReach::new(root.clone(), &grant(&own)).bubblewrap_mounts();
+    let mounts = ArtifactsReach::new(root.clone(), &grant(&own))
+        .bubblewrap_mounts()
+        .unwrap();
     let (root, own) = (root.display().to_string(), own.display().to_string());
     assert_eq!(
         mounts,
@@ -193,13 +211,16 @@ fn bubblewrap_covers_the_root_and_binds_the_own_run_back_read_only() {
     let missing = tempfile::tempdir().unwrap().path().join("not-there");
     assert!(ArtifactsReach::new(missing, &[])
         .bubblewrap_mounts()
+        .unwrap()
         .is_empty());
 }
 
 #[test]
 fn claude_reads_nothing_of_the_root_without_a_grant() {
     let (_temp, root) = root_with_two_runs();
-    let reach = ArtifactsReach::new(root.clone(), &[]).claude_reach();
+    let reach = ArtifactsReach::new(root.clone(), &[])
+        .claude_reach()
+        .unwrap();
     for run in [OWN, OTHER] {
         assert!(
             read_rule_covers(&reach.permission_deny, &root.join(run)),
@@ -208,10 +229,10 @@ fn claude_reads_nothing_of_the_root_without_a_grant() {
     }
     assert!(reach
         .permission_deny
-        .contains(&crate::core::vault_guard::claude_rule("Edit", &root)));
+        .contains(&crate::core::vault_guard::claude_rule("Edit", &root).unwrap()));
     assert!(reach
         .permission_deny
-        .contains(&crate::core::vault_guard::claude_rule("Write", &root)));
+        .contains(&crate::core::vault_guard::claude_rule("Write", &root).unwrap()));
     assert!(reach.sandbox_allow_read.is_empty());
 }
 
@@ -220,7 +241,7 @@ fn claude_with_a_grant_denies_each_other_run_by_its_literal_path() {
     let (_temp, root) = root_with_two_runs();
     let own = root.join(OWN);
     let reach = ArtifactsReach::new(root.clone(), &grant(&own));
-    let claude = reach.claude_reach();
+    let claude = reach.claude_reach().unwrap();
     assert!(
         read_rule_covers(&claude.permission_deny, &root.join(OTHER)),
         "{claude:?}"
@@ -232,12 +253,13 @@ fn claude_with_a_grant_denies_each_other_run_by_its_literal_path() {
     assert!(
         !claude
             .permission_deny
-            .contains(&crate::core::vault_guard::claude_rule("Read", &root)),
+            .contains(&crate::core::vault_guard::claude_rule("Read", &root).unwrap()),
         "a deny of the whole root would hide the own run: {claude:?}"
     );
     // The sandbox closes the whole root and re-opens only the own run.
     assert!(reach
         .claude_sandbox_deny()
+        .unwrap()
         .contains(&root.display().to_string()));
     assert_eq!(claude.sandbox_allow_read, [own.display().to_string()]);
 }
@@ -253,7 +275,7 @@ fn a_launch_with_more_runs_than_the_rules_can_name_fails_closed() {
     }
     let reach = ArtifactsReach::new(root.clone(), &grant(&root.join(OWN)));
     assert_eq!(reach.own().len(), 1, "the grant itself is valid");
-    let claude = reach.claude_reach();
+    let claude = reach.claude_reach().unwrap();
     for run in [OWN, OTHER] {
         assert!(
             read_rule_covers(&claude.permission_deny, &root.join(run)),
@@ -274,7 +296,9 @@ fn at_the_cap_every_other_run_is_still_named() {
     for at in 0..MAX_SIBLING_RULES - 1 {
         std::fs::create_dir_all(root.join(format!("run-{at:04}"))).unwrap();
     }
-    let claude = ArtifactsReach::new(root.clone(), &grant(&root.join(OWN))).claude_reach();
+    let claude = ArtifactsReach::new(root.clone(), &grant(&root.join(OWN)))
+        .claude_reach()
+        .unwrap();
     assert!(!claude.sandbox_allow_read.is_empty());
     for at in 0..MAX_SIBLING_RULES - 1 {
         assert!(read_rule_covers(
@@ -291,15 +315,47 @@ fn at_the_cap_every_other_run_is_still_named() {
 fn a_launch_past_the_cap_withholds_its_grant_from_the_arguments_too() {
     let (_temp, root) = root_with_two_runs();
     let own = root.join(OWN);
-    let claude = ArtifactsReach::new(root.clone(), &grant(&own)).claude_reach();
+    let claude = ArtifactsReach::new(root.clone(), &grant(&own))
+        .claude_reach()
+        .unwrap();
     assert!(claude.withheld.is_empty(), "granted: {claude:?}");
 
     for at in 0..MAX_SIBLING_RULES + 20 {
         std::fs::create_dir_all(root.join(format!("run-{at:04}"))).unwrap();
     }
-    let claude = ArtifactsReach::new(root.clone(), &grant(&own)).claude_reach();
+    let claude = ArtifactsReach::new(root.clone(), &grant(&own))
+        .claude_reach()
+        .unwrap();
     assert_eq!(claude.withheld, std::slice::from_ref(&own));
     assert!(claude.sandbox_allow_read.is_empty());
+}
+
+/// KT-2273 (R2, T2b) — a sibling run no rule spells as itself (`x[1]`) is never
+/// named: the root is denied whole and the grant withheld, which is stricter.
+#[test]
+fn a_sibling_no_rule_spells_denies_the_root_whole_and_withholds_the_grant() {
+    let (_temp, root) = root_with_two_runs();
+    let own = root.join(OWN);
+    std::fs::create_dir_all(root.join("x[1]")).unwrap();
+    let claude = ArtifactsReach::new(root.clone(), &grant(&own))
+        .claude_reach()
+        .unwrap();
+    assert_eq!(claude.withheld, std::slice::from_ref(&own));
+    assert!(claude.sandbox_allow_read.is_empty(), "{claude:?}");
+    assert!(
+        claude
+            .permission_deny
+            .contains(&crate::core::vault_guard::claude_rule("Read", &root).unwrap()),
+        "{claude:?}"
+    );
+    assert!(read_rule_covers(&claude.permission_deny, &own));
+    assert!(
+        !claude
+            .permission_deny
+            .iter()
+            .any(|rule| rule.contains("x[1]")),
+        "{claude:?}"
+    );
 }
 
 /// `vet_run_dir` looks at the path as given, under the root the production

@@ -13,7 +13,7 @@ export function LivePageDatasetUsageLine({ dataset, usage }: {
   dataset: Pick<LivePageDatasetView, 'updated_at'>;
   usage: LivePageDatasetUsage | undefined;
 }) {
-  const { locale, t } = useT();
+  const { locale, t, tp } = useT();
   const writers = usage?.writers.map(writer => writer.workflow_name).join(', ') ?? '';
   return (
     <span className="live-page-dataset-usage">
@@ -22,7 +22,7 @@ export function LivePageDatasetUsageLine({ dataset, usage }: {
         <>
           <span>{writers ? t('pages.dataset.writers', writers) : t('pages.dataset.noWriter')}</span>
           <span>{usage.html_referenced ? t('pages.dataset.htmlReferenced') : t('pages.dataset.htmlUnreferenced')}</span>
-          {usage.action_refs.length > 0 && <span>{t('pages.dataset.buttons', usage.action_refs.join(', '))}</span>}
+          {usage.action_refs.length > 0 && <span>{tp('pages.dataset.buttons', usage.action_refs.length)}</span>}
         </>
       )}
     </span>

@@ -966,7 +966,10 @@ fn api_error_code_strings_are_stable_snake_case() {
 }
 
 /// KT-2270 — every batch refusal code has its sentence in the interface's table
-/// (`CODED_REFUSALS`): the code union is not exported to TypeScript.
+/// (`CODED_REFUSALS`): the code union is not exported to TypeScript. So do the
+/// install, enrolment and local-or-token refusals of KT-2332/2334, and the commit
+/// identity and AI doc folder refusals of KT-2335, and the project create
+/// refusals of KT-2340 and the contact add refusals of KT-2370.
 #[test]
 fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
     // The table alone: a code named only in a comment has no sentence.
@@ -979,9 +982,26 @@ fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
         .split("=> \"")
         .skip(1)
         .filter_map(|arm| arm.split('"').next())
-        .filter(|code| code.starts_with("batch_"))
+        .filter(|code| {
+            code.starts_with("batch_")
+                || code.starts_with("contact_")
+                || code.starts_with("commit_")
+                || code.starts_with("docs_dir_")
+                || code.starts_with("project_")
+                || code.starts_with("bootstrap_agent_")
+                || [
+                    "agent_prerequisite_missing",
+                    "admin_secret_missing",
+                    "admin_secret_wrong",
+                    "local_or_token_required",
+                    "sub_workflow_foreach_needs_worktree",
+                    "sub_workflow_foreach_needs_project",
+                    "sub_workflow_child_disabled",
+                ]
+                .contains(code)
+        })
         .collect();
-    assert!(codes.len() >= 9, "{codes:?}");
+    assert!(codes.len() >= 37, "{codes:?}");
     for code in codes {
         assert!(
             table.contains(&format!("\n  {code}: ")),
@@ -1154,6 +1174,8 @@ fn a_step_output_is_capped_to_its_head_and_tail() {
     let mut results = vec![StepResult {
         output: output.clone(),
         output_bytes: None,
+        output_truncated: None,
+        output_preview: None,
         ..serde_json::from_value(serde_json::json!({
             "step_name": "s", "status": "Success", "output": "", "duration_ms": 1
         }))

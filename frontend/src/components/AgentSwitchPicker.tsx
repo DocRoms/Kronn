@@ -10,6 +10,7 @@ import {
   type ResolvedCatalogTier,
 } from '../lib/modelCatalogSelection';
 import { useModelCatalogSnapshot } from '../hooks/useModelCatalogSnapshot';
+import { appBarBottom } from '../hooks/useAppBarHeight';
 import { entryReasonText, serverReasonText } from '../lib/serverReason';
 import { isFreeModel } from '../lib/freeModel';
 import { useT } from '../lib/I18nContext';
@@ -28,7 +29,7 @@ import {
 } from '../lib/constants';
 import { agentTransport, type AgentTransport } from '../lib/shadowMerge';
 import {
-  availabilityBlocks, rowAvailability, sameAvailability, sharedTierState, tierAvailability, tierChoiceState,
+  availabilityBlocks, cliMissingState, rowAvailability, sameAvailability, sharedTierState, tierAvailability, tierChoiceState,
   type AgentAvailability, type AgentAvailabilityState,
 } from '../lib/agentAvailability';
 import { SearchField } from './ui/SearchField';
@@ -593,6 +594,8 @@ function usePopoverKeys(
 const POPOVER_GAP = 4;
 /** The popover never comes closer to the window's edge (`--kr-space-2`). */
 const VIEWPORT_PADDING = 8;
+/** KT-2327 — about fifteen rows: a longer list scrolls, so its search field stays near the trigger. */
+const POPOVER_MAX_HEIGHT = 480;
 
 /**
  * Open state, fixed position under (or above) the trigger, outside click and Escape.
@@ -601,6 +604,8 @@ const VIEWPORT_PADDING = 8;
  * and again whenever `layoutKey` changes (search, catalogue load), when it
  * resizes and when the window does: it stays inside the window and never
  * covers its trigger. Opened above, its bottom is anchored to the trigger.
+ * KT-2327 — it is at most `POPOVER_MAX_HEIGHT` tall, and its top stays
+ * under the app's top bar.
  */
 function usePopover(layoutKey: unknown, busy = false) {
   const [open, setOpen] = useState(false);
@@ -618,16 +623,20 @@ function usePopover(layoutKey: unknown, busy = false) {
     const box = popover.getBoundingClientRect();
     // Its height without the cap it may already carry: the list's hidden overflow added back.
     const results = popover.querySelector<HTMLElement>('.kr-agent-switch-results');
-    const naturalHeight = box.height + (results ? Math.max(0, results.scrollHeight - results.clientHeight) : 0);
+    const naturalHeight = Math.min(POPOVER_MAX_HEIGHT,
+      box.height + (results ? Math.max(0, results.scrollHeight - results.clientHeight) : 0));
     const width = Math.min(box.width, viewportWidth - 2 * VIEWPORT_PADDING);
+    // KT-2327 — opened under the app's top bar, it never climbs over that bar.
+    const bar = appBarBottom();
+    const ceiling = trigger.top >= bar ? bar : 0;
     const roomBelow = viewportHeight - trigger.bottom - POPOVER_GAP - VIEWPORT_PADDING;
-    const roomAbove = trigger.top - POPOVER_GAP - VIEWPORT_PADDING;
+    const roomAbove = trigger.top - POPOVER_GAP - VIEWPORT_PADDING - ceiling;
     const below = naturalHeight <= roomBelow || roomBelow >= roomAbove;
     const left = Math.max(VIEWPORT_PADDING, Math.min(trigger.left, viewportWidth - width - VIEWPORT_PADDING));
     popover.style.left = `${Math.round(left)}px`;
     popover.style.top = below ? `${Math.round(trigger.bottom + POPOVER_GAP)}px` : '';
     popover.style.bottom = below ? '' : `${Math.round(viewportHeight - trigger.top + POPOVER_GAP)}px`;
-    popover.style.maxHeight = `${Math.max(0, Math.floor(below ? roomBelow : roomAbove))}px`;
+    popover.style.maxHeight = `${Math.max(0, Math.floor(Math.min(POPOVER_MAX_HEIGHT, below ? roomBelow : roomAbove)))}px`;
     popover.dataset.placement = below ? 'below' : 'above';
   }, []);
 
@@ -834,6 +843,11 @@ function AgentModelList({
   const typed = query.trim();
   const searching = typed.length > 0;
   const hits = (terms: readonly (string | null | undefined)[]) => matchesCatalogSearch(typed, [...terms]);
+  const viewOf = (target: AgentSwitchTarget) => catalog?.targets.find(candidate =>
+    candidate.runtime_target_id === modelRuntimeTargetId(target.agent, target.connectionId));
+  // KT-2327 — the caller's state, or the catalogue's when the agent's CLI cannot start: then every row of it is blocked.
+  const stateOf = (target: AgentSwitchTarget) =>
+    rowAvailability(availability(target), cliMissingState(viewOf(target), defaultTargetLabel(target), t));
 
   const groups = targets.map(target => {
     const key = targetKey(target);
@@ -915,8 +929,7 @@ function AgentModelList({
           ? t(`modelCatalog.reason.${entry.unavailable_reason}`) : '');
       if (reason) return reason;
     }
-    const view = catalog?.targets.find(candidate =>
-      candidate.runtime_target_id === modelRuntimeTargetId(group.target.agent, group.target.connectionId));
+    const view = viewOf(group.target);
     return serverReasonText(t, view && {
       detail: view.last_error_detail, code: view.last_error_code, reason: view.last_error_reason,
     });
@@ -942,13 +955,13 @@ function AgentModelList({
       )}
     </span>
     {blockedReason(group, badge) && (
-      <span className="kr-agent-switch-reason" data-testid="agent-switch-reason">{blockedReason(group, badge)}</span>
+      <span className="kr-agent-switch-reason" data-testid="agent-switch-reason" title={badge?.raw}>{blockedReason(group, badge)}</span>
     )}
   </>);
 
   /** « Identifiant absent du catalogue ? Utiliser « q » avec <agent> », at the end of the list. */
   const freeRow = (group: Group) => {
-    const blocked = availabilityBlocks(availability(group.target));
+    const blocked = availabilityBlocks(stateOf(group.target));
     const text = t('agentPicker.freeModel', typed, group.label);
     return (
       <span className="kr-agent-switch-free-block">
@@ -970,7 +983,7 @@ function AgentModelList({
   };
 
   const renderGroup = (group: Group) => {
-    const own = availability(group.target);
+    const own = stateOf(group.target);
     const blocked = availabilityBlocks(own);
     const realTiers = group.allModes.flatMap(mode => mode.tier === null ? [] : [mode.tier]);
     const shared = sharedTierState(realTiers.map(tier => tierChoiceState(resolve(group.target, tier), t)));
@@ -1132,7 +1145,7 @@ function AgentModelList({
 
   const renderRecent = ({ entry, target }: typeof recentRows[number]) => {
     const label = defaultTargetLabel(target);
-    const blocked = availabilityBlocks(availability(target));
+    const blocked = availabilityBlocks(stateOf(target));
     const tier = entry.model ? undefined : entry.tier ?? null;
     const group = groups.find(candidate => candidate.key === targetKey(target));
     // KT-2013 — the row of the same choice in its group: its mode, else the

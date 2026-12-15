@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, FolderGit2, Loader2, Play, R
 import { ThreadCard } from './ui/ThreadCard';
 import { discussionActions as discussionActionsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
+import { agentsRefusalText, configRefusalText } from '../lib/agentLaunch';
 import { WorkflowScopeSummary } from './WorkflowScope';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import type { DiscussionAction, DiscussionActionValue, LivePageAction, PromptVariable, StepAgentOverride } from '../types/generated';
@@ -14,6 +15,8 @@ import { RunOutcomePanel } from './RunOutcomePanel';
 import { PendingActivationNotice } from './QuickExecActivation';
 import { usePendingActivations } from '../hooks/usePendingActivations';
 import { WorkflowStepAgents, type StepAgentChoices } from './WorkflowStepAgents';
+import { DisabledWorkflowsReview } from './workflows/DisabledWorkflowsReview';
+import { actionDiagnosticCode } from '../lib/actionDiagnostic';
 import './DiscussionActionCard.css';
 
 interface Props {
@@ -237,11 +240,16 @@ export function KronnActionCard<T extends KronnAction>({
     setError(null);
     try {
       const next = await operation();
-      // Back on an offer (a relaunch): the form restarts from its suggestions.
+      // KT-2324 — back on an offer (a retry after a failure): what the reader
+      // typed is kept, the other fields restart from their suggestions.
       if (next.state === 'proposed') {
-        touchedRef.current.clear();
-        setValues(initialValues(next, prefill));
-        setStepAgents({});
+        setValues(typed => {
+          const fresh = initialValues(next, prefill);
+          for (const name of Object.keys(fresh)) {
+            if (touchedRef.current.has(name) && name in typed) fresh[name] = typed[name];
+          }
+          return fresh;
+        });
       }
       update(next);
     } catch (cause) {
@@ -283,6 +291,7 @@ export function KronnActionCard<T extends KronnAction>({
   // A folded card mounts nothing that polls: the run is followed once opened.
   const open = proposed || expanded;
   const failed = current.state === 'failed' || current.state === 'preflight_failed';
+  const diagnosticCode = actionDiagnosticCode(current.diagnostic);
 
   return (
     <ThreadCard
@@ -350,7 +359,8 @@ export function KronnActionCard<T extends KronnAction>({
         disabled: missingRequired || stalePageSource,
         busy,
         testId: 'action-card-launch',
-      } : terminal && relaunch && current.state !== 'cancelled' ? {
+      // KT-2324 — only a failure is retried: after a success it would add a duplicate.
+      } : failed && relaunch ? {
         label: t('disc.action.relaunch'),
         icon: <RotateCcw />,
         onClick: () => void runOnce(() => relaunch(current)),
@@ -472,9 +482,18 @@ export function KronnActionCard<T extends KronnAction>({
         </p>
       )}
       {current.diagnostic && (
-        <p className="discussion-action-card__diagnostic" role="alert">
-          <AlertTriangle size={13} aria-hidden /> {current.diagnostic}
+        <p className="discussion-action-card__diagnostic" role="alert" data-testid="action-card-diagnostic">
+          <AlertTriangle size={13} aria-hidden />{' '}
+          {agentsRefusalText(t, current.diagnostic_code, current.diagnostic_params)
+            ?? configRefusalText(t, current.diagnostic_code, current.diagnostic_params)
+            ?? (diagnosticCode ? t(`disc.action.diagnostic.${diagnosticCode}`) : current.diagnostic)}
         </p>
+      )}
+      {diagnosticCode === 'workflow_disabled' && current.kind === 'workflow' && (
+        <DisabledWorkflowsReview
+          workflowIds={[current.target_id]}
+          banner={count => tp('disc.action.disabledWorkflows', count)}
+        />
       )}
       {error && <p className="discussion-action-card__diagnostic" role="alert">{error}</p>}
     </ThreadCard>

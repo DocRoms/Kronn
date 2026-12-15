@@ -78,6 +78,7 @@ function sourceOrigin(t: T, row: AgentAccessView) {
     case 'instance':
       return row.exception ? t('access.agent.origin.instanceException') : t('access.agent.origin.instance');
     default:
-      return t('access.agent.origin.default');
+      // KT-2335 — nothing set anywhere is the default access too: one wording before and after a change.
+      return t('access.agent.origin.instance');
   }
 }

@@ -1182,6 +1182,34 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "319_validations_trust_docker",
         include_str!("sql/319_validations_trust_docker.sql"),
     ),
+    (
+        "320_default_contents_page_revision",
+        include_str!("sql/320_default_contents_page_revision.sql"),
+    ),
+    (
+        "321_mcp_launch_approvals",
+        include_str!("sql/321_mcp_launch_approvals.sql"),
+    ),
+    (
+        "322_federated_message_origin",
+        include_str!("sql/322_federated_message_origin.sql"),
+    ),
+    (
+        "323_shared_discussion_host",
+        include_str!("sql/323_shared_discussion_host.sql"),
+    ),
+    (
+        "324_mcp_server_shipped",
+        include_str!("sql/324_mcp_server_shipped.sql"),
+    ),
+    (
+        "325_share_pending",
+        include_str!("sql/325_share_pending.sql"),
+    ),
+    (
+        "326_discussion_mcp_requests",
+        include_str!("sql/326_discussion_mcp_requests.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

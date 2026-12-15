@@ -122,3 +122,29 @@ describe('DiscussionSidebar — click contact to start chat', () => {
     expect(document.querySelector('.disc-contact-open')!.tagName).toBe('SPAN');
   });
 });
+
+// KT-2369 — a plain kronn: link beyond this machine is either not dialled or,
+// on the owner's opt-in, readable and forgeable: the contact says which.
+describe('DiscussionSidebar — how the link to a contact travels', () => {
+  it('warns on a plain link the owner allowed on the network', () => {
+    render(<DiscussionSidebar {...baseProps} contacts={[{ ...contact, transport: 'plain_allowed' }]} />);
+    const badge = document.querySelector('[data-testid="contact-insecure-c-romu"]');
+    expect(badge).not.toBeNull();
+    expect(badge).toHaveTextContent('contacts.transport.plainAllowed');
+    expect(badge).toHaveAttribute('title', 'contacts.transport.plainAllowedHint');
+    expect(document.body.textContent).toContain('contacts.transport.plainAllowedHint');
+  });
+
+  it('says a plain address on the network is not dialled, and what fixes it', () => {
+    render(<DiscussionSidebar {...baseProps} contacts={[{ ...contact, transport: 'plain_refused' }]} />);
+    expect(document.querySelector('[data-testid="contact-plain-refused-c-romu"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('contacts.transport.plainRefusedHint');
+    expect(document.querySelector('[data-testid="contact-insecure-c-romu"]')).toBeNull();
+  });
+
+  it('says nothing of a link TLS protects, or one on this machine', () => {
+    render(<DiscussionSidebar {...baseProps} contacts={[{ ...contact, transport: 'protected' }]} />);
+    expect(document.querySelector('[data-testid="contact-insecure-c-romu"]')).toBeNull();
+    expect(document.querySelector('[data-testid="contact-plain-refused-c-romu"]')).toBeNull();
+  });
+});

@@ -218,6 +218,17 @@ const PLAIN_COUNT_ALLOWLIST = [
   ['a constant of the code or the server (a limit, a minimum, a fixed window), never below 2', [
     'disc.mosaic.selection', 'projects.docker.lastLogLines', 'designSystem.demo.log.note', 'config.workers.managedRootsInvalid',
     'fallback.tooDeep', 'mcp.portability.passphrase', 'settings.recovery.tooShort', 'wf.guards.summaryDefaults',
+    'refusal.docsDirTooLong',
+  ]],
+  // KT-2340 — the scan limits of core/l0_scan.rs and api/security_scan.rs: 200 findings, 2 000
+  // addresses, 3 decoding layers, 64 JSON levels, 200 skill files, 2 000 folder entries.
+  ['a scan limit the backend sends as `max`, a constant of at least 3', [
+    'scan.reason.too_many_findings', 'scan.reason.too_many_addresses', 'scan.reason.encoding_too_deep',
+    'scan.reason.json_too_deep', 'scan.reason.too_many_files', 'scan.reason.too_many_entries',
+  ]],
+  // KT-2339 — PAUSE_AFTER_FAILED_RUNS in workflows/schedule_pause.rs, the runs the summary counts.
+  ['the failed runs before a schedule is paused, a constant 3', [
+    'wf.autoDisabled.summary.repeatedFailure',
   ]],
   ['a range ("between {0} and {1}", "{0} to {1}"): always plural', [
     'laneWarm.timeoutInvalid', 'laneWarm.validationCeilingHelp', 'laneWarm.validationCeilingInvalid', 'briefing.crossAudit.estimateTokens',

@@ -1435,6 +1435,68 @@ fn repo_with_origin(name: &str) -> (tempfile::TempDir, tempfile::TempDir, std::p
     (base, repo, remote)
 }
 
+/// KT-2280 — what a push prints about the remote (its url as git resolved it, a hook's
+/// lines) reaches the panel, and an agent through the PR's auto-push, line by line and
+/// without the remote's credentials.
+#[cfg(unix)] // runs a POSIX shell pre-push hook made executable through unix mode bits
+#[test]
+fn a_push_shows_its_lines_without_the_remotes_credentials() {
+    use std::os::unix::fs::PermissionsExt;
+    const SECRET: &str = "Fake5Kt2280Token6Value";
+    let repo = make_test_repo("push-masked");
+    repo_git(repo.path(), &["remote", "add", "origin", "mirror:r.git"]);
+    repo_git(
+        repo.path(),
+        &[
+            "config",
+            &format!("url.git://kronn:{SECRET}@127.0.0.1:1/.insteadOf"),
+            "mirror:",
+        ],
+    );
+    let pushed = run_git_push(repo.path(), &[]).unwrap();
+    assert!(
+        !pushed.success
+            && pushed.message.contains("unable to look up")
+            && !pushed.message.contains(SECRET),
+        "{}",
+        pushed.message
+    );
+
+    let base = tempfile::tempdir().unwrap();
+    let remote = base.path().join(format!("kronn:{SECRET}@x")).join("r.git");
+    repo_git(
+        base.path(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    repo_git(
+        repo.path(),
+        &["remote", "set-url", "origin", remote.to_str().unwrap()],
+    );
+    let hook = repo.path().join(".git/hooks/pre-push");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nprintf 'pushing to %s\\nrefused\\n' \"$2\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let pushed = run_git_push(repo.path(), &[]).unwrap();
+    let lines: Vec<&str> = pushed.message.lines().collect();
+    assert!(
+        !pushed.success
+            && lines.len() >= 3
+            && lines.contains(&"refused")
+            && lines[0].starts_with("pushing to")
+            && !pushed.message.contains(SECRET),
+        "{}",
+        pushed.message
+    );
+    let error = run_create_pr(repo.path(), "t", "b", "main", &[], None).unwrap_err();
+    assert!(
+        error.contains("Auto-push failed before PR creation") && !error.contains(SECRET),
+        "{error}"
+    );
+}
+
 /// KT-2084 — a push names its branch in full on both sides: a branch whose name git reads as
 /// a forced refspec, or resolves to another ref, moves no other branch of the remote.
 #[test]
@@ -1846,4 +1908,36 @@ fn a_fifo_read_by_a_terminal_command_is_stopped_at_kronns_bound() {
         "{:?}",
         outcome.map(|shown| shown.stderr)
     );
+}
+
+// ─── KT-2419 — a commit git refuses gives its reason ────────────────────
+
+#[test]
+fn a_commit_of_unchanged_files_is_refused_by_name_and_an_amend_still_rewords() {
+    let repo = make_test_repo("unchanged");
+    commit_file(repo.path(), "file.txt");
+    let refused =
+        run_git_commit(repo.path(), &["file.txt".into()], "again", false, false).unwrap_err();
+    assert!(
+        refused.contains("no change") && refused.contains("`file.txt`"),
+        "{refused}"
+    );
+    assert_eq!(head_commit(repo.path()).0, "test commit");
+    let reworded = run_git_commit(repo.path(), &["file.txt".into()], "reworded", true, false);
+    assert!(reworded.is_ok(), "{reworded:?}");
+    assert_eq!(head_commit(repo.path()).0, "reworded");
+}
+
+#[test]
+#[cfg(unix)] // the hook is made executable with chmod
+fn a_commit_git_refuses_without_a_word_reports_its_exit_code() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = make_test_repo("silent");
+    let hook = repo.path().join(".git/hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(repo.path().join("file.txt"), "content").unwrap();
+    let refused =
+        run_git_commit(repo.path(), &["file.txt".into()], "silent", false, false).unwrap_err();
+    assert!(refused.contains("exit code 1"), "{refused}");
 }

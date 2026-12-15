@@ -808,6 +808,8 @@ fn outcome(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -1396,10 +1398,11 @@ mod tests {
                 by_trust,
             )
         };
-        let (program, _) = super::super::exec_step::confined_for_level(&child(None), "cat", &args);
+        let (program, _) =
+            super::super::exec_step::confined_for_level(&child(None), "cat", &args).unwrap();
         assert_eq!(program, "cat", "a human-approved source is not wrapped");
         let (program, launch) =
-            super::super::exec_step::confined_for_level(&child(Some(true)), "cat", &args);
+            super::super::exec_step::confined_for_level(&child(Some(true)), "cat", &args).unwrap();
         assert_eq!(
             program,
             crate::core::task_worker_sandbox::Mechanism::of_host()

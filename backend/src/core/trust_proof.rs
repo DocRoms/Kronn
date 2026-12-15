@@ -415,6 +415,13 @@ pub fn is_enrolled(dir: &Path) -> Result<bool, ProofError> {
     Ok(read(dir)?.is_some_and(|r| r.confirmed))
 }
 
+/// Whether a step no code is asked for treats the instance as enrolled
+/// (KT-2355): a missing directory or an unreadable record counts as enrolled,
+/// so a failure never approves more.
+pub fn treat_as_enrolled(dir: Option<&Path>) -> bool {
+    dir.is_none_or(|dir| is_enrolled(dir).unwrap_or(true))
+}
+
 /// Issue a seed. The record stays unconfirmed until [`confirm_enrolment`]
 /// accepts a first code.
 ///

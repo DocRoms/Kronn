@@ -53,9 +53,6 @@ struct ScriptedAgent {
     /// A file the agent writes as soon as it is prompted (KT-1211: the write
     /// a stopped step leaves behind).
     writes: std::sync::Mutex<Option<(std::path::PathBuf, String)>>,
-    /// A directory the agent makes read-only right after its write: whatever
-    /// settles the target afterwards can neither put it back nor mark it.
-    locks: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 
 impl ScriptedAgent {
@@ -66,7 +63,6 @@ impl ScriptedAgent {
             cancels: AtomicUsize::new(0),
             shutdowns: AtomicUsize::new(0),
             writes: std::sync::Mutex::new(None),
-            locks: std::sync::Mutex::new(None),
         })
     }
 }
@@ -109,11 +105,6 @@ impl AcpTransport for ScriptedAgent {
     ) -> Result<(), AcpError> {
         if let Some((path, content)) = self.writes.lock().unwrap().clone() {
             std::fs::write(path, content).unwrap();
-        }
-        #[cfg(unix)]
-        if let Some(dir) = self.locks.lock().unwrap().clone() {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
         }
         self.prompts.fetch_add(1, Ordering::SeqCst);
         match self.turn {
@@ -390,13 +381,12 @@ fn first_step_done(body: &str) -> Value {
         .1
 }
 
-async fn until(what: &str, condition: impl Fn() -> bool) {
-    until_within(20, what, condition).await;
-}
+/// How long a wait gives one audit step to reach what it waits for: no scripted
+/// step comes near it, even on a loaded host, where 20 s were not enough (KT-2390).
+const STEP_BUDGET: Duration = Duration::from_secs(120);
 
-/// [`until`] with a budget for a step an interpreter starts on a loaded machine.
-async fn until_within(seconds: u64, what: &str, condition: impl Fn() -> bool) {
-    tokio::time::timeout(Duration::from_secs(seconds), async {
+async fn until(what: &str, condition: impl Fn() -> bool) {
+    tokio::time::timeout(STEP_BUDGET, async {
         while !condition() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -522,7 +512,7 @@ async fn a_stop_mid_write_puts_the_target_back(pipeline: Pipeline) {
         axum::extract::Path("proj-half".to_string()),
     )
     .await;
-    tokio::time::timeout(Duration::from_secs(10), run)
+    tokio::time::timeout(STEP_BUDGET, run)
         .await
         .unwrap_or_else(|_| panic!("{pipeline:?}: the stopped audit never ended"))
         .unwrap();
@@ -565,17 +555,23 @@ async fn a_stop_mid_write_of_a_partial_audit_step_puts_its_target_back() {
     a_stop_mid_write_puts_the_target_back(Pipeline::Partial).await;
 }
 
-/// The directory a test made read-only, writable again when it ends (so the
-/// temp project can be removed even when an assertion panics).
+/// From now on, each guarded call under `dir` holds a folder emptied and removed
+/// under it (its entries move to a new `dir`): nothing is created there, by root either.
 #[cfg(unix)]
-struct Unlock(std::path::PathBuf);
-
-#[cfg(unix)]
-impl Drop for Unlock {
-    fn drop(&mut self) {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
-    }
+fn strand(dir: &Path) {
+    crate::core::fs_guard::swap_probe::arm_hook(dir, 0, |held| {
+        let mut gone = held.as_os_str().to_owned();
+        gone.push(".gone");
+        let gone = std::path::PathBuf::from(gone);
+        std::fs::rename(held, &gone).unwrap();
+        std::fs::create_dir(held).unwrap();
+        for entry in std::fs::read_dir(&gone).unwrap() {
+            let name = entry.unwrap().file_name();
+            std::fs::rename(gone.join(&name), held.join(&name)).unwrap();
+        }
+        std::fs::remove_dir(&gone).unwrap();
+        strand(held);
+    });
 }
 
 /// The chain target a pipeline's first step writes.
@@ -605,7 +601,7 @@ fn first_target(pipeline: Pipeline) -> &'static str {
 async fn until_observed(state: &AppState, project: &str, step_index: u32, expected: &str) {
     let want = crate::api::audit::step_guard::fingerprint(Some(expected));
     let run_id = latest_run(state, project).await.id;
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(STEP_BUDGET, async {
         loop {
             let run_id = run_id.clone();
             let seen = state
@@ -626,10 +622,10 @@ async fn until_observed(state: &AppState, project: &str, step_index: u32, expect
     .expect("the audit never recorded what the agent wrote");
 }
 
-/// KT-1211 — the restore AND the partial marker both fail (the directory
-/// became read-only): the step is never recorded as `restored`, and accepting
-/// it asks for an override. This is the guard against the pipeline forcing
-/// `restored` onto a target that is in an unknown state.
+/// KT-1211 — the restore AND the partial marker both fail (the target's folder
+/// is removed under each call, KT-2391): the step is never recorded as
+/// `restored`, and accepting it asks for an override. This is the guard against
+/// the pipeline forcing `restored` onto a target that is in an unknown state.
 #[cfg(unix)]
 async fn a_stop_that_cannot_settle_the_target_is_not_recorded_as_restored(pipeline: Pipeline) {
     let state = new_state();
@@ -643,8 +639,6 @@ async fn a_stop_that_cannot_settle_the_target_is_not_recorded_as_restored(pipeli
 
     let agent = ScriptedAgent::new(Turn::Hang);
     *agent.writes.lock().unwrap() = Some((path.clone(), "# Half writ".to_string()));
-    *agent.locks.lock().unwrap() = Some(dir.clone());
-    let _unlock = Unlock(dir.clone());
     let _route = route(project.path(), &agent);
     add_project(&state, "proj-stuck", project.path()).await;
     let run = launch(&state, pipeline, "proj-stuck", AgentType::OpenCode);
@@ -652,16 +646,21 @@ async fn a_stop_that_cannot_settle_the_target_is_not_recorded_as_restored(pipeli
         agent.prompts.load(Ordering::SeqCst) > 0
     })
     .await;
+    strand(&dir);
 
     let response = crate::api::audit::full::cancel_audit(
         axum::extract::State(state.clone()),
         axum::extract::Path("proj-stuck".to_string()),
     )
     .await;
-    tokio::time::timeout(Duration::from_secs(10), run)
+    tokio::time::timeout(STEP_BUDGET, run)
         .await
         .unwrap_or_else(|_| panic!("{pipeline:?}: the stopped audit never ended"))
         .unwrap();
+    assert!(
+        crate::core::fs_guard::swap_probe::fired(),
+        "{pipeline:?}: no guarded call met the removed folder"
+    );
     assert!(response.0.success, "{pipeline:?}: {:?}", response.0.error);
 
     // Nothing could be put back: the half document is still there.
@@ -713,13 +712,13 @@ async fn a_stop_that_cannot_settle_the_target_is_not_recorded_as_restored(pipeli
     );
 }
 
-#[cfg(unix)] // makes the target directory read-only with chmod 0o555; Windows has no POSIX mode bits
+#[cfg(unix)] // the fs_guard swap probe is unix-only
 #[tokio::test]
 async fn a_stop_that_cannot_settle_a_full_audit_target_is_not_recorded_as_restored() {
     a_stop_that_cannot_settle_the_target_is_not_recorded_as_restored(Pipeline::Full).await;
 }
 
-#[cfg(unix)] // makes the target directory read-only with chmod 0o555; Windows has no POSIX mode bits
+#[cfg(unix)] // the fs_guard swap probe is unix-only
 #[tokio::test]
 async fn a_stop_that_cannot_settle_a_partial_audit_target_is_not_recorded_as_restored() {
     a_stop_that_cannot_settle_the_target_is_not_recorded_as_restored(Pipeline::Partial).await;
@@ -1193,16 +1192,26 @@ impl Drop for ScriptedDirectClaude {
 /// KT-1211 (M5) — a step run by a direct CLI agent records the agent's process
 /// group and start stamp on the run while it works (so a boot after a crash can
 /// kill it), and clears them once it is reaped. Both pipelines.
+///
+/// KT-2378 — the group is the agent's own, and a cancel signals it by kill(2):
+/// a `kill` program first on `PATH` is never run (procps-ng 4.0 turned
+/// `kill -9 -10313` into `kill(-1)` and killed every process).
 #[cfg(unix)]
 async fn a_direct_cli_step_records_and_clears_its_process_group(pipeline: Pipeline) {
     let bin = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
-    let script = bin.path().join("claude");
-    std::fs::write(&script, "#!/bin/sh\nexec sleep 60\n").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::core::test_mode::write_executable(
+        &bin.path().join("claude"),
+        "#!/bin/sh\nexec sleep 60\n",
+    );
+    let ran_kill = bin.path().join("kill-ran");
+    crate::core::test_mode::write_executable(
+        &bin.path().join("kill"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n",
+            ran_kill.display()
+        ),
+    );
     let _environment = ScriptedDirectClaude::install(bin.path());
     let state = new_state();
     add_project(&state, "proj-pgid", project.path()).await;
@@ -1228,6 +1237,12 @@ async fn a_direct_cli_step_records_and_clears_its_process_group(pipeline: Pipeli
     );
     let (run_id, pgid, stamp) = found.remove(0);
     assert!(pgid > 1, "{pipeline:?}");
+    // SAFETY: getpgrp(2) only reads this process's group.
+    let own_group = i64::from(unsafe { libc::getpgrp() });
+    assert_ne!(
+        pgid, own_group,
+        "{pipeline:?}: the agent leads a group of its own"
+    );
     assert!(
         stamp.is_some() && stamp == crate::core::agent_orphans::start_stamp(pgid as u32),
         "{pipeline:?}: the leader's start stamp is the live process's: {stamp:?}"
@@ -1239,9 +1254,18 @@ async fn a_direct_cli_step_records_and_clears_its_process_group(pipeline: Pipeli
         axum::extract::Path("proj-pgid".to_string()),
     )
     .await;
+    assert!(
+        !ran_kill.exists(),
+        "{pipeline:?}: the cancel ran a `kill` program: {:?}",
+        std::fs::read_to_string(&ran_kill)
+    );
     let _ = tokio::time::timeout(Duration::from_secs(15), run)
         .await
         .expect("the audit ends");
+    assert!(
+        !crate::agents::runner::group_has_processes(pgid as i32),
+        "{pipeline:?}: the agent's group is gone"
+    );
     assert!(
         recorded().await.unwrap().is_empty(),
         "{pipeline:?}: a reaped agent leaves nothing for boot to kill"
@@ -1556,7 +1580,7 @@ async fn a_stopped_step_records_the_tokens_and_cost_it_consumed(pipeline: Pipeli
     )
     .await;
     assert!(response.0.success, "{pipeline:?}: {:?}", response.0.error);
-    let body = tokio::time::timeout(Duration::from_secs(10), run)
+    let body = tokio::time::timeout(STEP_BUDGET, run)
         .await
         .unwrap_or_else(|_| panic!("{pipeline:?}: the stopped audit never ended"))
         .unwrap();
@@ -1643,7 +1667,7 @@ async fn a_tool_chain_without_text_shows_progress_and_stops(pipeline: Pipeline) 
     )
     .await;
     assert!(response.0.success, "{pipeline:?}: {:?}", response.0.error);
-    let body = tokio::time::timeout(Duration::from_secs(10), run)
+    let body = tokio::time::timeout(STEP_BUDGET, run)
         .await
         .unwrap_or_else(|_| panic!("{pipeline:?}: the stopped audit never ended"))
         .unwrap();
@@ -1831,7 +1855,7 @@ async fn a_boot_stops_the_tagged_agent_a_dead_backend_left_writing(pipeline: Pip
     add_project(&state, "proj-tag", project.path()).await;
     let run = launch(&state, pipeline, "proj-tag", AgentType::ClaudeCode);
 
-    until_within(90, "the agent to report its tag", || {
+    until("the agent to report its tag", || {
         std::fs::read_to_string(&tag_file).is_ok_and(|tag| !tag.is_empty())
     })
     .await;
@@ -1841,7 +1865,7 @@ async fn a_boot_stops_the_tagged_agent_a_dead_backend_left_writing(pipeline: Pip
         crate::core::dispatch_reaper::audit_run_tag(&run_id),
         "{pipeline:?}: the agent's environment names its run"
     );
-    until_within(90, "the agent's descendant to be writing", || {
+    until("the agent's descendant to be writing", || {
         std::fs::metadata(&canary).is_ok_and(|meta| meta.len() > 0)
     })
     .await;

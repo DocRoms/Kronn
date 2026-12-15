@@ -1,0 +1,147 @@
+/* KT-2355 — a launch waiting for a human's approval, and what it runs. */
+.kr-launch-approval {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--kr-sp-3);
+  padding: var(--kr-sp-4);
+  font-size: var(--kr-fs-md);
+  color: var(--kr-text-secondary);
+  background: rgba(var(--kr-warning-rgb), 0.08);
+  border: 1px solid rgba(var(--kr-warning-rgb), 0.35);
+  border-radius: var(--kr-r-md);
+}
+
+.kr-launch-approval > svg {
+  flex: 0 0 auto;
+  color: var(--kr-warning);
+  margin-top: 2px;
+}
+
+.kr-launch-approval > div {
+  min-width: 0;
+}
+
+.kr-launch-approval strong {
+  display: block;
+  color: var(--kr-warning);
+}
+
+.kr-launch-approval p {
+  margin: var(--kr-sp-2) 0 0;
+}
+
+/* KT-2355 — an env no program can receive: an error, not a wait. */
+.kr-env-invalid {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--kr-sp-3);
+  padding: var(--kr-sp-4);
+  font-size: var(--kr-fs-md);
+  color: var(--kr-text-secondary);
+  background: rgba(var(--kr-danger-rgb), 0.08);
+  border: 1px solid rgba(var(--kr-danger-rgb), 0.35);
+  border-radius: var(--kr-r-md);
+}
+
+.kr-env-invalid > svg {
+  flex: 0 0 auto;
+  color: var(--kr-danger);
+  margin-top: 2px;
+}
+
+.kr-env-invalid > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kr-env-invalid strong {
+  display: block;
+  color: var(--kr-danger);
+}
+
+.kr-env-invalid p {
+  margin: var(--kr-sp-2) 0 0;
+}
+
+/* One label column for every row, so the values line up. */
+.kr-launch-review {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--kr-sp-2) var(--kr-sp-4);
+  margin: var(--kr-sp-3) 0;
+  font-size: var(--kr-fs-xs);
+}
+
+.kr-launch-approval .kr-launch-review {
+  margin-bottom: 0;
+}
+
+.kr-launch-review div {
+  display: contents;
+}
+
+.kr-launch-review dt {
+  color: var(--kr-text-faint);
+}
+
+.kr-launch-review dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--kr-font-mono);
+  color: var(--kr-text-primary);
+}
+
+/* One env entry per line; a hidden value reads apart from its key. */
+.kr-launch-review-env {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kr-launch-review-env li {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--kr-sp-2);
+}
+
+.kr-launch-review-env em {
+  font-family: var(--kr-font-sans);
+  color: var(--kr-text-faint);
+}
+
+/* The reason a disabled « Tester » gives, right under that button. */
+.kr-test-action {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--kr-sp-1);
+  max-width: 100%;
+}
+
+.kr-test-blocked {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-1);
+  font-size: var(--kr-fs-xs);
+  line-height: 1.3;
+  color: var(--kr-warning);
+  text-align: end;
+}
+
+.kr-test-blocked > svg {
+  flex: 0 0 auto;
+}
+
+.kr-launch-review-hidden {
+  margin: var(--kr-sp-2) 0 0;
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-secondary);
+}
+
+/* A narrow screen gives the values the whole width, each under its label. */
+@media (max-width: 639px) {
+  .kr-launch-review {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--kr-sp-1);
+  }
+}

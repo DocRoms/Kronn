@@ -16,11 +16,13 @@ import type { CollectionRowMarker, CollectionRowModel } from './CollectionRow';
 import type { CollectionSection, CollectionSectionTool } from './CollectionSection';
 import type { MenuItem } from './ui/Menu';
 import { useConfirm } from './ui/useConfirm';
-import type { Discussion, Project, Contact, BatchRunSummary, ExecutionDiscussionLink, RunStatus } from '../types/generated';
+import type { Discussion, Project, Contact, BatchRunSummary, ExecutionDiscussionLink, FormerRooms, RunStatus } from '../types/generated';
 import type { MessageSearchHit } from '../types/generated';
 import { assistantConversations as assistantConversationsApi, projects as projectsApi } from '../lib/api';
-import { getProjectGroup, isBootstrapDisc, isBriefingDisc, isHiddenPath, isValidationDisc } from '../lib/constants';
+import { getProjectGroup, isBootstrapDisc, isBriefingDisc, isHiddenPath, isValidationDisc, SMART_SECTIONS_MIN_ITEMS } from '../lib/constants';
 import { gravatarUrl } from '../lib/gravatar';
+import type { ListedContact } from '../lib/contactTransport';
+import { isLocalizedRefusal, localizedRefusal, refusalMessage } from '../lib/userError';
 import { discussionMosaicUrl, MAX_MOSAIC_DISCUSSIONS } from '../lib/discussion-mosaic-navigation';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { discussionAgentModel } from '../lib/agentModelResolution';
@@ -51,7 +53,7 @@ export interface DiscussionSidebarProps {
    * once under their principal room; missing parents stay ordinary rows. */
   executionLinks?: ExecutionDiscussionLink[];
   lastSeenMsgCount: Record<string, number>;
-  contacts: Contact[];
+  contacts: ListedContact[];
   contactsOnline: Record<string, boolean>;
   wsConnected: boolean;
   isMobile: boolean;
@@ -78,6 +80,11 @@ export interface DiscussionSidebarProps {
    *  contact only (it cannot pair anybody else). Optional — the action is
    *  hidden when absent. */
   onContactRepair?: (contactId: string) => Promise<string>;
+  /** KT-2370 — the discussions a deleted contact was a member of, offered to
+   *  the contact paired again under its invite code. */
+  formerRooms?: FormerRooms[];
+  /** Offer `contact` its former discussions back (a share: it asks the code). */
+  onGiveBack?: (contact: Contact) => void;
   /** Unified "join by code": resolves a kr-join token local OR cross-instance
    *  (mirrors the disc back over WS) and opens it. Rejects with a message on
    *  failure (expired / not found). Optional — the button is hidden when absent. */
@@ -162,6 +169,7 @@ const EMPTY_MODELS: Record<string, AgentIdentityModel> = {};
 const EMPTY_FLAGS: Record<string, boolean> = {};
 const EMPTY_LINKS: ExecutionDiscussionLink[] = [];
 const EMPTY_SUMMARIES: BatchRunSummary[] = [];
+const EMPTY_FORMER_ROOMS: FormerRooms[] = [];
 /** KT-2270 — a batch run in one of these is not over, even with no child live this instant. */
 const RUN_NOT_OVER: ReadonlySet<RunStatus> = new Set<RunStatus>(['Pending', 'Running', 'WaitingApproval', 'WaitingQuota']);
 const NO_OP = () => {};
@@ -212,6 +220,8 @@ export function DiscussionSidebar({
   onStopDiscussion,
   onContactAdd,
   onContactRepair,
+  formerRooms = EMPTY_FORMER_ROOMS,
+  onGiveBack,
   onJoinByCode,
   onStartChat,
   onContactDelete,
@@ -240,6 +250,7 @@ export function DiscussionSidebar({
   // KT-1894 — typing filters the rows by title; Enter also runs the bounded
   // backend search over the messages, for the query it was pressed on.
   const [discSearchFilter, setDiscSearchFilter] = useState('');
+  const [executionFolds, setExecutionFolds] = useState(new Map<string, { reveal?: string; collapsed: boolean }>());
   const [messageQuery, setMessageQuery] = useState<string | null>(null);
   const discQuery = discSearchFilter.trim().toLocaleLowerCase();
   const searching = discQuery !== '';
@@ -262,6 +273,8 @@ export function DiscussionSidebar({
   // Pairing codes issued for contacts being re-paired, by contact id.
   const [repairCodes, setRepairCodes] = useState<Record<string, string>>({});
   const [addContactCode, setAddContactCode] = useState('');
+  // KT-2372 — a pairing asks the other Kronn: the button says it is at work.
+  const [addingContact, setAddingContact] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [joinCode, setJoinCode] = useState('');
   const [joining, setJoining] = useState(false);
@@ -418,16 +431,20 @@ export function DiscussionSidebar({
     if (addContactInFlightRef.current) return;
     if (!addContactCode.trim()) return;
     addContactInFlightRef.current = true;
+    setAddingContact(true);
     try {
       await onContactAdd(addContactCode.trim());
       setAddContactCode('');
       setShowAddContact(false);
     } catch (error) {
-      // The backend says why (bare invite code, peer unreachable, already paired…).
-      const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
-      toast(`${t('contacts.addError')}${reason}`, 'error');
+      // KT-2370 — a known refusal is worded here, with what to do; any other
+      // keeps the backend's words after a localized lead.
+      toast(isLocalizedRefusal(error)
+        ? localizedRefusal(error, t, tp, lang)
+        : `${t('contacts.addError')}: ${refusalMessage(error)}`, 'error');
     } finally {
       addContactInFlightRef.current = false;
+      setAddingContact(false);
     }
   };
 
@@ -454,7 +471,11 @@ export function DiscussionSidebar({
       setJoinCode('');
       setShowJoin(false);
     } catch (e) {
-      toast((e as Error)?.message || t('contacts.joinError'), 'error');
+      // KT-2369 — a known refusal (the host did not share the room) is worded
+      // here, with what to do.
+      toast(isLocalizedRefusal(e)
+        ? localizedRefusal(e, t, tp, lang)
+        : (e as Error)?.message || t('contacts.joinError'), 'error');
     } finally {
       setJoining(false);
       joinInFlightRef.current = false;
@@ -512,7 +533,11 @@ export function DiscussionSidebar({
   const row = useMemo<CollectionRowModel<Discussion>>(() => {
     const agentNameOf = (disc: Discussion) => agentLabels[disc.id] ?? disc.agent;
     const agentModelOf = (disc: Discussion) => agentModels[disc.id] ?? discussionAgentModel(disc);
-    const agentTextOf = (disc: Discussion) => agentIdentityText({ name: agentNameOf(disc), model: agentModelOf(disc) }, tUi);
+    // KT-2371 — a room whose native agent is off (the list's `no_agent`) names none.
+    const noAgentOf = (disc: Discussion) => (disc as Discussion & { no_agent?: boolean }).no_agent === true;
+    const agentTextOf = (disc: Discussion) => (noAgentOf(disc)
+      ? t('disc.sidebar.noAgent')
+      : agentIdentityText({ name: agentNameOf(disc), model: agentModelOf(disc) }, tUi));
     return {
       getAccessibleLabel: disc => `${disc.title} — ${tp('disc.row.messageCount', unseenBasis(disc))}, ${agentTextOf(disc)}`,
       getTitleHint: disc => t('disc.titleHoverTooltip', disc.title, disc.id),
@@ -529,7 +554,7 @@ export function DiscussionSidebar({
       getBadges: (disc, state) => {
         const unseen = unseenBasis(disc) - (lastSeenMsgCount[disc.id] ?? 0);
         return unseen > 0 && !state.selected
-          ? [{ id: 'unread', text: String(unseen), label: tp('disc.row.unread', unseen), testId: 'disc-unread-badge' }]
+          ? [{ id: 'unread', kind: 'count', text: String(unseen), label: tp('disc.row.unread', unseen), testId: 'disc-unread-badge' }]
           : [];
       },
       getMeta: (disc, state) => {
@@ -540,6 +565,7 @@ export function DiscussionSidebar({
           agentName={agentNameOf(disc)}
           agentModel={agentModelOf(disc)}
           agentText={agentTextOf(disc)}
+          noAgent={noAgentOf(disc)}
           contextLabel={state.sectionId && SHORTCUT_SECTIONS.has(state.sectionId)
             ? (disc.project_id ? projectNameById.get(disc.project_id) : t('disc.noProject'))
             : undefined}
@@ -605,15 +631,42 @@ export function DiscussionSidebar({
   }, [isMobile, onClose, onCollapse]);
 
   // ─── Sections ─────────────────────────────────────────────────────────
-  const execChildrenSection = (disc: Discussion): CollectionSection<Discussion> | null => {
-    const children = (executionChildrenByParent.get(disc.id) ?? [])
-      .map(link => discussionById.get(link.sub_discussion_id))
-      .filter((child): child is Discussion => !!child && matchesFilters(child));
-    if (children.length === 0) return null;
-    // The fold appears past one child only: hiding a single execution behind
-    // a click trades one annoyance for another. Open by default.
+  const containsSelection = (disc: Discussion) => disc.id === activeId
+    || !!executionChildrenByParent.get(disc.id)?.some(link => link.sub_discussion_id === activeId);
+  // A new selection, deep link or live run can reveal a group. Its chevron
+  // still works while that same target remains selected.
+  const executionFold = (id: string, reveal?: string) => {
+    const fold = executionFolds.get(id);
+    const collapsed = !searching && (fold && fold.reveal === reveal ? fold.collapsed : !reveal);
     return {
-      id: `${EXEC_CHILDREN_PREFIX}${disc.id}`,
+      collapsed,
+      onToggle: () => setExecutionFolds(prev => new Map(prev).set(id, { reveal, collapsed: !collapsed })),
+    };
+  };
+  const visibleChildren = (disc: Discussion) => (executionChildrenByParent.get(disc.id) ?? [])
+    .map(link => discussionById.get(link.sub_discussion_id))
+    .filter((child): child is Discussion => !!child && matchesFilters(child));
+  const live = (disc: Discussion) => isRunningDisc(disc) || isQueuedDisc(disc);
+  const revealTarget = (rows: Discussion[]) => rows.find(containsSelection)?.id
+    ?? rows.find(disc => live(disc) || visibleChildren(disc).some(live))?.id;
+  const branchCounts = (rows: Discussion[]) => {
+    const delegated = rows.reduce((total, row) => total + visibleChildren(row).length, 0);
+    const breakdown = delegated > 0
+      ? `${tp('disc.batchCampaignStats.n1', rows.length)} · ${t('orch.sidebar.executions')} (${delegated})`
+      : undefined;
+    return { count: rows.length + delegated, countLabel: breakdown, hint: breakdown };
+  };
+  const execChildrenSection = (disc: Discussion): CollectionSection<Discussion> | null => {
+    const children = visibleChildren(disc);
+    if (children.length === 0) return null;
+    const id = `${EXEC_CHILDREN_PREFIX}${disc.id}`;
+    const finished = children.length > 1 && children.every(child => {
+      const status = execLinkByChildId.get(child.id)?.status;
+      return (status === 'Done' || status === 'Cancelled') && !isRunningDisc(child) && !isQueuedDisc(child);
+    });
+    return {
+      id,
+      ...(finished ? executionFold(id, children.find(containsSelection)?.id) : {}),
       label: t('orch.sidebar.executions'),
       icon: <ListChecks size={12} />,
       collapsible: children.length > 1,
@@ -645,7 +698,7 @@ export function DiscussionSidebar({
         const done = discs.filter(d => !isRunningDisc(d) && !isQueuedDisc(d) && d.message_count >= 2).length;
         const running = discs.filter(d => !!sendingMap[d.id]).length;
         const queued = discs.filter(isQueuedDisc).length;
-        return { runId, discs, anySending, total: discs.length, done, running, queued };
+        return { runId, discs, reveal: revealTarget(discs), anySending, total: discs.length, done, running, queued };
       })
       .sort((a, b) => {
         const rank = (g: { anySending: boolean; queued: number }) => (g.anySending ? 0 : g.queued > 0 ? 1 : 2);
@@ -679,7 +732,6 @@ export function DiscussionSidebar({
       const runSections = campaign.runs.map((bg): CollectionSection<Discussion> => {
         // A run opens on request, or by itself while live or holding the
         // active discussion (else "only one agent ran" is what the user sees).
-        const containsActive = bg.discs.some(d => d.id === activeId);
         const isLive = bg.anySending || bg.queued > 0;
         const summary = batchMetaById.get(bg.runId);
         const batchStartIso = bg.discs.map(d => d.created_at).sort()[0] ?? bg.discs[0].created_at;
@@ -770,9 +822,12 @@ export function DiscussionSidebar({
           count: '',  // the progress in `meta` already counts the run
           meta: statusPill,
           metaTone,
-          collapsed: !searching && !openBatchRuns.has(bg.runId) && !containsActive && !isLive,
-          onToggle: () => onToggleBatchRun(bg.runId),
+          ...(bg.reveal ? executionFold(`batch::${bg.runId}`, bg.reveal) : {
+            collapsed: !searching && !openBatchRuns.has(bg.runId),
+            onToggle: () => onToggleBatchRun(bg.runId),
+          }),
           items: [...bg.discs].sort(byLiveThenRecent),
+          rowSections: withExecChildren(bg.discs),
           actionsLabel: t('disc.batchMoreActions'),
           actions,
           destructiveAction: onDeleteBatch ? {
@@ -787,6 +842,8 @@ export function DiscussionSidebar({
           } : undefined,
         };
       });
+      const reveal = campaign.runs.find(run => run.reveal)?.reveal
+        ?? campaign.runs.find(run => openBatchRuns.has(run.runId))?.runId;
       return {
         id: campaign.key,
         label: campaign.label,
@@ -794,10 +851,10 @@ export function DiscussionSidebar({
         hint: campaign.label,
         count: campaignTotal,
         countLabel: t('disc.batchCampaignStats', tp('disc.batchCampaignStats.n0', campaign.runs.length), tp('disc.batchCampaignStats.n1', campaignTotal)),
-        collapsed: !searching && collapsedGroups.has(campaign.key)
-          && !campaign.runs.some(run => run.discs.some(disc => disc.id === activeId))
-          && !campaign.runs.some(run => run.anySending || run.queued > 0),
-        onToggle: () => onToggleGroup(campaign.key),
+        ...(reveal ? executionFold(campaign.key, reveal) : {
+          collapsed: !searching && collapsedGroups.has(campaign.key),
+          onToggle: () => onToggleGroup(campaign.key),
+        }),
         sections: runSections,
       };
     });
@@ -808,16 +865,45 @@ export function DiscussionSidebar({
     const loose = filtered.filter(d => !d.workflow_run_id);
     // Live first BEFORE the cap: a running disc is never behind "show more".
     const treeLiveRank = (disc: Discussion) => {
-      const children = (executionChildrenByParent.get(disc.id) ?? [])
-        .map(link => discussionById.get(link.sub_discussion_id))
-        .filter((child): child is Discussion => !!child);
+      const children = visibleChildren(disc);
       if (disc.id === activeId || children.some(child => child.id === activeId)) return -1;
       if (children.some(isRunningDisc)) return 0;
       if (children.some(isQueuedDisc)) return 1;
       return isRunningDisc(disc) ? 0 : isQueuedDisc(disc) ? 1 : 2;
     };
     const orderedLoose = [...loose].sort((a, b) => treeLiveRank(a) - treeLiveRank(b) || b.updated_at.localeCompare(a.updated_at));
-    const containsActive = projDiscs.some(disc => disc.id === activeId);
+    const containsActive = projDiscs.some(containsSelection);
+    const conversations = {
+      items: orderedLoose,
+      limit: PROJECT_LOOSE_LIMIT,
+      rowSections: withExecChildren(orderedLoose),
+    };
+    const runs = filtered.filter(disc => !!disc.workflow_run_id);
+    const mixed = runs.length > 0 && orderedLoose.length > 0;
+    // A project containing only runs already opens straight onto its campaigns.
+    // In a mixed project each branch owns its rows, including the reveal button.
+    const chatId = `conversations::${proj.id}`;
+    const runId = `executions::${proj.id}`;
+    const reveal = revealTarget(runs)
+      ?? runs.find(disc => disc.workflow_run_id && openBatchRuns.has(disc.workflow_run_id))?.id;
+    const sections: CollectionSection<Discussion>[] = mixed ? [
+      {
+        id: chatId,
+        label: t('nav.discussions'),
+        icon: <MessageSquare size={12} />,
+        ...branchCounts(orderedLoose),
+        collapsed: !searching && collapsedGroups.has(chatId),
+        ...conversations,
+      },
+      {
+        id: runId,
+        label: t('disc.projectExecutions'),
+        icon: <Zap size={12} />,
+        ...branchCounts(runs),
+        ...executionFold(runId, reveal),
+        sections: batchSections(runs),
+      },
+    ] : batchSections(runs);
     const unseen = unseenByGroup.get(proj.id) ?? 0;
     return {
       id: proj.id,
@@ -829,10 +915,8 @@ export function DiscussionSidebar({
       // The folder holding the open discussion stays open.
       collapsed: !searching && collapsedGroups.has(proj.id) && !containsActive,
       onToggle: () => onToggleGroup(proj.id),
-      sections: batchSections(filtered),
-      items: orderedLoose,
-      limit: PROJECT_LOOSE_LIMIT,
-      rowSections: withExecChildren(orderedLoose),
+      sections,
+      ...(!mixed && conversations),
     };
   };
 
@@ -921,7 +1005,7 @@ export function DiscussionSidebar({
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     // Shortcuts earn their duplication on a large workspace only, and
     // selection stays on the tree so one discussion maps to one checkbox.
-    const smart = !selectionMode && active.length >= 20;
+    const smart = !selectionMode && active.length >= SMART_SECTIONS_MIN_ITEMS;
     const followUp = (smart ? smartCandidates : [])
       .filter(disc => {
         // A favourite stays in Favoris whatever its state.
@@ -1010,8 +1094,16 @@ export function DiscussionSidebar({
             if (e.key === 'Enter' && addContactCode.trim()) handleContactAdd();
           }}
         />
-        <button className="disc-contact-add-submit" onClick={handleContactAdd}>
-          {t('contacts.add')}
+        <button
+          className="disc-contact-add-submit"
+          onClick={handleContactAdd}
+          disabled={addingContact || !addContactCode.trim()}
+          aria-busy={addingContact}
+          data-testid="contact-add-submit"
+        >
+          {addingContact
+            ? <span className="disc-join-resolving"><Loader2 size={11} className="disc-join-spin" /> {t('contacts.adding')}</span>
+            : t('contacts.add')}
         </button>
       </div>
     )}
@@ -1021,7 +1113,8 @@ export function DiscussionSidebar({
     {contacts.map(c => {
       const identity = (
         <>
-          <span className="disc-contact-dot" data-online={contactsOnline[c.id] ?? false} />
+          {/* KT-2369 — only an accepted contact with a live, authenticated link is green. */}
+          <span className="disc-contact-dot" data-online={c.status === 'accepted' && (contactsOnline[c.id] ?? false)} />
           {c.avatar_email ? (
             <img src={gravatarUrl(c.avatar_email, 20)} alt="" className="disc-contact-avatar" />
           ) : (
@@ -1042,6 +1135,26 @@ export function DiscussionSidebar({
           {c.status === 'accepted' && !contactsOnline[c.id] && (
             <span className="disc-contact-offline">{tUi('contacts.offline')}</span>
           )}
+          {/* KT-2369 — a plain kronn: link beyond this machine: never dialled,
+              or dialled on the owner's opt-in, readable and forgeable. */}
+          {c.transport === 'plain_allowed' && (
+            <span
+              className="disc-contact-pending disc-contact-insecure"
+              data-testid={`contact-insecure-${c.id}`}
+              title={t('contacts.transport.plainAllowedHint')}
+            >
+              {t('contacts.transport.plainAllowed')}
+            </span>
+          )}
+          {c.transport === 'plain_refused' && (
+            <span
+              className="disc-contact-pending"
+              data-testid={`contact-plain-refused-${c.id}`}
+              title={t('contacts.transport.plainRefusedHint')}
+            >
+              {t('contacts.transport.plainRefused')}
+            </span>
+          )}
         </>
       );
       return (
@@ -1059,7 +1172,9 @@ export function DiscussionSidebar({
             ) : (
               <span className="disc-contact-open">{identity}</span>
             )}
-            {c.status === 'needs_repair' && onContactRepair && (
+            {/* KT-2370 — any contact but a refused one can be re-paired: the other
+                side may have lost the pairing while this one still lists it. */}
+            {c.status !== 'refused' && onContactRepair && (
               <button
                 type="button"
                 onClick={() => handleContactRepair(c.id)}
@@ -1089,7 +1204,7 @@ export function DiscussionSidebar({
                 aria-label={t('disc.copy')}
                 onClick={() => {
                   navigator.clipboard.writeText(repairCodes[c.id]);
-                  toast(t('disc.copy'), 'success');
+                  toast(t('disc.copied'), 'success');
                 }}
               >
                 <Copy size={10} />
@@ -1097,8 +1212,33 @@ export function DiscussionSidebar({
             </div>
           )}
           {repairCodes[c.id] && (
-            <div className="set-hint-xs">{t('contacts.repairHint')}</div>
+            <div className="disc-contact-hint">{t('contacts.repairHint')}</div>
           )}
+          {c.status === 'needs_repair' && !repairCodes[c.id] && (
+            <div className="disc-contact-hint" data-testid={`contact-repair-hint-${c.id}`}>{t('contacts.needsRepairHint')}</div>
+          )}
+          {c.transport === 'plain_allowed' && (
+            <div className="disc-contact-hint disc-contact-insecure-hint">{t('contacts.transport.plainAllowedHint')}</div>
+          )}
+          {c.transport === 'plain_refused' && (
+            <div className="disc-contact-hint">{t('contacts.transport.plainRefusedHint')}</div>
+          )}
+          {(() => {
+            const offer = formerRooms.find(entry => entry.contact_id === c.id);
+            return offer && offer.rooms.length > 0 && onGiveBack ? (
+              <div className="disc-contact-hint">
+                <button
+                  type="button"
+                  className="disc-contact-giveback"
+                  data-testid={`contact-giveback-${c.id}`}
+                  onClick={() => onGiveBack(c)}
+                >
+                  <Users2 size={10} aria-hidden="true" />
+                  {tp('contacts.giveBackOffer', offer.rooms.length, c.pseudo)}
+                </button>
+              </div>
+            ) : null;
+          })()}
         </Fragment>
       );
     })}

@@ -12,6 +12,7 @@ pub mod contacts;
 pub mod credential_scrub;
 pub mod delivery_summaries;
 pub mod disc_source;
+pub mod discussion_mcp;
 pub mod discussion_monitor;
 pub mod discussion_sessions;
 pub mod discussion_workspaces;

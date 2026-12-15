@@ -77,6 +77,8 @@ Les **modèles de décision** d'Ollama répondent à des questions typées avec 
 Une **room** est une discussion que plusieurs agents rejoignent, sur plusieurs projets si tu le permets.
 L'orchestrateur découpe le travail en couloirs de workers, chacun dans son propre worktree git, relit chaque livraison au regard de sa Definition of Done, puis intègre le résultat dans une seule PR. Voir [l'orchestration de tâches](docs/guides/task-orchestration.md).
 
+**Tes machines, une seule discussion :** appaire le Kronn de ton Mac, de ton PC Windows (natif ou WSL) et de ta machine Linux, ou celui d'un collègue, et partage une discussion ; chaque côté répond avec ses propres agents, sur son propre OS. Désactivé par défaut. Voir [contacts et discussions partagées](docs/guides/contacts-and-shared-discussions.md) (en anglais).
+
 <p align="center"><img src="docs/screenshots/orchestration-flow.fr.svg" alt="Orchestration de tâches de gauche à droite : une room, son principal, des couloirs de workers chacun dans un worktree git, une revue au regard de la Definition of Done qui peut renvoyer le travail au même worker, l'intégration par Kronn, et une seule pull request que tu fusionnes" /></p>
 
 ### Workflows

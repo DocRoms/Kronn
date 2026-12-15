@@ -1,19 +1,40 @@
 {
   "version": 1,
-  "about": "UI glossary (KT-1879): one term per concept and per locale, the French register, and the plural convention. Checked by frontend/scripts/i18n-terms.mjs against terms-baseline.json. Rules: docs/conventions/ui-text.md. 'decided' is 'owner <date>' for an owner decision; 'proposed' means the most used term of the 2026-11-21 count, open to the owner.",
-  "matching": "Each synonym is a case-insensitive regular expression matched as a whole word (a letter, digit, '_', '-', '/' or '.' next to it means it is part of another word, a path or an identifier; in zh only Latin letters count). Inline code, fenced code, {{templates}} and URLs are ignored. An 'allow' entry is literal and case-sensitive: a match that overlaps it is not reported.",
+  "about": "UI glossary (KT-1879): one term per concept and per locale, the French and Chinese registers, and the plural convention. Checked by frontend/scripts/i18n-terms.mjs against terms-baseline.json. Rules: docs/conventions/ui-text.md. 'decided' is 'owner <date>' for an owner decision; 'proposed' means the most used term of the 2026-11-21 count, open to the owner.",
+  "matching": "Each synonym is a case-insensitive regular expression matched as a whole word (a letter, digit, '_', '-', '/' or '.' next to it means it is part of another word, a path or an identifier; in zh only Latin letters count). A zh register form matches anywhere: Chinese has no word boundaries. Inline code, fenced code, {{templates}} and URLs (printable ASCII) are ignored. An 'allow' entry is literal and case-sensitive: a match that overlaps it is not reported.",
   "register": {
     "fr": {
       "use": "vous",
       "decided": "owner 2026-11-18",
       "forbidden": ["tu", "te", "toi", "t(?=['’])", "ton", "ta", "tes", "tiens?", "tiennes?", "\\p{L}+(?<!ez|es)-(?:le|la|les|en|lui|leur|moi)"],
       "allow": ["le ton", "Le ton", "un ton", "du ton", "ce ton", "même ton"],
-      "imperatives": ["Vérifie", "Choisis", "Sélectionne", "Clique", "Saisis", "Attends", "Réessaie", "Essaie", "Configure", "Renseigne", "Désactive", "Supprime", "Va", "Fais", "Mets", "Colle", "Consulte", "Regarde", "Donne", "Garde", "Décris", "Remplis", "Définis", "Lis", "Relis", "Écris", "Dis", "Réponds", "Tape", "Laisse", "Coche", "Décoche", "Reviens", "Sois", "Tiens", "Sors", "Pars", "Prends", "Fournis", "Élargis", "Interagis", "Produis", "Extrais", "Émets", "Nomme", "Teste", "Corrige", "Change", "Arrête", "Recharge", "Attache", "Cherche", "Pose", "Édite", "Approuve", "Propose", "Identifie", "Sépare", "Explore", "Suis", "Recrée", "Refais", "Parle", "Enrôle", "Désigne", "Actualise", "Redémarre", "Démarre", "Envoie"],
+      "imperatives": ["Vérifie", "Choisis", "Sélectionne", "Clique", "Saisis", "Attends", "Réessaie", "Essaie", "Configure", "Renseigne", "Désactive", "Supprime", "Va", "Fais", "Mets", "Colle", "Consulte", "Regarde", "Donne", "Garde", "Décris", "Remplis", "Définis", "Lis", "Relis", "Écris", "Dis", "Réponds", "Tape", "Laisse", "Coche", "Décoche", "Reviens", "Sois", "Tiens", "Sors", "Pars", "Prends", "Fournis", "Élargis", "Interagis", "Produis", "Extrais", "Émets", "Nomme", "Teste", "Corrige", "Change", "Arrête", "Recharge", "Attache", "Cherche", "Pose", "Édite", "Approuve", "Glisse", "Propose", "Identifie", "Sépare", "Explore", "Suis", "Recrée", "Refais", "Parle", "Enrôle", "Désigne", "Actualise", "Redémarre", "Démarre", "Envoie"],
       "allowKeys": {
         "ollama.canirunHint": "« que ça tienne » is the verb tenir, not the possessive « tienne »",
         "audit.revalidate.buttonHint": "describes the button: Kronn « vérifie chaque citation »",
         "wiz.preset.shared.completenessCheckDesc": "describes the step: it « vérifie (0 token) » each marker",
         "wiz.transformDataHint": "describes the step: it « sélectionne, renomme et agrège » the data"
+      }
+    },
+    "zh": {
+      "use": "您",
+      "decided": "owner 2026-12-10 (KT-2341)",
+      "forbidden": ["你"],
+      "allowKeys": {
+        "wiz.preset.deployRollback.postMortemPrompt": "preset step prompt: « 你 » is the model it is sent to",
+        "wiz.preset.featurePlanner.analyzePrompt": "preset step prompt: « 你 » is the model it is sent to",
+        "wiz.preset.ticketToPr.implementPrompt": "preset step prompt: « 你 » is the model it is sent to",
+        "wiz.preset.ticketToPr.reviewPrompt": "preset step prompt: « 你 » is the model it is sent to",
+        "wiz.preset.feasibilityAutopilot.triagePrompt": "preset step prompt: « 你 » is the model it is sent to",
+        "wiz.preset.feasibilityAutopilot.implementPrompt": "preset step prompt: « 你 » is the model it is sent to",
+        "wiz.preset.feasibilityAutopilot.planReviewPrompt": "preset step prompt: « 你 » is the model it is sent to",
+        "wiz.preset.feasibilityAutopilot.fixTestsPrompt": "preset step prompt: « 你 » is the model it is sent to",
+        "wiz.preset.feasibilityAutopilot.prDraftPrompt": "preset step prompt: « 你 » is the model it is sent to",
+        "mcp.custom.helper.sys.verify": "system prompt of the API helper, sent to its model",
+        "mcp.custom.helper.sys.starter": "system prompt of the API helper, sent to its model",
+        "aiHelper.apply.retryPrompt": "sent to the helper's model to ask for its proposal again: « 你 » is the model",
+        "wf.unsafeAgentPrompt.one": "a prompt the reader hands to an agent: « 你 » is that agent",
+        "wf.unsafeAgentPrompt.other": "a prompt the reader hands to an agent: « 你 » is that agent"
       }
     }
   },
@@ -116,7 +137,38 @@
         "es": ["runs?", "lanzamientos?"],
         "zh": []
       },
-      "allow": { "en": ["main execution"], "fr": ["exécution principale"] }
+      "allow": {
+        "en": ["main execution"],
+        "fr": [
+          "exécution principale",
+          "commande de lancement",
+          "Ce lancement",
+          "Lancement à approuver",
+          "Lancement approuvé",
+          "Le lancement n’a pas été approuvé",
+          "le lancement d'un plugin",
+          "Approuver le lancement",
+          "aucun lancement ne peut recevoir",
+          "ce lancement n’est pas approuvé",
+          "environnement de lancement",
+          "Approuvez d’abord le lancement",
+          "Lancements qu’aucun humain n’a approuvés"
+        ],
+        "es": [
+          "comando de lanzamiento",
+          "Este lanzamiento",
+          "Lanzamiento por aprobar",
+          "Lanzamiento aprobado",
+          "El lanzamiento no se ha aprobado",
+          "el lanzamiento de un plugin",
+          "Aprobar el lanzamiento",
+          "ningún lanzamiento puede recibir",
+          "este lanzamiento no esté aprobado",
+          "entorno de lanzamiento",
+          "Aprueba primero el lanzamiento",
+          "Lanzamientos que ninguna persona ha aprobado"
+        ]
+      }
     },
     {
       "id": "plugin",
@@ -200,6 +252,61 @@
         "es": ["live pages?", "pages? live", "páginas? vivas?", "páginas? en vivo"],
         "zh": ["live pages?", "pages? live"]
       }
+    },
+    {
+      "id": "item",
+      "meaning": "One entry of the list a batch step runs over (KT-2328).",
+      "decided": "proposed",
+      "terms": { "en": "item", "fr": "élément", "es": "elemento", "zh": "项" },
+      "synonyms": { "en": [], "fr": ["items?"], "es": ["ítems?", "items?"], "zh": [] }
+    },
+    {
+      "id": "trigger",
+      "meaning": "What starts a workflow: by hand, a schedule, a tracker or a watch (KT-2328).",
+      "decided": "proposed",
+      "terms": { "en": "trigger", "fr": "déclencheur", "es": "disparador", "zh": "触发器" },
+      "synonyms": { "en": [], "fr": ["triggers?"], "es": ["triggers?"], "zh": [] }
+    },
+    {
+      "id": "notify-step",
+      "meaning": "The step type that calls a webhook, labelled wiz.stepTypeNotify (KT-2328).",
+      "decided": "proposed",
+      "terms": { "en": "Notify", "fr": "Notification", "es": "Notificación", "zh": "通知" },
+      "synonyms": { "en": [], "fr": ["notify"], "es": ["notify"], "zh": [] }
+    },
+    {
+      "id": "gate-step",
+      "meaning": "The step type that pauses a run for a human decision, labelled wiz.stepTypeGate (KT-2328).",
+      "decided": "proposed",
+      "terms": { "en": "Gate", "fr": "validation humaine", "es": "validación humana", "zh": "人工审批" },
+      "synonyms": { "en": [], "fr": ["gates?"], "es": ["gates?"], "zh": [] },
+      "allow": { "fr": ["quality gates"], "es": ["quality gates"] }
+    },
+    {
+      "id": "run-status",
+      "meaning": "A run or step status, read through run.status.* (KT-2328): the engine's enum names never reach a French or Spanish label.",
+      "decided": "proposed",
+      "terms": { "en": "Failed", "fr": "Échec", "es": "Fallido", "zh": "失败" },
+      "synonyms": {
+        "en": ["WaitingApproval", "StoppedByGuard"],
+        "fr": ["failed", "success", "cancell?ed", "WaitingApproval", "StoppedByGuard"],
+        "es": ["failed", "success", "cancell?ed", "WaitingApproval", "StoppedByGuard"],
+        "zh": ["WaitingApproval", "StoppedByGuard"]
+      }
+    },
+    {
+      "id": "byte-unit",
+      "meaning": "A size unit (KT-2328): French writes octets (o, Ko, Mo, Go).",
+      "decided": "proposed",
+      "terms": { "en": "KB", "fr": "Ko", "es": "KB", "zh": "KB" },
+      "synonyms": { "en": [], "fr": ["[KMGT]B"], "es": [], "zh": [] }
+    },
+    {
+      "id": "sandbox",
+      "meaning": "The confinement a command or a validation runs in (the vault sandbox, the lane sandbox) (KT-2335).",
+      "decided": "proposed",
+      "terms": { "en": "sandbox", "fr": "bac à sable", "es": "sandbox", "zh": "沙箱" },
+      "synonyms": { "en": [], "fr": ["sandbox(?:es)?"], "es": [], "zh": ["沙盒"] }
     }
   ],
   "homonyms": [

@@ -2,8 +2,7 @@
 // opened to it (Lecture or Modification), the grants from before (tasks only,
 // every project, the general resources) as removable lines, the agents'
 // requests, and the header chip that shows the access in force.
-import { useCallback, useContext, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router';
 import { Globe2, Link2, ShieldCheck } from 'lucide-react';
 import { discussions as discussionsApi } from '../lib/api';
@@ -12,8 +11,7 @@ import { useT } from '../lib/I18nContext';
 import { formatResourceDate } from '../lib/formatResourceDate';
 import { AGENT_LABELS } from '../lib/constants';
 import { settingsSectionPath } from '../lib/routes';
-import { accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
-import { HeaderScrollLineContext } from './headerScrollLineContext';
+import { ACCESS_LEVEL_CHANGED, accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
 import type { ToastFn } from '../hooks/useToast';
 import type {
   DiscussionProjectGrant, DiscussionScope, DiscussionScopeRequest, Project, RoomAgentCodeAccess, ScopeAccess,
@@ -59,9 +57,11 @@ function useDiscussionScope(discussionId: string) {
       if ((event as CustomEvent<string>).detail === discussionId) refresh();
     };
     window.addEventListener(SCOPE_CHANGED, onChange);
+    window.addEventListener(ACCESS_LEVEL_CHANGED, refresh);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener(SCOPE_CHANGED, onChange);
+      window.removeEventListener(ACCESS_LEVEL_CHANGED, refresh);
     };
   }, [discussionId, refresh]);
   return { scope, refresh };
@@ -108,14 +108,12 @@ export function DiscussionAccessChip({ discussionId, open = false, onOpen }: { d
   const { t, tp } = useT();
   const { view } = useAccessLevel({ scope: 'room', id: discussionId });
   const { scope } = useDiscussionScope(discussionId);
-  // In the header line, pinned in its end slot: never scrolled or faded away.
-  const end = useContext(HeaderScrollLineContext)?.end ?? null;
   if (!view) return null;
   const level = view.effective.level;
   const pending = (scope?.requests ?? []).filter(request => request.status === 'pending').length;
   const wide = (scope?.grants ?? []).some(grant => grant.project_id === null);
   const levelText = t(`trust.level.${level}`);
-  const chip = (
+  return (
     <button
       type="button"
       className="access-chip"
@@ -134,7 +132,6 @@ export function DiscussionAccessChip({ discussionId, open = false, onOpen }: { d
       )}
     </button>
   );
-  return end ? createPortal(chip, end) : chip;
 }
 
 const edits = (access: RoomAgentCodeAccess) => access.edit === 'opened' || access.edit === 'unconfined';
@@ -340,6 +337,22 @@ export function DiscussionScopeSection({
       ))}
     </ul>
   );
+
+  if (scope?.full_access_projects) {
+    return (
+      <div className="disc-scope" data-testid="disc-scope-section">
+        <p className="disc-scope-title">{t('access.projects.full')}</p>
+        <p className="disc-scope-hint">{t('access.projects.fullHint')}</p>
+        {grants.length > 0 && (
+          <details>
+            <summary>{t('access.projects.saved')}</summary>
+            {lines}
+          </details>
+        )}
+        <Journal revoked={revoked} projects={projects} t={t} />
+      </div>
+    );
+  }
 
   // A room without a project reads the general resources; it opens no other
   // project. A grant from before stays visible, and removable.

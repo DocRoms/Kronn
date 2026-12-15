@@ -610,7 +610,8 @@ async fn template_merge_discard_refuses_with_docs_busy_and_keeps_the_merge_workt
 async fn bootstrap_refuses_with_docs_busy_and_creates_no_directory_or_project() {
     let state = state();
     let root = tempfile::tempdir().unwrap();
-    seed_project(&state, root.path()).await;
+    // KT-2385 — the new project goes beside this one, in `root`.
+    seed_project(&state, &root.path().join("seeded")).await;
     let request = || crate::models::BootstrapProjectRequest {
         name: "News Site".into(),
         description: "A news site".into(),
@@ -636,8 +637,10 @@ async fn bootstrap_refuses_with_docs_busy_and_creates_no_directory_or_project() 
         &[crate::api::projects::bootstrap::usable_for_tests(
             crate::models::AgentType::ClaudeCode,
         )],
+        &crate::api::strong_confirm::Strong::without_proof("POST", "/api/projects/bootstrap"),
     )
     .await
+    .expect("no plugin to link, no proof asked")
     .1
      .0;
     assert!(!response.success, "{response:?}");
@@ -666,8 +669,10 @@ async fn bootstrap_refuses_with_docs_busy_and_creates_no_directory_or_project() 
         &[crate::api::projects::bootstrap::usable_for_tests(
             crate::models::AgentType::ClaudeCode,
         )],
+        &crate::api::strong_confirm::Strong::without_proof("POST", "/api/projects/bootstrap"),
     )
     .await
+    .expect("no plugin to link, no proof asked")
     .1
      .0;
     assert!(response.success, "{response:?}");

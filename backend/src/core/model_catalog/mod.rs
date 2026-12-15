@@ -1640,14 +1640,98 @@ pub async fn launch_verdict(
     )
 }
 
+/// What refuses every model of the agent, the runtime's default included: its
+/// CLI is missing, or the native agent is not enabled. Other refresh errors
+/// concern a model, and a tier without one is left to the launch.
+fn runtime_refusal(view: &ModelCatalogView) -> Option<Box<CatalogPreflightFailure>> {
+    let reason = view.last_error_reason?;
+    let native_not_enabled = matches!(
+        view.last_error_code,
+        Some(CatalogReasonCode::NativeFullAccessRequired { .. })
+    );
+    if reason != ModelUnavailableReason::CliMissing && !native_not_enabled {
+        return None;
+    }
+    Some(Box::new(CatalogPreflightFailure {
+        runtime_target_id: view.runtime_target_id.clone(),
+        agent_type: view.agent_type.clone(),
+        model_id: None,
+        reason,
+        detail: view
+            .last_error_detail
+            .clone()
+            .unwrap_or_else(|| "the runtime catalog could not be refreshed".into()),
+        detail_code: view.last_error_code.clone(),
+        last_checked_at: view.last_attempt_at.unwrap_or_else(Utc::now),
+        recommended_action: recommended_action_for(reason).to_string(),
+        replacement: None,
+    }))
+}
+
+/// KT-2323 — whether the agent itself can start here, by the launch's own rules:
+/// installed or runnable, not turned off, and a native agent enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStart {
+    Ready,
+    NotInstalled,
+    TurnedOff,
+    NativeNotEnabled,
+}
+
+/// The refusal every tier of an agent that cannot start shares, model or not.
+fn start_refusal(
+    view: &ModelCatalogView,
+    start: AgentStart,
+) -> Option<Box<CatalogPreflightFailure>> {
+    let agent = crate::agents::runner::agent_settings_label(&view.agent_type).to_string();
+    let (reason, detail, code) = match start {
+        AgentStart::Ready => return None,
+        AgentStart::NotInstalled => (
+            ModelUnavailableReason::CliMissing,
+            format!("{agent} is not installed or not set up on this machine"),
+            CatalogReasonCode::AgentCliMissing { agent },
+        ),
+        AgentStart::TurnedOff => (
+            ModelUnavailableReason::ProviderError,
+            format!("{agent} is turned off in Settings › Agents and models"),
+            CatalogReasonCode::AgentTurnedOff { agent },
+        ),
+        AgentStart::NativeNotEnabled => (
+            ModelUnavailableReason::ProviderError,
+            crate::agents::runner::native_full_access_refusal(&view.agent_type),
+            CatalogReasonCode::NativeFullAccessRequired { agent },
+        ),
+    };
+    Some(Box::new(CatalogPreflightFailure {
+        runtime_target_id: view.runtime_target_id.clone(),
+        agent_type: view.agent_type.clone(),
+        model_id: None,
+        reason,
+        detail,
+        detail_code: Some(code),
+        last_checked_at: Utc::now(),
+        recommended_action: recommended_action_for(reason).to_string(),
+        replacement: None,
+    }))
+}
+
 /// Same decision for each tier of an agent's own target, from a view already
-/// read, so the launch-card pickers never re-derive it.
-pub fn populate_tier_verdicts(view: &mut ModelCatalogView, model_tiers: &ModelTiersConfig) {
+/// read, so the launch-card pickers never re-derive it. An agent that cannot
+/// start (`start`) refuses every tier, as its launch would.
+pub fn populate_tier_verdicts(
+    view: &mut ModelCatalogView,
+    model_tiers: &ModelTiersConfig,
+    start: AgentStart,
+) {
     if view.runtime_target_id != db::agent_runtime_target_id(&view.agent_type) {
         view.tier_verdicts.clear();
         return;
     }
     let refresh = refresh_state_applies(&view.agent_type, &view.runtime_target_id);
+    let start_refusal = start_refusal(view, start);
+    let runtime_refusal = start_refusal
+        .clone()
+        .or_else(|| refresh.then(|| runtime_refusal(view)).flatten());
     view.tier_verdicts = [ModelTier::Economy, ModelTier::Default, ModelTier::Reasoning]
         .into_iter()
         .map(|tier| {
@@ -1658,17 +1742,25 @@ pub fn populate_tier_verdicts(view: &mut ModelCatalogView, model_tiers: &ModelTi
                 Some(model_tiers),
                 &view.models,
             ) else {
-                return CatalogTierVerdict::from_decision(tier, None, Ok(None));
+                // KT-2323 — the runtime's own default cannot start either.
+                let decision = runtime_refusal.clone().map_or(Ok(None), Err);
+                return CatalogTierVerdict::from_decision(tier, None, decision);
             };
-            let decision = decide_model(
-                &view.agent_type,
-                tier,
-                &view.runtime_target_id,
-                model_id.clone(),
-                Some(model_tiers),
-                &view.models,
-                refresh.then_some(&*view),
-            );
+            let decision = match &start_refusal {
+                Some(refusal) => Err(Box::new(CatalogPreflightFailure {
+                    model_id: Some(model_id.clone()),
+                    ..(**refusal).clone()
+                })),
+                None => decide_model(
+                    &view.agent_type,
+                    tier,
+                    &view.runtime_target_id,
+                    model_id.clone(),
+                    Some(model_tiers),
+                    &view.models,
+                    refresh.then_some(&*view),
+                ),
+            };
             CatalogTierVerdict::from_decision(tier, Some(model_id), decision.map(Some))
         })
         .collect();
@@ -3422,7 +3514,7 @@ mod tests {
         let mut view = build_view(db, db::agent_runtime_target_id(&agent), agent)
             .await
             .unwrap();
-        populate_tier_verdicts(&mut view, tiers);
+        populate_tier_verdicts(&mut view, tiers, AgentStart::Ready);
         let picker = view
             .tier_verdicts
             .into_iter()
@@ -3870,5 +3962,148 @@ mod tests {
             }
         }
         assert!(codex_model_refusal_message_with("rate limited", None, None).is_none());
+    }
+
+    fn runtime_view(
+        agent: AgentType,
+        reason: Option<ModelUnavailableReason>,
+        code: Option<CatalogReasonCode>,
+    ) -> ModelCatalogView {
+        ModelCatalogView {
+            runtime_target_id: db::agent_runtime_target_id(&agent),
+            target_label: None,
+            agent_type: agent,
+            models: Vec::new(),
+            live_refresh_ok: false,
+            stale: true,
+            last_live_success_at: None,
+            last_attempt_at: Some(Utc::now()),
+            last_error_reason: reason,
+            last_error_detail: reason.map(|_| "as recorded".to_string()),
+            last_error_code: code,
+            alerts: Vec::new(),
+            tier_verdicts: Vec::new(),
+        }
+    }
+
+    /// KT-2323 — a tier with no model of its own runs the runtime's default: it
+    /// cannot launch when the CLI is missing or the native agent is not enabled,
+    /// and a refresh error about models leaves it launchable.
+    #[test]
+    fn a_tier_without_a_model_is_unlaunchable_when_its_runtime_cannot_start() {
+        let tiers = ModelTiersConfig::default();
+        let cases = [
+            (
+                runtime_view(
+                    AgentType::Codex,
+                    Some(ModelUnavailableReason::CliMissing),
+                    None,
+                ),
+                Some(ModelUnavailableReason::CliMissing),
+            ),
+            (
+                runtime_view(
+                    AgentType::GeminiCli,
+                    Some(ModelUnavailableReason::ProviderError),
+                    Some(CatalogReasonCode::NativeFullAccessRequired {
+                        agent: "Gemini CLI".into(),
+                    }),
+                ),
+                Some(ModelUnavailableReason::ProviderError),
+            ),
+            (
+                runtime_view(
+                    AgentType::Codex,
+                    Some(ModelUnavailableReason::Timeout),
+                    None,
+                ),
+                None,
+            ),
+            (runtime_view(AgentType::Codex, None, None), None),
+        ];
+        for (mut view, refused) in cases {
+            let label = format!("{:?} {:?}", view.agent_type, view.last_error_reason);
+            populate_tier_verdicts(&mut view, &tiers, AgentStart::Ready);
+            let defaults: Vec<_> = view
+                .tier_verdicts
+                .iter()
+                .filter(|verdict| verdict.requested_model.is_none())
+                .collect();
+            assert!(!defaults.is_empty(), "{label}: a tier runs the default");
+            for verdict in defaults {
+                assert_eq!(
+                    verdict.launchable,
+                    refused.is_none(),
+                    "{label}: {verdict:?}"
+                );
+                assert_eq!(verdict.reason, refused, "{label}: {verdict:?}");
+                if refused.is_some() {
+                    assert_eq!(verdict.detail.as_deref(), Some("as recorded"), "{label}");
+                    assert_eq!(verdict.detail_code, view.last_error_code, "{label}");
+                }
+            }
+        }
+    }
+
+    /// KT-2323 — an agent that cannot start by the launch's rules (CLI missing,
+    /// turned off, native agent not enabled) refuses every tier, with a model or
+    /// without, even when no refresh recorded why.
+    #[test]
+    fn an_agent_that_cannot_start_refuses_every_tier_with_its_reason_code() {
+        let mut tiers = ModelTiersConfig::default();
+        tiers.codex.economy = Some("gpt-5-mini".into());
+        tiers.gemini_cli.economy = Some("gemini-2.5-flash".into());
+        let cases = [
+            (
+                AgentType::Codex,
+                AgentStart::NotInstalled,
+                ModelUnavailableReason::CliMissing,
+                CatalogReasonCode::AgentCliMissing {
+                    agent: "Codex".into(),
+                },
+            ),
+            (
+                AgentType::Codex,
+                AgentStart::TurnedOff,
+                ModelUnavailableReason::ProviderError,
+                CatalogReasonCode::AgentTurnedOff {
+                    agent: "Codex".into(),
+                },
+            ),
+            (
+                AgentType::GeminiCli,
+                AgentStart::NativeNotEnabled,
+                ModelUnavailableReason::ProviderError,
+                CatalogReasonCode::NativeFullAccessRequired {
+                    agent: "Gemini CLI".into(),
+                },
+            ),
+        ];
+        for (agent, start, reason, code) in cases {
+            let mut view = runtime_view(agent.clone(), None, None);
+            populate_tier_verdicts(&mut view, &tiers, start);
+            assert_eq!(view.tier_verdicts.len(), 3, "{agent:?}");
+            assert!(
+                view.tier_verdicts
+                    .iter()
+                    .any(|verdict| verdict.requested_model.is_some()),
+                "{agent:?}: a tier names a model"
+            );
+            for verdict in &view.tier_verdicts {
+                assert!(!verdict.launchable, "{agent:?} {start:?}: {verdict:?}");
+                assert_eq!(verdict.reason, Some(reason), "{agent:?} {start:?}");
+                assert_eq!(
+                    verdict.detail_code.as_ref(),
+                    Some(&code),
+                    "{agent:?} {start:?}"
+                );
+            }
+            let mut ready = runtime_view(agent.clone(), None, None);
+            populate_tier_verdicts(&mut ready, &tiers, AgentStart::Ready);
+            assert!(
+                ready.tier_verdicts.iter().any(|verdict| verdict.launchable),
+                "{agent:?}: a ready agent keeps its launchable tiers"
+            );
+        }
     }
 }

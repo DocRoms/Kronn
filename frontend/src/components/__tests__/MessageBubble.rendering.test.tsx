@@ -111,6 +111,23 @@ function renderBubble(
 }
 
 describe('MessageBubble — role-based bubble variant', () => {
+  it('opens saved activity below the reply and all its footer actions', () => {
+    const tool = makeMessage({ id: 'tool', role: 'System', content: '[agent-native: Bash({"command":"pwd"})]' });
+    const { container } = renderBubble(makeMessage({ tokens_used: 42 }), { toolMessages: [tool] });
+    const footer = container.querySelector('.disc-msg-footer')!;
+    const group = screen.getByTestId('tool-calls-group');
+    const toggle = within(group).getByRole('button');
+    expect(footer.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle).toHaveClass('agent-working-details-toggle');
+    fireEvent.click(toggle);
+    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect(panel).toHaveTextContent('pwd');
+    expect(toggle.nextElementSibling).toBe(panel);
+    expect(container.querySelector('.disc-msg-bubble')?.lastElementChild).toBe(group);
+    fireEvent.click(toggle);
+    expect(screen.queryByText('pwd')).toBeNull();
+  });
+
   it('tags a User message bubble with data-role="user"', () => {
     const { container } = renderBubble(makeMessage({ role: 'User', content: 'hi' }));
     const bubble = container.querySelector('.disc-msg-bubble');
@@ -1178,6 +1195,91 @@ describe('MessageBubble — inline CTAs', () => {
   it('rejects malformed model-error events instead of hiding their raw content', () => {
     expect(parseModelErrorEvent('[kronn:model-error]\n{"status":404}')).toBeNull();
     expect(parseModelErrorEvent('ordinary system error')).toBeNull();
+  });
+
+  it('parses the structured context of an oversized-prompt card and ignores a malformed one', () => {
+    const base = {
+      kind: 'agent_error', status: null, summary: 's', detail: 'd', tier: 'default',
+    };
+    const withContext = parseModelErrorEvent('[kronn:agent-error]\n' + JSON.stringify({
+      ...base,
+      context: {
+        model: 'qwen3:8b', window_tokens: 8_192, model_limit: null, origin: 'model_override',
+      },
+    }));
+    expect(withContext?.context).toEqual({
+      model: 'qwen3:8b', window_tokens: 8_192, model_limit: null, origin: 'model_override',
+    });
+    // A malformed context must not discard the card itself.
+    const malformed = parseModelErrorEvent('[kronn:agent-error]\n' + JSON.stringify({
+      ...base,
+      context: { model: 'qwen3:8b', window_tokens: -1, origin: 'model_override' },
+    }));
+    expect(malformed).not.toBeNull();
+    expect(malformed?.context).toBeNull();
+  });
+
+  it.each([[2047, null], [1048576, null], [8192, 8192]])(
+    'keeps the card without a raise action for window %s and limit %s',
+    (window_tokens, model_limit) => {
+      const card = parseModelErrorEvent('[kronn:agent-error]\n' + JSON.stringify({
+        kind: 'agent_error', status: null, summary: 'too long', detail: 'details', tier: 'default',
+        context: { model: 'qwen3:8b', window_tokens, model_limit, origin: 'model_override' },
+      }));
+      expect(card?.context).toBeNull();
+    },
+  );
+
+  it('offers the context raise stepper on an Ollama oversized-prompt card', () => {
+    const content = '[kronn:agent-error]\n' + JSON.stringify({
+      kind: 'agent_error',
+      status: null,
+      summary: '« qwen3.8:27b-mlx » a refusé la requête (prompt trop long).',
+      detail: 'prompt is about 20093 tokens but the context window is 12272',
+      tier: 'default',
+      retry_dispatch_id: 'job-ctx',
+      retried: false,
+      context: {
+        model: 'qwen3.8:27b-mlx',
+        window_tokens: 12_272,
+        model_limit: 1_048_576,
+        origin: 'model_estimate',
+      },
+    });
+    renderBubble(makeMessage({
+      role: 'System',
+      content,
+      agent_type: 'Ollama',
+      model: 'qwen3.8:27b-mlx',
+      model_tier: 'default',
+    }));
+
+    expect(screen.getByTestId('disc-model-error-content')).toBeInTheDocument();
+    expect(screen.getByTestId('disc-context-raise')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['LiteLlm', 'qwen3:8b'],
+    ['Ollama', 'a-different-model'],
+  ] as const)('does not change another model from a %s card for %s', (agent_type, model) => {
+    const content = '[kronn:agent-error]\n' + JSON.stringify({
+      kind: 'agent_error', status: null, summary: 'too long', detail: 'details', tier: 'default',
+      context: { model: 'qwen3:8b', window_tokens: 8192, model_limit: null, origin: 'model_override' },
+    });
+    renderBubble(makeMessage({ role: 'System', content, agent_type, model }));
+    expect(screen.getByTestId('disc-model-error-content')).toBeInTheDocument();
+    expect(screen.queryByTestId('disc-context-raise')).not.toBeInTheDocument();
+  });
+
+  it('leaves a card without a raisable context free of the stepper', () => {
+    const content = '[kronn:agent-error]\n' + JSON.stringify({
+      kind: 'agent_error', status: null, summary: 'unreachable', detail: 'vpn',
+      tier: 'default', retry_dispatch_id: null, retried: false,
+    });
+    renderBubble(makeMessage({ role: 'System', content, agent_type: 'Ollama' }));
+
+    expect(screen.getByTestId('disc-model-error-content')).toBeInTheDocument();
+    expect(screen.queryByTestId('disc-context-raise')).not.toBeInTheDocument();
   });
 
   it('upgrades a legacy raw LiteLLM 404 into the same compact CTA', () => {

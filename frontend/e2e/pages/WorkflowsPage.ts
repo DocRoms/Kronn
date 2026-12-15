@@ -47,16 +47,16 @@ export class WorkflowsPage {
       name: /Nouveau workflow|New workflow|Nuevo workflow/i,
     });
   }
-  /** "Nouveau prompt" / "New prompt" choice in the creation dialog. */
+  /** "Nouveau Quick Prompt" / "New Quick Prompt" choice in the creation dialog. */
   get newPromptButton(): Locator {
     return this.creationDialog.getByRole('button', {
-      name: /Nouveau prompt|New prompt|Nuevo prompt/i,
+      name: /Nouveau Quick Prompt|New Quick Prompt|Nuevo Quick Prompt/i,
     });
   }
-  /** "Nouveau Quick API" choice, present when an API plugin is available. */
+  /** "Nouveau Quick API" choice; without an API plugin it leads to the plugin set-up. */
   get newQuickApiButton(): Locator {
     return this.creationDialog.getByRole('button', {
-      name: /Nouveau Quick API|New Quick API|Nueva Quick API/i,
+      name: /Nouveau Quick API|New Quick API|Nueva acción rápida API/i,
     });
   }
   /** Import choice, always present in the creation dialog. */

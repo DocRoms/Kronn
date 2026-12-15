@@ -2072,8 +2072,14 @@ const MAX_SLUG_LEN: usize = 60;
 /// Caps the result at `MAX_SLUG_LEN` so concatenations like
 /// `<project>--<discussion>` stay safely below Windows MAX_PATH (260)
 /// even before the long-path prefix kicks in.
+///
+/// Composed (NFC), as git spells a worktree's folder and id on macOS (KT-2100): a decomposed
+/// name would give the checkout and its registration two spellings Kronn does not match.
 fn slugify(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
     let raw: String = s
+        .nfc()
+        .collect::<String>()
         .to_lowercase()
         .chars()
         .map(|c| {
@@ -2088,7 +2094,7 @@ fn slugify(s: &str) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("-");
-    truncate_slug(&raw)
+    truncate_slug(&raw).nfc().collect()
 }
 
 /// Truncate a slug to `MAX_SLUG_LEN` chars without splitting on a trailing dash.
@@ -2710,12 +2716,28 @@ fn remove_registration(repo_path: &Path, checkout: &Path) -> Result<bool, String
 }
 
 /// When no registration names Kronn's checkout `checkout` (canonical, a folder of
-/// `<repo>/.kronn/worktrees`), the one Kronn gave it at creation: its id is the checkout's
-/// folder name, which [`confirm_registration_id`] checked when the checkout was made, and a
-/// worker may have rewritten its `gitdir` to name another path (KT-2084). Removing the
-/// checkout never leaves it behind. Kept only when it is another checkout's own: its `gitdir`
-/// names another folder of the managed root whose `.git` names this registration. Only for a
-/// `checkout` Kronn's own records give: the id is never taken from what a `gitdir` says.
+/// `<repo>/.kronn/worktrees`) as git or Kronn writes it, the one Kronn gave it at creation,
+/// found by its id: the checkout's folder name, which [`confirm_registration_id`] checked when
+/// the checkout was made. Removed only on proof that it is Kronn's (KT-2100):
+/// - its `gitdir` names this checkout; or
+/// - it holds Kronn's lock ([`crate::core::lane_git::kronn_lock`]), and the worktree its
+///   `gitdir` names, if any, has no `.git` naming it (spelled otherwise or through a link
+///   included, [`crate::core::lane_git::pointer_names`]): a worker may rewrite its own
+///   registration's `gitdir` to any path, and removing the checkout never leaves that
+///   registration behind, still holding the task's branch. A locked one whose `gitdir` cannot
+///   be read goes too: only the lane's own registration carries both its folder's name and
+///   Kronn's lock.
+///
+/// Any other registration of that name is kept, and the reason logged: it holds no Kronn lock
+/// and its `gitdir` cannot be read or names another path, or the worktree it names has a
+/// `.git` naming it, or one Kronn cannot read. A lane made before
+/// Kronn checked ids may carry another id (`<name>1`), and the registration of its folder's
+/// name is then a worktree's elsewhere, with its index, HEAD and reflog. Kronn locks every
+/// registration it makes and undoes a creation whose lock fails ([`lock_new_registration`]):
+/// one unlocked afterwards (by a worker, by hand) whose `gitdir` was rewritten is kept, still
+/// holding its branch, until `git worktree prune` drops it once nothing is at the path its
+/// `gitdir` names, or the owner removes it. Only for a `checkout` Kronn's own records give:
+/// the id is never taken from what a `gitdir` says.
 fn registration_by_id(repo_path: &Path, checkout: &Path) -> Result<Option<PathBuf>, String> {
     let root = managed_root(repo_path)?;
     let (Some(id), true) = (
@@ -2727,27 +2749,39 @@ fn registration_by_id(repo_path: &Path, checkout: &Path) -> Result<Option<PathBu
     let Some((admin, named)) = crate::core::lane_git::registration_by_id(repo_path, id)? else {
         return Ok(None);
     };
-    if let Some(other) = named.as_deref().filter(|other| *other != checkout) {
-        let another_checkout = other.parent() == Some(root.as_path())
-            && std::fs::symlink_metadata(other).is_ok_and(|meta| meta.is_dir());
-        if another_checkout && crate::core::lane_git::pointer_problem(other, &admin).is_none() {
-            tracing::warn!(
-                checkout = %checkout.display(),
-                registration = %admin.display(),
-                "the registration with this checkout's name is {}'s: kept",
-                other.display()
-            );
-            return Ok(None);
+    let shown = named.as_deref().map_or_else(
+        || "no path Kronn reads".to_string(),
+        |other| other.display().to_string(),
+    );
+    let kept = |why: String| {
+        tracing::warn!(
+            checkout = %checkout.display(),
+            registration = %admin.display(),
+            "the registration with this checkout's name names {shown}, and {why}: kept"
+        );
+        Ok(None)
+    };
+    if named.as_deref() != Some(checkout) {
+        if !crate::core::lane_git::kronn_lock(&admin) {
+            return kept("it holds no Kronn lock, so nothing proves it Kronn's".to_string());
+        }
+        if let Some(other) = named.as_deref() {
+            match crate::core::lane_git::pointer_names(other, &admin) {
+                Ok(false) => {}
+                Ok(true) => return kept(format!("the `.git` of {} names it", other.display())),
+                Err(why) => {
+                    return kept(format!(
+                        "whether {} uses it cannot be told: {why}",
+                        other.display()
+                    ))
+                }
+            }
         }
     }
     tracing::warn!(
         checkout = %checkout.display(),
         registration = %admin.display(),
-        "the registration Kronn gave this checkout names {}: removed with it",
-        named.as_deref().map_or_else(
-            || "no readable path".to_string(),
-            |other| other.display().to_string()
-        )
+        "the registration Kronn gave this checkout names {shown}: removed with it"
     );
     Ok(Some(admin))
 }
@@ -2775,15 +2809,136 @@ pub fn confirm_registration_id(
     if id == given.as_str() {
         return Ok(());
     }
-    let holder = match crate::core::lane_git::registration_by_id(repo_path, id) {
+    let found = crate::core::lane_git::registration_by_id(repo_path, id);
+    // The file system may take git's spelling and the folder's for one name (a decomposed
+    // Unicode name git recomposes, KT-2100): what Kronn finds by the folder's name is then the
+    // registration git just gave, which holds nothing else.
+    if let Ok(Some((taken, _))) = &found {
+        let given_admin = taken
+            .parent()
+            .filter(|_| one_plain_component(&given))
+            .map(|registrations| registrations.join(&given));
+        // One entry under both spellings, and it is this checkout's: its `gitdir` names this
+        // checkout's folder (through the same parent, the last part being the same entry).
+        let owned = |admin: &PathBuf| {
+            same_entry(taken, admin)
+                && crate::core::lane_git::registration_by_id(
+                    repo_path,
+                    std::ffi::OsStr::new(&given),
+                )
+                .ok()
+                .flatten()
+                .is_some_and(|(found, named)| {
+                    &found == admin
+                        && named.is_some_and(|named| {
+                            named == checkout
+                                || (named.parent() == checkout.parent()
+                                    && same_entry(&named, &checkout))
+                        })
+                })
+        };
+        if let Some(given_admin) = given_admin.filter(owned) {
+            return Err(undo_unconfirmed(
+                repo_path,
+                &root,
+                &checkout,
+                created_branch,
+                Some(&given_admin),
+                format!(
+                    "git registered {} as `{given}`, its folder's name with its Unicode \
+                     characters composed otherwise, and this file system takes both spellings \
+                     for one name: no other registration holds that name, but Kronn would not \
+                     find this one by it. Give the lane a name in plain letters, then retry.",
+                    checkout.display()
+                ),
+            ));
+        }
+    }
+    let holder = match found {
         Ok(Some((taken, Some(path)))) => {
             format!("{} (the worktree {})", taken.display(), path.display())
         }
         Ok(Some((taken, None))) => taken.display().to_string(),
         _ => "another registration".to_string(),
     };
+    Err(undo_unconfirmed(
+        repo_path,
+        &root,
+        &checkout,
+        created_branch,
+        None,
+        format!(
+            "git registered {} as `{given}`, not under its folder's name, because {holder} \
+             already holds that name: Kronn creates no worktree whose registration it could \
+             take for that one. Remove that worktree (`git worktree unlock`, then `git worktree \
+             remove`) or rename it, then retry.",
+            checkout.display()
+        ),
+    ))
+}
+
+/// Whether `name` is one plain path component: not empty, not `.` or `..`, no separator.
+fn one_plain_component(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(part)), None) if part == std::ffi::OsStr::new(name)
+    ) && !name.contains(['/', '\\'])
+}
+
+/// Whether `a` and `b` are one directory entry on disk. On unix, the same device and inode,
+/// neither read through a link at its last part. Elsewhere, the same canonical path, which
+/// does follow links.
+fn same_entry(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::symlink_metadata(a).is_ok()
+            && std::fs::symlink_metadata(b).is_ok()
+            && same_path(a, b)
+    }
+}
+
+/// Undo the checkout [`confirm_registration_id`] refused (its registration, and
+/// `created_branch`), and return `reason` with what could not be undone.
+fn undo_unconfirmed(
+    repo_path: &Path,
+    root: &Path,
+    checkout: &Path,
+    created_branch: Option<&str>,
+    own_admin: Option<&Path>,
+    reason: String,
+) -> String {
+    let undone = match own_admin {
+        // The registration git just gave, which names the checkout in git's own spelling.
+        // As [`remove_owned_checkout`] says it: a removal stopped part way says so.
+        Some(admin) => crate::core::fs_guard::guarded_remove_tree(root, checkout)
+            .map_err(|error| {
+                if crate::core::fs_guard::is_link_refusal(&error) {
+                    format!("{} cannot be removed: {error}", checkout.display())
+                } else {
+                    format!(
+                        "{PARTLY_REMOVED}: {} could not be removed completely ({error})",
+                        checkout.display()
+                    )
+                }
+            })
+            .and_then(|()| {
+                remove_admin_dir(admin).map_err(|error| {
+                    format!("{PARTLY_REMOVED}: its directory is removed, but {error}")
+                })
+            }),
+        None => remove_owned_checkout(repo_path, root, checkout, false),
+    };
     let mut left = String::new();
-    if let Err(error) = remove_owned_checkout(repo_path, &root, &checkout, false) {
+    if let Err(error) = undone {
         left = format!(" The new checkout could not be undone: {error}.");
     } else if let Some(branch) = created_branch {
         let deleted = delete_git(repo_path).and_then(|mut command| {
@@ -2794,13 +2949,7 @@ pub fn confirm_registration_id(
             left = format!(" The new branch {branch} is left: delete it before retrying.");
         }
     }
-    Err(format!(
-        "git registered {} as `{given}`, not under its folder's name, because {holder} already \
-         holds that name: Kronn creates no worktree whose registration it could take for that \
-         one. Remove that worktree (`git worktree unlock`, then `git worktree remove`) or \
-         rename it, then retry.{left}",
-        checkout.display()
-    ))
+    format!("{reason}{left}")
 }
 
 /// Remove the registration `admin`, below its own `<common>/worktrees`.
@@ -4338,38 +4487,98 @@ fn commit_off_remotes(
     rule: SubmoduleCommits,
 ) -> Result<Option<String>, String> {
     let mut command = snapshot.command();
-    command.args(["rev-list", "-n", "1", "HEAD"]);
+    // The saved commits come on standard input, each as `^<id>`: no argument list to outgrow.
+    command.args(["rev-list", "-n", "1", "--stdin", "HEAD"]);
     match rule {
         // `--glob` matches `refs/stash` itself only through a pattern, and none is no error.
-        SubmoduleCommits::OffRemotesAndTags => command.args([
+        // Its tags count (KT-2100): they go with it, and the source vouches for theirs.
+        SubmoduleCommits::LocalOffRemotes => command.args([
             "--branches",
+            "--tags",
             "--glob=refs/stas[h]",
             "--not",
             "--remotes",
-            "--tags",
         ]),
         SubmoduleCommits::OffRemotes => command.args(["--all", "--not", "--remotes"]),
     };
-    command.args(saved);
-    let output = bounded(command, "rev-list")?;
+    let excluded: String = saved.iter().map(|commit| format!("^{commit}\n")).collect();
+    let output = crate::core::lane_git::snapshot::bounded_output_with_input(
+        command,
+        excluded.as_bytes(),
+        "rev-list",
+    )?;
     if !output.status.success() {
-        return Err(format!(
-            "its commits cannot be read: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return Err(git_failure("its commits cannot be read", &output.stderr));
     }
     let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
     Ok((!commit.is_empty()).then_some(commit))
 }
 
-/// Most tips of a submodule repository checked against its source; the rest count as unsaved.
-const MAX_SOURCE_TIPS: usize = 64;
+/// `what`, then git's own words on standard error `stderr`, as data: git echoes ref names
+/// and paths a worker chose, so a control character in them never reaches the room as one.
+fn git_failure(what: &str, stderr: &[u8]) -> String {
+    format!(
+        "{what}: {}",
+        crate::core::lane_git::text_as_data(String::from_utf8_lossy(stderr).trim())
+    )
+}
 
-/// The tips of the submodule repository `submodule` (its HEAD and each local branch, read from
-/// Kronn's copy) that the project checkout's own repository at the same path `relative`
-/// already holds (KT-2084): a task's submodule is cloned from there, so a pin the project
-/// holds is saved even when none of its branches reaches it. Only a source the owner itself
-/// declares counts ([`owner_source_module`]), never one below `.kronn/`, where Kronn's
+/// The commits the tips `tips` of the submodule repository `copy` (object ids) name, each
+/// peeled in that copy, where its tag objects are (KT-2100): a tag the source lacks still
+/// names a commit the source may hold. `^{}` peels a tag of a tag too. A tag of a tree or a
+/// blob names no commit and is skipped; a tip the copy cannot peel proves nothing held, the
+/// inner `Err` saying so.
+fn peeled_in_copy(copy: &Snapshot, tips: &[&str]) -> Result<Result<Vec<String>, String>, String> {
+    if tips.is_empty() {
+        return Ok(Ok(Vec::new()));
+    }
+    let asked: String = tips.iter().map(|tip| format!("{tip}^{{}}\n")).collect();
+    let mut command = copy.command();
+    command.args(["cat-file", "--batch-check=%(objectname) %(objecttype)"]);
+    let output = crate::core::lane_git::snapshot::bounded_output_with_input(
+        command,
+        asked.as_bytes(),
+        "cat-file",
+    )?;
+    if !output.status.success() {
+        return Ok(Err(git_failure(
+            "git could not read the objects of the task's copy",
+            &output.stderr,
+        )));
+    }
+    let answers = String::from_utf8_lossy(&output.stdout);
+    let mut answers = answers.lines();
+    let mut peeled = Vec::new();
+    for tip in tips {
+        let answer = answers.next().unwrap_or_default();
+        match answer.rsplit_once(' ') {
+            Some((id, "commit"))
+                if matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                peeled.push(id.to_string())
+            }
+            Some((_, "tree" | "blob")) => {}
+            _ => {
+                return Ok(Err(format!(
+                    "git could not peel {tip} in the task's copy of the submodule"
+                )))
+            }
+        }
+    }
+    Ok(Ok(peeled))
+}
+
+/// The tips of the submodule repository `submodule` (its HEAD, each local branch and each
+/// tag, read from Kronn's copy) that the project checkout's own repository at the same path
+/// `relative` already holds (KT-2084): a task's submodule is cloned from there, so a pin the
+/// project holds is saved even when none of its branches reaches it. Held means reached from
+/// one of its branches, tags or remote branches or its HEAD, never merely present as an
+/// object or held by a stash (KT-2100); a tag the source has under the same name, naming the
+/// same object, is held by that tag. Every other tip is first peeled to its commit in the
+/// copy ([`peeled_in_copy`]), so a tag object the source lacks never hides a commit it holds.
+/// Every tip is checked, however many: a clone gets every tag of its source. Returned: the
+/// commit ids those tips peel to. Only a source the
+/// owner itself declares counts ([`owner_source_module`]), never one below `.kronn/`, where Kronn's
 /// checkouts and the workers' lane targets live: otherwise empty, every tip unsaved, with
 /// the reason the project's copy was not read (`Err` of the inner result).
 fn tips_held_by_source(
@@ -4392,34 +4601,90 @@ fn tips_held_by_source(
         Ok(source) => source,
         Err(unread) => return Ok(Err(unread)),
     };
-    let read = |args: &[&str]| -> Result<String, String> {
-        let output = submodule.output(args)?;
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    // A ref listing that git could not give fails closed: nothing is proven held.
+    let listing = |snapshot: &Snapshot, args: &[&str]| -> Result<Result<String, String>, String> {
+        let output = snapshot.output(args)?;
+        Ok(if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        } else {
+            Err(git_failure("git could not list its refs", &output.stderr))
+        })
     };
-    let listed = [
-        read(&["rev-parse", "-q", "--verify", "HEAD"])?,
-        read(&["for-each-ref", "--format=%(objectname)", "refs/heads"])?,
-    ]
-    .concat();
-    // HEAD first; an object id only, so nothing else reaches the source's git.
-    let mut tips: Vec<&str> = Vec::new();
-    for tip in listed.lines().map(str::trim) {
-        let object_id =
-            matches!(tip.len(), 40 | 64) && tip.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if object_id && !tips.contains(&tip) && tips.len() < MAX_SOURCE_TIPS {
-            tips.push(tip);
+    let is_object_id =
+        |id: &str| matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let tags_of = |listed: &str| -> std::collections::HashMap<String, String> {
+        listed
+            .lines()
+            .filter_map(|line| {
+                let (name, object) = line.trim().split_once(' ')?;
+                is_object_id(object).then(|| (name.to_string(), object.to_string()))
+            })
+            .collect()
+    };
+    let tag_format = [
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        "refs/tags",
+    ];
+    let own_tags = match listing(submodule, &tag_format)? {
+        Ok(listed) => tags_of(&listed),
+        Err(unread) => return Ok(Err(unread)),
+    };
+    let source_tags = match listing(&source, &tag_format)? {
+        Ok(listed) => tags_of(&listed),
+        Err(unread) => return Ok(Err(unread)),
+    };
+    let mut listed = String::new();
+    for args in [
+        &["rev-parse", "-q", "--verify", "HEAD"][..],
+        &["for-each-ref", "--format=%(objectname)", "refs/heads"][..],
+    ] {
+        // A HEAD git cannot resolve lists nothing; the caller's `rev-list` then fails closed.
+        let output = submodule.output(args)?;
+        listed.push_str(&String::from_utf8_lossy(&output.stdout));
+    }
+    // A tag of the copy goes with the checkout's registration (KT-2100): it saves a commit
+    // only when the source holds that commit. The same tag of the source (its name, naming
+    // the same object) holds it at once; any other is a tip judged like a branch.
+    let mut by_name: Vec<&str> = Vec::new();
+    for (name, object) in &own_tags {
+        if source_tags.get(name) == Some(object) {
+            by_name.push(object);
+        } else {
+            listed.push_str(object);
+            listed.push('\n');
         }
     }
+    let mut seen = std::collections::HashSet::new();
+    let own: Vec<&str> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|tip| is_object_id(tip) && seen.insert(*tip))
+        .collect();
+    let peeled = match peeled_in_copy(submodule, &own)? {
+        Ok(peeled) => peeled,
+        Err(unread) => return Ok(Err(unread)),
+    };
+    let mut seen = std::collections::HashSet::new();
+    let tips: Vec<&str> = peeled
+        .iter()
+        .map(String::as_str)
+        .chain(by_name.iter().copied())
+        .filter(|tip| seen.insert(*tip))
+        .collect();
     if tips.is_empty() {
         return Ok(Ok(Vec::new()));
     }
-    // Kronn's copy of the source: one git, bounded, answers a line per tip, in order.
+    // Kronn's copy of the source: one git, bounded, answers a line per tip, in order. Each
+    // tip is peeled to its commit, whose id is the one judged and returned: a tag object's
+    // own id would hide its commit from `rev-list` below and from the caller's `--not`. A
+    // tip given in no other form than an object id reaches nothing else of the source's git.
     let asked: String = tips
         .iter()
         .map(|tip| format!("{tip}^{{commit}}\n"))
         .collect();
     let mut command = source.command();
-    command.args(["cat-file", "--batch-check=%(objecttype)"]);
+    command.args(["cat-file", "--batch-check=%(objectname) %(objecttype)"]);
     let output = crate::core::lane_git::snapshot::bounded_output_with_input(
         command,
         asked.as_bytes(),
@@ -4430,12 +4695,59 @@ fn tips_held_by_source(
         return Ok(Err("git could not read its objects".to_string()));
     }
     let answers = String::from_utf8_lossy(&output.stdout);
-    Ok(Ok(tips
-        .iter()
-        .zip(answers.lines())
-        .filter(|(_, answer)| *answer == "commit")
-        .map(|(tip, _)| tip.to_string())
-        .collect()))
+    let tagged: std::collections::HashSet<&str> = by_name.into_iter().collect();
+    // The commits the source's same tag holds, and those still to judge.
+    let mut held = std::collections::BTreeSet::new();
+    let mut present = std::collections::BTreeSet::new();
+    for (tip, answer) in tips.iter().zip(answers.lines()) {
+        let Some(commit) = answer.strip_suffix(" commit").filter(|id| is_object_id(id)) else {
+            continue;
+        };
+        if tagged.contains(tip) {
+            held.insert(commit);
+        } else {
+            present.insert(commit);
+        }
+    }
+    present.retain(|commit| !held.contains(commit));
+    if present.is_empty() {
+        return Ok(Ok(held.into_iter().map(str::to_string).collect()));
+    }
+    // A commit the source only has as an object (a reset, a fetch by id, a dropped stash)
+    // goes with its next gc (KT-2100): only one a lasting ref of the source reaches (a
+    // branch, a tag, a remote branch or its HEAD) is held there. A stash, a bisect, a
+    // prefetch or a `refs/original` ref is dropped by a later command, so none counts.
+    // Listed: the commits of the tips none of those reaches. The tips come on standard
+    // input, however many there are.
+    let mut command = source.command();
+    command.args([
+        "rev-list",
+        "--stdin",
+        "--not",
+        "--branches",
+        "--tags",
+        "--remotes",
+        "HEAD",
+    ]);
+    let asked: String = present.iter().map(|commit| format!("{commit}\n")).collect();
+    let output = crate::core::lane_git::snapshot::bounded_output_with_input(
+        command,
+        asked.as_bytes(),
+        "rev-list",
+    )?;
+    if !output.status.success() {
+        return Ok(Err(
+            "git could not tell which of its commits a ref reaches".to_string()
+        ));
+    }
+    let unreached = String::from_utf8_lossy(&output.stdout);
+    let unreached: std::collections::HashSet<&str> = unreached.lines().map(str::trim).collect();
+    held.extend(
+        present
+            .into_iter()
+            .filter(|commit| !unreached.contains(commit)),
+    );
+    Ok(Ok(held.into_iter().map(str::to_string).collect()))
 }
 
 /// Kronn's copy of the submodule `relative` of the owner's checkout `owner` (canonical), when
@@ -4943,9 +5255,10 @@ fn work_found(
 /// Which commits of a submodule repository its removal may lose (KT-2084).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SubmoduleCommits {
-    /// HEAD, its branches and its stash, minus what remote branches and tags reach: a
-    /// discussion's and a task's.
-    OffRemotesAndTags,
+    /// HEAD, its branches, its tags and its stash, minus what remote branches reach: a
+    /// discussion's and a task's. A tag of the submodule repository goes with it (KT-2100):
+    /// its commit is saved only when the project's own copy holds it ([`tips_held_by_source`]).
+    LocalOffRemotes,
     /// HEAD and every ref but a remote branch, minus what remote branches reach: a run's
     /// (KT-1809), whose stash and local tags count.
     OffRemotes,
@@ -4960,10 +5273,7 @@ fn submodule_commits_off_remotes(
     judged: &Judgement,
     rule: SubmoduleCommits,
 ) -> Result<Vec<String>, String> {
-    let reaches = match rule {
-        SubmoduleCommits::OffRemotesAndTags => "no remote branch or tag reaches",
-        SubmoduleCommits::OffRemotes => "no remote branch reaches",
-    };
+    let reaches = "no remote branch reaches";
     let mut found: Vec<String> = Vec::new();
     for (relative, submodule) in &judged.submodules {
         // The reason says whether the project's own copy was read, and why not (KT-2084).
@@ -4987,7 +5297,22 @@ fn submodule_commits_off_remotes(
     let modules = admin.join("modules");
     for git_dir in module_git_dirs(admin)? {
         let module = Snapshot::of_module(&git_dir, &modules, None)?;
-        if let Some(commit) = commit_off_remotes(&module, &[], rule)? {
+        // The project's own copy of the submodule at the path the repository is named after
+        // vouches for its tips as above (KT-2100), its tags' commits included. A name that is
+        // no gitlink of the project's own (a nested module, a name not its path) vouches for
+        // nothing.
+        let relative = git_dir
+            .strip_prefix(&modules)
+            .ok()
+            .and_then(Path::to_str)
+            .map(|relative| relative.replace('\\', "/"));
+        let saved = match relative {
+            Some(relative) => {
+                tips_held_by_source(&module, repo_path, &relative)?.unwrap_or_default()
+            }
+            None => Vec::new(),
+        };
+        if let Some(commit) = commit_off_remotes(&module, &saved, rule)? {
             if !found.iter().any(|line| line.contains(&commit)) {
                 found.push(format!(
                     "the submodule repository {} holds commit {commit} that {reaches}",
@@ -5030,7 +5355,7 @@ fn forced_removal_check(
         found.lines.push(line);
     }
     found.lines.extend(
-        submodule_commits_off_remotes(repo_path, judged, SubmoduleCommits::OffRemotesAndTags)?
+        submodule_commits_off_remotes(repo_path, judged, SubmoduleCommits::LocalOffRemotes)?
             .into_iter()
             .map(|line| format!("{line}: push it or discard it first")),
     );
@@ -5116,11 +5441,14 @@ pub fn has_own_commit_since(
 }
 
 /// A commit of `branch` that no other branch, tag or remote branch reaches, if any.
-/// A stash, a detached HEAD or a backup ref goes away at will: none keeps a commit.
+/// A stash, a detached HEAD or a backup ref goes away at will: none keeps a commit. Read
+/// with each commit's real parents (KT-2100): a replace ref, a graft or a commit-graph of the
+/// shared common directory never makes a commit of the branch read as reached elsewhere.
 fn commit_only_on_branch(repo_path: &Path, branch: &str) -> Result<Option<String>, String> {
     reject_option_like_rev(branch)?;
     // `--exclude` before `--branches` takes the name without `refs/heads/`.
     let mut command = delete_git(repo_path)?;
+    crate::core::lane_git::snapshot::real_parents_only(&mut command);
     command
         .args([
             "rev-list",
@@ -8198,7 +8526,7 @@ pub fn committed_file_changes(
 /// give a commit other parents and hide the commits behind it from a log.
 pub const NO_GRAFTS_ENV: (&str, &str) = (
     "GIT_GRAFT_FILE",
-    if cfg!(windows) { "NUL" } else { "/dev/null" },
+    crate::core::lane_git::snapshot::NO_GRAFT_FILE,
 );
 
 /// The `(sha, full message)` records of `git log -z --format=%H%n%B`.
@@ -9160,8 +9488,19 @@ mod tests {
     #[test]
     fn a_folder_that_is_no_checkout_lists_no_worktree() {
         // An error, never an empty list.
-        let dir = tempfile::tempdir().unwrap();
-        assert!(registered_worktree_paths(dir.path()).is_err());
+        //
+        // git looks for a repository in every parent folder, and a lane's temp folder lies
+        // inside the project's own checkout (`target/<lane>/.kronn-tmp`): a plain temp folder
+        // is a sub-folder of that checkout there. So the folder is put inside a repository on
+        // purpose, and a `.git` that names no repository makes it no checkout, wherever the
+        // temp folder is.
+        let scratch = tempfile::tempdir().unwrap();
+        git(scratch.path(), &["init", "-q"]);
+        let dir = scratch.path().join("no-checkout");
+        std::fs::create_dir(&dir).unwrap();
+        let gone = scratch.path().join("gone");
+        std::fs::write(dir.join(".git"), format!("gitdir: {}\n", gone.display())).unwrap();
+        assert!(registered_worktree_paths(&dir).is_err());
     }
 
     // ── Worktree lifecycle tests ─────────────────────────────────────────────
@@ -9448,6 +9787,7 @@ mod tests {
     /// reaches every commit on it. The other ref here is not `HEAD`, so a
     /// `--exclude` that missed the branch itself, or excluded too much, fails.
     #[test]
+    #[serial_test::parallel]
     fn a_deleted_discussion_branch_goes_only_when_another_ref_holds_its_commits() {
         let repo = make_test_repo("deleted-disc-branch");
         let update_ref = |name: &str, sha: &str| {
@@ -9525,6 +9865,7 @@ mod tests {
     /// KT-2270 — the reasons a batch delete codes are recognised as Kronn writes
     /// them: a nested repository, another branch, no branch of its own.
     #[test]
+    #[serial_test::parallel]
     fn a_deleted_discussion_worktrees_kept_reasons_are_recognised() {
         let repo = make_test_repo("deleted-disc-reasons");
         let nested = create_discussion_worktree(repo.path(), "proj", "nested", "main").unwrap();
@@ -9564,6 +9905,7 @@ mod tests {
     /// KT-2084 — a file written after the handler's look is seen by Kronn's own look right
     /// before the removal: the worktree stays, the file with it.
     #[test]
+    #[serial_test::parallel]
     fn a_deleted_discussion_worktree_written_after_the_check_is_kept() {
         let repo = make_test_repo("deleted-disc-late-write");
         let info = create_discussion_worktree(repo.path(), "proj", "late", "main").unwrap();
@@ -9582,6 +9924,7 @@ mod tests {
     /// A populated submodule makes git refuse any removal without `--force`:
     /// clean, the worktree still goes.
     #[test]
+    #[serial_test::parallel]
     fn a_deleted_discussion_worktree_with_a_clean_submodule_is_removed() {
         let (repo, _upstream) = make_test_repo_with_submodule("deleted-disc-submodule");
         let info = create_discussion_worktree(repo.path(), "proj", "submod", "main").unwrap();
@@ -9640,6 +9983,7 @@ mod tests {
     /// worktree.
     #[cfg(unix)] // sets a POSIX executable bit
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_without_file_modes_is_judged_as_git_reads_it() {
         use std::os::unix::fs::PermissionsExt;
         for (name, filemode_off, edited, clean) in [
@@ -9680,6 +10024,7 @@ mod tests {
     /// same file keeps the worktree.
     #[cfg(unix)] // commits a symlink
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_without_links_is_judged_as_git_reads_it() {
         for (name, symlinks_off, content, clean) in [
             ("sub-no-links", true, "lib.txt", true),
@@ -9743,6 +10088,7 @@ mod tests {
     /// KT-2084 — `--force` deletes the worktree's submodule repositories: a
     /// commit none of the submodule's remotes has keeps the worktree.
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_commit_missing_from_its_remote_keeps_the_deleted_discussion_worktree() {
         let (repo, checkout) = discussion_worktree_with_submodule("deleted-disc-sub-commit");
         let sub = checkout.join("sub");
@@ -9769,6 +10115,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_holding_an_ignored_file_keeps_the_deleted_discussion_worktree() {
         let (repo, checkout) = discussion_worktree_with_submodule("deleted-disc-sub-env");
         let sub = checkout.join("sub");
@@ -9791,6 +10138,7 @@ mod tests {
     /// KT-2084 — when the delete keeps the worktree, Kronn's untracked agent-config copy
     /// stays with it: a same-slug reuse runs with it.
     #[test]
+    #[serial_test::parallel]
     fn a_kept_discussion_worktree_keeps_its_agent_config_copy() {
         let repo = make_test_repo("deleted-disc-copy-kept");
         fs::write(repo.path().join(".mcp.json"), "{}").unwrap();
@@ -9817,6 +10165,7 @@ mod tests {
     /// KT-2084 — untracked OS junk and an untracked `.kronn/` are not work: they go with
     /// the worktree.
     #[test]
+    #[serial_test::parallel]
     fn untracked_os_junk_never_keeps_a_deleted_discussion_worktree() {
         let repo = make_test_repo("deleted-disc-junk");
         let info = create_discussion_worktree(repo.path(), "proj", "junk", "main").unwrap();
@@ -9843,6 +10192,7 @@ mod tests {
     /// configured never runs.
     #[cfg(unix)] // the fsmonitor hook is a #!/bin/sh script, executable through unix mode bits
     #[test]
+    #[serial_test::parallel]
     fn deleting_a_discussion_worktree_never_runs_its_configured_fsmonitor() {
         let repo = make_test_repo("deleted-disc-fsmonitor");
         let info = create_discussion_worktree(repo.path(), "proj", "fsmonitor", "main").unwrap();
@@ -9860,6 +10210,7 @@ mod tests {
 
     #[cfg(unix)] // the fsmonitor hook is a #!/bin/sh script, executable through unix mode bits
     #[test]
+    #[serial_test::parallel]
     fn deleting_a_discussion_worktree_never_runs_a_submodule_fsmonitor() {
         let (repo, checkout) = discussion_worktree_with_submodule("deleted-disc-sub-fsmonitor");
         let (_hooks, hook, ran) = fsmonitor_hook("submodule");
@@ -9895,6 +10246,7 @@ mod tests {
     /// KT-2084 — what a discussion delete counts as work: a gitignored `.env`, a
     /// dirty submodule; never Kronn's agent-config copies, ignored or not.
     #[test]
+    #[serial_test::parallel]
     fn a_delete_counts_ignored_files_and_dirty_submodules_as_work() {
         let uncommitted = |repo: &Path, checkout: &Path| {
             let judged = Snapshot::of_worktree(checkout).unwrap();
@@ -9958,6 +10310,7 @@ mod tests {
     /// KT-2084 — `server.regenerable_outputs` adds names to the built-in list, trimmed, with
     /// no process-wide state touched.
     #[test]
+    #[serial_test::parallel]
     fn a_configured_regenerable_directory_is_not_work() {
         let repo = make_test_repo("disc-regenerable");
         fs::write(repo.path().join(".gitignore"), "generated/\n").unwrap();
@@ -10016,6 +10369,7 @@ mod tests {
     /// KT-2084 — what tools write again (a TypeScript build cache, a test report, an agent
     /// CLI's write log) is not work; a `.env` beside it, or a whole `.claude/`, still is.
     #[test]
+    #[serial_test::parallel]
     fn routine_tool_output_is_not_work() {
         let repo = make_test_repo("disc-tool-output");
         commit_ignore(
@@ -10050,6 +10404,7 @@ mod tests {
 
     /// KT-2084 — a configured glob matches an ignored file's name at any depth.
     #[test]
+    #[serial_test::parallel]
     fn a_configured_regenerable_glob_is_not_work() {
         let repo = make_test_repo("disc-regenerable-glob");
         commit_ignore(repo.path(), "*.gen.ts\n");
@@ -10067,6 +10422,7 @@ mod tests {
     /// KT-2084 — git quotes a name holding a space or a non-ASCII letter unless asked for
     /// NUL-separated output: the delete reads each name as git names it.
     #[test]
+    #[serial_test::parallel]
     fn names_with_spaces_or_accents_are_read_as_git_names_them() {
         let repo = make_test_repo("disc-quoted-names");
         commit_ignore(repo.path(), "node_modules/\n");
@@ -10084,6 +10440,7 @@ mod tests {
     /// KT-2084 — a name is read whole, whatever it holds.
     #[cfg(unix)] // a file name holding `>` or `"` cannot exist on Windows
     #[test]
+    #[serial_test::parallel]
     fn a_name_holding_an_arrow_or_a_quote_is_read_whole() {
         let repo = make_test_repo("disc-arrow-name");
         let info = create_discussion_worktree(repo.path(), "proj", "arrow", "main").unwrap();
@@ -10102,6 +10459,7 @@ mod tests {
     /// KT-2084 — seeds under a wholly ignored directory are Kronn's copies; anything
     /// else in that directory is still work.
     #[test]
+    #[serial_test::parallel]
     fn seeds_under_a_wholly_ignored_directory_are_not_work() {
         let repo = make_test_repo("disc-seeds-parent");
         commit_ignore(repo.path(), "public/\n");
@@ -10124,6 +10482,7 @@ mod tests {
     /// KT-2084 — `--force` keeps nothing of a submodule's repository: a pin that only a
     /// tag reaches is safe on the remote, and the worktree goes.
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_pinned_to_a_tag_only_commit_is_removed_with_its_worktree() {
         let (repo, upstream) = make_test_repo_with_submodule("deleted-disc-sub-tag");
         let up = upstream.path();
@@ -10162,6 +10521,7 @@ mod tests {
     /// KT-2084 — a tracked agent config Kronn rewrote in the worktree (`.mcp.json` committed
     /// by the project) never keeps it; Kronn's copy stays when other work keeps it.
     #[test]
+    #[serial_test::parallel]
     fn a_tracked_agent_config_copy_never_keeps_a_deleted_discussion_worktree() {
         let repo = make_test_repo("deleted-disc-tracked-copy");
         fs::write(repo.path().join(".mcp.json"), "{}").unwrap();
@@ -10194,6 +10554,7 @@ mod tests {
     /// KT-2084 — a repository inside Kronn's own untracked directory is never removed by
     /// hand: the worktree stays and the reason names it.
     #[test]
+    #[serial_test::parallel]
     fn a_repository_inside_an_untracked_kronn_directory_keeps_the_worktree() {
         let repo = make_test_repo("deleted-disc-nested-repo");
         let info = create_discussion_worktree(repo.path(), "proj", "nested", "main").unwrap();
@@ -10241,6 +10602,7 @@ mod tests {
     /// A submodule repository whose configuration Kronn does not trust keeps the worktree,
     /// and no git command runs inside it.
     #[test]
+    #[serial_test::parallel]
     fn an_untrusted_submodule_repository_keeps_the_worktree_and_runs_nothing_in_it() {
         let (repo, checkout) = discussion_worktree_with_submodule("deleted-disc-planted-sub");
         let sub = checkout.join("sub");
@@ -10286,6 +10648,7 @@ mod tests {
     /// during the removal itself.
     #[cfg(unix)] // plants #!/bin/sh programs, executable through unix mode bits
     #[test]
+    #[serial_test::parallel]
     fn removing_a_discussion_worktree_runs_no_program_it_holds() {
         use std::os::unix::fs::PermissionsExt;
         let repo = make_test_repo("deleted-disc-relative-filter");
@@ -10363,6 +10726,7 @@ mod tests {
     /// KT-2084 — Kronn's `.kronn/` is ignored in every worktree; a linked worktree inside it
     /// (a PR checkout) is still a repository the delete never takes.
     #[test]
+    #[serial_test::parallel]
     fn a_worktree_inside_the_ignored_kronn_directory_keeps_the_worktree() {
         let repo = make_test_repo("deleted-disc-ignored-nested");
         let info =
@@ -10397,6 +10761,7 @@ mod tests {
     /// KT-2084 — a regenerable name is matched against the ignored entry itself, never a
     /// folder above it: a `.env` in a tracked `build/` is work.
     #[test]
+    #[serial_test::parallel]
     fn an_ignored_file_in_a_tracked_build_folder_is_work() {
         let repo = make_test_repo("disc-tracked-build");
         write_file(repo.path(), "build/keep.txt", "tracked");
@@ -10416,6 +10781,7 @@ mod tests {
     /// KT-2084 — an entry holding `/` names a path from the worktree root: that folder, not
     /// another of the same name.
     #[test]
+    #[serial_test::parallel]
     fn a_regenerable_path_entry_names_that_folder_only() {
         let repo = make_test_repo("disc-regenerable-path");
         commit_ignore(repo.path(), "bindings/\nbundle/\n");
@@ -10439,6 +10805,7 @@ mod tests {
     /// KT-2084 — a wholly ignored folder is named as a folder, with the way to declare it
     /// generated output.
     #[test]
+    #[serial_test::parallel]
     fn an_ignored_folder_is_counted_as_a_folder() {
         let repo = make_test_repo("disc-ignored-folder");
         commit_ignore(repo.path(), "bindings/\n.env\n");
@@ -10462,6 +10829,7 @@ mod tests {
     /// KT-2084 — an untracked link stays as it is when the delete keeps the worktree.
     #[cfg(unix)] // symlink made through std::os::unix
     #[test]
+    #[serial_test::parallel]
     fn a_kept_worktree_gets_its_untracked_link_back() {
         let repo = make_test_repo("deleted-disc-link-back");
         let info = create_discussion_worktree(repo.path(), "proj", "link-back", "main").unwrap();
@@ -10626,6 +10994,17 @@ mod tests {
         assert!(status.success(), "git {args:?}");
     }
 
+    /// `git` in `dir`, which must succeed: its output, trimmed.
+    fn git_stdout(dir: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
     #[test]
     fn os_junk_is_not_work_but_real_files_still_are() {
         let repo = make_test_repo("dirty-junk");
@@ -10709,6 +11088,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn a_checkout_holding_only_a_ds_store_can_be_removed() {
         let repo = make_test_repo("junk-remove");
         let info =
@@ -11611,6 +11991,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn task_worktree_materializes_pinned_submodules_without_sharing_checkouts() {
         let repo = make_test_repo("task-submodule");
         let _source = add_materialized_test_submodule(repo.path());
@@ -12064,6 +12445,7 @@ mod tests {
     /// KT-1318 — age never overrides liveness: an aged lane of a live
     /// execution, or whose worktree still exists, is not an orphan.
     #[test]
+    #[serial_test::parallel]
     fn an_aged_lane_is_still_kept_when_its_execution_or_worktree_is_alive() {
         let repo = make_test_repo("lane-idle-live");
         let (worktree, lane_target, _) = marked_lane(repo.path(), "KT-31", "e5f6", "exec-31");
@@ -12251,6 +12633,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn a_marked_lane_of_a_finished_execution_with_a_dirty_worktree_survives() {
         let repo = make_test_repo("lane-dirty");
         let (worktree, lane_target, _) = marked_lane(repo.path(), "KT-22", "e5f6", "exec-22");
@@ -12269,6 +12652,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn a_marked_lane_of_a_finished_execution_with_a_removed_worktree_is_removed() {
         let repo = make_test_repo("lane-gone");
         let base = head_sha(repo.path());
@@ -12296,6 +12680,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn a_clean_worktree_keeps_its_lane_unless_the_wider_scope_is_asked() {
         let repo = make_test_repo("lane-clean");
         let (worktree, lane_target, _) = marked_lane(repo.path(), "KT-24", "2c3d", "exec-24");
@@ -12345,6 +12730,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn remove_task_worktree_removes_owned_clean_checkout() {
         let repo = make_test_repo("task-rm");
         let base = head_sha(repo.path());
@@ -12363,6 +12749,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn remove_task_worktree_refuses_advanced_head() {
         let repo = make_test_repo("task-rm-adv");
         let base = head_sha(repo.path());
@@ -12378,6 +12765,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn remove_task_worktree_refuses_dirty_tree() {
         let repo = make_test_repo("task-rm-dirty");
         let base = head_sha(repo.path());
@@ -12404,6 +12792,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn remove_task_worktree_is_idempotent_when_already_gone() {
         let repo = make_test_repo("task-rm-idem");
         let base = head_sha(repo.path());
@@ -12415,6 +12804,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn remove_cancelled_task_worktree_keeps_advanced_branch_for_inspection() {
         let repo = make_test_repo("task-rm-cancelled");
         let base = head_sha(repo.path());
@@ -12436,6 +12826,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn remove_cancelled_task_worktree_preserves_dirty_checkout() {
         let repo = make_test_repo("task-rm-cancelled-dirty");
         let base = head_sha(repo.path());
@@ -12456,6 +12847,7 @@ mod tests {
     /// KT-1397 — a terminal worktree is released even when dirty: the diff is
     /// saved first, the branch (with its commits) stays.
     #[test]
+    #[serial_test::parallel]
     fn release_terminal_task_worktree_saves_the_diff_and_keeps_the_branch() {
         let repo = make_test_repo("task-release-terminal");
         let base = head_sha(repo.path());
@@ -12525,6 +12917,7 @@ mod tests {
     /// KT-1397 — the evidence is bounded: uncommitted files above the cap are
     /// neither saved nor is the checkout removed, and nothing is left staged.
     #[test]
+    #[serial_test::parallel]
     fn release_terminal_task_worktree_keeps_a_checkout_whose_diff_exceeds_the_cap() {
         let repo = make_test_repo("task-release-cap");
         let base = head_sha(repo.path());
@@ -12589,6 +12982,7 @@ mod tests {
     /// KT-2084 — a finished checkout's ignored files are copied into its evidence, then it
     /// is released; a link among them is not followed and a stale copy goes first.
     #[test]
+    #[serial_test::parallel]
     fn release_terminal_task_worktree_keeps_ignored_files_as_evidence() {
         let (repo, info, outside) = task_with_ignored_files("task-release-ignored");
         let evidence = tempfile::tempdir().unwrap();
@@ -12623,6 +13017,7 @@ mod tests {
     /// KT-2084 — the ignored files count against the evidence cap with the patch: over it,
     /// the checkout stays and nothing is left in the evidence.
     #[test]
+    #[serial_test::parallel]
     fn release_terminal_task_worktree_keeps_a_checkout_whose_ignored_files_exceed_the_cap() {
         let (repo, info, _outside) = task_with_ignored_files("task-release-ignored-cap");
         let env = "x".repeat(1000);
@@ -12654,6 +13049,7 @@ mod tests {
     /// pin that repository holds is saved, even when none of its branches reaches it. A
     /// commit only the task's clone holds still keeps the checkout.
     #[test]
+    #[serial_test::parallel]
     fn a_task_submodule_pinned_from_the_project_checkout_is_saved_there() {
         let repo = make_test_repo("task-release-sub-pin");
         let upstream = add_materialized_test_submodule(repo.path());
@@ -12697,9 +13093,582 @@ mod tests {
             .exists());
     }
 
+    /// KT-2100 — a commit the project's own submodule repository holds only as an object, no
+    /// ref reaching it (fetched by id, left by a reset): its next gc may drop it, so it is not
+    /// saved there and the task's checkout is kept. Once a branch there reaches it, it is.
+    #[test]
+    fn a_task_submodule_commit_the_project_holds_unreachable_is_not_saved_there() {
+        let repo = make_test_repo("task-release-sub-unreachable");
+        let _upstream = add_materialized_test_submodule(repo.path());
+        let base = head_sha(repo.path());
+        let own = create_task_worktree(repo.path(), "KT-2100", "sub-dangling", &base).unwrap();
+        let task_submodule = Path::new(&own.path).join("deps/required");
+        let own_commit = commit_file(&task_submodule, "local.txt", "only here", "task commit");
+        let source = repo.path().join("deps/required");
+        // The object lands in the project's copy: FETCH_HEAD is no ref.
+        git(
+            &source,
+            &["fetch", "-q", task_submodule.to_str().unwrap(), "HEAD"],
+        );
+        git(
+            &source,
+            &["cat-file", "-e", &format!("{own_commit}^{{commit}}")],
+        );
+        let evidence = tempfile::tempdir().unwrap();
+
+        let kept =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            kept.as_ref()
+                .is_err_and(|error| error.contains("deps/required") && error.contains(&own_commit)),
+            "{kept:?}"
+        );
+        assert!(task_submodule.join("local.txt").exists());
+
+        git(&source, &["branch", "keep", &own_commit]);
+        let released =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            matches!(released, Ok(TerminalWorktreeRelease::Removed { .. })),
+            "{released:?}"
+        );
+        assert!(!Path::new(&own.path).exists());
+    }
+
+    /// KT-2100 — a commit the project's own submodule repository reaches only from its stash:
+    /// `git stash drop` releases it after the checkout is gone, so it is not saved there.
+    #[test]
+    fn a_task_submodule_commit_only_the_source_stash_reaches_is_not_saved_there() {
+        let repo = make_test_repo("task-release-sub-stash");
+        let _upstream = add_materialized_test_submodule(repo.path());
+        let base = head_sha(repo.path());
+        let own = create_task_worktree(repo.path(), "KT-2100", "sub-stash", &base).unwrap();
+        let task_submodule = Path::new(&own.path).join("deps/required");
+        let own_commit = commit_file(&task_submodule, "local.txt", "only here", "task commit");
+        let source = repo.path().join("deps/required");
+        git(
+            &source,
+            &["fetch", "-q", task_submodule.to_str().unwrap(), "HEAD"],
+        );
+        git(&source, &["update-ref", "refs/stash", &own_commit]);
+        let evidence = tempfile::tempdir().unwrap();
+
+        let kept =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            kept.as_ref()
+                .is_err_and(|error| error.contains("deps/required") && error.contains(&own_commit)),
+            "{kept:?}"
+        );
+        assert!(task_submodule.join("local.txt").exists());
+    }
+
+    /// KT-2100 — a branch of the task's submodule hand-written to name an annotated tag: the
+    /// tag is judged by the commit it peels to. That commit, which the project's copy holds
+    /// as an object only, is not saved there, and the tag's own id never hides it. Once a
+    /// branch there reaches the commit, it is saved.
+    #[test]
+    fn an_annotated_tag_tip_on_a_commit_the_source_holds_unreachable_is_not_saved() {
+        let repo = make_test_repo("task-release-sub-tag");
+        let _upstream = add_materialized_test_submodule(repo.path());
+        let base = head_sha(repo.path());
+        let own = create_task_worktree(repo.path(), "KT-2100", "sub-tag", &base).unwrap();
+        let task_submodule = Path::new(&own.path).join("deps/required");
+        let own_commit = commit_file(&task_submodule, "local.txt", "only here", "task commit");
+        git(
+            &task_submodule,
+            &["tag", "-a", "-m", "annotated", "t", &own_commit],
+        );
+        let tag = git_stdout(&task_submodule, &["rev-parse", "refs/tags/t"]);
+        assert_ne!(tag, own_commit);
+        // Written by hand: git refuses to point a branch at a tag object itself.
+        let module_git = git_stdout(&task_submodule, &["rev-parse", "--absolute-git-dir"]);
+        fs::write(
+            Path::new(&module_git).join("refs/heads/x"),
+            format!("{tag}\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            git_stdout(
+                &task_submodule,
+                &["for-each-ref", "--format=%(objectname)", "refs/heads/x"]
+            ),
+            tag
+        );
+        let source = repo.path().join("deps/required");
+        // The tag object and its commit land in the project's copy, no ref of it naming them.
+        git(
+            &source,
+            &[
+                "fetch",
+                "-q",
+                "--no-tags",
+                task_submodule.to_str().unwrap(),
+                "refs/tags/t",
+            ],
+        );
+        git(&source, &["cat-file", "-e", &tag]);
+        // A tag of the task's copy would save the commit there: only branch x names it.
+        git(&task_submodule, &["tag", "-d", "t"]);
+        assert_eq!(
+            git_stdout(
+                &source,
+                &[
+                    "for-each-ref",
+                    "--contains",
+                    &own_commit,
+                    "--format=%(refname)"
+                ]
+            ),
+            ""
+        );
+        let evidence = tempfile::tempdir().unwrap();
+
+        let kept =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            kept.as_ref()
+                .is_err_and(|error| error.contains("deps/required") && error.contains(&own_commit)),
+            "{kept:?}"
+        );
+        assert!(task_submodule.join("local.txt").exists());
+
+        git(&source, &["branch", "keep", &own_commit]);
+        let released =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            matches!(released, Ok(TerminalWorktreeRelease::Removed { .. })),
+            "{released:?}"
+        );
+    }
+
+    /// KT-2100 — the task's submodule repository lives in the checkout's registration and goes
+    /// with it: a commit only a tag made in it reaches is not saved by that tag. It is saved
+    /// once the project's own copy of the submodule holds it under a tag of its own.
+    #[test]
+    fn a_task_submodule_commit_only_its_own_tag_reaches_is_not_saved() {
+        let repo = make_test_repo("task-release-sub-own-tag");
+        let _upstream = add_materialized_test_submodule(repo.path());
+        let base = head_sha(repo.path());
+        let own = create_task_worktree(repo.path(), "KT-2100", "sub-own-tag", &base).unwrap();
+        let task_submodule = Path::new(&own.path).join("deps/required");
+        let own_commit = commit_file(&task_submodule, "local.txt", "only here", "task commit");
+        git(
+            &task_submodule,
+            &["tag", "-a", "-m", "annotated", "t", &own_commit],
+        );
+        // Only the tag reaches the commit now.
+        git(&task_submodule, &["checkout", "-q", "--detach", "HEAD~1"]);
+        assert_eq!(
+            git_stdout(
+                &task_submodule,
+                &[
+                    "for-each-ref",
+                    "--contains",
+                    &own_commit,
+                    "--format=%(refname)"
+                ]
+            ),
+            "refs/tags/t"
+        );
+        let evidence = tempfile::tempdir().unwrap();
+
+        let kept =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            kept.as_ref()
+                .is_err_and(|error| error.contains("deps/required") && error.contains(&own_commit)),
+            "{kept:?}"
+        );
+        assert!(Path::new(&own.path).exists());
+
+        let source = repo.path().join("deps/required");
+        git(
+            &source,
+            &[
+                "fetch",
+                "-q",
+                "--no-tags",
+                task_submodule.to_str().unwrap(),
+                "refs/tags/t:refs/tags/t",
+            ],
+        );
+        let released =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            matches!(released, Ok(TerminalWorktreeRelease::Removed { .. })),
+            "{released:?}"
+        );
+    }
+
+    /// KT-2100 — a task submodule gets every tag of the project's copy, while its remote
+    /// branch is that copy's branch: a library with many maintenance tags off that branch.
+    /// Each tag the project's copy has too, under the same name and naming the same object,
+    /// holds its commit there, however many tags there are: the checkout is released.
+    #[test]
+    fn a_task_submodule_with_many_tags_the_source_has_too_is_released() {
+        let repo = make_test_repo("task-release-sub-many-tags");
+        let _upstream = add_materialized_test_submodule(repo.path());
+        let source = repo.path().join("deps/required");
+        let pinned = head_sha(&source);
+        let who = ["-c", "user.name=Test", "-c", "user.email=test@test.com"];
+        git(&source, &["checkout", "-q", "--detach"]);
+        for index in 0..100 {
+            let message = format!("maintenance {index}");
+            git(
+                &source,
+                &[
+                    &who[..],
+                    &["commit", "-q", "--allow-empty", "-m", &message][..],
+                ]
+                .concat(),
+            );
+            let tag = format!("v{index}");
+            if index % 2 == 0 {
+                git(&source, &["tag", &tag]);
+            } else {
+                git(
+                    &source,
+                    &[&who[..], &["tag", "-a", "-m", &message, &tag][..]].concat(),
+                );
+            }
+        }
+        git(&source, &["checkout", "-q", "--detach", &pinned]);
+        let base = head_sha(repo.path());
+        let own = create_task_worktree(repo.path(), "KT-2100", "sub-many-tags", &base).unwrap();
+        let task_submodule = Path::new(&own.path).join("deps/required");
+        assert_eq!(
+            git_stdout(&task_submodule, &["tag", "--list"])
+                .lines()
+                .count(),
+            100
+        );
+        assert_ne!(
+            git_stdout(
+                &task_submodule,
+                &["rev-list", "-n", "1", "--tags", "--not", "--remotes"]
+            ),
+            "",
+            "the tags lie off the copy's remote branch"
+        );
+        let evidence = tempfile::tempdir().unwrap();
+
+        let released =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            matches!(released, Ok(TerminalWorktreeRelease::Removed { .. })),
+            "{released:?}"
+        );
+        assert!(!Path::new(&own.path).exists());
+    }
+
+    /// KT-2100 — a worker re-tags `v1` in the task's submodule onto a commit of its own, while
+    /// the project's copy keeps its `v1` on another object and holds that commit only as an
+    /// object, no ref reaching it. The source's tag saves the copy's only when both name the
+    /// same object: the commit keeps the checkout, and the refusal names it.
+    #[test]
+    fn a_retagged_name_in_a_task_submodule_never_saves_its_commit() {
+        let repo = make_test_repo("task-release-sub-retag");
+        let _upstream = add_materialized_test_submodule(repo.path());
+        let source = repo.path().join("deps/required");
+        git(&source, &["tag", "v1"]);
+        let source_v1 = git_stdout(&source, &["rev-parse", "refs/tags/v1"]);
+        let base = head_sha(repo.path());
+        let own = create_task_worktree(repo.path(), "KT-2100", "sub-retag", &base).unwrap();
+        let task_submodule = Path::new(&own.path).join("deps/required");
+        assert_eq!(
+            git_stdout(&task_submodule, &["rev-parse", "refs/tags/v1"]),
+            source_v1
+        );
+        let own_commit = commit_file(&task_submodule, "local.txt", "only here", "task commit");
+        git(&task_submodule, &["tag", "-f", "v1", &own_commit]);
+        // Only the re-tagged `v1` reaches the commit now.
+        git(&task_submodule, &["checkout", "-q", "--detach", "HEAD~1"]);
+        // The commit lands in the project's copy as an object, no ref of it naming it.
+        git(
+            &source,
+            &[
+                "fetch",
+                "-q",
+                "--no-tags",
+                task_submodule.to_str().unwrap(),
+                "refs/tags/v1",
+            ],
+        );
+        git(&source, &["cat-file", "-e", &own_commit]);
+        assert_eq!(
+            git_stdout(&source, &["rev-parse", "refs/tags/v1"]),
+            source_v1
+        );
+        assert_eq!(
+            git_stdout(
+                &source,
+                &[
+                    "for-each-ref",
+                    "--contains",
+                    &own_commit,
+                    "--format=%(refname)"
+                ]
+            ),
+            ""
+        );
+        let evidence = tempfile::tempdir().unwrap();
+
+        let kept =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            kept.as_ref()
+                .is_err_and(|error| error.contains("deps/required") && error.contains(&own_commit)),
+            "{kept:?}"
+        );
+        assert!(Path::new(&own.path).exists());
+    }
+
+    /// KT-2100 — an annotated tag made only in the task's submodule, on a commit a branch of
+    /// the project's copy holds but no remote branch of the task's copy reaches. The source
+    /// lacks the tag object, never the commit: the tag is peeled in the task's copy and the
+    /// source judges the commit, so the checkout is released.
+    #[test]
+    fn a_tag_made_only_in_a_task_submodule_on_a_commit_the_source_holds_is_released() {
+        let repo = make_test_repo("task-release-sub-copy-tag");
+        let _upstream = add_materialized_test_submodule(repo.path());
+        let source = repo.path().join("deps/required");
+        let base = head_sha(repo.path());
+        let own = create_task_worktree(repo.path(), "KT-2100", "sub-copy-tag", &base).unwrap();
+        let task_submodule = Path::new(&own.path).join("deps/required");
+        // Made in the project's copy after the clone, on a branch there.
+        let pinned = head_sha(&source);
+        let held = commit_file(&source, "later.txt", "later", "later commit");
+        git(&source, &["branch", "later", &held]);
+        git(&source, &["checkout", "-q", "--detach", &pinned]);
+        git(
+            &task_submodule,
+            &[
+                "fetch",
+                "-q",
+                "--no-tags",
+                source.to_str().unwrap(),
+                "refs/heads/later",
+            ],
+        );
+        git(
+            &task_submodule,
+            &["tag", "-a", "-m", "only here", "only-here", &held],
+        );
+        let tag = git_stdout(&task_submodule, &["rev-parse", "refs/tags/only-here"]);
+        assert_ne!(tag, held);
+        assert_eq!(
+            git_stdout(
+                &task_submodule,
+                &["for-each-ref", "--contains", &held, "--format=%(refname)"]
+            ),
+            "refs/tags/only-here"
+        );
+        let in_source = std::process::Command::new("git")
+            .args(["cat-file", "-e", &tag])
+            .current_dir(&source)
+            .output()
+            .unwrap();
+        assert!(
+            !in_source.status.success(),
+            "the source lacks the tag object"
+        );
+        let evidence = tempfile::tempdir().unwrap();
+
+        let released =
+            release_terminal_task_worktree(repo.path(), &own.path, &own.branch, evidence.path());
+
+        assert!(
+            matches!(released, Ok(TerminalWorktreeRelease::Removed { .. })),
+            "{released:?}"
+        );
+        assert!(!Path::new(&own.path).exists());
+    }
+
+    /// KT-2100 — an `info/grafts` line in the project's own git directory, the common
+    /// directory a task checkout's judgement reads (`Snapshot::of_pinned`), makes the
+    /// checkout's detached commit read as reached from `main`: the judgement never reads the
+    /// graft file, so the commit is still work its removal would lose. (A release refuses a
+    /// detached task checkout before any judgement, its branch unknown; this is the judgement
+    /// a delete makes.)
+    #[test]
+    fn a_graft_in_the_projects_git_never_hides_a_task_checkouts_detached_commit() {
+        let repo = make_test_repo("task-release-detached-graft");
+        let base = head_sha(repo.path());
+        let own = create_task_worktree(repo.path(), "KT-2100", "detached-graft", &base).unwrap();
+        let checkout = Path::new(&own.path);
+        git(checkout, &["checkout", "-q", "--detach"]);
+        let unsaved = commit_file(checkout, "work.txt", "work", "unsaved work");
+        let main = commit_file(repo.path(), "later.txt", "later", "later on main");
+        assert_ne!(main, base);
+        let info = repo.path().join(".git/info");
+        fs::create_dir_all(&info).unwrap();
+        fs::write(info.join("grafts"), format!("{main} {unsaved}\n")).unwrap();
+        assert_eq!(
+            git_stdout(
+                checkout,
+                &[
+                    "rev-list",
+                    "-n",
+                    "1",
+                    "HEAD",
+                    "--not",
+                    "--branches",
+                    "--tags",
+                    "--remotes"
+                ]
+            ),
+            "",
+            "the graft hides the commit from a plain git"
+        );
+
+        let found = unsaved_work(repo.path(), checkout, "the checkout");
+
+        assert!(
+            found.as_ref().is_ok_and(|work| work
+                .as_deref()
+                .is_some_and(|work| work.contains("detached HEAD") && work.contains(&unsaved))),
+            "{found:?}"
+        );
+    }
+
+    /// KT-2100 — git's standard error echoes ref names and paths a worker chose: a refusal
+    /// quoting it escapes its control characters, so none reaches the room as one.
+    #[test]
+    fn git_words_in_a_refusal_are_data() {
+        let said = git_failure(
+            "git could not list its refs",
+            b"fatal: bad ref 'x\x1b[2J'\nrefs/heads/\x07y\r\n",
+        );
+
+        assert!(!said.chars().any(char::is_control), "{said:?}");
+        assert!(said.starts_with("git could not list its refs: fatal: bad ref"));
+        assert!(said.contains("\\u{1b}[2J") && said.contains("\\n") && said.contains("\\u{7}"));
+    }
+
+    /// KT-2100 — the task's submodule repository grafts its remote branch's commit onto a
+    /// commit no one saved, through a replace ref (loose or packed): the judgement reads the
+    /// real parents, so that commit still keeps the checkout. Replace refs never steer it. (An
+    /// `info/grafts` line of that repository is never read: the judgement's common directory
+    /// is Kronn's copy. The graft file is proven off where it is read, in
+    /// `a_graft_in_the_projects_git_never_hides_a_task_checkouts_detached_commit`.)
+    #[test]
+    fn a_graft_never_hides_an_unsaved_task_submodule_commit() {
+        for case in ["replace", "replace-packed"] {
+            let repo = make_test_repo(&format!("task-release-sub-graft-{case}"));
+            let _upstream = add_materialized_test_submodule(repo.path());
+            let base = head_sha(repo.path());
+            let own = create_task_worktree(repo.path(), "KT-2100", "sub-graft", &base).unwrap();
+            let task_submodule = Path::new(&own.path).join("deps/required");
+            let own_commit = commit_file(&task_submodule, "local.txt", "only here", "task commit");
+            let remote = git_stdout(
+                &task_submodule,
+                &[
+                    "for-each-ref",
+                    "--count=1",
+                    "--format=%(objectname)",
+                    "refs/remotes",
+                ],
+            );
+            assert!(
+                !remote.is_empty(),
+                "the task's submodule has a remote branch"
+            );
+            git(
+                &task_submodule,
+                &["replace", "--graft", &remote, &own_commit],
+            );
+            if case == "replace-packed" {
+                git(&task_submodule, &["pack-refs", "--all"]);
+                assert_eq!(
+                    git_stdout(&task_submodule, &["for-each-ref", "refs/replace"])
+                        .lines()
+                        .count(),
+                    1
+                );
+            }
+            assert_eq!(
+                git_stdout(
+                    &task_submodule,
+                    &["rev-list", "-n", "1", "HEAD", "--not", "--remotes"]
+                ),
+                "",
+                "{case}: the graft hides the commit from a plain git"
+            );
+            let evidence = tempfile::tempdir().unwrap();
+
+            let kept = release_terminal_task_worktree(
+                repo.path(),
+                &own.path,
+                &own.branch,
+                evidence.path(),
+            );
+
+            assert!(
+                kept.as_ref().is_err_and(
+                    |error| error.contains("deps/required") && error.contains(&own_commit)
+                ),
+                "{case}: {kept:?}"
+            );
+            assert!(task_submodule.join("local.txt").exists(), "{case}");
+        }
+    }
+
+    /// KT-2100 — a graft in the shared common directory (a replace ref, or an `info/grafts`
+    /// line) makes a deleted discussion's unpushed commit read as reached from `main`: the
+    /// branch is judged with the real parents, so it is kept, and its commit with it.
+    #[test]
+    fn a_graft_never_lets_a_deleted_discussions_unpushed_commit_go_with_its_branch() {
+        for case in ["replace", "grafts"] {
+            let repo = make_test_repo(&format!("disc-branch-graft-{case}"));
+            let info = create_discussion_worktree(repo.path(), "proj", "graft", "main").unwrap();
+            let checkout = Path::new(&info.path);
+            let unpushed = commit_file(checkout, "work.txt", "work", "unpushed work");
+            assert_ne!(unpushed, head_sha(repo.path()));
+            let main = git_stdout(repo.path(), &["rev-parse", "refs/heads/main"]);
+            if case == "grafts" {
+                let info_dir = repo.path().join(".git").join("info");
+                fs::create_dir_all(&info_dir).unwrap();
+                fs::write(info_dir.join("grafts"), format!("{main} {unpushed}\n")).unwrap();
+            } else {
+                git(repo.path(), &["replace", "--graft", &main, &unpushed]);
+            }
+            let branch = format!("refs/heads/{}", info.branch);
+            assert_eq!(
+                git_stdout(
+                    repo.path(),
+                    &["rev-list", "-n", "1", &branch, "--not", "refs/heads/main"]
+                ),
+                "",
+                "{case}: the graft hides the commit from a plain git"
+            );
+
+            let removed = remove_deleted(repo.path(), &info.path);
+
+            assert!(
+                matches!(
+                    &removed,
+                    Ok(DeletedDiscussionBranch::Kept { reason, .. }) if reason.contains(&unpushed)
+                ),
+                "{case}: {removed:?}"
+            );
+            git(repo.path(), &["rev-parse", "--verify", "-q", &branch]);
+        }
+    }
+
     /// KT-1397 — the patch itself is streamed under the cap: a tracked edit
     /// whose diff outgrows it (the size pre-check passed) leaves no partial file.
     #[test]
+    #[serial_test::parallel]
     fn write_uncommitted_patches_stop_at_the_cap_and_leave_nothing() {
         let repo = make_test_repo("task-patch-cap");
         let info = create_discussion_worktree(repo.path(), "proj", "patch-cap", "main").unwrap();
@@ -12755,6 +13724,7 @@ mod tests {
     /// two saved patches rebuild the exact index and working tree on the kept
     /// branch.
     #[test]
+    #[serial_test::parallel]
     fn release_terminal_task_worktree_saves_the_staged_state_and_both_patches_reapply() {
         let repo = make_test_repo("task-release-staged");
         let base = head_sha(repo.path());
@@ -12839,6 +13809,7 @@ mod tests {
     /// KT-1397 — nothing staged: a staged patch is not written, the working
     /// patch is the whole uncommitted diff (the pre-existing evidence shape).
     #[test]
+    #[serial_test::parallel]
     fn release_terminal_task_worktree_writes_no_staged_patch_when_nothing_is_staged() {
         let repo = make_test_repo("task-release-unstaged");
         let base = head_sha(repo.path());
@@ -12859,6 +13830,7 @@ mod tests {
     /// KT-1397 — the cap covers both patches together, and a refusal leaves
     /// neither behind (half the evidence is worse than none).
     #[test]
+    #[serial_test::parallel]
     fn release_terminal_task_worktree_keeps_a_checkout_whose_staged_state_exceeds_the_cap() {
         let repo = make_test_repo("task-release-staged-cap");
         let base = head_sha(repo.path());
@@ -12895,6 +13867,7 @@ mod tests {
     /// KT-1397 — an index that cannot be written as a tree (a merge in
     /// progress) is not representable by a patch: the checkout is kept.
     #[test]
+    #[serial_test::parallel]
     fn release_terminal_task_worktree_keeps_a_checkout_with_unmerged_paths() {
         let repo = make_test_repo("task-release-unmerged");
         let base = head_sha(repo.path());
@@ -13002,6 +13975,7 @@ mod tests {
     /// `--force`. An abandoned generation's checkout goes; its branch and the
     /// worker's commits stay inspectable.
     #[test]
+    #[serial_test::parallel]
     fn remove_cancelled_task_worktree_reclaims_a_submodule_checkout() {
         let (repo, _upstream) = make_test_repo_with_submodule("task-rm-submodule");
         let base = head_sha(repo.path());
@@ -13040,6 +14014,7 @@ mod tests {
     /// The successful-integration teardown (a `Done` execution) must likewise
     /// clear a submodule-bearing checkout instead of leaving it to accumulate.
     #[test]
+    #[serial_test::parallel]
     fn remove_integrated_task_worktree_reclaims_a_submodule_checkout() {
         let (repo, _upstream) = make_test_repo_with_submodule("task-integrated-submodule");
         let base = head_sha(repo.path());
@@ -13073,6 +14048,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn remove_integrated_task_worktree_accepts_only_the_exact_landed_head() {
         let repo = make_test_repo("task-rm-integrated");
         let base = head_sha(repo.path());
@@ -13089,6 +14065,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn remove_integrated_task_worktree_preserves_a_divergent_checkout() {
         let repo = make_test_repo("task-rm-integrated-divergent");
         let base = head_sha(repo.path());
@@ -13525,6 +14502,7 @@ mod tests {
 
     #[cfg(unix)] // symlink made through std::os::unix
     #[test]
+    #[serial_test::parallel]
     fn a_link_swapped_in_while_kronn_removes_a_worktree_is_never_followed() {
         use crate::core::fs_guard::swap_probe;
         let repo = make_test_repo("removal-swap");
@@ -13563,6 +14541,7 @@ mod tests {
     /// configuration names, and assigns, as the removal starts never runs.
     #[cfg(unix)] // the planted clean filter is a POSIX shell command line
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_filter_never_runs_while_its_worktree_is_removed() {
         use crate::core::fs_guard::swap_probe;
         let (repo, checkout) = discussion_worktree_with_submodule("removal-sub-filter");
@@ -13648,6 +14627,7 @@ mod tests {
     /// ownerless worktree: one with a populated submodule is kept, as git kept it.
     #[cfg(unix)] // the planted clean filter is a POSIX shell command line
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_filter_never_runs_while_an_ownerless_worktree_is_judged() {
         let (repo, checkout) = discussion_worktree_with_submodule("ownerless-sub-filter");
         let sub = checkout.join("sub");
@@ -13673,6 +14653,7 @@ mod tests {
 
     /// A clean ownerless worktree goes with its registration: git no longer lists it.
     #[test]
+    #[serial_test::parallel]
     fn a_clean_ownerless_worktree_goes_with_its_registration() {
         let repo = make_test_repo("ownerless-clean");
         let checkout = ownerless_worktree(repo.path(), "gone-clean");
@@ -13688,6 +14669,7 @@ mod tests {
     /// Git's own removal never kept a worktree for its ignored files: an ownerless worktree
     /// holding a `.env` and generated bindings goes with its registration.
     #[test]
+    #[serial_test::parallel]
     fn an_ownerless_worktree_holding_ignored_files_goes_with_its_registration() {
         let repo = make_test_repo("ownerless-ignored");
         commit_ignore(repo.path(), ".env\nbackend/bindings/\nnode_modules/\n");
@@ -13717,6 +14699,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::parallel]
     fn a_clean_delete_leaves_neither_the_checkout_nor_its_registration() {
         let repo = make_test_repo("clean-delete-registration");
         let info = create_discussion_worktree(repo.path(), "proj", "clean-reg", "main").unwrap();
@@ -13739,6 +14722,7 @@ mod tests {
     /// KT-2084 — a stash in a submodule lives only in the worktree's copy of that submodule's
     /// repository: the delete keeps the worktree and names the submodule.
     #[test]
+    #[serial_test::parallel]
     fn a_stash_in_a_submodule_keeps_the_worktree_of_a_deleted_discussion() {
         let (repo, checkout) = discussion_worktree_with_submodule("deleted-disc-sub-stash");
         let sub = checkout.join("sub");
@@ -13769,6 +14753,7 @@ mod tests {
     /// KT-2084 — the ignored files of a task checkout's submodule are copied into its
     /// evidence, under the submodule's path, before its release.
     #[test]
+    #[serial_test::parallel]
     fn a_task_checkout_copies_its_submodule_ignored_files_before_its_release() {
         let repo = make_test_repo("task-release-sub-ignored");
         let _upstream = add_materialized_test_submodule(repo.path());
@@ -13815,6 +14800,7 @@ mod tests {
     /// KT-2084 — with `core.splitIndex` a worktree's index names a shared index beside it:
     /// Kronn's copy holds both, and a clean worktree is deleted.
     #[test]
+    #[serial_test::parallel]
     fn a_clean_worktree_with_a_split_index_is_deleted() {
         let repo = make_test_repo("split-index");
         let info = create_discussion_worktree(repo.path(), "proj", "split", "main").unwrap();
@@ -13840,6 +14826,7 @@ mod tests {
     /// (KT-2101): it creates no worktree there, and keeps one git made in its layout; each
     /// refusal names the format and what to do.
     #[test]
+    #[serial_test::parallel]
     fn a_reftable_repository_names_its_format_where_kronn_keeps_a_worktree() {
         let dir = tempfile::Builder::new()
             .prefix("kronn-wt-reftable")
@@ -13926,6 +14913,7 @@ mod tests {
     /// when ignored. `bin`, `deps` and `obj` are not among them: generic names that may hold
     /// hand-written scripts or hand-placed SDKs (`server.regenerable_outputs` names them).
     #[test]
+    #[serial_test::parallel]
     fn vendored_dependencies_and_build_folders_are_regenerable_and_generic_names_are_not() {
         let repo = make_test_repo("disc-regenerable-defaults");
         commit_ignore(
@@ -14113,6 +15101,7 @@ mod tests {
     /// (KT-2084): Kronn does not judge it, and the worktree stays, work or not.
     #[cfg(unix)] // the planted clean filter is a POSIX shell command line
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_repository_filter_never_runs_while_a_delete_judges() {
         for (name, work) in [
             ("judge-sub-filter-clean", false),
@@ -14200,6 +15189,7 @@ mod tests {
     /// the worktree.
     #[cfg(unix)] // FIFO made with libc::mkfifo
     #[test]
+    #[serial_test::parallel]
     fn a_fifo_in_place_of_the_index_is_refused_at_once() {
         let repo = make_test_repo("judge-fifo-index");
         let info = create_discussion_worktree(repo.path(), "proj", "fifo-index", "main").unwrap();
@@ -14228,6 +15218,7 @@ mod tests {
     /// submodule still releases when nothing is in it.
     #[cfg(unix)] // the planted clean filter is a POSIX shell command line
     #[test]
+    #[serial_test::parallel]
     fn a_task_submodule_filter_never_runs_and_a_clean_task_checkout_still_releases() {
         let repo = make_test_repo("judge-task-sub-filter");
         let _upstream = add_materialized_test_submodule(repo.path());
@@ -14280,6 +15271,7 @@ mod tests {
     /// there, and the worktree is kept with the reason.
     #[cfg(unix)] // symlink made through std::os::unix
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_path_turned_into_a_link_keeps_the_worktree_and_runs_nothing_there() {
         let (repo, checkout) = discussion_worktree_with_submodule("judge-sub-link");
         let (elsewhere, _) = outside_file();
@@ -14312,6 +15304,7 @@ mod tests {
     /// worktree's registration: refused, and nothing it configures runs.
     #[cfg(unix)] // symlink made through std::os::unix
     #[test]
+    #[serial_test::parallel]
     fn a_gitlink_through_a_linked_directory_into_the_registration_is_refused() {
         let repo = make_test_repo("judge-gitlink-through-link");
         let info = create_discussion_worktree(repo.path(), "proj", "through-link", "main").unwrap();
@@ -14379,6 +15372,7 @@ mod tests {
     /// git runs in the repository they lead to.
     #[cfg(unix)] // the crafted index names a POSIX absolute path and `..` parts
     #[test]
+    #[serial_test::parallel]
     fn gitlink_paths_that_are_not_plain_are_refused() {
         for (name, odd) in [
             ("judge-gitlink-parent", "../../../outside"),
@@ -14418,6 +15412,7 @@ mod tests {
     /// judged through it, and the worktree is kept.
     #[cfg(unix)] // symlink made through std::os::unix
     #[test]
+    #[serial_test::parallel]
     fn a_link_at_the_registration_modules_keeps_the_worktree() {
         let repo = make_test_repo("judge-modules-link");
         let info = create_discussion_worktree(repo.path(), "proj", "modules-link", "main").unwrap();
@@ -14446,6 +15441,7 @@ mod tests {
     /// the worktree is kept.
     #[cfg(unix)] // git runs in a `canonicalize()`d folder: Windows does not spell it as git takes it
     #[test]
+    #[serial_test::parallel]
     fn a_module_walk_past_its_bounds_keeps_the_worktree() {
         for (name, deep) in [("judge-modules-wide", false), ("judge-modules-deep", true)] {
             let repo = make_test_repo(name);
@@ -14475,6 +15471,7 @@ mod tests {
     /// there afterwards is never what git reads.
     #[cfg(unix)] // the swap probe (unix-only) plants a POSIX shell filter mid-read
     #[test]
+    #[serial_test::parallel]
     fn a_worktree_configuration_written_after_kronn_read_it_is_not_used() {
         use crate::core::fs_guard::swap_probe;
         let repo = make_test_repo("judge-wtconfig-race");
@@ -14532,6 +15529,7 @@ mod tests {
     /// stops at its time bound, keeps the worktree and says why.
     #[cfg(unix)] // FIFO made with libc::mkfifo
     #[test]
+    #[serial_test::parallel]
     fn a_git_command_that_never_ends_keeps_the_worktree_and_names_the_timeout() {
         let repo = make_test_repo("judge-timeout");
         let info = create_discussion_worktree(repo.path(), "proj", "timeout", "main").unwrap();
@@ -14828,6 +15826,7 @@ mod tests {
     /// The copy lives in Kronn's data directory and goes with the judgement.
     #[cfg(unix)] // Windows does not spell `canonicalize()` (a `\\?\` path) like Kronn's copy
     #[test]
+    #[serial_test::parallel]
     fn kronns_copy_of_the_git_state_is_removed_after_use() {
         let repo = make_test_repo("judge-copy-removed");
         let info = create_discussion_worktree(repo.path(), "proj", "copy-removed", "main").unwrap();
@@ -14855,6 +15854,7 @@ mod tests {
     /// and the patch holds the checkout's own change.
     #[cfg(unix)] // the swap probe (unix-only) plants a POSIX shell filter mid-release
     #[test]
+    #[serial_test::parallel]
     fn a_release_starts_no_git_in_a_submodule_while_it_saves_the_patch() {
         use crate::core::fs_guard::swap_probe;
         let repo = make_test_repo("release-no-sub-child");
@@ -14910,9 +15910,11 @@ mod tests {
         assert!(patch.contains("README.md"), "{patch}");
     }
 
-    /// A task submodule whose HEAD moved to a commit a tag holds: the release's patch records
-    /// the submodule at that commit.
+    /// A task submodule whose HEAD moved to a commit a tag holds, which the project's own copy
+    /// of the submodule holds too (a tag of the task's copy alone saves nothing, KT-2100): the
+    /// release's patch records the submodule at that commit.
     #[test]
+    #[serial_test::parallel]
     fn a_moved_submodule_head_is_recorded_in_the_release_patch() {
         let repo = make_test_repo("release-sub-moved");
         let _upstream = add_materialized_test_submodule(repo.path());
@@ -14935,6 +15937,16 @@ mod tests {
         );
         git(&sub, &["tag", "kept"]);
         let moved = head_sha(&sub);
+        git(
+            &repo.path().join("deps/required"),
+            &[
+                "fetch",
+                "-q",
+                "--no-tags",
+                sub.to_str().unwrap(),
+                "refs/tags/kept:refs/tags/kept",
+            ],
+        );
         let evidence = tempfile::tempdir().unwrap();
 
         let released =
@@ -14955,6 +15967,7 @@ mod tests {
     /// An untracked repository in a task checkout never becomes a submodule line of the
     /// release's patch: the checkout is kept and the repository named.
     #[test]
+    #[serial_test::parallel]
     fn an_untracked_repository_keeps_a_released_task_checkout() {
         let repo = make_test_repo("release-untracked-repo");
         let base = head_sha(repo.path());
@@ -15153,6 +16166,7 @@ mod tests {
     /// A setting Kronn does not trust in a submodule's module repository (the `.git` file
     /// layout): the delete keeps the worktree and names it.
     #[test]
+    #[serial_test::parallel]
     fn a_module_repository_setting_kronn_does_not_trust_keeps_the_worktree() {
         let (repo, checkout) = discussion_worktree_with_submodule("module-config-vetted");
         let sub = checkout.join("sub");
@@ -15171,6 +16185,7 @@ mod tests {
     /// An `objects/info/alternates` in a submodule's repository: Kronn does not judge it, and
     /// the delete keeps the worktree with the reason and what to do.
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_repository_with_alternates_keeps_the_worktree() {
         let (repo, checkout) = discussion_worktree_with_submodule("module-alternates");
         let module = git_dir_of(&checkout.join("sub"));
@@ -15197,6 +16212,7 @@ mod tests {
     /// A judgement never reads git's untracked cache: every command against Kronn's copy
     /// turns it off.
     #[test]
+    #[serial_test::parallel]
     fn a_judgement_turns_the_untracked_cache_off() {
         let repo = make_test_repo("judge-untracked-cache");
         let checkout = a_canonical_worktree(repo.path(), "untracked-cache");
@@ -15219,6 +16235,7 @@ mod tests {
     /// copied into the evidence, and the checkout is kept with the reason.
     #[cfg(unix)] // a hard link's name count is read through std::os::unix only
     #[test]
+    #[serial_test::parallel]
     fn an_ignored_file_with_another_name_keeps_a_released_task_checkout() {
         let repo = make_test_repo("release-hard-link");
         commit_ignore(repo.path(), ".env\n");
@@ -15250,6 +16267,7 @@ mod tests {
     /// lock: the link is not followed to look for a build, and goes as a link.
     #[cfg(unix)] // symlink made through std::os::unix
     #[test]
+    #[serial_test::parallel]
     fn an_ownerless_worktree_target_link_is_never_followed() {
         use fs2::FileExt;
         let repo = make_test_repo("ownerless-target-link");
@@ -15358,6 +16376,7 @@ mod tests {
     /// KT-2084 — a recursive setup writes the inner submodule's `url` and `active` into the
     /// outer one's configuration: Kronn's lane git still resolves, and a clean delete goes.
     #[test]
+    #[serial_test::parallel]
     fn a_submodule_with_its_own_submodule_set_up_is_judged_and_removed() {
         let (repo, checkout) = discussion_worktree_with_nested_submodule("nested-sub", None);
         let config = fs::read_to_string(outer_module_config(&checkout)).unwrap();
@@ -15373,6 +16392,7 @@ mod tests {
 
     /// The same with an update strategy `git submodule init` copies from `.gitmodules`.
     #[test]
+    #[serial_test::parallel]
     fn a_nested_submodule_with_a_rebase_update_is_judged_and_removed() {
         let (repo, checkout) =
             discussion_worktree_with_nested_submodule("nested-sub-rebase", Some("rebase"));
@@ -15390,6 +16410,7 @@ mod tests {
     /// A command as update strategy, or an `ignore` setting, in a module's configuration:
     /// the worktree is kept and Kronn's lane git refuses it.
     #[test]
+    #[serial_test::parallel]
     fn a_command_update_or_an_ignore_in_a_module_configuration_is_refused() {
         for (name, key, value) in [
             ("nested-sub-command", "submodule.in.update", "!touch ran"),
@@ -15503,6 +16524,7 @@ mod tests {
 
     /// A submodule whose refs are in the reftable format is named as such, with what to do.
     #[test]
+    #[serial_test::parallel]
     fn a_reftable_submodule_keeps_the_worktree_with_the_format_named() {
         let (repo, checkout) = discussion_worktree_with_submodule("module-reftable");
         let config = git_dir_of(&checkout.join("sub")).join("config");
@@ -15543,6 +16565,7 @@ mod tests {
     /// not judge it, and says what to do. Git writes a promisor remote; older versions wrote
     /// `extensions.partialClone`.
     #[test]
+    #[serial_test::parallel]
     fn a_partial_clone_submodule_keeps_the_worktree_with_what_to_do() {
         let written: [&[(&str, &str)]; 2] = [
             &[
@@ -15820,6 +16843,7 @@ mod tests {
     /// submodule holds keeps the checkout.
     #[cfg(unix)] // FIFO made with libc::mkfifo, symlinks through std::os::unix
     #[test]
+    #[serial_test::parallel]
     fn a_planted_source_of_a_task_submodule_runs_no_git_and_saves_no_commit() {
         let repo = make_test_repo("planted-source");
         let upstream = make_test_repo("planted-upstream");
@@ -16085,6 +17109,502 @@ mod tests {
         assert!(again.is_ok(), "{again:?}");
     }
 
+    /// KT-2100 — lane `a` was made before Kronn checked ids, while a worktree elsewhere held
+    /// the name `proj--a`: git registered it as `proj--a1`. Rewritten to name lane `b`, that
+    /// registration is still the one lane `a` uses: the refusal says so and gives the line
+    /// that restores it, never the deletion of a registration in use.
+    #[test]
+    fn the_refusal_of_two_registrations_names_the_lane_a_suffixed_id_belongs_to() {
+        let repo = make_test_repo("dup-suffixed-id");
+        let owner =
+            crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let held = elsewhere.path().join("proj--a");
+        git(
+            repo.path(),
+            &["worktree", "add", "-q", "--detach", held.to_str().unwrap()],
+        );
+        let lane_a = owner.join(".kronn").join("worktrees").join("proj--a");
+        git(
+            repo.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "kronn/a",
+                lane_a.to_str().unwrap(),
+            ],
+        );
+        let suffixed = owner.join(".git").join("worktrees").join("proj--a1");
+        assert!(suffixed.is_dir(), "git gave lane a another id");
+        let b = create_discussion_worktree(repo.path(), "proj", "b", "main").unwrap();
+        let named = fs::read(admin_of(repo.path(), "b").join("gitdir")).unwrap();
+        fs::write(suffixed.join("gitdir"), named).unwrap();
+        let line = lane_a.join(".git").display().to_string();
+        let step = format!(
+            "replace the content of the file\n    {}\nwith this single line:\n    {line}\n",
+            suffixed.join("gitdir").display()
+        );
+
+        let refused = create_discussion_worktree(repo.path(), "proj", "c", "main").unwrap_err();
+        let panel = crate::api::git_ops::run_git_push(Path::new(&b.path), &[])
+            .expect_err("the panel's push is refused");
+
+        for message in [&refused, &panel] {
+            let in_use = format!(
+                "{} is the one",
+                owner
+                    .join(".git")
+                    .join("worktrees")
+                    .join("proj--b")
+                    .display()
+            );
+            assert!(message.contains(&in_use), "{message}");
+            assert!(
+                message.contains(&format!(
+                    "{} belongs to {}",
+                    suffixed.display(),
+                    lane_a.display()
+                )),
+                "{message}"
+            );
+            assert!(message.contains(&step), "{message}");
+            assert!(!message.contains("delete the folder"), "{message}");
+        }
+        // The step it gives is the repair, and lane `a` keeps its registration.
+        fs::write(suffixed.join("gitdir"), format!("{line}\n")).unwrap();
+        let again = create_discussion_worktree(repo.path(), "proj", "c", "main");
+        assert!(again.is_ok(), "{again:?}");
+        assert!(suffixed.join("HEAD").is_file());
+    }
+
+    /// KT-2100 — lane `a` was registered as `proj--a1` because a worktree elsewhere held
+    /// `proj--a`; `proj--a1` was then pruned. Removing lane `a`, present or gone, never
+    /// removes `proj--a`: its `gitdir` names a worktree outside Kronn's checkouts.
+    #[test]
+    fn removing_a_lane_keeps_the_registration_of_its_name_that_names_a_worktree_elsewhere() {
+        for gone in [false, true] {
+            let repo = make_test_repo(if gone {
+                "id-elsewhere-gone"
+            } else {
+                "id-elsewhere"
+            });
+            let owner =
+                crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+            let elsewhere = tempfile::tempdir().unwrap();
+            let held = elsewhere.path().join("proj--a");
+            git(
+                repo.path(),
+                &["worktree", "add", "-q", "--detach", held.to_str().unwrap()],
+            );
+            let lane_a = owner.join(".kronn").join("worktrees").join("proj--a");
+            git(
+                repo.path(),
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "--detach",
+                    lane_a.to_str().unwrap(),
+                ],
+            );
+            let registrations = owner.join(".git").join("worktrees");
+            assert!(
+                registrations.join("proj--a1").is_dir(),
+                "lane a got another id"
+            );
+            fs::remove_dir_all(registrations.join("proj--a1")).unwrap();
+
+            if gone {
+                fs::remove_dir_all(&lane_a).unwrap();
+                remove_registration_of_gone(repo.path(), &lane_a);
+            } else {
+                let removed = remove_owned_worktree(repo.path(), &lane_a);
+                assert!(removed.is_ok(), "{removed:?}");
+                assert!(!lane_a.exists());
+            }
+
+            assert!(
+                registrations.join("proj--a").join("HEAD").is_file(),
+                "gone={gone}: the registration of the worktree elsewhere is kept"
+            );
+            git(&held, &["status", "--short"]);
+        }
+    }
+
+    /// KT-2100 — the registration with a lane's name that does not name the lane goes with
+    /// the lane only on proof that it is Kronn's: Kronn's lock, and no worktree using it.
+    /// Unlocked, it is kept when its `gitdir` cannot be read or names a path below
+    /// `.kronn/worktrees` that is no checkout (`<root>/../elsewhere/x`). Locked, it goes even
+    /// when a worker rewrote its `gitdir` to name a path outside the repository.
+    #[test]
+    fn a_registration_with_a_lanes_name_goes_with_it_only_on_proof_it_is_kronns() {
+        for case in ["unreadable", "dotdot", "locked-outside"] {
+            let repo = make_test_repo(&format!("id-proof-{case}"));
+            let info = create_discussion_worktree(repo.path(), "proj", "a", "main").unwrap();
+            let lane = Path::new(&info.path);
+            let admin = admin_of(repo.path(), "a");
+            assert!(crate::core::lane_git::kronn_lock(&admin), "{case}");
+            if case != "locked-outside" {
+                git(repo.path(), &["worktree", "unlock", lane.to_str().unwrap()]);
+            }
+            let root = lane.parent().unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            let gitdir: Vec<u8> = match case {
+                "unreadable" => b"\xff\xfe\n".to_vec(),
+                "dotdot" => format!("{}/../elsewhere/x/.git\n", root.display()).into_bytes(),
+                _ => format!("{}/x/.git\n", outside.path().display()).into_bytes(),
+            };
+            fs::write(admin.join("gitdir"), gitdir).unwrap();
+
+            let removed = remove_owned_worktree(repo.path(), lane);
+
+            assert!(removed.is_ok(), "{case}: {removed:?}");
+            assert!(!lane.exists(), "{case}");
+            assert_eq!(
+                admin.join("HEAD").is_file(),
+                case != "locked-outside",
+                "{case}: kept only without proof it is Kronn's"
+            );
+        }
+    }
+
+    /// KT-2100 — the Kronn-locked registration with a lane's name names a worktree elsewhere
+    /// whose `.git` names that registration through a linked parent folder (as `/tmp` is
+    /// `/private/tmp` on macOS): git follows the link, so that worktree uses it, and it is kept
+    /// when the lane goes. A `.git` naming a path that cannot be resolved keeps it too.
+    #[cfg(unix)] // creates symlinks through std::os::unix
+    #[test]
+    fn a_registration_a_worktree_names_through_a_linked_folder_is_kept() {
+        for case in ["linked", "unresolved"] {
+            let repo = make_test_repo(&format!("id-proof-{case}"));
+            let info = create_discussion_worktree(repo.path(), "proj", "a", "main").unwrap();
+            let lane = Path::new(&info.path);
+            let admin = admin_of(repo.path(), "a");
+            assert!(crate::core::lane_git::kronn_lock(&admin), "{case}");
+            let outside = tempfile::tempdir().unwrap();
+            let other = outside.path().join("x");
+            fs::create_dir(&other).unwrap();
+            let link = outside.path().join("registrations");
+            let target = if case == "linked" {
+                repo.path().join(".git").join("worktrees")
+            } else {
+                outside.path().join("gone")
+            };
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            fs::write(
+                other.join(".git"),
+                format!("gitdir: {}\n", link.join("proj--a").display()),
+            )
+            .unwrap();
+            fs::write(
+                admin.join("gitdir"),
+                format!("{}\n", other.join(".git").display()),
+            )
+            .unwrap();
+
+            let removed = remove_owned_worktree(repo.path(), lane);
+
+            assert!(removed.is_ok(), "{case}: {removed:?}");
+            assert!(!lane.exists(), "{case}");
+            assert!(
+                admin.join("HEAD").is_file(),
+                "{case}: the registration a worktree elsewhere may use is kept"
+            );
+        }
+    }
+
+    /// KT-2100 — a worker rewrites its lane's `.git` to name a registration a worktree
+    /// elsewhere uses: that lane has a registration of its own, so it is never named the owner,
+    /// and the refusal never tells the human to re-point that registration at it.
+    #[test]
+    fn the_refusal_of_two_registrations_never_names_a_lane_that_forged_its_git_file() {
+        let repo = make_test_repo("dup-forged-lane");
+        let owner =
+            crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let held = elsewhere.path().join("held");
+        git(
+            repo.path(),
+            &["worktree", "add", "-q", "--detach", held.to_str().unwrap()],
+        );
+        let b = create_discussion_worktree(repo.path(), "proj", "b", "main").unwrap();
+        let d = create_discussion_worktree(repo.path(), "proj", "d", "main").unwrap();
+        let stale = owner.join(".git").join("worktrees").join("held");
+        let named = fs::read(admin_of(repo.path(), "b").join("gitdir")).unwrap();
+        fs::write(stale.join("gitdir"), named).unwrap();
+        // Lane d's worker points its `.git` at the registration of the worktree elsewhere.
+        fs::write(
+            Path::new(&d.path).join(".git"),
+            format!("gitdir: {}\n", stale.display()),
+        )
+        .unwrap();
+
+        for message in two_registrations_refusals(repo.path(), &b) {
+            assert!(
+                message.contains("another registration names that checkout"),
+                "{message}"
+            );
+            assert_names_no_owner(&message, &stale);
+        }
+    }
+
+    /// KT-2100 — one checkout of `.kronn/worktrees` has a `.git` Kronn cannot read (here a
+    /// link): it may be the stale registration's owner, so Kronn names no owner, not even the
+    /// one lane it found, and says why.
+    #[test]
+    fn the_refusal_of_two_registrations_names_no_owner_when_a_lane_cannot_be_read() {
+        let repo = make_test_repo("dup-unread-lane");
+        let a = create_discussion_worktree(repo.path(), "proj", "a", "main").unwrap();
+        let b = create_discussion_worktree(repo.path(), "proj", "b", "main").unwrap();
+        let e = create_discussion_worktree(repo.path(), "proj", "e", "main").unwrap();
+        let named = fs::read(admin_of(repo.path(), "b").join("gitdir")).unwrap();
+        fs::write(admin_of(repo.path(), "a").join("gitdir"), named).unwrap();
+        let pointer = Path::new(&e.path).join(".git");
+        fs::remove_file(&pointer).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(Path::new(&a.path).join(".git"), &pointer).unwrap();
+        #[cfg(not(unix))]
+        fs::write(&pointer, format!("gitdir: {}\ngitdir: two\n", a.path)).unwrap();
+        let owner =
+            crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+        let stale = owner.join(".git").join("worktrees").join("proj--a");
+
+        for message in two_registrations_refusals(repo.path(), &b) {
+            assert!(
+                message.contains("could not look at every checkout"),
+                "{message}"
+            );
+            assert!(message.contains("proj--e"), "{message}");
+            assert_names_no_owner(&message, &stale);
+        }
+    }
+
+    /// KT-2100 — a registration with no `gitdir` file may be the one the only candidate lane
+    /// already has: Kronn names no owner, and says which registration it could not read.
+    #[test]
+    fn the_refusal_of_two_registrations_names_no_owner_beside_a_registration_without_gitdir() {
+        let (repo, _a, b) = lane_a_naming_lane_b("dup-no-gitdir");
+        let owner =
+            crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+        let registrations = owner.join(".git").join("worktrees");
+        let stray = registrations.join("stray");
+        fs::create_dir(&stray).unwrap();
+        fs::write(stray.join("HEAD"), format!("{}\n", head_sha(repo.path()))).unwrap();
+        let stale = registrations.join("proj--a");
+
+        for message in two_registrations_refusals(repo.path(), &b) {
+            assert!(message.contains("has no `gitdir` file"), "{message}");
+            assert!(
+                message.contains(&format!("\n    {}\n", stray.display())),
+                "{message}"
+            );
+            assert_names_no_owner(&message, &stale);
+        }
+    }
+
+    /// The refusal of two registrations, from a creation and from the git panel: both say
+    /// the same.
+    fn two_registrations_refusals(repo: &Path, b: &WorktreeInfo) -> [String; 2] {
+        let refused = create_discussion_worktree(repo, "proj", "c", "main").unwrap_err();
+        let panel = crate::api::git_ops::run_git_push(Path::new(&b.path), &[])
+            .expect_err("the panel's push is refused");
+        [refused, panel]
+    }
+
+    /// A refusal that names no owner of the stale registration `stale` and never advises
+    /// deleting it plainly: only after checking that no worktree's `.git` names it.
+    fn assert_names_no_owner(message: &str, stale: &Path) {
+        assert!(
+            !message.contains(&format!("{} belongs to", stale.display())),
+            "{message}"
+        );
+        assert!(!message.contains("replace the content"), "{message}");
+        assert!(
+            message.contains(&format!(
+                "Delete the folder {} only after checking that no worktree's `.git` file names it",
+                stale.display()
+            )),
+            "{message}"
+        );
+        assert!(!message.contains("To repair, delete"), "{message}");
+    }
+
+    /// KT-2100 — two checkouts' `.git` name the stale registration: Kronn cannot tell which
+    /// one it belongs to, so it names neither its owner and advises no plain deletion.
+    #[test]
+    fn the_refusal_of_two_registrations_names_no_owner_when_two_lanes_name_the_stale_one() {
+        let repo = make_test_repo("dup-ambiguous");
+        let a = create_discussion_worktree(repo.path(), "proj", "a", "main").unwrap();
+        let b = create_discussion_worktree(repo.path(), "proj", "b", "main").unwrap();
+        let d = create_discussion_worktree(repo.path(), "proj", "d", "main").unwrap();
+        let stale = admin_of(repo.path(), "a");
+        let named = fs::read(admin_of(repo.path(), "b").join("gitdir")).unwrap();
+        fs::write(stale.join("gitdir"), named).unwrap();
+        // Lane d, which no registration names any more, has a `.git` naming lane a's
+        // registration: both are candidates.
+        let pointer = fs::read_to_string(Path::new(&a.path).join(".git")).unwrap();
+        fs::write(Path::new(&d.path).join(".git"), pointer).unwrap();
+        fs::remove_dir_all(admin_of(repo.path(), "d")).unwrap();
+        let owner =
+            crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+        let stale = owner.join(".git").join("worktrees").join("proj--a");
+
+        for message in two_registrations_refusals(repo.path(), &b) {
+            assert!(message.contains("several checkouts"), "{message}");
+            assert_names_no_owner(&message, &stale);
+        }
+    }
+
+    /// KT-2100 — the stale registration belongs to a worktree outside `.kronn/worktrees`, or
+    /// `.kronn/worktrees` holds more checkouts than Kronn looks at: Kronn cannot tell whose it
+    /// is, says why, and advises no plain deletion.
+    #[test]
+    fn the_refusal_of_two_registrations_says_why_it_cannot_tell_the_stale_ones_owner() {
+        // Its owner is a worktree made elsewhere.
+        let repo = make_test_repo("dup-owner-elsewhere");
+        let owner =
+            crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let held = elsewhere.path().join("held");
+        git(
+            repo.path(),
+            &["worktree", "add", "-q", "--detach", held.to_str().unwrap()],
+        );
+        let b = create_discussion_worktree(repo.path(), "proj", "b", "main").unwrap();
+        let stale = owner.join(".git").join("worktrees").join("held");
+        let named = fs::read(admin_of(repo.path(), "b").join("gitdir")).unwrap();
+        fs::write(stale.join("gitdir"), named).unwrap();
+
+        for message in two_registrations_refusals(repo.path(), &b) {
+            assert!(message.contains("no checkout of"), "{message}");
+            assert!(message.contains("made elsewhere"), "{message}");
+            assert_names_no_owner(&message, &stale);
+        }
+
+        // Its owner is a lane, but more checkouts lie there than Kronn looks at.
+        let (repo, _a, b) = lane_a_naming_lane_b("dup-owner-cut");
+        let owner =
+            crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+        let root = repo.path().join(".kronn").join("worktrees");
+        for index in 0..crate::core::lane_git::MAX_CHECKOUTS_LOOKED_AT {
+            fs::create_dir(root.join(format!("filler-{index}"))).unwrap();
+        }
+        let stale = owner.join(".git").join("worktrees").join("proj--a");
+
+        for message in two_registrations_refusals(repo.path(), &b) {
+            assert!(
+                message.contains(&format!(
+                    "more than {} checkouts",
+                    crate::core::lane_git::MAX_CHECKOUTS_LOOKED_AT
+                )),
+                "{message}"
+            );
+            assert_names_no_owner(&message, &stale);
+        }
+    }
+
+    /// KT-2100 — a lane name typed decomposed (NFD), as macOS file names often come: the lane
+    /// is created under the composed name git gives its registration, and removed whole.
+    #[test]
+    fn a_lane_with_a_decomposed_unicode_name_is_created_under_its_composed_name() {
+        let repo = make_test_repo("nfd-lane");
+        // Hangul decomposed into conjoining jamo, letters `slugify` keeps; and a combining
+        // accent.
+        let decomposed = "\u{1112}\u{1161}\u{11AB}-cafe\u{301}";
+        let composed = "proj--\u{D55C}-caf\u{E9}";
+
+        let info = create_discussion_worktree(repo.path(), "proj", decomposed, "main");
+
+        let info = info.unwrap();
+        assert_eq!(slugify("Cafe\u{301}"), "caf\u{E9}");
+        let folder = Path::new(&info.path).file_name().unwrap().to_str().unwrap();
+        assert_eq!(folder, composed);
+        let registrations: Vec<String> = fs::read_dir(repo.path().join(".git/worktrees"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(registrations, vec![composed.to_string()]);
+        let removed = remove_owned_worktree(repo.path(), Path::new(&info.path));
+        assert!(removed.is_ok(), "{removed:?}");
+        assert!(!Path::new(&info.path).exists());
+        let left = fs::read_dir(repo.path().join(".git/worktrees")).map_or(0, |d| d.count());
+        assert_eq!(left, 0);
+    }
+
+    /// KT-2100 — a checkout git registered under its folder's name spelled otherwise (git on
+    /// macOS composes a decomposed name, which the file system takes for the same one): the
+    /// refusal names no registration as holding it, and the checkout and its registration are
+    /// undone. Where git keeps the spelling, the id is the folder's and nothing is refused.
+    /// Only macOS takes the refusal path: on Linux git keeps the spelling, so this test only
+    /// proves there that such a lane is confirmed, never the refusal's wording.
+    #[test]
+    fn a_registration_spelled_otherwise_is_never_named_its_own_holder() {
+        let repo = make_test_repo("nfd-confirm");
+        let owner =
+            crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+        let lane = owner
+            .join(".kronn")
+            .join("worktrees")
+            .join("proj--\u{1112}\u{1161}\u{11AB}");
+        git(
+            repo.path(),
+            &["worktree", "add", "-q", "--detach", lane.to_str().unwrap()],
+        );
+        let given = crate::core::lane_git::pointer_registration_id(&lane).unwrap();
+
+        let confirmed = confirm_registration_id(repo.path(), &lane, None);
+
+        if given == "proj--\u{1112}\u{1161}\u{11AB}" {
+            assert!(confirmed.is_ok(), "{confirmed:?}");
+            return;
+        }
+        let message = confirmed.unwrap_err();
+        assert!(message.contains("no other registration holds"), "{message}");
+        assert!(!message.contains("already holds"), "{message}");
+        assert!(!lane.exists(), "the checkout is undone");
+        let left = fs::read_dir(owner.join(".git/worktrees")).map_or(0, |d| d.count());
+        assert_eq!(left, 0, "its registration is undone");
+    }
+
+    /// KT-2100 — on a file system that ignores case, a checkout whose `.git` names the
+    /// registration `held` from a folder named `HELD`: both spellings are one entry, but that
+    /// registration names a worktree elsewhere. The refusal never removes it.
+    #[test]
+    fn an_unconfirmed_checkout_never_undoes_a_registration_that_names_another_worktree() {
+        let repo = make_test_repo("confirm-foreign");
+        let owner =
+            crate::core::lane_git::without_verbatim_prefix(repo.path().canonicalize().unwrap());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let held = elsewhere.path().join("held");
+        git(
+            repo.path(),
+            &["worktree", "add", "-q", "--detach", held.to_str().unwrap()],
+        );
+        let registrations = owner.join(".git").join("worktrees");
+        if !same_entry(&registrations.join("held"), &registrations.join("HELD")) {
+            // A file system that tells case apart: the two spellings are two names.
+            return;
+        }
+        let lane = owner.join(".kronn").join("worktrees").join("HELD");
+        fs::create_dir_all(&lane).unwrap();
+        fs::write(
+            lane.join(".git"),
+            format!("gitdir: {}\n", registrations.join("held").display()),
+        )
+        .unwrap();
+
+        let confirmed = confirm_registration_id(repo.path(), &lane, None);
+
+        assert!(confirmed.is_err(), "{confirmed:?}");
+        assert!(
+            registrations.join("held").join("HEAD").is_file(),
+            "the registration of the worktree elsewhere is kept: {confirmed:?}"
+        );
+        git(&held, &["status", "--short"]);
+    }
+
     /// A reattach git refuses because another worktree holds the branch: the reason names that
     /// one registration and the command that removes it, whatever git's own words are.
     #[test]
@@ -16218,6 +17738,7 @@ mod tests {
     /// A project that keeps a submodule's repository in the submodule's own `.git` directory:
     /// Kronn does not read that copy, and the reason a task checkout is kept says so.
     #[test]
+    #[serial_test::parallel]
     fn a_kept_task_submodule_says_why_the_projects_own_copy_was_not_read() {
         let repo = make_test_repo("task-release-sub-dir");
         let upstream = add_materialized_test_submodule(repo.path());
@@ -16260,6 +17781,7 @@ mod tests {
     /// A project that uses `git sparse-checkout`: git copies its own sparse switches into
     /// each new worktree's `config.worktree`, and Kronn's git still runs and judges there.
     #[test]
+    #[serial_test::parallel]
     fn a_sparse_checkout_project_keeps_its_discussion_worktrees_usable() {
         let repo = make_test_repo("sparse-project");
         fs::create_dir_all(repo.path().join("kept")).unwrap();
@@ -16362,6 +17884,7 @@ mod tests {
     /// KT-2100 — each creation path locks with Kronn's reason, and Kronn's own removal, a
     /// reattach after it and the removal of the reattached checkout still work.
     #[test]
+    #[serial_test::parallel]
     fn every_creation_locks_and_kronn_still_removes_and_reattaches() {
         let repo = make_test_repo("lock-paths");
         let lane = create_discussion_worktree(repo.path(), "proj", "lane", "main").unwrap();

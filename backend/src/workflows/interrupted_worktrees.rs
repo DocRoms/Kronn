@@ -363,6 +363,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn an_interrupted_worktree_older_than_its_lifetime_is_reclaimed_at_boot() {
         let fixture = fixture().await;
         let ws = interrupted(&fixture, "aaaa1111-old", 10).await;
@@ -398,6 +399,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_recent_interrupted_run_keeps_its_worktree_resumable() {
         let fixture = fixture().await;
         let recent = interrupted(&fixture, "bbbb2222-recent", 2).await;
@@ -420,6 +422,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_dirty_interrupted_worktree_is_never_reclaimed() {
         let fixture = fixture().await;
         let untracked = interrupted(&fixture, "dddd4444-new-file", 30).await;
@@ -446,6 +449,7 @@ mod tests {
     /// `.kronn/` is excluded: the parent's status never shows a worktree
     /// registered under it, nor the work that worktree holds.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn work_in_a_nested_worktree_keeps_an_interrupted_worktree() {
         let fixture = fixture().await;
         std::fs::write(fixture.repo.join(".git/info/exclude"), ".kronn/\n").unwrap();
@@ -477,6 +481,7 @@ mod tests {
     /// The copy Kronn made of an agent config git does not ignore is not the
     /// run's work, here as at the end of a run.
     #[tokio::test]
+    #[serial_test::parallel]
     async fn an_agent_config_kronn_copied_does_not_keep_an_interrupted_worktree() {
         let fixture = fixture().await;
         std::fs::write(fixture.repo.join(".mcp.json"), "{}\n").unwrap();
@@ -490,6 +495,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn unintegrated_commits_survive_on_a_preserved_branch() {
         let fixture = fixture().await;
         let ws = interrupted(&fixture, "ffff6666-commits", 30).await;
@@ -522,6 +528,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_detached_interrupted_worktree_is_kept() {
         let fixture = fixture().await;
         let ws = interrupted(&fixture, "abab7777-detached", 30).await;
@@ -561,6 +568,7 @@ mod tests {
     /// pass answers at once and keeps the worktree.
     #[cfg(unix)] // FIFO made with libc::mkfifo
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[serial_test::parallel]
     async fn a_fifo_at_the_registration_head_keeps_the_worktree_and_the_pass_returns() {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::OpenOptionsExt;
@@ -599,13 +607,11 @@ mod tests {
     /// it.
     #[cfg(unix)] // symlink made through std::os::unix
     #[tokio::test]
+    #[serial_test::parallel]
     async fn a_branch_named_like_an_option_keeps_the_checkout_and_writes_nothing() {
         let fixture = fixture().await;
         let ws = interrupted(&fixture, "ffff6666-option", 30).await;
-        let scratch = tempfile::Builder::new()
-            .prefix("kronn-option-branch")
-            .tempdir()
-            .unwrap();
+        let scratch = ref_safe_scratch("kronn-option-branch");
         let victim = scratch.path().join("victim");
         std::fs::write(&victim, "precious\n").unwrap();
         let branch = format!("--output={}", scratch.path().join("v").display());
@@ -617,6 +623,17 @@ mod tests {
         std::fs::create_dir_all(opened.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&victim, &opened).unwrap();
         let full = format!("refs/heads/{branch}");
+        let format = crate::core::cmd::async_git_cmd()
+            .args(["check-ref-format", &full])
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            format.status.success(),
+            "git refuses {full:?} as a ref name: a component of the scratch path {} cannot sit \
+             in a ref name",
+            scratch.path().display()
+        );
         git(&ws.path, &["update-ref", &full, "HEAD"]).await;
         git(&ws.path, &["symbolic-ref", "HEAD", &full]).await;
 
@@ -631,5 +648,90 @@ mod tests {
             }
         );
         assert!(ws.path.exists(), "the checkout is kept");
+    }
+
+    /// Whether git accepts `name` as one component of a ref name (`git check-ref-format`).
+    fn ref_safe_component(name: &str) -> bool {
+        !name.is_empty()
+            && !name.starts_with('.')
+            && !name.ends_with('.')
+            && !name.ends_with(".lock")
+            && !name.contains("..")
+            && !name.contains("@{")
+            && name != "@"
+            && !name.chars().any(|c| {
+                c.is_control() || matches!(c, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+            })
+    }
+
+    /// The deepest ancestor of `temp` (itself included) whose every component git accepts
+    /// inside a ref name. A temp folder such as `<lane target>/.kronn-tmp` cannot sit in a ref
+    /// name (a component may not start with a dot), so its parent is used instead; an ordinary
+    /// temp folder is returned unchanged.
+    fn ref_safe_base(temp: &Path) -> PathBuf {
+        use std::path::Component;
+        let mut safe = PathBuf::new();
+        for component in temp.components() {
+            match component {
+                Component::RootDir | Component::Prefix(_) => safe.push(component.as_os_str()),
+                Component::Normal(name) if name.to_str().is_some_and(ref_safe_component) => {
+                    safe.push(name)
+                }
+                _ => break,
+            }
+        }
+        safe
+    }
+
+    /// A scratch folder whose path git accepts inside a ref name, whatever `TMPDIR` is.
+    fn ref_safe_scratch(prefix: &str) -> tempfile::TempDir {
+        let base = ref_safe_base(&std::env::temp_dir());
+        tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir_in(&base)
+            .unwrap_or_else(|e| panic!("scratch folder in {}: {e}", base.display()))
+    }
+
+    #[test]
+    fn a_temp_folder_starting_with_a_dot_is_replaced_by_its_parent_in_ref_names() {
+        assert_eq!(
+            ref_safe_base(Path::new("/Users/x/target/lane/.kronn-tmp")),
+            PathBuf::from("/Users/x/target/lane")
+        );
+        assert_eq!(
+            ref_safe_base(Path::new("/tmp/claude-502")),
+            PathBuf::from("/tmp/claude-502")
+        );
+        assert_eq!(ref_safe_base(Path::new("/a/b.lock/c")), PathBuf::from("/a"));
+    }
+
+    /// git itself agrees: under a temp folder named like a lane's (`.kronn-tmp`) the option
+    /// branch is refused as a ref name, and under `ref_safe_base` of it, it is accepted.
+    #[tokio::test]
+    async fn git_accepts_the_option_branch_only_under_the_ref_safe_base() {
+        let lane_tmp = std::env::temp_dir().join("lane").join(".kronn-tmp");
+        let check = |base: &Path| {
+            let full = format!(
+                "refs/heads/--output={}",
+                base.join("kronn-option-branchX").join("v").display()
+            );
+            async move {
+                crate::core::cmd::async_git_cmd()
+                    .args(["check-ref-format", &full])
+                    .output()
+                    .await
+                    .unwrap()
+                    .status
+                    .success()
+            }
+        };
+        assert!(
+            !check(&lane_tmp).await,
+            "git refuses a ref name with a component starting with a dot"
+        );
+        assert!(
+            check(&ref_safe_base(&lane_tmp)).await,
+            "git accepts the ref name under the ref-safe base"
+        );
     }
 }

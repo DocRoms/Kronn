@@ -2357,6 +2357,9 @@
   gap: var(--kr-sp-2) var(--kr-sp-4);
   padding: var(--kr-sp-2) var(--kr-sp-4);
 }
+.set-agent-install-refusal {
+  grid-column: 1 / -1;
+}
 .set-agent-install-row + .set-agent-install-row {
   border-top: 1px solid var(--kr-border-ghost);
 }
@@ -3173,10 +3176,6 @@
   .set-ext-api-conn-tiers {
     padding: 0 var(--kr-sp-4) var(--kr-sp-4);
   }
-}
-
-.set-agent-row:has(.kr-context-help-panel) {
-  overflow: visible;
 }
 
 /* Searchable model menus are absolutely positioned. Lift both the clipping
@@ -4464,6 +4463,9 @@
 
 .set-expose-warn > svg {
   color: var(--kr-warning);
+  /* KT-2335 — the icon sits inline before its text: a gap, never glued to it. */
+  margin-right: var(--kr-sp-2);
+  vertical-align: -2px;
 }
 
 /* P2 — the what3words example link in the mnemonic tip. Theme-aware via
@@ -5885,7 +5887,6 @@
   }
 
   .set-nav {
-    top: 52px;
     flex-direction: row;
     max-height: none;
     margin-bottom: var(--kr-sp-6);

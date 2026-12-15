@@ -607,7 +607,7 @@ fn tools_load_declaration() -> Value {
 /// The catalogue as it stands before the tiers are applied.
 pub fn full_discussion_catalogue() -> Vec<Value> {
     let mut catalogue = tool_catalogue();
-    catalogue.extend(workspace_tool_catalogue());
+    catalogue.extend(room_workspace_tool_catalogue());
     catalogue.extend(orchestration_tool_catalogue());
     catalogue.extend(agent_resume_tool_catalogue());
     catalogue
@@ -1354,8 +1354,8 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
     vec![
         tool(
             "agent_list",
-            "List the worker identities this principal room can pass verbatim to task_exec_prepare, and the media connections `media_generate` can be billed on. Separates configured, probed reachable and available with stable secret-free reason codes; availability proves transport readiness only, never task or model success.",
-            json!({}),
+            "List workers and media connections. Compare configured, probed reachable and available separately. Copy an available worker verbatim to task_exec_prepare. OpenCode needs a joined CLI session. Media slots for media_generate are independent of task availability.",
+            json!({"project_id":{"type":"string","description":"Optional target project with code access in this discussion."}}),
             json!([]),
         ),
         tool(
@@ -1815,7 +1815,11 @@ impl ToolExecutor for KronnToolExecutor {
             // A discussion run gets the web and its workspace: without them an
             // HTTP agent can discuss work but never read a page, open a file or
             // produce one (KT-338).
-            catalogue.extend(workspace_tool_catalogue());
+            catalogue.extend(if self.room_commit && !self.worker_room {
+                room_workspace_tool_catalogue()
+            } else {
+                workspace_tool_catalogue()
+            });
             if self.disc_id.is_some() && self.actor_type.is_some() {
                 catalogue.extend(orchestration_tool_catalogue());
                 catalogue.extend(agent_resume_tool_catalogue());
@@ -2491,6 +2495,7 @@ impl ToolExecutor for KronnToolExecutor {
                         let (_, Json(res)) = crate::api::discussion_scope::get_scope(
                             State(self.state.clone()),
                             Path(discussion_id),
+                            gated.admitted.as_ref().map(|admitted| axum::Extension(admitted.caller.clone())),
                         )
                         .await;
                         unwrap_api(call, res.success, res.data, res.error)
@@ -2808,6 +2813,7 @@ impl KronnToolExecutor {
                 match crate::api::orchestration::target_aware_task_worker_catalogue_for_discussion(
                     &self.state,
                     &discussion_id,
+                    call.arguments["project_id"].as_str(),
                 )
                 .await
                 {
@@ -3601,14 +3607,9 @@ impl KronnToolExecutor {
     ///
     ///  1. a **managed** worktree, when the room is an orchestrated task's
     ///     sub-discussion (that checkout is the one the execution owns);
-    ///  2. a workspace a CLI **declared** for the room;
-    ///  3. the **project's path**, which is what nearly every room actually has.
-    ///
-    /// Step 3 was missing at first and it made the tools useless in practice: only
-    /// 16 of 393 rooms carry a `discussion_workspaces` row, and all 16 come from
-    /// orchestration — a `discussion_workspaces` row is not something a user
-    /// creates. An agent in a normal project room was told "no workspace declared"
-    /// while the project path sat right there on the discussion.
+    ///  2. the verified worktree of an isolated discussion;
+    ///  3. a workspace a CLI declared for the room;
+    ///  4. the project's path for a direct discussion.
     ///
     /// `None` stays a readable refusal (a room attached to nothing): never a
     /// fallback to the server's cwd, which would hand the model the whole host.
@@ -3641,18 +3642,49 @@ impl KronnToolExecutor {
             .db
             .with_read_conn(move |conn| {
                 let rows = crate::db::discussion_workspaces::list_for_discussion(conn, &disc_id)?;
-                let declared = rows
-                    .iter()
-                    .find(|row| row.ownership == "managed")
-                    .or_else(|| rows.first())
-                    .and_then(|row| row.canonical_path.clone())
-                    .filter(|path| !path.trim().is_empty());
-                if declared.is_some() {
-                    return Ok(declared);
+                if let Some(managed) = rows.iter().find(|row| row.ownership == "managed") {
+                    return Ok(managed
+                        .canonical_path
+                        .clone()
+                        .filter(|path| !path.trim().is_empty()));
                 }
-                // Fall back to the project the discussion belongs to.
-                let disc = crate::db::discussions::get_discussion(conn, &disc_id)?;
-                let Some(project_id) = disc.and_then(|d| d.project_id) else {
+                let Some(disc) = crate::db::discussions::get_discussion(conn, &disc_id)? else {
+                    return Ok(None);
+                };
+                if disc.workspace_mode == "Isolated" {
+                    // A missing, moved or switched checkout must never redirect a
+                    // tool to the main checkout, even at full access.
+                    let (Some(id), Some(path), Some(branch)) =
+                        (disc.project_id, disc.workspace_path, disc.worktree_branch)
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(project) = crate::db::projects::get_project(conn, &id)? else {
+                        return Ok(None);
+                    };
+                    let repo = std::path::Path::new(&project.path);
+                    let checkout = std::path::Path::new(&path);
+                    if !repo.is_absolute() || !checkout.is_absolute() || branch.is_empty() {
+                        return Ok(None);
+                    }
+                    let admin = crate::core::worktree::registered_worktree_git_dir(repo, checkout)
+                        .map_err(anyhow::Error::msg)?;
+                    let head =
+                        crate::core::fs_guard::guarded_read_head(repo, &admin.join("HEAD"), 4096)?;
+                    let expected = format!("ref: refs/heads/{branch}");
+                    let matches = head.as_deref().is_some_and(|bytes| {
+                        bytes.strip_suffix(b"\n").unwrap_or(bytes) == expected.as_bytes()
+                    });
+                    return Ok(matches.then_some(path));
+                }
+                if let Some(path) = rows
+                    .first()
+                    .and_then(|row| row.canonical_path.as_ref())
+                    .filter(|path| !path.trim().is_empty())
+                {
+                    return Ok(Some(path.clone()));
+                }
+                let Some(project_id) = disc.project_id else {
                     return Ok(None);
                 };
                 let project = crate::db::projects::get_project(conn, &project_id)?;
@@ -3859,6 +3891,7 @@ impl KronnToolExecutor {
             Err(refusal) => return fail(call, refusal.message()),
             Ok(scoped) => scoped,
         };
+        let original = call;
         let (root, call) = match &scoped {
             Some((scoped_root, scoped_call)) => (scoped_root.clone(), scoped_call),
             None => (root, call),
@@ -3877,7 +3910,7 @@ impl KronnToolExecutor {
                 }
             }
         }
-        match call.name.as_str() {
+        let mut outcome = match call.name.as_str() {
             "read_file" => match call.arguments["path"].as_str() {
                 None => fail(call, "missing required field `path`"),
                 Some(path) => {
@@ -4202,7 +4235,24 @@ impl KronnToolExecutor {
                 },
             },
             other => fail(call, format!("unknown workspace tool `{other}`")),
+        };
+        // KT-2419: the relative argument is private to the scoped executor.
+        // Echoing "README.md" for all six checkouts sends the next edit or
+        // commit back to the primary project. Return the checked location.
+        if scoped.is_some() && roots.roots.iter().any(|r| r.own && r.path != root) {
+            outcome.call = original.clone();
+            if outcome.ok
+                && matches!(
+                    call.name.as_str(),
+                    "read_file" | "write_file" | "edit_file" | "edit_lines" | "insert_after_line"
+                )
+            {
+                if let Some(path) = call.arguments["path"].as_str() {
+                    outcome.content["path"] = json!(root.join(path));
+                }
+            }
         }
+        outcome
     }
 
     /// The roots this HTTP agent's file tools reach in a room turn; `None` for a
@@ -4286,7 +4336,8 @@ impl KronnToolExecutor {
         if files.len() > 100 {
             return fail(call, "refused: at most 100 files per commit");
         }
-        let (repository, relative) = match roots.resolve_commit(&files) {
+        let (repository, relative) = match roots.resolve_commit(&files, call.arguments.get("path"))
+        {
             Ok(settled) => settled,
             Err(message) => return fail(call, message),
         };
@@ -4341,7 +4392,8 @@ impl KronnToolExecutor {
                 }
             }) {
                 return Err(format!(
-                    "refused: `{path}` is neither a regular file nor a tracked file that was deleted"
+                    "refused: `{path}` in {} is neither a regular file nor a tracked file that was deleted. For another repository, pass the absolute path in `files`.",
+                    at.display()
                 ));
             }
             ws::git_commit_payload_outside_a_merge(&at, &relative, &message, hooks)
@@ -4908,7 +4960,7 @@ fn merged_definition<T: serde::Serialize, R: serde::de::DeserializeOwned>(
 const ROOM_SCOPE_NOT_HERE: &str = "room_scope is for a room's own agent. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a worker reaches its task's project only.";
 
 /// Both reaches, as an agent needs them (KT-1341).
-pub const ROOM_SCOPE_MANUAL: &str = "A room has one primary project: its working directory, where what it creates lands, and, below Accès complet, the only project whose API configs and credentials it may use. A human may also grant the room other projects: read (tasks, rooms, runs, pages), plan (planning only: create and edit tasks there, `project_ids` naming it; its files stay read-only; formerly called write) or code (plan, and you edit that project's checkout like your own: one project, never every project, and never its secrets (`.env*`, keys, `.mcp.json`, MCP configs), its Git config and hooks or its agent settings; Claude Code edits it, and so does Codex running with full access; any other launch is told in its room context what stops it and never works on a copy instead), or every project in read or plan. room_scope() returns the grants, the pending requests, the journal and `requestable`: the names of the registered projects not granted that you may ask for (the prompt never names them). In the journal, a revoked grant with a null `project_id` and a source of `link` or `request` names a project this room no longer reaches. When a call is refused as outside this room's project, ask with room_scope({project, access, reason}): it files a request the human approves, narrows or declines in the room, and grants nothing by itself, unless the human set this room, its workflow or the instance to Trusted or Full access: then a request on a registered project comes back `granted_by_trust` and is journalled. Otherwise do not wait or retry, continue with what you can do. A grant never opens another project's credentials to you, never runs its workflows (Accès complet does), and never reaches a workflow step or a worker posting in the room. A code grant also lets you launch task workers on that project's tasks (task_exec_prepare, then task_exec_launch with `base_rev` naming that project's branch; `create_from` has Kronn create that branch when it does not exist, which your sandbox cannot): each runs as that project's worker, with its credentials and effects (its workflows, Quick APIs), and delivers to this room; losing the grant cancels them. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a room at Accès complet reads and writes every project's resources and the general ones, its credentials and effects included (Kronn's own settings and other rooms' discussions stay closed); below it, a room without a project writes general resources only through a « General · write » grant. A human raises a room in its Détails › Accès. Full doctrine: tool_manual({tool: \"workflow-architect\", section: \"Reach\"}).";
+pub const ROOM_SCOPE_MANUAL: &str = "A room has one primary project: its working directory, where what it creates lands, and, below Accès complet, the only project whose API configs and credentials it may use. When full_access_projects is present, every listed project (id to name) is open for code without a request. Saved grants apply again below Full. A human may also grant the room other projects: read (tasks, rooms, runs, pages), plan (planning only: create and edit tasks there, `project_ids` naming it; its files stay read-only; formerly called write) or code (plan, and you edit that project's checkout like your own: one project, never every project, and never its secrets (`.env*`, keys, `.mcp.json`, MCP configs), its Git config and hooks or its agent settings; Claude Code edits it, and so does Codex running with full access; any other launch is told in its room context what stops it and never works on a copy instead), or every project in read or plan. room_scope() returns the grants, the pending requests, the journal and `requestable`: the names of the registered projects not granted that you may ask for (the prompt never names them). In the journal, a revoked grant with a null `project_id` and a source of `link` or `request` names a project this room no longer reaches. When a call is refused as outside this room's project, ask with room_scope({project, access, reason}): it files a request the human approves, narrows or declines in the room, and grants nothing by itself, unless the human set this room, its workflow or the instance to Trusted or Full access: then a request on a registered project comes back `granted_by_trust` and is journalled. Otherwise do not wait or retry, continue with what you can do. A grant never opens another project's credentials to you, never runs its workflows (Accès complet does), and never reaches a workflow step or a worker posting in the room. A code grant also lets you launch task workers on that project's tasks (task_exec_prepare, then task_exec_launch with `base_rev` naming that project's branch; `create_from` has Kronn create that branch when it does not exist, which your sandbox cannot): each runs as that project's worker, with its credentials and effects (its workflows, Quick APIs), and delivers to this room; losing the grant cancels them. A workflow step reaches other projects only through its workflow's scope, which a human sets on the workflow page (Projects accessible); a room at Accès complet reads and writes every project's resources and the general ones, its credentials and effects included (Kronn's own settings and other rooms' discussions stay closed); below it, a room without a project writes general resources only through a « General · write » grant. A human raises a room in its Détails › Accès. Full doctrine: tool_manual({tool: \"workflow-architect\", section: \"Reach\"}).";
 
 /// Version reading, shared word for word with the bridge's manuals (KT-1341).
 pub const SKILL_GET_MANUAL: &str = "skill_get({skill_id}) returns the skill whole; a custom skill adds `versions`: version_index, created_at and current, newest first, without bodies. skill_get({skill_id: `custom-x@N`}) returns version N whole. Builtin skills have no versions. `security` is the deterministic scan of what was returned: `report.state` is blocked, flagged, no_signal or unscanned (no_signal is not a guarantee, and no state means safe), `report.findings` give the rule, the place and the depth, never the decoded content (`payload_withheld`: a person reads it on the skill page), and `hash` identifies the version scanned. `custom-x@N` in the skill_ids of a step, a Quick Prompt or a discussion loads that version, frozen; the bare id follows every edit, and saving refuses a version that does not exist. A project's skill and its versions are read only where that project is in reach. Restoring a version is a human action, in the skill's version history. Pinning and shadow runs: tool_manual({tool: \"workflow-architect\", section: \"Versions and shadow runs\"}).";
@@ -7702,6 +7754,24 @@ mod tests {
 
 inventory::submit! {
     crate::core::uplink_state::WorkflowRoomTools(KronnToolExecutor::workflow_room_arc)
+}
+
+/// Only rooms can select a second repository. Workers keep their single
+/// worktree and their existing delivery contract.
+fn room_workspace_tool_catalogue() -> Vec<Value> {
+    let mut tools = workspace_tool_catalogue();
+    if let Some(commit) = tools
+        .iter_mut()
+        .find(|t| t["function"]["name"] == "git_commit")
+    {
+        let function = &mut commit["function"];
+        function["description"] = json!("Commit named changes locally. One call per repository. Set path to the repository returned by git_status and files to its changed names.");
+        let fields = &mut function["parameters"]["properties"];
+        fields["path"] = json!({"type": "string", "description": "Absolute repository root, as for git_status. Defaults to the primary project."});
+        fields["files"]["description"] =
+            json!("Paths relative to path, or absolute paths in one writable repository.");
+    }
+    tools
 }
 
 fn loadable_declarations() -> Vec<Value> {

@@ -362,6 +362,7 @@ fn parse_mcp_sync_report(
         "unchanged" => ProjectMcpSyncStatus::Unchanged,
         "read_only" => ProjectMcpSyncStatus::ReadOnly,
         "missing_secrets" => ProjectMcpSyncStatus::MissingSecrets,
+        "name_clash" => ProjectMcpSyncStatus::NameClash,
         "failed" => ProjectMcpSyncStatus::Failed,
         _ => return None,
     };
@@ -656,6 +657,8 @@ pub fn get_project_briefing_notes(conn: &Connection, id: &str) -> Result<Option<
 }
 
 pub fn delete_project(conn: &Connection, id: &str) -> Result<bool> {
+    // Before the cascade drops the links (KT-2333).
+    crate::db::mcps::stop_host_sync_of_last_project(conn, id, None)?;
     let affected = conn.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
     Ok(affected > 0)
 }

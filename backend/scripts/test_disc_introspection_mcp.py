@@ -1268,6 +1268,13 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             "parent_discussion_id": "disc-parent",
         })
 
+        http.reset_mock()
+        with mock.patch.object(self.mod, "_session_id_for_caller", return_value=""), mock.patch.object(self.mod, "_http", http):
+            self.mod.call_agent_list({"project_id": "project-b", "parent_discussion_id": "other"})
+        http.assert_called_once_with("POST", "/api/orchestration/tool/workers", {
+            "parent_discussion_id": "disc-parent", "project_id": "project-b",
+        })
+
         # A room CLI still sends its identity: a backend older than this bridge
         # requires it, and refused every room with a 422 when it was dropped.
         http.reset_mock()
@@ -1283,6 +1290,8 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             "source_session_id": "adhoc-live-a",
         })
         manual = self.mod.TOOL_MANUALS["agent_list"]
+        for term in ("OpenCode", "worker_capability", "cli_session_id", "available", "media"):
+            self.assertIn(term, manual)
         self.assertIn("available => configured && reachable", manual)
         self.assertIn("never contain keys, endpoints, hostnames", manual)
         self.assertIn("exact `cli_session_id`", manual)
@@ -3134,6 +3143,36 @@ class McpListEnrichedOutputTests(unittest.TestCase):
         self.assertIn("necessary but not sufficient", out["api_call_contract"])
         self.assertIn("api_spec", out["api_call_contract"])
 
+    def test_mcp_list_passes_the_withheld_descriptions_through(self):
+        # KT-2343 — a description Kronn holds back reaches the agent empty,
+        # flagged, so it is not read as "no description" and rewritten.
+        fake_backend = {
+            "success": True,
+            "data": {
+                "configs": [],
+                "servers": [
+                    {"id": "custom-held", "name": "Held", "description": "",
+                     "api_spec": {"base_url": "https://api.example.com"}},
+                    {"id": "custom-read", "name": "Read", "description": "Token *** end",
+                     "api_spec": {"base_url": "https://api.example.com"}},
+                ],
+                "withheld_descriptions": ["custom-held", "mcp-local-held"],
+            },
+        }
+        with mock.patch.object(self.mod, "_http", return_value=fake_backend):
+            out = self.mod.call_mcp_list({})
+        self.assertEqual(out["withheld_descriptions"], ["custom-held", "mcp-local-held"])
+        held, read = out["servers_with_api"]
+        self.assertIs(held["description_withheld"], True)
+        self.assertEqual(held["description"], "")
+        self.assertNotIn("description_withheld", read)
+
+        fake_backend["data"].pop("withheld_descriptions")
+        with mock.patch.object(self.mod, "_http", return_value=fake_backend):
+            out = self.mod.call_mcp_list({})
+        self.assertNotIn("withheld_descriptions", out)
+        self.assertNotIn("description_withheld", out["servers_with_api"][0])
+
     def test_mcp_list_shows_each_plugin_and_endpoint_access_policy(self):
         fake_backend = {
             "success": True,
@@ -4340,6 +4379,17 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
                 msg = _append_body(mock_http)["messages"][0]
                 self.assertNotIn("target_agent", msg)
                 self.assertNotIn("targets", msg)
+
+    def test_opencode_native_and_cli_handoffs_are_distinct(self):
+        participants = [{"id": 71, "agent_type": "OpenCode", "cli_ordinal": 1}]
+        with mock.patch.object(self.mod, "_current_disc_meta", return_value={"agent": "OpenCode"}), mock.patch.object(
+            self.mod, "_http", return_value={"success": True, "data": participants}
+        ):
+            self.assertEqual(self.mod._structured_message_targets("@opencode relis", "d1"),
+                             [{"kind": "discussion_agent", "agent_type": "OpenCode"}])
+            self.assertEqual(self.mod._structured_message_targets("@opencode-cli relis", "d1"),
+                             [{"kind": "cli", "agent_type": "OpenCode", "cli_session_id": 71}])
+            self.assertEqual(self.mod._structured_message_targets("@user fini, `@opencode`", "d1"), [])
 
     def test_plural_native_mentions_keep_textual_order_and_identity_kind(self):
         with mock.patch.object(self.mod, "_current_disc_meta", return_value={
@@ -8143,8 +8193,20 @@ class WorkflowRunHistoryTests(unittest.TestCase):
             out = self.mod.call_workflow_run_get({"workflow_id": "wf", "run_id": "r"})
         s = out["step_results"][0]
         self.assertEqual(s["step_name"], "big")
-        self.assertLess(len(s["output"]), 2000)
-        self.assertIn("truncated", s["output"])
+        self.assertEqual(s["output"], "")
+        self.assertEqual(s["output_preview"], "E" * 1500)
+        self.assertTrue(s["output_truncated"])
+
+    def test_workflow_run_get_preserves_a_retention_preview(self):
+        run = {"step_results": [{"output": "", "output_preview": "é" * 2000},
+                                {"output": "complete"}]}
+        with mock.patch.object(self.mod, "_http", return_value=self._env(run)):
+            steps = self.mod.call_workflow_run_get({"workflow_id": "wf", "run_id": "r"})["step_results"]
+        self.assertEqual(steps[0]["output"], "")
+        self.assertEqual(steps[0]["output_preview"], "é" * 1500)
+        self.assertTrue(steps[0]["output_truncated"])
+        self.assertEqual(steps[1]["output"], "complete")
+        self.assertNotIn("output_preview", steps[1])
 
     def test_workflow_run_get_exposes_step_model_and_provenance_fields(self):
         run = {"id": "r", "step_results": [
@@ -8241,7 +8303,9 @@ class WorkflowRunHistoryTests(unittest.TestCase):
             out = self.mod.call_workflow_run_get({"workflow_id": "wf", "run_id": "r"})
         steps = out["step_results"]
         self.assertEqual(steps[0]["agent_provenance"], provenance)
-        self.assertIn("truncated", steps[0]["output"])
+        self.assertTrue(steps[0]["output_truncated"])
+        self.assertEqual(steps[0]["output_preview"], "x" * 1500)
+        self.assertEqual(steps[0]["output"], "")
         self.assertEqual(steps[1]["agent_provenance"], empty)
         self.assertEqual(steps[2]["step_model"], "historical-model")
         self.assertNotIn("agent_provenance", steps[2])
@@ -11749,7 +11813,7 @@ class MentionConventionTests(unittest.TestCase):
         description = self._tool("disc_append")["description"]
         self.assertIn("@user", description)
         self.assertIn("NEVER invent a pseudo", description)
-        for trigger in ("@claude", "@codex", "@vibe", "@gemini", "@kiro", "@copilot", "@ollama"):
+        for trigger in ("@claude", "@codex", "@opencode", "@vibe", "@gemini", "@kiro", "@copilot", "@ollama"):
             self.assertIn(trigger, description)
 
     def test_disc_join_says_to_stay_and_follow_the_room(self):
@@ -14857,5 +14921,6 @@ class WorkflowGuideThroughToolManualTests(unittest.TestCase):
 
     def test_the_room_scope_manual_names_the_workflow_scope(self):
         manual = self.mod.TOOL_MANUALS["room_scope"]
+        self.assertIn("full_access_projects", manual)
         self.assertIn("workflow's scope", manual)
         self.assertIn("Projects accessible", manual)

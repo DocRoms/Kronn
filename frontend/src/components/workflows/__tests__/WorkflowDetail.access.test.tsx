@@ -70,6 +70,21 @@ describe('WorkflowDetail — Accès', () => {
     expect(screen.queryByTestId('trust-badge-workflow')).toBeNull();
   });
 
+  it('KT-2327: « Détails » opens a panel titled « Détails », the access a section of it', async () => {
+    renderDetail();
+    const toggle = await screen.findByTestId('wf-details-btn');
+    expect(toggle).toHaveTextContent('ui.detail.details');
+    fireEvent.click(toggle);
+    const panel = screen.getByTestId('detail-panel-workflow');
+    expect(panel.querySelector('.side-panel-shell-view')).toHaveTextContent('ui.detail.details');
+    const access = within(panel).getByTestId('access-panel');
+    expect(within(access).getAllByRole('heading')[0]).toHaveTextContent('access.title');
+    // The access chip opens that same panel.
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByTestId('wf-access-chip'));
+    expect(screen.getByTestId('detail-panel-workflow').querySelector('.side-panel-shell-view')).toHaveTextContent('ui.detail.details');
+  });
+
   it('closes the panel with the chip again or with Escape', async () => {
     renderDetail();
     const chip = await screen.findByTestId('wf-access-chip');

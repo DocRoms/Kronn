@@ -5703,19 +5703,8 @@ async fn integrate_approved(
             return send_back_hook_refusal(db, exec_id, hook, output).await;
         }
         worktree::CandidateOutcome::Conflict { files } => {
-            send_back(
-                db,
-                exec_id,
-                &ReworkReport::conflict(conflict_reason(
-                    "merge conflict",
-                    &files,
-                    build.detail.as_deref(),
-                )),
-            )
-            .await?;
-            return Ok(IntegrationOutcome::SentBack {
-                reason: format!("conflict in {}", files.join(", ")),
-            });
+            let reason = conflict_reason("merge conflict", &files, build.detail.as_deref());
+            return send_merge_conflict(db, exec_id, reason).await;
         }
     };
     note_citations_settled(db, exec_id, &merge_sha, build.settled.as_ref()).await;
@@ -5973,8 +5962,7 @@ async fn validate_and_apply(
                     &files,
                     build.detail.as_deref(),
                 );
-                send_back(db, exec_id, &ReworkReport::conflict(reason.clone())).await?;
-                return Ok(IntegrationOutcome::SentBack { reason });
+                return send_merge_conflict(db, exec_id, reason).await;
             }
         };
         note_citations_settled(db, exec_id, &merge_sha, build.settled.as_ref()).await;
@@ -6476,8 +6464,7 @@ where
                         &files,
                         build.detail.as_deref(),
                     );
-                    send_back(db, exec_id, &ReworkReport::conflict(reason.clone())).await?;
-                    return Ok(IntegrationOutcome::SentBack { reason });
+                    return send_merge_conflict(db, exec_id, reason).await;
                 }
             };
             note_citations_settled(db, exec_id, &merge_sha, build.settled.as_ref()).await;
@@ -9342,7 +9329,17 @@ async fn send_back(
     exec_id: &str,
     report: &ReworkReport,
 ) -> Result<(), ProvisionError> {
-    send_back_from(db, exec_id, report, None).await
+    send_back_from(db, exec_id, report, None, false)
+        .await
+        .map(|_| ())
+}
+
+async fn send_merge_conflict(
+    db: &Database,
+    exec_id: &str,
+    reason: String,
+) -> Result<IntegrationOutcome, ProvisionError> {
+    send_back_from(db, exec_id, &ReworkReport::conflict(reason), None, true).await
 }
 
 /// [`send_back`], moving the row only while it is still in `from_status`
@@ -9352,7 +9349,8 @@ async fn send_back_from(
     exec_id: &str,
     report: &ReworkReport,
     from_status: Option<TaskExecutionStatus>,
-) -> Result<(), ProvisionError> {
+    merge_conflict: bool,
+) -> Result<IntegrationOutcome, ProvisionError> {
     let internal = |e: String| ProvisionError::Internal(e);
     let (execution, task, target_branch, head_sha) = {
         let id = exec_id.to_string();
@@ -9391,6 +9389,9 @@ async fn send_back_from(
     let reference = task.summary.reference.as_str();
     let title = task.summary.title.as_str();
     let lang = room_lang(db, &execution.parent_discussion_id).await;
+    let needs_git_worker = merge_conflict
+        && execution.worker_cli_session_id.is_none()
+        && !worker_can_run_shell(execution.worker_agent_type.as_deref());
     let worker_message = build_integration_rework_message(
         &execution.id,
         next_attempt,
@@ -9456,6 +9457,7 @@ async fn send_back_from(
                 &crate::db::orchestration::IntegrationRework {
                     exec_id: &execution.id,
                     from_attempt: execution.attempt_no,
+                    needs_git_worker,
                     from_status,
                     reason: &reason,
                     head_sha: head_sha.as_deref(),
@@ -9472,7 +9474,16 @@ async fn send_back_from(
         .await
         .map_err(|e| internal(e.to_string()))?;
     match outcome {
-        crate::db::orchestration::IntegrationReworkOutcome::Reworked => Ok(()),
+        crate::db::orchestration::IntegrationReworkOutcome::Reworked if needs_git_worker => {
+            Ok(IntegrationOutcome::Refused {
+                reason: report.reason.clone(),
+            })
+        }
+        crate::db::orchestration::IntegrationReworkOutcome::Reworked => {
+            Ok(IntegrationOutcome::SentBack {
+                reason: report.reason.clone(),
+            })
+        }
         crate::db::orchestration::IntegrationReworkOutcome::ExecutionRaced => {
             Err(ProvisionError::CheckpointRefused(
                 "the execution moved while the integration sent it back".into(),
@@ -9530,6 +9541,7 @@ pub async fn send_back_timed_out_validation(
         &exec.id,
         &report,
         Some(TaskExecutionStatus::Interrupted),
+        false,
     )
     .await?;
     let id = exec.id.clone();
@@ -10513,7 +10525,7 @@ pub fn validation_metadata_command(
         index += 1;
     }
     let mut metadata = match launch.confinement() {
-        Some(confinement) => confinement.command(&probe, route),
+        Some(confinement) => confinement.command(&probe, route)?,
         None => {
             let mut command = crate::core::cmd::async_cmd(&probe.program, route);
             command.args(&probe.args).current_dir(&probe.cwd);
@@ -12441,17 +12453,28 @@ async fn fetch_upstream_mirror(
 ) -> Result<(std::path::PathBuf, Vec<String>), String> {
     let url = source
         .repo_url
-        .clone()
+        .as_deref()
+        .map(|url| url.trim().to_string())
         .ok_or_else(|| "the project has no repo_url".to_string())?;
-    let data_dir = crate::core::config::config_dir().map_err(|error| error.to_string())?;
+    let data_dir = crate::core::config::config_dir()
+        .map_err(|error| crate::core::redact::redacted_log_line(&error.to_string()))?;
     let mirror = crate::core::upstream_mirror::mirror_dir(&data_dir, &source.project_id, &url);
     let branches = source.target_branch.iter().cloned().collect::<Vec<_>>();
-    let dir = mirror.clone();
+    let (dir, remote) = (mirror.clone(), url.clone());
     let tips = tokio::task::spawn_blocking(move || {
         crate::core::upstream_mirror::refresh(&dir, &url, &branches)
     })
     .await
-    .map_err(|error| error.to_string())??;
+    // A panic's message may quote anything the fetch held: only its kind is said.
+    .map_err(|error| {
+        let ended = if error.is_panic() {
+            "panicked"
+        } else {
+            "was cancelled"
+        };
+        format!("the fetch {ended}")
+    })?
+    .map_err(|error| crate::core::redact::mask_remote_error(&[&remote], &error))?;
     Ok((mirror, tips))
 }
 
@@ -17481,6 +17504,10 @@ pub struct CreateCampaignRequest {
     #[serde(default)]
     pub target_workspace_id: Option<String>,
     pub target_branch: String,
+    /// The launch dialog creates and immediately starts a campaign. Other
+    /// callers can still declare a future target before it is ready.
+    #[serde(default)]
+    pub require_launchable_target: bool,
     #[serde(default)]
     pub integration_strategy: crate::models::IntegrationStrategy,
     /// KT-1345 — integer or `"unlimited"`; absent = Settings > Workers.
@@ -17540,7 +17567,7 @@ pub fn worker_static_refusal(worker: &MessageTarget) -> Option<crate::models::Ca
     if matches!(
         worker.kind,
         MessageTargetKind::DiscussionAgent | MessageTargetKind::Agent
-    ) && matches!(worker.agent_type, AgentType::Vibe | AgentType::Custom)
+    ) && worker.agent_type == AgentType::Vibe
     {
         return Some(preparation_reason(
             "worker_capability",
@@ -18079,6 +18106,23 @@ pub async fn create_campaign(
                 .any(|run| run.project_id == project_id)
             {
                 bail!("campaign_exists: the room already runs a live campaign in this project");
+            }
+            // Refuse an unusable branch before the campaign locks its target
+            // or announces its rules. Launch repeats the check against live Git.
+            if let (true, Some(id)) = (request.require_launchable_target, project_id.as_deref()) {
+                let project = crate::db::projects::get_project(&tx, id)?
+                    .context("campaign project not found")?;
+                let repo = scanner::resolve_host_path(&project.path);
+                if let Err(reason) = resolve_launch_target(
+                    &tx,
+                    &discussion_id,
+                    id,
+                    &repo,
+                    &project_managed_roots(&project),
+                    Some(&target_branch),
+                )? {
+                    bail!(reason);
+                }
             }
             let announcement = crate::core::contribution::room_announcement(
                 &target_branch,
@@ -21187,9 +21231,10 @@ pub enum TaskWorkerScopeIntent {
 #[derive(Deserialize)]
 pub struct TaskWorkerCatalogueRequest {
     /// The discussion whose catalogue is read. No caller identity: reading it
-    /// is not a delegation, and an agent Kronn launched in a plain discussion
-    /// has no room session to prove anyway.
+    /// has no caller identity requirement, even outside a principal room.
     pub parent_discussion_id: String,
+    /// Optional worker project, checked against this room's current grants.
+    pub project_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -22080,11 +22125,8 @@ fn build_task_worker_catalogue(
         });
     }
 
-    // External connections are workers too, and they were in none of the two
-    // loops above: `Custom` has no local binary, so detection never produces it
-    // and every surface derived from detection ignored it. A principal could
-    // therefore not delegate to a configured OpenRouter at all, and its media
-    // models were invisible even though `/api/media/generate` serves them.
+    // Named HTTP connections have no local binary. Keep their models and
+    // media discoverable independently of task delivery and connectivity.
     let now = chrono::Utc::now();
     for connection in connections {
         if connection
@@ -22094,7 +22136,7 @@ fn build_task_worker_catalogue(
         {
             continue;
         }
-        let mut worker = crate::models::MessageTarget::agent(AgentType::Custom);
+        let mut worker = crate::models::MessageTarget::discussion_agent(AgentType::Custom);
         worker.connection_id = Some(connection.id.clone());
         worker.tier = Some(crate::models::ModelTier::Default);
 
@@ -22170,8 +22212,9 @@ fn build_task_worker_catalogue(
                 reasons.push(fixed_worker_reason("connectivity_unverified"));
             }
         }
-        // Listed whatever the network says, so its id and media slots stay
-        // discoverable; only `available` depends on the probe.
+        if let Some(reason) = worker_static_refusal(&worker) {
+            reasons.push(reason);
+        }
         workers.push(crate::models::TaskWorkerCatalogueEntry {
             worker,
             label: connection.display_name.clone(),
@@ -22489,19 +22532,33 @@ pub async fn task_worker_catalogue_for_discussion(
 pub async fn target_aware_task_worker_catalogue_for_discussion(
     state: &AppState,
     parent_discussion_id: &str,
+    project_id: Option<&str>,
 ) -> Result<crate::models::TaskWorkerCatalogue> {
-    let mut catalogue = task_worker_catalogue_for_discussion(state, parent_discussion_id).await?;
     let parent = parent_discussion_id.to_string();
+    let target = project_id.map(str::to_owned);
     let project = state
         .db
         .with_read_conn(move |conn| {
-            crate::db::discussions::get_discussion(conn, &parent)?
-                .and_then(|discussion| discussion.project_id)
-                .map(|project_id| crate::db::projects::get_project(conn, &project_id))
+            let room = crate::db::discussions::get_discussion(conn, &parent)?
+                .context("worker catalogue discussion not found")?;
+            if let Some(id) = target.as_deref() {
+                if !crate::db::discussion_scope::room_runs_workers_on(
+                    conn,
+                    &parent,
+                    room.project_id.as_deref(),
+                    id,
+                )? {
+                    anyhow::bail!("worker project outside this discussion's code access");
+                }
+            }
+            target
+                .or(room.project_id)
+                .map(|id| crate::db::projects::get_project(conn, &id))
                 .transpose()
                 .map(Option::flatten)
         })
         .await?;
+    let mut catalogue = task_worker_catalogue_for_discussion(state, parent_discussion_id).await?;
     if let Some(project) = project.as_ref() {
         apply_project_worker_refusals(&mut catalogue, project);
     }
@@ -22598,7 +22655,13 @@ pub async fn task_worker_catalogue(
             ),
         ));
     }
-    match target_aware_task_worker_catalogue_for_discussion(&state, &parent).await {
+    match target_aware_task_worker_catalogue_for_discussion(
+        &state,
+        &parent,
+        request.project_id.as_deref(),
+    )
+    .await
+    {
         Ok(catalogue) => Json(ApiResponse::ok(catalogue)),
         Err(error) => Json(ApiResponse::err(error.to_string())),
     }
@@ -25405,6 +25468,36 @@ pub mod tests {
     use std::process::Command;
     use std::sync::Arc;
 
+    // KT-2280 — the delivery identity check logs the mirror's error: it never
+    // quotes the remote's credentials nor a refused url.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_failed_upstream_fetch_quotes_no_remote_credential() {
+        let _data_dir = crate::core::config::TestDataDir::new();
+        const SECRET: &str = "Fake5Kt2280Token6Value";
+        let mut failed = Vec::new();
+        for (url, kept) in [
+            (
+                format!("git://kronn:{SECRET}@127.0.0.1:1/r.git"),
+                "unable to look up",
+            ),
+            (format!("ext::my-helper {SECRET}"), "refusing remote url"),
+            (format!(" ext::my-helper {SECRET}"), "refusing remote url"),
+            (format!("EXT::my-helper {SECRET}"), "refusing remote url"),
+        ] {
+            let source = UpstreamSource {
+                project_id: "p1".into(),
+                repo_url: Some(url.clone()),
+                target_branch: None,
+            };
+            let error = fetch_upstream_mirror(&source).await.unwrap_err();
+            if !error.contains(kept) || error.contains(SECRET) {
+                failed.push(format!("{url}: {error}"));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
     /// KT-2115 — a worker on a custom HTTP provider is not briefed as a CLI.
     #[test]
     fn an_http_worker_has_no_shell_whatever_its_provider() {
@@ -26480,7 +26573,7 @@ pub mod tests {
             &[],
         );
         let entry = connection_entry(&fresh);
-        assert!(entry.reachable && entry.available, "{entry:#?}");
+        assert!(entry.reachable && !entry.available, "{entry:#?}");
         let connectivity = entry.connectivity.as_ref().unwrap();
         assert_eq!(
             connectivity.state,
@@ -26492,7 +26585,10 @@ pub mod tests {
         let unknown = catalogue_observing(&[media_connection(None, None)], &[], &[]);
         let entry = connection_entry(&unknown);
         assert!(!entry.reachable && !entry.available, "{entry:#?}");
-        assert_eq!(reason_codes(entry), vec!["connectivity_unverified"]);
+        assert_eq!(
+            reason_codes(entry),
+            vec!["connectivity_unverified", "worker_capability"]
+        );
         assert_eq!(
             entry.connectivity.as_ref().unwrap().state,
             crate::models::WorkerConnectivityState::Unverified
@@ -26543,7 +26639,7 @@ pub mod tests {
         let catalogue = catalogue_observing(&[up, down], &observations, &[]);
 
         let up = connection_entry(&catalogue);
-        assert!(up.reachable && up.available, "{up:#?}");
+        assert!(up.reachable && !up.available, "{up:#?}");
         let down = catalogue
             .workers
             .iter()
@@ -26571,10 +26667,8 @@ pub mod tests {
     }
 
     #[test]
-    fn an_external_connection_is_a_worker_of_the_catalogue() {
-        // Regression: `Custom` has no local binary, so detection produced
-        // nothing for it and a configured OpenRouter was absent from the
-        // catalogue entirely — impossible to delegate to.
+    fn a_reachable_connection_keeps_its_models_without_claiming_task_delivery() {
+        // A successful network probe cannot provide the task delivery contract.
         let catalogue = catalogue_observing(
             &[media_connection(None, None)],
             &observed(
@@ -26589,8 +26683,14 @@ pub mod tests {
             .find(|entry| entry.worker.agent_type == AgentType::Custom)
             .expect("the connection must be a worker");
         assert_eq!(entry.label, "OpenRouter");
+        assert_eq!(entry.worker.kind, MessageTargetKind::DiscussionAgent);
         assert_eq!(entry.worker.connection_id.as_deref(), Some("conn-or"));
-        assert!(entry.available, "a connection with a text model is usable");
+        assert!(entry.reachable && !entry.available, "{entry:#?}");
+        assert_eq!(reason_codes(entry), vec!["worker_capability"]);
+        assert!(catalogue
+            .workers
+            .iter()
+            .all(|row| !row.available || worker_static_refusal(&row.worker).is_none()));
         assert_eq!(
             entry
                 .tiers
@@ -26634,6 +26734,7 @@ pub mod tests {
                 State(state.clone()),
                 Json(TaskWorkerCatalogueRequest {
                     parent_discussion_id: discussion.into(),
+                    project_id: None,
                 }),
             )
         };
@@ -26664,6 +26765,17 @@ pub mod tests {
                 .and_then(|c| c.unreachable_reason.as_deref()),
             Some("refused")
         );
+
+        let Json(denied) = task_worker_catalogue(
+            State(state.clone()),
+            Json(TaskWorkerCatalogueRequest {
+                parent_discussion_id: "disc-plain".into(),
+                project_id: Some("not-granted".into()),
+            }),
+        )
+        .await;
+        assert!(denied.data.is_none());
+        assert!(denied.error.unwrap().contains("outside this discussion"));
 
         let Json(missing) = read("disc-gone").await;
         let error = missing.error.unwrap();

@@ -186,12 +186,13 @@ pub async fn update(
     }
 }
 
-/// Masks the client's transient values and the plugin's stored credentials.
+/// Masks the client's transient values and the plugin's stored credentials;
+/// and whether a stored config could not be read (KT-2343).
 async fn secret_set(
     state: &AppState,
     plugin: Option<String>,
     transient: &TransientSecrets,
-) -> anyhow::Result<SecretSet> {
+) -> anyhow::Result<(SecretSet, bool)> {
     let mut set = SecretSet::new();
     for value in transient.values() {
         set.add(value);
@@ -199,14 +200,18 @@ async fn secret_set(
     let key = state.config.read().await.encryption_secret.clone();
     // The writers mask with the current key, including after a rekey.
     state.db.assistant_guard().set_key(key.clone());
-    if let (Some(server_id), Some(key)) = (plugin, key) {
+    let mut undecryptable = false;
+    if let Some(server_id) = plugin {
         let stored = state
             .db
-            .with_read_conn(move |conn| store::stored_plugin_secrets(conn, &server_id, &key))
+            .with_read_conn(move |conn| {
+                store::stored_plugin_values(conn, &server_id, key.as_deref())
+            })
             .await?;
-        set.extend(&stored);
+        set.extend(&stored.set);
+        undecryptable = stored.undecryptable;
     }
-    Ok(set)
+    Ok((set, undecryptable))
 }
 
 /// What an assistant conversation may store or send to a model: known values
@@ -226,7 +231,7 @@ pub async fn prepare_creation(
     validate_context(&context)?;
     let target_id = blank_to_none(context.target_id);
     let plugin_id = blank_to_none(context.plugin_id);
-    let set = secret_set(
+    let (set, _) = secret_set(
         state,
         store::plugin_of(context.kind, target_id.as_deref(), plugin_id.as_deref()),
         &context.secrets,
@@ -245,21 +250,142 @@ pub async fn prepare_creation(
     })
 }
 
+/// Heads the custom-API helper's description in a message (KT-2343).
+pub const DESCRIPTION_HEADER: &str = "=== DESCRIPTION ===";
+/// The same, when what is placed differs from what was sent.
+pub const MASKED_DESCRIPTION_HEADER: &str = "=== DESCRIPTION (sensitive values masked) ===";
+
+/// The helper's description as an agent reads it stored, under its header,
+/// every line indented so none can pass for a line of the message; and
+/// whether it differs from what was sent. A known value it holds is masked
+/// whole before the stored-text reading runs ([`SecretSet::scrub_with`]),
+/// which leaves no value to mask after it; the common token shapes are.
+/// When a stored config could not be read (`undecryptable`), its values are
+/// unknown: the whole description is masked, as it is when it is longer
+/// than [`SCRUB_MAX_BYTES`](crate::core::secret_scrub::SCRUB_MAX_BYTES) or
+/// reading it would take more work than
+/// [`SCRUB_WORK_BUDGET`](crate::core::secret_scrub::SCRUB_WORK_BUDGET).
+fn placed_description(set: &SecretSet, sent: &str, undecryptable: bool) -> (String, bool) {
+    let sent = sent.trim();
+    let read = if undecryptable && !sent.is_empty() {
+        None
+    } else {
+        set.scrub_with(sent, crate::core::redact::redact_stored_text)
+    };
+    let read = match read {
+        Some(read) => crate::core::redact::redact_secrets(&read),
+        None => {
+            if !undecryptable {
+                tracing::warn!(
+                    target: "kronn::assistant",
+                    "the helper's description is too long to read masked: it is masked whole"
+                );
+            }
+            "***".to_string()
+        }
+    };
+    let masked = read != sent;
+    let read = read.replace("\r\n", "\n");
+    // Any control character or line separator ends a line.
+    let lines: Vec<&str> = read
+        .split(|c: char| (c.is_control() && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}'))
+        .collect();
+    let body = if read.trim().is_empty() {
+        "    (empty)".to_string()
+    } else {
+        lines
+            .iter()
+            .map(|line| format!("    {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let header = if masked {
+        MASKED_DESCRIPTION_HEADER
+    } else {
+        DESCRIPTION_HEADER
+    };
+    (format!("{header}\n{body}\n\n"), masked)
+}
+
+/// KT-2343 — the header of the form block a custom-API helper turn opened
+/// with before the description was sent apart (0.15.3), in each language an
+/// agent was addressed in. A page loaded before then still sends the
+/// description in that block, unmasked.
+const OLD_FORM_HEADERS: [&str; 4] = [
+    "=== CURRENT FORM STATE ===",
+    "=== ÉTAT ACTUEL DU FORMULAIRE ===",
+    "=== ESTADO ACTUAL DEL FORMULARIO ===",
+    "=== 当前表单状态 ===",
+];
+
+/// KT-2343 — whether `content` holds the form block of such a page: its
+/// header, then its `name`, `base_url` and `description` lines, in a row. A
+/// line that only starts like the description's, typed in a follow-up, is
+/// not that block.
+fn holds_old_form_block(content: &str) -> bool {
+    let lines: Vec<&str> = content.lines().collect();
+    lines.windows(4).any(|block| {
+        OLD_FORM_HEADERS.contains(&block[0].trim_end())
+            && block[1].starts_with("- name        : ")
+            && block[2].starts_with("- base_url    : ")
+            && block[3].starts_with("- description : ")
+    })
+}
+
+/// KT-2343 — a helper turn sent by a page loaded before the description was
+/// sent apart, refused before it is stored. Holds the sentence the page
+/// shows, in the person's interface language.
+#[derive(Debug)]
+pub struct PageOutdated(pub String);
+
+impl std::fmt::Display for PageOutdated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PageOutdated {}
+
+/// The reload sentence in `language` (an interface language), English for
+/// any other.
+pub fn page_outdated_sentence(language: &str) -> &'static str {
+    match language {
+        "fr" => "Cette page n'est plus à jour : rechargez-la, puis renvoyez votre message. Rien n'a été envoyé.",
+        "es" => "Esta página está desactualizada: vuelva a cargarla y envíe de nuevo su mensaje. No se ha enviado nada.",
+        "zh" => "此页面已过期：请重新加载页面，然后重新发送消息。消息未发送。",
+        _ => "This page is out of date: reload it, then send your message again. Nothing was sent.",
+    }
+}
+
 /// Masks a message before it is stored or dispatched: in an assistant
-/// conversation always, elsewhere only when the client named secrets.
+/// conversation always, elsewhere only when the client named secrets. A
+/// `description` is placed at its top as an agent reads it stored; the
+/// result says whether that differs from what was sent. A custom-API helper
+/// turn without one that still carries the 0.15.3 form block, description
+/// line included, comes from an outdated page: refused with [`PageOutdated`].
 pub async fn protect_message(
     state: &AppState,
     discussion_id: &str,
     content: &mut String,
     transient: &TransientSecrets,
-) -> anyhow::Result<()> {
+    description: Option<&str>,
+) -> anyhow::Result<Option<bool>> {
     let lookup = discussion_id.to_string();
     let link = state
         .db
         .with_read_conn(move |conn| store::get(conn, &lookup))
         .await?;
-    if link.is_none() && transient.is_empty() {
-        return Ok(());
+    if link.is_none() && transient.is_empty() && description.is_none() {
+        return Ok(None);
+    }
+    if description.is_none()
+        && link
+            .as_ref()
+            .is_some_and(|link| link.kind == AssistantKind::CustomApi)
+        && holds_old_form_block(content)
+    {
+        let language = state.config.read().await.ui_language.clone();
+        return Err(PageOutdated(page_outdated_sentence(&language).to_string()).into());
     }
     let plugin = link.as_ref().and_then(|link| {
         store::plugin_of(
@@ -268,13 +394,17 @@ pub async fn protect_message(
             link.plugin_id.as_deref(),
         )
     });
-    let set = secret_set(state, plugin, transient).await?;
+    let (set, undecryptable) = secret_set(state, plugin, transient).await?;
     *content = if link.is_some() {
         protect(&set, content)
     } else {
         set.scrub(content)
     };
-    Ok(())
+    Ok(description.map(|sent| {
+        let (placed, masked) = placed_description(&set, sent, undecryptable);
+        content.insert_str(0, &placed);
+        masked
+    }))
 }
 
 /// The turns a message starts, one per dispatch, holding its transient

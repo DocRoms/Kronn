@@ -51,7 +51,7 @@ fn the_writable_set_is_the_lanes_roots_and_its_temp_dir_and_no_global_temp() {
             "no per-user cache or temp root: {writable:?}"
         );
     }
-    let profile = seatbelt_profile(&writable);
+    let profile = seatbelt_profile(&writable).unwrap();
     for global in [
         "\"/tmp\"",
         "\"/var/tmp\"",
@@ -75,7 +75,7 @@ fn the_profile_never_opens_the_per_user_darwin_temp_dir() {
     let layout = layout();
     let policy = policy_of(&layout);
     let writable = policy.writable();
-    let profile = seatbelt_profile(&writable);
+    let profile = seatbelt_profile(&writable).unwrap();
     // The fixture's layout lives in `tempfile::tempdir()`, i.e. under
     // `/private/var/folders` on a normal macOS host: a path is "outside the
     // lane" only when it is not below one of the policy's own writable roots.
@@ -132,7 +132,7 @@ fn the_seatbelt_profile_denies_by_default_and_writes_only_the_roots() {
         PathBuf::from("/lane/worktree"),
         PathBuf::from("/lane/target"),
     ];
-    let profile = seatbelt_profile(&roots);
+    let profile = seatbelt_profile(&roots).unwrap();
 
     assert!(
         profile.lines().any(|line| line == "(deny default)"),
@@ -156,7 +156,7 @@ fn the_seatbelt_profile_denies_by_default_and_writes_only_the_roots() {
 
 #[test]
 fn the_seatbelt_profile_denies_every_outbound_connection_and_only_binds_locally() {
-    let profile = seatbelt_profile(&[PathBuf::from("/lane/worktree")]);
+    let profile = seatbelt_profile(&[PathBuf::from("/lane/worktree")]).unwrap();
 
     // Nothing may allow an outbound connection — loopback, any port, a Unix
     // socket, or the whole network family.
@@ -181,7 +181,7 @@ fn the_seatbelt_profile_denies_every_outbound_connection_and_only_binds_locally(
 
 #[test]
 fn the_seatbelt_profile_denies_mach_lookup_but_the_listed_services() {
-    let profile = seatbelt_profile(&[PathBuf::from("/lane/worktree")]);
+    let profile = seatbelt_profile(&[PathBuf::from("/lane/worktree")]).unwrap();
 
     let lookups = allow_forms(&profile, "mach-lookup");
     assert_eq!(lookups.len(), 1, "one lookup allowance:\n{profile}");
@@ -248,7 +248,7 @@ fn deny_forms(profile: &str) -> Vec<&str> {
 /// operator's shell.
 #[test]
 fn the_seatbelt_profile_cannot_write_or_ioctl_a_terminal() {
-    let profile = seatbelt_profile(&[PathBuf::from("/lane/worktree")]);
+    let profile = seatbelt_profile(&[PathBuf::from("/lane/worktree")]).unwrap();
 
     // No tty node on any write allowance, no pty grant.
     let writes = allow_forms(&profile, "file-write*");
@@ -303,7 +303,8 @@ fn the_seatbelt_profile_is_valid_sbpl() {
     let profile = seatbelt_profile(&[
         PathBuf::from("/lane/worktree"),
         PathBuf::from("/lane/target"),
-    ]);
+    ])
+    .unwrap();
     let output = std::process::Command::new(SANDBOX_EXEC)
         .args(["-p", &profile, "/usr/bin/true"])
         .output()
@@ -320,13 +321,13 @@ fn the_seatbelt_profile_is_valid_sbpl() {
 
 #[test]
 fn a_seatbelt_literal_cannot_be_broken_out_of() {
-    let literal = seatbelt_literal(Path::new("/a\"b)(allow default)\\c"));
+    let literal = seatbelt_literal(Path::new("/a\"b)(allow default)\\c")).unwrap();
     assert_eq!(literal, "\"/a\\\"b)(allow default)\\\\c\"");
 }
 
 #[test]
 fn bubblewrap_binds_the_whole_filesystem_read_only_and_only_the_roots_writable() {
-    let args = bubblewrap_args(&[PathBuf::from("/lane/worktree")]);
+    let args = bubblewrap_args(&[PathBuf::from("/lane/worktree")]).unwrap();
     assert_eq!(&args[..3], ["--ro-bind", "/", "/"]);
     let bind = args.iter().position(|arg| arg == "--bind").unwrap();
     assert_eq!(
@@ -339,7 +340,7 @@ fn bubblewrap_binds_the_whole_filesystem_read_only_and_only_the_roots_writable()
 
 #[test]
 fn bubblewrap_unshares_net_pid_and_ipc_and_hides_the_hosts_service_sockets() {
-    let args = bubblewrap_args(&[PathBuf::from("/lane/worktree")]);
+    let args = bubblewrap_args(&[PathBuf::from("/lane/worktree")]).unwrap();
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
     for flag in ["--unshare-net", "--unshare-pid", "--unshare-ipc"] {
         assert!(has(flag), "{flag} in {args:?}");
@@ -385,7 +386,7 @@ fn confining_a_probe_keeps_its_command_cwd_env_and_timeout() {
     let lane_tmp = real_path(&policy.temp_dir).into_os_string();
 
     for mechanism in [Mechanism::Seatbelt, Mechanism::Bubblewrap] {
-        let confined = confine(mechanism, &policy, &original);
+        let confined = confine(mechanism, &policy, &original).unwrap();
         assert_ne!(confined.program, "cargo");
         assert_eq!(
             &confined.args[confined.args.len() - 3..],
@@ -402,7 +403,7 @@ fn confining_a_probe_keeps_its_command_cwd_env_and_timeout() {
         );
         assert_eq!(confined.timeout, original.timeout);
     }
-    let seatbelt = confine(Mechanism::Seatbelt, &policy, &original);
+    let seatbelt = confine(Mechanism::Seatbelt, &policy, &original).unwrap();
     assert_eq!(seatbelt.program, SANDBOX_EXEC);
     assert_eq!(seatbelt.args[0], "-p");
     // The lane's own roots are in the profile the command runs under.
@@ -585,6 +586,7 @@ fn the_sandboxed_runner_carries_the_priority_of_a_probe_to_the_process_level() {
                 ..probe("cargo", &["build"], &layout.worktree)
             }
         )
+        .unwrap()
         .priority,
         Priority::Background
     );
@@ -618,7 +620,7 @@ fn the_priority_launcher_wraps_the_os_sandbox_launcher() {
             BWRAP,
         ),
     ] {
-        let confined = confine(mechanism, &policy_of(&layout), &asked);
+        let confined = confine(mechanism, &policy_of(&layout), &asked).unwrap();
         assert_eq!(confined.program, sandbox);
         let (program, args) = plan(Priority::Background, true, os, everything)
             .argv(std::ffi::OsStr::new(&confined.program));
@@ -648,12 +650,16 @@ fn a_confined_background_command_starts_behind_the_launcher_then_the_sandbox() {
         priority,
         ..probe("cargo", &["test", "--no-run"], &layout.worktree)
     };
-    let sandbox_program = confinement.wrap(&asked(Priority::Normal)).program;
+    let sandbox_program = confinement.wrap(&asked(Priority::Normal)).unwrap().program;
 
-    let normal = confinement.command(&asked(Priority::Normal), ChildRoute::QuickExec);
+    let normal = confinement
+        .command(&asked(Priority::Normal), ChildRoute::QuickExec)
+        .unwrap();
     assert_eq!(normal.as_std().get_program(), sandbox_program.as_str());
 
-    let background = confinement.command(&asked(Priority::Background), ChildRoute::QuickExec);
+    let background = confinement
+        .command(&asked(Priority::Background), ChildRoute::QuickExec)
+        .unwrap();
     let plan = background_priority::plan_here(Priority::Background);
     if !background_priority::enabled()
         || background_priority::launcher_for(HostOs::CURRENT, |path| Path::new(path).is_file())
@@ -1099,7 +1105,7 @@ fn a_confinement_wraps_a_command_in_the_lane_profile_with_the_lane_environment()
 
         let mut command = probe("cargo", &["test", "--no-run"], &layout.worktree);
         command.env = vec![("CARGO_TARGET_DIR".into(), "/explicit/target".into())];
-        let wrapped = confinement.wrap(&command);
+        let wrapped = confinement.wrap(&command).unwrap();
 
         // The command is the sandbox mechanism's argument, never a program of its own.
         match mechanism {
@@ -1377,11 +1383,14 @@ fn vitest_loads_the_worker_config_under_the_os_sandbox() {
 
 #[test]
 fn the_seatbelt_profile_opens_the_docker_socket_alone_and_only_when_given() {
-    assert!(!seatbelt_profile(&[PathBuf::from("/lane/worktree")]).contains("network-outbound"));
+    assert!(!seatbelt_profile(&[PathBuf::from("/lane/worktree")])
+        .unwrap()
+        .contains("network-outbound"));
     let profile = seatbelt_profile_with(
         &[PathBuf::from("/lane/worktree")],
         Some(Path::new("/Users/me/.orbstack/run/docker.sock")),
-    );
+    )
+    .unwrap();
     let outbound: Vec<&str> = profile
         .lines()
         .skip_while(|line| !line.starts_with("(allow network-outbound"))
@@ -1410,7 +1419,8 @@ fn bubblewrap_binds_the_docker_socket_back_after_emptying_run() {
     let args = bubblewrap_args_with(
         &[PathBuf::from("/lane/worktree")],
         Some(Path::new("/run/docker.sock")),
-    );
+    )
+    .unwrap();
     let run = args.iter().position(|arg| arg == "/run").unwrap();
     let bind = args
         .windows(3)
@@ -1419,6 +1429,7 @@ fn bubblewrap_binds_the_docker_socket_back_after_emptying_run() {
     assert!(bind > run, "bound after /run is emptied: {args:?}");
     assert!(args.contains(&"--unshare-net".to_string()), "{args:?}");
     assert!(!bubblewrap_args(&[PathBuf::from("/lane/worktree")])
+        .unwrap()
         .contains(&"/run/docker.sock".to_string()));
 }
 
@@ -1431,7 +1442,8 @@ fn a_confined_command_with_the_docker_socket_gets_it_as_docker_host() {
         Mechanism::Seatbelt,
         &policy,
         &probe("make", &["iso-deps"], &layout.worktree),
-    );
+    )
+    .unwrap();
     let host: Vec<_> = confined
         .env
         .iter()
@@ -1542,17 +1554,19 @@ fn the_worktrees_git_pointer_is_denied_to_a_confined_command() {
     let command = probe("true", &[], &layout.worktree);
 
     // Seatbelt: a write deny on the file, after every allow so it wins.
-    let seatbelt = confine(Mechanism::Seatbelt, &policy, &command);
+    let seatbelt = confine(Mechanism::Seatbelt, &policy, &command).unwrap();
     let profile = &seatbelt.args[1];
     let deny = format!(
         "(deny file-write*\n  (literal {})\n)",
-        seatbelt_literal(&pointer)
+        seatbelt_literal(&pointer).unwrap()
     );
     let at = profile.find(&deny).unwrap_or_else(|| panic!("{profile}"));
     assert!(at > profile.find("(allow file-write*").unwrap());
 
     // Bubblewrap: bound read-only over itself, before the namespace flags.
-    let bwrap = confine(Mechanism::Bubblewrap, &policy, &command).args;
+    let bwrap = confine(Mechanism::Bubblewrap, &policy, &command)
+        .unwrap()
+        .args;
     let text = pointer.to_string_lossy().into_owned();
     let bind = bwrap
         .windows(3)
@@ -1600,13 +1614,13 @@ fn only_the_nested_repositories_that_exist_are_denied_not_every_git_path() {
     std::fs::create_dir_all(layout.worktree.join("lib/.git")).unwrap();
     let policy = policy_of(&layout);
     let command = probe("true", &[], &layout.worktree);
-    let seatbelt = confine(Mechanism::Seatbelt, &policy, &command);
+    let seatbelt = confine(Mechanism::Seatbelt, &policy, &command).unwrap();
     let profile = &seatbelt.args[1];
     let root = layout.worktree.canonicalize().unwrap();
     let denies = |parent: &Path| {
         profile.contains(&format!(
             "^{}/\\.[gG][iI][tT](/.*)?$",
-            seatbelt_regex_escape(parent)
+            seatbelt_regex_escape(parent).unwrap()
         ))
     };
     assert!(denies(&root), "{profile}");
@@ -1761,7 +1775,7 @@ fn a_lane_masks_every_runtime_channel_but_the_socket_it_was_given() {
         dirs: vec![colima.clone()],
         ..Default::default()
     };
-    let args = bubblewrap_args_masking(&roots, Some(&given), &[], &runtimes);
+    let args = bubblewrap_args_masking(&roots, Some(&given), &[], &runtimes).unwrap();
     let net = args.iter().position(|arg| arg == "--unshare-net").unwrap();
     for at in [
         mask_of(&args, &other),
@@ -1774,7 +1788,7 @@ fn a_lane_masks_every_runtime_channel_but_the_socket_it_was_given() {
         mask_of(&args, &given).is_none(),
         "the given socket stays: {args:?}"
     );
-    let bare = bubblewrap_args_masking(&roots, None, &[], &runtimes);
+    let bare = bubblewrap_args_masking(&roots, None, &[], &runtimes).unwrap();
     assert!(mask_of(&bare, &given).is_some(), "{bare:?}");
 
     // A socket given inside a masked directory is bound back on top of it.
@@ -1784,7 +1798,7 @@ fn a_lane_masks_every_runtime_channel_but_the_socket_it_was_given() {
         dirs: vec![run.clone()],
         ..Default::default()
     };
-    let args = bubblewrap_args_masking(&roots, Some(&inside), &[], &runtimes);
+    let args = bubblewrap_args_masking(&roots, Some(&inside), &[], &runtimes).unwrap();
     let text = inside.to_string_lossy().into_owned();
     let bind = args
         .windows(3)
@@ -1841,8 +1855,8 @@ fn a_lane_masks_this_host_s_runtime_channels() {
     crate::core::child_env::set_var("DOCKER_HOST", format!("unix://{}", socket.display()));
     // Inside a writable root: under `/tmp` (Linux), the lane binds it back.
     let root = [real_path(base.path())];
-    let masked = bubblewrap_args_hiding(&root, None, &[]);
-    let given = bubblewrap_args_hiding(&root, Some(&socket), &[]);
+    let masked = bubblewrap_args_hiding(&root, None, &[]).unwrap();
+    let given = bubblewrap_args_hiding(&root, Some(&socket), &[]).unwrap();
     match previous {
         Some(value) => crate::core::child_env::set_var("DOCKER_HOST", value),
         None => crate::core::child_env::remove_var("DOCKER_HOST"),
@@ -1859,19 +1873,19 @@ fn the_ancestor_block_probe_is_the_block_a_launch_carries() {
     use crate::core::trust_sandbox::{seatbelt_ancestor_rules, ANCESTOR_OPERATIONS};
     let path = PathBuf::from(ANCESTOR_PROBE_PATH);
     assert!(!path.exists());
-    let profile = ancestor_probe_profile(ANCESTOR_OPERATIONS);
+    let profile = ancestor_probe_profile(ANCESTOR_OPERATIONS).unwrap();
     assert_eq!(
         profile,
         format!(
             "(version 1)\n(allow default)\n{}",
-            seatbelt_ancestor_rules(&[path])
+            seatbelt_ancestor_rules(&[path]).unwrap()
         )
     );
     assert!(
         profile.contains("(deny file-write-unlink file-clone\n"),
         "{profile}"
     );
-    let alone = ancestor_probe_profile(&["file-clone"]);
+    let alone = ancestor_probe_profile(&["file-clone"]).unwrap();
     assert!(alone.contains("(deny file-clone\n"), "{alone}");
     assert!(!alone.contains("file-write-unlink"), "{alone}");
 }

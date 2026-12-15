@@ -47,7 +47,7 @@ describe('WorkersSection (KT-1345)', () => {
       background_priority: true, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
-      bash_max_timeout_min: 60, rate_limit_wait_max_min: 15,
+      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15,
       os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
       managed_worktree_roots: [],
       lane_warm: {},
@@ -76,7 +76,7 @@ describe('WorkersSection (KT-1345)', () => {
       background_priority: true, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
-      bash_max_timeout_min: 60, rate_limit_wait_max_min: 15,
+      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15,
       os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
       managed_worktree_roots: [],
       lane_warm: {},
@@ -135,7 +135,7 @@ describe('WorkersSection (KT-1345)', () => {
       background_priority: true, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
-      bash_max_timeout_min: 60, rate_limit_wait_max_min: 15,
+      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15,
       os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
       managed_worktree_roots: [],
       lane_warm: {},
@@ -184,7 +184,7 @@ describe('WorkersSection (KT-1345)', () => {
       background_priority: false, agents_read_user_config: true,
       heavy_output_kb: 256, validation_max_timeout_secs: 1800,
       bash_default_timeout_min: 15,
-      bash_max_timeout_min: 60, rate_limit_wait_max_min: 15,
+      bash_max_timeout_min: 20, rate_limit_wait_max_min: 15,
       os_junk_patterns: ['.DS_Store', 'Thumbs.db', 'desktop.ini', '._*'],
       managed_worktree_roots: [],
       lane_warm: {},
@@ -333,6 +333,29 @@ describe('WorkersSection (KT-1345)', () => {
     await waitFor(() => expect(screen.getByTestId('workers-shell-current'))
       .toHaveTextContent('config.workers.shellTimeoutsSummary(15,90,120)'));
   });
+  // KT-2335 — out of the box, a command may not outlive the default 30-minute generation.
+  it('raises no shell warning on the defaults with the default generation limit', async () => {
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
+    getServerMock.mockResolvedValue({ agent_global_timeout_min: 30 });
+    render(<WorkersSection t={t} />);
+    const max = await screen.findByTestId('workers-bash-max-input');
+    await waitFor(() => expect(screen.getByTestId('workers-generation-limit')).toHaveTextContent('30'));
+    expect(max).toHaveValue(20);
+    expect(screen.queryByTestId('workers-shell-outlive-warning')).not.toBeInTheDocument();
+  });
+
+  it('words a refused commit identity in the interface language', async () => {
+    const saved = { default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true };
+    getMock.mockResolvedValue(saved);
+    saveMock.mockRejectedValue(new ApiRequestError('commit: the commit e-mail is not a valid address', 'commit_email_invalid'));
+    render(<WorkersSection t={t} />);
+    const input = await screen.findByTestId('workers-rounds-input');
+    await waitFor(() => expect(input).toHaveValue(5));
+    fireEvent.change(input, { target: { value: '6' } });
+    fireEvent.click(screen.getByTestId('workers-save'));
+    await waitFor(() => expect(screen.getByTestId('workers-error')).toHaveTextContent('refusal.commitEmailInvalid'));
+  });
+
   it('KT-1737 — lays each shell limit out as a label above its own input, and the generation limit as a read-only line', async () => {
     getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true, bash_default_timeout_min: 15, bash_max_timeout_min: 60 });
     getServerMock.mockResolvedValue({ agent_global_timeout_min: 240 });

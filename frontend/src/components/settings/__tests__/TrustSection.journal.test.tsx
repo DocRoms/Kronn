@@ -1,7 +1,7 @@
 /**
  * KT-2103 — the access journal in the reader's language: each line is worded
  * from the fields the server returns, a line written before them keeps its
- * English text, and the marker of the switch migration is never an agent.
+ * English text, and the marker of the switch migration is never listed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -88,7 +88,8 @@ describe('TrustSection — the access journal, in French', () => {
       agent: 'Codex', set_by: 'migration',
       subject: 'Codex access level set to full', detail: 'by migration; was inherited',
     });
-    expect(text).toBe("Codex : niveau Accès complet (avant : hérité) — par la migration de l'ancien interrupteur");
+    // KT-2335 — an agent of the default access had no level of its own: it followed the default.
+    expect(text).toBe("Codex : niveau Accès complet (avant : accès par défaut) — par la migration de l'ancien interrupteur");
   });
 
   it('names the human, the level before, and a write that only confines', async () => {
@@ -105,7 +106,16 @@ describe('TrustSection — the access journal, in French', () => {
 
   it('names the old switch turned after the migration', async () => {
     const text = await lineText({ agent: 'Codex', set_by: 'old_switch' });
-    expect(text).toBe("Codex : niveau Accès complet (avant : hérité) — par l'ancien interrupteur « Accès complet »");
+    expect(text).toBe("Codex : niveau Accès complet (avant : accès par défaut) — par l'ancien interrupteur « Accès complet »");
+  });
+
+  // KT-2335 — « hérité » only where a level is inherited: the default access itself starts at Standard.
+  it('names what a first level replaced: Standard, the default access, or the inherited level', async () => {
+    expect(await lineText({ level: 'trusted', set_by: 'human' }))
+      .toBe('Accès par défaut : niveau Confiance (avant : Standard) — par la session du propriétaire');
+    cleanup();
+    expect(await lineText({ source: 'room', level: 'trusted', set_by: 'human' }))
+      .toBe('Discussion : niveau Confiance (avant : hérité) — par la session du propriétaire');
   });
 
   it('never calls a confirmation alone « code accepté »', async () => {
@@ -113,24 +123,41 @@ describe('TrustSection — the access journal, in French', () => {
       event: 'proof', level: 'standard', proof_kind: 'confirmation_only', channel: 'http',
       route: 'POST /api/config/agent-access', proof_object: 'Codex',
     });
-    expect(text).toBe('Confirmation seule acceptée (aucun authentificateur) · POST /api/config/agent-access · Codex · par HTTP');
+    expect(text).toBe("Confirmation seule acceptée (aucun authentificateur) · Changer l'accès de Codex · par HTTP");
     expect(text.toLowerCase()).not.toContain('code accepté');
   });
 
   it('words an accepted code and a refusal that locks the confirmation', async () => {
     expect(await lineText({
       event: 'proof', proof_kind: 'code', channel: 'ui', route: 'PUT /api/trust/instance', proof_object: 'instance',
-    })).toBe('Code accepté · PUT /api/trust/instance · instance · depuis un navigateur');
+    })).toBe("Code accepté · Changer l'accès par défaut · depuis un navigateur");
     cleanup();
     expect(await lineText({
       event: 'proof_refused', proof_kind: 'code', proof_refusal: 'locked', locked_secs: 60, channel: 'bridge',
       route: 'PUT /api/trust/instance', proof_object: 'instance',
-    })).toBe("Code erroné — ALERTE : échecs répétés, la confirmation est verrouillée 60 s · PUT /api/trust/instance · instance · par le bridge d'un agent");
+    })).toBe("Code erroné — ALERTE : échecs répétés, la confirmation est verrouillée 60 s · Changer l'accès par défaut · par le bridge d'un agent");
   });
 
   it('words an enrolment step the admin secret authorised', async () => {
-    const text = await lineText({ event: 'proof', proof_kind: 'admin_secret', channel: 'http', route: 'POST /api/trust/proof/enrol' });
-    expect(text).toBe("Étape d'enrôlement autorisée par le secret administrateur · POST /api/trust/proof/enrol · par HTTP");
+    const text = await lineText({ event: 'proof', proof_kind: 'admin_secret', channel: 'http', route: 'POST /api/trust/proof/enroll', proof_object: 'proof' });
+    expect(text).toBe("Étape d'enrôlement autorisée par le secret administrateur · Configurer l'authentificateur · par HTTP");
+  });
+
+  // KT-2335 — the action in plain words, never a route or an id.
+  it('names an agent, a strong-confirmed call, and leaves out a call it cannot name', async () => {
+    expect(await lineText({
+      event: 'proof', proof_kind: 'code', channel: 'ui',
+      route: 'PUT /api/trust/rooms/{id}/agents/{agent}', proof_object: 'room:r1/ClaudeCode',
+    })).toBe("Code accepté · Changer l'accès de Claude Code · depuis un navigateur");
+    cleanup();
+    expect(await lineText({
+      event: 'proof', proof_kind: 'code', channel: 'ui', route: 'DELETE /api/projects/{id}', proof_object: 'p1',
+    })).toBe('Code accepté · Supprimer ce projet · depuis un navigateur');
+    cleanup();
+    const unknown = await lineText({
+      event: 'proof', proof_kind: 'code', channel: 'http', route: 'POST /api/somewhere/{id}', proof_object: 'x1',
+    });
+    expect(unknown).toBe('Code accepté · par HTTP');
   });
 
   it('words a grant from its level and scope', async () => {
@@ -138,13 +165,15 @@ describe('TrustSection — the access journal, in French', () => {
     expect(text).toBe('Collect AWS — accordé par le niveau Confiance (accès par défaut)');
   });
 
-  it('shows the switch migration as an event, never its marker as an agent', async () => {
-    const text = await lineText({
+  // KT-2335 — the marker is written on every install: a fresh one opens on an empty journal.
+  it('never lists the marker of the switch migration', async () => {
+    trustMock.audit.mockResolvedValue([entry({
       switch_migration: true, level: 'standard', set_by: 'migration',
       subject: '__switch_migration__ access level set to standard', detail: 'by migration; was inherited',
-    });
-    expect(text).toBe("Migration de l'ancien interrupteur « Accès complet » par agent vers les niveaux d'accès");
-    expect(text).not.toContain('__switch_migration__');
+    })]);
+    render(<TrustSection />);
+    expect(await screen.findByTestId('trust-audit-empty')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('__switch_migration__');
   });
 
   it('keeps the English text of a line written before the journal kept its facts', async () => {

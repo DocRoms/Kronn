@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { AutoDisabledWorkflow, PendingApprovalLine } from '../../../types/generated';
 
 vi.mock('../../../lib/I18nContext', () => ({
@@ -44,6 +46,18 @@ describe('AutoDisabledReview', () => {
     vi.stubGlobal('confirm', confirmSpy);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps a workflow\'s re-enable button on its row, in a readable neutral style (KT-2324)', () => {
+    render(<AutoDisabledReview items={[manual]} onReenable={vi.fn()} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.details' }));
+    const row = screen.getByTestId('auto-disabled-row');
+    const actions = within(row).getByTestId('auto-disabled-row-actions');
+    expect(actions.parentElement).toBe(row);
+    expect(within(actions).getByRole('button', { name: 'wf.autoDisabled.reenable' })).toBeInTheDocument();
+    const css = readFileSync(resolve(__dirname, '../AutoDisabledReview.css'), 'utf8');
+    expect(css).toMatch(/\.wf-auto-disabled-row > \.wf-auto-disabled-row-actions \{[^}]*flex: 0 1 auto;/);
+    expect(css).toMatch(/\.wf-auto-disabled \.wf-small-btn \{[^}]*color: var\(--kr-text-primary\);/);
+  });
 
   it('renders nothing when no workflow was disabled by Kronn', () => {
     const { container } = render(

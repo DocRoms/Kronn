@@ -28,6 +28,8 @@ use kronn::{build_router_with_auth, AppState, DEFAULT_MAX_CONCURRENT_AGENTS};
 
 #[path = "support/api_media_references.rs"]
 mod api_media_references;
+#[path = "support/contacts_federation.rs"]
+mod contacts_federation;
 
 #[tokio::test]
 async fn discussion_monitor_is_bounded_read_only_and_isolates_missing_rooms() {
@@ -366,7 +368,7 @@ async fn orchestration_recovery_routes_return_structured_missing_execution_error
 
 #[tokio::test]
 async fn orchestration_discussion_campaign_round_trips_the_active_policy() {
-    let state = test_state();
+    let state = test_state_with_agents();
     let app = build_router_with_auth(state, false);
     let (_, created_discussion) = post_json(
         app.clone(),
@@ -580,7 +582,7 @@ async fn orchestration_launch_fails_closed_when_the_exact_cli_is_unavailable() {
             .success());
     }
 
-    let state = test_state();
+    let state = test_state_with_agents();
     let app = build_router_with_auth(state.clone(), false);
     let (_, project) = post_json(
         app.clone(),
@@ -5460,6 +5462,8 @@ async fn repository_resource_publish_align_import_and_hash_approval_round_trip()
 async fn imported_quick_prompt_and_api_execution_require_current_hash_approval() {
     let state = test_state();
     state.config.write().await.encryption_secret = Some(kronn::core::crypto::generate_secret());
+    // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+    state.declare_installed(&[kronn::models::AgentType::ClaudeCode]);
     let now = chrono::Utc::now();
     let imported_prompt = kronn::models::QuickPrompt {
         id: "qp-repository-import".into(),
@@ -6879,6 +6883,19 @@ fn test_state() -> AppState {
     cfg.server.auth_token = None; // Disable auth for tests
     let config = Arc::new(RwLock::new(cfg));
     AppState::new_defaults(config, db, DEFAULT_MAX_CONCURRENT_AGENTS)
+}
+
+/// [`test_state`] whose agents count as installed: a discussion is refused when
+/// its agent cannot start (KT-2323), and a CI runner installs none.
+fn test_state_with_agents() -> AppState {
+    let state = test_state();
+    state.declare_installed(&[
+        kronn::models::AgentType::ClaudeCode,
+        kronn::models::AgentType::Codex,
+        kronn::models::AgentType::GeminiCli,
+        kronn::models::AgentType::Ollama,
+    ]);
+    state
 }
 
 // #213: exercise the real HTTP launcher, encrypted snapshot and runner.
@@ -9078,7 +9095,8 @@ async fn a_project_keeping_its_ai_doc_in_dot_ai_is_detected_audited_and_badged()
     assert_eq!(badge["data"]["audit_status"], "NoTemplate", "{badge}");
     let (_, read) = get_json(app(), uri).await;
     assert_eq!(read["data"]["effective_dir"], "docs", "{read}");
-    assert_eq!(read["data"]["source"], "detected");
+    // No candidate folder exists yet: the fallback an audit creates (KT-2335).
+    assert_eq!(read["data"]["source"], "default");
 
     let (status, saved) = put_json_root(app(), uri, serde_json::json!({"dir": "./.ai/"})).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
@@ -9155,12 +9173,19 @@ async fn a_project_ai_doc_folder_leaving_the_root_is_refused_with_a_400() {
         .await
         .unwrap();
     let uri = "/api/projects/p-docs-escape/docs-location";
-    let mut refused = vec!["../outside", "/etc", ".git/hooks", "a/../../b"];
+    // A typed folder's refusal is coded for the interface (KT-2335); a symlink
+    // leaving the root is found on disk, after the input checks.
+    let mut refused = vec![
+        ("../outside", "docs_dir_parent"),
+        ("/etc", "docs_dir_absolute"),
+        (".git/hooks", "docs_dir_in_git"),
+        ("a/../../b", "docs_dir_parent"),
+    ];
     if cfg!(unix) {
-        refused.push("linked");
-        refused.push("linked/docs");
+        refused.push(("linked", "validation"));
+        refused.push(("linked/docs", "validation"));
     }
-    for dir in refused {
+    for (dir, code) in refused {
         let (status, body) = put_json_root(
             build_router_with_auth(state.clone(), false),
             uri,
@@ -9168,7 +9193,7 @@ async fn a_project_ai_doc_folder_leaving_the_root_is_refused_with_a_400() {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{dir}: {body}");
-        assert_eq!(body["error_code"], "validation", "{dir}: {body}");
+        assert_eq!(body["error_code"], code, "{dir}: {body}");
         assert!(!body["error"].as_str().unwrap().is_empty());
     }
     let (_, read) = get_json(build_router_with_auth(state.clone(), false), uri).await;
@@ -9317,7 +9342,12 @@ async fn the_default_ai_doc_folder_setting_refuses_unsafe_values_with_a_400() {
     let app = test_app();
     let (_, read) = get_json(app.clone(), "/api/config/default-docs-dir").await;
     assert_eq!(read["success"], true, "{read}");
-    for bad in ["../x", "/abs", ".git"] {
+    // Each refusal carries its code for the interface (KT-2335).
+    for (bad, code) in [
+        ("../x", "docs_dir_parent"),
+        ("/abs", "docs_dir_absolute"),
+        (".git", "docs_dir_in_git"),
+    ] {
         let (status, body) = post_json(
             app.clone(),
             "/api/config/default-docs-dir",
@@ -9325,7 +9355,7 @@ async fn the_default_ai_doc_folder_setting_refuses_unsafe_values_with_a_400() {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
-        assert_eq!(body["error_code"], "validation");
+        assert_eq!(body["error_code"], code, "{bad}: {body}");
     }
 }
 
@@ -10794,7 +10824,7 @@ async fn discussions_list_empty() {
 // configurable hard ceiling above every window.
 #[tokio::test]
 async fn discussion_prompt_limit_follows_the_target_model_window() {
-    let state = test_state();
+    let state = test_state_with_agents();
     let prompt = "x".repeat(500_000);
     let create = |agent: &'static str, prompt: String| {
         let app = build_router_with_auth(state.clone(), false);
@@ -12135,7 +12165,7 @@ async fn discussions_list_no_query_params_returns_all_not_limited_to_50() {
     //
     // This test creates 60 discussions and asserts that a plain list call
     // returns all 60 (not 50).
-    let state = test_state();
+    let state = test_state_with_agents();
     for i in 0..60 {
         let (status, _) = post_json(
             build_router_with_auth(state.clone(), false),
@@ -12171,7 +12201,7 @@ async fn discussions_list_no_query_params_returns_all_not_limited_to_50() {
 async fn discussions_list_explicit_pagination_still_works() {
     // When the caller DOES pass pagination params, the server must honor them.
     // Counterpart to the regression test above.
-    let state = test_state();
+    let state = test_state_with_agents();
     for i in 0..10 {
         let (status, _) = post_json(
             build_router_with_auth(state.clone(), false),
@@ -12198,7 +12228,7 @@ async fn discussions_list_explicit_pagination_still_works() {
 
 #[tokio::test]
 async fn discussions_create_and_list() {
-    let state = test_state();
+    let state = test_state_with_agents();
 
     // Create a discussion
     let create_body = serde_json::json!({
@@ -12666,7 +12696,7 @@ async fn discussion_execution_variable_retention_can_override_then_inherit() {
 
 #[tokio::test]
 async fn discussions_create_uses_default_language() {
-    let state = test_state();
+    let state = test_state_with_agents();
 
     // Create without specifying language — should use config default ("fr")
     let create_body = serde_json::json!({
@@ -12698,7 +12728,7 @@ async fn discussions_get_not_found() {
 
 #[tokio::test]
 async fn discussions_delete() {
-    let state = test_state();
+    let state = test_state_with_agents();
 
     // Create
     let create_body = serde_json::json!({
@@ -13215,7 +13245,7 @@ async fn skills_delete_builtin_rejected() {
 
 #[tokio::test]
 async fn discussions_create_with_skill_ids() {
-    let state = test_state();
+    let state = test_state_with_agents();
 
     let create_body = serde_json::json!({
         "title": "Skill discussion",
@@ -13251,7 +13281,7 @@ async fn discussions_create_with_skill_ids() {
 
 #[tokio::test]
 async fn discussions_create_without_skill_ids_defaults_empty() {
-    let state = test_state();
+    let state = test_state_with_agents();
 
     let create_body = serde_json::json!({
         "title": "No skills",
@@ -13438,7 +13468,7 @@ async fn profiles_delete_custom() {
 
 #[tokio::test]
 async fn discussions_create_with_profile_id() {
-    let state = test_state();
+    let state = test_state_with_agents();
 
     let create_body = serde_json::json!({
         "title": "Profile discussion",
@@ -13476,7 +13506,7 @@ async fn discussions_create_with_profile_id() {
 
 #[tokio::test]
 async fn discussions_create_without_profile_id_defaults_null() {
-    let state = test_state();
+    let state = test_state_with_agents();
 
     let create_body = serde_json::json!({
         "title": "No profile",
@@ -14307,6 +14337,19 @@ async fn clone_empty_url_returns_error() {
     );
 }
 
+// KT-2335 — a clone runs no agent: a request without one reaches the handler
+// (here its URL check) instead of a 422 for a missing `agent`.
+#[tokio::test]
+async fn clone_without_an_agent_reaches_the_handler() {
+    let app = test_app();
+    let body = serde_json::json!({ "url": "   " });
+    let (status, json) = post_json(app, "/api/projects/clone", body).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["success"], false);
+    assert_eq!(json["error"], "Repository URL is required");
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Discover repos endpoint tests
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -14791,8 +14834,17 @@ async fn start_test_server(state: AppState) -> std::net::SocketAddr {
         .frontend_origins
         .push(format!("http://{addr}"));
     let app = build_router_with_auth(state, false);
+    // As the production servers do: the peer address is who is this machine
+    // (KT-2332); without it every caller is remote.
     tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
+        // As the production servers do (main.rs): without the peer address no
+        // caller is this machine (KT-2332).
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     addr
 }
@@ -17840,6 +17892,7 @@ async fn quick_prompts_crud() {
 type WsStream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 type WsSink = futures::stream::SplitSink<WsStream, tokio_tungstenite::tungstenite::Message>;
+type WsSource = futures::stream::SplitStream<WsStream>;
 
 async fn enable_p2p(state: &AppState) {
     state.config.write().await.server.p2p_enabled = true;
@@ -17847,7 +17900,7 @@ async fn enable_p2p(state: &AppState) {
 }
 
 /// Invite code of the accepted contact `ws_send_presence` authenticates as.
-const TEST_PEER_CODE: &str = "kronn:TestPeer@10.0.0.77:3456";
+const TEST_PEER_CODE: &str = "kronn:TestPeer@127.0.0.1:9";
 /// The pairing secret every contact made by `insert_test_contact` was paired
 /// with (KT-1650): the invite code alone authenticates nobody.
 const TEST_PEER_SECRET: &str = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
@@ -17857,7 +17910,7 @@ async fn insert_test_contact(state: &AppState, code: &str, status: &str) {
         id: test_contact_id(code),
         pseudo: "TestPeer".into(),
         avatar_email: None,
-        kronn_url: "http://10.0.0.77:3456".into(),
+        kronn_url: "http://127.0.0.1:9".into(),
         invite_code: code.into(),
         // Paired first (a refused contact takes no secrets), then given its status.
         status: "pending".into(),
@@ -17967,6 +18020,32 @@ where
     .flatten()
 }
 
+/// Whether a bus event from `pseudo` reaches `receiver` within 5 s. It is sent
+/// again every 100 ms: a socket drops bus events until its Presence is
+/// admitted, which a loaded runner can delay past a single send.
+async fn bus_reaches<R>(state: &AppState, receiver: &mut R, pseudo: &str) -> bool
+where
+    R: futures::Stream<
+            Item = Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + Unpin,
+{
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        let _ = state.ws_broadcast.send(presence_of(pseudo));
+        let tick = std::time::Duration::from_millis(100);
+        if next_ws_matching(receiver, tick, |m| is_presence_of(m, pseudo))
+            .await
+            .is_some()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn presence_of(pseudo: &str) -> WsMessage {
     WsMessage::Presence {
         from_pseudo: pseudo.into(),
@@ -17980,25 +18059,62 @@ fn is_presence_of(msg: &WsMessage, pseudo: &str) -> bool {
     matches!(msg, WsMessage::Presence { from_pseudo, .. } if from_pseudo == pseudo)
 }
 
-/// Authenticate the WS connection as an accepted federation peer.
-/// Required since the security fix: first message MUST be Presence.
-async fn ws_send_presence(state: &AppState, sender: &mut WsSink) {
+/// Authenticate the WS connection as an accepted federation peer, through the
+/// KT-2369 handshake.
+async fn ws_send_presence(state: &AppState, sender: &mut WsSink, receiver: &mut WsSource) {
     enable_p2p(state).await;
     insert_test_contact(state, TEST_PEER_CODE, "accepted").await;
-    let presence = WsMessage::Presence {
-        from_pseudo: "TestPeer".into(),
-        from_invite_code: TEST_PEER_CODE.into(),
-        from_secret: TEST_PEER_SECRET.into(),
-        online: true,
-    };
-    sender
-        .send(tokio_tungstenite::tungstenite::Message::Text(
-            serde_json::to_string(&presence).unwrap().into(),
-        ))
+    assert!(
+        ws_peer_handshake(sender, receiver, TEST_PEER_CODE, TEST_PEER_SECRET).await,
+        "the test peer is admitted"
+    );
+}
+
+/// The dialer's half of the KT-2369 handshake: our hello, the listener's
+/// challenge, our proof over its nonce made with `secret`. True once welcomed.
+async fn ws_peer_handshake<S, R>(sender: &mut S, receiver: &mut R, code: &str, secret: &str) -> bool
+where
+    S: futures::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
+    S::Error: std::fmt::Debug,
+    R: futures::Stream<
+            Item = Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + Unpin,
+{
+    let wait = std::time::Duration::from_secs(3);
+    let nonce = kronn::core::peer_links::new_nonce();
+    send_ws(
+        sender,
+        &WsMessage::PeerHello {
+            from_invite_code: code.into(),
+            nonce: nonce.clone(),
+            protocol: kronn::core::peer_links::PROTOCOL,
+            recheck: false,
+        },
+    )
+    .await;
+    let Some(WsMessage::PeerChallenge { nonce: theirs, .. }) =
+        next_ws_matching(receiver, wait, |m| {
+            matches!(m, WsMessage::PeerChallenge { .. })
+        })
         .await
-        .unwrap();
-    // Give handler time to verify
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    else {
+        return false;
+    };
+    let proof = kronn::core::peer_links::dialer_proof(
+        &kronn::db::contacts::hash_secret(secret),
+        code,
+        &nonce,
+        &theirs,
+    );
+    send_ws(sender, &WsMessage::PeerProof { proof }).await;
+    next_ws_matching(receiver, wait, |m| {
+        matches!(m, WsMessage::PeerWelcome { .. })
+    })
+    .await
+    .is_some()
 }
 
 /// WS upgrade succeeds and broadcast relay works (send → receive round-trip).
@@ -18011,12 +18127,10 @@ async fn ws_broadcast_relay() {
     let (mut sender, mut receiver) = StreamExt::split(ws_stream);
 
     // A bus event reaches the verified local frontend.
-    state.ws_broadcast.send(presence_of("PeerAlpha")).unwrap();
-    let msg = next_ws_matching(&mut receiver, std::time::Duration::from_secs(2), |m| {
-        is_presence_of(m, "PeerAlpha")
-    })
-    .await;
-    assert!(msg.is_some(), "the frontend must receive the bus event");
+    assert!(
+        bus_reaches(&state, &mut receiver, "PeerAlpha").await,
+        "the frontend must receive the bus event"
+    );
 
     // Clean up
     let _ = sender.close().await;
@@ -18033,8 +18147,8 @@ async fn ws_peer_presence_reaches_the_bus() {
     let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
         .await
         .expect("WS connect failed");
-    let (mut sender, _receiver) = StreamExt::split(ws_stream);
-    ws_send_presence(&state, &mut sender).await;
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
 
     let received = tokio::time::timeout(std::time::Duration::from_secs(2), broadcast_rx.recv())
         .await
@@ -18077,7 +18191,7 @@ async fn ws_heartbeat_is_answered_on_its_socket_and_not_broadcast() {
     .await;
     assert!(pong.is_some(), "the client gets its Pong");
 
-    ws_send_presence(&state, &mut sender).await;
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     send_ws(
         &mut sender,
@@ -18166,17 +18280,8 @@ async fn ws_refuses_peers_while_p2p_is_off() {
     let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
         .await
         .expect("P2P on: the upgrade succeeds");
-    let (mut sender, _receiver) = StreamExt::split(ws_stream);
-    send_ws(
-        &mut sender,
-        &WsMessage::Presence {
-            from_pseudo: "TestPeer".into(),
-            from_invite_code: TEST_PEER_CODE.into(),
-            from_secret: TEST_PEER_SECRET.into(),
-            online: true,
-        },
-    )
-    .await;
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    assert!(ws_peer_handshake(&mut sender, &mut receiver, TEST_PEER_CODE, TEST_PEER_SECRET).await);
     let received = tokio::time::timeout(std::time::Duration::from_secs(2), broadcast_rx.recv())
         .await
         .expect("the admitted peer's Presence is relayed")
@@ -18197,7 +18302,7 @@ async fn ws_deleting_a_contact_cuts_its_inbound_connection() {
             .unwrap()
     };
     let (mut sender, mut receiver) = StreamExt::split(ws_stream);
-    ws_send_presence(&state, &mut sender).await;
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
     state
         .db
         .with_conn(|conn| {
@@ -18332,13 +18437,13 @@ async fn ws_unknown_valid_invite_code_is_a_request_not_a_verified_peer() {
     let (mut sender, _receiver) = StreamExt::split(ws_stream);
 
     let code = "kronn:PeerGamma@10.0.0.99:3456";
-    let presence = WsMessage::Presence {
-        from_pseudo: "PeerGamma".into(),
+    let hello = WsMessage::PeerHello {
         from_invite_code: code.into(),
-        from_secret: Default::default(),
-        online: true,
+        nonce: kronn::core::peer_links::new_nonce(),
+        protocol: kronn::core::peer_links::PROTOCOL,
+        recheck: false,
     };
-    send_ws(&mut sender, &presence).await;
+    send_ws(&mut sender, &hello).await;
     // The server closes the socket; a late write may fail, which is the point.
     let _ = sender
         .send(tokio_tungstenite::tungstenite::Message::Text(
@@ -18377,17 +18482,11 @@ async fn ws_chat_from_a_non_accepted_contact_is_dropped() {
     let url = format!("ws://{}/api/ws", addr);
 
     let (ws_stream, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
-    let (mut sender, _receiver) = StreamExt::split(ws_stream);
-    send_ws(
-        &mut sender,
-        &WsMessage::Presence {
-            from_pseudo: "Pending".into(),
-            from_invite_code: pending.into(),
-            from_secret: TEST_PEER_SECRET.into(),
-            online: true,
-        },
-    )
-    .await;
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    assert!(
+        !ws_peer_handshake(&mut sender, &mut receiver, pending, TEST_PEER_SECRET).await,
+        "a pending contact is not admitted"
+    );
     let _ = sender
         .send(tokio_tungstenite::tungstenite::Message::Text(
             serde_json::to_string(&chat_frame("shared-gate", "pending-msg", pending))
@@ -18400,8 +18499,8 @@ async fn ws_chat_from_a_non_accepted_contact_is_dropped() {
 
     // Accepted at Presence time, refused before its message arrives.
     let (ws_stream, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
-    let (mut sender, _receiver) = StreamExt::split(ws_stream);
-    ws_send_presence(&state, &mut sender).await;
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
     state
         .db
         .with_conn(|conn| {
@@ -18457,18 +18556,14 @@ async fn ws_allowed_origin_with_a_valid_token_gets_the_full_bus() {
     }
     let addr = start_test_server(state.clone()).await;
     let origin = format!("http://{addr}");
-    let wait = std::time::Duration::from_millis(500);
 
     let stream = ws_connect_with_origin(addr, &origin, "?token=operator-token")
         .await
         .expect("allowed origin with the token must upgrade");
     let (mut sender, mut receiver) = StreamExt::split(stream);
     send_ws(&mut sender, &frontend_presence()).await;
-    state.ws_broadcast.send(presence_of("BusEvent")).unwrap();
     assert!(
-        next_ws_matching(&mut receiver, wait, |m| is_presence_of(m, "BusEvent"))
-            .await
-            .is_some(),
+        bus_reaches(&state, &mut receiver, "BusEvent").await,
         "the authenticated frontend gets the bus"
     );
 
@@ -18514,7 +18609,7 @@ async fn ws_peer_without_origin_gets_no_local_bus() {
         .await
         .is_none());
 
-    ws_send_presence(&state, &mut sender).await;
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
     state.ws_broadcast.send(presence_of("LocalOnly")).unwrap();
     assert!(
         next_ws_matching(&mut receiver, wait, |m| is_presence_of(m, "LocalOnly"))
@@ -18535,13 +18630,8 @@ async fn ws_accepts_the_desktop_webview_origin() {
             .unwrap_or_else(|e| panic!("{origin}: {e:?}"));
         let (mut sender, mut receiver) = StreamExt::split(stream);
         send_ws(&mut sender, &frontend_presence()).await;
-        state.ws_broadcast.send(presence_of("Desktop")).unwrap();
         assert!(
-            next_ws_matching(&mut receiver, std::time::Duration::from_secs(2), |m| {
-                is_presence_of(m, "Desktop")
-            })
-            .await
-            .is_some(),
+            bus_reaches(&state, &mut receiver, "Desktop").await,
             "{origin}"
         );
     }
@@ -18562,21 +18652,12 @@ async fn ws_a_share_reaches_only_its_members() {
     share_with(&state, "shared-a-only", &[test_contact_id(code_a)]).await;
 
     let mut peers = Vec::new();
-    for (pseudo, code) in [("Alice", code_a), ("Bob", code_b)] {
+    for code in [code_a, code_b] {
         let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
             .await
             .unwrap();
-        let (mut sender, receiver) = StreamExt::split(ws);
-        send_ws(
-            &mut sender,
-            &WsMessage::Presence {
-                from_pseudo: pseudo.into(),
-                from_invite_code: code.into(),
-                from_secret: TEST_PEER_SECRET.into(),
-                online: true,
-            },
-        )
-        .await;
+        let (mut sender, mut receiver) = StreamExt::split(ws);
+        assert!(ws_peer_handshake(&mut sender, &mut receiver, code, TEST_PEER_SECRET).await);
         peers.push((sender, receiver));
     }
     let invite = WsMessage::DiscussionInvite {
@@ -18671,14 +18752,7 @@ async fn ws_frontend_authenticates_without_a_query_token() {
     );
     let (mut sender, mut receiver) = StreamExt::split(stream);
     send_ws(&mut sender, &frontend_presence()).await;
-    state.ws_broadcast.send(presence_of("BusEvent")).unwrap();
-    assert!(
-        next_ws_matching(&mut receiver, std::time::Duration::from_secs(2), |m| {
-            is_presence_of(m, "BusEvent")
-        })
-        .await
-        .is_some()
-    );
+    assert!(bus_reaches(&state, &mut receiver, "BusEvent").await);
 }
 
 async fn share_with(state: &AppState, shared_id: &str, members: &[String]) {
@@ -18704,7 +18778,13 @@ async fn seed_shared_discussion(state: &AppState, shared_id: &str) -> String {
     state
         .db
         .with_conn(move |conn| {
-            kronn::db::discussions::ensure_mirror_by_shared_id(conn, &shared_id, "Topic", "Host")
+            kronn::db::discussions::ensure_mirror_by_shared_id(
+                conn,
+                &shared_id,
+                "Topic",
+                "Host",
+                &kronn::db::discussions::MirrorSettings::default(),
+            )
         })
         .await
         .unwrap()
@@ -18829,9 +18909,23 @@ async fn ws_rejects_non_presence_first_message() {
     );
 }
 
-/// KT-1650 — a contact's public invite code alone does not admit a peer: no
-/// secret and a wrong secret are refused, nothing reaches the bus, and the
-/// refused peer is told how to re-pair in the close frame.
+/// The reason of the close frame `receiver` gets next, if any.
+async fn ws_close_reason(receiver: &mut WsSource) -> Option<(u16, String)> {
+    tokio::time::timeout(std::time::Duration::from_secs(6), async {
+        while let Some(Ok(frame)) = StreamExt::next(receiver).await {
+            if let tokio_tungstenite::tungstenite::Message::Close(Some(frame)) = frame {
+                return Some((u16::from(frame.code), frame.reason.to_string()));
+            }
+        }
+        None
+    })
+    .await
+    .expect("the refusal arrives")
+}
+
+/// KT-1650 — a contact's public invite code alone does not admit a peer: a
+/// proof made with no secret or a wrong one is refused, nothing reaches the
+/// bus, and the refused peer is told how to re-pair in the close frame.
 #[tokio::test]
 async fn ws_public_invite_code_alone_is_refused_and_the_peer_is_told_to_repair() {
     let state = test_state();
@@ -18840,38 +18934,104 @@ async fn ws_public_invite_code_alone_is_refused_and_the_peer_is_told_to_repair()
     insert_test_contact(&state, TEST_PEER_CODE, "accepted").await;
     let mut broadcast_rx = state.ws_broadcast.subscribe();
 
-    for secret in [String::new(), "cd34".repeat(16)] {
+    for secret in [String::new(), "cd34".repeat(16), TEST_PEER_CODE.to_string()] {
         let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
             .await
-            .expect("the upgrade succeeds: admission is decided at Presence");
+            .expect("the upgrade succeeds: admission is decided by the handshake");
         let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+        let nonce = kronn::core::peer_links::new_nonce();
         send_ws(
             &mut sender,
-            &WsMessage::Presence {
-                from_pseudo: "TestPeer".into(),
+            &WsMessage::PeerHello {
                 from_invite_code: TEST_PEER_CODE.into(),
-                from_secret: secret.clone().into(),
-                online: true,
+                nonce: nonce.clone(),
+                protocol: kronn::core::peer_links::PROTOCOL,
+                recheck: false,
             },
         )
         .await;
-        let reason = tokio::time::timeout(std::time::Duration::from_secs(6), async {
-            while let Some(Ok(frame)) = StreamExt::next(&mut receiver).await {
-                if let tokio_tungstenite::tungstenite::Message::Close(Some(frame)) = frame {
-                    return Some(frame.reason.to_string());
-                }
-            }
-            None
-        })
-        .await
-        .expect("the refusal arrives");
-        let reason = reason.expect("a close frame with a reason");
+        let Some(WsMessage::PeerChallenge { nonce: theirs, .. }) =
+            next_ws_matching(&mut receiver, std::time::Duration::from_secs(3), |m| {
+                matches!(m, WsMessage::PeerChallenge { .. })
+            })
+            .await
+        else {
+            panic!("a challenge answers the hello");
+        };
+        let proof = kronn::core::peer_links::dialer_proof(
+            &kronn::db::contacts::hash_secret(&secret),
+            TEST_PEER_CODE,
+            &nonce,
+            &theirs,
+        );
+        send_ws(&mut sender, &WsMessage::PeerProof { proof }).await;
+        let (code, reason) = ws_close_reason(&mut receiver)
+            .await
+            .expect("a close frame with a reason");
+        assert_eq!(code, kronn::api::ws::WS_REFUSED_CLOSE_CODE);
         assert!(reason.contains("re-pair"), "secret {secret:?}: {reason}");
     }
     assert!(
         broadcast_rx.try_recv().is_err(),
         "a refused peer's Presence never reaches the bus"
     );
+}
+
+/// KT-2369 — a Kronn older than 0.15.4 opens with a Presence that carries its
+/// secret: it is never read, nothing reaches the bus, and the peer is told to
+/// update, with a code of its own.
+#[tokio::test]
+async fn ws_a_0153_presence_is_told_to_update() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    enable_p2p(&state).await;
+    insert_test_contact(&state, TEST_PEER_CODE, "accepted").await;
+    let mut broadcast_rx = state.ws_broadcast.subscribe();
+    let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
+        .await
+        .unwrap();
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    send_ws(
+        &mut sender,
+        &WsMessage::Presence {
+            from_pseudo: "TestPeer".into(),
+            from_invite_code: TEST_PEER_CODE.into(),
+            from_secret: TEST_PEER_SECRET.into(),
+            online: true,
+        },
+    )
+    .await;
+    send_ws(
+        &mut sender,
+        &chat_frame("shared-old", "old-msg", TEST_PEER_CODE),
+    )
+    .await;
+    let (code, reason) = ws_close_reason(&mut receiver)
+        .await
+        .expect("a close frame with a reason");
+    assert_eq!(code, kronn::api::ws::WS_OUTDATED_CLOSE_CODE);
+    assert!(
+        reason.contains("0.15.4") && reason.contains("update"),
+        "{reason}"
+    );
+    assert!(broadcast_rx.try_recv().is_err(), "nothing reaches the bus");
+    // An older handshake version is told the same.
+    let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
+        .await
+        .unwrap();
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    send_ws(
+        &mut sender,
+        &WsMessage::PeerHello {
+            from_invite_code: TEST_PEER_CODE.into(),
+            nonce: kronn::core::peer_links::new_nonce(),
+            protocol: 1,
+            recheck: false,
+        },
+    )
+    .await;
+    let (code, _) = ws_close_reason(&mut receiver).await.expect("a close frame");
+    assert_eq!(code, kronn::api::ws::WS_OUTDATED_CLOSE_CODE);
 }
 
 /// KT-1650 — the secret a peer presented is never shown to the local frontend:
@@ -18885,8 +19045,8 @@ async fn ws_peer_secret_never_reaches_the_bus() {
     let (ws_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
         .await
         .expect("WS connect failed");
-    let (mut sender, _receiver) = StreamExt::split(ws_stream);
-    ws_send_presence(&state, &mut sender).await;
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
     let received = tokio::time::timeout(std::time::Duration::from_secs(2), broadcast_rx.recv())
         .await
         .expect("timeout")
@@ -18931,21 +19091,18 @@ async fn ws_accepts_known_invite_code() {
     let (ws_stream, _) = tokio_tungstenite::connect_async(&url)
         .await
         .expect("WS connect failed");
-    let (mut sender, _receiver) = StreamExt::split(ws_stream);
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
 
-    // Send presence with the KNOWN invite code
-    let msg = WsMessage::Presence {
-        from_pseudo: "PeerDelta".into(),
-        from_invite_code: "kronn:PeerDelta@10.0.0.50:3456".into(),
-        from_secret: TEST_PEER_SECRET.into(),
-        online: true,
-    };
-    sender
-        .send(tokio_tungstenite::tungstenite::Message::Text(
-            serde_json::to_string(&msg).unwrap().into(),
-        ))
+    // The handshake with the KNOWN invite code and its pairing.
+    assert!(
+        ws_peer_handshake(
+            &mut sender,
+            &mut receiver,
+            "kronn:PeerDelta@10.0.0.50:3456",
+            TEST_PEER_SECRET
+        )
         .await
-        .unwrap();
+    );
 
     // Should be forwarded to broadcast (not rejected)
     let received = tokio::time::timeout(std::time::Duration::from_secs(2), broadcast_rx.recv())
@@ -18976,13 +19133,14 @@ async fn ws_multiple_clients_receive_broadcast() {
     let (_sender1, mut receiver1) = StreamExt::split(ws1);
     let (_sender2, mut receiver2) = StreamExt::split(ws2);
 
-    state.ws_broadcast.send(presence_of("PeerEpsilon")).unwrap();
-
-    let wait = std::time::Duration::from_secs(2);
-    let r1 = next_ws_matching(&mut receiver1, wait, |m| is_presence_of(m, "PeerEpsilon")).await;
-    let r2 = next_ws_matching(&mut receiver2, wait, |m| is_presence_of(m, "PeerEpsilon")).await;
-    assert!(r1.is_some(), "Client 1 should receive message");
-    assert!(r2.is_some(), "Client 2 should receive message");
+    assert!(
+        bus_reaches(&state, &mut receiver1, "PeerEpsilon").await,
+        "Client 1 should receive message"
+    );
+    assert!(
+        bus_reaches(&state, &mut receiver2, "PeerEpsilon").await,
+        "Client 2 should receive message"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -18992,7 +19150,7 @@ async fn ws_multiple_clients_receive_broadcast() {
 /// Sharing a discussion generates a shared_id and broadcasts DiscussionInvite.
 #[tokio::test]
 async fn share_discussion_creates_shared_id() {
-    let state = test_state();
+    let state = test_state_with_agents();
     let app = build_router_with_auth(state.clone(), false);
 
     // Create a discussion first
@@ -19124,8 +19282,8 @@ async fn ws_chat_message_inserts_into_shared_discussion() {
     let (ws_stream, _) = tokio_tungstenite::connect_async(&url)
         .await
         .expect("WS connect failed");
-    let (mut sender, _receiver) = StreamExt::split(ws_stream);
-    ws_send_presence(&state, &mut sender).await;
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
 
     let chat_msg = WsMessage::ChatMessage {
         shared_discussion_id: "shared-abc-123".into(),
@@ -19137,7 +19295,9 @@ async fn ws_chat_message_inserts_into_shared_discussion() {
         timestamp: now.timestamp_millis(),
         role: kronn::models::MessageRole::Agent,
         channel: kronn::models::MessageChannel::Main,
-        agent_type: Some(kronn::models::AgentType::ClaudeCode),
+        // Another agent than this room's own (ClaudeCode): a peer's reply naming
+        // this room's agent loses that name (kt2369_a_peer_cannot_pass_for_someone_else).
+        agent_type: Some(kronn::models::AgentType::Codex),
         targets: vec![
             kronn::models::MessageTarget::agent(kronn::models::AgentType::Codex),
             kronn::models::MessageTarget::agent(kronn::models::AgentType::ClaudeCode),
@@ -19176,9 +19336,10 @@ async fn ws_chat_message_inserts_into_shared_discussion() {
         updated_disc.messages[0].content,
         "Hello from the other side!"
     );
+    // Round 2 — the name stored for the contact, never the frame's.
     assert_eq!(
         updated_disc.messages[0].author_pseudo.as_deref(),
-        Some("RemotePeer")
+        Some("TestPeer")
     );
     // F2 — role + agent_type survive the wire: an Agent reply must land as
     // Agent (not the old hardcoded User), carrying its CLI identity.
@@ -19189,7 +19350,7 @@ async fn ws_chat_message_inserts_into_shared_discussion() {
     );
     assert_eq!(
         updated_disc.messages[0].agent_type,
-        Some(kronn::models::AgentType::ClaudeCode),
+        Some(kronn::models::AgentType::Codex),
         "federated reply must keep the originating agent identity"
     );
     let targets = state
@@ -19222,6 +19383,7 @@ async fn disc_sync_request_resends_missing_messages() {
                 "shared-sync-1",
                 "Topic",
                 "Host",
+                &kronn::db::discussions::MirrorSettings::default(),
             )?;
             kronn::db::discussions::update_discussion_sharing(
                 conn,
@@ -19280,7 +19442,7 @@ async fn disc_sync_request_resends_missing_messages() {
         .await
         .expect("WS connect failed");
     let (mut sender, mut receiver) = StreamExt::split(ws_stream);
-    ws_send_presence(&state, &mut sender).await;
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
 
     // Ask for everything since the beginning (we have nothing locally).
     let req = WsMessage::DiscSyncRequest {
@@ -19397,8 +19559,14 @@ async fn fetch_file_scoped_to_shared_disc_serves_bytes_and_rejects_unknown() {
     let (st, json) = post_json(
         build_router_with_auth(state.clone(), false),
         "/api/disc/fetch-file",
-        serde_json::json!({ "file_id": "file1", "from_invite_code": "kronn:PeerAlpha@10.0.0.9:3140", "secret": TEST_PEER_SECRET }),
-    ).await;
+        serde_json::to_value(kronn::api::disc_invite::FetchFileRequest::signed(
+            "file1",
+            "kronn:PeerAlpha@10.0.0.9:3140",
+            TEST_PEER_SECRET,
+        ))
+        .unwrap(),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         json["data"]["found"], false,
@@ -19423,22 +19591,35 @@ async fn fetch_file_scoped_to_shared_disc_serves_bytes_and_rejects_unknown() {
     let (st, json) = post_json(
         build_router_with_auth(state.clone(), false),
         "/api/disc/fetch-file",
-        serde_json::json!({ "file_id": "file1", "from_invite_code": "kronn:PeerAlpha@10.0.0.9:3140", "secret": TEST_PEER_SECRET }),
-    ).await;
+        serde_json::to_value(kronn::api::disc_invite::FetchFileRequest::signed(
+            "file1",
+            "kronn:PeerAlpha@10.0.0.9:3140",
+            TEST_PEER_SECRET,
+        ))
+        .unwrap(),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(json["data"]["found"], true);
     assert_eq!(json["data"]["filename"], "doc.pdf");
     assert_eq!(json["data"]["data_base64"], "aGVsbG8tZG9jLWJ5dGVz");
 
     // KT-1650 — the public invite code alone is refused, even for a contact the
-    // discussion IS shared with: no secret, an empty one, a wrong one, and the
-    // secret of the pairing in the other direction's hash (never a credential).
+    // discussion IS shared with: a proof made with an empty secret, a wrong one,
+    // the code itself, or the hash of the right one (never a credential).
+    let signed = |secret: &str| {
+        serde_json::to_value(kronn::api::disc_invite::FetchFileRequest::signed(
+            "file1",
+            "kronn:PeerAlpha@10.0.0.9:3140",
+            secret,
+        ))
+        .unwrap()
+    };
     for body in [
-        serde_json::json!({ "file_id": "file1", "from_invite_code": "kronn:PeerAlpha@10.0.0.9:3140" }),
-        serde_json::json!({ "file_id": "file1", "from_invite_code": "kronn:PeerAlpha@10.0.0.9:3140", "secret": "" }),
-        serde_json::json!({ "file_id": "file1", "from_invite_code": "kronn:PeerAlpha@10.0.0.9:3140", "secret": "kronn:PeerAlpha@10.0.0.9:3140" }),
-        serde_json::json!({ "file_id": "file1", "from_invite_code": "kronn:PeerAlpha@10.0.0.9:3140", "secret": "cd34".repeat(16) }),
-        serde_json::json!({ "file_id": "file1", "from_invite_code": "kronn:PeerAlpha@10.0.0.9:3140", "secret": kronn::db::contacts::hash_secret(TEST_PEER_SECRET) }),
+        signed(""),
+        signed("kronn:PeerAlpha@10.0.0.9:3140"),
+        signed(&"cd34".repeat(16)),
+        signed(&kronn::db::contacts::hash_secret(TEST_PEER_SECRET)),
     ] {
         let (st, refused) = post_json(
             build_router_with_auth(state.clone(), false),
@@ -19457,6 +19638,19 @@ async fn fetch_file_scoped_to_shared_disc_serves_bytes_and_rejects_unknown() {
             "the refusal says how to re-pair: {refused}"
         );
     }
+
+    // A Kronn older than 0.15.4 sends its secret: never read, told to update.
+    let (_, outdated) = post_json(
+        build_router_with_auth(state.clone(), false),
+        "/api/disc/fetch-file",
+        serde_json::json!({ "file_id": "file1", "from_invite_code": "kronn:PeerAlpha@10.0.0.9:3140", "secret": TEST_PEER_SECRET }),
+    )
+    .await;
+    assert_eq!(outdated["success"], false);
+    assert!(
+        outdated["error"].as_str().unwrap().contains("0.15.4"),
+        "{outdated}"
+    );
 
     // Unknown caller → rejected (auth is the same trust model as claim-by-token).
     let (st2, json2) = post_json(
@@ -19676,8 +19870,8 @@ async fn ws_discussion_invite_creates_local_discussion() {
     let (ws_stream, _) = tokio_tungstenite::connect_async(&url)
         .await
         .expect("WS connect failed");
-    let (mut sender, _receiver) = StreamExt::split(ws_stream);
-    ws_send_presence(&state, &mut sender).await;
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
 
     let invite = WsMessage::DiscussionInvite {
         shared_discussion_id: "shared-invite-xyz".into(),
@@ -19717,7 +19911,8 @@ async fn ws_discussion_invite_creates_local_discussion() {
         .unwrap();
 
     assert!(disc.title.contains("Design Review"));
-    assert!(disc.title.contains("Alice"));
+    // Round 2 — the sharer is named from the contact list, not the frame.
+    assert!(disc.title.contains("TestPeer") && !disc.title.contains("Alice"));
     assert_eq!(disc.shared_id.as_deref(), Some("shared-invite-xyz"));
 }
 
@@ -19778,8 +19973,8 @@ async fn ws_chat_message_idempotent() {
     let (ws_stream, _) = tokio_tungstenite::connect_async(&url)
         .await
         .expect("WS connect failed");
-    let (mut sender, _receiver) = StreamExt::split(ws_stream);
-    ws_send_presence(&state, &mut sender).await;
+    let (mut sender, mut receiver) = StreamExt::split(ws_stream);
+    ws_send_presence(&state, &mut sender, &mut receiver).await;
 
     let chat_msg = WsMessage::ChatMessage {
         shared_discussion_id: "shared-idem-001".into(),
@@ -20099,8 +20294,18 @@ async fn mcp_host_sync_router_confines_an_inherited_host_home() {
             "second concurrent response: {}",
             second.1
         );
+        // A create with an env never merges (KT-2343): the re-post is a second
+        // plugin of that name over the same files, which is refused (KT-2333).
         assert_eq!(
-            first.1["success"], true,
+            first.1["success"], false,
+            "first concurrent response: {}",
+            first.1
+        );
+        assert!(
+            first.1["error"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("A plugin named « Fixture-only host sync » already reaches"),
             "first concurrent response: {}",
             first.1
         );
@@ -20455,12 +20660,13 @@ async fn mcp_custom_import_file_defaults_host_sync_to_none() {
 async fn mcp_create_config_reports_merge_into_existing_config() {
     // Re-adding an identical plugin (same server + env + args) must signal
     // the merge instead of silently discarding the second request's label,
-    // scope and CLI-exposure choice.
+    // scope and CLI-exposure choice. KT-2343: only a launch with no secret
+    // and no env merges, or the answer would confirm a guess.
     let state = test_state();
     let first_body = serde_json::json!({
         "server_id": "mcp-github",
         "label": "GitHub original",
-        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_same_token" },
+        "env": {},
         "args_override": null,
         "is_global": false,
         "project_ids": [],
@@ -20482,7 +20688,7 @@ async fn mcp_create_config_reports_merge_into_existing_config() {
     let second_body = serde_json::json!({
         "server_id": "mcp-github",
         "label": "GitHub duplicate attempt",
-        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_same_token" },
+        "env": {},
         "args_override": null,
         "is_global": false,
         "project_ids": [],
@@ -21423,7 +21629,7 @@ async fn recovery_behind_a_declared_proxy_needs_the_proof_read_at_the_machine() 
 #[tokio::test]
 async fn a_declared_proxy_never_makes_the_docker_bridge_gateway_the_owner() {
     // KT-1596 round 3: a proxy on the Docker host reaches nginx from the bridge
-    // gateway (172.x.0.1), which `is_local_ip` counts as local. With a declared
+    // gateway (172.x.0.1), which nginx names as a local host. With a declared
     // proxy that peer is the network, Docker or not: it needs the token (or, for
     // recovery, the on-machine proof).
     const DESTRUCTIVE: &str = "/api/config/auth-token/regenerate";
@@ -21478,15 +21684,28 @@ async fn a_declared_proxy_never_makes_the_docker_bridge_gateway_the_owner() {
     .await;
     assert_eq!(status, StatusCode::LOCKED, "a forged X-Real-IP is no proof");
 
-    // Control: with no proxy declared the gateway is still the local owner.
+    // Control: with no proxy declared the loopback peer is the owner. Natively
+    // the backend binds loopback, so a bridge-range peer is never this machine
+    // (KT-2332 round 4).
     {
         let mut cfg = state.config.write().await;
         cfg.server.tls_terminated_by_proxy = false;
         cfg.server.auth_locked = false;
         cfg.server.auth_token = Some("tok".into());
     }
-    let app = kronn::build_router_with_auth(state, true);
+    let app = kronn::build_router_with_auth(state.clone(), true);
     let (status, _) = send_from(app, "GET", "/api/projects", gateway, &[], Value::Null).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let app = kronn::build_router_with_auth(state, true);
+    let (status, _) = send_from(
+        app,
+        "GET",
+        "/api/projects",
+        [127, 0, 0, 1],
+        &[],
+        Value::Null,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 }
 
@@ -22212,6 +22431,8 @@ async fn batch_run_direct_mode_works_without_project_id() {
     // mode runs on project-less QPs. This is the legacy path used by the
     // manual batch button for analysis-only Quick Prompts (Jira cadrage, etc.).
     let state = test_state();
+    // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+    state.declare_installed(&[kronn::models::AgentType::ClaudeCode]);
     let app = kronn::build_router_with_auth(state, false);
 
     let (status, json) = post_json(
@@ -23190,8 +23411,8 @@ async fn disc_load_other_surfaces_message_attachments_cross_disc() {
 // ═══════════════════════════════════════════════════════════════════════════════
 // 0.8.7 — P0-2 of the QA roadmap.
 //
-// auth_middleware behaviour matrix. The middleware lives in `lib.rs:263-330`,
-// and `is_local_ip` (lib.rs:342) is already covered by `auth_tests` in lib.rs.
+// auth_middleware behaviour matrix. The middleware lives in `lib.rs`, and
+// `net_expose::caller_is_local` is covered by its own unit tests.
 // What was missing : the *middleware-level* decision tree under the various
 // combinations of (token configured, strict_localhost, X-Real-IP header,
 // ConnectInfo extension, Bearer header).
@@ -23366,9 +23587,29 @@ mod auth_middleware_tests {
         // Docker: the bundled nginx OVERWRITES X-Real-IP, so a loopback value
         // really means the host machine — trusted (self-hosted default).
         kronn::core::child_env::set_var("KRONN_IN_DOCKER", "1");
+        let through = |socket: Option<&str>| {
+            let mut r = req_with_header("/api/setup/status", "x-real-ip", "127.0.0.1");
+            if let Some(socket) = socket {
+                let sock: SocketAddr = format!("{socket}:54321").parse().unwrap();
+                r.extensions_mut().insert(ConnectInfo(sock));
+            }
+            r
+        };
         let app = app_with_auth("expected-secret", false);
-        let r = req_with_header("/api/setup/status", "x-real-ip", "127.0.0.1");
-        assert_eq!(status_of(app, r).await, StatusCode::OK);
+        assert_eq!(
+            status_of(app, through(Some("172.18.0.3"))).await,
+            StatusCode::OK
+        );
+        // KT-2332 round 5: only nginx, a private peer, names the client; a
+        // public peer or an unknown one wrote the header itself.
+        for socket in [Some("203.0.113.7"), None] {
+            let app = app_with_auth("expected-secret", false);
+            assert_eq!(
+                status_of(app, through(socket)).await,
+                StatusCode::UNAUTHORIZED,
+                "{socket:?}"
+            );
+        }
 
         // Native: axum faces clients directly, the header is CLIENT-supplied —
         // a LAN peer minting `X-Real-IP: 127.0.0.1` must not gain local trust
@@ -23393,11 +23634,10 @@ mod auth_middleware_tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn x_real_ip_forged_localhost_string_does_not_bypass() {
-        // Hardened on 2026-05-10 — `is_local_ip("localhost")` returns
-        // false. A misconfigured upstream forwarding the literal
-        // "localhost" must NOT trigger the bypass. Pin it from the
-        // middleware angle (the unit test in lib.rs::auth_tests pins it
-        // from the `is_local_ip` angle).
+        // Hardened on 2026-05-10 — the literal "localhost" is not an
+        // address. A misconfigured upstream forwarding it must NOT
+        // trigger the bypass. Pin it from the middleware angle (the unit
+        // tests of `net_expose::caller_is_local` pin it from the rule's).
         let app = app_with_auth("expected-secret", false);
         let r = req_with_header("/api/setup/status", "x-real-ip", "localhost");
         assert_eq!(status_of(app, r).await, StatusCode::UNAUTHORIZED);
@@ -23420,6 +23660,19 @@ mod auth_middleware_tests {
         let app = app_with_auth("expected-secret", false);
         let r = req_with_connect_info("/api/setup/status", "8.8.8.8");
         assert_eq!(status_of(app, r).await, StatusCode::UNAUTHORIZED);
+    }
+
+    /// KT-2332 round 4 — the backend binds loopback outside Docker, so a peer
+    /// in the Docker bridge range is not this machine; an IPv4-mapped loopback
+    /// peer is.
+    #[tokio::test]
+    async fn connect_info_is_local_only_on_loopback_outside_docker() {
+        let app = app_with_auth("expected-secret", false);
+        let r = req_with_connect_info("/api/setup/status", "172.16.5.42");
+        assert_eq!(status_of(app, r).await, StatusCode::UNAUTHORIZED);
+        let app = app_with_auth("expected-secret", false);
+        let r = req_with_connect_info("/api/setup/status", "[::ffff:127.0.0.1]");
+        assert_eq!(status_of(app, r).await, StatusCode::OK);
     }
 
     #[tokio::test]
@@ -25279,10 +25532,11 @@ mod cold_api_handlers_tests {
         assert!(contacts.is_empty(), "no half-paired contact");
     }
 
-    /// KT-1650 — adding a code whose contact is already paired is refused: it
-    /// has to be deleted on both sides first.
+    /// KT-2370 — a code for a contact this side already lists re-pairs that row
+    /// in place (the other side may have lost the pairing); a peer that cannot
+    /// be reached changes nothing and adds no row.
     #[tokio::test]
-    async fn contacts_add_rejects_an_already_paired_contact() {
+    async fn contacts_add_for_a_listed_contact_re_pairs_it_in_place() {
         let state = test_state();
         super::enable_p2p(&state).await;
         let code = "kronn:Dup@127.0.0.1:1";
@@ -25295,10 +25549,14 @@ mod cold_api_handlers_tests {
         .await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(json["success"], false);
-        assert!(
-            json["error"].as_str().unwrap().contains("already exists"),
-            "{json}"
-        );
+        assert_eq!(json["error_code"], "contact_peer_unreachable", "{json}");
+        let contacts = state
+            .db
+            .with_conn(kronn::db::contacts::list_contacts)
+            .await
+            .unwrap();
+        assert_eq!(contacts.len(), 1, "no second row for the same peer");
+        assert_eq!(contacts[0].status, "accepted");
     }
 
     /// KT-1650 — the whole pairing between two real instances, and what it
@@ -25416,11 +25674,17 @@ mod cold_api_handlers_tests {
         );
         assert!(!auth("00".repeat(32)).await, "a wrong secret");
 
-        for body in [
-            serde_json::json!({ "token": "t", "from_invite_code": alice_code }),
-            serde_json::json!({ "token": "t", "from_invite_code": alice_code, "secret": alice_code }),
-            serde_json::json!({ "token": "t", "from_invite_code": alice_code, "secret": "00".repeat(32) }),
-        ] {
+        // KT-2369 — the claim carries a proof made with the secret, never the
+        // secret; a proof made with anything else is refused.
+        let signed = |secret: &str| {
+            serde_json::to_value(kronn::api::disc_invite::ClaimByTokenRequest::signed(
+                "t",
+                &alice_code,
+                secret,
+            ))
+            .unwrap()
+        };
+        for body in [signed(""), signed(&alice_code), signed(&"00".repeat(32))] {
             let (_, refused) =
                 post_json(bob_router(), "/api/disc/claim-by-token", body.clone()).await;
             assert_eq!(refused["success"], false, "{body}");
@@ -25432,14 +25696,30 @@ mod cold_api_handlers_tests {
                 "{refused}"
             );
         }
-        let (_, ok) = post_json(
+        // A Kronn older than 0.15.4 sends its secret: never read, told to update.
+        let (_, outdated) = post_json(
             bob_router(),
             "/api/disc/claim-by-token",
             serde_json::json!({ "token": "t", "from_invite_code": alice_code, "secret": secret }),
         )
         .await;
-        assert_eq!(ok["success"], true, "the paired secret is accepted: {ok}");
+        assert_eq!(outdated["success"], false);
+        assert!(
+            outdated["error"].as_str().unwrap().contains("0.15.4"),
+            "{outdated}"
+        );
+        let proven = signed(secret);
+        let (_, ok) = post_json(bob_router(), "/api/disc/claim-by-token", proven.clone()).await;
+        assert_eq!(
+            ok["success"], true,
+            "the paired secret's proof is accepted: {ok}"
+        );
         assert_eq!(ok["data"]["found"], false);
+        let (_, replayed) = post_json(bob_router(), "/api/disc/claim-by-token", proven).await;
+        assert_eq!(
+            replayed["success"], false,
+            "a proof is accepted once: {replayed}"
+        );
 
         // A leaked pairing code cannot take over a contact that is already paired.
         let fresh = pairing_code_of(&bob).await;
@@ -25625,14 +25905,15 @@ mod cold_api_handlers_tests {
             .unwrap();
         assert_eq!(count, 2, "Alice's row was reused, no duplicate");
 
-        // A paired contact cannot get a code any more.
+        // KT-2370 — a paired contact gets a code too: the other side may have
+        // lost the pairing, and the code re-pairs this same row.
         let (_, paired_offer) = post_json(
             bob_router(),
             "/api/contacts/pairing-offer",
             serde_json::json!({ "contact_id": "alice-row" }),
         )
         .await;
-        assert_eq!(paired_offer["success"], false, "{paired_offer}");
+        assert_eq!(paired_offer["success"], true, "{paired_offer}");
     }
 
     // ── disc_introspection happy-path with seeded disc ───────────────
@@ -28926,6 +29207,8 @@ Read [docs/AGENTS.md](docs/AGENTS.md) — tiered context loader (load only what 
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         };
         let run_for_update = run_id.clone();
         state
@@ -32789,14 +33072,18 @@ async fn readiness_reports_the_pending_approvals_of_a_saved_chain() {
             )
         })
         .collect();
+    // KT-2339 — the bundle saves its child disabled: the call stops there.
     assert_eq!(
         steps,
         vec![
             ("outer".to_string(), false, true),
+            ("call".to_string(), false, true),
             ("inner".to_string(), false, true),
             ("undo".to_string(), true, true),
         ]
     );
+    assert_eq!(verdict["human_approval_count"], 3);
+    assert_eq!(verdict["disabled_child_count"], 1);
     let id = bundle["data"]["workflow"]["id"]
         .as_str()
         .unwrap()
@@ -32813,8 +33100,9 @@ async fn readiness_reports_the_pending_approvals_of_a_saved_chain() {
         .find(|w| w["id"] == id.as_str())
         .unwrap()
         .clone();
-    assert_eq!(card["blocker_count"], 3);
+    assert_eq!(card["blocker_count"], 4);
     assert_eq!(card["human_approval_count"], 3);
+    assert_eq!(card["disabled_child_count"], 1);
     let (_, missing) = get_json(app, "/api/workflows/nope/readiness").await;
     assert_eq!(missing["success"], false);
     assert_eq!(missing["error_code"], "not_found");

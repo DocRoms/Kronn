@@ -88,6 +88,11 @@ inventory::collect!(ConfigApplied);
 pub struct ConfigMigration(pub fn(&mut crate::models::AppConfig) -> bool);
 inventory::collect!(ConfigMigration);
 
+/// Whether a plugin's command is shown masked (it holds a secret): host sync
+/// never hands it to a lookup.
+pub struct MaskedCommand(pub fn(&str) -> bool);
+inventory::collect!(MaskedCommand);
+
 /// Runs `work`, then the withdrawal, in one transaction: both stand or fall
 /// together. Inside a transaction the caller already holds, both join it.
 pub fn delete_and_withdraw<T>(

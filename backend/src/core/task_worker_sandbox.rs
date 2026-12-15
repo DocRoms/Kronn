@@ -141,12 +141,13 @@ impl Mechanism {
     /// [`Mechanism::check_usable`] with the launcher program injected: runs
     /// `true` under the real profile with nothing writable.
     fn check_launcher(self, program: &str) -> Result<(), String> {
+        // Nothing writable, nothing hidden: no path to spell, so never an error.
         let (mut args, true_program) = match self {
             Self::Seatbelt => (
-                vec!["-p".to_string(), seatbelt_profile(&[])],
+                vec!["-p".to_string(), seatbelt_profile(&[])?],
                 "/usr/bin/true",
             ),
-            Self::Bubblewrap => (bubblewrap_args(&[]), "true"),
+            Self::Bubblewrap => (bubblewrap_args(&[])?, "true"),
         };
         args.push(true_program.to_string());
         run_launcher(program, &args)
@@ -183,12 +184,12 @@ const ANCESTOR_PROBE_PATH: &str = "/nonexistent/kronn-ancestor-probe/hidden";
 
 /// A profile that only denies `operations` above [`ANCESTOR_PROBE_PATH`]; all
 /// of them is exactly the block a launch that hides a folder carries.
-fn ancestor_probe_profile(operations: &[&str]) -> String {
+fn ancestor_probe_profile(operations: &[&str]) -> Result<String, String> {
     let block =
-        crate::core::trust_sandbox::seatbelt_ancestor_rules(&[PathBuf::from(ANCESTOR_PROBE_PATH)]);
+        crate::core::trust_sandbox::seatbelt_ancestor_rules(&[PathBuf::from(ANCESTOR_PROBE_PATH)])?;
     let all = crate::core::trust_sandbox::ANCESTOR_OPERATIONS.join(" ");
     let block = block.replacen(&all, &operations.join(" "), 1);
-    format!("(version 1)\n(allow default)\n{block}")
+    Ok(format!("(version 1)\n(allow default)\n{block}"))
 }
 
 /// What to log when `check` refuses the block above a hidden folder: the
@@ -196,11 +197,12 @@ fn ancestor_probe_profile(operations: &[&str]) -> String {
 /// the block is accepted.
 fn ancestor_rules_refusal(check: impl Fn(&str) -> Result<(), String>) -> Option<String> {
     let operations = crate::core::trust_sandbox::ANCESTOR_OPERATIONS;
-    let refused = check(&ancestor_probe_profile(operations)).err()?;
+    let check = |operations: &[&str]| ancestor_probe_profile(operations).and_then(|p| check(&p));
+    let refused = check(operations).err()?;
     let unknown: Vec<&str> = operations
         .iter()
         .copied()
-        .filter(|operation| check(&ancestor_probe_profile(&[operation])).is_err())
+        .filter(|operation| check(&[operation]).is_err())
         .collect();
     let named = if unknown.is_empty() {
         format!("the rule `(deny {} …)`", operations.join(" "))
@@ -256,12 +258,21 @@ fn run_launcher(program: &str, args: &[String]) -> Result<(), String> {
 pub trait CommandConfinement: Send + Sync {
     /// The process `probe` becomes under this confinement, not yet started, at
     /// `probe.priority` (KT-1633): the priority launcher goes in front of the
-    /// sandbox's own.
-    fn command(&self, probe: &ProbeCommand, route: ChildRoute) -> tokio::process::Command;
+    /// sandbox's own. `Err` when the sandbox cannot spell a path it must carry
+    /// (KT-2273): the command is then not run.
+    fn command(
+        &self,
+        probe: &ProbeCommand,
+        route: ChildRoute,
+    ) -> Result<tokio::process::Command, String>;
 }
 
 impl CommandConfinement for Confinement {
-    fn command(&self, probe: &ProbeCommand, route: ChildRoute) -> tokio::process::Command {
+    fn command(
+        &self,
+        probe: &ProbeCommand,
+        route: ChildRoute,
+    ) -> Result<tokio::process::Command, String> {
         Confinement::command(self, probe, route)
     }
 }
@@ -369,10 +380,21 @@ fn protected_path(path: &Path) -> PathBuf {
     }
 }
 
+/// KT-2273 — `path` as the text a sandbox argument or profile carries. A path that
+/// is not UTF-8 has no exact text, and a lossy one would confine another path.
+pub fn sandbox_text(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| crate::agents::read_only_repos::not_utf8_refusal(path))
+}
+
 /// A Seatbelt string literal: `\` and `"` escaped.
-pub fn seatbelt_literal(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+pub fn seatbelt_literal(path: &Path) -> Result<String, String> {
+    let text = sandbox_text(path)?;
+    refuse_control(path, text)?;
+    Ok(format!(
+        "\"{}\"",
+        text.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
 }
 
 /// The Seatbelt profile of `writable`: **deny by default**, then only what a
@@ -393,13 +415,16 @@ pub fn seatbelt_literal(path: &Path) -> String {
 ///   closes the path by name for a terminal it could still reach. `/dev/null`
 ///   and `/dev/fd/N` (its own piped stdio, `/dev/stdout`) are what a build
 ///   writes to; `file-ioctl` stays open for them and for plain files.
-pub fn seatbelt_profile(writable: &[PathBuf]) -> String {
+pub fn seatbelt_profile(writable: &[PathBuf]) -> Result<String, String> {
     seatbelt_profile_with(writable, None)
 }
 
 /// [`seatbelt_profile`], plus outbound connections to `docker_socket` alone,
 /// by its path and by the real path behind it.
-pub fn seatbelt_profile_with(writable: &[PathBuf], docker_socket: Option<&Path>) -> String {
+pub fn seatbelt_profile_with(
+    writable: &[PathBuf],
+    docker_socket: Option<&Path>,
+) -> Result<String, String> {
     let mut profile = String::from(
         "(version 1)\n\
          (deny default)\n\
@@ -418,7 +443,7 @@ pub fn seatbelt_profile_with(writable: &[PathBuf], docker_socket: Option<&Path>)
     }
     profile.push_str(")\n(allow file-write*\n");
     for root in writable {
-        profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(root)));
+        profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(root)?));
     }
     profile.push_str(
         "  (literal \"/dev/null\")\n  (literal \"/dev/zero\")\n  \
@@ -435,7 +460,7 @@ pub fn seatbelt_profile_with(writable: &[PathBuf], docker_socket: Option<&Path>)
         for path in paths {
             profile.push_str(&format!(
                 "  (remote unix-socket (path-literal {}))\n",
-                seatbelt_literal(&path)
+                seatbelt_literal(&path)?
             ));
         }
         profile.push_str(")\n");
@@ -449,7 +474,7 @@ pub fn seatbelt_profile_with(writable: &[PathBuf], docker_socket: Option<&Path>)
          (literal \"/dev/tty\")\n  (literal \"/dev/console\")\n  (literal \"/dev/ptmx\")\n  \
          (regex #\"^/dev/tty\")\n  (regex #\"^/dev/pty\"))\n",
     );
-    profile
+    Ok(profile)
 }
 
 /// `bwrap` arguments of `writable`: the filesystem read-only with only the
@@ -458,13 +483,16 @@ pub fn seatbelt_profile_with(writable: &[PathBuf], docker_socket: Option<&Path>)
 /// a private minimal one (its `/dev/shm` is not the host's), and `/run` and
 /// `/tmp` are emptied so the host's service sockets (the systemd user bus, the
 /// Docker socket, an SSH agent) cannot be reached by path.
-pub fn bubblewrap_args(writable: &[PathBuf]) -> Vec<String> {
+pub fn bubblewrap_args(writable: &[PathBuf]) -> Result<Vec<String>, String> {
     bubblewrap_args_with(writable, None)
 }
 
 /// [`bubblewrap_args`], plus `docker_socket` bound back at its path: a Unix
 /// socket is reached by path, so the empty network namespace does not cut it.
-pub fn bubblewrap_args_with(writable: &[PathBuf], docker_socket: Option<&Path>) -> Vec<String> {
+pub fn bubblewrap_args_with(
+    writable: &[PathBuf],
+    docker_socket: Option<&Path>,
+) -> Result<Vec<String>, String> {
     bubblewrap_args_hiding(writable, docker_socket, &[])
 }
 
@@ -477,7 +505,7 @@ pub fn bubblewrap_args_hiding(
     writable: &[PathBuf],
     docker_socket: Option<&Path>,
     hidden: &[PathBuf],
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     bubblewrap_args_masking(
         writable,
         docker_socket,
@@ -495,7 +523,7 @@ pub fn bubblewrap_args_masking(
     docker_socket: Option<&Path>,
     hidden: &[PathBuf],
     runtimes: &crate::core::trust_sandbox::RuntimeChannels,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = [
         "--ro-bind",
         "/",
@@ -514,18 +542,18 @@ pub fn bubblewrap_args_masking(
     .collect();
     // After the tmpfs mounts: a root under `/tmp` is bound back on top.
     for root in writable {
-        let root = root.to_string_lossy().into_owned();
+        let root = sandbox_text(root)?.to_string();
         args.extend(["--bind".to_string(), root.clone(), root]);
     }
     args.extend(crate::core::trust_sandbox::bubblewrap_runtime_args(
         &lane_runtime_channels(runtimes, docker_socket, writable),
-    ));
+    )?);
     if let Some(socket) = docker_socket {
-        let real = real_path(socket).to_string_lossy().into_owned();
-        let at = socket.to_string_lossy().into_owned();
+        let real = sandbox_text(&real_path(socket))?.to_string();
+        let at = sandbox_text(socket)?.to_string();
         args.extend(["--bind".to_string(), real, at]);
     }
-    args.extend(crate::core::trust_sandbox::bubblewrap_hide_args(hidden));
+    args.extend(crate::core::trust_sandbox::bubblewrap_hide_args(hidden)?);
     args.extend(
         [
             "--unshare-net",
@@ -538,7 +566,7 @@ pub fn bubblewrap_args_masking(
         .into_iter()
         .map(String::from),
     );
-    args
+    Ok(args)
 }
 
 /// The runtime channels a lane masks (KT-2311): all but the socket it was given,
@@ -586,7 +614,11 @@ pub fn lane_runtime_channels(
 
 /// Wrap `probe` so the OS sandbox runs it, with the lane's temp dir as its
 /// `TMPDIR`. Pure: no process is started.
-pub fn confine(mechanism: Mechanism, policy: &SandboxPolicy, probe: &ProbeCommand) -> ProbeCommand {
+pub fn confine(
+    mechanism: Mechanism,
+    policy: &SandboxPolicy,
+    probe: &ProbeCommand,
+) -> Result<ProbeCommand, String> {
     let writable = policy.writable();
     let (program, mut args) = match mechanism {
         Mechanism::Seatbelt => (
@@ -598,19 +630,19 @@ pub fn confine(mechanism: Mechanism, policy: &SandboxPolicy, probe: &ProbeComman
                         &writable,
                         policy.docker_socket.as_deref(),
                         &policy.hidden,
-                    ),
+                    )?,
                     &policy.read_only,
                     &policy.read_only_git_under,
-                ),
+                )?,
             ],
         ),
         Mechanism::Bubblewrap => (
             mechanism.launcher().to_string(),
             bubblewrap_args_read_only(
-                bubblewrap_args_hiding(&writable, policy.docker_socket.as_deref(), &policy.hidden),
+                bubblewrap_args_hiding(&writable, policy.docker_socket.as_deref(), &policy.hidden)?,
                 &policy.read_only,
                 &policy.read_only_git_under,
-            ),
+            )?,
         ),
     };
     args.push(probe.program.clone());
@@ -629,10 +661,10 @@ pub fn confine(mechanism: Mechanism, policy: &SandboxPolicy, probe: &ProbeComman
         env.retain(|(name, _)| name != "DOCKER_HOST");
         env.push((
             "DOCKER_HOST".to_string(),
-            format!("unix://{}", socket.display()).into(),
+            format!("unix://{}", sandbox_text(socket)?).into(),
         ));
     }
-    ProbeCommand {
+    Ok(ProbeCommand {
         program,
         args,
         cwd: probe.cwd.clone(),
@@ -640,7 +672,7 @@ pub fn confine(mechanism: Mechanism, policy: &SandboxPolicy, probe: &ProbeComman
         timeout: probe.timeout,
         priority: probe.priority,
         clean_env: probe.clean_env,
-    }
+    })
 }
 
 /// [`seatbelt_profile_with`], plus a deny over each `hidden` directory
@@ -649,10 +681,10 @@ fn seatbelt_profile_hiding(
     writable: &[PathBuf],
     docker_socket: Option<&Path>,
     hidden: &[PathBuf],
-) -> String {
-    let mut profile = seatbelt_profile_with(writable, docker_socket);
-    profile.push_str(&crate::core::trust_sandbox::seatbelt_hide_rules(hidden));
-    profile
+) -> Result<String, String> {
+    let mut profile = seatbelt_profile_with(writable, docker_socket)?;
+    profile.push_str(&crate::core::trust_sandbox::seatbelt_hide_rules(hidden)?);
+    Ok(profile)
 }
 
 /// `profile` plus a write deny over each `read_only` file, last so it wins.
@@ -660,13 +692,13 @@ pub fn seatbelt_profile_read_only(
     mut profile: String,
     read_only: &[PathBuf],
     git_under: &[PathBuf],
-) -> String {
+) -> Result<String, String> {
     if !read_only.is_empty() {
         profile.push_str("(deny file-write*\n");
         for path in read_only {
             profile.push_str(&format!(
                 "  (literal {})\n",
-                seatbelt_literal(&protected_path(path))
+                seatbelt_literal(&protected_path(path))?
             ));
         }
         profile.push_str(")\n");
@@ -692,22 +724,41 @@ pub fn seatbelt_profile_read_only(
     for parent in parents {
         profile.push_str(&format!(
             "(deny file-write* (regex #\"^{}/\\.[gG][iI][tT](/.*)?$\"))\n",
-            seatbelt_regex_escape(&parent)
+            seatbelt_regex_escape(&parent)?
         ));
     }
-    profile
+    Ok(profile)
 }
 
 /// `path` as the literal text of a Seatbelt regular expression.
-pub fn seatbelt_regex_escape(path: &Path) -> String {
+pub fn seatbelt_regex_escape(path: &Path) -> Result<String, String> {
+    seatbelt_regex_escape_text(sandbox_text(path)?)
+}
+
+/// `text` as the literal text of a Seatbelt regular expression; `Err` for a
+/// control character, which no profile spells as itself.
+pub fn seatbelt_regex_escape_text(text: &str) -> Result<String, String> {
+    refuse_control(Path::new(text), text)?;
     let mut escaped = String::new();
-    for c in path.to_string_lossy().chars() {
+    for c in text.chars() {
         if ".^$*+?()[]{}|\\\"".contains(c) {
             escaped.push('\\');
         }
         escaped.push(c);
     }
-    escaped
+    Ok(escaped)
+}
+
+/// KT-2273 (R9) — a control character (a newline) breaks a Seatbelt profile.
+fn refuse_control(path: &Path, text: &str) -> Result<(), String> {
+    if text.chars().any(char::is_control) {
+        return Err(format!(
+            "{} holds a control character: Kronn cannot write it in a sandbox profile, so \
+             the launch is refused. Rename it",
+            crate::agents::read_only_repos::shown(path)
+        ));
+    }
+    Ok(())
 }
 
 /// The `.git` entries (directories or files) below `root`, a few levels deep and
@@ -743,7 +794,7 @@ pub fn bubblewrap_args_read_only(
     mut args: Vec<String>,
     read_only: &[PathBuf],
     git_under: &[PathBuf],
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let at = args
         .iter()
         .position(|arg| arg == "--unshare-net")
@@ -758,12 +809,12 @@ pub fn bubblewrap_args_read_only(
     for path in read_only.iter().cloned().chain(nested) {
         let path = protected_path(&path);
         if path.exists() {
-            let text = path.to_string_lossy().into_owned();
+            let text = sandbox_text(&path)?.to_string();
             binds.extend(["--ro-bind".to_string(), text.clone(), text]);
         }
     }
     args.splice(at..at, binds);
-    args
+    Ok(args)
 }
 
 /// The Docker socket a validation of this host reaches: `DOCKER_HOST` when it
@@ -975,7 +1026,7 @@ impl Confinement {
 
     /// `probe` under the OS sandbox, with the lane's environment beneath its
     /// own: a value the probe sets (a `--target-dir` override) wins. Pure.
-    pub fn wrap(&self, probe: &ProbeCommand) -> ProbeCommand {
+    pub fn wrap(&self, probe: &ProbeCommand) -> Result<ProbeCommand, String> {
         confine(
             self.mechanism,
             &self.policy,
@@ -990,8 +1041,12 @@ impl Confinement {
     /// `route`, in a session of its own with no controlling terminal
     /// ([`crate::core::task_worker_env::detach_from_terminal`], the launcher of
     /// the lane's first build), at `probe.priority` (KT-1633). Not started.
-    pub fn command(&self, probe: &ProbeCommand, route: ChildRoute) -> tokio::process::Command {
-        let wrapped = self.wrap(probe);
+    pub fn command(
+        &self,
+        probe: &ProbeCommand,
+        route: ChildRoute,
+    ) -> Result<tokio::process::Command, String> {
+        let wrapped = self.wrap(probe)?;
         let mut command =
             crate::core::cmd::async_cmd_with(&wrapped.program, route, wrapped.priority);
         command.args(&wrapped.args).current_dir(&wrapped.cwd);
@@ -1001,7 +1056,7 @@ impl Confinement {
         crate::core::child_env::seal(command.as_std_mut(), route, &[]);
         #[cfg(unix)]
         crate::core::task_worker_env::detach_from_terminal(command.as_std_mut());
-        command
+        Ok(command)
     }
 }
 
@@ -1048,7 +1103,11 @@ impl LaneOnly {
 }
 
 impl CommandConfinement for LaneOnly {
-    fn command(&self, probe: &ProbeCommand, route: ChildRoute) -> tokio::process::Command {
+    fn command(
+        &self,
+        probe: &ProbeCommand,
+        route: ChildRoute,
+    ) -> Result<tokio::process::Command, String> {
         let probe = ProbeCommand {
             env: beneath(&self.lane_env, probe),
             ..probe.clone()
@@ -1066,7 +1125,7 @@ impl CommandConfinement for LaneOnly {
                 // Its own group, as the other confinements: a timeout takes the whole tree.
                 #[cfg(unix)]
                 crate::core::task_worker_env::detach_from_terminal(command.as_std_mut());
-                command
+                Ok(command)
             }
         }
     }
@@ -1150,8 +1209,10 @@ impl ProbeRunner for SandboxedProbeRunner {
         if let Err(error) = create_temp_dir(policy) {
             return Self::refuse(error);
         }
-        self.inner
-            .run_cancellable(&confine(mechanism, policy, probe), cancel)
+        match confine(mechanism, policy, probe) {
+            Ok(confined) => self.inner.run_cancellable(&confined, cancel),
+            Err(error) => Self::refuse(error),
+        }
     }
 
     fn confined(&self) -> bool {

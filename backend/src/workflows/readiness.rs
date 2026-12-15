@@ -40,6 +40,12 @@ const SCRIPT_APPROVAL_ACTION: &str = "Ask a human to open the step in the workfl
 const REPOSITORY_APPROVAL_ACTION: &str = "Ask a human to approve the workflow in the \
      project's repository resources: it was imported from the repository and its current \
      content is not approved. An agent cannot approve it.";
+/// KT-2339 — the blocker reasons, the save and launch refusal codes and the
+/// causes a schedule is paused for share these names.
+pub use crate::models::launch_refusal::{
+    CHILD_DISABLED as CHILD_DISABLED_REASON, FOREACH_NEEDS_PROJECT as FOREACH_NEEDS_PROJECT_REASON,
+    FOREACH_NEEDS_WORKTREE as FOREACH_NEEDS_WORKTREE_REASON,
+};
 const RETRY_CHECK_ACTION: &str =
     "Retry the check (workflow_validate); do not report the workflow as ready.";
 
@@ -262,6 +268,7 @@ fn walk_all(
         blockers: Vec::new(),
         warnings: Vec::new(),
         full_access_refusals: HashMap::new(),
+        triggered: false,
         decision_model_saved: None,
         approval,
     };
@@ -283,6 +290,7 @@ pub fn collection_failure(root: &Workflow, error: &str) -> WorkflowReadiness {
         message: format!("The readiness check could not run: {error}"),
         action: RETRY_CHECK_ACTION.into(),
         human_only: false,
+        disabled_sub_workflow: None,
         quick_exec: None,
     };
     finish(root, vec![root.id.clone()], vec![blocker], Vec::new())
@@ -315,6 +323,9 @@ struct Walk<'a, 'b> {
     connections: Option<&'a HashMap<String, ExternalApiConnection>>,
     /// The repository-import gate every run of a checked workflow passes.
     approval: &'a mut ApprovalCheck<'b>,
+    /// The workflow visited is launched by a TriggerWorkflow step: a run of
+    /// its own, whatever its trigger.
+    triggered: bool,
 }
 
 impl Walk<'_, '_> {
@@ -348,6 +359,7 @@ impl Walk<'_, '_> {
             message,
             action,
             human_only,
+            disabled_sub_workflow: None,
             quick_exec: None,
         });
     }
@@ -393,6 +405,7 @@ impl Walk<'_, '_> {
                      another agent for this step (workflow_update)."
                 ),
                 human_only: false,
+                disabled_sub_workflow: None,
                 quick_exec: None,
             });
         }
@@ -418,6 +431,7 @@ impl Walk<'_, '_> {
                 message,
                 action,
                 human_only: false,
+                disabled_sub_workflow: None,
                 quick_exec: None,
             };
             if let Some(connection) = config.connection_id.as_deref() {
@@ -482,6 +496,7 @@ impl Walk<'_, '_> {
                      (row « Décision »)."
                     .into(),
             human_only: true,
+            disabled_sub_workflow: None,
             quick_exec: None,
         });
     }
@@ -520,6 +535,7 @@ impl Walk<'_, '_> {
                     message: refusal,
                     action: STALE_QUICK_EXEC_ACTION.into(),
                     human_only: false,
+                    disabled_sub_workflow: None,
                     quick_exec: Some(BlockedQuickExec {
                         id: exec.id.clone(),
                         name: exec.name.clone(),
@@ -545,6 +561,7 @@ impl Walk<'_, '_> {
                 message,
                 action: QUICK_EXEC_APPROVAL_ACTION.into(),
                 human_only: true,
+                disabled_sub_workflow: None,
                 quick_exec: Some(BlockedQuickExec {
                     id: exec.id.clone(),
                     name: exec.name.clone(),
@@ -596,9 +613,55 @@ impl Walk<'_, '_> {
                 message: refusal.message(),
                 action: action.into(),
                 human_only,
+                disabled_sub_workflow: None,
                 quick_exec: None,
             });
         }
+    }
+
+    /// KT-2339 — a SubWorkflow foreach in a scheduled workflow whose runs get
+    /// no git worktree fails every time.
+    fn foreach_worktree_blocker(&mut self, wf: &Workflow) {
+        use super::sub_workflow_step::MissingWorktree;
+        if !self.triggered && !super::sub_workflow_step::foreach_check_applies(wf) {
+            return;
+        }
+        let Some((step, missing)) = super::sub_workflow_step::foreach_without_worktree(wf) else {
+            return;
+        };
+        let (reason, why, action) = match missing {
+            MissingWorktree::NotRequested => (
+                FOREACH_NEEDS_WORKTREE_REASON,
+                "this workflow does not run in one",
+                "Set `workspace_config.require_isolation: true` (the editor's « Require \
+                 isolation ») so each run gets its own git worktree (workflow_update).",
+            ),
+            MissingWorktree::NoProject => (
+                FOREACH_NEEDS_PROJECT_REASON,
+                "this workflow has no project to make one from",
+                "Attach the workflow to a project (workflow_update): without one, « Require \
+                 isolation » gives it no worktree.",
+            ),
+        };
+        self.blockers.push(WorkflowBlocker {
+            workflow_id: wf.id.clone(),
+            workflow_name: wf.name.clone(),
+            step: Some(step.name.clone()),
+            on_failure: !wf.steps.iter().any(|s| std::ptr::eq(s, step)),
+            kind: WorkflowBlockerKind::MisconfiguredStep,
+            phase: None,
+            source_alias: None,
+            reason: Some(reason.into()),
+            message: format!(
+                "Step « {} » runs a SubWorkflow foreach, which reads its items file in the run's \
+                 git worktree, and {why}: every run fails there.",
+                step.name
+            ),
+            action: action.into(),
+            human_only: false,
+            disabled_sub_workflow: None,
+            quick_exec: None,
+        });
     }
 
     fn lookup(&self, id: &str) -> Option<&Workflow> {
@@ -616,6 +679,10 @@ impl Walk<'_, '_> {
         }
         self.checked.push(wf.id.clone());
         self.approval_blocker(wf);
+        // The workflow at the top of its own run: a nested one runs in its caller's worktree.
+        if self.path.is_empty() {
+            self.foreach_worktree_blocker(wf);
+        }
         self.warnings
             .extend(doctrine_warnings::warnings(wf, self.apis));
         for (chain, on_failure) in [(&wf.steps, false), (&wf.on_failure, true)] {
@@ -662,6 +729,7 @@ impl Walk<'_, '_> {
             message,
             action: action.to_string(),
             human_only: false,
+            disabled_sub_workflow: None,
             quick_exec: None,
         };
         if nested && self.path.iter().any(|ancestor| ancestor == target) {
@@ -682,11 +750,38 @@ impl Walk<'_, '_> {
             self.blockers.push(missing);
             return;
         };
+        // KT-2339 — a disabled child stops every run at this step, or the
+        // recovery after a failure when only the rollback runs it.
+        if nested && !child.enabled {
+            let stops = if on_failure {
+                "the recovery after a failure stops there"
+            } else {
+                "every run stops there"
+            };
+            let mut disabled = blocker(
+                WorkflowBlockerKind::MisconfiguredStep,
+                format!(
+                    "Step « {} » runs the sub-workflow « {} », which is disabled: {stops}.",
+                    step.name, child.name
+                ),
+                "A human reviews and enables the sub-workflow in Kronn; an agent cannot.",
+            );
+            disabled.reason = Some(CHILD_DISABLED_REASON.into());
+            disabled.human_only = true;
+            disabled.disabled_sub_workflow = Some(crate::models::DisabledSubWorkflow {
+                id: child.id.clone(),
+                name: child.name.clone(),
+                step: step.name.clone(),
+            });
+            self.blockers.push(disabled);
+        }
         if !nested {
             // A triggered run is its own chain: its blockers count, but it
             // starts a fresh nesting path; `checked` bounds trigger loops.
             let outer = std::mem::take(&mut self.path);
+            let was_triggered = std::mem::replace(&mut self.triggered, true);
             self.visit(&child);
+            self.triggered = was_triggered;
             self.path = outer;
             return;
         }
@@ -721,6 +816,7 @@ fn step_blockers(wf: &Workflow, step: &WorkflowStep, on_failure: bool) -> Vec<Wo
         message,
         action,
         human_only,
+        disabled_sub_workflow: None,
         quick_exec: None,
     };
     let mut found = Vec::new();
@@ -870,7 +966,14 @@ fn finish(
     blockers: Vec<WorkflowBlocker>,
     warnings: Vec<WorkflowWarning>,
 ) -> WorkflowReadiness {
-    let human = blockers.iter().filter(|b| b.human_only).count() as u32;
+    // A disabled sub-workflow waits for a human to enable it, not to approve a line.
+    let is_disabled_child =
+        |b: &&WorkflowBlocker| b.reason.as_deref() == Some(CHILD_DISABLED_REASON);
+    let disabled_children = blockers.iter().filter(is_disabled_child).count() as u32;
+    let human = blockers
+        .iter()
+        .filter(|b| b.human_only && !is_disabled_child(b))
+        .count() as u32;
     let state = if root.enabled {
         "Saved and enabled"
     } else {
@@ -884,11 +987,20 @@ fn finish(
             checked.len()
         )
     } else {
-        let fixable = blockers.len() as u32 - human;
+        let fixable = blockers.len() as u32 - human - disabled_children;
+        let disabled = if disabled_children > 0 {
+            format!(
+                "{disabled_children} run a disabled sub-workflow (a human enables it in \
+                 Kronn: tell the user which one), "
+            )
+        } else {
+            String::new()
+        };
         format!(
             "NOT READY: {} blocker(s) across {} workflow(s) checked; {human} need a human \
-             approval (an agent cannot give it: tell the user exactly which steps), {fixable} \
-             can be fixed by editing the workflow. {state}; neither means a run can start.",
+             approval (an agent cannot give it: tell the user exactly which steps), {disabled}\
+             {fixable} can be fixed by editing the workflow. {state}; neither means a run can \
+             start.",
             blockers.len(),
             checked.len()
         )
@@ -906,6 +1018,7 @@ fn finish(
         enabled: root.enabled,
         ready: blockers.is_empty(),
         human_approval_count: human,
+        disabled_child_count: disabled_children,
         warnings,
         blockers,
         checked_workflow_ids: checked,

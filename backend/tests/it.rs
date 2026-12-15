@@ -135,6 +135,16 @@ mod no_real_agent_cli;
 mod ollama_model_catalog;
 #[path = "orchestration_handoff_e2e.rs"]
 mod orchestration_handoff_e2e;
+#[path = "plugin_args_masking.rs"]
+mod plugin_args_masking;
+#[path = "plugin_launch_proof.rs"]
+mod plugin_launch_proof;
+#[path = "plugin_launch_review.rs"]
+mod plugin_launch_review;
+#[path = "plugin_launch_round3.rs"]
+mod plugin_launch_round3;
+#[path = "plugin_launch_round4.rs"]
+mod plugin_launch_round4;
 #[path = "power_guard_orphan.rs"]
 mod power_guard_orphan;
 #[path = "quick_exec_agent_activation.rs"]

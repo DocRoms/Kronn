@@ -60,4 +60,14 @@ describe('MessageBubble execution context', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remask token' }));
     expect(screen.queryByText('temporary-secret')).toBeNull();
   });
+
+  // KT-2326 — the prompt above keeps {{name}}: say the agent still got the value.
+  it('says the message keeps the variables masked while the agent receives them', () => {
+    const { unmount } = render(<I18nProvider><MessageBubble {...props} msg={message} /></I18nProvider>);
+    expect(screen.getByTestId('execution-context-masked-note')).toHaveTextContent('executionVariables.maskedInMessage');
+    unmount();
+    const purged = { ...message, content: message.content.replace('"purged":false', '"purged":true') };
+    render(<I18nProvider><MessageBubble {...props} msg={purged} /></I18nProvider>);
+    expect(screen.queryByTestId('execution-context-masked-note')).toBeNull();
+  });
 });

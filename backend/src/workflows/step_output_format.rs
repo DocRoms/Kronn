@@ -66,6 +66,30 @@ pub fn format_step_output(
         "status": status,
         "summary": summary,
     });
+    render_envelope(envelope, prefix, signals)
+}
+
+/// KT-2340 — [`format_step_output_simple`] whose summary carries a code and
+/// the values it names: the interface words it, `summary` stays the English
+/// the templates read.
+pub fn format_step_output_coded(
+    data: Value,
+    status: &str,
+    summary: &str,
+    code: &str,
+    params: serde_json::Map<String, Value>,
+) -> String {
+    let envelope = json!({
+        "data": data,
+        "status": status,
+        "summary": summary,
+        "summary_code": code,
+        "summary_params": params,
+    });
+    render_envelope(envelope, None, &[status])
+}
+
+fn render_envelope(envelope: Value, prefix: Option<&str>, signals: &[&str]) -> String {
     // Compact JSON is intentional: the envelope is consumed by
     // machines (`set_step_output` → JSON parse). Pretty printing
     // would inflate the run log size without helping operators

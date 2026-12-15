@@ -2,7 +2,7 @@
 //! parent mirrors the wait and, once woken, resumes the child at its step.
 
 use super::gate_guard_runs::on_big_stack;
-use super::quota_wait_runs::{restarted, stored, SESSION_LIMIT};
+use super::quota_wait_runs::{restarted, session_limit, stored};
 use super::*;
 use crate::models::{QuotaParkReason, WorkflowGuards};
 use std::sync::{Arc, Mutex};
@@ -326,7 +326,7 @@ fn names(prompts: &[&str]) -> Vec<String> {
 #[test]
 fn a_foreach_child_refused_for_quota_waits_and_resumes_at_its_step_through_its_parent() {
     on_big_stack(async {
-        let tree = tree("subrun-quota", SESSION_LIMIT, 1).await;
+        let tree = tree("subrun-quota", &session_limit(), 1).await;
 
         // The parent waits with its child: neither failed nor finished.
         let root = stored(&tree.state, &tree.root_id).await;
@@ -353,7 +353,9 @@ fn a_foreach_child_refused_for_quota_waits_and_resumes_at_its_step_through_its_p
         assert_eq!(waiting.step_results[1].step_name, "review");
         assert_eq!(waiting.step_results[1].status, RunStatus::WaitingQuota);
         let child_wait = waiting.step_results[1].quota_wait.clone().unwrap();
-        let wake_at = child_wait.wake_at.expect("9:40pm Europe/Paris is a reset");
+        let wake_at = child_wait
+            .wake_at
+            .expect("the announced reset schedules a wake-up");
         assert_eq!(root_wait.wake_at, Some(wake_at));
         assert_eq!(root_wait.reset_at, child_wait.reset_at);
         assert_ne!(root_wait.id, child_wait.id, "each run has its own wait");
@@ -469,7 +471,7 @@ fn a_foreach_child_without_a_reset_parks_with_its_parent_until_a_manual_resume()
 #[test]
 fn a_tree_cancelled_while_a_child_waits_is_never_woken() {
     on_big_stack(async {
-        let tree = tree("subrun-quota-cancel", SESSION_LIMIT, 1).await;
+        let tree = tree("subrun-quota-cancel", &session_limit(), 1).await;
         let wake_at = stored(&tree.state, &tree.root_id)
             .await
             .step_results
@@ -511,7 +513,7 @@ fn a_tree_cancelled_while_a_child_waits_is_never_woken() {
 #[test]
 fn a_waiting_child_whose_parent_ended_fails_instead_of_holding_its_slot() {
     on_big_stack(async {
-        let tree = tree("subrun-quota-orphan", SESSION_LIMIT, 1).await;
+        let tree = tree("subrun-quota-orphan", &session_limit(), 1).await;
         let wake_at = tree.child("T2").await.step_results[1]
             .quota_wait
             .as_ref()
@@ -572,7 +574,7 @@ fn an_item_failed_before_the_quota_wait_is_counted_not_replayed_on_each_wake() {
             failing: Some("REVIEW-T1"),
             ..Shape::default()
         };
-        let tree = tree_shaped("subrun-quota-failed", SESSION_LIMIT, 2, shape).await;
+        let tree = tree_shaped("subrun-quota-failed", &session_limit(), 2, shape).await;
         let failed = tree.child("T1").await;
         assert_eq!(failed.status, RunStatus::Failed);
         let first = stored(&tree.state, &tree.root_id).await;
@@ -622,6 +624,9 @@ fn an_item_failed_before_the_quota_wait_is_counted_not_replayed_on_each_wake() {
 #[test]
 fn a_child_with_the_default_timeout_resumes_after_a_reset_past_it() {
     on_big_stack(async {
+        // Active time is a share of this test's own run, however long a loaded
+        // host makes it; the three-hour pause would not fit (KT-2379).
+        let started = std::time::Instant::now();
         let hold = std::time::Duration::from_millis(600);
         let shape = Shape {
             resumed_hold: Some(hold),
@@ -656,8 +661,12 @@ fn a_child_with_the_default_timeout_resumes_after_a_reset_past_it() {
         );
         let child_ms: u64 = resumed.state[TIMEOUT_ACTIVE_MS_STATE_KEY].parse().unwrap();
         let root_ms: u64 = done.state[TIMEOUT_ACTIVE_MS_STATE_KEY].parse().unwrap();
-        assert!(child_ms >= in_flight_ms && child_ms < 60_000, "{child_ms}");
-        assert!(root_ms < 60_000, "{root_ms}");
+        let ran_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        assert!(
+            child_ms >= in_flight_ms && child_ms <= ran_ms,
+            "{child_ms} in {ran_ms}"
+        );
+        assert!(root_ms <= ran_ms, "{root_ms} in {ran_ms}");
     });
 }
 
@@ -670,7 +679,7 @@ fn a_foreach_child_under_a_single_sub_workflow_waits_through_the_whole_chain() {
             under_single_mode: true,
             ..Shape::default()
         };
-        let tree = tree_shaped("subrun-quota-single", SESSION_LIMIT, 1, shape).await;
+        let tree = tree_shaped("subrun-quota-single", &session_limit(), 1, shape).await;
         let root = stored(&tree.state, &tree.root_id).await;
         assert_eq!(root.status, RunStatus::WaitingQuota);
         let waiting = tree.child("T2").await;
@@ -742,7 +751,7 @@ async fn set_state_key(tree: &Tree, run_id: &str, key: &'static str, value: Opti
 #[test]
 fn a_waiting_child_whose_item_reached_the_ledger_still_resumes_its_steps() {
     on_big_stack(async {
-        let tree = tree("subrun-quota-ledger", SESSION_LIMIT, 1).await;
+        let tree = tree("subrun-quota-ledger", &session_limit(), 1).await;
         let root = stored(&tree.state, &tree.root_id).await;
         let worktree = root.workspace_path.clone().unwrap();
         git_in(
@@ -784,7 +793,7 @@ async fn wake_retries_earlier_failures(
         failing: Some("REVIEW-T1"),
         ..Shape::default()
     };
-    let tree = tree_shaped(id, SESSION_LIMIT, 1, shape).await;
+    let tree = tree_shaped(id, &session_limit(), 1, shape).await;
     let root = stored(&tree.state, &tree.root_id).await;
     assert!(crate::workflows::quota_wait::mirrored_child(&root.state, "review_each").is_some());
     let value = record(&tree.child("T2").await);
@@ -855,23 +864,25 @@ fn a_record_naming_another_child_or_another_wait_spares_no_failure() {
 }
 
 /// The pause is not counted, but active time is: a child whose carried time
-/// plus its resumed step overruns its Timeout is still stopped.
+/// plus its resumed step overruns its Timeout is still stopped. An hour's
+/// Timeout, so that a loaded host never stops the first pass (KT-2379); the
+/// carried time leaves half a second of it to the resumed step.
 #[test]
 fn a_resumed_child_that_overruns_its_timeout_is_still_stopped() {
     on_big_stack(async {
         let shape = Shape {
             resumed_hold: Some(std::time::Duration::from_secs(3)),
-            child_timeout_seconds: Some(30),
+            child_timeout_seconds: Some(3_600),
             ..Shape::default()
         };
-        let tree = tree_shaped("subrun-quota-overrun", SESSION_LIMIT, 1, shape).await;
+        let tree = tree_shaped("subrun-quota-overrun", &session_limit(), 1, shape).await;
         let root = stored(&tree.state, &tree.root_id).await;
         let waiting = tree.child("T2").await;
         set_state_key(
             &tree,
             &waiting.id,
             TIMEOUT_ACTIVE_MS_STATE_KEY,
-            Some("29500".into()),
+            Some("3599500".into()),
         )
         .await;
 

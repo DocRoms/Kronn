@@ -3,9 +3,25 @@ import { Package, RefreshCw } from 'lucide-react';
 import { projects as projectsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import { useCachedResource } from '../../hooks/useCachedResource';
-import type { DependencyUpdateSummary } from '../../types/generated';
+import type { DependencyManagerUpdate, DependencyUpdateSummary } from '../../types/generated';
 
 const INCOMPLETE = ['Unsupported', 'Unavailable', 'Error', 'TimedOut', 'NotInstalled'];
+
+/** KT-2335 — a reason Kronn wrote itself, in the interface language; a tool's own
+ *  output stays as it printed it. */
+function reasonText(manager: DependencyManagerUpdate, t: (key: string, ...args: (string | number)[]) => string): string | undefined {
+  const code = manager.reason_code;
+  switch (code?.kind) {
+    case 'program_not_found':
+      return t('projects.master.overview.dependencyProgramNotFound', code.program);
+    case 'program_timed_out':
+      return t('projects.master.overview.dependencyProgramTimedOut', code.program, code.seconds);
+    case 'program_not_run':
+      return t('projects.master.overview.dependencyProgramNotRun', code.program);
+    default:
+      return manager.reason ?? undefined;
+  }
+}
 
 /** The project's dependency freshness: last known result at once, refreshed behind it. */
 export function ProjectDependenciesBlock({ projectId, enabled }: { projectId: string; enabled: boolean }) {
@@ -188,7 +204,7 @@ export function ProjectDependenciesBlock({ projectId, enabled }: { projectId: st
                   )}
                   {manager.reason && (
                     <small data-testid="dependency-reason">
-                      {t('projects.master.overview.dependencyReason')} {manager.reason}
+                      {t('projects.master.overview.dependencyReason')} {reasonText(manager, t)}
                     </small>
                   )}
                 </div>

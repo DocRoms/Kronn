@@ -34,8 +34,15 @@ pub async fn federate_message(state: &AppState, disc_id: &str, msg: &DiscussionM
     let routing = state
         .db
         .with_conn(move |conn| {
-            let shared_id =
-                crate::db::discussions::get_discussion(conn, &did)?.and_then(|d| d.shared_id);
+            let discussion = crate::db::discussions::get_discussion(conn, &did)?;
+            // KT-2369 — a member this message cannot reach is told to its author.
+            let undelivered = match &discussion {
+                Some(d) if d.shared_id.is_some() => {
+                    record_unreachable_members(conn, &message_id, &d.shared_with)?
+                }
+                _ => Vec::new(),
+            };
+            let shared_id = discussion.and_then(|d| d.shared_id);
             let targets = crate::db::discussions::list_message_targets(conn, &message_id)?;
             let stored = if agent_message {
                 conn.query_row(
@@ -47,12 +54,19 @@ pub async fn federate_message(state: &AppState, disc_id: &str, msg: &DiscussionM
             } else {
                 None
             };
-            Ok((shared_id, targets, stored))
+            Ok((shared_id, targets, stored, undelivered))
         })
         .await
         .ok()
         .unwrap_or_default();
-    let (shared_id, targets, stored) = routing;
+    let (shared_id, targets, stored, undelivered) = routing;
+    for pseudo in undelivered {
+        let _ = state.ws_broadcast.send(WsMessage::MessageNotDelivered {
+            discussion_id: disc_id.to_owned(),
+            message_id: msg.id.clone(),
+            pseudo,
+        });
+    }
     let content = federated_content(msg, stored);
     let Some(shared_id) = shared_id else {
         return; // not a shared disc — nothing to federate
@@ -86,6 +100,152 @@ pub async fn federate_message(state: &AppState, disc_id: &str, msg: &DiscussionM
     // F8 — also announce any files pinned to this message so the peer can fetch
     // the binaries (federation is otherwise text-only).
     emit_attachments(state, &shared_id, &msg.id, &from_invite_code).await;
+}
+
+/// KT-2369 — the members of a shared discussion that `message_id` cannot
+/// reach (a deleted contact, or one to re-pair), recorded; their pseudos for
+/// the ones recorded now.
+fn record_unreachable_members(
+    conn: &rusqlite::Connection,
+    message_id: &str,
+    members: &[String],
+) -> anyhow::Result<Vec<String>> {
+    let mut recorded = Vec::new();
+    for member in members {
+        let pseudo = match crate::db::contacts::get_contact(conn, member)? {
+            Some(contact) if crate::db::contacts::dials_outbound(&contact.status) => continue,
+            Some(contact) => contact.pseudo,
+            // KT-2370 — a deleted contact's marker names its peer.
+            None => crate::db::contacts::deleted_member_pseudo(member).unwrap_or_default(),
+        };
+        if crate::db::discussions::record_undelivered(conn, message_id, member, &pseudo)? {
+            recorded.push(pseudo);
+        }
+    }
+    Ok(recorded)
+}
+
+/// Announce a shared discussion to the connected peers that are its members.
+pub async fn announce_share(state: &AppState, shared_id: String, title: String) {
+    // The canonical invite-code builder (anonymous-pseudo fallback) keeps the
+    // "shared by" label and from_invite_code well-formed.
+    let config = state.config.read().await;
+    let pseudo = crate::api::contacts::invite_pseudo(&config.server);
+    let invite_code = crate::api::contacts::try_build_invite_code(&config.server).await;
+    drop(config);
+    // KT-1596 — a declared proxy with no public origin has no safe code:
+    // the share exists, the peers just are not told over the wire yet.
+    match invite_code {
+        Ok(invite_code) => {
+            let _ = state.ws_broadcast.send(WsMessage::DiscussionInvite {
+                shared_discussion_id: shared_id,
+                title,
+                from_pseudo: pseudo,
+                from_invite_code: invite_code,
+            });
+        }
+        Err(reason) => tracing::warn!("Shared discussion not announced to peers: {reason}"),
+    }
+}
+
+/// KT-2401 — the invitations to the discussions hosted here that were shared
+/// with `contact_id` while its link was down: sent as soon as it comes up.
+pub async fn pending_share_invites(state: &AppState, contact_id: &str) -> Vec<WsMessage> {
+    let cid = contact_id.to_owned();
+    let pending = state
+        .db
+        .with_conn(move |conn| crate::db::discussions::pending_shares_for(conn, &cid))
+        .await
+        .unwrap_or_default();
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    let config = state.config.read().await;
+    let pseudo = crate::api::contacts::invite_pseudo(&config.server);
+    let invite_code = crate::api::contacts::try_build_invite_code(&config.server).await;
+    drop(config);
+    let Ok(invite_code) = invite_code else {
+        return Vec::new();
+    };
+    pending
+        .into_iter()
+        .map(|(shared_id, title)| WsMessage::DiscussionInvite {
+            shared_discussion_id: shared_id,
+            title,
+            from_pseudo: pseudo.clone(),
+            from_invite_code: invite_code.clone(),
+        })
+        .collect()
+}
+
+/// KT-2401 — an invitation was written to `contact_id`'s socket: its share
+/// no longer waits.
+pub async fn share_delivered(state: &AppState, msg: &WsMessage, contact_id: &str) {
+    let WsMessage::DiscussionInvite {
+        shared_discussion_id,
+        ..
+    } = msg
+    else {
+        return;
+    };
+    let (sid, cid) = (shared_discussion_id.clone(), contact_id.to_owned());
+    let _ = state
+        .db
+        .with_conn(move |conn| crate::db::discussions::share_delivered(conn, &sid, &cid))
+        .await;
+}
+
+/// KT-2369 — a contact refused a message of a shared discussion. When P2P is
+/// on, it is still an accepted contact and a member there, and the message
+/// belongs to that discussion, the message is marked as not delivered to it,
+/// and the open transcript is told. The same gates as any other peer frame.
+pub async fn record_refused_delivery(
+    state: &AppState,
+    contact_id: &str,
+    shared_id: &str,
+    message_id: &str,
+) {
+    let (cid, sid, mid) = (
+        contact_id.to_owned(),
+        shared_id.to_owned(),
+        message_id.to_owned(),
+    );
+    let gate = state.p2p.clone();
+    let recorded = state
+        .db
+        .with_conn(move |conn| {
+            // Held through the write: P2P cannot turn off in between.
+            let on = gate.read();
+            if !*on || !crate::db::contacts::contact_id_is_accepted(conn, &cid)? {
+                return Ok(None);
+            }
+            if !crate::db::discussions::shared_member(conn, &sid, &cid)? {
+                return Ok(None);
+            }
+            let Some(did) = crate::db::discussions::find_discussion_by_shared_id(conn, &sid)?
+            else {
+                return Ok(None);
+            };
+            if !crate::db::discussions::message_in_discussion(conn, &did, &mid)? {
+                return Ok(None);
+            }
+            let pseudo = crate::db::contacts::get_contact(conn, &cid)?
+                .map(|contact| contact.pseudo)
+                .unwrap_or_default();
+            let new = crate::db::discussions::record_undelivered(conn, &mid, &cid, &pseudo)?;
+            Ok(new.then_some((did, pseudo)))
+        })
+        .await
+        .ok()
+        .flatten();
+    if let Some((discussion_id, pseudo)) = recorded {
+        tracing::warn!("federation: {pseudo} refused message {message_id} of {shared_id}");
+        let _ = state.ws_broadcast.send(WsMessage::MessageNotDelivered {
+            discussion_id,
+            message_id: message_id.to_owned(),
+            pseudo,
+        });
+    }
 }
 
 /// The text a peer receives for `msg`: the stored row of an Agent message, or its
@@ -456,12 +616,15 @@ pub async fn fetch_and_store_attachment(
                 return Ok(None);
             };
             let secret = crate::db::contacts::outbound_secret(conn, &id)?;
-            Ok(Some((contact, secret)))
+            let answer_key = crate::db::contacts::inbound_secret_hash(conn, &id)?;
+            Ok(Some((contact, secret, answer_key)))
         })
         .await;
-    let (host, host_secret) = match host {
-        Ok(Some((c, Some(secret)))) if c.status == "accepted" => (c, secret),
-        Ok(Some((c, _))) => {
+    let (host, host_secret, answer_key) = match host {
+        Ok(Some((c, Some(secret), answer_key))) if c.status == "accepted" => {
+            (c, secret, answer_key)
+        }
+        Ok(Some((c, _, _))) => {
             tracing::warn!(
                 target: "kronn::invariant",
                 host = %c.pseudo, status = %c.status, file_id = %file_id,
@@ -475,8 +638,8 @@ pub async fn fetch_and_store_attachment(
         }
     };
 
-    // Our own code names us and the host's secret authenticates the fetch
-    // (same trust model as claim-by-token).
+    // Our own code names us and a proof made with the host's secret
+    // authenticates the fetch (same trust model as claim-by-token).
     let our_code = {
         let cfg = state.config.read().await;
         crate::api::contacts::build_invite_code(&cfg.server).await
@@ -495,10 +658,20 @@ pub async fn fetch_and_store_attachment(
         return;
     };
     let url = format!("{base}/api/disc/fetch-file");
+    // KT-2369 — a proof over this fetch, never the secret itself.
+    // The body of `disc_invite::FetchFileRequest`, which lives a crate above.
+    let (at_ms, nonce, proof) = crate::core::peer_links::sign_request(
+        &host_secret,
+        crate::core::peer_links::FETCH_FILE_ROUTE,
+        &our_code,
+        file_id,
+    );
     let body = serde_json::json!({
         "file_id": file_id,
         "from_invite_code": our_code,
-        "secret": host_secret,
+        "at_ms": at_ms,
+        "nonce": nonce,
+        "proof": proof,
     });
     let Ok(url) = reqwest::Url::parse(&url) else {
         return;
@@ -514,10 +687,9 @@ pub async fn fetch_and_store_attachment(
         Ok(v) => v,
         Err(_) => return,
     };
-    let data_b64 = parsed
-        .get("data")
-        .and_then(|d| d.get("data_base64"))
-        .and_then(|s| s.as_str());
+    let data = parsed.get("data");
+    let field = |name: &str| data.and_then(|d| d.get(name)).and_then(|v| v.as_str());
+    let data_b64 = field("data_base64");
     let Some(data_b64) = data_b64 else {
         tracing::warn!("F8: host did not return bytes for {file_id}");
         return;
@@ -540,6 +712,32 @@ pub async fn fetch_and_store_attachment(
         tracing::warn!(
             "F8: decoded {} bytes for {file_id} exceeds cap {cap} (announced {size}) — dropping",
             bytes.len()
+        );
+        return;
+    }
+    // KT-2369 — the bytes count only with the host's proof over this answer:
+    // a process at the host's address that does not hold the pairing cannot
+    // put a file into the discussion.
+    let found = data
+        .and_then(|d| d.get("found"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let digest = crate::core::peer_links::file_answer_digest(
+        found,
+        field("filename"),
+        field("mime_type"),
+        Some(&bytes),
+    );
+    if !crate::core::peer_links::answer_holds(
+        answer_key.as_deref(),
+        crate::core::peer_links::FETCH_FILE_ROUTE,
+        &nonce,
+        &digest,
+        field("proof").unwrap_or(""),
+    ) {
+        tracing::warn!(
+            "F8: the answer at {}'s address for {file_id} carries no valid proof — nothing stored",
+            host.pseudo
         );
         return;
     }
@@ -977,8 +1175,19 @@ mod transfer_cap_tests {
         fetch("c-paired").await;
         let hits = hits.lock().unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0]["secret"], secret.as_str());
+        assert!(
+            hits[0].get("secret").is_none(),
+            "the secret crossed the wire"
+        );
         assert_eq!(hits[0]["file_id"], "f-1");
-        assert_ne!(hits[0]["from_invite_code"], hits[0]["secret"]);
+        let expected = crate::core::peer_links::request_proof(
+            &crate::db::contacts::hash_secret(&secret),
+            crate::core::peer_links::FETCH_FILE_ROUTE,
+            hits[0]["from_invite_code"].as_str().unwrap(),
+            "f-1",
+            hits[0]["nonce"].as_str().unwrap(),
+            hits[0]["at_ms"].as_i64().unwrap(),
+        );
+        assert_eq!(hits[0]["proof"], expected.as_str());
     }
 }

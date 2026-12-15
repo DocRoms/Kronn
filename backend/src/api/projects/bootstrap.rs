@@ -24,81 +24,196 @@ use super::{
 
 /// POST /api/projects/bootstrap
 /// Create a new project from scratch: create dir, git init, install template, create bootstrap discussion.
+/// Linking existing plugins hands their credentials to the new project: it asks
+/// for the strong confirmation once one is enrolled (KT-2342).
 pub async fn bootstrap(
     State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    strong: crate::api::strong_confirm::Strong,
     Json(req): Json<BootstrapProjectRequest>,
 ) -> Response {
+    // A bridge token never reached this route, code or not (KT-1026).
+    if bridge.is_some() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::Validation,
+                "this route is not available to a Kronn-launched agent's bridge token",
+            )),
+        )
+            .into_response();
+    }
     let mut detected = crate::agents::detect_all_cached(false).await;
     crate::agents::apply_configured_status(&mut detected, &*state.config.read().await);
-    bootstrap_as(state, req, Uuid::new_v4().to_string(), &detected)
-        .await
-        .into_response()
+    match bootstrap_as(state, req, Uuid::new_v4().to_string(), &detected, &strong).await {
+        Ok(answer) => answer.into_response(),
+        Err(refused) => refused,
+    }
 }
 
 /// Why `agent` cannot run a bootstrap, mirroring the form's `canAudit`: an
 /// audit-capable type that is installed (or reachable), enabled and signed in.
 pub fn bootstrap_agent_refusal(agent: &AgentType, detected: &[AgentDetection]) -> Option<String> {
+    agent_refusal(agent, detected).map(|(_, english)| english)
+}
+
+/// [`bootstrap_agent_refusal`] with the code the interface words (KT-2340).
+fn agent_refusal(agent: &AgentType, detected: &[AgentDetection]) -> Option<(ApiErrorCode, String)> {
     if !crate::api::audit::agent_can_audit(agent) {
-        return Some(format!(
-            "{agent:?} cannot run a bootstrap: it has no file tools Kronn can scope to the new project."
+        return Some((
+            ApiErrorCode::BootstrapAgentCannotAudit,
+            format!(
+                "{agent:?} cannot run a bootstrap: it has no file tools Kronn can scope to the new project."
+            ),
         ));
     }
     let Some(detection) = detected.iter().find(|d| &d.agent_type == agent) else {
-        return Some(format!("{agent:?} is not available on this host."));
+        return Some((
+            ApiErrorCode::BootstrapAgentUnavailable,
+            format!("{agent:?} is not available on this host."),
+        ));
     };
     if !(detection.installed || detection.runtime_available) {
-        return Some(format!("{agent:?} is not installed."));
+        return Some((
+            ApiErrorCode::BootstrapAgentNotInstalled,
+            format!("{agent:?} is not installed."),
+        ));
     }
     if !detection.enabled {
-        return Some(format!(
-            "{agent:?} is disabled. Enable it in Settings › Agents and models or choose another agent."
+        return Some((
+            ApiErrorCode::BootstrapAgentDisabled,
+            format!(
+                "{agent:?} is disabled. Enable it in Settings › Agents and models or choose another agent."
+            ),
         ));
     }
     if detection.auth_ready == Some(false) {
         if detection.auth_reason.as_deref() == Some(crate::agents::AUTH_REASON_API_KEY_MISSING) {
-            return Some(format!(
-                "{agent:?} has no API key. Add it to its connection in Settings › Agents and models or choose another agent."
+            return Some((
+                ApiErrorCode::BootstrapAgentNoApiKey,
+                format!(
+                    "{agent:?} has no API key. Add it to its connection in Settings › Agents and models or choose another agent."
+                ),
             ));
         }
-        return Some(format!(
-            "{agent:?} is not signed in. Finish its setup in Settings › Agents and models or choose another agent."
+        return Some((
+            ApiErrorCode::BootstrapAgentNotSignedIn,
+            format!(
+                "{agent:?} is not signed in. Finish its setup in Settings › Agents and models or choose another agent."
+            ),
         ));
     }
     None
 }
 
+/// A coded refusal of the create path and the values its sentence names.
+fn refused<T: serde::Serialize>(
+    code: ApiErrorCode,
+    message: impl Into<String>,
+    params: &[(&str, &str)],
+) -> Json<ApiResponse<T>> {
+    Json(
+        ApiResponse::err_coded(code, message).with_error_params(
+            params
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+        ),
+    )
+}
+
+/// Why the project's folder could not be set up.
+enum SetupRefusal {
+    ParentMissing(String),
+    FolderExists(String),
+    Failed(String),
+}
+
+impl From<String> for SetupRefusal {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
 /// `bootstrap` under a caller-chosen project id and agent detection, so a test
 /// can hold that project's audit lease or stand in for the host's agents.
+#[allow(clippy::result_large_err)] // the refusal is the response, as `Strong::require` returns it
 pub async fn bootstrap_as(
     state: AppState,
     req: BootstrapProjectRequest,
     project_id: String,
     detected: &[AgentDetection],
-) -> (StatusCode, Json<ApiResponse<BootstrapProjectResponse>>) {
+    strong: &crate::api::strong_confirm::Strong,
+) -> Result<(StatusCode, Json<ApiResponse<BootstrapProjectResponse>>), Response> {
     // 1. Determine parent directory: use the common parent of existing projects,
     // or fall back to KRONN_REPOS_DIR env var, or first scan path.
     // We need a writable directory — KRONN_HOST_HOME is mounted read-only.
     let parent_dir = match determine_parent_dir(&state).await {
         Ok(d) => d,
-        Err(e) => return (StatusCode::OK, Json(ApiResponse::err(e))),
+        Err(e) => {
+            return Ok((
+                StatusCode::OK,
+                refused(ApiErrorCode::ProjectNoParent, e, &[]),
+            ));
+        }
     };
     if req.name.trim().is_empty() {
-        return (
+        return Ok((
             StatusCode::OK,
-            Json(ApiResponse::err("Project name is required")),
-        );
+            refused(
+                ApiErrorCode::ProjectNameRequired,
+                "Project name is required",
+                &[],
+            ),
+        ));
     }
     // API clients bypass the form's agent list: refuse an agent that cannot run.
-    if let Some(refusal) = bootstrap_agent_refusal(&req.agent, detected) {
-        return (
+    if let Some((code, refusal)) = agent_refusal(&req.agent, detected) {
+        let label = runner::agent_settings_label(&req.agent);
+        return Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
-            Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal)),
-        );
+            refused(code, refusal, &[("agent", label)]),
+        ));
     }
-    (
+    // KT-2342: asked once the plugins are known to exist, before any directory
+    // or row is written.
+    if !req.mcp_config_ids.is_empty() {
+        let ids = req.mcp_config_ids.clone();
+        let missing = state
+            .db
+            .with_read_conn(move |conn| {
+                for id in &ids {
+                    if crate::db::mcps::get_config(conn, id)?.is_none() {
+                        return Ok(Some(id.clone()));
+                    }
+                }
+                Ok(None)
+            })
+            .await;
+        match missing {
+            Ok(None) => strong.require(&state).await?,
+            Ok(Some(id)) => {
+                return Ok((
+                    StatusCode::OK,
+                    refused(
+                        ApiErrorCode::NotFound,
+                        format!("Plugin `{id}` not found"),
+                        &[],
+                    ),
+                ))
+            }
+            Err(e) => {
+                return Ok((
+                    StatusCode::OK,
+                    refused(ApiErrorCode::Internal, format!("DB error: {e}"), &[]),
+                ))
+            }
+        }
+    }
+    Ok((
         StatusCode::OK,
         bootstrap_in(state, req, project_id, parent_dir).await,
-    )
+    ))
 }
 
 async fn bootstrap_in(
@@ -109,22 +224,24 @@ async fn bootstrap_in(
 ) -> Json<ApiResponse<BootstrapProjectResponse>> {
     let project_name = req.name.trim().to_string();
     if project_name.is_empty() {
-        return Json(ApiResponse::err("Project name is required"));
+        return refused(
+            ApiErrorCode::ProjectNameRequired,
+            "Project name is required",
+            &[],
+        );
     }
 
     // Sanitize name for directory (kebab-case)
-    let dir_name: String = project_name
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '-' })
-        .collect::<String>()
-        .trim_matches('-')
-        .to_string();
+    let dir_name = super::project_dir_name(&project_name);
     if dir_name.is_empty() {
-        return Json(ApiResponse::err("Invalid project name"));
+        return refused(
+            ApiErrorCode::ProjectNameInvalid,
+            "Invalid project name",
+            &[],
+        );
     }
 
-    let project_path_str = format!("{}/{}", parent_dir.trim_end_matches('/'), dir_name);
+    let project_path_str = super::project_folder(&parent_dir, &dir_name);
     let description = req.description.clone();
     let agent_type = req.agent;
     let configured_adapter = crate::core::root_agent_files::adapter_for_agent_type(&agent_type);
@@ -132,7 +249,13 @@ async fn bootstrap_in(
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project_id).await {
             Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => {
+                return refused(
+                    ApiErrorCode::ProjectCreateFailed,
+                    &error,
+                    &[("detail", &error)],
+                )
+            }
         };
 
     // 2. Create directory + git init on blocking thread
@@ -140,20 +263,18 @@ async fn bootstrap_in(
         .blocking({
             let parent = parent_dir.clone();
             let dirname = dir_name.clone();
-            move || -> Result<(), String> {
+            move || -> Result<(), SetupRefusal> {
                 // Resolve the parent dir (which exists) then append the new dir name
                 let parent_resolved = scanner::resolve_host_path(&parent);
                 if !parent_resolved.exists() {
-                    return Err(format!(
-                        "Parent directory not found: {}",
-                        parent_resolved.display()
+                    return Err(SetupRefusal::ParentMissing(
+                        parent_resolved.display().to_string(),
                     ));
                 }
                 let project_path = parent_resolved.join(&dirname);
                 if project_path.exists() {
-                    return Err(format!(
-                        "Directory already exists: {}",
-                        project_path.display()
+                    return Err(SetupRefusal::FolderExists(
+                        project_path.display().to_string(),
                     ));
                 }
                 std::fs::create_dir_all(&project_path)
@@ -168,7 +289,7 @@ async fn bootstrap_in(
                     .status()
                     .map_err(|e| format!("git init failed: {}", e))?;
                 if !status.success() {
-                    return Err("git init failed".into());
+                    return Err(SetupRefusal::Failed("git init failed".into()));
                 }
 
                 // Install template — fresh projects get the modern `docs/`
@@ -241,10 +362,31 @@ async fn bootstrap_in(
             }
         })
         .await
-        .unwrap_or_else(|e| Err(format!("Task failed: {}", e)));
+        .unwrap_or_else(|e| Err(SetupRefusal::Failed(format!("Task failed: {}", e))));
 
-    if let Err(e) = setup_result {
-        return Json(ApiResponse::err(e));
+    match setup_result {
+        Ok(()) => {}
+        Err(SetupRefusal::ParentMissing(folder)) => {
+            return refused(
+                ApiErrorCode::ProjectParentMissing,
+                format!("Parent directory not found: {folder}"),
+                &[("folder", &folder)],
+            )
+        }
+        Err(SetupRefusal::FolderExists(folder)) => {
+            return refused(
+                ApiErrorCode::ProjectFolderExists,
+                format!("Directory already exists: {folder}"),
+                &[("folder", &folder)],
+            )
+        }
+        Err(SetupRefusal::Failed(error)) => {
+            return refused(
+                ApiErrorCode::ProjectCreateFailed,
+                &error,
+                &[("detail", &error)],
+            )
+        }
     }
 
     // 3. Create project in DB
@@ -291,7 +433,12 @@ async fn bootstrap_in(
         })
         .await
     {
-        return Json(ApiResponse::err(format!("DB error: {}", e)));
+        let error = format!("DB error: {e}");
+        return refused(
+            ApiErrorCode::ProjectCreateFailed,
+            &error,
+            &[("detail", &error)],
+        );
     }
     // KT-1751: the project owns its tree from now on.
     crate::core::task_worker_lane_settings::register_project(std::path::Path::new(&project.path));
@@ -417,10 +564,12 @@ async fn bootstrap_in(
         })
         .await
     {
-        return Json(ApiResponse::err(format!(
-            "Failed to create discussion: {}",
-            e
-        )));
+        let error = format!("Failed to create discussion: {e}");
+        return refused(
+            ApiErrorCode::ProjectCreateFailed,
+            &error,
+            &[("detail", &error)],
+        );
     }
 
     Json(ApiResponse::ok(BootstrapProjectResponse {
@@ -777,7 +926,8 @@ mod discussion_target_tests {
     async fn bootstrap_discussion(tier: Option<ModelTier>, skill_ids: Vec<String>) -> Discussion {
         let state = state();
         let root = tempfile::tempdir().unwrap();
-        let path = root.path().to_string_lossy().into_owned();
+        // KT-2385 — the new project goes beside this one, so both stay in `root`.
+        let path = root.path().join("seeded").to_string_lossy().into_owned();
         state
             .db
             .with_conn(move |conn| {
@@ -804,8 +954,10 @@ mod discussion_target_tests {
             request,
             "boot-1".into(),
             &[usable_for_tests(AgentType::Codex)],
+            &crate::api::strong_confirm::Strong::without_proof("POST", "/api/projects/bootstrap"),
         )
         .await
+        .expect("no plugin to link, no proof asked")
         .1
          .0;
         assert!(response.success, "{response:?}");
@@ -874,6 +1026,205 @@ mod discussion_target_tests {
         .contains("has no API key"));
     }
 
+    /// KT-2340 — the refusals the create form can meet carry a code and the
+    /// values its sentence names, so the interface words them itself.
+    #[tokio::test]
+    async fn a_refused_project_name_or_folder_carries_a_code() {
+        let state = state();
+        let root = tempfile::tempdir().unwrap();
+        state.config.write().await.scan.paths = vec![root.path().to_string_lossy().into_owned()];
+        std::fs::create_dir(root.path().join("news-site")).unwrap();
+        let usable = [usable_for_tests(AgentType::Codex)];
+        for (name, code) in [
+            ("   ", "project_name_required"),
+            ("!!! ???", "project_name_invalid"),
+            ("News Site", "project_folder_exists"),
+        ] {
+            let request = BootstrapProjectRequest {
+                name: name.into(),
+                description: "d".into(),
+                agent: AgentType::Codex,
+                mcp_config_ids: vec![],
+                skill_ids: vec![],
+                tier: None,
+            };
+            let (_, response) = bootstrap_as(
+                state.clone(),
+                request,
+                format!("boot-{code}"),
+                &usable,
+                &crate::api::strong_confirm::Strong::without_proof(
+                    "POST",
+                    "/api/projects/bootstrap",
+                ),
+            )
+            .await
+            .expect("no plugin to link");
+            let response = response.0;
+            assert!(!response.success);
+            assert_eq!(
+                response.error_code.as_deref(),
+                Some(code),
+                "{name}: {:?}",
+                response.error
+            );
+            if code == "project_folder_exists" {
+                assert!(response.error_params["folder"].ends_with("news-site"));
+            }
+        }
+    }
+
+    /// KT-2340 — every refusal of the create path carries a code: a plain
+    /// `ApiResponse::err` would reach the interface in English.
+    #[test]
+    fn every_create_refusal_carries_a_code() {
+        let source = include_str!("bootstrap.rs");
+        let (code, _) = source
+            .split_once("#[cfg(all(test")
+            .expect("the tests module");
+        let uncoded = concat!("ApiResponse::", "err(");
+        assert!(
+            !code.contains(uncoded),
+            "a refusal without a code: use `refused` with an ApiErrorCode"
+        );
+    }
+
+    /// KT-2340 — the API's refusals without a code, per file; the count may
+    /// only go down. Coding them all is a follow-up.
+    const UNCODED_BASELINE: &str = include_str!("../uncoded_refusals.txt");
+
+    /// The uncoded refusals in `source` (`err`, never `err_coded`), with or
+    /// without a turbofish.
+    fn uncoded_calls(source: &str) -> usize {
+        let head = concat!("ApiResponse", "::");
+        source
+            .match_indices(head)
+            .filter(|(at, _)| {
+                let rest = &source[at + head.len()..];
+                let rest = match rest.strip_prefix('<') {
+                    Some(generic) => {
+                        let mut depth = 1usize;
+                        let Some(end) = generic.char_indices().find_map(|(i, c)| {
+                            match c {
+                                '<' => depth += 1,
+                                '>' => depth -= 1,
+                                _ => {}
+                            }
+                            (depth == 0).then_some(i)
+                        }) else {
+                            return false;
+                        };
+                        match generic[end + 1..].strip_prefix("::") {
+                            Some(after) => after,
+                            None => return false,
+                        }
+                    }
+                    None => rest,
+                };
+                rest.starts_with("err(")
+            })
+            .count()
+    }
+
+    /// The uncoded calls of each `.rs` file under `dir`, by path relative to it.
+    fn uncoded_by_file(dir: &std::path::Path) -> std::collections::BTreeMap<String, usize> {
+        fn walk(
+            root: &std::path::Path,
+            dir: &std::path::Path,
+            found: &mut std::collections::BTreeMap<String, usize>,
+        ) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(root, &path, found);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let count = uncoded_calls(&std::fs::read_to_string(&path).unwrap());
+                    if count > 0 {
+                        let relative = path.strip_prefix(root).unwrap().to_string_lossy();
+                        found.insert(relative.replace('\\', "/"), count);
+                    }
+                }
+            }
+        }
+        let mut found = std::collections::BTreeMap::new();
+        walk(dir, dir, &mut found);
+        found
+    }
+
+    /// What breaks the ratchet: a file above its baseline, or below it
+    /// without the baseline lowered.
+    fn ratchet_breaks(
+        found: &std::collections::BTreeMap<String, usize>,
+        baseline: &str,
+    ) -> Vec<String> {
+        let allowed: std::collections::BTreeMap<&str, usize> = baseline
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+            .map(|line| {
+                let (file, count) = line.rsplit_once(' ').expect("`<file> <count>`");
+                (file, count.parse().expect("a count"))
+            })
+            .collect();
+        let mut breaks = Vec::new();
+        for (file, &count) in found {
+            let allowed = allowed.get(file.as_str()).copied().unwrap_or(0);
+            if count > allowed {
+                breaks.push(format!(
+                    "{file}: {count} refusals without a code, {allowed} allowed: give the new \
+                     one an ApiErrorCode (ApiResponse::err_coded)"
+                ));
+            }
+        }
+        for (file, &allowed) in &allowed {
+            let count = found.get(*file).copied().unwrap_or(0);
+            if count < allowed {
+                breaks.push(format!(
+                    "{file}: {count} refusals without a code, the baseline says {allowed}: \
+                     lower it in api/uncoded_refusals.txt"
+                ));
+            }
+        }
+        breaks
+    }
+
+    #[test]
+    fn the_api_refusals_without_a_code_only_go_down() {
+        let api = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .map(|dir| dir.join("src/api"))
+            .find(|dir| dir.join("uncoded_refusals.txt").is_file())
+            .expect("backend/src/api");
+        let breaks = ratchet_breaks(&uncoded_by_file(&api), UNCODED_BASELINE);
+        assert!(breaks.is_empty(), "{}", breaks.join("\n"));
+    }
+
+    /// The ratchet catches one more uncoded call, and a count that went down
+    /// without its baseline.
+    #[test]
+    fn the_ratchet_refuses_a_new_uncoded_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let call = concat!("ApiResponse", "::err(");
+        let turbofish = concat!("ApiResponse", "::<Vec<Workflow>>::err(");
+        std::fs::create_dir(dir.path().join("nested")).unwrap();
+        std::fs::write(
+            dir.path().join("a.rs"),
+            format!("{call}\"x\");\n{turbofish}\"y\");\nApiResponse::err_coded(code, \"z\");\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("nested/b.rs"), format!("{call}\"x\");\n")).unwrap();
+        let found = uncoded_by_file(dir.path());
+        assert_eq!(found["a.rs"], 2);
+        assert_eq!(found["nested/b.rs"], 1);
+
+        assert!(ratchet_breaks(&found, "a.rs 2\nnested/b.rs 1\n").is_empty());
+        let planted = ratchet_breaks(&found, "a.rs 1\nnested/b.rs 1\n");
+        assert_eq!(planted.len(), 1);
+        assert!(planted[0].starts_with("a.rs: 2 refusals without a code, 1 allowed"));
+        let unlowered = ratchet_breaks(&found, "a.rs 3\nnested/b.rs 1\ngone.rs 4\n");
+        assert_eq!(unlowered.len(), 2, "{unlowered:?}");
+        assert!(ratchet_breaks(&found, "a.rs 2\n")[0].starts_with("nested/b.rs: 1"));
+    }
+
     #[tokio::test]
     async fn bootstrap_with_an_unusable_agent_is_a_422_that_creates_nothing() {
         let state = state();
@@ -892,11 +1243,17 @@ mod discussion_target_tests {
             request,
             "boot-1".into(),
             &[usable_for_tests(AgentType::Vibe)],
+            &crate::api::strong_confirm::Strong::without_proof("POST", "/api/projects/bootstrap"),
         )
-        .await;
+        .await
+        .expect("no plugin to link, no proof asked");
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!response.0.success);
-        assert_eq!(response.0.error_code.as_deref(), Some("validation"));
+        assert_eq!(
+            response.0.error_code.as_deref(),
+            Some("bootstrap_agent_cannot_audit")
+        );
+        assert_eq!(response.0.error_params["agent"], "Vibe");
         assert!(!root.path().join("news-site").exists());
         let projects = state
             .db

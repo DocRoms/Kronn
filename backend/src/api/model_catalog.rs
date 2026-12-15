@@ -114,14 +114,16 @@ pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<ModelCatalo
             )))
         }
     };
+    let usable = crate::workflows::run_preflight::usable_agents(&state).await;
     let mut targets = Vec::new();
     for agent_type in snapshot_agents() {
         let runtime_target_id = store::agent_runtime_target_id(&agent_type);
         let target_label = format!("{agent_type:?}");
+        let start = crate::workflows::run_preflight::agent_start(&agent_type, &usable, &config);
         match model_catalog::build_view(&state.db, runtime_target_id, agent_type).await {
             Ok(mut view) => {
                 view.target_label = Some(target_label);
-                model_catalog::populate_tier_verdicts(&mut view, &config.agents.model_tiers);
+                model_catalog::populate_tier_verdicts(&mut view, &config.agents.model_tiers, start);
                 if let Err(error) =
                     model_catalog::populate_reference_alerts(&state.db, &config, &mut view).await
                 {
@@ -189,7 +191,10 @@ pub async fn refresh(
     match refresh {
         Ok(mut view) => {
             let config = state.config.read().await.clone();
-            model_catalog::populate_tier_verdicts(&mut view, &config.agents.model_tiers);
+            let usable = crate::workflows::run_preflight::usable_agents(&state).await;
+            let start =
+                crate::workflows::run_preflight::agent_start(&view.agent_type, &usable, &config);
+            model_catalog::populate_tier_verdicts(&mut view, &config.agents.model_tiers, start);
             if let Err(error) =
                 model_catalog::populate_reference_alerts(&state.db, &config, &mut view).await
             {

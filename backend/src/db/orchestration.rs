@@ -4780,6 +4780,18 @@ fn announce_integration_refusal(
     let redact = crate::core::redact::redact_stored_text;
     let (reason, fix) = (redact(reason), redact(fix));
     let (headline, body, next, highlight) = match (parked, lang) {
+        (TaskExecutionStatus::ChangesRequested, RoomLang::Fr) => (
+            "Conflit de fusion",
+            format!("L’intégration de **{title}** est suspendue. {reason}\n\nLe worker HTTP ne peut pas fusionner les branches. La branche cible est intacte et le worktree est conservé."),
+            "La nouvelle livraison devra être vérifiée.",
+            format!("{reference} nécessite un worker capable de résoudre le conflit Git."),
+        ),
+        (TaskExecutionStatus::ChangesRequested, RoomLang::En) => (
+            "Merge conflict",
+            format!("Integration of **{title}** is on hold. {reason}\n\nThe HTTP worker cannot merge branches. The target is unchanged and the worktree is preserved."),
+            "Review the new delivery before integration.",
+            format!("{reference} needs a worker able to resolve the Git conflict."),
+        ),
         (TaskExecutionStatus::Blocked, RoomLang::Fr) => (
             "Intégration suspendue",
             format!(
@@ -5060,6 +5072,12 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
     })
 }
 
+/// The answers to a Docker elevation card that open Docker: a widening, which
+/// asks for the strong confirmation when one is enrolled (KT-2332).
+pub fn docker_elevation_grants(choice: &str) -> bool {
+    choice == "discussion" || choice == "project"
+}
+
 /// Record a human's answer to a Docker elevation card (KT-1433): `project`
 /// opens Docker to the run's project (never narrowing a full access),
 /// `discussion` to the run's discussion only. Returns the execution to resume,
@@ -5076,7 +5094,7 @@ pub fn record_docker_elevation(
     let Some((exec_id, _occurrence)) = rest.rsplit_once(':') else {
         return Ok(None);
     };
-    if choice != "discussion" && choice != "project" {
+    if !docker_elevation_grants(choice) {
         return Ok(None);
     }
     // Kronn's own message, not an agent's look-alike.
@@ -6336,6 +6354,8 @@ pub struct IntegrationRework<'a> {
     pub exec_id: &'a str,
     /// The attempt the execution is on; the rework opens the next one.
     pub from_attempt: u32,
+    /// The current worker cannot run the Git commands required by a merge conflict.
+    pub needs_git_worker: bool,
     /// KT-2239 — the status the row must still be in, checked in the same
     /// transaction, so a hold a resume took meanwhile is never sent back mid-validation.
     pub from_status: Option<TaskExecutionStatus>,
@@ -6448,12 +6468,41 @@ pub fn commit_integration_rework(
         serde_json::json!({
             "reason": input.reason,
             "head_sha": input.head_sha,
+            "needs_git_worker": input.needs_git_worker,
             "from_attempt": input.from_attempt,
             "to_attempt": next_attempt,
             "principal_discussion_id": execution.parent_discussion_id,
             "principal_target": principal_target,
         }),
     )?;
+
+    if input.needs_git_worker {
+        // Leave the new attempt available for reassignment. Dispatching the same
+        // HTTP worker here consumes a turn without giving it a way to merge.
+        let fix = lang.pick(
+            "Réaffectez cette tâche à un worker disposant de Git avec `task_exec_reassign`.",
+            "Reassign this task to a worker with Git access using `task_exec_reassign`.",
+        );
+        record_execution_event(
+            &tx,
+            input.exec_id,
+            "integration_refused",
+            None,
+            None,
+            input.actor,
+            serde_json::json!({"reason":input.reason,"fix":fix,"parked":"ChangesRequested"}),
+        )?;
+        announce_integration_refusal(
+            &tx,
+            &execution,
+            TaskExecutionStatus::ChangesRequested,
+            input.reason,
+            fix,
+            Utc::now(),
+        )?;
+        tx.commit()?;
+        return Ok(IntegrationReworkOutcome::Reworked);
+    }
 
     // The failure, handed to the worker in its own room (the CLI worker reads this
     // very message as its instructions when it re-accepts).
@@ -10474,6 +10523,11 @@ pub fn reassign_execution_worker_keeping_origin(
         if execution.status.is_terminal() {
             bail!("a terminal execution cannot be reassigned");
         }
+        if crate::agents::runner::is_http_chat_agent(&selection.target.agent_type)
+            && awaiting_git_worker(conn, &execution)?
+        {
+            bail!("merge conflict requires a worker with Git shell access");
+        }
         // KT-1345 — a reassignment schedules another worker attempt: the campaign's token
         // budget stays authoritative over it.
         if let Some(stop) = execution_token_budget_stop(conn, exec_id)? {
@@ -10836,6 +10890,24 @@ pub fn cancel_execution_tree(
 
 // ─── Boot reconcile (persistence half; KT-322 wires the tree resume) ─────────
 
+/// A conflict hold belongs to one rework attempt. Reassignment to a shell
+/// worker releases the hold even if the server stops before its first turn.
+fn awaiting_git_worker(conn: &Connection, execution: &TaskExecution) -> Result<bool> {
+    if execution.status != TaskExecutionStatus::ChangesRequested
+        || execution.worker_target_kind != Some(MessageTargetKind::DiscussionAgent)
+    {
+        return Ok(false);
+    }
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_execution_events
+         WHERE task_execution_id = ?1 AND action = ?2
+           AND json_extract(changes_json, '$.to_attempt') = ?3
+           AND json_extract(changes_json, '$.needs_git_worker') = 1)",
+        params![execution.id, INTEGRATION_REWORKED, execution.attempt_no],
+        |row| row.get(0),
+    )?)
+}
+
 /// Non-terminal statuses — the set the boot reconcile flips to `Interrupted`.
 const NON_TERMINAL_STATUSES: &[&str] = &[
     "Pending",
@@ -10853,7 +10925,7 @@ const NON_TERMINAL_STATUSES: &[&str] = &[
 
 /// Flip every in-flight TaskExecution to `Interrupted` at boot, journaling each
 /// move and preserving its origin, returning the ids that moved. At boot there is
-/// no in-process driver, so every non-terminal (non-`Interrupted`) row is a zombie.
+/// no in-process driver. A merge waiting for a Git worker has no interrupted turn.
 ///
 /// Unlike a bulk UPDATE, this reconcile is **non-destructive and journaled**
 /// (DoD-3): each row is moved through the guarded `transition_execution`, so it
@@ -10904,6 +10976,9 @@ pub fn reconcile_stale_task_executions(conn: &Connection) -> Result<Vec<String>>
         let transitioned = in_savepoint(conn, |conn| {
             let execution = get_task_execution(conn, &id)?
                 .ok_or_else(|| anyhow::anyhow!("execution vanished during boot reconcile"))?;
+            if awaiting_git_worker(conn, &execution)? {
+                return Ok(false);
+            }
             if let (Some(child), Some(dispatch_id)) = (
                 execution.sub_discussion_id.as_deref(),
                 execution.dispatch_job_id.as_deref(),

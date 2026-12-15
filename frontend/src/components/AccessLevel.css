@@ -147,14 +147,51 @@
   padding-inline-start: var(--kr-space-5);
   display: flex;
   flex-direction: column;
-  gap: var(--kr-space-1);
+  gap: var(--kr-space-2);
   font-size: var(--kr-type-md);
   color: var(--kr-text-primary);
+}
+
+/* Each effect with its risk under it, smaller, and a badge while its gate
+   does not exist yet. */
+.access-raise-effect .ui-status-badge {
+  margin-inline-start: var(--kr-space-2);
+  vertical-align: middle;
+}
+
+.access-raise-risk {
+  display: block;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+/* KT-2314 — what stays reachable, what stays closed, what no level approves:
+   each folded under its title, so the dialog stays short at 400 px. */
+.access-raise-limits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+.access-raise-limit summary {
+  cursor: pointer;
+  color: var(--kr-text-primary);
+}
+
+.access-raise-limit ul {
+  margin: var(--kr-space-1) 0 0;
+  padding-inline-start: var(--kr-space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
 }
 
 /* The header chip: the level in force, a wide reach, the requests waiting. */
 .access-chip {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: var(--kr-space-1);
   padding: 0;
@@ -172,8 +209,8 @@
 
 /* A narrow screen keeps the shield and the requests in the header; the
    level stays in the button's name. */
-@media (width < 768px) {
-  .kr-header-line-end .access-chip-text {
+@container (width < 260px) {
+  .kr-header-line > .access-chip .access-chip-text {
     position: absolute;
     width: 1px;
     height: 1px;

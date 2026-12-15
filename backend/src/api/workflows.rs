@@ -653,6 +653,97 @@ pub fn validate_child_targets(
     Ok(())
 }
 
+/// KT-2339 — an enabled scheduled workflow whose SubWorkflow foreach can only
+/// fail: a run of its own gets no git worktree for the items file.
+fn foreach_worktree_refusal(wf: &Workflow) -> Option<ApiResponse<Workflow>> {
+    use crate::workflows::sub_workflow_step::{
+        foreach_check_applies, foreach_without_worktree, MissingWorktree,
+    };
+    if !wf.enabled || !foreach_check_applies(wf) {
+        return None;
+    }
+    let (step, missing) = foreach_without_worktree(wf)?;
+    let step = step.name.clone();
+    let (code, english) = match missing {
+        MissingWorktree::NotRequested => (
+            ApiErrorCode::SubWorkflowForeachNeedsWorktree,
+            format!(
+                "Step SubWorkflow « {step} » runs a foreach, which needs the workflow to run in \
+                 a git worktree: set `workspace_config.require_isolation: true`, or save the \
+                 workflow disabled."
+            ),
+        ),
+        MissingWorktree::NoProject => (
+            ApiErrorCode::SubWorkflowForeachNeedsProject,
+            format!(
+                "Step SubWorkflow « {step} » runs a foreach, which needs a git worktree, and this \
+                 workflow has no project to make one from: attach it to a project, or save it \
+                 disabled."
+            ),
+        ),
+    };
+    Some(
+        ApiResponse::err_coded(code, english).with_error_params(std::collections::BTreeMap::from(
+            [("step".to_string(), step)],
+        )),
+    )
+}
+
+/// KT-2339 — the refusal of a launch that could only fail at a SubWorkflow
+/// step, in the coded form; `has_project` once the run's project is resolved.
+pub fn config_launch_refusal(
+    wf: &Workflow,
+    has_project: bool,
+    lookup: &dyn Fn(&str) -> Option<Workflow>,
+) -> Option<String> {
+    use crate::models::launch_refusal::{
+        config_refusal_error, CHILD_DISABLED, FOREACH_NEEDS_PROJECT, FOREACH_NEEDS_WORKTREE,
+    };
+    use crate::workflows::sub_workflow_step::{
+        disabled_sub_workflow, foreach_without_worktree_in, MissingWorktree,
+    };
+    const LEAD: &str = "Workflow not launched, no run was created";
+    if let Some((step, missing)) = foreach_without_worktree_in(wf, has_project) {
+        let params = std::collections::BTreeMap::from([("step".to_string(), step.name.clone())]);
+        return Some(match missing {
+            MissingWorktree::NotRequested => config_refusal_error(
+                FOREACH_NEEDS_WORKTREE,
+                &params,
+                &format!(
+                    "{LEAD}: step SubWorkflow « {} » runs a foreach, which needs the workflow to \
+                     run in a git worktree: set `workspace_config.require_isolation: true`, then \
+                     launch it again.",
+                    step.name
+                ),
+            ),
+            MissingWorktree::NoProject => config_refusal_error(
+                FOREACH_NEEDS_PROJECT,
+                &params,
+                &format!(
+                    "{LEAD}: step SubWorkflow « {} » runs a foreach, which needs a git worktree, \
+                     and this run has no project to make one from: attach the workflow to a \
+                     project, or launch it from one.",
+                    step.name
+                ),
+            ),
+        });
+    }
+    let (step, child) = disabled_sub_workflow(wf, lookup)?;
+    Some(config_refusal_error(
+        CHILD_DISABLED,
+        &std::collections::BTreeMap::from([
+            ("step".to_string(), step.name.clone()),
+            ("child".to_string(), child.name.clone()),
+            ("child_id".to_string(), child.id.clone()),
+        ]),
+        &format!(
+            "{LEAD}: step « {} » runs the sub-workflow « {} », which is disabled: a human \
+             reviews and enables it in Kronn, then launches this one again.",
+            step.name, child.name
+        ),
+    ))
+}
+
 async fn validate_child_targets_db(
     state: &AppState,
     start_id: &str,
@@ -2250,10 +2341,10 @@ pub async fn list_with_visibility(
     state: &AppState,
     visibility: Option<crate::db::workflows::RunVisibility>,
 ) -> Json<ApiResponse<Vec<WorkflowSummary>>> {
-    // Read connection: a list must not queue behind a run writing its steps.
+    // Keep catalogue-wide approval checks off the WAL reader used by pages and run history.
     match state
         .db
-        .with_read_conn(move |conn| {
+        .with_dedicated_read_conn(move |conn| {
             let workflows = crate::db::workflows::list_workflows(conn)?;
             // Batch-load last runs and project names (avoids N+1 queries).
             // A bridge token's last run is one it may see.
@@ -2289,15 +2380,15 @@ pub async fn list_with_visibility(
             let summaries = workflows
                 .into_iter()
                 .map(|wf| {
-                    let (blocker_count, human_approval_count) = crate::workflows::readiness::counts(
-                        &crate::workflows::readiness::assess_full(
-                            &wf,
-                            &by_id,
-                            &quick_execs,
-                            decision_models.as_ref(),
-                            &mut approval,
-                        ),
+                    let readiness = crate::workflows::readiness::assess_full(
+                        &wf,
+                        &by_id,
+                        &quick_execs,
+                        decision_models.as_ref(),
+                        &mut approval,
                     );
+                    let (blocker_count, human_approval_count) =
+                        crate::workflows::readiness::counts(&readiness);
                     let last_run = last_runs.remove(&wf.id);
 
                     let project_name = wf
@@ -2330,6 +2421,7 @@ pub async fn list_with_visibility(
                         unsafe_step_count,
                         blocker_count: Some(blocker_count),
                         human_approval_count: Some(human_approval_count),
+                        disabled_child_count: Some(readiness.disabled_child_count),
                         enabled: wf.enabled,
                         pinned: wf.pinned,
                         last_run,
@@ -2393,12 +2485,12 @@ pub async fn readiness(
 /// The readiness of a saved workflow against every workflow it may call; a
 /// failed load is reported as such, never as ready.
 pub async fn workflow_readiness(state: &AppState, wf: &Workflow) -> WorkflowReadiness {
-    // The run's repository-approval gate reads the database, so the check
-    // runs on the same connection as the workflow list.
+    // Even a single workflow can reach the entire catalogue. Keep approval
+    // checks on the scan's own connection, as in list_with_visibility.
     let root = wf.clone();
     match state
         .db
-        .with_read_conn(move |conn| {
+        .with_dedicated_read_conn(move |conn| {
             let all = crate::db::workflows::list_workflows(conn)?;
             Ok(crate::workflows::readiness::assess_in_db(
                 conn,
@@ -3138,15 +3230,31 @@ pub async fn list_auto_disabled(
 pub fn approval_review(conn: &rusqlite::Connection) -> anyhow::Result<Vec<AutoDisabledWorkflow>> {
     let mut pending = crate::workflows::readiness::pending_approvals_by_workflow(conn)?;
     let mut items = crate::db::workflows::list_auto_disabled(conn)?;
+    let workflows = crate::db::workflows::list_workflows(conn)?;
+    let by_id: std::collections::HashMap<&str, &Workflow> =
+        workflows.iter().map(|wf| (wf.id.as_str(), wf)).collect();
+    let lookup = |id: &str| by_id.get(id).map(|wf| (*wf).clone());
     for item in &mut items {
         if let Some(found) = pending.remove(&item.id) {
             item.pending_lines = found.lines;
             item.unlisted_approvals = found.unlisted;
             item.sub_workflow_ids = found.subs;
         }
+        // KT-2339 — a paused schedule names the disabled child it stops on.
+        if item.reason == AutoDisableReason::RepeatedFailure {
+            item.disabled_sub_workflow = by_id.get(item.id.as_str()).and_then(|wf| {
+                let (step, child) =
+                    crate::workflows::sub_workflow_step::disabled_sub_workflow(wf, &lookup)?;
+                Some(crate::models::DisabledSubWorkflow {
+                    id: child.id,
+                    name: child.name,
+                    step: step.name.clone(),
+                })
+            });
+        }
     }
     let known: std::collections::HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
-    for wf in crate::db::workflows::list_workflows(conn)? {
+    for wf in workflows.iter().cloned() {
         if known.contains(&wf.id) {
             continue;
         }
@@ -3169,6 +3277,7 @@ pub fn approval_review(conn: &rusqlite::Connection) -> anyhow::Result<Vec<AutoDi
             pending_lines: found.lines,
             unlisted_approvals: found.unlisted,
             sub_workflow_ids: found.subs,
+            disabled_sub_workflow: None,
         });
     }
     Ok(items)
@@ -3205,10 +3314,15 @@ pub async fn reenable_as_human(
         match response.data {
             Some(workflow) if response.success => enabled.push(workflow),
             _ => {
-                return Json(ApiResponse::err(format!(
+                // The code and its values stay: the interface words the refusal.
+                let mut refused = ApiResponse::err(format!(
                     "Workflow {id} could not be enabled: {}",
                     response.error.unwrap_or_default()
-                )))
+                ))
+                .with_error_subject(id);
+                refused.error_code = response.error_code;
+                refused.error_params = response.error_params;
+                return Json(refused);
             }
         }
     }
@@ -3426,6 +3540,10 @@ pub const AGENT_RETENTION_REFUSAL: &str = "Run retention is a human decision: an
 pub const AGENT_ENABLE_REFUSAL: &str = "Enabling a workflow is a human decision: \
      ask the user to review it and click \"Enable\" in Kronn (Workflows). Workflows an agent \
      creates or edits stay disabled until then.";
+
+/// KT-2324 — the stable code a disabled workflow's launch refusal starts with:
+/// an action card words it in the UI language and offers the review.
+pub const WORKFLOW_DISABLED_CODE: &str = "workflow_disabled";
 
 pub async fn create_as(
     state: AppState,
@@ -3702,6 +3820,9 @@ async fn create_written(
         created_at: now,
         updated_at: now,
     };
+    if let Some(refusal) = foreach_worktree_refusal(&wf) {
+        return Json(refusal);
+    }
     if let Err(e) = validate_child_targets_db(&state, &wf.id, &wf).await {
         return Json(ApiResponse::err(e));
     }
@@ -4265,6 +4386,10 @@ pub async fn update_step_as(
 }
 
 #[cfg(all(test, feature = "full-tests"))]
+#[path = "workflow_run_output_tests.rs"]
+mod run_output_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
 #[path = "workflow_step_patch_tests.rs"]
 mod step_patch_tests;
 
@@ -4279,6 +4404,10 @@ mod connection_pair_tests;
 #[cfg(test)]
 #[path = "workflows_model_id_guard_tests.rs"]
 mod model_id_guard_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "workflow_agent_launch_tests.rs"]
+mod agent_launch_tests;
 
 async fn update_written(
     state: AppState,
@@ -4687,6 +4816,9 @@ async fn update_written(
     }
     if let Err(e) = validate_workspace_config(updated.workspace_config.as_ref()) {
         return Json(ApiResponse::err(e));
+    }
+    if let Some(refusal) = foreach_worktree_refusal(&updated) {
+        return Json(refusal);
     }
     if let Err(e) = validate_refs(
         &state,
@@ -6987,7 +7119,60 @@ pub type RunAdmission = Box<
 
 /// [`create_manual_run_with_id`] with an admission: when given, the check, the
 /// insert and the KT-1096 pin of that exact definition commit together (KT-1029).
+/// An agents refusal comes back as an English sentence (KT-2323).
 pub async fn create_manual_run_admitted(
+    state: &AppState,
+    workflow_id: &str,
+    provided_vars: std::collections::HashMap<String, String>,
+    initial_state: std::collections::HashMap<String, String>,
+    launch: crate::core::launch_context::LaunchContext,
+    run_id: String,
+    admission: Option<RunAdmission>,
+) -> Result<(Workflow, WorkflowRun), String> {
+    match create_manual_run_coded(
+        state,
+        workflow_id,
+        provided_vars,
+        initial_state,
+        launch,
+        run_id,
+        admission,
+    )
+    .await
+    {
+        Ok(created) => Ok(created),
+        Err(error) => Err(crate::workflows::run_preflight::readable_launch_refusal(
+            error,
+        )),
+    }
+}
+
+/// [`start_manual_run`] whose agents refusal stays coded: a launch card stores
+/// it, for the interface to word in its language (KT-2323).
+pub async fn start_manual_run_coded(
+    state: &AppState,
+    workflow_id: &str,
+    provided_vars: std::collections::HashMap<String, String>,
+    launch: crate::core::launch_context::LaunchContext,
+) -> Result<WorkflowRun, String> {
+    let (wf, run) = create_manual_run_coded(
+        state,
+        workflow_id,
+        provided_vars,
+        Default::default(),
+        launch,
+        Uuid::new_v4().to_string(),
+        None,
+    )
+    .await?;
+    spawn_manual_run(state, wf, run.clone(), None, false);
+    Ok(run)
+}
+
+/// [`create_manual_run_admitted`] whose agents refusal stays coded
+/// (`agents_unavailable:[…]`): for the interface's trigger, the MCP answer and
+/// the launch cards, which serve it with its code (KT-2323).
+pub async fn create_manual_run_coded(
     state: &AppState,
     workflow_id: &str,
     provided_vars: std::collections::HashMap<String, String>,
@@ -7005,7 +7190,10 @@ pub async fn create_manual_run_admitted(
         .map_err(|error| format!("DB error: {error}"))?
         .ok_or_else(|| "Workflow not found".to_string())?;
     if !wf.enabled {
-        return Err("Workflow is disabled — enable it before triggering".into());
+        return Err(format!(
+            "{WORKFLOW_DISABLED_CODE}: this workflow is disabled; a human reviews and enables it \
+             in Kronn before it runs"
+        ));
     }
     if let Some(refusal) = crate::workflows::decide_step::launch_refusal(
         &wf,
@@ -7038,12 +7226,31 @@ pub async fn create_manual_run_admitted(
             return Err("The project this workflow should run for no longer exists".into());
         }
     }
+    // KT-2339 — a launch is a run of its own: refused when it could only fail
+    // at a SubWorkflow step, read once its project is resolved.
+    let workflows = if wf
+        .steps
+        .iter()
+        .any(|step| step.step_type == StepType::SubWorkflow)
+    {
+        crate::workflows::schedule_pause::workflows_by_id(state)
+            .await
+            .map_err(|error| format!("DB error: {error}"))?
+    } else {
+        Default::default()
+    };
+    if let Some(refusal) = config_launch_refusal(&wf, wf.project_id.is_some(), &|id| {
+        workflows.get(id).cloned()
+    }) {
+        return Err(refusal);
+    }
     // KT-1025 — refused before any snapshot or run row exists.
     let step_agents = if launch.step_agents.is_empty() {
         Default::default()
     } else {
         admit_step_agents(state, &wf, &launch.step_agents).await?
     };
+    refuse_unavailable_agents(state, &wf, &step_agents, &run_id).await?;
     let (secret, retention_days) = {
         let config = state.config.read().await;
         let secret = config
@@ -7186,6 +7393,84 @@ pub async fn create_manual_run_admitted(
     Ok((wf, run))
 }
 
+/// KT-2323 — a manual launch whose Agent steps need an agent that is not
+/// installed or not enabled is refused before its run row exists, by the run
+/// preflight's own rule, in the coded form the interface translates.
+async fn refuse_unavailable_agents(
+    state: &AppState,
+    workflow: &Workflow,
+    step_agents: &crate::workflows::step_agents::ResolvedStepAgents,
+    run_id: &str,
+) -> Result<(), String> {
+    use crate::workflows::run_preflight;
+    let mut planned_workflow = workflow.clone();
+    crate::workflows::step_agents::apply(&mut planned_workflow, step_agents);
+    if crate::core::resource_refs::has_structured_references(&planned_workflow) {
+        let project_id = planned_workflow.project_id.clone();
+        let unresolved = planned_workflow.clone();
+        // A reference that does not resolve is the run's to report, as it runs.
+        match state
+            .db
+            .with_read_conn(move |conn| {
+                let mut resolved = unresolved;
+                crate::core::resource_refs::resolve_run_structured_references(
+                    conn,
+                    &mut resolved,
+                    project_id.as_deref(),
+                )?;
+                Ok(resolved)
+            })
+            .await
+        {
+            Ok(resolved) => planned_workflow = resolved,
+            Err(_) => return Ok(()),
+        }
+    }
+    let planned = run_preflight::planned_agent_steps_at(state, &planned_workflow, run_id, 0).await;
+    if planned.is_empty() {
+        return Ok(());
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let project_path = match planned_workflow.project_id.clone() {
+            Some(project_id) => state
+                .db
+                .with_read_conn(move |conn| crate::db::projects::get_project(conn, &project_id))
+                .await
+                .ok()
+                .flatten()
+                .map(|project| project.path)
+                .unwrap_or_default(),
+            None => String::new(),
+        };
+        let workspace_requested = crate::workflows::runner::workflow_requests_workspace(
+            planned_workflow.workspace_config.as_ref(),
+        );
+        if run_preflight::test_routed(&project_path, None, workspace_requested) {
+            return Ok(());
+        }
+    }
+    let usable = run_preflight::usable_agents(state).await;
+    let (agents_config, disabled) = {
+        let config = state.config.read().await;
+        (config.agents.clone(), config.disabled_agents.clone())
+    };
+    let missing: Vec<_> = planned
+        .iter()
+        .filter(|planned_step| planned_step.unloaded.is_none())
+        .filter_map(|planned_step| planned_step.unavailable_agent(&usable, &agents_config))
+        .map(|mut missing| {
+            missing.turned_off = disabled.contains(&missing.agent);
+            missing
+        })
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(run_preflight::agents_unavailable_error(&missing))
+    }
+}
+
 /// KT-1025 — a launcher's agent choices for `workflow`: each names an Agent
 /// step, and each chosen agent is installed, enabled and accepts the model.
 pub async fn admit_step_agents(
@@ -7314,6 +7599,8 @@ pub fn spawn_manual_run(
         let tokens = config.tokens.clone();
         let agents = config.agents.clone();
         drop(config);
+        // KT-2386 — the stream closes once the run is settled, so its last event reads it.
+        let open_until_settled = event_sender.clone();
         if let Err(error) = crate::workflows::runner::execute_run(
             state.clone(),
             &wf,
@@ -7328,6 +7615,7 @@ pub fn spawn_manual_run(
         {
             crate::workflows::runner::settle_errored_run(&state, &wf, &mut run, &error).await;
         }
+        drop(open_until_settled);
         if notify_on_failure {
             crate::core::run_notify::notify_if_failed(&state, &wf, &run).await;
         }
@@ -7350,28 +7638,32 @@ pub async fn trigger(
         })
         .unwrap_or_default();
     let (tx, rx) = tokio::sync::mpsc::channel::<crate::workflows::runner::RunEvent>(32);
-    let run = match start_manual_run(
+    // The interface reads an agents refusal's code (KT-2323): kept coded here.
+    let (wf, run) = match create_manual_run_coded(
         &state,
         &id,
         provided_vars,
         initial_state,
-        Some(tx),
         crate::core::launch_context::LaunchContext {
             requested_project_id,
             step_agents,
             ..Default::default()
         },
+        Uuid::new_v4().to_string(),
+        None,
     )
     .await
     {
-        Ok(run) => run,
-        Err(error) => return sse_error(error),
+        Ok(created) => created,
+        Err(error) => return sse_launch_refusal(error),
     };
+    spawn_manual_run(&state, wf, run.clone(), Some(tx), false);
 
     tracing::info!("Workflow run created: {} for workflow {}", run.id, id);
 
     // Stream events as SSE
-    run_event_sse(serde_json::json!({ "run_id": run.id }), rx)
+    let saved_run = (state.clone(), run.id.clone());
+    run_event_sse(serde_json::json!({ "run_id": run.id }), rx, Some(saved_run))
 }
 
 /// The SSE response of a workflow run (triggered or a single test step): a
@@ -7379,13 +7671,16 @@ pub async fn trigger(
 /// [`agent_run`](crate::core::sse_limits::agent_run) envelope. #234 — an Agent
 /// step on a cold local model is silent for minutes; the step's own stall and
 /// the run's guards decide when it is dead, not the transport.
-fn run_event_sse(
+/// KT-2386 — `saved_run` closes a stream its runner ended without a last word.
+pub fn run_event_sse(
     start: serde_json::Value,
     mut rx: tokio::sync::mpsc::Receiver<crate::workflows::runner::RunEvent>,
+    saved_run: Option<(AppState, String)>,
 ) -> Sse<SseStream> {
     let stream: SseStream = Box::pin(async_stream::try_stream! {
         yield Event::default().event("run_start").data(start.to_string());
 
+        let mut ended = false;
         // Forward events from the runner
         while let Some(evt) = rx.recv().await {
             match &evt {
@@ -7410,6 +7705,7 @@ fn run_event_sse(
                     yield Event::default().event("step_done").data(data.to_string());
                 }
                 crate::workflows::runner::RunEvent::RunDone { status } => {
+                    ended = true;
                     let data = serde_json::json!({ "status": status });
                     yield Event::default().event("run_done").data(data.to_string());
                 }
@@ -7418,14 +7714,73 @@ fn run_event_sse(
                     yield Event::default().event("guard_triggered").data(data.to_string());
                 }
                 crate::workflows::runner::RunEvent::RunError { error } => {
+                    ended = true;
                     let data = serde_json::json!({ "error": error });
                     yield Event::default().event("error").data(data.to_string());
                 }
             }
         }
+        // Cancelled before it started, a refused pin, an error or a panic: the
+        // runner sent no last event, so the run's saved state gives it.
+        if let (false, Some((state, run_id))) = (ended, saved_run) {
+            if let Some((event, data)) = closing_run_event(&state, &run_id).await {
+                yield Event::default().event(event).data(data.to_string());
+            }
+        }
     });
 
     Sse::new(crate::core::sse_limits::agent_run(stream))
+}
+
+/// The last event of a run stream its runner closed without one: a saved
+/// failure with its reason, any other saved end as `run_done`. None while the
+/// run is still saved as running: the client says Kronn keeps running it.
+async fn closing_run_event(
+    state: &AppState,
+    run_id: &str,
+) -> Option<(&'static str, serde_json::Value)> {
+    let id = run_id.to_string();
+    let run = state
+        .db
+        .with_conn(move |conn| crate::db::workflows::get_run(conn, &id))
+        .await
+        .ok()
+        .flatten()?;
+    match run.status {
+        RunStatus::Pending | RunStatus::Running => None,
+        RunStatus::Failed => {
+            let reason = run
+                .step_results
+                .iter()
+                .rev()
+                .find_map(|step| {
+                    step.terminal_stop
+                        .clone()
+                        .or_else(|| (step.status == RunStatus::Failed).then(|| step.output.clone()))
+                })
+                .filter(|reason| !reason.trim().is_empty())
+                .unwrap_or_else(|| "The run failed before its first step.".to_string());
+            Some(("error", serde_json::json!({ "error": reason })))
+        }
+        status => Some(("run_done", serde_json::json!({ "status": status }))),
+    }
+}
+
+/// A refused trigger: a configuration refusal carries its code and values
+/// beside its English sentence (KT-2339); any other error as it was.
+fn sse_launch_refusal(error: String) -> Sse<SseStream> {
+    let Some(refusal) = crate::models::launch_refusal::parse_config_refusal(&error) else {
+        return sse_error(error);
+    };
+    let data = serde_json::json!({
+        "error": refusal.sentence,
+        "error_code": refusal.code,
+        "error_params": refusal.params,
+    });
+    let stream: SseStream = Box::pin(futures::stream::once(async move {
+        Ok::<_, Infallible>(Event::default().event("error").data(data.to_string()))
+    }));
+    Sse::new(stream)
 }
 
 fn sse_error(msg: impl Into<String>) -> Sse<SseStream> {
@@ -7874,6 +8229,7 @@ pub async fn test_step(
     run_event_sse(
         serde_json::json!({ "run_id": "test", "test_mode": true }),
         rx,
+        None,
     )
 }
 
@@ -9045,12 +9401,7 @@ pub async fn get_run(
             // `workflow_run_get` reads this route too, polling it (KT-2285).
             // A first read of a 5 MB run masks for seconds: off the runtime.
             let masked = tokio::task::spawn_blocking(move || {
-                for step in &mut run.step_results {
-                    let masked = crate::core::stored_redaction::redact_memoized(&step.output);
-                    if let crate::core::stored_redaction::Masked::Changed(masked) = masked {
-                        step.output = masked.to_string();
-                    }
-                }
+                crate::workflows::run_effect::prepare_detail(&state, &mut run);
                 run
             })
             .await;
@@ -10159,7 +10510,7 @@ mod tests {
             tx.send(RunEvent::StepProgress { text }).await.unwrap();
         });
         let start = serde_json::json!({ "run_id": "r-1" });
-        let text = crate::core::sse_limits::sse_text(run_event_sse(start, rx)).await;
+        let text = crate::core::sse_limits::sse_text(run_event_sse(start, rx, None)).await;
         assert!(text.contains("event: run_start"), "{text}");
         assert!(text.contains("late answer"), "{text}");
         assert!(!text.contains("event: error"), "{text}");
@@ -11305,6 +11656,378 @@ mod tests {
             "exec_allowlist": ["bash", "terraform", "aws", "python3"], "steps": steps
         }))
         .unwrap()
+    }
+
+    async fn project_in(state: &AppState, id: &str) {
+        let project: crate::models::Project = serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "path": format!("/nonexistent/{id}"),
+            "repo_url": null, "token_override": null,
+            "ai_config": {"detected": false, "configs": []},
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        state
+            .db
+            .with_conn(move |conn| crate::db::projects::insert_project(conn, &project))
+            .await
+            .unwrap();
+    }
+
+    fn isolation() -> Option<WorkspaceConfig> {
+        Some(WorkspaceConfig {
+            hooks: Default::default(),
+            require_isolation: true,
+            main_tree_read_only: false,
+            base_ref: None,
+        })
+    }
+
+    async fn json_child(state: &AppState) -> String {
+        let Json(child) = create_as(
+            state.clone(),
+            exec_request(serde_json::json!([{
+                "name": "emit", "step_type": {"type": "JsonData"}, "json_data_payload": {"a": 1}
+            }])),
+            WorkflowWriter::Human,
+        )
+        .await;
+        child.data.expect("the child").id
+    }
+
+    /// A workflow whose one step runs `child`, for each item when `foreach`.
+    fn calling(child: &str, foreach: bool, trigger: serde_json::Value) -> CreateWorkflowRequest {
+        let mut step = serde_json::json!({
+            "name": "review_each", "step_type": {"type": "SubWorkflow"}, "sub_workflow_id": child,
+        });
+        if foreach {
+            step["sub_workflow_foreach_file"] = ".kronn/tasks.json".into();
+        }
+        let mut request = exec_request(serde_json::json!([step]));
+        request.trigger = serde_json::from_value(trigger).unwrap();
+        request
+    }
+
+    fn cron() -> serde_json::Value {
+        serde_json::json!({"type": "Cron", "schedule": "0 8 * * 1-5"})
+    }
+
+    /// KT-2339 — a SubWorkflow foreach in an enabled scheduled workflow that
+    /// does not run in a git worktree is refused at save, coded, naming the step.
+    #[tokio::test]
+    async fn a_foreach_without_a_worktree_is_refused_at_save() {
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let parent = |enabled: bool, isolated: bool| {
+            let mut request = calling(&child_id, true, cron());
+            request.project_id = Some("p1".into());
+            request.enabled = Some(enabled);
+            request.workspace_config = if isolated { isolation() } else { None };
+            request
+        };
+        let Json(refused) =
+            create_as(state.clone(), parent(true, false), WorkflowWriter::Human).await;
+        assert!(!refused.success);
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_worktree"),
+            "{:?}",
+            refused.error
+        );
+        assert_eq!(refused.error_params["step"], "review_each");
+        let Json(isolated) =
+            create_as(state.clone(), parent(true, true), WorkflowWriter::Human).await;
+        assert!(isolated.success, "{:?}", isolated.error);
+        // A draft may be saved off; turning it on is refused the same way.
+        let Json(draft) =
+            create_as(state.clone(), parent(false, false), WorkflowWriter::Human).await;
+        let draft = draft.data.expect("a disabled draft is saved");
+        let Json(enabled) = update_as(
+            state.clone(),
+            draft.id,
+            serde_json::from_value(serde_json::json!({ "enabled": true })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert_eq!(
+            enabled.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_worktree")
+        );
+        // S1 — a Manual workflow runs in a caller's worktree, or is refused at launch.
+        let mut manual = parent(true, false);
+        manual.trigger = WorkflowTrigger::Manual;
+        let Json(manual) = create_as(state, manual, WorkflowWriter::Human).await;
+        assert!(manual.success, "{:?}", manual.error);
+    }
+
+    /// S1 — a scheduled workflow another one also runs is still flagged at
+    /// save; « Require isolation » fixes it for both: its own runs get a
+    /// worktree, and as a sub-workflow it takes its caller's.
+    #[tokio::test]
+    async fn a_scheduled_foreach_called_by_an_isolated_parent_is_flagged_until_isolated() {
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let mut scheduled = calling(&child_id, true, cron());
+        scheduled.project_id = Some("p1".into());
+        scheduled.enabled = Some(false);
+        let Json(scheduled) = create_as(state.clone(), scheduled, WorkflowWriter::Human).await;
+        let scheduled = scheduled.data.expect("saved off");
+        let mut caller = calling(&scheduled.id, false, serde_json::json!({"type": "Manual"}));
+        caller.project_id = Some("p1".into());
+        caller.workspace_config = isolation();
+        let Json(caller) = create_as(state.clone(), caller, WorkflowWriter::Human).await;
+        assert!(caller.success, "{:?}", caller.error);
+
+        let Json(flagged) = update_as(
+            state.clone(),
+            scheduled.id.clone(),
+            serde_json::from_value(serde_json::json!({ "enabled": true })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert_eq!(
+            flagged.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_worktree"),
+            "called by an isolated workflow, its own runs still have no worktree"
+        );
+
+        let Json(fixed) = update_as(
+            state.clone(),
+            scheduled.id.clone(),
+            serde_json::from_value(serde_json::json!({
+                "enabled": true, "workspace_config": isolation(),
+            }))
+            .unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        let fixed = fixed.data.expect("isolated, it is saved on");
+        let workflows = crate::workflows::schedule_pause::workflows_by_id(&state)
+            .await
+            .unwrap();
+        let lookup = |id: &str| workflows.get(id).cloned();
+        assert_eq!(
+            crate::workflows::schedule_pause::static_cause(&fixed, &lookup),
+            None,
+            "never paused"
+        );
+        assert_eq!(
+            config_launch_refusal(&fixed, true, &lookup),
+            None,
+            "never refused"
+        );
+    }
+
+    /// S5 — a scheduled workflow with no project never gets a worktree: it
+    /// is flagged for its project, never for isolation.
+    #[tokio::test]
+    async fn a_project_less_scheduled_foreach_is_flagged_for_its_project() {
+        let state = agent_state();
+        let child_id = json_child(&state).await;
+        let mut request = calling(&child_id, true, cron());
+        request.workspace_config = isolation();
+        let Json(refused) = create_as(state.clone(), request, WorkflowWriter::Human).await;
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_project"),
+            "{:?}",
+            refused.error
+        );
+        assert!(refused.error.unwrap().contains("attach it to a project"));
+
+        let mut draft = calling(&child_id, true, cron());
+        draft.workspace_config = isolation();
+        draft.enabled = Some(false);
+        let Json(draft) = create_as(state.clone(), draft, WorkflowWriter::Human).await;
+        let draft = draft.data.expect("saved off");
+        assert_eq!(
+            crate::workflows::schedule_pause::static_cause(&draft, &|_| None),
+            Some(crate::workflows::schedule_pause::ConfigCause::SubWorkflowForeachNeedsProject)
+        );
+        let readiness = crate::workflows::readiness::assess(&draft, &Default::default());
+        let reasons: Vec<_> = readiness
+            .blockers
+            .iter()
+            .filter_map(|blocker| blocker.reason.as_deref())
+            .collect();
+        assert!(
+            reasons.contains(&"sub_workflow_foreach_needs_project"),
+            "{reasons:?}"
+        );
+        assert!(!reasons.contains(&"sub_workflow_foreach_needs_worktree"));
+    }
+
+    /// B2 — a launch refused on its configuration reaches the API with its
+    /// code and values, and its English sentence.
+    #[tokio::test]
+    async fn a_refused_launch_reaches_the_api_coded() {
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let mut foreach = calling(&child_id, true, serde_json::json!({"type": "Manual"}));
+        foreach.project_id = Some("p1".into());
+        let Json(foreach) = create_as(state.clone(), foreach, WorkflowWriter::Human).await;
+        let foreach = foreach.data.expect("a Manual foreach is saved");
+        let launch = |id: String| {
+            let state = state.clone();
+            async move {
+                create_manual_run_coded(
+                    &state,
+                    &id,
+                    Default::default(),
+                    Default::default(),
+                    Default::default(),
+                    Uuid::new_v4().to_string(),
+                    None,
+                )
+                .await
+                .map(|_| ())
+                .unwrap_err()
+            }
+        };
+        let refused: ApiResponse<()> =
+            crate::workflows::run_preflight::launch_refusal_response(launch(foreach.id).await);
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("sub_workflow_foreach_needs_worktree")
+        );
+        assert_eq!(refused.error_params["step"], "review_each");
+        let sentence = refused.error.unwrap();
+        assert!(sentence.starts_with("Workflow not launched"), "{sentence}");
+        assert!(!sentence.contains('{'), "no raw values: {sentence}");
+
+        // S2 — a disabled child refuses the launch, naming the step and the child.
+        let mut parent = calling(&child_id, false, serde_json::json!({"type": "Manual"}));
+        parent.project_id = Some("p1".into());
+        let Json(parent) = create_as(state.clone(), parent, WorkflowWriter::Human).await;
+        let parent = parent.data.expect("saved");
+        let Json(off) = update_as(
+            state.clone(),
+            child_id.clone(),
+            serde_json::from_value(serde_json::json!({ "enabled": false })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert!(off.success, "{:?}", off.error);
+        let error = launch(parent.id).await;
+        assert_eq!(
+            crate::workflows::run_preflight::readable_launch_refusal(error.clone())
+                .lines()
+                .count(),
+            1
+        );
+        let refused: ApiResponse<()> =
+            crate::workflows::run_preflight::launch_refusal_response(error);
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("sub_workflow_child_disabled")
+        );
+        assert_eq!(refused.error_params["step"], "review_each");
+        assert_eq!(refused.error_params["child"], "r6");
+        assert_eq!(refused.error_params["child_id"], child_id);
+    }
+
+    /// SHOULD-FIX 4 — a trigger refused on its configuration streams the
+    /// code and its values beside the English sentence, as the API does.
+    #[tokio::test]
+    async fn a_refused_trigger_streams_its_code_and_values() {
+        use axum::response::IntoResponse;
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let mut parent = calling(&child_id, false, serde_json::json!({"type": "Manual"}));
+        parent.project_id = Some("p1".into());
+        let Json(parent) = create_as(state.clone(), parent, WorkflowWriter::Human).await;
+        let parent = parent.data.expect("saved");
+        let Json(off) = update_as(
+            state.clone(),
+            child_id.clone(),
+            serde_json::from_value(serde_json::json!({ "enabled": false })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert!(off.success, "{:?}", off.error);
+
+        let response = trigger(State(state.clone()), Path(parent.id), None)
+            .await
+            .into_response();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.starts_with("event: error\n"), "{body}");
+        let data = body
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .expect("a data line");
+        let event: serde_json::Value = serde_json::from_str(data).unwrap();
+        assert_eq!(event["error_code"], "sub_workflow_child_disabled");
+        assert_eq!(event["error_params"]["step"], "review_each");
+        assert_eq!(event["error_params"]["child"], "r6");
+        assert_eq!(event["error_params"]["child_id"], child_id.as_str());
+        let sentence = event["error"].as_str().unwrap();
+        assert!(sentence.starts_with("Workflow not launched"), "{sentence}");
+    }
+
+    /// NIT — a disabled sub-workflow in the rollback chain: readiness, the
+    /// launch and the schedule read it alike, as they do a foreach there.
+    #[tokio::test]
+    async fn a_disabled_child_in_the_rollback_chain_is_one_rule() {
+        let state = agent_state();
+        project_in(&state, "p1").await;
+        let child_id = json_child(&state).await;
+        let mut request = calling(&child_id, false, cron());
+        request.project_id = Some("p1".into());
+        request.enabled = Some(false);
+        request.on_failure = std::mem::take(&mut request.steps);
+        request.steps = exec_request(serde_json::json!([{
+            "name": "emit", "step_type": {"type": "JsonData"}, "json_data_payload": {"a": 1}
+        }]))
+        .steps;
+        let Json(saved) = create_as(state.clone(), request, WorkflowWriter::Human).await;
+        let parent = saved.data.expect("saved off");
+        let Json(off) = update_as(
+            state.clone(),
+            child_id.clone(),
+            serde_json::from_value(serde_json::json!({ "enabled": false })).unwrap(),
+            WorkflowWriter::Human,
+        )
+        .await;
+        assert!(off.success, "{:?}", off.error);
+
+        let workflows = crate::workflows::schedule_pause::workflows_by_id(&state)
+            .await
+            .unwrap();
+        let lookup = |id: &str| workflows.get(id).cloned();
+        let readiness = crate::workflows::readiness::assess(&parent, &workflows);
+        let flagged: Vec<_> = readiness
+            .blockers
+            .iter()
+            .filter(|b| b.reason.as_deref() == Some("sub_workflow_child_disabled"))
+            .map(|b| (b.step.clone(), b.on_failure))
+            .collect();
+        assert_eq!(flagged, vec![(Some("review_each".to_string()), true)]);
+        // Only the recovery after a failure runs it: a run without a failure never stops there.
+        let said = readiness
+            .blockers
+            .iter()
+            .find(|b| b.reason.as_deref() == Some("sub_workflow_child_disabled"))
+            .map(|b| b.message.clone())
+            .unwrap_or_default();
+        assert!(
+            said.contains("recovery after a failure stops there"),
+            "{said}"
+        );
+        assert!(!said.contains("every run"), "{said}");
+        assert_eq!(
+            crate::workflows::schedule_pause::static_cause(&parent, &lookup),
+            Some(crate::workflows::schedule_pause::ConfigCause::SubWorkflowChildDisabled)
+        );
+        let refusal = config_launch_refusal(&parent, true, &lookup).expect("refused");
+        let refusal = crate::models::launch_refusal::parse_config_refusal(&refusal).unwrap();
+        assert_eq!(refusal.code, "sub_workflow_child_disabled");
+        assert_eq!(refusal.params["step"], "review_each");
     }
 
     /// R6-01: a `KRONN:WORKFLOW_READY` proposal accepted by a click is an
@@ -13022,6 +13745,8 @@ mod tests {
         let state = agent_state();
         let mut wf = mk_workflow_for_export("history");
         wf.project_id = None;
+        // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+        state.declare_installed(&[AgentType::ClaudeCode]);
         let insert = wf.clone();
         state
             .db
@@ -13065,6 +13790,8 @@ mod tests {
         let state = agent_state();
         let mut wf = mk_workflow_for_export("json-history");
         wf.project_id = None;
+        // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+        state.declare_installed(&[AgentType::ClaudeCode]);
         let insert = wf.clone();
         state
             .db
@@ -13115,6 +13842,8 @@ mod tests {
         let state = agent_state();
         let mut wf = mk_workflow_for_export("json-url-history");
         wf.project_id = None;
+        // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+        state.declare_installed(&[AgentType::ClaudeCode]);
         let insert = wf.clone();
         state
             .db
@@ -13162,6 +13891,8 @@ mod tests {
     async fn polled_run(state: &AppState, outputs: &[String]) -> (String, WorkflowRun) {
         let mut wf = mk_workflow_for_export("polled");
         wf.project_id = None;
+        // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+        state.declare_installed(&[AgentType::ClaudeCode]);
         let insert = wf.clone();
         state
             .db

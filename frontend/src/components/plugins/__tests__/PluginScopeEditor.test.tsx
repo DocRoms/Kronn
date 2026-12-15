@@ -85,4 +85,30 @@ describe('PluginScopeEditor', () => {
     fireEvent.click(toggle);
     expect(onSetHostSync).toHaveBeenCalledWith('None');
   });
+
+  it('says before the click that unticking an existing plugin removes it from the CLI files (KT-2333)', () => {
+    const { t } = { t: (key: string) => key };
+    const view = (hostSync: HostSyncMode, warn?: boolean) => (
+      <I18nProvider>
+        <PluginScopeEditor
+          t={t}
+          projects={[]}
+          isGlobal={false}
+          projectIds={[]}
+          onToggleGlobal={() => undefined}
+          onToggleProject={() => undefined}
+          supportsHostSync
+          hostSync={hostSync}
+          onSetHostSync={() => undefined}
+          warnHostSyncRemoval={warn}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(view('GlobalOnly', true));
+    expect(screen.getByTestId('mcp-scope-host-sync-removal')).toHaveTextContent('mcp.hostSync.removeWarning');
+    rerender(view('None', true));
+    expect(screen.queryByTestId('mcp-scope-host-sync-removal')).toBeNull();
+    rerender(view('MirrorAll'));
+    expect(screen.queryByTestId('mcp-scope-host-sync-removal')).toBeNull();
+  });
 });

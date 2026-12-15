@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
-import type { AutoDisabledWorkflow, PendingApprovalLine } from '../../types/generated';
-import { AUTO_DISABLE_REASON_KEY, localizeAutoDisableSummary } from '../../lib/autoDisableReason';
+import type { AutoDisabledWorkflow, DisabledSubWorkflow, PendingApprovalLine } from '../../types/generated';
+import { autoDisableReasonKey, localizeAutoDisableAuthor, localizeAutoDisableSummary, pauseCause } from '../../lib/autoDisableReason';
+import { useConfirm } from '../ui/useConfirm';
 import './AutoDisabledReview.css';
 
 /** A Cron, Tracker or Watch trigger runs on its own once enabled: always confirmed. */
@@ -17,6 +18,11 @@ const isShortLine = (line: PendingApprovalLine) => line.line.length <= SHORT_LIN
 
 const confirmScheduled = (item: AutoDisabledWorkflow, message: string) => !isScheduled(item) || window.confirm(message);
 
+/** KT-2339 — the disabled sub-workflow a paused workflow runs: enabled alone, it would pause
+ *  again there, whatever cause its summary names first. */
+const childToEnable = (item: AutoDisabledWorkflow) =>
+  !item.enabled ? item.disabled_sub_workflow ?? null : null;
+
 interface Props {
   items: AutoDisabledWorkflow[];
   /** Re-enables workflows that have no line awaiting approval. */
@@ -27,6 +33,12 @@ interface Props {
   onEdit: (id: string) => void;
   /** A workflow the review opens on (from the attention center). */
   focusId?: string | null;
+  /** KT-2324 — the banner's words where the review shows outside Automation. */
+  bannerText?: string;
+  /** The label of the button that opens the review. */
+  detailsLabel?: string;
+  /** KT-2339 — sets « Require isolation » on a schedule paused for its lack, and enables it. */
+  onRequireIsolation?: (id: string) => Promise<void>;
 }
 
 /**
@@ -34,8 +46,9 @@ interface Props {
  * that wait for a human's approval, listed for review. A line is approved only
  * after it has been shown; hidden when there is nothing to review.
  */
-export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdit, focusId }: Props) {
+export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdit, focusId, bannerText, detailsLabel, onRequireIsolation }: Props) {
   const { t, tp, locale } = useT();
+  const { confirm, dialog } = useConfirm();
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   const [reviewAll, setReviewAll] = useState(false);
@@ -60,6 +73,12 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
     return [...byHash.values()];
   }, [items]);
   const disabledCount = items.filter(item => !item.enabled).length;
+  // KT-2339 — a schedule Kronn paused was neither changed by an agent nor imported.
+  const pausedCount = items.filter(item => !item.enabled && item.reason === 'repeated_failure').length;
+  const defaultBanner = [
+    disabledCount > pausedCount ? tp('wf.autoDisabled.banner', disabledCount - pausedCount) : '',
+    pausedCount > 0 ? tp('wf.autoDisabled.bannerPaused', pausedCount) : '',
+  ].filter(Boolean).join(' · ');
   // A sub-workflow of a listed workflow is reviewed inside it, once.
   const rootOf = useMemo(() => {
     const map = new Map<string, AutoDisabledWorkflow>();
@@ -88,26 +107,52 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
     if (!confirmScheduled(item, t('wf.autoDisabled.confirmScheduled', item.name))) return;
     await onReenable(idsToEnable(item).map(entry => entry.id));
   });
+  // KT-2339 — the disabled sub-workflow a paused workflow runs is enabled with it, once confirmed.
+  const confirmChild = async (item: AutoDisabledWorkflow, child: DisabledSubWorkflow) => confirm({
+    title: t('wf.autoDisabled.confirmReenableChild', child.name, item.name),
+    confirmLabel: t('wf.autoDisabled.reenable'),
+    tone: 'primary',
+  });
+  const reenableChild = useAsyncGuard(async (item: AutoDisabledWorkflow) => {
+    const child = childToEnable(item);
+    if (!child) return;
+    if (await confirmChild(item, child)) await onReenable([child.id, item.id]);
+  });
+  const requireIsolationOne = useAsyncGuard(async (item: AutoDisabledWorkflow) => {
+    if (!onRequireIsolation || !confirmScheduled(item, t('wf.autoDisabled.confirmScheduled', item.name))) return;
+    const child = childToEnable(item);
+    if (child) {
+      if (!(await confirmChild(item, child))) return;
+      await onReenable([child.id]);
+    }
+    await onRequireIsolation(item.id);
+  });
   const approveOne = useAsyncGuard(async (item: AutoDisabledWorkflow) => {
     if (item.pending_lines.some(line => !isShown(line))) return;
     const enabling = idsToEnable(item);
     if (!enabling.every(entry => confirmScheduled(entry, t('wf.autoDisabled.confirmScheduled', entry.name)))) return;
-    await onApprove(item.pending_lines, enabling.map(entry => entry.id));
+    const child = childToEnable(item);
+    if (child && !(await confirmChild(item, child))) return;
+    const ids = [...(child ? [child.id] : []), ...enabling.map(entry => entry.id)];
+    await onApprove(item.pending_lines, [...new Set(ids)]);
   });
   const reenableAll = useAsyncGuard(async () => {
     const disabled = items.filter(item => !item.enabled);
+    // A workflow paused with a disabled sub-workflow would pause again without it: the child goes first.
+    const children = disabled.map(childToEnable).filter((child): child is DisabledSubWorkflow => child !== null);
+    const ids = [...new Set([...children.map(child => child.id), ...disabled.map(item => item.id)])];
     const scheduled = disabled.filter(isScheduled).length;
     const message = scheduled > 0
-      ? t('wf.autoDisabled.confirmAllScheduled', tp('wf.autoDisabled.confirmAllScheduled.n0', disabled.length), tp('wf.autoDisabled.confirmAllScheduled.n1', scheduled))
-      : tp('wf.autoDisabled.confirmAll', disabled.length);
+      ? t('wf.autoDisabled.confirmAllScheduled', tp('wf.autoDisabled.confirmAllScheduled.n0', ids.length), tp('wf.autoDisabled.confirmAllScheduled.n1', scheduled))
+      : tp('wf.autoDisabled.confirmAll', ids.length);
     if (!window.confirm(message)) return;
     if (allLines.length === 0) {
-      await onReenable(disabled.map(item => item.id));
+      await onReenable(ids);
       return;
     }
     // Every line is on screen before this second click approves them.
     if (allLines.some(line => !isShown(line))) return;
-    await onApprove(allLines, disabled.map(item => item.id));
+    await onApprove(allLines, ids);
     setReviewAll(false);
   });
   const startReviewAll = () => {
@@ -156,8 +201,9 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
   const renderFooter = (item: AutoDisabledWorkflow) => {
     const lines = item.pending_lines;
     if (lines.length === 0) {
+      // KT-2324 — nothing to read first: the actions stay on the workflow's row.
       return (
-        <div className="wf-pending-footer">
+        <div className="wf-pending-footer wf-auto-disabled-row-actions" data-testid="auto-disabled-row-actions">
           {item.unlisted_approvals > 0 && (
             <span className="wf-pending-hint" data-testid="pending-unlisted">
               {tp('wf.autoDisabled.unlisted', item.unlisted_approvals, panelName)}
@@ -169,7 +215,43 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
             </button>
           )}
           {alsoNote(item) && <span className="wf-pending-hint">{alsoNote(item)}</span>}
-          {!item.enabled && (
+          {(() => {
+            const child = childToEnable(item);
+            return child && (
+              <>
+                <button type="button" className="wf-small-btn" data-testid="auto-disabled-open-child" onClick={() => onOpen(child.id)}>
+                  {t('wf.autoDisabled.openChild')}
+                </button>
+                <button
+                  type="button"
+                  className="wf-small-btn wf-small-btn-accent"
+                  data-testid="auto-disabled-reenable-child"
+                  onClick={() => reenableChild(item)}
+                >
+                  {t('wf.autoDisabled.reenableChild', child.name)}
+                </button>
+              </>
+            );
+          })()}
+          {!item.enabled && item.reason === 'repeated_failure'
+            && pauseCause(item.summary) === 'sub_workflow_foreach_needs_project' && (
+            <button type="button" className="wf-small-btn wf-small-btn-accent" data-testid="auto-disabled-attach-project" onClick={() => onEdit(item.id)}>
+              {t('wf.autoDisabled.attachProject')}
+            </button>
+          )}
+          {!item.enabled && onRequireIsolation && item.reason === 'repeated_failure'
+            && pauseCause(item.summary) === 'sub_workflow_foreach_needs_worktree' && (
+            <button
+              type="button"
+              className="wf-small-btn wf-small-btn-accent"
+              data-testid="auto-disabled-require-isolation"
+              onClick={() => requireIsolationOne(item)}
+            >
+              {t('wf.autoDisabled.requireIsolationAndEnable')}
+            </button>
+          )}
+          {/* Alone, it would pause again on its disabled sub-workflow: only « re-enable both » is offered. */}
+          {!item.enabled && !childToEnable(item) && (
             <button type="button" className="wf-small-btn" onClick={() => reenableOne(item)}>
               {t('wf.autoDisabled.reenable')}
             </button>
@@ -205,10 +287,11 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
 
   return (
     <div className="wf-auto-disabled" role="region" aria-label={t('wf.autoDisabled.title')}>
+      {dialog}
       <div className="wf-auto-disabled-banner" data-testid="auto-disabled-banner">
         <ShieldAlert size={14} />
         <span className="flex-1">
-          {disabledCount > 0 && tp('wf.autoDisabled.banner', disabledCount)}
+          {bannerText ?? defaultBanner}
           {allLines.length > 0 && (
             <>
               {disabledCount > 0 && ' · '}
@@ -230,7 +313,7 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
           aria-expanded={open}
           onClick={() => setOpen(value => !value)}
         >
-          {t('wf.autoDisabled.details')}
+          {detailsLabel ?? t('wf.autoDisabled.details')}
         </button>
       </div>
       {open && (
@@ -248,14 +331,16 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
                   <button type="button" className="wf-auto-disabled-name" onClick={() => onOpen(item.id)}>
                     {item.name}
                   </button>
-                  <span className="wf-auto-disabled-reason">{t(AUTO_DISABLE_REASON_KEY[item.reason])}</span>
+                  <span className="wf-auto-disabled-reason" data-testid="auto-disabled-reason">{t(autoDisableReasonKey(item))}</span>
                   {(() => {
-                    const summary = localizeAutoDisableSummary(item.summary, item.disabled_by, t);
-                    return summary ? <span className="wf-auto-disabled-summary">{summary}</span> : null;
+                    // KT-2324 — a disabled workflow always says why, if only that Kronn did it.
+                    const summary = localizeAutoDisableSummary(item.summary, item.disabled_by, t)
+                      ?? (item.enabled ? null : t('wf.autoDisabled.summary.unknown'));
+                    return summary ? <span className="wf-auto-disabled-summary" data-testid="auto-disabled-summary">{summary}</span> : null;
                   })()}
                   {item.disabled_by && (
                     <span className="wf-auto-disabled-meta">
-                      {t('wf.autoDisabled.byWhen', item.disabled_by, new Date(item.disabled_at).toLocaleString(locale))}
+                      {t('wf.autoDisabled.byWhen', localizeAutoDisableAuthor(item.disabled_by, t), new Date(item.disabled_at).toLocaleString(locale))}
                     </span>
                   )}
                   {item.pending_lines.length > 0 && (

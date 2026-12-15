@@ -277,7 +277,7 @@ describe('the standing notices (KT-1686)', () => {
     // Plain words: no technical term in the notification itself.
     expect(notices[0]).toHaveTextContent('Protégez vos secrets');
     expect(notices[0].textContent).not.toMatch(/config\.toml|KRONN_ENCRYPTION_KEK/);
-    expect(within(notices[0]).getByRole('link')).toHaveTextContent('Créer ma phrase de secours');
+    expect(within(notices[0]).getByRole('link')).toHaveTextContent('Créer ma phrase de récupération');
     expect(within(notices[0]).getByRole('link')).toHaveAttribute('href', '/config#settings-recovery');
     expect(notices[1]).toHaveTextContent('Cloudflare API');
     expect(within(notices[1]).getByRole('link')).toHaveAttribute('href', '/plugins/cfg-1');

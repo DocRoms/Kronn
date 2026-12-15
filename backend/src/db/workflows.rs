@@ -159,6 +159,24 @@ pub fn mark_auto_disabled(
     Ok(())
 }
 
+/// KT-2339 — disables an enabled workflow and records why in the same write.
+/// False when it was already disabled: whoever pauses it tells the owner once.
+pub fn pause_workflow(
+    conn: &Connection,
+    id: &str,
+    reason: AutoDisableReason,
+    by: &str,
+    summary: &str,
+) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE workflows SET enabled = 0, disabled_reason = ?2, disabled_at = ?3,
+                disabled_by = ?4, disabled_summary = ?5
+          WHERE id = ?1 AND enabled = 1",
+        params![id, reason.as_db_str(), Utc::now().to_rfc3339(), by, summary],
+    )?;
+    Ok(changed == 1)
+}
+
 /// Forgets why a workflow was disabled (a human enabled it).
 pub fn clear_auto_disabled(conn: &Connection, id: &str) -> Result<()> {
     conn.execute(
@@ -211,6 +229,7 @@ pub fn list_auto_disabled(conn: &Connection) -> Result<Vec<AutoDisabledWorkflow>
             pending_lines: Vec::new(),
             unlisted_approvals: 0,
             sub_workflow_ids: Vec::new(),
+            disabled_sub_workflow: None,
         });
     }
     Ok(out)

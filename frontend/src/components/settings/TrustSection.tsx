@@ -6,7 +6,7 @@ import { ShieldAlert } from 'lucide-react';
 import { trust as trustApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import { formatResourceDate } from '../../lib/formatResourceDate';
-import { auditLine } from '../../lib/trustAuditLine';
+import { auditLine, journalEntries } from '../../lib/trustAuditLine';
 import { useAccessLevel } from '../../hooks/useAccessLevel';
 import type { ToastFn } from '../../hooks/useToast';
 import type { TrustAuditEntry, TrustOverview } from '../../types/generated';
@@ -41,7 +41,7 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
   const load = useCallback(() => {
     Promise.resolve()
       .then(() => trustApi.audit(50))
-      .then(entries => setAudit(entries ?? []))
+      .then(entries => setAudit(journalEntries(entries ?? [])))
       .catch(() => setAudit([]));
     Promise.resolve()
       .then(() => trustApi.overview())

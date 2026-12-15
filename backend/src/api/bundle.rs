@@ -577,9 +577,7 @@ async fn create_bundle_as(
                     )?;
                 }
             }
-            for (_, server, _) in &custom_servers {
-                crate::db::mcps::upsert_server(&tx, server)?;
-            }
+            insert_custom_servers(&tx, custom_servers.iter().map(|(_, server, _)| server))?;
             // Children BEFORE the parent so the parent's substituted
             // `sub_workflow_id` points at an already-inserted row.
             for child in &prepared_children {
@@ -622,7 +620,8 @@ async fn create_bundle_as(
         _ => saved_root,
     };
     let readiness = crate::api::workflows::workflow_readiness(&state, &saved_root).await;
-    let notice = (readiness.human_approval_count > 0).then(|| readiness.summary.clone());
+    let notice = (readiness.human_approval_count > 0 || readiness.disabled_child_count > 0)
+        .then(|| readiness.summary.clone());
     Json(
         ApiResponse::ok(BundleResponse {
             readiness: readiness.clone(),
@@ -831,6 +830,18 @@ mod model_id_guard_tests {
     }
 }
 
+/// Insert only: a custom server id is 32 random bits, never a key to replace
+/// the server another config runs (KT-2333).
+fn insert_custom_servers<'a>(
+    conn: &rusqlite::Connection,
+    servers: impl IntoIterator<Item = &'a crate::models::McpServer>,
+) -> anyhow::Result<()> {
+    for server in servers {
+        crate::db::mcps::insert_new_server(conn, server)?;
+    }
+    Ok(())
+}
+
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
@@ -865,6 +876,34 @@ mod tests {
             .remove(0)
             .steps
             .remove(0)
+    }
+
+    /// KT-2333 — a bundle's custom server whose id is already taken fails,
+    /// never replacing the server another config runs.
+    #[tokio::test]
+    async fn a_bundle_server_never_replaces_a_taken_id() {
+        let state = bundle_state();
+        let (refused, kept) = state
+            .db
+            .with_conn(|conn| {
+                let server = |name: &str| crate::models::McpServer {
+                    id: "custom-x-00000000".into(),
+                    name: name.into(),
+                    description: String::new(),
+                    transport: crate::models::McpTransport::ApiOnly,
+                    source: crate::models::McpSource::Manual,
+                    api_spec: None,
+                };
+                crate::db::mcps::insert_new_server(conn, &server("held"))?;
+                let squatter = server("squatter");
+                let refused = insert_custom_servers(conn, [&squatter]).is_err();
+                Ok((refused, crate::db::mcps::list_servers(conn)?))
+            })
+            .await
+            .unwrap();
+        assert!(refused);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, "held");
     }
 
     /// R6-02: an agent's `KRONN:BUNDLE_READY` bundle is agent-written: its

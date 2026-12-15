@@ -3,7 +3,7 @@
  * or never (ban); a ban may carry a pattern Kronn checks at each audit. The
  * server re-validates everything on save.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import type { ProjectRule, ProjectRuleKind, ProjectRulePatternKind } from '../types/generated';
@@ -24,7 +24,8 @@ export function BriefingProjectRules({ onChange, initial = [] }: Props) {
   const nextId = useRef(initial.length + 1);
   const [rows, setRows] = useState<RuleRow[]>(() => rulesToRows(initial, 1));
 
-  useEffect(() => { onChange(rowsToRules(rows)); }, [rows, onChange]);
+  // Reported during the commit: a save can never read rules older than the rows shown.
+  useLayoutEffect(() => { onChange(rowsToRules(rows)); }, [rows, onChange]);
 
   const patch = (id: number, change: Partial<RuleRow>) =>
     setRows(rs => rs.map(r => (r.id === id ? { ...r, ...change } : r)));

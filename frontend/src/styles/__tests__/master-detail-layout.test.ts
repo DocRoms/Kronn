@@ -43,9 +43,20 @@ describe('master/detail page frame', () => {
   ])('%s fills the Dashboard frame without overshooting its viewport', (_name, path, selector) => {
     const rootRule = ruleBody(readCss(path), selector);
 
-    expect(rootRule).toContain('height: calc(100vh - 56px)');
+    expect(rootRule).toContain('height: calc(100vh - var(--app-bar-h, 56px))');
     expect(rootRule).toContain('min-height: 0');
     for (const inset of fullBleedMargin) expect(rootRule).toContain(inset);
+  });
+
+  it('keeps no grid row for the Pages list on a phone (KT-2328)', () => {
+    const css = readCss('src/pages/PagesPage.css');
+    const phone = css.slice(css.indexOf('@media (max-width: 760px)'));
+    const drawer = ruleBody(readCss('src/pages/DiscussionsPage.css'), '.disc-sidebar[data-mobile="true"]');
+
+    // The phone list is a fixed drawer: a grid row kept for it held only the rail, an empty band.
+    expect(drawer).toContain('position: fixed');
+    expect(ruleBody(css, '.live-pages')).toContain('display: flex');
+    expect(phone).not.toMatch(/grid-template-rows/);
   });
 
   it('does not render the Automations root as a rounded card', () => {

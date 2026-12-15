@@ -10,15 +10,15 @@ and checks new labels against them. Pairs with
 
 - **Glossary:** `frontend/src/lib/i18n/glossary.json`, next to the locale
   files. One term per concept in en, fr, es and zh, the synonyms to avoid, the
-  French register and two proposals for the homonym « principal ».
+  French and Chinese registers and two proposals for the homonym « principal ».
 - **Baseline:** `frontend/src/lib/i18n/terms-baseline.json`: every label that
   broke a glossary term on 2026-11-21 (hash of its text + the rules it breaks)
-  and the count per cluster. The French register is not in it.
+  and the count per cluster. The registers are not in it.
 - **Check:** `frontend/scripts/i18n-terms.mjs`, no dependency.
   `node frontend/scripts/i18n-terms.mjs` (or `pnpm run lint:terms` in
   `frontend/`), and the same check in vitest:
   `frontend/src/lib/__tests__/i18n-terms.test.ts`.
-  `[src: file: frontend/scripts/i18n-terms.mjs:270#checkTerms]`
+  `[src: file: frontend/scripts/i18n-terms.mjs:273#checkTerms]`
 - **Plural:** `pluralForm()` in `frontend/src/lib/i18n/plural.ts`, read
   through `tPlural()` or `tp()` from `useT()`.
   `[src: file: frontend/src/lib/i18n/plural.ts:26#pluralForm]`
@@ -30,6 +30,7 @@ and checks new labels against them. Pairs with
 |---|---|
 | 2026-11-18 | French says « vous » everywhere. |
 | KT-2148 | « Everywhere » includes the backend: messages, agent prompts and worker briefs say « vous » too; no exception. |
+| 2026-12-10 | Chinese says « 您 » everywhere in the UI (KT-2341). Text Kronn sends to a model (preset step prompts, a helper's system prompt, a prompt the reader hands to an agent) is not UI: it addresses the model as it needs, and its keys are in `register.zh.allowKeys`. |
 | 2026-11-18 | The tabs are named « Tâches » (en/es/zh: task, tarea, 任务) and « Réglages » (settings, ajustes, 设置). |
 | 2026-11-18 | Quick API and Quick Exec are two types, API and CLI, of one family: quick actions (« actions rapides »). |
 | 2026-11-20 | The agent that owns a discussion is the « agent principal » / main agent / agente principal / 主代理. « agent de discussion », « agent de la discussion » and their en/es/zh forms are synonyms the check reports. KT-1936 rewrote every label that used them; none is left in the baseline. |
@@ -65,24 +66,28 @@ enforce these yet.
   - an imperative from the `imperatives` list (« Vérifie », « Choisis »…), only
     where a sentence, a list item or a clause after « : » or « — » starts:
     mid-sentence, « Kronn vérifie » is the third person.
+- **« 你 »** in Chinese (`register.zh`), anywhere in a label: Chinese has no
+  word boundaries, so « 你的 » and « 你好 » count too. A URL ends at its first
+  non-ASCII character, so Chinese text glued to it is still checked.
 - **Allowed phrases:** a concept's `allow` list holds literal, case-sensitive
   phrases; a match that overlaps one is not reported. The tab names
   « Automatisation », « Automation », « Automatización » and « serveur MCP »,
   « MCP kronn-internal »… are there, and « CLI 会话 » (a CLI session, not a
   discussion; KT-1936).
-  `[src: file: frontend/scripts/i18n-terms.mjs:149#findViolations]`
+  `[src: file: frontend/scripts/i18n-terms.mjs:152#findViolations]`
 
 For the glossary terms, it fails only on a label that is **new**, **touched**
 (its text changed and it still breaks a rule) or that breaks a rule its
 baseline entry does not list (the glossary grew). A recorded label left as it
 is passes.
 
-The French register has **no baseline** (KT-2144): « vous » everywhere is an
-owner decision, so any « tu » form fails, recorded label or not. A label whose
-flagged word is not a « tu » form (the verb « tenir », a button that Kronn
-« vérifie »…) goes in `register.fr.allowKeys`, its key with the reason; an
-entry without a reason fails the glossary check.
-`[src: file: frontend/scripts/i18n-terms.mjs:270#checkTerms]`
+The register has **no baseline** (KT-2144, KT-2341): « vous » and « 您 »
+everywhere are owner decisions, so any « tu » form or « 你 » fails, recorded
+label or not. A label whose flagged word does not address the reader (the verb
+« tenir », a button that Kronn « vérifie »…, a zh agent prompt) goes in
+`register.<locale>.allowKeys`, its key with the reason; an entry without a
+reason fails the glossary check.
+`[src: file: frontend/scripts/i18n-terms.mjs:273#checkTerms]`
 
 ## Backend French (KT-2148)
 
@@ -109,7 +114,7 @@ or that matches nothing, fails the lint.
 
 ## Writing a label
 
-- Use the glossary term, and « vous » in French.
+- Use the glossary term, « vous » in French and « 您 » in Chinese.
 - If the flagged word means something else in this label, add the exact
   phrase to the concept's `allow` list in the same change.
 - Rewriting a recorded label: fix it, then
@@ -118,7 +123,7 @@ or that matches nothing, fails the lint.
 - After a glossary change (a new synonym, a new concept), record the labels it
   now reports with `--update-baseline --accept-new`, and say so in the PR: the
   baseline diff lists them one per line.
-  `[src: file: frontend/scripts/i18n-terms.mjs:245#buildBaseline]`
+  `[src: file: frontend/scripts/i18n-terms.mjs:248#buildBaseline]`
 
 ## Plurals
 

@@ -12,6 +12,7 @@ import type { AgentProfile, Directive, Project, ProjectUsedSkill } from '../type
 import { AppLink } from './AppLink';
 import { LoadingState } from './ui/LoadingState';
 import './ProjectInstructionsPanel.css';
+import { skillIcon } from '../lib/skillIcon';
 
 interface Props {
   project: Pick<Project, 'id' | 'name' | 'default_skill_ids' | 'default_profile_id'>;
@@ -89,7 +90,7 @@ export function ProjectInstructionsPanel({ project, onManage }: Props) {
               <ul>
                 {loaded.skills.map(entry => (
                   <li key={entry.skill.id} data-origin={entry.origin}>
-                    <span className="project-instructions-name">{entry.skill.icon} {entry.skill.name}</span>
+                    <span className="project-instructions-name">{skillIcon(entry.skill.icon)} {entry.skill.name}</span>
                     <span className="project-instructions-origin">{originLabel(entry)}</span>
                   </li>
                 ))}

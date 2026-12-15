@@ -121,11 +121,18 @@ pub fn granted_projects(conn: &Connection, discussion_ids: &[String]) -> Result<
     Ok(granted)
 }
 
-/// KT-2352 — a room runs task workers on its own project, and on a project
-/// it holds an active `code` grant on: the human's word (or the Full trust
-/// level's) that the room may change that project; a `read` or `plan` grant
-/// launches nothing. A room without a project reaches a project the same way,
-/// through a code grant on it.
+/// Read the live room level, including inherited choices. A task room
+/// never inherits the principal's project reach.
+fn full_project_access(conn: &Connection, discussion_id: &str) -> Result<bool> {
+    let origin = crate::db::trust::TrustOrigin::room(discussion_id);
+    Ok(
+        crate::db::trust::effective(conn, &origin)?.level == crate::models::TrustLevel::Full
+            && !crate::db::orchestration::discussion_is_execution_room(conn, discussion_id)?,
+    )
+}
+
+/// A principal may launch in its project, on a saved code grant or at Full
+/// in any registered repository. No synthetic grants survive a downgrade.
 pub fn room_runs_workers_on(
     conn: &Connection,
     discussion_id: &str,
@@ -135,9 +142,13 @@ pub fn room_runs_workers_on(
     if room_project_id == Some(project_id) {
         return Ok(true);
     }
-    Ok(granted_projects(conn, &[discussion_id.to_string()])?
-        .code
-        .contains(project_id))
+    if primary_project(conn, discussion_id)?.is_none() || !project_exists(conn, project_id)? {
+        return Ok(false);
+    }
+    Ok(full_project_access(conn, discussion_id)?
+        || granted_projects(conn, &[discussion_id.to_string()])?
+            .code
+            .contains(project_id))
 }
 
 /// A registered project a room reaches through an active grant.
@@ -159,6 +170,15 @@ pub struct RoomReach {
     /// Names only: nothing else about a project nobody granted. Never put in a
     /// prompt (KT-1417): the agent reads them through `room_scope()`.
     pub requestable: Vec<String>,
+}
+
+impl RoomReach {
+    /// Apply only to the per-turn copy after the launch decision.
+    pub fn use_full_project_access(&mut self) {
+        for project in &mut self.granted {
+            project.access = ScopeAccess::Code;
+        }
+    }
 }
 
 /// The projects `discussion_id` reaches besides its primary one. A room
@@ -318,6 +338,14 @@ pub fn fingerprint(grants: &[DiscussionProjectGrant]) -> String {
 
 /// The room's scope; `None` when the discussion does not exist.
 pub fn scope_of(conn: &Connection, discussion_id: &str) -> Result<Option<DiscussionScope>> {
+    scope_for_caller(conn, discussion_id, true)
+}
+
+pub fn scope_for_caller(
+    conn: &Connection,
+    discussion_id: &str,
+    allow_full: bool,
+) -> Result<Option<DiscussionScope>> {
     let Some(primary) = primary_project(conn, discussion_id)? else {
         return Ok(None);
     };
@@ -343,11 +371,19 @@ pub fn scope_of(conn: &Connection, discussion_id: &str) -> Result<Option<Discuss
         .query_map([discussion_id], request_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     let fingerprint = fingerprint(&grants);
-    let requestable = room_reach(conn, discussion_id)?.requestable;
+    let full_access_projects = (allow_full && full_project_access(conn, discussion_id)?)
+        .then(|| crate::db::projects::get_project_names(conn))
+        .transpose()?;
+    let requestable = if full_access_projects.is_some() {
+        Vec::new()
+    } else {
+        room_reach(conn, discussion_id)?.requestable
+    };
     let code_access = room_code_access(conn, discussion_id)?;
     Ok(Some(DiscussionScope {
         discussion_id: discussion_id.to_owned(),
         primary_project_id: primary,
+        full_access_projects,
         grants,
         revoked,
         requests,

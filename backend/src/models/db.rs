@@ -24,6 +24,9 @@ pub struct DbInfo {
     pub custom_skill_count: u32,
     pub custom_profile_count: u32,
     pub custom_directive_count: u32,
+    /// The `config.toml` this instance reads: the platform's data directory,
+    /// or `KRONN_DATA_DIR`'s (KT-2335).
+    pub config_path: String,
 }
 
 /// Where the database's weight actually sits, one entry per table.

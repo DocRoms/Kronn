@@ -1,5 +1,12 @@
 /* KT-1880 — Tabs. One state attribute: aria-selected. */
 
+.ui-tabs-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
 .ui-tabs-list {
   display: flex;
   align-items: stretch;
@@ -7,6 +14,10 @@
   overflow-x: auto;
   border-bottom: 1px solid var(--kr-border-medium);
   scrollbar-width: thin;
+}
+
+.ui-tabs-header > .ui-tabs-list {
+  flex: 1 1 auto;
 }
 
 .ui-tab {

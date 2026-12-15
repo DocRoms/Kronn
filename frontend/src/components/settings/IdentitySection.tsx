@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AtSign, ChevronDown, Copy, FileText, Network, ShieldCheck, UserCircle } from 'lucide-react';
 import { config as configApi, contacts as contactsApi, setAuthToken, type NetworkExposure } from '../../lib/api';
 import { gravatarUrl } from '../../lib/gravatar';
 import { userError } from '../../lib/userError';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 import { invokeTauri, isTauriRuntime } from '../../lib/tauri';
 import { flushUiPreferences } from '../../lib/uiPreferences';
 import type { NetworkInfo } from '../../types/generated';
@@ -14,10 +15,25 @@ import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import '../../pages/SettingsPage.css';
 
+// KT-2370 — the user guide to pairing two Kronn, on the repository.
+export const CONTACTS_GUIDE_URL =
+  'https://github.com/DocRoms/Kronn/blob/main/docs/guides/contacts-and-shared-discussions.md';
+
+function GuideLink({ t }: { t: (key: string) => string }) {
+  return (
+    <a href={CONTACTS_GUIDE_URL} target="_blank" rel="noopener noreferrer" data-testid="contacts-guide-link">
+      {t('contacts.guideLink')}
+    </a>
+  );
+}
+
 function GravatarPreview({ email, alt }: { email: string; alt: string }) {
   if (!email || !email.includes('@')) return null;
   return <img src={gravatarUrl(email, 96)} alt={alt} className="set-gravatar-img" />;
 }
+
+/** The profile fields saved to the server config, by their config name. */
+type ProfileField = 'pseudo' | 'avatar_email' | 'bio';
 
 interface IdentitySectionProps {
   toast: ToastFn;
@@ -30,6 +46,12 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
   const [pseudo, setPseudo] = useState('');
   const [avatarEmail, setAvatarEmail] = useState('');
   const [bio, setBio] = useState('');
+  // KT-2372 — what the server holds, so a field is saved once, when it is left
+  // (or on Enter), and never on each keystroke: with an authenticator each save
+  // asks for the code.
+  const persisted = useRef<Record<ProfileField, string>>({ pseudo: '', avatar_email: '', bio: '' });
+  const inFlight = useRef<Partial<Record<ProfileField, string>>>({});
+  const [savedPseudo, setSavedPseudo] = useState('');
   const [globalContext, setGlobalContext] = useState('');
   const [globalContextDirty, setGlobalContextDirty] = useState(false);
   const [globalContextMode, setGlobalContextMode] = useState('always');
@@ -58,6 +80,8 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
       setPseudo(config.pseudo ?? '');
       setAvatarEmail(config.avatar_email ?? '');
       setBio(config.bio ?? '');
+      persisted.current = { pseudo: config.pseudo ?? '', avatar_email: config.avatar_email ?? '', bio: config.bio ?? '' };
+      setSavedPseudo(config.pseudo ?? '');
       setP2pEnabled(config.p2p_enabled ?? false);
       setFrontendOrigins((config.frontend_origins ?? []).join('\n'));
     }).catch(() => {});
@@ -71,7 +95,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
 
   useEffect(() => {
     contactsApi.networkInfo().then(setNetworkInfo).catch(() => {});
-  }, [pseudo, serverDomain]);
+  }, [savedPseudo, serverDomain]);
 
   useEffect(() => {
     configApi.getNetworkExposure().then(loaded => {
@@ -89,7 +113,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
     contactsApi.inviteCode().then(code => { if (live) setProxyInviteCode(code); })
       .catch(() => { if (live) setProxyInviteCode(null); });
     return () => { live = false; };
-  }, [proxyDeclared, exposure?.public_origin, pseudo]);
+  }, [proxyDeclared, exposure?.public_origin, savedPseudo]);
 
   const generatePairingCode = async () => {
     setPairingBusy(true);
@@ -143,6 +167,28 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
   const reportSaveError = (error: unknown) => {
     toast(t('common.actionFailed', userError(error)), 'error');
   };
+
+  const saveProfileField = async (field: ProfileField, value: string) => {
+    if (value === persisted.current[field] || inFlight.current[field] === value) return;
+    inFlight.current[field] = value;
+    try {
+      await configApi.setServerConfig({ [field]: value });
+      persisted.current[field] = value;
+      if (field === 'pseudo') setSavedPseudo(value);
+      toast(t('settings.identitySaved'), 'success');
+    } catch (error) {
+      // Closing the code dialog is a choice, not a failure: one line, in the
+      // interface's language, and the typed value stays to save again.
+      if (isStrongDeclined(error)) toast(t('settings.identityNotSaved'), 'info');
+      else reportSaveError(error);
+    } finally {
+      delete inFlight.current[field];
+    }
+  };
+
+  const saveOnEnter = (event: React.KeyboardEvent<HTMLInputElement>, field: ProfileField, value: string) => {
+    if (event.key === 'Enter') void saveProfileField(field, value);
+  };
   const inviteHost = networkInfo?.advertised_host ?? window.location.hostname;
   const invitePort = networkInfo?.port ?? (window.location.port || '3140');
   // Exposure asked for with nothing carrying TLS: this boot serves nobody, and a
@@ -151,6 +197,10 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
   const inviteCode = proxyDeclared
     ? (proxyInviteCode ?? '')
     : `kronn:${pseudo}@${inviteHost}:${invitePort}`;
+  // KT-2370 — natively Kronn listens on loopback: its code serves this machine
+  // only, and another machine needs the declared TLS proxy (`kronns:` codes).
+  const loopbackInvite = !proxyDeclared && !exposure?.in_docker
+    && ['127.0.0.1', '[::1]', 'localhost'].includes(inviteHost);
 
   return (
     <div id="settings-identity" className="set-card set-identity-card">
@@ -201,10 +251,9 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                       type="text"
                       value={pseudo}
                       placeholder={t('settings.pseudoPlaceholder')}
-                      onChange={event => {
-                        setPseudo(event.target.value);
-                        configApi.setServerConfig({ pseudo: event.target.value }).catch(reportSaveError);
-                      }}
+                      onChange={event => setPseudo(event.target.value)}
+                      onBlur={() => { void saveProfileField('pseudo', pseudo); }}
+                      onKeyDown={event => saveOnEnter(event, 'pseudo', pseudo)}
                       className="set-input"
                     />
                   </div>
@@ -215,10 +264,9 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                       type="email"
                       value={avatarEmail}
                       placeholder={t('settings.avatarEmailPlaceholder')}
-                      onChange={event => {
-                        setAvatarEmail(event.target.value);
-                        configApi.setServerConfig({ avatar_email: event.target.value }).catch(reportSaveError);
-                      }}
+                      onChange={event => setAvatarEmail(event.target.value)}
+                      onBlur={() => { void saveProfileField('avatar_email', avatarEmail); }}
+                      onKeyDown={event => saveOnEnter(event, 'avatar_email', avatarEmail)}
                       className="set-input"
                     />
                     <div className="set-hint-xs">
@@ -239,14 +287,13 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                     id="identity-bio"
                     value={bio}
                     placeholder={t('settings.bioPlaceholder')}
-                    onChange={event => {
-                      setBio(event.target.value);
-                      configApi.setServerConfig({ bio: event.target.value }).catch(reportSaveError);
-                    }}
+                    onChange={event => setBio(event.target.value)}
+                    onBlur={() => { void saveProfileField('bio', bio); }}
                     className="set-input set-identity-bio"
                     rows={3}
                   />
                   <div className="set-hint-xs">{t('settings.bioHint')}</div>
+                  <div className="set-hint-xs" data-testid="identity-save-hint">{t('settings.identitySaveHint')}</div>
                 </div>
               </div>
             </div>
@@ -276,7 +323,10 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                   ]}
                   onChange={value => {
                     setGlobalContextMode(value);
-                    configApi.saveGlobalContextMode(value).catch(reportSaveError);
+                    // KT-2335 — saved on change like the context beside it, so it says so too.
+                    configApi.saveGlobalContextMode(value)
+                      .then(() => toast(t('settings.globalContextModeSaved'), 'success'))
+                      .catch(reportSaveError);
                   }}
                   ariaLabel={t('settings.globalContext')}
                   testId="settings-global-context-mode"
@@ -379,6 +429,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                     <input
                       id="expose-proxy-origin"
                       data-testid="expose-proxy-origin"
+                      className="set-input"
                       type="url"
                       value={proxyOrigin}
                       placeholder={t('settings.exposeProxyOriginPlaceholder')}
@@ -487,19 +538,10 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                     <span className="set-tailscale-badge">Tailscale {networkInfo.tailscale_ip}</span>
                   )}
                 </div>
-                <div className="set-invite-code-row">
+                {/* KT-2372 — the address alone pairs nobody: shown, not offered to share. */}
+                <div className="set-invite-code-row" data-testid="invite-address">
                   <AtSign size={14} aria-hidden="true" />
                   <code className="set-invite-code">{inviteCode}</code>
-                  <IconButton
-                    size="sm"
-                    onClick={() => {
-                      if (!inviteCode) return;
-                      navigator.clipboard.writeText(inviteCode);
-                      toast(t('disc.copy'), 'success');
-                    }}
-                    label={t('disc.copy')}
-                    icon={<Copy size={12} />}
-                  />
                 </div>
                 <div className="set-hint-xs">{t('contacts.pairingHint')}</div>
                 <div className="set-invite-code-row">
@@ -520,7 +562,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                       size="sm"
                       onClick={() => {
                         navigator.clipboard.writeText(pairingCode);
-                        toast(t('disc.copy'), 'success');
+                        toast(t('disc.copied'), 'success');
                       }}
                       label={t('disc.copy')}
                       icon={<Copy size={12} />}
@@ -529,6 +571,11 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                 )}
                 {networkInfo?.tailscale_ip && networkInfo.advertised_host === networkInfo.tailscale_ip && (
                   <div className="set-hint-xs">{t('contacts.tailscaleHint')}</div>
+                )}
+                {loopbackInvite && (
+                  <div className="set-hint-xs" data-testid="invite-loopback-hint">
+                    {t('contacts.loopbackHint')} <GuideLink t={t} />
+                  </div>
                 )}
               </div>
             ) : (
@@ -551,18 +598,15 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
             {showConnectionGuide && (
               <div className="set-guide-box">
                 <ol className="set-identity-guide-steps">
-                  <li>
-                    <span>1</span>
-                    <div>{t('contacts.guideStep1')}{' '}
-                      <a href="https://tailscale.com" target="_blank" rel="noopener noreferrer">tailscale.com</a>
-                    </div>
-                  </li>
+                  <li><span>1</span><div>{t('contacts.guideStep1')}</div></li>
                   <li><span>2</span><div>{t('contacts.guideStep2')}</div></li>
                   <li><span>3</span><div>{t('contacts.guideStep3')}</div></li>
                   <li><span>4</span><div>{t('contacts.guideStep4')}</div></li>
                 </ol>
 
-                {networkInfo && networkInfo.detected_ips.length > 0 && (
+                {/* Natively Kronn listens on loopback only: a LAN address in the code
+                    would name a port nobody answers on (KT-2370). */}
+                {exposure?.in_docker && networkInfo && networkInfo.detected_ips.length > 0 && (
                   <div className="set-guide-inner">
                     <div className="text-xs font-semibold text-muted mb-3">{t('contacts.detectedIps')}</div>
                     {networkInfo.detected_ips.map((detected, index) => {
@@ -598,6 +642,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                 <div className="set-guide-inner set-identity-network-help">
                   <strong>{t('contacts.guideNetworkTitle')}</strong>
                   <p>{t('contacts.guideNetwork')}</p>
+                  <p><GuideLink t={t} /></p>
                 </div>
               </div>
             )}

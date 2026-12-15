@@ -326,7 +326,9 @@ pub async fn attach_files_linked_in_message(
         .await
         .unwrap_or_default();
 
-    let mut attached = 0usize;
+    // A reply can cite several lines of one file. Reuse its first snapshot
+    // only within this message, after validating each target independently.
+    let mut attached = std::collections::BTreeMap::new();
     let mut bytes_read = 0u64;
     let mut rewrites = std::collections::BTreeMap::new();
     let href = |id: &str| format!("/api/discussions/{discussion_id}/context-files/{id}/content");
@@ -361,10 +363,6 @@ pub async fn attach_files_linked_in_message(
             rewrites.insert(target, href(&file.id));
             continue;
         }
-        if attached >= 8 || bytes_read >= MAX_LINKED_FILE_BYTES {
-            rewrites.insert(target, unavailable("limit"));
-            continue;
-        }
         let path =
             match resolve_attachable(&target, &allowed_roots, &forbidden_roots, home.as_deref()) {
                 Ok(path) => path,
@@ -380,6 +378,14 @@ pub async fn attach_files_linked_in_message(
                     continue;
                 }
             };
+        if let Some(link) = attached.get(&path) {
+            rewrites.insert(target, String::clone(link));
+            continue;
+        }
+        if attached.len() >= 8 || bytes_read >= MAX_LINKED_FILE_BYTES {
+            rewrites.insert(target, unavailable("limit"));
+            continue;
+        }
         let Some(filename) = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -425,8 +431,9 @@ pub async fn attach_files_linked_in_message(
         .await
         {
             Ok((file, _)) => {
-                attached += 1;
-                rewrites.insert(target, href(&file.id));
+                let link = href(&file.id);
+                attached.insert(path, link.clone());
+                rewrites.insert(target, link);
             }
             Err(error) => {
                 tracing::warn!(discussion_id, %error, "linked local file not stored");
@@ -819,7 +826,7 @@ mod tests {
             .unwrap()
             .set_len(crate::core::message_file_links::MAX_LINKED_FILE_BYTES + 1)
             .unwrap();
-        let content = format!("[first]({}/a/out.txt) [other]({}/b/out.txt) [secret]({}/.env) [outside]({}/private.txt) [large]({}/huge.txt)", root.path().display(), root.path().display(), root.path().display(), outside.path().display(), root.path().display());
+        let content = format!("[first]({0}/a/out.txt) [again]({0}/a/out.txt:15) [column]({0}/a/out.txt:20:3) [other]({0}/b/out.txt) [secret]({0}/.env) [outside]({1}/private.txt) [large]({0}/huge.txt)", root.path().display(), outside.path().display());
         let db = Arc::new(Database::open_in_memory().unwrap());
         let path = root.path().to_string_lossy().into_owned();
         db.with_conn(move |conn| {
@@ -890,7 +897,7 @@ mod tests {
         assert_eq!(
             files.len(),
             2,
-            "same name and size must not merge different contents"
+            "each resolved path gets one asset, even with multiple line references"
         );
         for file in &files {
             assert_eq!(file.filename, "out.txt");
@@ -901,6 +908,12 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK);
             let bytes = response.into_body().collect().await.unwrap().to_bytes();
             let label = if bytes.as_ref() == b"first" {
+                for alias in ["again", "column"] {
+                    assert!(rewritten.contains(&format!(
+                        "[{alias}](/api/discussions/d/context-files/{}/content)",
+                        file.id
+                    )));
+                }
                 "first"
             } else {
                 assert_eq!(bytes.as_ref(), b"other");

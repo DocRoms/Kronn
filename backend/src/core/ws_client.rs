@@ -35,12 +35,17 @@ pub async fn run(state: AppState) {
         // Load current contacts
         let contacts = state
             .db
-            .with_conn(crate::db::contacts::list_contacts)
+            .with_conn(|conn| {
+                let mut dialled = Vec::new();
+                for contact in crate::db::contacts::list_contacts(conn)? {
+                    if crate::db::contacts::dialled(conn, &contact)? {
+                        dialled.push(contact);
+                    }
+                }
+                Ok(dialled)
+            })
             .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|contact| crate::db::contacts::dials_outbound(&contact.status))
-            .collect::<Vec<_>>();
+            .unwrap_or_default();
 
         let active_ids: std::collections::HashSet<String> =
             contacts.iter().map(|c| c.id.clone()).collect();
@@ -84,11 +89,15 @@ async fn dialable_contact(state: &AppState, id: &str) -> Option<crate::models::C
     let id = id.to_owned();
     state
         .db
-        .with_conn(move |conn| crate::db::contacts::get_contact(conn, &id))
+        .with_conn(move |conn| {
+            Ok(match crate::db::contacts::get_contact(conn, &id)? {
+                Some(contact) if crate::db::contacts::dialled(conn, &contact)? => Some(contact),
+                _ => None,
+            })
+        })
         .await
         .ok()
         .flatten()
-        .filter(|contact| crate::db::contacts::dials_outbound(&contact.status))
 }
 
 /// `ws(s)://host:port/api/ws` for a stored contact URL, or None when the URL
@@ -102,18 +111,64 @@ pub fn peer_ws_url(kronn_url: &str) -> Option<String> {
     ))
 }
 
+/// KT-2369 — consecutive refusals by a peer that turn its contact to re-pair:
+/// one may be a restart race, two in a row mean it no longer admits us.
+const REFUSALS_BEFORE_REPAIR: u32 = 2;
+
+/// KT-2369 — how often a contact to re-pair that holds its secrets is dialled:
+/// the pairing comes back by itself if the refusal came from something else
+/// at the peer's address.
+const REPAIR_RECHECK: Duration = Duration::from_secs(300);
+
+/// KT-2369 — the longest wait between two rechecks: each dial announces this
+/// side's invite code, so a contact that stays refused is dialled less and less.
+const REPAIR_RECHECK_MAX: Duration = Duration::from_secs(3600);
+
+/// The wait after `rechecks` rechecks that changed nothing: 300 s, doubling,
+/// at most an hour.
+fn repair_recheck_after(rechecks: u32) -> Duration {
+    REPAIR_RECHECK
+        .saturating_mul(1u32.checked_shl(rechecks.min(16)).unwrap_or(u32::MAX))
+        .min(REPAIR_RECHECK_MAX)
+}
+
+/// How often that wait checks whether a re-pair accepted the contact again.
+const REPAIR_POLL: Duration = Duration::from_secs(5);
+
+/// Whether a contact is still dialled as to re-pair (not deleted, P2P on).
+async fn still_to_repair(state: &AppState, id: &str) -> bool {
+    dialable_contact(state, id)
+        .await
+        .is_some_and(|c| c.status == crate::db::contacts::STATUS_NEEDS_REPAIR)
+}
+
+/// How a peer connection ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PeerEnd {
+    /// The peer closed it with the refusal code: it does not admit us.
+    Refused,
+    Other,
+}
+
 /// Connect to a single peer and maintain the connection with exponential backoff.
 async fn connect_to_peer(state: AppState, contact: crate::models::Contact) {
     let mut backoff = Duration::from_secs(1);
     let max_backoff = Duration::from_secs(60);
+    let mut refusals = 0u32;
+    let mut rechecks = 0u32;
 
     loop {
         let Some(contact) = dialable_contact(&state, &contact.id).await else {
             return;
         };
+        let mut to_repair = contact.status == crate::db::contacts::STATUS_NEEDS_REPAIR;
+        if !to_repair {
+            rechecks = 0;
+        }
         let Some(ws_url) = peer_ws_url(&contact.kronn_url) else {
             tracing::warn!(
-                "WS client: contact {} has an invalid URL, not dialling",
+                "WS client: contact {} has an address this side does not dial (invalid, or \
+                 plain kronn: on the network without KRONN_ALLOW_PLAIN_CONTACTS)",
                 contact.pseudo
             );
             return;
@@ -154,39 +209,19 @@ async fn connect_to_peer(state: AppState, contact: crate::models::Contact) {
                 let session_start = Instant::now();
                 tracing::info!("WS client: connected to {}", contact.pseudo);
 
-                // Update contact status to accepted (WS connection proves reachability)
-                let cid = contact.id.clone();
-                let gate = state.p2p.clone();
-                let _ = state
-                    .db
-                    .with_conn(move |conn| {
-                        let on = gate.read();
-                        if !*on {
-                            return Ok(false);
-                        }
-                        crate::db::contacts::update_contact_status(conn, &cid, "accepted")
-                    })
-                    .await;
-
-                // Emit presence online for this contact locally
-                let _ = state.ws_broadcast.send(WsMessage::Presence {
-                    from_pseudo: contact.pseudo.clone(),
-                    from_invite_code: contact.invite_code.clone(),
-                    from_secret: Default::default(),
-                    online: true,
-                });
-
-                // Handle the connection
-                handle_peer_connection(ws_stream, &state, &contact.id).await;
-
-                // Connection lost — emit offline
+                // KT-2369 — the contact shows online only once the peer has
+                // acknowledged the pairing (see `handle_peer_connection`).
+                let end = handle_peer_connection(ws_stream, &state, &contact).await;
                 tracing::info!("WS client: disconnected from {}", contact.pseudo);
-                let _ = state.ws_broadcast.send(WsMessage::Presence {
-                    from_pseudo: contact.pseudo.clone(),
-                    from_invite_code: contact.invite_code.clone(),
-                    from_secret: Default::default(),
-                    online: false,
-                });
+                if end == PeerEnd::Refused {
+                    refusals += 1;
+                    if refusals >= REFUSALS_BEFORE_REPAIR && !to_repair {
+                        demote_to_repair(&state, &contact).await;
+                        to_repair = true;
+                    }
+                } else {
+                    refusals = 0;
+                }
 
                 // Only treat the connection as "good" (reset backoff to 1s) if it
                 // actually stayed up. A peer that drops us during the presence
@@ -204,6 +239,16 @@ async fn connect_to_peer(state: AppState, contact: crate::models::Contact) {
             }
         }
 
+        // A session may have restored it meanwhile; a re-pair or a proof
+        // accepting it during the wait ends the wait.
+        if to_repair && still_to_repair(&state, &contact.id).await {
+            let recheck_at = Instant::now() + repair_recheck_after(rechecks);
+            rechecks = rechecks.saturating_add(1);
+            while Instant::now() < recheck_at && still_to_repair(&state, &contact.id).await {
+                tokio::time::sleep(REPAIR_POLL).await;
+            }
+            continue;
+        }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(max_backoff);
     }
@@ -238,9 +283,228 @@ pub const WS_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(3);
 /// while still surfacing a dead link reasonably fast.
 pub const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 
-/// Send our Presence and the F4 catch-up requests. False when the peer lost
-/// its authorization or the socket failed: the connection then ends.
-async fn bootstrap_peer<S>(
+/// How long the answering side has to answer each step of the handshake.
+const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
+
+/// KT-2369 — the dialer's half of the handshake. It sends its code and a fresh
+/// nonce, nothing else, and reads nothing but the answer: the answering side
+/// must prove it holds the pairing over that nonce before this side proves
+/// itself over the other's nonce. No secret crosses the wire. Ok with the hash
+/// the answering side proved, once it admitted us.
+async fn dial_handshake<S, R>(
+    ws_sender: &mut S,
+    ws_receiver: &mut R,
+    state: &AppState,
+    contact: &crate::models::Contact,
+) -> Result<String, PeerEnd>
+where
+    S: futures::Sink<tungstenite::Message> + Unpin,
+    R: futures::Stream<Item = Result<tungstenite::Message, tungstenite::Error>> + Unpin,
+{
+    // Use the SAME canonical builder as the /api/contacts/invite-code endpoint
+    // so the code we send matches the code a peer stored.
+    let config = state.config.read().await;
+    let our_invite_code = crate::api::contacts::try_build_invite_code(&config.server).await;
+    drop(config);
+    // KT-1596 — a declared proxy with no public origin has no safe code to send:
+    // end this connection (retried with backoff) rather than present a plain one.
+    let our_code = match our_invite_code {
+        Ok(code) => code,
+        Err(reason) => {
+            tracing::warn!("WS client: not announcing ourselves to a peer: {reason}");
+            return Err(PeerEnd::Other);
+        }
+    };
+    let id = contact.id.clone();
+    let keys = state
+        .db
+        .with_conn(move |conn| crate::db::contacts::peer_keys_by_id(conn, &id))
+        .await
+        .ok()
+        .flatten();
+    let Some((their_key, our_secret)) =
+        keys.and_then(|keys| Some((keys.inbound_hash?, keys.outbound_secret?)))
+    else {
+        tracing::warn!(
+            "WS client: contact {} has no pairing secret, not announcing. {}",
+            contact.pseudo,
+            crate::db::contacts::REPAIR_HINT
+        );
+        return Err(PeerEnd::Other);
+    };
+    let our_nonce = crate::core::peer_links::new_nonce();
+    let hello = WsMessage::PeerHello {
+        from_invite_code: our_code.clone(),
+        nonce: our_nonce.clone(),
+        protocol: crate::core::peer_links::PROTOCOL,
+        recheck: contact.status == crate::db::contacts::STATUS_NEEDS_REPAIR,
+    };
+    if !send_frame(ws_sender, &hello).await {
+        return Err(PeerEnd::Other);
+    }
+    let WsMessage::PeerChallenge { nonce, proof } =
+        next_handshake_frame(ws_receiver, &contact.pseudo).await?
+    else {
+        return Err(PeerEnd::Other);
+    };
+    let expected =
+        crate::core::peer_links::listener_proof(&their_key, &our_code, &our_nonce, &nonce);
+    if !crate::db::contacts::is_well_formed_secret(&nonce)
+        || !crate::core::peer_links::proofs_equal(&expected, &proof)
+    {
+        // Whoever answers there does not hold our pairing: the contact lost it,
+        // or something else listens at its address. Nothing was sent.
+        tracing::warn!(
+            "WS client: {} did not prove our pairing, nothing sent ({})",
+            contact.pseudo,
+            crate::db::contacts::REPAIR_HINT
+        );
+        return Err(PeerEnd::Refused);
+    }
+    let ours = crate::core::peer_links::dialer_proof(
+        &crate::db::contacts::hash_secret(&our_secret),
+        &our_code,
+        &our_nonce,
+        &nonce,
+    );
+    if !send_frame(ws_sender, &WsMessage::PeerProof { proof: ours }).await {
+        return Err(PeerEnd::Other);
+    }
+    let WsMessage::PeerWelcome { .. } = next_handshake_frame(ws_receiver, &contact.pseudo).await?
+    else {
+        return Err(PeerEnd::Other);
+    };
+    // A contact still pending becomes accepted once the peer admitted us, and
+    // one a refusal turned to re-pair is restored: the peer proved the pairing.
+    let (id, gate) = (contact.id.clone(), state.p2p.clone());
+    let (on, restored) = state
+        .db
+        .with_conn(move |conn| {
+            let on = gate.read();
+            let mut restored = false;
+            if *on {
+                crate::db::contacts::promote_pending(conn, &id)?;
+                restored = crate::db::contacts::restore_repaired(conn, &id)?;
+            }
+            Ok((*on, restored))
+        })
+        .await
+        .unwrap_or((false, false));
+    if restored {
+        tracing::info!(
+            "WS client: {} proved our pairing again, restored",
+            contact.pseudo
+        );
+        let _ = state.ws_broadcast.send(WsMessage::ContactChanged {
+            contact_id: contact.id.clone(),
+            pseudo: contact.pseudo.clone(),
+            change: crate::models::ContactChange::Restored,
+        });
+    }
+    if on {
+        Ok(their_key)
+    } else {
+        Err(PeerEnd::Other)
+    }
+}
+
+/// KT-2369 — the next item of `stream`, or None once `deadline` has passed,
+/// even when an item is ready: a peer that keeps frames coming cannot hold a
+/// handshake open past it.
+pub async fn next_before<S>(
+    stream: &mut S,
+    deadline: tokio::time::Instant,
+) -> Option<Option<S::Item>>
+where
+    S: futures::Stream + Unpin,
+{
+    let wait = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if wait.is_zero() {
+        return None;
+    }
+    tokio::time::timeout(wait, stream.next()).await.ok()
+}
+
+/// The next handshake frame from the answering side. Anything else it sends
+/// meanwhile is dropped unread; a close with the refusal code is a refusal.
+async fn next_handshake_frame<R>(ws_receiver: &mut R, pseudo: &str) -> Result<WsMessage, PeerEnd>
+where
+    R: futures::Stream<Item = Result<tungstenite::Message, tungstenite::Error>> + Unpin,
+{
+    handshake_frame_before(
+        ws_receiver,
+        pseudo,
+        tokio::time::Instant::now() + HANDSHAKE_DEADLINE,
+    )
+    .await
+}
+
+async fn handshake_frame_before<R>(
+    ws_receiver: &mut R,
+    pseudo: &str,
+    deadline: tokio::time::Instant,
+) -> Result<WsMessage, PeerEnd>
+where
+    R: futures::Stream<Item = Result<tungstenite::Message, tungstenite::Error>> + Unpin,
+{
+    loop {
+        let frame = match next_before(ws_receiver, deadline).await {
+            Some(Some(Ok(frame))) => frame,
+            None => {
+                tracing::warn!(
+                    "WS client: {pseudo} did not answer the handshake: both Kronn need 0.15.4 or later"
+                );
+                return Err(PeerEnd::Other);
+            }
+            Some(_) => return Err(PeerEnd::Other),
+        };
+        match frame {
+            tungstenite::Message::Text(text) => match serde_json::from_str::<WsMessage>(&text) {
+                Ok(msg @ (WsMessage::PeerChallenge { .. } | WsMessage::PeerWelcome { .. })) => {
+                    return Ok(msg)
+                }
+                _ => continue,
+            },
+            tungstenite::Message::Close(frame) => return Err(closed_by_peer(frame)),
+            _ => continue,
+        }
+    }
+}
+
+/// How a close frame from the peer ends the connection: its reason is shown to
+/// the operator instead of retrying in silence.
+fn closed_by_peer(frame: Option<tungstenite::protocol::CloseFrame>) -> PeerEnd {
+    let Some(frame) = frame else {
+        return PeerEnd::Other;
+    };
+    if !frame.reason.is_empty() {
+        tracing::warn!("WS client: peer closed the connection: {}", frame.reason);
+    }
+    if u16::from(frame.code) == crate::api::ws::WS_REFUSED_CLOSE_CODE {
+        PeerEnd::Refused
+    } else {
+        PeerEnd::Other
+    }
+}
+
+async fn send_frame<S>(ws_sender: &mut S, msg: &WsMessage) -> bool
+where
+    S: futures::Sink<tungstenite::Message> + Unpin,
+{
+    let Ok(json) = serde_json::to_string(msg) else {
+        return false;
+    };
+    ws_sender
+        .send(tungstenite::Message::Text(json.into()))
+        .await
+        .is_ok()
+}
+
+/// The F4 catch-up: ask this peer to re-send what we missed in each shared
+/// discussion while either side was offline (the answers dedup on message_id).
+/// Only the shares this contact belongs to: a sync request names its shared id.
+/// False when the peer lost its authorization or the socket failed.
+async fn request_catch_up<S>(
     ws_sender: &mut S,
     state: &AppState,
     peer: &crate::api::ws::PeerAuth,
@@ -249,52 +513,6 @@ async fn bootstrap_peer<S>(
 where
     S: futures::Sink<tungstenite::Message> + Unpin,
 {
-    // Use the SAME canonical builder as the /api/contacts/invite-code endpoint
-    // so the code we send matches the code a peer stored: an empty pseudo
-    // yields `kronn:@host:port`, which the peer rejects (reconnect storm, ban).
-    let config = state.config.read().await;
-    let our_pseudo = crate::api::contacts::invite_pseudo(&config.server);
-    let our_invite_code = crate::api::contacts::try_build_invite_code(&config.server).await;
-    drop(config);
-    // KT-1596 — a declared proxy with no public origin has no safe code to send:
-    // end this connection (retried with backoff) rather than present a plain one.
-    let our_invite_code = match our_invite_code {
-        Ok(code) => code,
-        Err(reason) => {
-            tracing::warn!("WS client: not announcing ourselves to a peer: {reason}");
-            return false;
-        }
-    };
-    // The secret this contact was paired with proves who we are; the invite
-    // code only names us. A contact without one must re-pair (KT-1650).
-    let id = contact_id.to_owned();
-    let secret = state
-        .db
-        .with_conn(move |conn| crate::db::contacts::outbound_secret(conn, &id))
-        .await
-        .ok()
-        .flatten();
-    let Some(secret) = secret else {
-        tracing::warn!(
-            "WS client: contact {contact_id} has no pairing secret, not announcing. {}",
-            crate::db::contacts::REPAIR_HINT
-        );
-        return false;
-    };
-    let presence_msg = WsMessage::Presence {
-        from_pseudo: our_pseudo,
-        from_invite_code: our_invite_code,
-        from_secret: secret.into(),
-        online: true,
-    };
-    if !send_if_authorized(ws_sender, state, peer, &presence_msg).await {
-        return false;
-    }
-
-    // F4 catch-up: ask this peer to re-send what we missed in each shared
-    // discussion while either side was offline (the answers dedup on
-    // message_id). Only the shares this contact belongs to: a sync request
-    // names its shared id.
     let member_id = contact_id.to_owned();
     let sync_points = state
         .db
@@ -318,6 +536,18 @@ where
         if !send_if_authorized(ws_sender, state, peer, &request).await {
             return false;
         }
+    }
+    // KT-2401 — what was shared with this contact while it was offline.
+    for invite in crate::api::federation::pending_share_invites(state, contact_id).await {
+        match peer.may_receive(state, &invite).await {
+            None => return false,
+            Some(false) => continue,
+            Some(true) => {}
+        }
+        if !send_if_authorized(ws_sender, state, peer, &invite).await {
+            return false;
+        }
+        crate::api::federation::share_delivered(state, &invite, contact_id).await;
     }
     true
 }
@@ -351,17 +581,39 @@ async fn handle_peer_connection(
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
     state: &AppState,
-    contact_id: &str,
-) {
+    contact: &crate::models::Contact,
+) -> PeerEnd {
+    let contact_id = contact.id.as_str();
     let (mut ws_sender, mut ws_receiver) = ws_stream.split();
+    // KT-2369 — nothing is sent but the hello, and nothing is read but the
+    // handshake, until the answering side has proven the pairing.
+    let handshake = dial_handshake(&mut ws_sender, &mut ws_receiver, state, contact);
+    let pin = match crate::api::federation::unless_p2p_off(state, handshake).await {
+        Some(Ok(pin)) => pin,
+        Some(Err(end)) => return end,
+        None => return PeerEnd::Other,
+    };
+    // KT-2370 — the pairing holds at the contact's own address: what a
+    // give-back is anchored on.
+    state.peer_links.prove_outbound(contact_id, &pin);
     let mut broadcast_rx = state.ws_broadcast.subscribe();
     let peer = crate::api::ws::PeerAuth::ContactId(contact_id.to_owned());
-    // The whole bootstrap (Presence, then the sync requests) runs under the
-    // shared cancellation, and each send is authorized right before it.
-    let bootstrap = bootstrap_peer(&mut ws_sender, state, &peer, contact_id);
-    if crate::api::federation::unless_p2p_off(state, bootstrap).await != Some(true) {
-        return;
+    // The contact is online while this proven socket lives.
+    let _live_link = crate::api::ws::LiveLink::up(
+        state,
+        contact_id,
+        crate::core::peer_links::Side::Outbound,
+        &contact.pseudo,
+        &contact.invite_code,
+    );
+    // Each catch-up request is authorized right before it is sent.
+    let catch_up = request_catch_up(&mut ws_sender, state, &peer, contact_id);
+    if crate::api::federation::unless_p2p_off(state, catch_up).await != Some(true) {
+        return PeerEnd::Other;
     }
+    // KT-2369 — answers to the peer (a refused message) go out on the send half.
+    let (reply_tx, mut reply_rx) = tokio::sync::mpsc::channel::<WsMessage>(4);
+    let refused = std::sync::atomic::AtomicBool::new(false);
 
     // Keys of chat/invite frames received FROM this peer, never echoed back
     // (they would bounce forever between the two instances).
@@ -382,6 +634,14 @@ async fn handle_peer_connection(
                         .await
                         .is_err()
                     {
+                        break;
+                    }
+                }
+                Some(reply) = reply_rx.recv() => {
+                    let Ok(json) = serde_json::to_string(&reply) else {
+                        continue;
+                    };
+                    if ws_sender.send(tungstenite::Message::Text(json.into())).await.is_err() {
                         break;
                     }
                 }
@@ -409,6 +669,8 @@ async fn handle_peer_connection(
                             {
                                 break;
                             }
+                            // KT-2401 — a share written to the contact no longer waits.
+                            crate::api::federation::share_delivered(state, &msg, contact_id).await;
                         }
                     }
                     // Fell behind the bus: skip the gap, keep the socket.
@@ -432,14 +694,8 @@ async fn handle_peer_connection(
             let text = match msg {
                 tungstenite::Message::Text(text) => text,
                 tungstenite::Message::Close(frame) => {
-                    // A peer that refuses us says how to re-pair: show it to the
-                    // operator instead of retrying in silence.
-                    if let Some(frame) = frame.filter(|f| !f.reason.is_empty()) {
-                        tracing::warn!(
-                            "WS client: peer closed the connection: {} ({})",
-                            frame.reason,
-                            crate::db::contacts::REPAIR_HINT
-                        );
+                    if closed_by_peer(frame) == PeerEnd::Refused {
+                        refused.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                     break;
                 }
@@ -448,6 +704,20 @@ async fn handle_peer_connection(
             let Ok(ws_msg) = serde_json::from_str::<WsMessage>(&text) else {
                 continue;
             };
+            if let WsMessage::DeliveryRefused {
+                shared_discussion_id,
+                message_id,
+            } = &ws_msg
+            {
+                crate::api::federation::record_refused_delivery(
+                    state,
+                    contact_id,
+                    shared_discussion_id,
+                    message_id,
+                )
+                .await;
+                continue;
+            }
             // A dialled peer feeds shared discussions only.
             if !ws_msg.is_peer_relayable() {
                 continue;
@@ -455,25 +725,42 @@ async fn handle_peer_connection(
             match crate::api::ws::ingest_relayable_frame(state, &ws_msg, &peer).await {
                 crate::api::ws::Ingest::Revoked => break,
                 crate::api::ws::Ingest::Skip => {}
-                crate::api::ws::Ingest::Broadcast => {
-                    if let Some(key) = ws_msg.relay_dedup_key() {
+                crate::api::ws::Ingest::Refused => {
+                    if let Some(refusal) = crate::api::ws::delivery_refusal(&ws_msg) {
+                        let _ = reply_tx.send(refusal).await;
+                    }
+                }
+                crate::api::ws::Ingest::Broadcast(frame) => {
+                    if let Some(key) = frame.relay_dedup_key() {
                         echo_guard
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .record(key);
                     }
-                    let _ = state.ws_broadcast.send(ws_msg);
+                    let _ = state.ws_broadcast.send(*frame);
                 }
             }
         }
     };
 
+    // KT-2370 — a re-pair (its ContactChanged) or a revocation ends this socket
+    // at once; the interval catches the rest.
     let recheck = async {
         let mut every = tokio::time::interval(crate::api::ws::PEER_RECHECK_INTERVAL);
+        let mut changes = state.ws_broadcast.subscribe();
         every.tick().await;
         loop {
-            every.tick().await;
-            if !peer.check(state).await {
+            tokio::select! {
+                _ = every.tick() => {}
+                change = changes.recv() => match change {
+                    Ok(WsMessage::ContactChanged { .. }) | Err(RecvError::Lagged(_)) => {}
+                    Ok(_) => continue,
+                    Err(RecvError::Closed) => std::future::pending::<()>().await,
+                },
+            }
+            if !peer.check(state).await
+                || !crate::api::ws::pin_holds(state, contact_id, Some(&pin)).await
+            {
                 break;
             }
         }
@@ -484,6 +771,33 @@ async fn handle_peer_connection(
         _ = recv => {}
         _ = recheck => {}
         _ = crate::api::federation::until_p2p_off(state) => {}
+    }
+    if refused.load(std::sync::atomic::Ordering::Relaxed) {
+        PeerEnd::Refused
+    } else {
+        PeerEnd::Other
+    }
+}
+
+/// KT-2369 — the peer refuses our socket again and again: the contact is to
+/// re-pair, and the interface says so.
+async fn demote_to_repair(state: &AppState, contact: &crate::models::Contact) {
+    let id = contact.id.clone();
+    let demoted = state
+        .db
+        .with_conn(move |conn| crate::db::contacts::demote_to_repair(conn, &id))
+        .await
+        .unwrap_or(false);
+    if demoted {
+        tracing::warn!(
+            "WS client: {} refuses our connection, the contact is to re-pair",
+            contact.pseudo
+        );
+        let _ = state.ws_broadcast.send(WsMessage::ContactChanged {
+            contact_id: contact.id.clone(),
+            pseudo: contact.pseudo.clone(),
+            change: crate::models::ContactChange::NeedsRepair,
+        });
     }
 }
 
@@ -617,10 +931,10 @@ mod tests {
         let (stream, _) = tokio_tungstenite::connect_async(peer_ws_url(&url).unwrap())
             .await
             .unwrap();
-        let id = contact.id.clone();
+        let peer = contact.clone();
         let task_state = state.clone();
         let connection =
-            tokio::spawn(async move { handle_peer_connection(stream, &task_state, &id).await });
+            tokio::spawn(async move { handle_peer_connection(stream, &task_state, &peer).await });
         let id = contact.id.clone();
         state
             .db
@@ -669,8 +983,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let connection = {
             let state = state.clone();
-            let id = contact.id.clone();
-            tokio::spawn(async move { handle_peer_connection(stream, &state, &id).await })
+            let peer = contact.clone();
+            tokio::spawn(async move { handle_peer_connection(stream, &state, &peer).await })
         };
         tokio::time::sleep(Duration::from_millis(100)).await;
         state.p2p.set(false);
@@ -699,6 +1013,48 @@ mod tests {
             .await
             .expect("no half of the socket outlives the aborted task")
             .unwrap();
+    }
+
+    /// Review round 3c (NIT) — a contact that stays refused is rechecked less
+    /// and less: 300 s, doubling, never more than an hour apart.
+    #[test]
+    fn rechecks_back_off_to_an_hour() {
+        let waits: Vec<u64> = (0..8).map(|n| repair_recheck_after(n).as_secs()).collect();
+        assert_eq!(waits, [300, 600, 1200, 2400, 3600, 3600, 3600, 3600]);
+        assert_eq!(repair_recheck_after(u32::MAX), REPAIR_RECHECK_MAX);
+    }
+
+    /// Review round 3b (item 7a) — a peer that keeps frames coming is still cut
+    /// at the handshake deadline. Run on a thread of its own: a loop that never
+    /// yields would hang the test instead of failing it.
+    #[test]
+    fn a_peer_that_keeps_frames_coming_is_cut_at_the_deadline() {
+        let (done, cut) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap();
+            let ended = runtime.block_on(async {
+                let mut garbage = futures::stream::repeat_with(|| {
+                    Ok::<_, tungstenite::Error>(tungstenite::Message::Text("{}".into()))
+                });
+                let now = tokio::time::Instant::now();
+                let passed = next_before(&mut garbage, now).await.is_none();
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
+                passed
+                    && matches!(
+                        handshake_frame_before(&mut garbage, "Garbage", deadline).await,
+                        Err(PeerEnd::Other)
+                    )
+            });
+            let _ = done.send(ended);
+        });
+        assert_eq!(
+            cut.recv_timeout(Duration::from_secs(10)),
+            Ok(true),
+            "a handshake outlived its deadline while frames kept coming"
+        );
     }
 
     #[tokio::test]

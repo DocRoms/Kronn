@@ -6,6 +6,23 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// KT-2370 — a discussion a deleted contact was a member of, offered back to
+/// the contact paired again under its invite code.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct FormerRoom {
+    pub discussion_id: String,
+    pub title: String,
+}
+
+/// KT-2370 — the discussions offered back to one contact.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct FormerRooms {
+    pub contact_id: String,
+    pub rooms: Vec<FormerRoom>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Contact {
@@ -17,6 +34,29 @@ pub struct Contact {
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// KT-2369 — how a contact's address is reached, for the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ContactTransport {
+    /// TLS (`kronns:`), or this same machine.
+    Protected,
+    /// Plain to another machine, dialled because of `KRONN_ALLOW_PLAIN_CONTACTS`:
+    /// its messages can be read and forged on the network.
+    PlainAllowed,
+    /// Plain to another machine: not dialled.
+    PlainRefused,
+}
+
+/// KT-2369 — a contact as the contact list shows it.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ContactView {
+    #[serde(flatten)]
+    pub contact: Contact,
+    pub transport: ContactTransport,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,10 +89,10 @@ pub struct NetworkInfo {
     pub detected_ips: Vec<crate::core::tailscale::DetectedIp>,
 }
 
-/// The per-contact pairing secret a peer presents in its Presence frame
-/// (KT-1650). On the wire it is the plain string it always was; `Debug`
-/// prints `***REDACTED***` so a logged or asserted frame never shows it
-/// (KT-2043). Read it through `Deref<Target = str>`.
+/// The per-contact pairing secret a peer older than 0.15.4 puts in its
+/// Presence frame (KT-1650). It is never checked any more: that peer is told
+/// to update (KT-2369). `Debug` prints `***REDACTED***` so a logged frame
+/// never shows it (KT-2043).
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PairingSecret(String);
@@ -108,9 +148,8 @@ pub enum WsMessage {
         from_pseudo: String,
         /// The sender's public address. It names the contact; it proves nothing.
         from_invite_code: String,
-        /// The per-contact secret this peer was paired with (KT-1650). Empty on
-        /// the local bus and for the frontend, never relayed, never shown to the
-        /// UI: the receiver strips it before the frame reaches the bus.
+        /// What a peer older than 0.15.4 sent as its pairing secret. Never sent
+        /// by this version, never read: such a peer is told to update.
         #[serde(default, skip_serializing_if = "PairingSecret::is_empty")]
         #[ts(skip)]
         from_secret: PairingSecret,
@@ -362,6 +401,72 @@ pub enum WsMessage {
         page_id: String,
         data_revision: u64,
     },
+    /// KT-2369 — sent back on the socket a chat message arrived on, when the
+    /// receiver refused it (the sender is not a member of that discussion
+    /// there). Peer to peer only: never on the local bus, never relayed.
+    DeliveryRefused {
+        shared_discussion_id: String,
+        message_id: String,
+    },
+    /// KT-2369 — a message of `discussion_id` did not reach the member named
+    /// `pseudo` (empty for a deleted contact). Local only.
+    MessageNotDelivered {
+        discussion_id: String,
+        message_id: String,
+        pseudo: String,
+    },
+    /// KT-2369 / KT-2370 — a contact paired with this instance (the side that
+    /// handed out the code hears it), or refuses its link and is to re-pair.
+    /// Local only.
+    ContactChanged {
+        contact_id: String,
+        pseudo: String,
+        change: ContactChange,
+    },
+    /// KT-2369 — the dialer opens the peer handshake: the code it says it is
+    /// and a fresh nonce. It carries no secret and nothing else is sent before
+    /// the answering side has proven it holds the pairing.
+    #[ts(skip)]
+    PeerHello {
+        from_invite_code: String,
+        nonce: String,
+        protocol: u32,
+        /// The dialer holds this contact as to re-pair and only checks whether
+        /// the pairing holds again: the answering side records no request.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        recheck: bool,
+    },
+    /// The answering side's fresh nonce and its proof over the dialer's nonce.
+    #[ts(skip)]
+    PeerChallenge {
+        nonce: String,
+        proof: String,
+    },
+    /// The dialer's proof over the answering side's nonce.
+    #[ts(skip)]
+    PeerProof {
+        proof: String,
+    },
+    /// The answering side admitted the dialer: room traffic may flow.
+    #[ts(skip)]
+    PeerWelcome {
+        protocol: u32,
+    },
+}
+
+/// What happened to a contact, for `WsMessage::ContactChanged`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactChange {
+    Paired,
+    NeedsRepair,
+    /// This side paired the contact again from a code it pasted: the sockets
+    /// opened with the old pairing close (KT-2370).
+    Repaired,
+    /// The peer proved the pairing again after a refusal turned it to re-pair:
+    /// accepted again (KT-2369).
+    Restored,
 }
 
 impl WsMessage {

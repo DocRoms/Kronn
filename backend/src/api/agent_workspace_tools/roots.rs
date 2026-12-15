@@ -84,13 +84,49 @@ impl HttpRoots {
 
     /// Settle every file of one commit: they must all be writable in one root.
     /// Returns that root and the paths relative to it.
-    pub fn resolve_commit(&self, files: &[String]) -> Result<(PathBuf, Vec<String>), String> {
+    pub fn resolve_commit(
+        &self,
+        files: &[String],
+        path: Option<&serde_json::Value>,
+    ) -> Result<(PathBuf, Vec<String>), String> {
+        // git_status returns a repository plus relative names. If a caller
+        // selects that repository, never fall back to the primary checkout.
+        let selected = match path {
+            None => None,
+            Some(value) => {
+                let path = value
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or("refused: `path` must name a repository root")?;
+                let resolved = self.resolve(path, true).map_err(|why| why.message())?;
+                if resolved.relative != "." {
+                    return Err("refused: use the repository root from git_status as `path`".into());
+                }
+                Some(resolved.root)
+            }
+        };
         let mut target: Option<(PathBuf, String)> = None;
         let mut relative = Vec::with_capacity(files.len());
         for file in files {
+            if file.trim() != file {
+                return Err(
+                    "refused: name each file exactly without surrounding whitespace".into(),
+                );
+            }
+            let absolute;
+            let name = match &selected {
+                Some(root) => {
+                    absolute = root.join(file);
+                    absolute.to_str().ok_or("refused: invalid commit path")?
+                }
+                None => file.as_str(),
+            };
             let resolved = self
-                .resolve(file.trim(), true)
+                .resolve(name, true)
                 .map_err(|refusal| refusal.message())?;
+            if selected.as_ref().is_some_and(|root| root != &resolved.root) {
+                return Err("refused: `files` and `path` must name the same repository".into());
+            }
             // `git add <folder>` would take what lies below it, which no check saw.
             if resolved.root.join(&resolved.relative).is_dir() {
                 return Err(format!(

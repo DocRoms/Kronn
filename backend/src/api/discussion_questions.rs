@@ -89,13 +89,15 @@ async fn launch_question_resume(
         triggered_by_run_id: Some(claim.source_run_id.clone()),
         ..Default::default()
     };
-    let created = crate::api::workflows::create_manual_run_with_id(
+    // An agents refusal stays coded: the question card words it (KT-2323).
+    let created = crate::api::workflows::create_manual_run_coded(
         state,
         &claim.workflow_id,
         claim.variables.clone(),
         std::collections::HashMap::new(),
         launch,
         claim.run_id.clone(),
+        None,
     )
     .await;
 
@@ -198,11 +200,143 @@ pub async fn list(
     }
 }
 
+/// KT-2332 — what an answer means for Kronn's access requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AccessAnswer {
+    /// Not a scope of a pending elevation card: answered like any card.
+    Plain,
+    /// Grants access: local or token trust, then the code when one is enrolled.
+    Opens,
+    /// Would grant access but cannot be recorded: refused before the code.
+    Invalid(&'static str),
+}
+
+/// Reads the card on `conn`. The ceiling, audit TD, dispute, briefing and
+/// workflow cards widen no host reach: only Docker and MCP access grants are checked.
+fn access_answer(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+    question_id: &str,
+    request: &AnswerDiscussionQuestionRequest,
+) -> anyhow::Result<AccessAnswer> {
+    let mcp = request
+        .selected_option_ids
+        .iter()
+        .any(|id| id == crate::db::discussion_mcp::ALLOW);
+    let docker = request
+        .selected_option_ids
+        .iter()
+        .any(|choice| crate::db::orchestration::docker_elevation_grants(choice));
+    if !mcp && !docker {
+        return Ok(AccessAnswer::Plain);
+    }
+    let Some(card) = discussion_questions::list(conn, discussion_id)?
+        .questions
+        .into_iter()
+        .find(|card| card.id == question_id)
+    else {
+        return Ok(AccessAnswer::Plain);
+    };
+    if card.state != discussion_questions::DiscussionQuestionState::Pending
+        || !(mcp && card.key.starts_with(crate::db::discussion_mcp::PREFIX)
+            || docker
+                && card
+                    .source_message_id
+                    .starts_with(crate::db::orchestration::DOCKER_ELEVATION_PREFIX))
+    {
+        return Ok(AccessAnswer::Plain);
+    }
+    Ok(match discussion_questions::answer_refusal(&card, request) {
+        Some(why) => AccessAnswer::Invalid(why),
+        None => AccessAnswer::Opens,
+    })
+}
+
+/// POST /api/discussions/{id}/questions/{question_id}/answer. Open in the
+/// route table so no bridge token reaches it, even with a code. An answer that
+/// grants access needs what a destructive route needs (a local caller or the
+/// operator token), then the code when one is enrolled (KT-2332).
 pub async fn answer(
     State(state): State<AppState>,
     Path((discussion_id, question_id)): Path<(String, String)>,
+    trust: crate::api::strong_confirm::LocalOrToken,
+    strong: crate::api::strong_confirm::Strong,
     Json(request): Json<AnswerDiscussionQuestionRequest>,
-) -> (StatusCode, Json<ApiResponse<DiscussionQuestion>>) {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let read = {
+        let (discussion, question, read_request) =
+            (discussion_id.clone(), question_id.clone(), request.clone());
+        state
+            .db
+            .with_read_conn(move |conn| access_answer(conn, &discussion, &question, &read_request))
+            .await
+    };
+    // A card that cannot be read counts as one that grants access.
+    let confirmed = match read.unwrap_or(AccessAnswer::Opens) {
+        AccessAnswer::Plain => false,
+        AccessAnswer::Invalid(why) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ApiResponse::<()>::err_coded(ApiErrorCode::Validation, why)),
+            )
+                .into_response()
+        }
+        AccessAnswer::Opens => {
+            if !trust.0 {
+                return crate::api::strong_confirm::local_or_token_required(OPENS_ACCESS_LOCALLY);
+            }
+            if let Err(refused) = strong.require(&state).await {
+                return refused;
+            }
+            true
+        }
+    };
+    answer_confirmed(
+        state,
+        discussion_id,
+        question_id,
+        request,
+        confirmed,
+        trust.0,
+    )
+    .await
+}
+
+const OPENS_ACCESS_LOCALLY: &str =
+    "granting access requires an answer from the machine Kronn runs on, or with the API token";
+
+/// An answer that grants access reached the write unconfirmed: the card became
+/// a Docker elevation after the read. Said as the read would have said it.
+fn unconfirmed_opening(trusted: bool, enrolled: bool) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if !trusted {
+        return crate::api::strong_confirm::local_or_token_required(OPENS_ACCESS_LOCALLY);
+    }
+    if enrolled {
+        return crate::api::strong_confirm::proof_required();
+    }
+    (
+        StatusCode::CONFLICT,
+        Json(ApiResponse::<()>::err_coded(
+            ApiErrorCode::Conflict,
+            "this card changed while you answered: it now grants access. Read it again, then answer",
+        )),
+    )
+        .into_response()
+}
+
+/// The answer itself; `confirmed` says whether it may grant access, `trusted`
+/// whether the caller is local or carries the operator token.
+async fn answer_confirmed(
+    state: AppState,
+    discussion_id: String,
+    question_id: String,
+    request: AnswerDiscussionQuestionRequest,
+    confirmed: bool,
+    trusted: bool,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let (pseudo, email) = {
         let config = state.config.read().await;
         (
@@ -216,7 +350,7 @@ pub async fn answer(
     };
     let lease = match dispute_lease(&state, &discussion_id, &question_id).await {
         Ok(lease) => lease,
-        Err(refusal) => return *refusal,
+        Err(refusal) => return (*refusal).into_response(),
     };
     let resolution_discussion_id = discussion_id.clone();
     let pseudo_for_grant = pseudo.clone();
@@ -224,30 +358,53 @@ pub async fn answer(
         .db
         .with_conn(move |conn| {
             let _lease = lease;
-            let answered = discussion_questions::answer(
+            // The card may have appeared since the read: an answer that grants
+            // access and was not confirmed leaves it as it was.
+            if !confirmed
+                && access_answer(conn, &resolution_discussion_id, &question_id, &request)?
+                    == AccessAnswer::Opens
+            {
+                return Ok(None);
+            }
+            let answered = discussion_questions::answer_with_confirmation(
                 conn,
                 &resolution_discussion_id,
                 &question_id,
                 &request,
                 &pseudo,
                 email.as_deref(),
+                confirmed,
             );
             // KT-1433: an elevation is recorded with its answer, on the same
             // connection, so an answered card never leaves the grant unwritten.
             let elevated = match &answered {
-                Ok(question) => record_elevation(conn, question, &pseudo_for_grant),
+                Ok(question) => record_elevation(conn, question, &pseudo_for_grant, confirmed),
                 Err(_) => None,
             };
-            Ok((answered, elevated))
+            Ok(Some((answered, elevated)))
         })
         .await;
-    let result = result.map(|(answered, elevated)| {
-        if let Some(exec_id) = elevated {
-            resume_after_elevation(&state, exec_id);
+    let result = match result {
+        Ok(None) => {
+            let enrolled = if trusted {
+                match crate::api::strong_confirm::is_enrolled().await {
+                    Ok(enrolled) => enrolled,
+                    Err(refused) => return refused,
+                }
+            } else {
+                false
+            };
+            return unconfirmed_opening(trusted, enrolled);
         }
-        answered
-    });
-    match result {
+        Ok(Some((answered, elevated))) => {
+            if let Some(exec_id) = elevated {
+                resume_after_elevation(&state, exec_id);
+            }
+            Ok(answered)
+        }
+        Err(error) => Err(error),
+    };
+    let answered = match result {
         Ok(Ok(question)) => {
             release_held_reviews(&state, &discussion_id, &question).await;
             // Wake the durable queue promptly; replay never enqueues a second job.
@@ -277,7 +434,8 @@ pub async fn answer(
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ApiResponse::err(error.to_string())),
         ),
-    }
+    };
+    answered.into_response()
 }
 
 /// Refuse an arbitration. With a message, same shape as `answer`: the refusal
@@ -621,6 +779,255 @@ mod tests {
             .await
             .unwrap();
     }
+
+    #[tokio::test]
+    async fn only_allowing_a_discussion_tool_requires_operator_confirmation() {
+        use crate::db::discussion_mcp as mcp;
+        let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            conn.execute("INSERT INTO discussions (id,title,agent,created_at,updated_at) VALUES ('d','Test','Codex','now','now')", [])?;
+            let card = mcp::Request::new(mcp::Tool {
+                server: "Playwright".into(), tool: "browser_navigate".into(), fingerprint: "test".into(),
+            });
+            let mut msg = question_message();
+            msg.content = card.markdown("fr");
+            card.record(conn, "d", &msg.id)?;
+            crate::db::discussions::insert_message(conn, "d", &msg)?;
+            let id = "question:step-question:0";
+            assert_eq!(access_answer(conn, "d", id, &choosing(mcp::ALLOW))?, AccessAnswer::Opens);
+            assert_eq!(access_answer(conn, "d", id, &choosing(mcp::DENY))?, AccessAnswer::Plain);
+            Ok(())
+        }).await.unwrap();
+        let config = std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::core::config::default_config(),
+        ));
+        let state =
+            crate::AppState::new_defaults(config, db.clone(), crate::DEFAULT_MAX_CONCURRENT_AGENTS);
+        let refused = answer_confirmed(
+            state,
+            "d".into(),
+            "question:step-question:0".into(),
+            choosing(mcp::ALLOW),
+            false,
+            false,
+        )
+        .await;
+        assert_eq!(
+            coded(refused).await,
+            (StatusCode::UNAUTHORIZED, "local_or_token_required".into())
+        );
+        db.with_conn(|conn| {
+            let permissions = mcp::permissions(conn, "d")?;
+            assert!(permissions.approved.is_empty());
+            assert_eq!(permissions.pending.len(), 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    // ── KT-2332: answers that open Docker ──────────────────────────────────
+
+    const ELEVATION_ROOM: &str = "room-elevation";
+
+    /// Kronn's Docker elevation card for a run of project `p1`: its id.
+    fn elevation_card(conn: &rusqlite::Connection) -> anyhow::Result<String> {
+        conn.execute(
+            "INSERT INTO projects (id, name, path, created_at, updated_at)
+             VALUES ('p1', 'P', '/p', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO discussions (id, title, created_at, updated_at)
+             VALUES (?1, 'D', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [ELEVATION_ROOM],
+        )?;
+        conn.execute(
+            "INSERT INTO planning_tasks (id, task_number, title, created_at, updated_at)
+             VALUES ('task-elevation', 23323, 'T', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )?;
+        let mut input = crate::models::LaunchSingleTaskInput::new("task-elevation", ELEVATION_ROOM);
+        input.project_id = Some("p1".into());
+        let actor = crate::models::OrchestrationActor {
+            kind: crate::models::PlanningActorKind::Backend,
+            id: Some("orchestrator".into()),
+            session_id: None,
+            source_message_id: None,
+            token_declared: false,
+        };
+        let exec = crate::db::orchestration::launch_single_task(conn, &input, &actor)?
+            .execution
+            .id;
+        crate::db::orchestration::post_docker_elevation_card(conn, &exec)?;
+        Ok(conn.query_row(
+            "SELECT id FROM discussion_questions WHERE source_message_id LIKE ?1",
+            [format!(
+                "{}{exec}:%",
+                crate::db::orchestration::DOCKER_ELEVATION_PREFIX
+            )],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn choosing(choice: &str) -> AnswerDiscussionQuestionRequest {
+        AnswerDiscussionQuestionRequest {
+            selected_option_ids: vec![choice.into()],
+            item_answers: vec![],
+            text: None,
+            idempotency_key: format!("elevation-{choice}"),
+        }
+    }
+
+    /// The project's validations access and the room's Docker capability.
+    fn reach(
+        conn: &rusqlite::Connection,
+    ) -> anyhow::Result<(crate::models::ValidationsAccess, bool)> {
+        Ok((
+            crate::db::projects::validations_access(conn, "p1")?,
+            crate::db::projects::discussion_capability_granted(
+                conn,
+                ELEVATION_ROOM,
+                "validations_docker",
+            )?,
+        ))
+    }
+
+    fn card_state(
+        conn: &rusqlite::Connection,
+        card: &str,
+    ) -> anyhow::Result<discussion_questions::DiscussionQuestionState> {
+        Ok(discussion_questions::list(conn, ELEVATION_ROOM)?
+            .questions
+            .into_iter()
+            .find(|question| question.id == card)
+            .expect("the elevation card")
+            .state)
+    }
+
+    /// The guard a replay meets: an answered « project » card whose request
+    /// was not confirmed writes nothing; the same card confirmed grants.
+    #[tokio::test]
+    async fn an_elevation_answer_that_was_not_confirmed_writes_no_grant() {
+        let db = crate::db::Database::open_in_memory().unwrap();
+        db.with_conn(|conn| {
+            let card = elevation_card(conn)?;
+            let answered = discussion_questions::answer(
+                conn,
+                ELEVATION_ROOM,
+                &card,
+                &choosing("project"),
+                "Romu",
+                None,
+            )
+            .map_err(anyhow::Error::from)?;
+            assert_eq!(record_elevation(conn, &answered, "Romu", false), None);
+            assert_eq!(
+                reach(conn)?,
+                (crate::models::ValidationsAccess::Sandbox, false)
+            );
+            assert!(record_elevation(conn, &answered, "Romu", true).is_some());
+            assert_eq!(reach(conn)?.0, crate::models::ValidationsAccess::Docker);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn coded(response: axum::response::Response) -> (StatusCode, serde_json::Value) {
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["error_code"].clone(),
+        )
+    }
+
+    /// KT-2332 round 4 — the write's refusal says what the read would have
+    /// said: no standing here (401), the code (403), or, with nothing to
+    /// confirm, that the card changed under the answer (409).
+    #[tokio::test]
+    async fn an_unconfirmed_opening_is_refused_as_the_read_would_refuse_it() {
+        for enrolled in [true, false] {
+            assert_eq!(
+                coded(unconfirmed_opening(false, enrolled)).await,
+                (StatusCode::UNAUTHORIZED, "local_or_token_required".into())
+            );
+        }
+        assert_eq!(
+            coded(unconfirmed_opening(true, true)).await,
+            (StatusCode::FORBIDDEN, "strong_confirmation_required".into())
+        );
+        assert_eq!(
+            coded(unconfirmed_opening(true, false)).await,
+            (StatusCode::CONFLICT, "conflict".into())
+        );
+    }
+
+    /// The card can appear between the read that decides whether the code is
+    /// asked and the write: an unconfirmed answer that opens Docker is then
+    /// refused on the write connection, and the card keeps waiting. A refusal
+    /// still goes through.
+    #[tokio::test]
+    async fn an_unconfirmed_grant_that_reaches_the_write_leaves_the_card_pending() {
+        let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let config = std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::core::config::default_config(),
+        ));
+        let state = crate::AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS);
+        let card = state.db.with_conn(elevation_card).await.unwrap();
+
+        let refused = answer_confirmed(
+            state.clone(),
+            ELEVATION_ROOM.into(),
+            card.clone(),
+            choosing("project"),
+            false,
+            false,
+        )
+        .await;
+        assert_eq!(
+            coded(refused).await,
+            (StatusCode::UNAUTHORIZED, "local_or_token_required".into())
+        );
+        let after = {
+            let card = card.clone();
+            state
+                .db
+                .with_read_conn(move |conn| Ok((card_state(conn, &card)?, reach(conn)?)))
+                .await
+                .unwrap()
+        };
+        assert_eq!(
+            after,
+            (
+                discussion_questions::DiscussionQuestionState::Pending,
+                (crate::models::ValidationsAccess::Sandbox, false)
+            )
+        );
+
+        let denied = answer_confirmed(
+            state.clone(),
+            ELEVATION_ROOM.into(),
+            card.clone(),
+            choosing("deny"),
+            false,
+            false,
+        )
+        .await;
+        assert_eq!(denied.status(), StatusCode::OK);
+        let answered = state
+            .db
+            .with_read_conn(move |conn| card_state(conn, &card))
+            .await
+            .unwrap();
+        assert_eq!(
+            answered,
+            discussion_questions::DiscussionQuestionState::Answered
+        );
+    }
 }
 
 /// A human answered a Docker elevation card Kronn posted (KT-1433): record the
@@ -630,6 +1037,7 @@ fn record_elevation(
     conn: &rusqlite::Connection,
     question: &DiscussionQuestion,
     human: &str,
+    confirmed: bool,
 ) -> Option<String> {
     if !question
         .source_message_id
@@ -641,6 +1049,11 @@ fn record_elevation(
         .answer
         .as_ref()
         .and_then(|answer| answer.selected_option_ids.first().cloned())?;
+    // A grant this request was not confirmed for (a replay, a race) is not written.
+    if crate::db::orchestration::docker_elevation_grants(&choice) && !confirmed {
+        tracing::warn!(question = %question.id, %choice, "Docker elevation not confirmed: nothing granted");
+        return None;
+    }
     match crate::db::orchestration::record_docker_elevation(
         conn,
         &question.source_message_id,

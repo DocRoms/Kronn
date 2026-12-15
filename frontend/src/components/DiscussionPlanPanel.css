@@ -861,7 +861,7 @@
 .orch-action-error,
 .orch-launch-error { padding: 8px; border: 1px solid rgba(var(--kr-error-rgb), .35); border-radius: var(--kr-radius-sm); background: rgba(var(--kr-error-rgb), .08); color: var(--kr-error); font-size: var(--kr-fs-xs); }
 .orch-action-error,
-.orch-launch-error { display: grid; gap: 3px; }
+.orch-launch-error { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .orch-inline-action { display: grid; gap: 8px; margin: 8px 0; padding: 10px; }
 .orch-inline-action label { display: grid; gap: 4px; color: var(--kr-text-muted); font-size: var(--kr-fs-2xs); }
 .orch-inline-action textarea { min-height: 72px; resize: vertical; }
@@ -928,6 +928,10 @@
 .orch-launch-dialog header span,
 .orch-policy-note { color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
 .orch-launch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.orch-worker-route,
+.orch-inline-action > .orch-worker-route { display: grid; gap: 6px; justify-content: stretch; min-width: 0; font-size: var(--kr-fs-xs); }
+.orch-worker-route select, .orch-worker-route label { min-width: 0; max-width: 100%; }
+.orch-worker-route button { justify-self: start; }
 .orch-launch-grid label,
 .orch-launch-auto { display: grid; gap: 4px; color: var(--kr-text-secondary); font-size: var(--kr-fs-xs); }
 .orch-launch-validations { grid-column: 1 / -1; }

@@ -3402,11 +3402,26 @@ mod tests {
     /// which resolves to the real user config unless overridden: point
     /// `KRONN_DATA_DIR` at a scratch dir before any test that copies a native
     /// skill into the catalog.
-    fn isolate_config_dir() {
+    /// A test that calls it holds the global serial key: its data dir is the whole process's.
+    fn isolate_config_dir() -> ConfigDirGuard {
         let dir =
             std::env::temp_dir().join(format!("kronn-resources-test-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).ok();
+        let previous = crate::core::child_env::var_os("KRONN_DATA_DIR");
         crate::core::child_env::set_var("KRONN_DATA_DIR", &dir);
+        ConfigDirGuard(previous)
+    }
+
+    #[must_use = "KRONN_DATA_DIR goes back when the guard drops"]
+    struct ConfigDirGuard(Option<std::ffi::OsString>);
+
+    impl Drop for ConfigDirGuard {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(previous) => crate::core::child_env::set_var("KRONN_DATA_DIR", previous),
+                None => crate::core::child_env::remove_var("KRONN_DATA_DIR"),
+            }
+        }
     }
 
     fn test_state() -> crate::AppState {
@@ -3672,7 +3687,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn copy_native_skill_stays_kronn_side_and_keeps_the_origin_path() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
         // The folder name differs from the skill's name on purpose: the copy's
@@ -4945,7 +4960,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn a_project_skill_is_listed_only_in_its_project_and_own_skills_are_proposed_first() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let save = |name: &str, project: Option<&str>| {
             crate::core::skills::save_custom_skill(
                 name,
@@ -5259,8 +5274,9 @@ mod tests {
     /// a large repository with many automations (79) and a few skills.
     #[tokio::test]
     #[ignore = "timing measurement, run on demand"]
+    #[serial_test::serial]
     async fn listing_speed_on_a_long_history_with_many_automations() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
         crate::core::cmd::git_cmd()
@@ -6533,7 +6549,7 @@ mod tests {
         sentences: &'static [&'static str],
         warm_up: bool,
     ) {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let run = if warm_up { "warmed" } else { "cold" };
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
@@ -6606,7 +6622,7 @@ mod tests {
             "Export API_KEY=${SERVICE_KEY} before the run; the token: ${DEPLOY_TOKEN} comes from the vault.",
             "Send Authorization: Bearer ${GITHUB_TOKEN} in the header and never log password=${DB_PASSWORD}.",
             "curl -H 'x-api-key: ${SERVICE_KEY}' https://example.com/v1/items and keep the reply short.",
-            "Connect with postgres://app:${DB_PASSWORD}@db.internal/app, then list the tables that changed.",
+            "Connect with postgres://app:${DB_PASSWORD}@db.example.test/app, then list the tables that changed.",
             "Explain the trade-off first, then propose the smallest change; wait for approval before writing.",
             "Return JSON with the fields status, summary and next_steps; no prose outside the object.",
         ];
@@ -6622,8 +6638,9 @@ mod tests {
     /// long ones. Masking walks every string, so each one is a call of its own.
     #[tokio::test]
     #[ignore = "timing measurement, run on demand"]
+    #[serial_test::serial]
     async fn listing_speed_with_many_short_leaves() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         // Cold, then with the resources rendered ahead of the first read: the
         // two runs hold different text, so neither is served by the other's memo.
         for warm_up in [false, true] {
@@ -6682,8 +6699,9 @@ mod tests {
     /// references and, once published, reads its repository copy too.
     #[tokio::test]
     #[ignore = "timing measurement, run on demand"]
+    #[serial_test::serial]
     async fn listing_speed_with_workflows_linking_many_prompts() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
         crate::core::cmd::git_cmd()
@@ -6884,7 +6902,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn writing_a_skill_in_the_repository_makes_a_real_agent_skill_under_agents_skills() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
         let project_id = "project-1".to_string();
@@ -7035,7 +7053,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn skills_under_kronn_skills_migrate_with_lock_identity_and_approval_kept() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
         git(root.path(), &["init", "-q"]);
@@ -7244,7 +7262,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn publishing_a_skill_still_under_kronn_skills_moves_it_instead_of_duplicating_it() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
         let skill = crate::core::skills::get_skill("rust").unwrap();
@@ -7362,7 +7380,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn migrate_all_lists_moves_and_conflicts_first_and_overwrites_nothing_without_a_choice() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
         git(root.path(), &["init", "-q"]);
@@ -7492,7 +7510,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn migrate_all_refuses_symbolic_links_and_paths_outside_the_repository() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
@@ -7758,7 +7776,7 @@ mod tests {
     #[serial_test::serial]
     async fn a_published_workflow_names_the_skills_it_does_not_carry_and_an_import_lists_the_unresolved(
     ) {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let skill_id = crate::core::skills::save_custom_skill(
             "Unshared Review",
             "desc",
@@ -7998,8 +8016,9 @@ mod tests {
     /// An import from the panel remembers its bundle: the row then names its
     /// copy, and each side's later change shows, until the copy is deleted.
     #[tokio::test]
+    #[serial_test::serial]
     async fn an_imported_bundle_follows_each_side_that_moves() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = bundle_repository();
         seed_project(&state, mk_project("p-bundles", root.path())).await;
@@ -8155,9 +8174,10 @@ mod tests {
     /// second has rewritten the copy, although the copy keeps its id. The
     /// import's transaction compares that whole state, so the first is refused.
     #[tokio::test]
+    #[serial_test::serial]
     async fn a_copy_rewritten_by_another_update_is_not_the_one_checked() {
         use crate::models::BundleCopyUpdate::IfUnchanged;
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = bundle_repository();
         seed_project(&state, mk_project("p-bundles", root.path())).await;
@@ -8216,9 +8236,10 @@ mod tests {
     /// A copy moved out of the bundle's project left it: the row offers a new
     /// import and no update rewrites the copy where it now lives.
     #[tokio::test]
+    #[serial_test::serial]
     async fn a_copy_moved_out_of_its_project_is_no_longer_the_bundles() {
         use crate::models::BundleCopyUpdate::Overwrite;
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = bundle_repository();
         seed_project(&state, mk_project("p-bundles", root.path())).await;
@@ -8252,8 +8273,9 @@ mod tests {
 
     /// A copy of a bundle is not offered for `kronn/` as well: one repository source.
     #[tokio::test]
+    #[serial_test::serial]
     async fn the_copy_of_a_bundle_is_listed_once_under_its_bundle() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = bundle_repository();
         seed_project(&state, mk_project("p-bundles", root.path())).await;
@@ -8285,9 +8307,10 @@ mod tests {
     /// as at import, and keeps what this Kronn alone decides. A copy changed in
     /// Kronn is replaced only once the person confirms.
     #[tokio::test]
+    #[serial_test::serial]
     async fn an_update_from_the_repository_rewrites_the_copy_it_imported() {
         use crate::models::BundleCopyUpdate::{IfUnchanged, Overwrite};
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = bundle_repository();
         seed_project(&state, mk_project("p-bundles", root.path())).await;
@@ -8395,8 +8418,9 @@ mod tests {
     /// A bundle that also carries a Quick Prompt is never updated in place:
     /// its copies are not recorded yet (#953).
     #[tokio::test]
+    #[serial_test::serial]
     async fn an_update_of_a_bundle_carrying_other_resources_is_refused() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = bundle_repository();
         seed_project(&state, mk_project("p-bundles", root.path())).await;
@@ -8429,8 +8453,9 @@ mod tests {
     /// An origin that names no bundle of that kind fails the import: nothing
     /// is recorded against a path the panel would never list.
     #[tokio::test]
+    #[serial_test::serial]
     async fn an_import_from_a_path_that_is_no_bundle_is_refused() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = bundle_repository();
         seed_project(&state, mk_project("p-bundles", root.path())).await;
@@ -8465,8 +8490,9 @@ mod tests {
     /// the bundle's own project: another content (an uncommitted edit, a
     /// forged claim) or another project fails the import before it writes.
     #[tokio::test]
+    #[serial_test::serial]
     async fn an_origin_that_is_not_the_committed_bundle_is_refused() {
-        isolate_config_dir();
+        let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = bundle_repository();
         seed_project(&state, mk_project("p-bundles", root.path())).await;

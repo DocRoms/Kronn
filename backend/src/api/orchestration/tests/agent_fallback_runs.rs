@@ -9,6 +9,12 @@ use crate::api::discussions::agent_fallback::{
 use crate::core::agent_fallback as fallback;
 use crate::models::AgentFallback;
 
+/// `RECHECK_REQUESTS` is process-wide: a test that reads it runs alone in a
+/// copy of this binary, out of reach of another test's `request_recheck()` (KT-2395).
+fn alone<F: std::future::Future<Output = ()>>(test: &str, body: impl FnOnce() -> F) {
+    crate::core::test_mode::in_own_process_async(module_path!(), test, body);
+}
+
 /// A hard quota whose reset is never within the hour: a wall-clock reset such as
 /// "resets 11:59pm" reads as a rate limit for the hour before it (KT-2117).
 const CLAUDE_LIMIT: &str = "You've hit your limit. Try again in 3 hours.";
@@ -1344,82 +1350,92 @@ async fn a_worker_whose_agent_has_no_fallback_or_whose_fallback_is_unusable_stay
     );
 }
 
-#[tokio::test]
-async fn the_quota_back_decision_point_offers_the_fallback_when_the_provider_still_refuses() {
-    let repo = init_repo();
-    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let was = escalate_claude_without_reset(&db, repo.path(), 1)
-        .await
-        .remove(0);
-    // KT-1991 — an HTTP link only takes a prelocalised execution.
-    let was = prelocalise(&db, &was.id).await;
-    let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
-    let probe = StubQuotaProbe::new(Some(false));
-    let rechecker = rechecker_with(&probe).with_usable_agents(usable());
-    let t0 = chrono::Utc::now();
+#[test]
+fn the_quota_back_decision_point_offers_the_fallback_when_the_provider_still_refuses() {
+    alone(
+        "the_quota_back_decision_point_offers_the_fallback_when_the_provider_still_refuses",
+        || async {
+            let repo = init_repo();
+            let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+            let was = escalate_claude_without_reset(&db, repo.path(), 1)
+                .await
+                .remove(0);
+            // KT-1991 — an HTTP link only takes a prelocalised execution.
+            let was = prelocalise(&db, &was.id).await;
+            let state = state_with_chain(&db, Some(link(AgentType::Ollama)));
+            let probe = StubQuotaProbe::new(Some(false));
+            let rechecker = rechecker_with(&probe).with_usable_agents(usable());
+            let t0 = chrono::Utc::now();
 
-    // Just refused: not asked yet, so nothing moves.
-    rechecker.recheck_pass(&state, t0).await;
-    assert_eq!(
-        exec_of(&db, &was.id).await.status,
-        TaskExecutionStatus::Escalated
-    );
+            // Just refused: not asked yet, so nothing moves.
+            rechecker.recheck_pass(&state, t0).await;
+            assert_eq!(
+                exec_of(&db, &was.id).await.status,
+                TaskExecutionStatus::Escalated
+            );
 
-    // Asked: Claude Code still refuses, so the chain is the alternative to
-    // waiting, through the same selection as a failing turn.
-    let outcome = rechecker
-        .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
-        .await;
-    assert!(
-        outcome.executions.is_empty(),
-        "nothing was RESUMED on Claude Code"
+            // Asked: Claude Code still refuses, so the chain is the alternative to
+            // waiting, through the same selection as a failing turn.
+            let outcome = rechecker
+                .recheck_pass(&state, t0 + chrono::Duration::minutes(21))
+                .await;
+            assert!(
+                outcome.executions.is_empty(),
+                "nothing was RESUMED on Claude Code"
+            );
+            assert_eq!(probe.asked(), vec![AgentType::ClaudeCode]);
+            let after = exec_of(&db, &was.id).await;
+            assert_eq!(after.worker_agent_type.as_deref(), Some("Ollama"));
+            assert_eq!(after.worker_model_tier.as_deref(), Some("economy"));
+            assert_ne!(after.status, TaskExecutionStatus::Escalated);
+            assert_eq!(after.sub_discussion_id, was.sub_discussion_id);
+        },
     );
-    assert_eq!(probe.asked(), vec![AgentType::ClaudeCode]);
-    let after = exec_of(&db, &was.id).await;
-    assert_eq!(after.worker_agent_type.as_deref(), Some("Ollama"));
-    assert_eq!(after.worker_model_tier.as_deref(), Some("economy"));
-    assert_ne!(after.status, TaskExecutionStatus::Escalated);
-    assert_eq!(after.sub_discussion_id, was.sub_discussion_id);
 }
 
-#[tokio::test]
-async fn the_quota_back_decision_point_waits_when_there_is_no_chain_or_the_provider_is_silent() {
-    let repo = init_repo();
-    let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let was = escalate_claude_without_reset(&db, repo.path(), 1)
-        .await
-        .remove(0);
-    let t0 = chrono::Utc::now();
-    // No chain configured: the escalation waits as it always did.
-    let no_chain = state_with_chain(&db, None);
-    let still = StubQuotaProbe::new(Some(false));
-    let rechecker = rechecker_with(&still).with_usable_agents(usable());
-    rechecker.recheck_pass(&no_chain, t0).await;
-    rechecker
-        .recheck_pass(&no_chain, t0 + chrono::Duration::minutes(21))
-        .await;
-    assert_eq!(
-        exec_of(&db, &was.id).await.status,
-        TaskExecutionStatus::Escalated
+#[test]
+fn the_quota_back_decision_point_waits_when_there_is_no_chain_or_the_provider_is_silent() {
+    alone(
+        "the_quota_back_decision_point_waits_when_there_is_no_chain_or_the_provider_is_silent",
+        || async {
+            let repo = init_repo();
+            let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
+            let was = escalate_claude_without_reset(&db, repo.path(), 1)
+                .await
+                .remove(0);
+            let t0 = chrono::Utc::now();
+            // No chain configured: the escalation waits as it always did.
+            let no_chain = state_with_chain(&db, None);
+            let still = StubQuotaProbe::new(Some(false));
+            let rechecker = rechecker_with(&still).with_usable_agents(usable());
+            rechecker.recheck_pass(&no_chain, t0).await;
+            rechecker
+                .recheck_pass(&no_chain, t0 + chrono::Duration::minutes(21))
+                .await;
+            assert_eq!(
+                exec_of(&db, &was.id).await.status,
+                TaskExecutionStatus::Escalated
+            );
+            // A chain, but the provider said nothing: inconclusive is not "refused".
+            let chained = state_with_chain(&db, Some(link(AgentType::Ollama)));
+            let silent = StubQuotaProbe::new(None);
+            let rechecker = rechecker_with(&silent).with_usable_agents(usable());
+            rechecker.recheck_pass(&chained, t0).await;
+            rechecker
+                .recheck_pass(&chained, t0 + chrono::Duration::minutes(21))
+                .await;
+            assert_eq!(
+                exec_of(&db, &was.id).await.worker_agent_type.as_deref(),
+                Some("ClaudeCode")
+            );
+            // Offered directly with nothing usable to take it: no move either.
+            assert!(!offer_to_escalated_execution_among(
+                &chained,
+                &was.id,
+                Some(vec![AgentType::ClaudeCode])
+            )
+            .await
+            .unwrap());
+        },
     );
-    // A chain, but the provider said nothing: inconclusive is not "refused".
-    let chained = state_with_chain(&db, Some(link(AgentType::Ollama)));
-    let silent = StubQuotaProbe::new(None);
-    let rechecker = rechecker_with(&silent).with_usable_agents(usable());
-    rechecker.recheck_pass(&chained, t0).await;
-    rechecker
-        .recheck_pass(&chained, t0 + chrono::Duration::minutes(21))
-        .await;
-    assert_eq!(
-        exec_of(&db, &was.id).await.worker_agent_type.as_deref(),
-        Some("ClaudeCode")
-    );
-    // Offered directly with nothing usable to take it: no move either.
-    assert!(!offer_to_escalated_execution_among(
-        &chained,
-        &was.id,
-        Some(vec![AgentType::ClaudeCode])
-    )
-    .await
-    .unwrap());
 }

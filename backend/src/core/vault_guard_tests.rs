@@ -96,7 +96,8 @@ fn the_seatbelt_wrap_closes_the_data_dir_and_nothing_else() {
         &LaunchRoots::default(),
         "claude".into(),
         strings(&["--print", "hello"]),
-    );
+    )
+    .unwrap();
     assert_eq!(outcome, Confined::Wrapped);
     assert_eq!(program, "/usr/bin/sandbox-exec");
     assert_eq!(args[0], "-p");
@@ -118,7 +119,8 @@ fn the_bubblewrap_wrap_hides_the_data_dir_keeps_the_network_and_lets_the_agent_l
         &LaunchRoots::default(),
         "codex".into(),
         strings(&["exec", "p"]),
-    );
+    )
+    .unwrap();
     assert_eq!(outcome, Confined::Wrapped);
     assert_eq!(program, "bwrap");
     let tmpfs = args.iter().position(|arg| arg == "--tmpfs").unwrap();
@@ -155,7 +157,7 @@ fn rule<'a>(profile: &'a str, head: &str) -> Vec<&'a str> {
 
 #[test]
 fn a_replaced_codex_read_only_sandbox_writes_only_tmp_and_codex_home() {
-    let profile = codex_seatbelt_profile(CodexMode::ReadOnly, &codex_roots(), &vault());
+    let profile = codex_seatbelt_profile(CodexMode::ReadOnly, &codex_roots(), &vault()).unwrap();
     assert!(profile.starts_with("(version 1)\n(allow default)\n(deny file-write*)\n"));
     let allowed = rule(&profile, "(allow file-write*\n").join("\n");
     assert!(allowed.contains("(subpath \"/tmp\")"), "{allowed}");
@@ -175,7 +177,8 @@ fn a_replaced_codex_read_only_sandbox_writes_only_tmp_and_codex_home() {
 
 #[test]
 fn a_replaced_codex_workspace_write_sandbox_adds_the_worktree_but_not_its_git_dir() {
-    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &codex_roots(), &vault());
+    let profile =
+        codex_seatbelt_profile(CodexMode::WorkspaceWrite, &codex_roots(), &vault()).unwrap();
     let allowed = rule(&profile, "(allow file-write*\n").join("\n");
     assert!(allowed.contains("(subpath \"/work/tree\")"), "{allowed}");
     // A later rule wins: the worktree's repository metadata is denied after it.
@@ -205,7 +208,7 @@ fn the_bubblewrap_replacement_binds_the_disk_read_only_and_hides_the_data_dir_la
         registered_hidden: Vec::new(),
     };
     let protected = vec![data.path().to_path_buf()];
-    let read_only = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &protected);
+    let read_only = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &protected).unwrap();
     assert_eq!(&read_only[..3], ["--ro-bind", "/", "/"]);
     let binds = |args: &[String], dir: &Path| {
         args.windows(3).any(|w| {
@@ -217,7 +220,7 @@ fn the_bubblewrap_replacement_binds_the_disk_read_only_and_hides_the_data_dir_la
         !binds(&read_only, work.path()),
         "read-only writes no worktree"
     );
-    let writing = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &protected);
+    let writing = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &protected).unwrap();
     assert!(binds(&writing, work.path()));
     let git = work.path().join(".git");
     assert!(writing.windows(3).any(|w| {
@@ -254,7 +257,8 @@ fn codex_is_replaced_not_nested_and_keeps_its_arguments() {
             "--ignore-rules",
             "the prompt",
         ]),
-    );
+    )
+    .unwrap();
     assert_eq!(outcome, Confined::Replaced);
     assert_eq!(program, "/usr/bin/sandbox-exec");
     let at = args.iter().position(|arg| arg == "codex").unwrap();
@@ -277,7 +281,8 @@ fn codex_is_replaced_not_nested_and_keeps_its_arguments() {
         &codex_roots(),
         "codex".into(),
         strings(&["exec", "--sandbox", "read-only", "p"]),
-    );
+    )
+    .unwrap();
     let at = args.iter().position(|arg| arg == "codex").unwrap();
     assert_eq!(
         &args[at..],
@@ -290,7 +295,8 @@ fn codex_is_replaced_not_nested_and_keeps_its_arguments() {
         &codex_roots(),
         "codex".into(),
         strings(&["login"]),
-    );
+    )
+    .unwrap();
     assert_eq!(args, strings(&["login"]));
     assert!(matches!(outcome, Confined::Unchanged(_)));
 }
@@ -303,7 +309,8 @@ fn nothing_is_replaced_without_a_confinement() {
         &codex_roots(),
         "codex".into(),
         strings(&["exec", "p"]),
-    );
+    )
+    .unwrap();
     assert_eq!(args, strings(&["exec", "p"]), "Codex keeps its own sandbox");
     assert!(matches!(outcome, Confined::Unchanged(_)));
 }
@@ -316,7 +323,8 @@ fn nothing_is_wrapped_without_a_confinement_or_for_a_cli_with_its_own_sandbox() 
         &LaunchRoots::default(),
         "claude".into(),
         strings(&["--print"]),
-    );
+    )
+    .unwrap();
     assert_eq!((program.as_str(), args), ("claude", strings(&["--print"])));
     assert!(matches!(outcome, Confined::Unchanged(_)));
 
@@ -327,44 +335,55 @@ fn nothing_is_wrapped_without_a_confinement_or_for_a_cli_with_its_own_sandbox() 
         &LaunchRoots::default(),
         "claude".into(),
         strings(&["--print"]),
-    );
+    )
+    .unwrap();
     assert_eq!((program.as_str(), args), ("claude", strings(&["--print"])));
     assert!(matches!(outcome, Confined::Unchanged(_)));
 }
 
 #[test]
-#[serial]
 fn no_sandbox_on_the_host_or_the_setting_off_means_no_confinement_and_no_refusal() {
-    set_test_wrap(true);
-    crate::core::trust_sandbox::set_test_unavailable(Some("`bwrap` is not installed"));
-    let missing = launch_confinement();
-    crate::core::trust_sandbox::set_test_unavailable(None);
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "no_sandbox_on_the_host_or_the_setting_off_means_no_confinement_and_no_refusal",
+        || {
+            set_test_wrap(true);
+            crate::core::trust_sandbox::set_test_unavailable(Some("`bwrap` is not installed"));
+            let missing = launch_confinement();
+            crate::core::trust_sandbox::set_test_unavailable(None);
 
-    crate::core::trust_sandbox::set_protect_vault(false);
-    let off = launch_confinement();
-    let off_settings = claude_vault_settings();
-    crate::core::trust_sandbox::set_protect_vault(true);
+            crate::core::trust_sandbox::set_protect_vault(false);
+            let off = launch_confinement();
+            let off_settings = claude_vault_settings().unwrap();
+            crate::core::trust_sandbox::set_protect_vault(true);
 
-    let on = launch_confinement();
-    set_test_wrap(false);
-    assert!(missing.is_none(), "the launch runs as it did");
-    assert!(off.is_none());
-    assert!(off_settings.is_none(), "no rule bridles the CLI either");
-    assert!(on.is_some());
-    assert!(
-        launch_confinement().is_none(),
-        "unit tests of other modules spawn unconfined"
+            let on = launch_confinement();
+            set_test_wrap(false);
+            assert!(missing.is_none(), "the launch runs as it did");
+            assert!(off.is_none());
+            assert!(off_settings.is_none(), "no rule bridles the CLI either");
+            assert!(on.is_some());
+            assert!(
+                launch_confinement().is_none(),
+                "unit tests of other modules spawn unconfined"
+            );
+        },
     );
 }
 
 #[test]
-#[serial]
 fn the_confinement_hides_the_data_dir_of_this_install() {
-    set_test_wrap(true);
-    let confinement = launch_confinement().expect("the setting is on by default");
-    set_test_wrap(false);
-    let data = crate::core::config::config_dir().unwrap();
-    assert!(confinement.protected().contains(&data));
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "the_confinement_hides_the_data_dir_of_this_install",
+        || {
+            set_test_wrap(true);
+            let confinement = launch_confinement().expect("the setting is on by default");
+            set_test_wrap(false);
+            let data = crate::core::config::config_dir().unwrap();
+            assert!(confinement.protected().contains(&data));
+        },
+    );
 }
 
 #[test]
@@ -372,16 +391,18 @@ fn the_confinement_hides_the_data_dir_of_this_install() {
 fn every_claude_launch_denies_the_data_dir_to_its_file_tools() {
     let data = crate::core::config::config_dir().unwrap();
     let settings: serde_json::Value =
-        serde_json::from_str(&claude_vault_settings().expect("on by default")).unwrap();
+        serde_json::from_str(&claude_vault_settings().unwrap().expect("on by default")).unwrap();
     let deny: Vec<&str> = settings["permissions"]["deny"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|rule| rule.as_str())
         .collect();
+    // The rule text of this host: the path itself on Unix, its POSIX form on Windows.
+    let text = crate::agents::read_only_repos::claude_rule_text(&data).unwrap();
     for tool in ["Read", "Edit", "Write"] {
         // Claude spells a path from the filesystem root with two slashes.
-        let rule = format!("{tool}(/{}/**)", data.to_string_lossy());
+        let rule = format!("{tool}(/{text}/**)");
         assert!(deny.contains(&rule.as_str()), "{rule} in {deny:?}");
     }
     assert!(
@@ -422,7 +443,8 @@ fn a_shell_under_the_wrap_loses_the_data_dir_and_keeps_the_rest() {
         &LaunchRoots::default(),
         "/bin/sh".into(),
         strings(&["-c", &script]),
-    );
+    )
+    .unwrap();
     let output = crate::core::cmd::sync_tool_cmd(program)
         .args(args)
         .output()
@@ -480,7 +502,10 @@ fn a_shell_under_the_codex_replacement_keeps_the_mode_and_loses_the_data_dir() {
     ));
     for mode in [CodexMode::ReadOnly, CodexMode::WorkspaceWrite] {
         let output = crate::core::cmd::sync_tool_cmd(Mechanism::Seatbelt.launcher())
-            .args(["-p", &codex_seatbelt_profile(mode, &roots, &protected)])
+            .args([
+                "-p",
+                &codex_seatbelt_profile(mode, &roots, &protected).unwrap(),
+            ])
             .args(["/bin/sh", "-c", &script])
             .output()
             .unwrap();
@@ -528,16 +553,16 @@ fn a_work_dir_next_to_the_data_dir_is_not_closed_by_any_profile() {
         registered_hidden: Vec::new(),
     };
     let profiles = [
-        crate::core::trust_sandbox::seatbelt_profile(&protected),
-        codex_seatbelt_profile(CodexMode::ReadOnly, &roots, &protected),
-        codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &protected),
+        crate::core::trust_sandbox::seatbelt_profile(&protected).unwrap(),
+        codex_seatbelt_profile(CodexMode::ReadOnly, &roots, &protected).unwrap(),
+        codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &protected).unwrap(),
     ];
     for profile in profiles {
         let denied = denied_reads(&profile);
         assert_eq!(denied, [data.to_string_lossy()], "{profile}");
         assert!(denied.iter().all(|dir| !work.starts_with(dir)), "{profile}");
     }
-    let args = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &protected);
+    let args = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &protected).unwrap();
     assert!(!args.iter().any(|arg| arg == work.to_str().unwrap()));
 }
 
@@ -579,7 +604,8 @@ fn a_shell_in_a_work_dir_next_to_the_data_dir_reads_it_and_loses_the_data_dir() 
         &LaunchRoots::default(),
         "/bin/sh".into(),
         strings(&["-c", &script]),
-    );
+    )
+    .unwrap();
     let output = crate::core::cmd::sync_tool_cmd(program)
         .args(args)
         .current_dir(&real_work)
@@ -602,9 +628,12 @@ fn the_vault_rules_fold_into_the_policy_settings_document() {
     })
     .to_string();
     let mut args = strings(&["--print"]);
-    args.extend(["--settings".into(), claude_vault_settings().unwrap()]);
+    args.extend([
+        "--settings".into(),
+        claude_vault_settings().unwrap().unwrap(),
+    ]);
     args.extend(["--settings".into(), own, "prompt".into()]);
-    fold_vault_into_claude_settings(&mut args, &[]);
+    fold_vault_into_claude_settings(&mut args, &[]).unwrap();
     let documents: Vec<&String> = args
         .windows(2)
         .filter(|pair| pair[0] == "--settings")
@@ -614,24 +643,24 @@ fn the_vault_rules_fold_into_the_policy_settings_document() {
     let settings: serde_json::Value = serde_json::from_str(documents[0]).unwrap();
     let deny = settings["permissions"]["deny"].as_array().unwrap();
     assert_eq!(deny[0], "Edit(//repo/**)");
-    for rule in claude_permission_deny() {
+    for rule in claude_permission_deny().unwrap() {
         assert!(deny.iter().any(|d| d == rule.as_str()), "{rule}");
     }
     assert_eq!(settings["sandbox"]["filesystem"]["denyWrite"][0], "/repo");
     assert_eq!(
         settings["sandbox"]["filesystem"]["denyRead"],
-        serde_json::json!(claude_sandbox_deny_read())
+        serde_json::json!(claude_sandbox_deny_read().unwrap())
     );
     // Folding twice adds nothing.
     let once = args.clone();
-    fold_vault_into_claude_settings(&mut args, &[]);
+    fold_vault_into_claude_settings(&mut args, &[]).unwrap();
     assert_eq!(args, once);
 
     // Without a policy document the standalone vault flag stays as it was.
     let mut alone = strings(&["--print", "--settings"]);
-    alone.push(claude_vault_settings().unwrap());
+    alone.push(claude_vault_settings().unwrap().unwrap());
     let before = alone.clone();
-    fold_vault_into_claude_settings(&mut alone, &[]);
+    fold_vault_into_claude_settings(&mut alone, &[]).unwrap();
     assert_eq!(alone, before);
 }
 
@@ -736,7 +765,8 @@ fn data_dirs(room: &RoomFixture) -> Vec<PathBuf> {
 #[test]
 fn the_room_profile_writes_the_work_dir_and_opened_projects_and_closes_the_rest() {
     let room = room_fixture();
-    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &room.roots, &data_dirs(&room));
+    let profile =
+        codex_seatbelt_profile(CodexMode::WorkspaceWrite, &room.roots, &data_dirs(&room)).unwrap();
     let allowed = rule(&profile, "(allow file-write*\n").join("\n");
     for dir in [&room.work, &room.code] {
         assert!(
@@ -796,7 +826,8 @@ fn the_room_profile_writes_the_work_dir_and_opened_projects_and_closes_the_rest(
 #[test]
 fn the_room_bubblewrap_args_bind_the_roots_close_what_runs_later_and_hide_secrets_last() {
     let room = room_fixture();
-    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &room.roots, &data_dirs(&room));
+    let args =
+        codex_bubblewrap_args(CodexMode::WorkspaceWrite, &room.roots, &data_dirs(&room)).unwrap();
     let bound = |flag: &str, dir: &Path| {
         let text = dir.to_string_lossy();
         args.windows(3)
@@ -872,7 +903,7 @@ fn a_resumed_codex_room_turn_keeps_the_room_profile_from_its_typed_mode() {
     assert_eq!(sandbox, LaunchSandbox::Codex(CodexMode::WorkspaceWrite));
     let confinement = LevelConfinement::with(Mechanism::Seatbelt, data_dirs(&room));
     let (program, wrapped, outcome) =
-        wrap_launch(Some(&confinement), sandbox, &roots, "codex".into(), resumed);
+        wrap_launch(Some(&confinement), sandbox, &roots, "codex".into(), resumed).unwrap();
     assert_eq!(outcome, Confined::Replaced);
     assert_eq!(program, "/usr/bin/sandbox-exec");
     assert!(wrapped[1].contains(&format!("(subpath \"{}\")", room.code.display())));
@@ -936,7 +967,8 @@ fn a_room_launch_without_a_confinement_stays_on_codexs_read_only_default() {
         &room.roots,
         "codex".into(),
         strings(&["exec", "p"]),
-    );
+    )
+    .unwrap();
     assert_eq!(args, strings(&["exec", "p"]));
     assert!(matches!(outcome, Confined::Unchanged(_)));
 }
@@ -990,7 +1022,8 @@ fn a_shell_under_the_room_profile_edits_its_roots_and_nothing_that_runs_later() 
     let output = crate::core::cmd::sync_tool_cmd(Mechanism::Seatbelt.launcher())
         .args([
             "-p",
-            &codex_seatbelt_profile(CodexMode::WorkspaceWrite, &room.roots, &data_dirs(&room)),
+            &codex_seatbelt_profile(CodexMode::WorkspaceWrite, &room.roots, &data_dirs(&room))
+                .unwrap(),
         ])
         .args(["/bin/sh", "-c", &script])
         .output()
@@ -1096,7 +1129,7 @@ fn a_linked_worktree_commits_on_its_own_branch_behind_the_codex_profile_and_nowh
         room: Some(launch.roots),
         ..LaunchRoots::default()
     };
-    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let common = fixture.main.join(".git");
     let git = "git -c user.name=t -c user.email=t@t -c commit.gpgsign=false";
     let steps = [
@@ -1253,7 +1286,7 @@ fn the_room_profile_reopens_only_a_commit_on_the_current_branch_in_the_own_git_d
         room: Some(launch.roots),
         ..LaunchRoots::default()
     };
-    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let sealed = profile
         .find(&format!("  (subpath \"{}\")\n", git.display()))
         .unwrap();
@@ -1291,7 +1324,7 @@ fn the_room_bubblewrap_args_seal_the_own_git_dir() {
         room: Some(launch.roots),
         ..LaunchRoots::default()
     };
-    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]);
+    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     // The last bind over a path decides (`/` is bound read-only first).
     let ro_bound = |path: &Path| {
         args.windows(3)
@@ -1330,7 +1363,7 @@ fn a_main_checkout_commits_on_its_branch_behind_the_codex_profile_and_plants_not
         room: Some(launch.roots),
         ..LaunchRoots::default()
     };
-    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let git = "git -c user.name=t -c user.email=t@t -c commit.gpgsign=false";
     let steps = [
         ("commit", format!("echo 2 > a && {git} commit -qam second")),
@@ -1470,7 +1503,7 @@ fn a_codex_room_hides_the_secrets_of_the_whole_disk_and_keeps_templates() {
         room: Some(launch.roots),
         ..LaunchRoots::default()
     };
-    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     // The registered project's secret is hidden by its path too, not by its name only.
     assert!(
         profile.contains(&format!("\"{}\"", registered.join(".env").display())),
@@ -1509,7 +1542,7 @@ fn a_codex_room_hides_the_secrets_of_the_whole_disk_and_keeps_templates() {
         work_dir: work.clone(),
         ..LaunchRoots::default()
     };
-    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &outside, &[]);
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &outside, &[]).unwrap();
     let out = read_under(&profile);
     for secret in [
         "KEY_SECRET",
@@ -1521,6 +1554,117 @@ fn a_codex_room_hides_the_secrets_of_the_whole_disk_and_keeps_templates() {
         assert!(!out.contains(secret), "{secret}: {out}");
     }
     assert!(out.contains("BUNDLE_OPEN"), "{out}");
+}
+
+/// KT-2246 — a work checkout whose task lane `task-b` holds a link `x` to a
+/// folder outside every project, with a file no name rule hides. The path read
+/// through the lane, then the target's real path.
+#[cfg(any(target_os = "macos", target_os = "linux"))] // the real-sandbox tests below
+fn lane_link_fixture(work: &Path, base: &Path) -> (PathBuf, PathBuf) {
+    let outside = base.join("outside/dir");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("notes.txt"), "LANE_LINK_OPEN").unwrap();
+    let lane = work.join(".kronn/worktrees/task-b");
+    std::fs::create_dir_all(&lane).unwrap();
+    std::os::unix::fs::symlink(&outside, lane.join("x")).unwrap();
+    (lane.join("x/notes.txt"), outside.join("notes.txt"))
+}
+
+// KT-2246 — a lane hidden whole hides what a link inside it leads to when read
+// through the lane: under sandbox-exec, the lookup of the link's own path is
+// denied. The target's real path stays readable (the declared exception: the
+// launch no longer walks the lanes, so no walk hides it by path).
+#[cfg(target_os = "macos")] // a real shell under sandbox-exec, only on macOS
+#[test]
+#[serial]
+fn a_codex_room_cannot_read_through_a_link_inside_a_hidden_lane() {
+    if Mechanism::Seatbelt.check_usable().is_err() {
+        eprintln!("skipped: a sandbox cannot be applied from here");
+        return;
+    }
+    let (_temp, work) = main_checkout_fixture();
+    let others = tempfile::tempdir().unwrap();
+    let base = others.path().canonicalize().unwrap();
+    let (through_lane, real) = lane_link_fixture(&work, &base);
+    let launch = crate::agents::read_only_repos::codex_room_launch(&work, &[]).unwrap();
+    assert!(
+        launch
+            .roots
+            .extra_hidden
+            .contains(&work.join(".kronn/worktrees")),
+        "{:?}",
+        launch.roots.extra_hidden
+    );
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        room: Some(launch.roots),
+        ..LaunchRoots::default()
+    };
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
+    let read = |path: &Path| {
+        let output = crate::core::cmd::sync_tool_cmd(Mechanism::Seatbelt.launcher())
+            .args(["-p", &profile])
+            .args(["/bin/cat", &path.display().to_string()])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        (output.status.success(), stdout)
+    };
+    let (read_through_lane, shown) = read(&through_lane);
+    assert!(
+        !read_through_lane && !shown.contains("LANE_LINK_OPEN"),
+        "{shown}"
+    );
+    let (read_real, shown) = read(&real);
+    assert!(read_real && shown.contains("LANE_LINK_OPEN"), "{shown}");
+}
+
+// KT-2246 — the same under real `bwrap`: the lane hidden whole is mounted
+// over, so the link inside it is gone for the agent.
+#[cfg(target_os = "linux")] // a real shell under bwrap, only on Linux
+#[test]
+#[serial]
+fn a_shell_under_bubblewrap_cannot_read_through_a_link_inside_a_hidden_lane() {
+    if Mechanism::Bubblewrap.check_usable().is_err() {
+        eprintln!("skipped: a sandbox cannot be applied from here");
+        return;
+    }
+    let (_temp, work) = main_checkout_fixture();
+    let others = tempfile::tempdir().unwrap();
+    let base = others.path().canonicalize().unwrap();
+    let (through_lane, real) = lane_link_fixture(&work, &base);
+    let launch = crate::agents::read_only_repos::codex_room_launch(&work, &[]).unwrap();
+    assert!(
+        launch
+            .roots
+            .extra_hidden
+            .contains(&work.join(".kronn/worktrees")),
+        "{:?}",
+        launch.roots.extra_hidden
+    );
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        room: Some(launch.roots),
+        ..LaunchRoots::default()
+    };
+    let read = |path: &Path| {
+        let mut args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
+        args.extend(strings(&["/bin/cat"]));
+        args.push(path.display().to_string());
+        let output = crate::core::cmd::sync_tool_cmd(Mechanism::Bubblewrap.launcher())
+            .args(&args)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        (output.status.success(), stdout)
+    };
+    let (read_through_lane, shown) = read(&through_lane);
+    assert!(
+        !read_through_lane && !shown.contains("LANE_LINK_OPEN"),
+        "{shown}"
+    );
+    let (read_real, shown) = read(&real);
+    assert!(read_real && shown.contains("LANE_LINK_OPEN"), "{shown}");
 }
 
 // N5 — real `bwrap` behind the room profile: the own `.git` is sealed whole, so
@@ -1541,7 +1685,7 @@ fn a_shell_under_bubblewrap_cannot_plant_or_replace_the_own_git_dir() {
         room: Some(launch.roots),
         ..LaunchRoots::default()
     };
-    let mut args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]);
+    let mut args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     args.extend(strings(&[
         "/bin/sh",
         "-c",
@@ -1600,7 +1744,7 @@ fn a_writable_root_inside_a_hidden_project_is_hidden_around() {
         room: None,
         registered_hidden: vec![project.clone()],
     };
-    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]);
+    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let masked = |path: &Path| {
         let text = path.to_string_lossy();
         args.windows(2).any(|w| w[0] == "--tmpfs" && w[1] == text)
@@ -1616,7 +1760,7 @@ fn a_writable_root_inside_a_hidden_project_is_hidden_around() {
         !masked(&project) && !masked(&project.join("target")),
         "{args:?}"
     );
-    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]);
+    let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let hidden = rule(&profile, "(deny file-read* file-write*\n").join("\n");
     assert!(
         hidden.contains(&format!("(subpath \"{}\")", project.join("src").display())),
@@ -1631,7 +1775,7 @@ fn a_writable_root_inside_a_hidden_project_is_hidden_around() {
         temp: vec![project.clone()],
         ..roots
     };
-    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]);
+    let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let masked = |path: &Path| {
         let text = path.to_string_lossy();
         args.windows(2).any(|w| w[0] == "--tmpfs" && w[1] == text)
@@ -1642,4 +1786,538 @@ fn a_writable_root_inside_a_hidden_project_is_hidden_around() {
     for path in [project.clone(), project.join("src"), project.join(".env")] {
         assert!(!masked(&path), "{path:?}: {args:?}");
     }
+}
+
+// KT-2273 — where the text is written: a Codex launch whose Seatbelt profile
+// would carry a path that is not UTF-8 does not start, whichever list carries it.
+// `bwrap` emits only the paths that exist, so a missing one is never carried.
+#[cfg(unix)] // builds a name that is not UTF-8 through std::os::unix::ffi
+#[test]
+fn a_codex_launch_carrying_a_path_that_is_not_utf8_is_refused_where_it_is_written() {
+    use std::os::unix::ffi::OsStrExt;
+    let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/work/Donn\xe9es/.env"));
+    let exec = strings(&["exec", "p"]);
+    let codex = LaunchSandbox::Codex(CodexMode::WorkspaceWrite);
+    let launch = |confinement: Option<&LevelConfinement>, sandbox, roots: &LaunchRoots, args| {
+        wrap_launch(confinement, sandbox, roots, "codex".into(), args).map(|(_, args, _)| args)
+    };
+    let room = |roots: CodexRoomRoots| LaunchRoots {
+        room: Some(roots),
+        ..codex_roots()
+    };
+    let carrying = [
+        LaunchRoots {
+            registered_hidden: vec![odd.clone()],
+            ..codex_roots()
+        },
+        room(CodexRoomRoots {
+            extra_hidden: vec![odd.clone()],
+            ..CodexRoomRoots::default()
+        }),
+        room(CodexRoomRoots {
+            extra_read_only_inside: vec![odd.clone()],
+            ..CodexRoomRoots::default()
+        }),
+        room(CodexRoomRoots {
+            extra_writable: vec![odd.clone()],
+            ..CodexRoomRoots::default()
+        }),
+        room(CodexRoomRoots {
+            git_sealed: vec![odd.clone()],
+            ..CodexRoomRoots::default()
+        }),
+        room(CodexRoomRoots {
+            git_reopened: vec![odd.clone()],
+            ..CodexRoomRoots::default()
+        }),
+        LaunchRoots {
+            temp: vec![odd.clone()],
+            ..codex_roots()
+        },
+    ];
+    let seatbelt = LevelConfinement::with(Mechanism::Seatbelt, vault());
+    assert!(launch(Some(&seatbelt), codex, &codex_roots(), exec.clone()).is_ok());
+    for (at, roots) in carrying.iter().enumerate() {
+        let error = launch(Some(&seatbelt), codex, roots, exec.clone()).expect_err(&at.to_string());
+        assert!(
+            error.starts_with("/work/Donn\\xe9es/.env has a name that is not UTF-8"),
+            "{at}: {error}"
+        );
+    }
+    // A protected path, whichever the mechanism: Seatbelt writes it as given.
+    let odd_vault = LevelConfinement::with(Mechanism::Seatbelt, vec![odd.clone()]);
+    assert!(launch(Some(&odd_vault), codex, &codex_roots(), exec.clone()).is_err());
+    // `bwrap` carries no missing path: nothing lossy is written, nothing refused.
+    let bubblewrap = LevelConfinement::with(Mechanism::Bubblewrap, vault());
+    for roots in &carrying {
+        let args = launch(Some(&bubblewrap), codex, roots, exec.clone()).unwrap();
+        assert!(!args.iter().any(|arg| arg.contains('\u{FFFD}')), "{args:?}");
+    }
+    // Nothing wrapped, nothing carried: not refused.
+    let roots = &carrying[0];
+    assert!(launch(None, codex, roots, exec.clone()).is_ok());
+    assert!(launch(Some(&seatbelt), codex, roots, strings(&["login"])).is_ok());
+}
+
+/// KT-2273 — a folder named with a byte that is not UTF-8, below `base`: created
+/// on Linux (`bwrap` writes only what exists), only named elsewhere (APFS
+/// refuses such a name; Seatbelt writes every path as given).
+#[cfg(unix)]
+fn odd_dir(base: &Path) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    let odd = base.join(std::ffi::OsStr::from_bytes(b"cach\xe9"));
+    if cfg!(target_os = "linux") {
+        std::fs::create_dir_all(&odd).unwrap();
+    }
+    odd
+}
+
+/// The mechanisms whose writer carries an [`odd_dir`]: Seatbelt always, `bwrap`
+/// where the folder exists.
+#[cfg(unix)]
+fn carrying_mechanisms() -> Vec<Mechanism> {
+    let mut all = vec![Mechanism::Seatbelt];
+    if cfg!(target_os = "linux") {
+        all.push(Mechanism::Bubblewrap);
+    }
+    all
+}
+
+// KT-2273 (5b) — the run artifacts root is written into the profile and the
+// mounts: one that is not UTF-8 refuses a Codex launch and a wrapped one, where
+// it was closed at a lossy path before.
+#[cfg(unix)] // builds a name that is not UTF-8 through std::os::unix::ffi
+#[test]
+fn a_launch_whose_run_artifacts_root_is_not_utf8_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = odd_dir(temp.path()).join("kronn-run-artifacts");
+    if cfg!(target_os = "linux") {
+        std::fs::create_dir_all(&root).unwrap();
+    }
+    let roots = LaunchRoots {
+        artifacts: Some(ArtifactsReach::new(root.clone(), &[])),
+        ..codex_roots()
+    };
+    let exec = strings(&["exec", "p"]);
+    for mechanism in carrying_mechanisms() {
+        let confinement = LevelConfinement::with(mechanism, vault());
+        for sandbox in [
+            LaunchSandbox::Codex(CodexMode::WorkspaceWrite),
+            LaunchSandbox::Codex(CodexMode::ReadOnly),
+            LaunchSandbox::None,
+        ] {
+            let error = wrap_launch(
+                Some(&confinement),
+                sandbox,
+                &roots,
+                "agent".into(),
+                exec.clone(),
+            )
+            .expect_err(&format!("{mechanism:?} {sandbox:?}"));
+            assert!(
+                error.contains("cach\\xe9/kronn-run-artifacts has a name that is not UTF-8"),
+                "{error}"
+            );
+        }
+    }
+    let seatbelt = ArtifactsReach::new(root, &[]).seatbelt_rules().unwrap_err();
+    assert!(seatbelt.contains("not UTF-8"), "{seatbelt}");
+}
+
+// KT-2273 (5c) — a wrapped launch (Claude, Gemini, an ACP runtime, Codex at full
+// access): a protected path that is not UTF-8 refuses it, where `--bind / /`
+// let `bwrap` mask a decoy before.
+#[cfg(unix)] // builds a name that is not UTF-8 through std::os::unix::ffi
+#[test]
+fn a_wrapped_launch_with_a_protected_path_that_is_not_utf8_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let odd = odd_dir(temp.path());
+    for mechanism in carrying_mechanisms() {
+        let confinement = LevelConfinement::with(mechanism, vec![odd.clone()]);
+        let error = wrap_launch(
+            Some(&confinement),
+            LaunchSandbox::None,
+            &LaunchRoots::default(),
+            "claude".into(),
+            strings(&["-p", "hi"]),
+        )
+        .expect_err(&format!("{mechanism:?}"));
+        assert!(
+            error.contains("cach\\xe9 has a name that is not UTF-8"),
+            "{error}"
+        );
+        assert!(confinement.wrap("claude", &[]).is_err(), "{mechanism:?}");
+    }
+    // A spelled one is wrapped as before.
+    let confinement = LevelConfinement::with(Mechanism::Seatbelt, vault());
+    assert!(confinement.wrap("claude", &[]).is_ok());
+}
+
+// KT-2273 (5d) — a Claude rule that would spell a path that is not UTF-8 is not
+// written: each emitter fails, and a fold that fails leaves the document as it was.
+#[cfg(unix)] // builds a name that is not UTF-8 through std::os::unix::ffi
+#[test]
+fn a_claude_rule_on_a_path_that_is_not_utf8_fails_closed() {
+    let temp = tempfile::tempdir().unwrap();
+    let odd = odd_dir(temp.path());
+    assert!(claude_rule("Read", &odd).is_err());
+    assert!(claude_credential_rule(&odd.join("credentials.json")).is_err());
+    let reach = ArtifactsReach::new(odd.join("kronn-run-artifacts"), &[]);
+    assert!(reach.claude_reach().is_err());
+    assert!(reach.claude_sandbox_deny().is_err());
+    assert!(claude_rule("Read", temp.path()).is_ok());
+    // No production fallback document exists any more: the builders refuse.
+    assert!(claude_reach_over(std::slice::from_ref(&odd), &[], &[], false).is_err());
+    assert!(claude_sandbox_deny_read_over(std::slice::from_ref(&odd), &[]).is_err());
+}
+
+// KT-2273 (R2, T2a) — a Claude rule has no literal form: pattern syntax, a
+// backslash or a control character in a path refuses every emitter, and so does
+// a relative path.
+#[test]
+fn a_claude_rule_refuses_pattern_syntax_and_control_characters() {
+    let temp = tempfile::tempdir().unwrap();
+    // On Windows `\\` separates components; its Unix refusal is tested on every host.
+    for name in [
+        "a[b]", "a*b", "a?b", "a(b)", "a{b}", "a\\b", "a\nb", "a\rb", "a\tb",
+    ]
+    .into_iter()
+    .filter(|name| !cfg!(windows) || *name != "a\\b")
+    {
+        let path = temp.path().join(name);
+        assert!(claude_rule("Read", &path).is_err(), "{name:?}");
+        assert!(
+            claude_credential_rule(&path.join("credentials.json")).is_err(),
+            "{name:?}"
+        );
+        let reach = ArtifactsReach::new(path.join("kronn-run-artifacts"), &[]);
+        assert!(reach.claude_reach().is_err(), "{name:?}");
+        assert!(reach.claude_sandbox_deny().is_err(), "{name:?}");
+        let error = claude_rule("Edit", &path).unwrap_err();
+        assert!(
+            error.contains("cannot be written in a Claude Code rule"),
+            "{error}"
+        );
+        assert!(
+            !error.contains('\n'),
+            "the refusal escapes the path: {error}"
+        );
+    }
+    assert!(claude_rule("Read", Path::new("rel/dir")).is_err());
+    assert!(claude_rule("Read", &temp.path().join("plain dir")).is_ok());
+}
+
+// KT-2273 (R1, T1c) — the hidden directories and stores injected: one no rule
+// spells refuses the permission and sandbox builders, with no stand-in document.
+#[test]
+fn a_hidden_dir_no_rule_spells_refuses_the_claude_builders() {
+    let temp = tempfile::tempdir().unwrap();
+    let odd = temp.path().join("da[ta]");
+    for sandboxed in [false, true] {
+        let error = claude_reach_over(std::slice::from_ref(&odd), &[], &[], sandboxed).unwrap_err();
+        assert!(error.contains("da[ta]"), "{error}");
+    }
+    assert!(claude_reach_over(&[], std::slice::from_ref(&odd), &[], true).is_err());
+    // A store is only named when the launch's own sandbox is on.
+    assert!(claude_reach_over(&[], std::slice::from_ref(&odd), &[], false).is_ok());
+    assert!(claude_sandbox_deny_read_over(std::slice::from_ref(&odd), &[]).is_err());
+    assert!(claude_sandbox_deny_read_over(&[], std::slice::from_ref(&odd)).is_err());
+    let plain = temp.path().join("data");
+    assert!(claude_reach_over(std::slice::from_ref(&plain), &[], &[], true).is_ok());
+}
+
+// KT-2273 (R1, T1c) — the whole chain with the data directory set to a name no
+// rule spells: the vault settings, a Claude policy and a room policy are refused
+// where their rules are built, and `args` is left untouched.
+#[cfg(unix)] // resolve_room_confined refuses Windows: canonical_directory rejects every Windows root
+#[test]
+#[serial]
+fn a_data_dir_no_rule_spells_refuses_every_claude_policy() {
+    let temp = tempfile::tempdir().unwrap();
+    let odd = temp.path().join("da[ta]");
+    std::fs::create_dir_all(&odd).unwrap();
+    // A room policy built while the data directory was spellable.
+    let work = temp.path().canonicalize().unwrap().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let init = crate::core::cmd::git_cmd()
+        .arg("-C")
+        .arg(&work)
+        .arg("init")
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    let room = crate::agents::read_only_repos::ReadOnlyRepos::resolve_room_confined(
+        &crate::models::AgentType::ClaudeCode,
+        &work,
+        &[],
+    )
+    .unwrap();
+    let previous = crate::core::child_env::var("KRONN_DATA_DIR").ok();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", &odd);
+    let outcome = std::panic::catch_unwind(|| {
+        assert!(claude_permission_deny().is_err());
+        assert!(claude_vault_settings().is_err());
+        let mut args = strings(&["--print", "prompt"]);
+        let before = args.clone();
+        let error = room
+            .apply(&crate::models::AgentType::ClaudeCode, &work, &mut args)
+            .unwrap_err();
+        assert!(error.contains("da[ta]"), "{error}");
+        assert_eq!(
+            args, before,
+            "a refused room policy leaves the arguments as they were"
+        );
+        let own = serde_json::json!({ "sandbox": { "enabled": true } }).to_string();
+        let mut args = strings(&["--settings", &own, "prompt"]);
+        let before = args.clone();
+        assert!(fold_vault_into_claude_settings(&mut args, &[]).is_err());
+        assert_eq!(
+            args, before,
+            "a failed fold leaves the arguments as they were"
+        );
+        let policy = crate::agents::runner::LaunchPolicy::Claude(strings(&["--settings", &own]));
+        let mut args = strings(&["--print", "prompt"]);
+        let before = args.clone();
+        assert!(policy
+            .apply(
+                &crate::models::AgentType::ClaudeCode,
+                temp.path(),
+                &mut args
+            )
+            .is_err());
+        assert_eq!(args, before);
+        assert!(crate::agents::runner::agent_command(
+            &crate::models::AgentType::ClaudeCode,
+            "p",
+            false,
+            "",
+            None
+        )
+        .is_err());
+    });
+    match previous {
+        Some(value) => crate::core::child_env::set_var("KRONN_DATA_DIR", value),
+        None => crate::core::child_env::remove_var("KRONN_DATA_DIR"),
+    }
+    outcome.unwrap();
+}
+
+// KT-2273 (R2, T2e) — a relative data or backup directory setting is made
+// absolute where it is read: a Claude rule names it from the root instead of
+// refusing the launch, and no sandbox resolves it against another directory.
+#[test]
+#[serial]
+fn a_relative_data_or_backup_dir_is_protected_by_its_absolute_path() {
+    let saved: Vec<(&str, Option<String>)> = ["KRONN_DATA_DIR", "KRONN_BACKUP_DIR"]
+        .into_iter()
+        .map(|name| (name, crate::core::child_env::var(name).ok()))
+        .collect();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", "rel/data");
+    crate::core::child_env::set_var("KRONN_BACKUP_DIR", "rel/backup");
+    let outcome = std::panic::catch_unwind(|| {
+        let dirs = trust_sandbox::protected_dirs();
+        assert!(dirs.len() >= 2, "{dirs:?}");
+        assert!(dirs.iter().all(|dir| dir.is_absolute()), "{dirs:?}");
+        assert!(
+            dirs.iter().any(|dir| dir.ends_with("rel/backup")),
+            "{dirs:?}"
+        );
+        assert!(dirs.iter().any(|dir| dir.ends_with("rel/data")), "{dirs:?}");
+        assert!(claude_permission_deny().is_ok());
+    });
+    for (name, value) in saved {
+        match value {
+            Some(value) => crate::core::child_env::set_var(name, value),
+            None => crate::core::child_env::remove_var(name),
+        }
+    }
+    outcome.unwrap();
+}
+
+// KT-2273 (R5) — the run artifacts are closed in the wrapped launch or the
+// launch is refused: no insertion point is no silent pass.
+#[test]
+fn closing_the_artifacts_without_an_insertion_point_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let artifacts = ArtifactsReach::new(temp.path().to_path_buf(), &[]);
+    let mut empty: Vec<String> = Vec::new();
+    assert!(close_artifacts(Mechanism::Seatbelt, &artifacts, &mut empty).is_err());
+    let mut no_end = strings(&["--ro-bind", "/", "/", "claude"]);
+    assert!(close_artifacts(Mechanism::Bubblewrap, &artifacts, &mut no_end).is_err());
+    let mut ok = strings(&["--ro-bind", "/", "/", "--", "claude"]);
+    assert!(close_artifacts(Mechanism::Bubblewrap, &artifacts, &mut ok).is_ok());
+}
+
+// KT-2273 (R9) — a control character never reaches a Seatbelt profile.
+#[test]
+fn a_seatbelt_literal_refuses_a_control_character() {
+    use crate::core::task_worker_sandbox::{seatbelt_literal, seatbelt_regex_escape_text};
+    assert!(seatbelt_literal(Path::new("/p/a\nb")).is_err());
+    assert!(seatbelt_literal(Path::new("/p/a\u{1b}[31mb")).is_err());
+    assert!(seatbelt_regex_escape_text("/p/a\nb").is_err());
+    assert_eq!(seatbelt_literal(Path::new("/p/a b")).unwrap(), "\"/p/a b\"");
+}
+
+// KT-2273 on KT-2295 — a runtime channel the sandbox cannot spell refuses what a
+// level grants, where it was closed at a lossy path before.
+#[cfg(unix)] // builds a name that is not UTF-8 through std::os::unix::ffi
+#[test]
+fn a_runtime_channel_that_cannot_be_spelled_refuses_what_a_level_grants() {
+    use crate::core::trust_sandbox::{
+        bubblewrap_runtime_args, seatbelt_runtime_rules, RuntimeChannels,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let odd = odd_dir(temp.path());
+    let socket = odd.join("docker.sock");
+    if cfg!(target_os = "linux") {
+        std::fs::write(&socket, "").unwrap();
+    }
+    let carrying = [
+        RuntimeChannels {
+            files: vec![socket],
+            ..RuntimeChannels::default()
+        },
+        RuntimeChannels {
+            dirs: vec![odd.clone()],
+            ..RuntimeChannels::default()
+        },
+        RuntimeChannels {
+            read_only: vec![odd],
+            ..RuntimeChannels::default()
+        },
+    ];
+    for runtimes in &carrying {
+        for mechanism in carrying_mechanisms() {
+            let error = LevelConfinement::with(mechanism, vault())
+                .closing_runtimes(runtimes.clone())
+                .wrap("gh", &[])
+                .expect_err(&format!("{mechanism:?} {runtimes:?}"));
+            assert!(
+                error.contains("cach\\xe9") && error.contains("not UTF-8"),
+                "{error}"
+            );
+        }
+        assert!(seatbelt_runtime_rules(runtimes).is_err(), "{runtimes:?}");
+        if cfg!(target_os = "linux") {
+            assert!(bubblewrap_runtime_args(runtimes).is_err(), "{runtimes:?}");
+        }
+    }
+    // A line break would break the profile: refused on every host.
+    let broken = RuntimeChannels {
+        dirs: vec![temp.path().join("a\nb")],
+        ..RuntimeChannels::default()
+    };
+    let error = seatbelt_runtime_rules(&broken).unwrap_err();
+    assert!(error.contains("control character"), "{error}");
+    let plain = RuntimeChannels {
+        files: vec![PathBuf::from("/var/run/docker.sock")],
+        dirs: vec![temp.path().join("run")],
+        read_only: vec![temp.path().join("contexts")],
+    };
+    assert!(LevelConfinement::with(Mechanism::Seatbelt, vault())
+        .closing_runtimes(plain)
+        .wrap("gh", &[])
+        .is_ok());
+}
+
+// KT-2273 on KT-2311 — the folders above a hidden one are written too: one that
+// cannot be spelled (here above the resolved form of a link) refuses the launch.
+#[cfg(unix)] // creates symlinks and a name that is not UTF-8 through std::os::unix
+#[test]
+fn a_folder_above_a_hidden_one_that_cannot_be_spelled_refuses_the_profile() {
+    use crate::core::trust_sandbox::seatbelt_ancestor_rules;
+    use std::os::unix::ffi::OsStrExt;
+    let temp = tempfile::tempdir().unwrap();
+    let store = temp.path().join("a\nb").join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    let link = temp.path().join("store");
+    std::os::unix::fs::symlink(&store, &link).unwrap();
+    let error = seatbelt_ancestor_rules(std::slice::from_ref(&link)).unwrap_err();
+    assert!(error.contains("control character"), "{error}");
+    let level = LevelConfinement::with(Mechanism::Seatbelt, vec![link]);
+    assert!(level.wrap("gh", &[]).is_err());
+    let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/p/cach\xe9/hidden"));
+    let error = seatbelt_ancestor_rules(&[odd]).unwrap_err();
+    assert!(
+        error.contains("/p/cach\\xe9 has a name that is not UTF-8"),
+        "{error}"
+    );
+    let plain = LevelConfinement::with(Mechanism::Seatbelt, vec![temp.path().join("plain")]);
+    assert!(plain.wrap("gh", &[]).is_ok());
+}
+
+// KT-2273 on KT-2311 — a lane masks the host's runtime channels: one whose name
+// is not UTF-8 refuses the lane instead of masking a lossy decoy.
+#[cfg(target_os = "linux")] // creates a folder whose name is not UTF-8, which only Linux allows
+#[test]
+fn a_lane_runtime_channel_that_is_not_utf8_refuses_the_lane() {
+    use crate::core::task_worker_sandbox::bubblewrap_args_masking;
+    use crate::core::trust_sandbox::RuntimeChannels;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    let odd = odd_dir(&root);
+    let runtimes = RuntimeChannels {
+        dirs: vec![odd],
+        ..RuntimeChannels::default()
+    };
+    // The writable root binds the folder back, even under `/tmp`.
+    let error =
+        bubblewrap_args_masking(std::slice::from_ref(&root), None, &[], &runtimes).unwrap_err();
+    assert!(
+        error.contains("cach\\xe9 has a name that is not UTF-8"),
+        "{error}"
+    );
+    assert!(bubblewrap_args_masking(&[root], None, &[], &RuntimeChannels::default()).is_ok());
+}
+
+// KT-2273 on KT-2295 — a socket link or a Podman machine whose name is not UTF-8
+// is closed by its own name, which the sandbox then refuses, never a lossy one.
+#[cfg(target_os = "linux")] // links to names that are not UTF-8, which only Linux allows
+#[test]
+fn a_runtime_channel_read_from_the_disk_keeps_its_name_as_it_is() {
+    use crate::core::trust_sandbox::{runtime_channels_of, RuntimeHost};
+    use std::os::unix::ffi::OsStrExt;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    std::fs::create_dir_all(home.join(".docker/run")).unwrap();
+    let target = PathBuf::from(std::ffi::OsStr::from_bytes(b"/var/cach\xe9/docker.sock"));
+    std::os::unix::fs::symlink(&target, home.join(".docker/run/docker.sock")).unwrap();
+    let machines = home.join(".config/containers/podman/machine/qemu");
+    std::fs::create_dir_all(&machines).unwrap();
+    std::fs::write(
+        machines.join(std::ffi::OsStr::from_bytes(b"cach\xe9.json")),
+        "{}",
+    )
+    .unwrap();
+    let channels = runtime_channels_of(&RuntimeHost {
+        home: Some(home.clone()),
+        ..RuntimeHost::default()
+    });
+    let key = home
+        .join(".ssh")
+        .join(std::ffi::OsStr::from_bytes(b"cach\xe9"));
+    assert!(channels.files.contains(&target), "{channels:?}");
+    assert!(channels.files.contains(&key), "{channels:?}");
+    let error = LevelConfinement::with(Mechanism::Seatbelt, vault())
+        .closing_runtimes(channels)
+        .wrap("gh", &[])
+        .unwrap_err();
+    assert!(error.contains("not UTF-8"), "{error}");
+}
+
+// KT-2273 on KT-2295 — VirtualBox's folder of a home whose name is not UTF-8 is
+// named with those bytes, not with a lossy decoy.
+#[cfg(unix)] // builds a name that is not UTF-8 through std::os::unix::ffi
+#[test]
+fn a_home_whose_name_is_not_utf8_closes_its_own_virtualbox_folder() {
+    use crate::core::trust_sandbox::{runtime_channels_of, RuntimeHost};
+    use std::os::unix::ffi::OsStrExt;
+    let channels = runtime_channels_of(&RuntimeHost {
+        home: Some(PathBuf::from(std::ffi::OsStr::from_bytes(
+            b"/home/cach\xe9",
+        ))),
+        ..RuntimeHost::default()
+    });
+    let vbox = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/.vbox-cach\xe9-ipc"));
+    assert!(channels.dirs.contains(&vbox), "{channels:?}");
 }

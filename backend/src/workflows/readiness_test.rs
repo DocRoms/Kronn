@@ -691,3 +691,168 @@ fn approving_the_lines_empties_the_pending_list() {
     let (lines, unlisted) = pending_approval_lines(root, &readiness, &workflows);
     assert!(lines.is_empty() && unlisted == 0);
 }
+
+fn foreach_step(name: &str, target: &str) -> WorkflowStep {
+    WorkflowStep {
+        sub_workflow_foreach_file: Some(".kronn/tasks.json".into()),
+        ..sub(name, target)
+    }
+}
+
+fn scheduled(mut wf: Workflow, project: Option<&str>) -> Workflow {
+    wf.trigger = WorkflowTrigger::Cron {
+        schedule: "0 8 * * 1-5".into(),
+        timezone: None,
+    };
+    wf.project_id = project.map(str::to_string);
+    wf
+}
+
+fn reasons(readiness: &WorkflowReadiness) -> Vec<&str> {
+    readiness
+        .blockers
+        .iter()
+        .filter_map(|b| b.reason.as_deref())
+        .collect()
+}
+
+/// KT-2339 — a SubWorkflow foreach in a scheduled workflow that does not run
+/// in a git worktree can only fail: readiness names the step and the setting.
+#[test]
+fn a_foreach_without_a_worktree_is_a_blocker() {
+    let child = workflow("child", vec![agent_stdin_step("review")], vec![]);
+    let workflows = HashMap::from([(child.id.clone(), child)]);
+    let mut root = scheduled(
+        workflow("root", vec![foreach_step("review_each", "child")], vec![]),
+        Some("p1"),
+    );
+    let readiness = assess(&root, &workflows);
+    let blocker = readiness
+        .blockers
+        .iter()
+        .find(|b| b.reason.as_deref() == Some("sub_workflow_foreach_needs_worktree"))
+        .expect("the foreach is a blocker");
+    assert_eq!(blocker.step.as_deref(), Some("review_each"));
+    assert_eq!(blocker.workflow_id, "root");
+    assert!(
+        blocker.action.contains("require_isolation"),
+        "{}",
+        blocker.action
+    );
+    assert!(!readiness.ready);
+
+    root.workspace_config = Some(crate::models::WorkspaceConfig {
+        hooks: Default::default(),
+        require_isolation: true,
+        main_tree_read_only: false,
+        base_ref: None,
+    });
+    let isolated = assess(&root, &workflows);
+    assert!(isolated
+        .blockers
+        .iter()
+        .all(|b| b.reason.as_deref() != Some("sub_workflow_foreach_needs_worktree")));
+}
+
+/// S1 — a Manual workflow is left out: it runs in its caller's worktree or
+/// is refused at launch. Launched by a TriggerWorkflow step, it runs on its
+/// own and is flagged.
+#[test]
+fn only_a_workflow_that_runs_on_its_own_is_checked_for_a_foreach_worktree() {
+    let child = workflow("child", vec![agent_stdin_step("review")], vec![]);
+    let mut manual = workflow("manual", vec![foreach_step("review_each", "child")], vec![]);
+    manual.project_id = Some("p1".into());
+    let trigger = WorkflowStep {
+        name: "start_manual".into(),
+        step_type: StepType::TriggerWorkflow,
+        sub_workflow_id: Some("manual".into()),
+        ..Default::default()
+    };
+    let launcher = workflow("launcher", vec![trigger], vec![]);
+    let workflows = HashMap::from([
+        (child.id.clone(), child),
+        (manual.id.clone(), manual.clone()),
+    ]);
+    assert!(!reasons(&assess(&manual, &workflows)).contains(&"sub_workflow_foreach_needs_worktree"));
+    let launched = assess(&launcher, &workflows);
+    let blocker = launched
+        .blockers
+        .iter()
+        .find(|b| b.reason.as_deref() == Some("sub_workflow_foreach_needs_worktree"))
+        .expect("a triggered run is a run of its own");
+    assert_eq!(blocker.workflow_id, "manual");
+}
+
+/// S5 — a scheduled workflow with no project gets no worktree: the fix is a
+/// project, never « Require isolation » alone.
+#[test]
+fn a_project_less_foreach_asks_for_a_project() {
+    let child = workflow("child", vec![agent_stdin_step("review")], vec![]);
+    let workflows = HashMap::from([(child.id.clone(), child)]);
+    let mut root = scheduled(
+        workflow("root", vec![foreach_step("review_each", "child")], vec![]),
+        None,
+    );
+    root.workspace_config = Some(crate::models::WorkspaceConfig {
+        hooks: Default::default(),
+        require_isolation: true,
+        main_tree_read_only: false,
+        base_ref: None,
+    });
+    let readiness = assess(&root, &workflows);
+    let found = reasons(&readiness);
+    assert!(
+        found.contains(&"sub_workflow_foreach_needs_project"),
+        "{found:?}"
+    );
+    assert!(
+        !found.contains(&"sub_workflow_foreach_needs_worktree"),
+        "{found:?}"
+    );
+    let blocker = readiness
+        .blockers
+        .iter()
+        .find(|b| b.reason.as_deref() == Some("sub_workflow_foreach_needs_project"))
+        .unwrap();
+    assert!(blocker.action.contains("project"), "{}", blocker.action);
+    assert!(
+        !blocker.action.contains("require_isolation"),
+        "{}",
+        blocker.action
+    );
+}
+
+/// S2 — a disabled sub-workflow stops every run at the step that runs it;
+/// only a human enables it.
+#[test]
+fn a_disabled_sub_workflow_is_a_blocker() {
+    let mut child = workflow("child", vec![agent_stdin_step("review")], vec![]);
+    child.enabled = false;
+    let workflows = HashMap::from([(child.id.clone(), child.clone())]);
+    let root = workflow(
+        "root",
+        vec![sub("review_each", "child")],
+        vec![sub("rollback", "child")],
+    );
+    let readiness = assess(&root, &workflows);
+    let disabled: Vec<_> = readiness
+        .blockers
+        .iter()
+        .filter(|b| b.reason.as_deref() == Some("sub_workflow_child_disabled"))
+        .collect();
+    assert_eq!(disabled.len(), 2, "{:?}", readiness.blockers);
+    assert_eq!(disabled[0].step.as_deref(), Some("review_each"));
+    assert!(!disabled[0].on_failure);
+    assert!(disabled[1].on_failure);
+    assert!(disabled[0].human_only);
+    assert!(
+        disabled[0].message.contains("name-child"),
+        "{}",
+        disabled[0].message
+    );
+    assert!(!readiness.ready);
+
+    child.enabled = true;
+    let enabled = HashMap::from([(child.id.clone(), child)]);
+    assert!(!reasons(&assess(&root, &enabled)).contains(&"sub_workflow_child_disabled"));
+}

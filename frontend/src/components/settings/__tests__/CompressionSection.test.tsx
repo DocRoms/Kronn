@@ -412,7 +412,7 @@ describe('CompressionSection', () => {
     expect(screen.getByText('87%')).toBeInTheDocument();
   });
 
-  it('opens the responsible AI note in the shared contextual-help popup', () => {
+  it('opens the responsible AI note in the shared contextual-help popup', async () => {
     render(
       <CompressionSection
         agents={[mkAgent({ agent_type: 'ClaudeCode', rtk_hook_configured: false })]}
@@ -423,8 +423,10 @@ describe('CompressionSection', () => {
     expect(screen.queryByText('config.rtk.sobrietyBody')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /config\.rtk\.sobrietyTitle/ }));
     expect(screen.getByRole('dialog')).toHaveTextContent('config.rtk.sobrietyBody');
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // The anchored layer takes focus once placed; Escape closes it from there (KT-2327).
+    await waitFor(() => expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.queryByText('config.rtk.sobrietyBody')).not.toBeInTheDocument();
   });
 

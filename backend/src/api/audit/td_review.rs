@@ -606,11 +606,17 @@ pub async fn start_td_talk(
             discussion_id: discussion.id,
             created: true,
         })),
-        _ => Json(ApiResponse::err(
-            created
-                .error
-                .unwrap_or_else(|| "Could not create the discussion".into()),
-        )),
+        _ => {
+            // A coded refusal keeps its code for the panel to word (KT-2323).
+            let mut refused = ApiResponse::err(
+                created
+                    .error
+                    .unwrap_or_else(|| "Could not create the discussion".into()),
+            );
+            refused.error_code = created.error_code;
+            refused.error_params = created.error_params;
+            Json(refused)
+        }
     }
 }
 

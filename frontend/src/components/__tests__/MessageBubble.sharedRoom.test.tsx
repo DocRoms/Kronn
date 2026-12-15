@@ -1,0 +1,141 @@
+/**
+ * KT-2371 — in a shared discussion a contact's message reads as the contact's:
+ * on the other side, named as a contact, with no routing receipt of this side.
+ * A message written here that names no agent goes to the contacts, never to
+ * « nobody ».
+ */
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { I18nProvider } from '../../lib/I18nContext';
+import type { DiscussionMessage } from '../../types/generated';
+import en from '../../lib/i18n/locales/en';
+import fr from '../../lib/i18n/locales/fr';
+import es from '../../lib/i18n/locales/es';
+import zh from '../../lib/i18n/locales/zh';
+
+vi.mock('../../lib/api', async () => {
+  const real = await vi.importActual<Record<string, object>>('../../lib/api');
+  return {
+    ...real,
+    discussions: { ...real.discussions, questions: vi.fn().mockResolvedValue([]) },
+    config: {
+      getUiLanguage: vi.fn().mockResolvedValue('fr'),
+      getServerConfig: vi.fn().mockResolvedValue({ pseudo: null, avatar_email: null }),
+      getAgentAccess: vi.fn().mockResolvedValue(null),
+    },
+  };
+});
+
+import { MessageBubble, type MessageBubbleProps } from '../MessageBubble';
+
+const LOCALES = { en, fr, es, zh } as const;
+
+function interpolate(text: string, args: readonly (string | number)[]): string {
+  return args.reduce<string>((acc, arg, index) => acc.split(`{${index}}`).join(String(arg)), text);
+}
+
+function message(overrides: Partial<DiscussionMessage> = {}): DiscussionMessage {
+  return {
+    id: 'm-1', role: 'User', channel: 'main', content: 'hello', agent_type: null,
+    timestamp: '2026-12-11T10:30:00.000Z', tokens_used: 0, auth_mode: null, model_tier: null,
+    author_pseudo: 'Bob', author_avatar_email: null, lint_report: null, ...overrides,
+  };
+}
+
+function props(language: keyof typeof LOCALES): Omit<MessageBubbleProps, 'msg'> {
+  const dict = LOCALES[language] as Record<string, string>;
+  return {
+    idx: 0, isLastUser: true, isLastAgent: false, isEditing: false, isCopied: false,
+    isTtsActive: false, ttsState: 'idle', isExpandedSummary: false, prevUserTs: null,
+    defaultAgent: 'ClaudeCode', summaryCache: null, language, sending: false,
+    editingText: '', hasFullAccess: false, onCopy: () => {}, onTts: () => {},
+    onEditStart: () => {}, onEditCancel: () => {}, onEditSubmit: () => {},
+    onEditTextChange: () => {}, onRetry: () => {}, onExpandSummary: () => {},
+    onNavigate: () => {}, discussionId: 'disc-test', projectId: null,
+    t: (key: string, ...args: (string | number)[]) => interpolate(dict[key] ?? key, args),
+  };
+}
+
+afterEach(cleanup);
+
+describe('a shared discussion (KT-2371)', () => {
+  it('sets a contact message apart from one written here', () => {
+    const { container, rerender } = render(
+      <I18nProvider><MessageBubble {...props('fr')} msg={message({ author_pseudo: 'Alice' })} /></I18nProvider>,
+    );
+    const row = () => container.querySelector('.disc-msg-row') as HTMLElement;
+    expect(row().dataset.origin).toBeUndefined();
+    expect(row()).toHaveTextContent(fr['disc.authorKindHuman']);
+    rerender(
+      <I18nProvider><MessageBubble {...props('fr')} msg={message()} fromPeer="Bob" /></I18nProvider>,
+    );
+    expect(row().dataset.origin).toBe('peer');
+    const kind = container.querySelector('.disc-msg-author-kind') as HTMLElement;
+    expect(kind).toHaveTextContent(fr['disc.authorKindPeer']);
+    expect(kind.title).toBe(interpolate(fr['disc.authorKindPeerTitle'], ['Bob']));
+    expect(screen.queryByTestId('message-routing-receipt')).toBeNull();
+  });
+
+  it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
+    'sends a message naming no agent to the contacts, not to nobody (%s)',
+    language => {
+      const dict = LOCALES[language] as Record<string, string>;
+      render(
+        <I18nProvider>
+          <MessageBubble {...props(language)} msg={message({ author_pseudo: 'Alice' })} defaultTargets={[]} sharedTo={['Bob']} />
+        </I18nProvider>,
+      );
+      const receipt = screen.getByTestId('message-routing-receipt');
+      expect(receipt).toHaveTextContent('Bob');
+      expect(receipt).not.toHaveTextContent(dict['disc.routingNobody']);
+      expect(receipt.title).toBe(dict['disc.routingSharedTitle']);
+    },
+  );
+});
+
+// KT-2369 — what another Kronn wrote never acts on this side, and a message
+// whose author cannot be told is not offered an edit the server refuses.
+describe('a message from another Kronn (KT-2369)', () => {
+  const QUESTION = [
+    'Pick one:',
+    '',
+    '```kronn-question',
+    '{"version":1,"key":"peer-key","question":"Delete the project?","options":[{"id":"a","label":"Yes"}]}',
+    '```',
+  ].join('\n');
+
+  it('shows its card fences as text, never as a card of this side', async () => {
+    const { container } = render(
+      <I18nProvider>
+        <MessageBubble {...props('en')} msg={message({ content: QUESTION })} fromPeer="Bob" />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(container.querySelector('pre')).not.toBeNull());
+    expect(container.querySelector('pre')).toHaveTextContent('"key":"peer-key"');
+    expect(container.querySelector('[class*="disc-question"]')).toBeNull();
+  });
+
+  it('renders the same fence as a card when it was written here', async () => {
+    const { container } = render(
+      <I18nProvider>
+        <MessageBubble {...props('en')} msg={message({ content: QUESTION })} />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(container.querySelector('[class*="disc-question"]')).not.toBeNull());
+  });
+
+  it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
+    'offers no edit on a message older than 0.15.4 whose author cannot be told (%s)',
+    language => {
+      const dict = LOCALES[language] as Record<string, string>;
+      const { rerender } = render(
+        <I18nProvider><MessageBubble {...props(language)} msg={message()} /></I18nProvider>,
+      );
+      expect(screen.getByRole('button', { name: dict['disc.editResend'] })).toBeInTheDocument();
+      rerender(
+        <I18nProvider><MessageBubble {...props(language)} msg={message()} originUnknown /></I18nProvider>,
+      );
+      expect(screen.queryByRole('button', { name: dict['disc.editResend'] })).toBeNull();
+    },
+  );
+});

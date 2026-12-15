@@ -1274,6 +1274,7 @@ fn the_capability_record_roundtrips_as_json() {
 }
 
 #[test]
+#[serial_test::serial] // a real cargo finds its toolchain through HOME, which other tests move
 fn the_process_runner_reports_success_failure_and_a_missing_program() {
     let dir = tempfile::tempdir().unwrap();
     let probe = |program: &str, args: &[&str]| ProbeCommand {

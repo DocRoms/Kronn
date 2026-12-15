@@ -748,6 +748,11 @@ async fn start_backend(
     // Workflow engine gets a clone of the state (same pattern as backend main.rs)
     let workflow_engine = Arc::new(WorkflowEngine::new(state.clone()));
 
+    // Plugins, as the standalone backend: catalogue rows, hashes, the seal of
+    // the launches stored before approvals, then every CLI file (KT-2355).
+    let secret = state.config.read().await.encryption_secret.clone();
+    mcp_scanner::prepare_plugins_in(&state.db, secret).await;
+
     // ── Boot scans (same as backend main.rs) ───────────────────────────
     // Orphan workflow runs: mark any still-Running rows as Failed.
     let cleaned = state
@@ -865,21 +870,6 @@ async fn start_backend(
         }
     }
 
-    // MCP startup sync
-    {
-        let db = state.db.clone();
-        let cfg = state.config.read().await;
-        if let Some(secret) = cfg.encryption_secret.clone() {
-            drop(cfg);
-            let _ = db
-                .with_conn(move |conn| {
-                    mcp_scanner::sync_all_projects(conn, &secret);
-                    Ok(())
-                })
-                .await;
-        }
-    }
-
     // Start workflow engine
     let engine = workflow_engine.clone();
     tokio::spawn(async move { engine.start().await });
@@ -935,6 +925,7 @@ async fn start_backend(
     kronn::core::net_expose::record_bound_host(&bind_host);
     tracing::info!("Kronn ready on http://{}", addr);
 
+    kronn::core::peer_links::start_accepting_requests();
     let served = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),

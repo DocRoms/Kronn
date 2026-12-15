@@ -1113,14 +1113,35 @@ mod tests {
     // the same env var). Tests that don't read the env var are left
     // parallel.
 
+    /// Puts `KRONN_TEMPLATES_DIR` back when it drops: a later test never reads a removed directory.
+    #[must_use = "KRONN_TEMPLATES_DIR goes back when the guard drops"]
+    struct TemplatesDirGuard(Option<std::ffi::OsString>);
+
+    impl TemplatesDirGuard {
+        fn capture() -> Self {
+            Self(crate::core::child_env::var_os("KRONN_TEMPLATES_DIR"))
+        }
+    }
+
+    impl Drop for TemplatesDirGuard {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", value),
+                None => crate::core::child_env::remove_var("KRONN_TEMPLATES_DIR"),
+            }
+        }
+    }
+
+    /// The fixture's temporary directory, and the guard that puts the variable back.
+    struct Fixture {
+        _templates: TemplatesDirGuard,
+        _dir: tempfile::TempDir,
+    }
+
     /// Build a fake project root with `target_file` written at the
     /// requested size, paired with a fake `templates/` directory
     /// containing a template of the requested size.
-    fn fixture(
-        target_file: &str,
-        dst_bytes: usize,
-        template_bytes: usize,
-    ) -> (tempfile::TempDir, PathBuf) {
+    fn fixture(target_file: &str, dst_bytes: usize, template_bytes: usize) -> (Fixture, PathBuf) {
         let tmp = tempfile::TempDir::new().unwrap();
         let project = tmp.path().join("project");
         let templates = tmp.path().join("templates");
@@ -1146,8 +1167,13 @@ mod tests {
         // KRONN_TEMPLATES_DIR is consumed by resolve_templates_dir
         // when set; the function honors it as the override so tests
         // can point at our fake templates root.
+        let guard = TemplatesDirGuard::capture();
         crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", &templates);
-        (tmp, project)
+        let fixture = Fixture {
+            _templates: guard,
+            _dir: tmp,
+        };
+        (fixture, project)
     }
 
     #[test]
@@ -1469,16 +1495,6 @@ mod tests {
     #[serial]
     #[serial(kronn_templates_env)]
     fn coverage_feedback_rechecks_the_index_without_modifying_it() {
-        struct Restore(Option<std::ffi::OsString>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                match &self.0 {
-                    Some(value) => crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", value),
-                    None => crate::core::child_env::remove_var("KRONN_TEMPLATES_DIR"),
-                }
-            }
-        }
-        let _restore = Restore(crate::core::child_env::var_os("KRONN_TEMPLATES_DIR"));
         let target = "docs/inconsistencies-tech-debt.md";
         let (_tmp, project) = fixture(target, 0, 512);
         let project = project.as_path();
@@ -2164,16 +2180,6 @@ mod tests {
     #[test]
     #[serial(kronn_templates_env)]
     fn a_written_doc_with_a_forgotten_field_is_named_not_called_a_template() {
-        struct Restore(Option<std::ffi::OsString>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                match &self.0 {
-                    Some(value) => crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", value),
-                    None => crate::core::child_env::remove_var("KRONN_TEMPLATES_DIR"),
-                }
-            }
-        }
-        let _restore = Restore(crate::core::child_env::var_os("KRONN_TEMPLATES_DIR"));
         let target = "docs/AGENTS.md";
         let (_tmp, project) = fixture(target, 0, 0);
         let template = format!("# Doc\n{{{{ONE}}}}\n{{{{TWO}}}}\n{}", "padding ".repeat(40));
@@ -2307,6 +2313,7 @@ mod tests {
         std::fs::create_dir_all(project.join("docs")).unwrap();
         std::fs::write(project.join("docs/inconsistencies-security.md"), "").unwrap();
         // Force resolver away from real templates dir.
+        let _templates = TemplatesDirGuard::capture();
         crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", tmp.path().join("nope"));
         let (success, warn) =
             validate_step_output(true, &project, "docs/inconsistencies-security.md");
@@ -2335,6 +2342,7 @@ mod tests {
         std::fs::create_dir_all(project.join("docs")).unwrap();
         let dest = project.join("docs/inconsistencies-security.md");
         std::fs::write(&dest, "partial agent output").unwrap();
+        let _templates = TemplatesDirGuard::capture();
         crate::core::child_env::set_var("KRONN_TEMPLATES_DIR", tmp.path().join("templates"));
         let (success, warn) =
             validate_step_output(true, &project, "docs/inconsistencies-security.md");

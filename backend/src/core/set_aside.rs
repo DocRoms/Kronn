@@ -275,7 +275,7 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
     use Shape::*;
     Some(match path {
         ["language" | "ui_language" | "stt_model" | "audit_reverify_cron"] => Text,
-        ["audit_briefing_docs"] => Flag,
+        ["audit_briefing_docs" | "setup_completed"] => Flag,
         ["tts_voices", _] => Text,
         ["disabled_agents" | "unlocked_profiles" | "disabled_auto_skills", "[]"] => Text,
         ["embed_allowed_origins", "[]"] => Url,
@@ -1244,7 +1244,7 @@ mod tests {
         cfg.server.bio = some("a bio");
         cfg.server.global_context = some("a context");
         cfg.server.timezone = some("Europe/Paris");
-        cfg.server.frontend_origins = vec!["http://kronn.lan:5173".into()];
+        cfg.server.frontend_origins = vec!["http://kronn.example.test:5173".into()];
         cfg.server.regenerable_outputs = vec!["generated".into()];
         cfg.server
             .ollama_context_overrides

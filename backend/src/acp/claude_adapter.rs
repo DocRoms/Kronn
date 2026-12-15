@@ -1717,11 +1717,14 @@ exec sleep 30"#,
         let adapter = ClaudeAcpAdapter {
             program: fixture.to_string_lossy().into_owned(),
             launch: AdapterLaunchOptions {
-                worker_args: Some(crate::agents::runner::adapter_policy_args(
-                    &crate::models::AgentType::ClaudeCode,
-                    dir.path(),
-                    &policy,
-                )),
+                worker_args: Some(
+                    crate::agents::runner::adapter_policy_args(
+                        &crate::models::AgentType::ClaudeCode,
+                        dir.path(),
+                        &policy,
+                    )
+                    .unwrap(),
+                ),
                 run_artifacts: policy.granted_dirs().to_vec(),
                 ..AdapterLaunchOptions::default()
             },

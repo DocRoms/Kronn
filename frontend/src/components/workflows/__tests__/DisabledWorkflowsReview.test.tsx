@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { AutoDisabledWorkflow } from '../../../types/generated';
+
+const api = vi.hoisted(() => ({ autoDisabled: vi.fn(), reenable: vi.fn(), get: vi.fn(), update: vi.fn() }));
+vi.mock('../../../lib/api', () => ({ workflows: api }));
+vi.mock('../../../lib/I18nContext', () => ({
+  useT: () => ({
+    t: (key: string, ...args: unknown[]) => [key, ...args].join('|'),
+    locale: 'en',
+    tp: (key: string, count: number, ...args: unknown[]) => [key, count, ...args].join('|'),
+  }),
+}));
+
+import { DisabledWorkflowsReview } from '../DisabledWorkflowsReview';
+
+const imported = (id: string, name: string, extra: Partial<AutoDisabledWorkflow> = {}): AutoDisabledWorkflow => ({
+  id, name, project_id: null, trigger: { type: 'Manual' }, reason: 'imported',
+  disabled_at: '2026-12-10T09:00:00Z', disabled_by: 'import', summary: 'imported from an artifact',
+  enabled: false, pending_lines: [], unlisted_approvals: 0, sub_workflow_ids: [], ...extra,
+});
+
+describe('DisabledWorkflowsReview (KT-2324)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('confirm', vi.fn(() => true));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reviews only the workflows of its scope, with their sub-workflows', async () => {
+    api.autoDisabled.mockResolvedValue([
+      imported('wf-add', 'Ma Todo — ajouter', { sub_workflow_ids: ['wf-child'] }),
+      imported('wf-child', 'Ma Todo — enfant'),
+      imported('wf-elsewhere', 'Autre page — ajouter'),
+    ]);
+    render(<DisabledWorkflowsReview workflowIds={['wf-add', 'wf-refresh']} banner={count => `banner ${count}`} />);
+    expect(await screen.findByTestId('auto-disabled-banner')).toHaveTextContent('banner 2');
+    fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
+    expect(screen.getByTestId('auto-disabled-panel')).toHaveTextContent('Ma Todo — ajouter');
+    expect(screen.getByTestId('auto-disabled-panel')).not.toHaveTextContent('Autre page');
+  });
+
+  it('enables nothing on its own, and only what the human confirms', async () => {
+    api.autoDisabled.mockResolvedValueOnce([imported('wf-add', 'Ma Todo — ajouter'), imported('wf-move', 'Ma Todo — déplacer')]);
+    api.reenable.mockResolvedValue([]);
+    const onEnabled = vi.fn();
+    render(<DisabledWorkflowsReview workflowIds={['wf-add', 'wf-move']} banner={count => `banner ${count}`} onEnabled={onEnabled} />);
+    await screen.findByTestId('auto-disabled-banner');
+    expect(api.reenable).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
+    api.autoDisabled.mockResolvedValue([]);
+    fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.reenableAll' }));
+    await waitFor(() => expect(api.reenable).toHaveBeenCalledWith(['wf-add', 'wf-move']));
+    expect(await screen.findByRole('status')).toHaveTextContent('wf.autoDisabled.reenabled|2');
+    // The list is read again after the status: the banner goes once it answers.
+    await waitFor(() => expect(screen.queryByTestId('auto-disabled-banner')).not.toBeInTheDocument());
+    expect(onEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  // KT-2339 — a schedule Kronn paused for a foreach without a worktree: one
+  // click requires isolation and enables it; a refusal is worded, not raw.
+  it('requires isolation and enables a paused schedule in one click', async () => {
+    const paused = imported('wf-fan', 'Revue nocturne', {
+      trigger: { type: 'Cron', schedule: '0 3 * * *' }, reason: 'repeated_failure', disabled_by: 'Kronn',
+      summary: 'paused before its scheduled run: sub_workflow_foreach_needs_worktree',
+    });
+    api.autoDisabled.mockResolvedValue([paused]);
+    api.get.mockResolvedValue({ id: 'wf-fan', workspace_config: null });
+    api.update.mockResolvedValue({});
+    api.reenable.mockResolvedValue([]);
+    render(<DisabledWorkflowsReview workflowIds={['wf-fan']} banner={count => `banner ${count}`} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
+    fireEvent.click(screen.getByTestId('auto-disabled-require-isolation'));
+    await waitFor(() => expect(api.reenable).toHaveBeenCalledWith(['wf-fan']));
+    expect(api.update).toHaveBeenCalledWith('wf-fan', { workspace_config: { hooks: {}, require_isolation: true } });
+    expect(await screen.findByRole('status')).toHaveTextContent('wf.autoDisabled.reenabled|1');
+  });
+
+  it('words the refusal when the schedule still cannot run', async () => {
+    const { ApiRequestError } = await import('../../../lib/apiRequestError');
+    const paused = imported('wf-fan', 'Revue nocturne', {
+      reason: 'repeated_failure', disabled_by: 'Kronn',
+      summary: 'paused after 3 scheduled runs failed: sub_workflow_foreach_needs_worktree',
+    });
+    api.autoDisabled.mockResolvedValue([paused]);
+    api.get.mockResolvedValue({ id: 'wf-fan', workspace_config: null });
+    api.update.mockRejectedValue(new ApiRequestError(
+      'Step SubWorkflow « review_each » runs a foreach…', 'sub_workflow_foreach_needs_worktree',
+      { error_params: { step: 'review_each' } },
+    ));
+    render(<DisabledWorkflowsReview workflowIds={['wf-fan']} banner={count => `banner ${count}`} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
+    fireEvent.click(screen.getByTestId('auto-disabled-require-isolation'));
+    expect(await screen.findByRole('status')).toHaveTextContent('refusal.subWorkflowForeachNeedsWorktree|review_each');
+    expect(api.reenable).not.toHaveBeenCalled();
+  });
+
+  it('shows nothing when none of its workflows is disabled', async () => {
+    api.autoDisabled.mockResolvedValue([imported('wf-elsewhere', 'Autre')]);
+    const { container } = render(<DisabledWorkflowsReview workflowIds={['wf-add']} banner={() => 'banner'} />);
+    await waitFor(() => expect(api.autoDisabled).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+});

@@ -292,6 +292,10 @@ export function agentSupportsIntrospection(_agentType: AgentType): boolean {
 /** Check if a path contains a hidden segment (starts with '.') */
 export const isHiddenPath = (path: string) => path.split('/').some(s => s.startsWith('.'));
 
+/** A collection sidebar earns its shortcut sections (Récents, À suivre) from this many
+ *  items: below it they only repeat rows the full list already shows (KT-2335). */
+export const SMART_SECTIONS_MIN_ITEMS = 20;
+
 /** Agent is usable: runnable, enabled, and not known to be missing auth. */
 export const isUsable = (a: {
   installed: boolean;
@@ -460,3 +464,7 @@ export const isBriefingDisc = (title: string) => title.includes('Briefing');
  *  appends the project name). Using `startsWith` keeps user-named
  *  discussions like "About bootstrap testing" out of this branch. */
 export const isBootstrapDisc = (title: string) => title.startsWith('Bootstrap: ');
+
+// Keep Settings and discussion cards within the Ollama override API bounds.
+export const OLLAMA_CONTEXT_FLOOR = 2_048;
+export const OLLAMA_CONTEXT_OVERRIDE_MAX = 1_048_576;

@@ -1017,6 +1017,12 @@ workers: WorkersConfig, };
  */
 export type AppendLintSummary = { fabricated_count: number, unsourced_count: number, note: string, };
 
+/**
+ * Body of `POST /api/mcps/configs/{id}/approve-launch`: the launch the owner
+ * was shown, by its digest (KT-2355).
+ */
+export type ApproveLaunchRequest = { digest: string, };
+
 export type ApproveProjectRepositoryResourceRequest = { kind: ProjectRepositoryResourceKind, id: string, };
 
 export type ArtifactBundle = { kind: string, version: number, exported_at: string, artifact: ArtifactBundlePage, referenced_artifacts: Array<ArtifactBundlePage>, referenced_workflows: Array<Workflow>, referenced_quick_prompts: Array<QuickPrompt>, referenced_quick_apis: Array<QuickApi>, referenced_quick_execs: Array<QuickExec>,
@@ -1085,9 +1091,20 @@ export type ArtifactImportEntry = { kind: ArtifactResourceKind, source_id: strin
 /**
  * UI translation key suffix: missing, identical, changed, retargeted, chosen.
  */
-reason: string, quick_exec?: ArtifactImportExecReview, quick_api?: ArtifactImportApiReview, };
+reason: string, quick_exec?: ArtifactImportExecReview, quick_api?: ArtifactImportApiReview,
+/**
+ * KT-2324 — a created Artifact or workflow whose name a local one already
+ * bears: the first free `name (n)`, offered in its place.
+ */
+suggested_name?: string, };
 
 export type ArtifactImportExecReview = { command: string, args: Array<string>, approved: boolean, };
+
+/**
+ * KT-2324 — the name a created Artifact or workflow takes instead of the
+ * file's, chosen when a local one already bears that name.
+ */
+export type ArtifactImportName = { kind: ArtifactResourceKind, source_id: string, name: string, };
 
 export type ArtifactImportPreview = { title: string, entries: Array<ArtifactImportEntry>, issues: Array<string>, warnings: Array<ArtifactImportWarning>, digest: string, can_import: boolean,
 /**
@@ -1140,7 +1157,12 @@ connection_choices?: Array<ConnectionImportChoice>,
  * KT-2202 — the repository bundle this content was read from: the import
  * remembers it, so the project's panel matches the bundle to its copy.
  */
-bundle_origin?: RepositoryBundleOrigin, };
+bundle_origin?: RepositoryBundleOrigin,
+/**
+ * KT-2324 — the names the created Artifact and workflows take; a created
+ * resource left out keeps the file's name.
+ */
+names?: Array<ArtifactImportName>, };
 
 export type ArtifactImportResult = { artifact: LivePage, entries: Array<ArtifactImportEntry>, skills: Array<SkillImportDecision>,
 /**
@@ -1752,7 +1774,7 @@ export type AuditTokenBreakdown = { uncached_input?: number, input_as_reported?:
 /**
  * Why Kronn disabled a workflow on its own (KT-1037).
  */
-export type AutoDisableReason = "agent_edit" | "dependency_edited_by_agent" | "created_by_agent" | "imported" | "pending_approval";
+export type AutoDisableReason = "agent_edit" | "dependency_edited_by_agent" | "created_by_agent" | "imported" | "pending_approval" | "repeated_failure";
 
 /**
  * A workflow Kronn disabled on its own and no human has enabled since.
@@ -1782,7 +1804,12 @@ unlisted_approvals: number,
  * The workflows it runs as sub-workflows, nested ones included: the
  * review shows them inside it rather than as items of their own.
  */
-sub_workflow_ids: Array<string>, };
+sub_workflow_ids: Array<string>,
+/**
+ * KT-2339 — for a schedule Kronn paused, the disabled sub-workflow its
+ * runs stop on, read at the listing.
+ */
+disabled_sub_workflow?: DisabledSubWorkflow, };
 
 /**
  * Auto-trigger regex buckets declared in a skill's frontmatter YAML.
@@ -2567,7 +2594,7 @@ detail_code?: CatalogReasonCode | null, replacement_source: CatalogReplacementSo
  * as received. An older client ignores the field; a newer code a client does
  * not know falls back to the English sentence.
  */
-export type CatalogReasonCode = { "code": "native_full_access_required", agent: string, } | { "code": "catalog_not_refreshed" } | { "code": "catalog_refresh_failed", detail: string, } | { "code": "catalog_lookup_failed", detail: string, } | { "code": "discovery_timeout" } | { "code": "agent_cli_missing", agent: string, } | { "code": "agent_auth_required", agent: string, } | { "code": "catalog_invalid", agent: string, } | { "code": "catalog_too_large", agent: string, } | { "code": "discovery_failed", agent: string, } | { "code": "cli_discovery_failed", agent: string, } | { "code": "catalog_http_error", agent: string, status: number, } | { "code": "discovery_unsupported" } | { "code": "model_disappeared", model_id: string, } | { "code": "model_disappeared_no_replacement", model_id: string, tier: ModelTier, agent: string, } | { "code": "model_unavailable", model_id: string, } | { "code": "model_not_found", status: number, } | { "code": "model_access_denied", status: number, } | { "code": "model_not_chat", model_id: string, capabilities: Array<string>, } | { "code": "model_not_listed", model_id: string, agent: string, version: string | null, };
+export type CatalogReasonCode = { "code": "native_full_access_required", agent: string, } | { "code": "catalog_not_refreshed" } | { "code": "catalog_refresh_failed", detail: string, } | { "code": "catalog_lookup_failed", detail: string, } | { "code": "discovery_timeout" } | { "code": "agent_cli_missing", agent: string, } | { "code": "agent_auth_required", agent: string, } | { "code": "agent_turned_off", agent: string, } | { "code": "catalog_invalid", agent: string, } | { "code": "catalog_too_large", agent: string, } | { "code": "discovery_failed", agent: string, } | { "code": "cli_discovery_failed", agent: string, } | { "code": "catalog_http_error", agent: string, status: number, } | { "code": "discovery_unsupported" } | { "code": "model_disappeared", model_id: string, } | { "code": "model_disappeared_no_replacement", model_id: string, tier: ModelTier, agent: string, } | { "code": "model_unavailable", model_id: string, } | { "code": "model_not_found", status: number, } | { "code": "model_access_denied", status: number, } | { "code": "model_not_chat", model_id: string, capabilities: Array<string>, } | { "code": "model_not_listed", model_id: string, agent: string, version: string | null, };
 
 export type CatalogReplacementSource = "resolved_model" | "equivalent_tier";
 
@@ -2687,14 +2714,14 @@ export type CitedReason = "unreadable" | "too_many" | "too_large" | "out_of_scop
 /**
  * Body of `POST /api/disc/claim-by-token`. A PEER calls this to ask "do you
  * host the room behind this invite code?". Authenticated by `from_invite_code`
- * naming one of our contacts AND `secret`, the per-contact secret it was paired
- * with — the same credential as the WS Presence handshake (so this endpoint is
- * exempt from the bearer middleware).
+ * naming one of our contacts AND a proof made with the secret it was paired
+ * with over this request (KT-2369): the secret itself never crosses the wire
+ * (so this endpoint is exempt from the bearer middleware).
  */
 export type ClaimByTokenRequest = { token: string,
 /**
  * The CALLING peer's own invite code — names a known contact here. It is
- * public: it proves nothing without `secret`.
+ * public: it proves nothing without `proof`.
  */
 from_invite_code: string, };
 
@@ -2770,7 +2797,11 @@ export type CloneAndRemapResponse = { project_id: string,
  */
 new_path: string, };
 
-export type CloneProjectRequest = { url: string, name?: string | null, agent: AgentType, };
+/**
+ * A clone is a `git clone` and a scan: no agent runs, so none is asked for
+ * (an older client's `agent` field is ignored).
+ */
+export type CloneProjectRequest = { url: string, name?: string | null, };
 
 export type CloneProjectResponse = { project_id: string, discussion_id: string | null, };
 
@@ -3197,6 +3228,21 @@ export type ConnectionLinkView = { connection: string, model?: string, transport
 
 export type Contact = { id: string, pseudo: string, avatar_email: string | null, kronn_url: string, invite_code: string, status: string, created_at: string, updated_at: string, };
 
+/**
+ * What happened to a contact, for `WsMessage::ContactChanged`.
+ */
+export type ContactChange = "paired" | "needs_repair" | "repaired" | "restored";
+
+/**
+ * KT-2369 — how a contact's address is reached, for the interface.
+ */
+export type ContactTransport = "protected" | "plain_allowed" | "plain_refused";
+
+/**
+ * KT-2369 — a contact as the contact list shows it.
+ */
+export type ContactView = { transport: ContactTransport, id: string, pseudo: string, avatar_email: string | null, kronn_url: string, invite_code: string, status: string, created_at: string, updated_at: string, };
+
 export type ContextAudit = { files: Array<InstructionFile>, per_agent: Array<AgentContext>, proposal: Array<TierMove>, findings: Array<AuditFinding>,
 /**
  * True when no known instruction file was found. Reported explicitly: an
@@ -3451,6 +3497,11 @@ discussion_id?: string | null,
 source_message_id?: string, datasets?: Array<CreateLivePageDataset>, };
 
 export type CreateMcpConfigRequest = { server_id: string, label: string, env: Record<string, string>, args_override?: Array<string> | null, is_global: boolean, project_ids: Array<string>,
+/**
+ * Also active in discussions without a project. Omitted => `false`: a new
+ * config is never wider than the scope its creator ticked.
+ */
+include_general?: boolean,
 /**
  * Explicit creation-time host scope. Omitted by older clients => the
  * safe existing default (`None`, Kronn-only).
@@ -3724,7 +3775,12 @@ trust_seal?: string,
  */
 context_files: Array<ContextFileRecord>, };
 
-export type DbInfo = { size_bytes: number, project_count: number, discussion_count: number, message_count: number, mcp_count: number, workflow_count: number, workflow_run_count: number, custom_skill_count: number, custom_profile_count: number, custom_directive_count: number, };
+export type DbInfo = { size_bytes: number, project_count: number, discussion_count: number, message_count: number, mcp_count: number, workflow_count: number, workflow_run_count: number, custom_skill_count: number, custom_profile_count: number, custom_directive_count: number,
+/**
+ * The `config.toml` this instance reads: the platform's data directory,
+ * or `KRONN_DATA_DIR`'s (KT-2335).
+ */
+config_path: string, };
 
 /**
  * Where the database's weight actually sits, one entry per table.
@@ -3872,7 +3928,17 @@ workflow_ids: Array<string>,
 /**
  * A todo page of the user's own, if one is recognised.
  */
-own_page_id: string | null, };
+own_page_id: string | null,
+/**
+ * KT-2344 — Kronn ships a newer board and the person edited theirs: it
+ * is left as it is until they apply the new one.
+ */
+update_available: boolean,
+/**
+ * The shipped board the update offers, as a short digest: a person who
+ * keeps their own is asked again only once it changes.
+ */
+update_version?: string, };
 
 /**
  * KT-909 — what a `DelegateSubtasks` step delegates and how.
@@ -3946,7 +4012,17 @@ export type DependencyManagerUpdate = { manager: string, manifest: string, statu
  * Why the manifest could not be checked (missing binary, network, parse
  * error, timeout…). Set for every status that is not a verdict (KT-1325).
  */
-reason?: string | null, };
+reason?: string | null,
+/**
+ * KT-2335 — `reason` as a code the interface words, when Kronn wrote it
+ * itself; `reason` stays the English sentence agents and audits read.
+ */
+reason_code?: DependencyReasonCode | null, };
+
+/**
+ * Why a package manager's check did not run, by kind, with the program it named.
+ */
+export type DependencyReasonCode = { "kind": "program_not_found", program: string, } | { "kind": "program_timed_out", program: string, seconds: number, } | { "kind": "program_not_run", program: string, };
 
 export type DependencyUpdatePackage = { name: string, current: string, latest: string, major: boolean,
 /**
@@ -3997,6 +4073,15 @@ token_estimate: number,
 source_url?: string | null, };
 
 export type DirectiveCategory = "Output" | "Language";
+
+/**
+ * A disabled workflow that a step runs as a sub-workflow (KT-2339).
+ */
+export type DisabledSubWorkflow = { id: string, name: string,
+/**
+ * The step of the paused workflow that reaches it.
+ */
+step: string, };
 
 /**
  * One message in a `disc_append` payload. `source_msg_id` is REQUIRED
@@ -4393,7 +4478,12 @@ export type DiscussionAction = { id: string, discussion_id: string, source_messa
  * guard. Resolved on read so the two surfaces get it without either
  * needing a project list of its own.
  */
-project_name: string | null, state: DiscussionActionState, values: Array<DiscussionActionValue>, shared_run_id: string | null, result_discussion_id: string | null, deep_link: string | null, diagnostic: string | null, launched_at: string | null, finished_at: string | null, created_at: string, updated_at: string, };
+project_name: string | null, state: DiscussionActionState, values: Array<DiscussionActionValue>, shared_run_id: string | null, result_discussion_id: string | null, deep_link: string | null, diagnostic: string | null,
+/**
+ * KT-2323 — the code of a `diagnostic` the interface words in its own
+ * language, and the values it needs; absent for any other diagnostic.
+ */
+diagnostic_code?: string, diagnostic_params?: Record<string, string>, launched_at: string | null, finished_at: string | null, created_at: string, updated_at: string, };
 
 export type DiscussionActionKind = "quick_prompt" | "quick_api" | "quick_exec" | "workflow" | "invalid";
 
@@ -4446,7 +4536,37 @@ partial_response?: InFlightAgentResponse,
  * keeps its `agent` even when the native responder is switched off, so
  * reading that field alone announces a destination that receives nothing.
  */
-default_targets: Array<MessageTarget>, id: string, project_id: string | null, title: string, agent: AgentType,
+default_targets: Array<MessageTarget>,
+/**
+ * KT-2369 — the messages a contact delivered in a shared discussion, by
+ * id, with the author's pseudo: only that author edits them.
+ */
+peer_messages: { [key in string]: string },
+/**
+ * KT-2369 — the members each message did not reach, by message id (an
+ * empty pseudo is a deleted contact).
+ */
+undelivered: { [key in string]: Array<string> },
+/**
+ * KT-2371 — the contact this discussion was received from; None for a
+ * discussion hosted here. Only its host takes a member's access back.
+ */
+received_from: string | null,
+/**
+ * KT-2369 — the messages older than 0.15.4 of a shared discussion: who
+ * wrote them cannot be told, so none is offered an edit.
+ */
+unknown_origin: Array<string>,
+/**
+ * KT-2401 — the members this discussion's share has not reached yet:
+ * each gets it as soon as its link comes up.
+ */
+share_pending: Array<string>,
+/**
+ * KT-2369 — a copy made before Kronn recorded hosts whose host cannot be
+ * told: it is neither shared further nor announced.
+ */
+host_unknown: boolean, id: string, project_id: string | null, title: string, agent: AgentType,
 /**
  * Named HTTP connection backing `agent` when it is `Custom` (or an
  * explicit LiteLLM/NVIDIA connection). This is the durable "sticky"
@@ -4597,7 +4717,11 @@ provenance_kind: string, imported_by_pseudo: string | null, imported_by_avatar_e
 /**
  * Read projection for sidebar polling; not part of a discussion's stored settings.
  */
-export type DiscussionListItem = { pending_question_count: number, id: string, project_id: string | null, title: string, agent: AgentType,
+export type DiscussionListItem = { pending_question_count: number,
+/**
+ * KT-2371 — the native agent is off: the sidebar names no agent.
+ */
+no_agent: boolean, id: string, project_id: string | null, title: string, agent: AgentType,
 /**
  * Named HTTP connection backing `agent` when it is `Custom` (or an
  * explicit LiteLLM/NVIDIA connection). This is the durable "sticky"
@@ -4753,11 +4877,10 @@ author_pseudo?: string | null, author_avatar_email?: string | null,
  */
 source_msg_id?: string | null,
 /**
- * 0.8.5 — wall-clock duration of the agent reply, in milliseconds.
- * Captured by the streaming layer (delta between agent run start
- * and message commit). NULL on User / System messages and on
- * legacy rows (pre-migration 057). Used by the QP-metrics
- * aggregator to compute "avg first-reply duration" per QP version.
+ * Elapsed milliseconds for an agent reply or a single tool call.
+ * Agent timing spans the run up to message commit. A tool System message
+ * only carries timing when both running and terminal events were observed
+ * for that invocation. Absent for untimed messages and older traces.
  */
 duration_ms?: number | null,
 /**
@@ -4942,7 +5065,12 @@ export type DiscussionQuestionList = { questions: Array<DiscussionQuestion>, pen
 
 export type DiscussionQuestionOption = { id: string, label: string, description: string | null, };
 
-export type DiscussionQuestionResume = { workflow_id: string, variables: Record<string, string>, state: DiscussionQuestionResumeState, run_id: string | null, error: string | null, };
+export type DiscussionQuestionResume = { workflow_id: string, variables: Record<string, string>, state: DiscussionQuestionResumeState, run_id: string | null, error: string | null,
+/**
+ * KT-2323 — the code of an `error` the interface words in its own
+ * language, and the values it needs; absent for any other error.
+ */
+error_code?: string, error_params?: Record<string, string>, };
 
 export type DiscussionQuestionResumeState = "pending" | "launching" | "launched" | "failed";
 
@@ -4961,7 +5089,12 @@ model?: string, };
  */
 export type DiscussionScope = { discussion_id: string, primary_project_id: string | null,
 /**
- * Active grants.
+ * Registered project ids and names with code access while the room is at Full.
+ * Saved grants remain intact and resume when the level drops.
+ */
+full_access_projects?: { [key in string]: string },
+/**
+ * Saved grants.
  */
 grants: Array<DiscussionProjectGrant>,
 /**
@@ -5173,7 +5306,7 @@ export type DocWriter = "full_audit" | "partial_audit" | "revalidation" | "templ
 /**
  * Which rule picked the folder.
  */
-export type DocsDirSource = "project_override" | "detected";
+export type DocsDirSource = "project_override" | "detected" | "default";
 
 export type DocsFolderState = { "kind": "missing" } | { "kind": "kronn_managed" } | { "kind": "human_docs",
 /**
@@ -5567,8 +5700,8 @@ export type FallbackTransport = "cli" | "http" | "local";
 /**
  * Body of `POST /api/disc/fetch-file` (F8). A peer that received a
  * `FileAttached` announcement calls this to pull the binary of a context file
- * it doesn't have. Authenticated by `from_invite_code` naming a contact and its
- * pairing `secret` (same trust model as `claim-by-token`).
+ * it doesn't have. Authenticated by `from_invite_code` naming a contact and a
+ * proof made with its pairing secret (same trust model as `claim-by-token`).
  */
 export type FetchFileRequest = { file_id: string, from_invite_code: string, };
 
@@ -5611,6 +5744,17 @@ text: string,
  * The claim cue that matched (helps the user judge the flag + tune later).
  */
 reason: string, };
+
+/**
+ * KT-2370 — a discussion a deleted contact was a member of, offered back to
+ * the contact paired again under its invite code.
+ */
+export type FormerRoom = { discussion_id: string, title: string, };
+
+/**
+ * KT-2370 — the discussions offered back to one contact.
+ */
+export type FormerRooms = { contact_id: string, rooms: Array<FormerRoom>, };
 
 /**
  * Why a final verdict cannot be issued yet.
@@ -6092,7 +6236,12 @@ dedup_key: string, title: string,
  */
 highlight: string, context?: string | null, impact: string, action_required: ImportantAction, references: ImportantReferences, };
 
-export type ImportedPluginConfig = { config_id: string, server_id: string, label: string, server_name: string, };
+export type ImportedPluginConfig = { config_id: string, server_id: string, label: string, server_name: string,
+/**
+ * The bundle's config this one was imported from: a replay finds it by
+ * this, whatever name it got here (KT-2355). Absent from older reports.
+ */
+source_config_id?: string, };
 
 /**
  * A discussion's in-app tokens with the cache told apart from the real input.
@@ -6689,7 +6838,12 @@ export type LivePageAction = { id: string, live_page_id: string, live_page_revis
  * KT-582 — the target's project, by name, for the same reason as the
  * discussion card: the guard is gone, so the card has to say where it runs.
  */
-project_name: string | null, state: DiscussionActionState, values: Array<DiscussionActionValue>, shared_run_id: string | null, result_discussion_id: string | null, deep_link: string | null, diagnostic: string | null, launched_at: string | null, finished_at: string | null, created_at: string, updated_at: string,
+project_name: string | null, state: DiscussionActionState, values: Array<DiscussionActionValue>, shared_run_id: string | null, result_discussion_id: string | null, deep_link: string | null, diagnostic: string | null,
+/**
+ * KT-2323 — the code of a `diagnostic` the interface words in its own
+ * language, and the values it needs; absent for any other diagnostic.
+ */
+diagnostic_code?: string, diagnostic_params?: Record<string, string>, launched_at: string | null, finished_at: string | null, created_at: string, updated_at: string,
 /**
  * True when `live_page_revision_id` no longer matches the Page's live
  * `current_revision_id`. The `(live_page_id, action_ref)` anchor itself
@@ -6912,9 +7066,9 @@ export type McpAuthFailureKind = "refused" | "forbidden" | "refresh_failed";
 
 /**
  * A configured instance of an MCP server — with label, env secrets, etc.
- * Multiple projects can share the same config (deduplication by config_hash).
+ * Multiple projects can share the same config.
  */
-export type McpConfig = { id: string, server_id: string, label: string, env_keys: Array<string>, env_encrypted: string, args_override: Array<string> | null, is_global: boolean, include_general: boolean, config_hash: string, project_ids: Array<string>,
+export type McpConfig = { id: string, server_id: string, label: string, env_keys: Array<string>, env_encrypted: string, args_override: Array<string> | null, is_global: boolean, include_general: boolean, project_ids: Array<string>,
 /**
  * Migration 036 — opt-in outbound sync to host CLI files.
  * Defaults to `None` for safety; existing rows get `None` from the
@@ -6925,7 +7079,7 @@ host_sync: HostSyncMode, };
 /**
  * Display-safe version of McpConfig (secrets masked)
  */
-export type McpConfigDisplay = { id: string, server_id: string, server_name: string, label: string, env_keys: Array<string>, env_masked: Array<McpEnvEntry>, args_override: Array<string> | null, is_global: boolean, include_general: boolean, config_hash: string, project_ids: Array<string>, project_names: Array<string>,
+export type McpConfigDisplay = { id: string, server_id: string, server_name: string, label: string, env_keys: Array<string>, env_masked: Array<McpEnvEntry>, args_override: Array<string> | null, is_global: boolean, include_general: boolean, project_ids: Array<string>, project_names: Array<string>,
 /**
  * True when env_keys exist but decryption fails (secrets need re-entry).
  */
@@ -6980,6 +7134,21 @@ merged_into_existing?: string,
  * config was never tested.
  */
 last_probes: Array<McpLastProbe>,
+/**
+ * KT-2355 — set while the config's launch waits for a human's approval.
+ */
+launch_review?: McpLaunchReview,
+/**
+ * KT-2355 — the first env variable no launch may carry (an empty name, or
+ * one with `=` or a NUL byte, or a NUL in its value): nothing starts or
+ * approves this config until it is corrected. Set in place of a review.
+ */
+env_invalid?: string,
+/**
+ * KT-2355 — the env keys whose values are credentials its catalogue entry
+ * declares (names only), so the code dialog names a credential change.
+ */
+credential_keys?: Array<string>,
 /**
  * KT-1524 — set while the provider refuses this connection's credentials
  * (401/403 auth error, failed token refresh); cleared by the next
@@ -7104,7 +7273,69 @@ access: string, ok: boolean, code: ProbeDiagnosticCode, summary: string,
 /**
  * RFC3339 timestamp of the probe that produced this result.
  */
-tested_at: string, };
+tested_at: string,
+/**
+ * Same as `McpProbeCheck::missing_tool`, read back from the plugin.
+ */
+missing_tool?: string, };
+
+/**
+ * One env key of a launch to approve. `GET /api/mcps` is readable by agents:
+ * only the value of a key that steers a loader or an interpreter is sent,
+ * each segment masked as an argument is; any other value stays on the server.
+ */
+export type McpLaunchEnvEntry = { key: string,
+/**
+ * The catalogue declares it: a credential, part of the launch only where
+ * the CLI files get it (its value is never sent).
+ */
+credential: boolean,
+/**
+ * The value, masked, for a key that steers the launch; `None` otherwise.
+ */
+value: string | null,
+/**
+ * A segment of `value` is masked: what is approved holds more than is shown.
+ */
+masked: boolean, };
+
+/**
+ * KT-2355 — a launch no human approved yet, as its approval shows it: the
+ * command and arguments masked as any argument list is (KT-2343), and each
+ * env key with what of its value the approval may show.
+ */
+export type McpLaunchReview = { command: string, args: Array<string>, env: Array<McpLaunchEnvEntry>,
+/**
+ * What an approval names: a launch changed since it was shown is refused.
+ */
+digest: string, };
+
+/**
+ * A catalogue plugin whose programs are not on this machine (`npx`, `uvx`…).
+ */
+export type McpMissingRuntime = { server_id: string, tools: Array<string>, };
+
+/**
+ * KT-2333 — a name two plugins share in a file: neither is written there,
+ * every other plugin is. Renaming or unlinking one ends it.
+ */
+export type McpNameClash = { label: string,
+/**
+ * The configs named so.
+ */
+config_ids: Array<string>,
+/**
+ * The projects whose files leave it out.
+ */
+project_names: Array<string>,
+/**
+ * Left out of the files of discussions without a project.
+ */
+general: boolean,
+/**
+ * Left out of a local CLI's own config.
+ */
+local_clis: boolean, };
 
 export type McpOverview = { servers: Array<McpServer>, configs: Array<McpConfigDisplay>,
 /**
@@ -7132,7 +7363,17 @@ access_policies: Array<ApiAccessPolicyEntry>,
  * KT-2257 — the L0 security status of each MCP connection: its launch
  * configuration and the `tools/list` answer Kronn pinned. Read-only.
  */
-security: Array<McpSecurityStatus>, };
+security: Array<McpSecurityStatus>,
+/**
+ * KT-2333 — names two plugins share in one file, left out of it.
+ */
+name_clashes?: Array<McpNameClash>,
+/**
+ * KT-2343 — the plugins whose description this reader is not shown (sent
+ * empty): a stored config could not be decrypted, so the values the
+ * description may repeat could not be masked.
+ */
+withheld_descriptions?: Array<string>, };
 
 export type McpProbeCheck = { id: string, label: string, ok: boolean,
 /**
@@ -7145,7 +7386,12 @@ required: boolean, detail: string,
  * KT-829 — stable machine-readable classification of `detail`, so the
  * frontend can translate it instead of showing raw English.
  */
-code: ProbeDiagnosticCode, };
+code: ProbeDiagnosticCode,
+/**
+ * With `CliMissing`: the program that could not be started, so the
+ * screen can name it and say how to install it.
+ */
+missing_tool?: string, };
 
 /**
  * Result of a real plugin readiness probe. Checks are deliberately
@@ -7180,6 +7426,10 @@ configs_merged: number,
  */
 configs_deleted: number,
 /**
+ * Labels shared by configs whose credentials differ: kept apart, not merged.
+ */
+label_clashes: Array<string>,
+/**
  * Projects that gained a configuration in this scan (created or merged),
  * so a preview can name the blast radius a dry run cannot measure in files.
  */
@@ -7189,7 +7439,12 @@ projects_affected: number,
  * rewritten. `None` for a `dry_run` — it never touches the filesystem,
  * so this count cannot be established without side effects.
  */
-projects_rewritten?: number, overview: McpOverview, };
+projects_rewritten?: number,
+/**
+ * `.mcp.json` entries skipped for an env no launch may carry
+ * (`project/name`): nothing was stored for them (KT-2355).
+ */
+env_invalid: Array<string>, overview: McpOverview, };
 
 /**
  * The security status of one MCP connection: its launch configuration and,
@@ -7446,6 +7701,16 @@ reason?: string, duplicate_of?: string, };
  * How a merge stands.
  */
 export type MergeStatus = "waiting" | "condensing" | "merged" | "skipped" | "rejected" | "failed";
+
+/**
+ * The `accepted` event of a sent message: it is stored.
+ */
+export type MessageAcceptedReceipt = { message_id: string, sort_order: number, duplicate: boolean,
+/**
+ * KT-2343 — with an `assistant_description` only: whether the description
+ * placed differs from the one sent (something in it was masked).
+ */
+description_masked?: boolean, };
 
 /**
  * Lean attachment descriptor surfaced to agents via `disc_get_message`. The
@@ -8781,7 +9046,7 @@ export type PrincipalAttention = { active_executions: number, cli_executions: nu
  * probe. Stable across releases so the frontend can translate it instead of
  * pattern-matching `detail` (free English text meant for logs, not i18n).
  */
-export type ProbeDiagnosticCode = "ok" | "unauthorized" | "forbidden" | "not_found" | "invalid_header" | "unexpected_output" | "network" | "cli_missing" | "cli_version_too_old" | "cli_not_authenticated" | "other";
+export type ProbeDiagnosticCode = "ok" | "unauthorized" | "forbidden" | "not_found" | "invalid_header" | "unexpected_output" | "network" | "cli_missing" | "cli_version_too_old" | "cli_not_authenticated" | "launch_unapproved" | "env_invalid" | "other";
 
 /**
  * One preserved branch on a workflow run. Mirrors `workspace::PreservedBranch`
@@ -9037,7 +9302,7 @@ export type ProjectLanguageStat = { language: string, bytes: number, };
 
 export type ProjectMcpSyncReport = { status: ProjectMcpSyncStatus, detail?: string | null, synced_at: string, };
 
-export type ProjectMcpSyncStatus = "Written" | "Unchanged" | "ReadOnly" | "MissingSecrets" | "Failed";
+export type ProjectMcpSyncStatus = "Written" | "Unchanged" | "ReadOnly" | "MissingSecrets" | "NameClash" | "Failed";
 
 export type ProjectRepositoryResource = { id: string, name: string, slug: string, kind: ProjectRepositoryResourceKind, level: ProjectRepositoryResourceLevel, adr_level: ResourceAdrLevel, status: ProjectRepositoryResourceStatus, approval_required: boolean, approved: boolean, repository_paths: Array<string>,
 /**
@@ -9403,7 +9668,11 @@ export type ProposalItemAction = "create" | "status" | "complete" | "unblock";
  * (create carries title/description/priority/placement/is_primary; the
  * mutations carry task_id and, for `status`, the target status).
  */
-export type ProposalItemPayload = { title?: string, description?: string, priority?: string, placement?: string, is_primary?: boolean, task_id?: string, status?: string, };
+export type ProposalItemPayload = { title?: string, description?: string, priority?: string, placement?: string, is_primary?: boolean, task_id?: string, status?: string,
+/**
+ * KT-2302 — the task a created one goes under (an id or `KT-N`).
+ */
+parent_id?: string, };
 
 /**
  * Per-item validation state.
@@ -10019,7 +10288,12 @@ export type ReencryptResponse = { rewritten: number, already_current: number, un
 /**
  * Rows put back from the files kept when a key was given up.
  */
-restored_from_files: number, };
+restored_from_files: number,
+/**
+ * KT-2355 — the plugins made readable whose env no launch may carry: named,
+ * never approved, to be corrected in their configuration.
+ */
+invalid_env: Array<string>, };
 
 export type RefreshModelCatalogRequest = { runtime_target_id: string, agent_type: AgentType, force?: boolean, };
 
@@ -10992,11 +11266,29 @@ depth: number, payload: string,
  */
 payload_withheld: boolean, };
 
+/**
+ * One coded reason and the values its sentence names: `location` (the
+ * subject's own text, shown apart from the sentence), `max` (a limit) and
+ * `detail` (an English detail for a developer).
+ */
+export type ScanIncompleteReason = { code: ScanReasonCode, params?: { [key in string]: string }, };
+
+/**
+ * KT-2340 — why part of a subject was not scanned, as a code the interface
+ * words in its own language (`scan.reason.<code>`).
+ */
+export type ScanReasonCode = "total_budget_exceeded" | "too_many_findings" | "input_truncated" | "command_line_truncated" | "value_truncated" | "too_many_addresses" | "encoding_too_deep" | "json_too_deep" | "too_many_tools_to_compare" | "skill_link_too_long" | "binary_file" | "too_many_files" | "not_scanned_completely" | "environment_unreadable" | "tools_not_read" | "tools_list_incomplete" | "stored_scan_unreadable" | "skill_md_unreadable" | "folder_budget_exceeded" | "folder_file_partial" | "file_unreadable" | "folder_unlisted" | "too_many_entries" | "nested_too_deep" | "link_or_special_file";
+
 export type ScanReport = { state: ScanState, findings: Array<ScanFinding>,
 /**
  * False when part of the input was not scanned; `incomplete_reasons` says why.
  */
-complete: boolean, incomplete_reasons: Array<string>, };
+complete: boolean, incomplete_reasons: Array<string>,
+/**
+ * KT-2340 — the same reasons, coded and in the same order: the interface
+ * words these. Empty in a report stored before them.
+ */
+incomplete_codes?: Array<ScanIncompleteReason>, };
 
 export type ScanSeverity = "flagged" | "blocked";
 
@@ -11112,7 +11404,13 @@ defer_dispatch?: boolean, reply_to_message_id?: string | null,
  * KT-1111 — values to mask out of `content` before it is stored or
  * sent to a model. Used for this request only, never stored.
  */
-assistant_secrets?: Array<string>, };
+assistant_secrets?: Array<string>,
+/**
+ * KT-2343 — the custom-API helper's description, sent apart from
+ * `content`: the server places it at the top of the message as an agent
+ * reads it stored, never as sent.
+ */
+assistant_description?: string | null, };
 
 export type ServerConfig = { host: string, port: number,
 /**
@@ -12471,7 +12769,16 @@ terminal_stop?: string | null,
  * the run view grades it against the configured threshold. `None` on a
  * run recorded before this field existed.
  */
-output_bytes?: number, };
+output_bytes?: number,
+/**
+ * True when retention or a storage limit removed part of this output.
+ * On the run-detail API, output is then empty. Do not parse the preview.
+ */
+output_truncated?: boolean,
+/**
+ * Masked, display-only text in place of a missing result in run detail.
+ */
+output_preview?: string, };
 
 /**
  * A shadow of a step (KT-1449, KT-1459): the step runs once more beside the
@@ -13893,7 +14200,12 @@ export type UpdateCustomSpecResponse = { server: McpServer,
  * for deterministic UI rendering. Empty when no rename / removal
  * happened (most common case).
  */
-orphan_env_keys: Array<string>, };
+orphan_env_keys: Array<string>,
+/**
+ * KT-2343 — the answer's description is held back (sent empty): a
+ * stored config could not be decrypted to mask its values.
+ */
+description_withheld?: boolean, };
 
 export type UpdateDiscussionRequest = { title?: string | null, archived?: boolean | null, pinned?: boolean | null, skill_ids?: Array<string> | null, profile_ids?: Array<string> | null, directive_ids?: Array<string> | null,
 /**
@@ -13980,7 +14292,12 @@ export type UpdateMcpConfigRequest = { label?: string | null, env?: Record<strin
  * Pin/unpin as favourite; omit to leave untouched. Alone in a request, it
  * changes nothing else (no host sync, no secret needed).
  */
-pinned?: boolean | null, };
+pinned?: boolean | null,
+/**
+ * The project links, replaced as a whole; omit to leave them. Judged with
+ * the scope above, so one save asks for one code (KT-2342).
+ */
+project_ids?: Array<string> | null, };
 
 export type UpdateMcpContextRequest = { content: string, };
 
@@ -14782,7 +15099,12 @@ human_only: boolean,
  * A saved Quick Exec a CollectApiData source runs (KT-1398): the human
  * approves it there, so the page can approve it or open it directly.
  */
-quick_exec?: BlockedQuickExec, };
+quick_exec?: BlockedQuickExec,
+/**
+ * KT-2339 — the disabled sub-workflow the step runs, so the page can
+ * name it and enable it.
+ */
+disabled_sub_workflow?: DisabledSubWorkflow, };
 
 /**
  * What keeps a run from starting (KT-1138).
@@ -14941,6 +15263,11 @@ export type WorkflowReadiness = { workflow_id: string, workflow_name: string, en
  * chains. The run can still fail on what only a run reveals.
  */
 ready: boolean, blockers: Array<WorkflowBlocker>, human_approval_count: number,
+/**
+ * KT-2339 — the steps that run a disabled sub-workflow. A human enables
+ * it, which is no approval: `human_approval_count` leaves them out.
+ */
+disabled_child_count?: number,
 /**
  * Design drift (KT-1216): advisory, never a blocker, never part of `ready`.
  */
@@ -15572,7 +15899,11 @@ blocker_count?: number,
 /**
  * The blockers only a human can lift (approvals of agent-written lines).
  */
-human_approval_count?: number, enabled: boolean,
+human_approval_count?: number,
+/**
+ * KT-2339 — the steps that run a disabled sub-workflow, chain included.
+ */
+disabled_child_count?: number, enabled: boolean,
 /**
  * User-pinned / favorite — the list surfaces pinned workflows first.
  */
@@ -15730,4 +16061,4 @@ started_at: string,
 /**
  * Increases with every frame of one run.
  */
-seq: number, progress: AgentRunProgress, } | { "type": "workflow_step_room_changed", discussion_id: string, } | { "type": "embed_origins_changed" } | { "type": "live_page_data_changed", page_id: string, data_revision: number, };
+seq: number, progress: AgentRunProgress, } | { "type": "workflow_step_room_changed", discussion_id: string, } | { "type": "embed_origins_changed" } | { "type": "live_page_data_changed", page_id: string, data_revision: number, } | { "type": "delivery_refused", shared_discussion_id: string, message_id: string, } | { "type": "message_not_delivered", discussion_id: string, message_id: string, pseudo: string, } | { "type": "contact_changed", contact_id: string, pseudo: string, change: ContactChange, };

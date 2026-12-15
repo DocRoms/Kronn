@@ -936,13 +936,47 @@ pub(super) fn tool_finished_log(tool: &str) -> String {
     format!("✓ {}", crate::agents::activity::category_of(tool).as_str())
 }
 
+/// Carry timing alongside the redacted body, including when two calls
+/// have exactly the same arguments and status.
+#[derive(Debug, PartialEq)]
+pub(super) struct ToolTranscript {
+    body: String,
+    duration_ms: Option<u64>,
+}
+
+impl From<String> for ToolTranscript {
+    fn from(body: String) -> Self {
+        Self {
+            body,
+            duration_ms: None,
+        }
+    }
+}
+
+fn http_tool_calls(
+    lines: &[String],
+    inputs: &crate::agents::tools::HttpToolInputs,
+) -> Vec<ToolTranscript> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, body)| body.starts_with("[kronn-internal:"))
+        .map(|(index, body)| ToolTranscript {
+            duration_ms: index
+                .checked_sub(1)
+                .and_then(|i| runner::http_tool_duration(&lines[i], body)),
+            body: inputs.discussion_line(index, body),
+        })
+        .collect()
+}
+
 /// Merge observed native tool metadata into the transcript buckets. Partial
 /// updates correlate by call id; missing arguments/status stay explicitly
 /// unknown. Detailed records replace legacy entries for the same tool name.
 pub(super) fn lift_acp_tool_calls(
     stderr_lines: &[String],
-    kronn_tool_calls: &mut Vec<String>,
-    native_tool_calls: &mut Vec<String>,
+    kronn_tool_calls: &mut Vec<ToolTranscript>,
+    native_tool_calls: &mut Vec<ToolTranscript>,
 ) {
     let traces = crate::agents::tool_trace::collect(stderr_lines);
     let names: std::collections::BTreeSet<&str> = traces
@@ -954,13 +988,17 @@ pub(super) fn lift_acp_tool_calls(
     kronn_tool_calls.retain(|record| {
         !names.iter().any(|name| {
             name.strip_prefix("mcp__kronn-internal__")
-                .is_some_and(|name| record.starts_with(&format!("[kronn-internal: {name}(")))
+                .is_some_and(|name| {
+                    record
+                        .body
+                        .starts_with(&format!("[kronn-internal: {name}("))
+                })
         })
     });
     native_tool_calls.retain(|record| {
         !names
             .iter()
-            .any(|name| record.starts_with(&format!("[agent-native: {name}(")))
+            .any(|name| record.body.starts_with(&format!("[agent-native: {name}(")))
     });
     for name in stderr_lines
         .iter()
@@ -970,8 +1008,8 @@ pub(super) fn lift_acp_tool_calls(
         .filter(|name| !names.contains(name))
     {
         match classify_tool_call(name, "") {
-            ToolRecord::Kronn(record) => kronn_tool_calls.push(record),
-            ToolRecord::Native(record) => native_tool_calls.push(record),
+            ToolRecord::Kronn(record) => kronn_tool_calls.push(record.into()),
+            ToolRecord::Native(record) => native_tool_calls.push(record.into()),
         }
     }
     for trace in traces {
@@ -982,7 +1020,10 @@ pub(super) fn lift_acp_tool_calls(
             Some(name) => (&mut *kronn_tool_calls, format!("kronn-internal: {name}")),
             None => (&mut *native_tool_calls, format!("agent-native: {name}")),
         };
-        bucket.push(format!("[{name}(status={state}; {args})]"));
+        bucket.push(ToolTranscript {
+            body: format!("[{name}(status={state}; {args})]"),
+            duration_ms: trace.duration_ms,
+        });
     }
 }
 
@@ -4627,7 +4668,7 @@ pub(super) async fn make_agent_stream_inner(
             }
         }
     }
-    let own_confinement = access_level.as_ref().map(|level| {
+    let own_access = access_level.as_ref().map(|level| {
         let own = crate::core::access::ProjectInput {
             project_id: disc.project_id.clone(),
             kind: crate::core::access::ProjectKind::Own,
@@ -4640,8 +4681,9 @@ pub(super) async fn make_agent_stream_inner(
             native_enabled,
             &[own],
         )
-        .confinement
     });
+    let own_confinement = own_access.as_ref().map(|access| access.confinement);
+    let mut every_project = own_access.is_some_and(|access| access.every_project);
     // A project-less room has no checkout to confine, but its level still decides
     // whether the switch lifts it; a work dir over Kronn's data never is lifted.
     let mut levelless_full = None;
@@ -4707,15 +4749,15 @@ pub(super) async fn make_agent_stream_inner(
                         );
                         None
                     })
-                    .map(|room| room.plan)
             }
             Err(_) => None,
         }
     } else {
         None
     };
-    let room_reach_plan = if let Some(plan) = http_room_plan {
-        plan
+    let room_reach_plan = if let Some(room) = http_room_plan {
+        every_project = room.access.every_project;
+        room.plan
     } else if tool_free_judge || cli_task_worker_context.is_some() || disc.project_id.is_none() {
         crate::agents::room_reach::RoomReachPlan::default()
     } else {
@@ -4725,7 +4767,10 @@ pub(super) async fn make_agent_stream_inner(
             .with_read_conn(move |conn| crate::db::discussion_scope::room_reach(conn, &did))
             .await
         {
-            Ok(reach) => {
+            Ok(mut reach) => {
+                if every_project {
+                    reach.use_full_project_access();
+                }
                 let work_dir =
                     runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path).ok();
                 // The block states what the process really runs with (KT-2102);
@@ -4748,7 +4793,7 @@ pub(super) async fn make_agent_stream_inner(
             }
         }
     };
-    let room_scope_prompt = room_reach_plan.prompt();
+    let room_scope_prompt = room_reach_plan.prompt_for_access(every_project);
     let room_checkouts = room_reach_plan.checkouts();
     let mut room_access = access_level.map(|level| {
         crate::core::access_launch::discussion_access(
@@ -5583,7 +5628,7 @@ pub(super) async fn make_agent_stream_inner(
                 // slash-marker fallback for Vibe/Ollama (`slash_markers.rs`), so
                 // the UI shows a uniform `[kronn-internal: …]` badge regardless
                 // of which agent path triggered the introspection.
-                let mut kronn_tool_calls: Vec<String> = Vec::new();
+                let mut kronn_tool_calls: Vec<ToolTranscript> = Vec::new();
                 // 0.8.6 phase 4 — also capture EVERY OTHER tool call (Claude
                 // Code natives like `Read` / `Bash` / `Edit` / `Grep`, plus
                 // third-party MCP servers wired in the project). Same shape
@@ -5592,8 +5637,9 @@ pub(super) async fn make_agent_stream_inner(
                 // User feedback 2026-05-22 : the live in-stream tool log
                 // disappears when the stream ends, leaving no trace for
                 // post-hoc debug. Persisting them keeps the audit trail.
-                let mut native_tool_calls: Vec<String> = Vec::new();
+                let mut native_tool_calls: Vec<ToolTranscript> = Vec::new();
                 let mut direct_tool_traces: Vec<String> = Vec::new();
+                let mut tool_timer = crate::agents::tool_trace::ToolCallTimer::default();
                 let stall_timeout_min = {
                     let cfg = state.config.read().await;
                     if cfg.server.agent_stall_timeout_min > 0 {
@@ -5806,7 +5852,10 @@ pub(super) async fn make_agent_stream_inner(
                         direct_tool_traces.extend(
                             crate::agents::tool_trace::from_claude_line(&line)
                                 .into_iter()
-                                .map(|trace| trace.marker()),
+                                .map(|trace| {
+                                    tool_timer
+                                        .marker(trace, run_started_at.elapsed().as_millis() as u64)
+                                }),
                         );
                         // KT-1541 — a task worker's refused tool call is written
                         // into its transcript; no other run's stream is.
@@ -5968,9 +6017,11 @@ pub(super) async fn make_agent_stream_inner(
                                     //     Code's own Read/Bash/Edit, third-party
                                     //     MCP servers, etc.).
                                     match classify_tool_call(tool, &current_tool_input) {
-                                        ToolRecord::Kronn(record) => kronn_tool_calls.push(record),
+                                        ToolRecord::Kronn(record) => {
+                                            kronn_tool_calls.push(record.into())
+                                        }
                                         ToolRecord::Native(record) => {
-                                            native_tool_calls.push(record)
+                                            native_tool_calls.push(record.into())
                                         }
                                     }
                                 }
@@ -6425,12 +6476,8 @@ pub(super) async fn make_agent_stream_inner(
                 // `[kronn-internal: …]` shape. Lift them into the same list the
                 // CLI path fills so both render identically in the transcript.
                 if runner::is_http_chat_agent(&agent_type) {
-                    kronn_tool_calls.extend(
-                        stderr_lines
-                            .iter()
-                            .filter(|l| l.starts_with("[kronn-internal:"))
-                            .cloned(),
-                    );
+                    kronn_tool_calls
+                        .extend(http_tool_calls(&stderr_lines, &process.http_tool_inputs));
                 }
 
                 lift_acp_tool_calls(&stderr_lines, &mut kronn_tool_calls, &mut native_tool_calls);
@@ -6729,6 +6776,17 @@ pub(super) async fn make_agent_stream_inner(
                     false
                 };
                 let did = disc_id.clone();
+                // Only a denial from this turn's Codex adapter can open a card.
+                let mcp_requests = if !stopped_on_cancel && agent_type == AgentType::Codex {
+                    acp_session_store.take_tool_requests()
+                } else {
+                    Vec::new()
+                };
+                for request in &mcp_requests {
+                    agent_msg
+                        .content
+                        .push_str(&request.markdown(&disc.language));
+                }
                 let msg = agent_msg.clone();
                 let source_agent = agent_type.clone();
                 let dispatch_id = dispatch_job_id.clone();
@@ -6768,6 +6826,9 @@ pub(super) async fn make_agent_stream_inner(
                     .with_conn(move |conn| {
                         // Recorded before the message that carries the question: only this
                         // record lets an answer raise a budget, and makes its key Kronn's.
+                        for request in &mcp_requests {
+                            request.record(conn, &did, &msg.id)?;
+                        }
                         if let Some((key, ceilings)) = ceiling_request.as_ref() {
                             crate::db::discussion_ceiling_requests::record(
                                 conn,
@@ -7053,117 +7114,20 @@ pub(super) async fn make_agent_stream_inner(
                     }
                 }
 
-                // ── kronn-internal MCP tool-call trace ─────────────────
-                // For stream-JSON agents (Claude Code et al), persist
-                // each `mcp__kronn-internal__*` call captured during
-                // the stream as a System message. Same shape as the
-                // slash-marker fallback so MessageBubble can render
-                // both with the same `[kronn-internal: …]` badge.
-                // Result is NOT included — for MCP agents the agent's
-                // own reply already quotes/uses it. We only need the
-                // call trace so the user can see "the agent looked at
-                // message #4" in the transcript.
-                if !kronn_tool_calls.is_empty() {
-                    for body in kronn_tool_calls.iter() {
-                        let sys_msg = DiscussionMessage {
-                            recovered_partial: false,
-                            session_tokens_at_message: None,
-                            author_cli_ordinal: None,
-                            session_continuity: None,
-                            kind: Default::default(),
-                            model: None,
-                            lint_report: None,
-                            id: Uuid::new_v4().to_string(),
-                            role: MessageRole::System,
-                            channel: MessageChannel::Main,
-                            content: body.clone(),
-                            agent_type: None,
-                            timestamp: Utc::now(),
-                            tokens_used: 0,
-                            auth_mode: None,
-                            model_tier: None,
-                            cost_usd: None,
-                            author_pseudo: None,
-                            author_avatar_email: None,
-                            source_msg_id: None,
-                            duration_ms: None,
-                            target_agent: None,
-                            reply_to_message_id: dispatch_trigger_message_id.clone(),
-                        };
-                        let did_sys = disc_id.clone();
-                        let m = sys_msg.clone();
-                        if let Err(e) = state
-                            .db
-                            .with_conn(move |conn| {
-                                crate::db::discussions::insert_message(conn, &did_sys, &m)
-                            })
-                            .await
-                        {
-                            tracing::warn!(
-                                "Failed to insert kronn-internal tool-call system message: {e}"
-                            );
-                        }
+                // Keep both sources under the reply that used them, even when
+                // several agents answered the same opening message.
+                for call in kronn_tool_calls.iter().chain(&native_tool_calls) {
+                    let trace = saved_tool_call(&agent_msg, call);
+                    let did = disc_id.clone();
+                    if let Err(e) = state
+                        .db
+                        .with_conn(move |conn| {
+                            crate::db::discussions::insert_message(conn, &did, &trace)
+                        })
+                        .await
+                    {
+                        tracing::warn!("Failed to insert a tool-call system message: {e}");
                     }
-                    tracing::info!(
-                        "Persisted {} kronn-internal MCP tool-call(s) for disc {}",
-                        kronn_tool_calls.len(),
-                        disc_id
-                    );
-                }
-
-                // 0.8.6 phase 4 — also persist native tool calls (Claude
-                // Code's Read/Bash/Edit, third-party MCP servers). Same
-                // shape as kronn-internal but with `[agent-native: …]`
-                // prefix so the frontend banner can split them out.
-                // Limits the audit-trail gap user flagged 2026-05-22 :
-                // live tool log disappears on stream end, leaving no
-                // post-hoc trace for debug.
-                if !native_tool_calls.is_empty() {
-                    for body in native_tool_calls.iter() {
-                        let sys_msg = DiscussionMessage {
-                            recovered_partial: false,
-                            session_tokens_at_message: None,
-                            author_cli_ordinal: None,
-                            session_continuity: None,
-                            kind: Default::default(),
-                            model: None,
-                            lint_report: None,
-                            id: Uuid::new_v4().to_string(),
-                            role: MessageRole::System,
-                            channel: MessageChannel::Main,
-                            content: body.clone(),
-                            agent_type: None,
-                            timestamp: Utc::now(),
-                            tokens_used: 0,
-                            auth_mode: None,
-                            model_tier: None,
-                            cost_usd: None,
-                            author_pseudo: None,
-                            author_avatar_email: None,
-                            source_msg_id: None,
-                            duration_ms: None,
-                            target_agent: None,
-                            reply_to_message_id: dispatch_trigger_message_id.clone(),
-                        };
-                        let did_sys = disc_id.clone();
-                        let m = sys_msg.clone();
-                        if let Err(e) = state
-                            .db
-                            .with_conn(move |conn| {
-                                crate::db::discussions::insert_message(conn, &did_sys, &m)
-                            })
-                            .await
-                        {
-                            tracing::warn!(
-                                "Failed to insert agent-native tool-call system message: {e}"
-                            );
-                        }
-                    }
-                    tracing::info!(
-                        "Persisted {} agent-native tool-call(s) for disc {}",
-                        native_tool_calls.len(),
-                        disc_id
-                    );
                 }
 
                 // Clear the in-flight checkpoint — the final message is now in
@@ -7526,6 +7490,34 @@ fn agent_event_sse(
 
     let stream = prepend_initial_event(stream, initial_event);
     Sse::new(crate::core::sse_limits::agent_run(stream))
+}
+
+fn saved_tool_call(reply: &DiscussionMessage, call: &ToolTranscript) -> DiscussionMessage {
+    DiscussionMessage {
+        recovered_partial: false,
+        session_tokens_at_message: None,
+        author_cli_ordinal: None,
+        session_continuity: None,
+        kind: Default::default(),
+        model: None,
+        lint_report: None,
+        id: Uuid::new_v4().to_string(),
+        role: MessageRole::System,
+        channel: MessageChannel::Main,
+        content: call.body.clone(),
+        agent_type: None,
+        timestamp: Utc::now(),
+        tokens_used: 0,
+        auth_mode: None,
+        model_tier: None,
+        cost_usd: None,
+        author_pseudo: None,
+        author_avatar_email: None,
+        source_msg_id: None,
+        duration_ms: call.duration_ms,
+        target_agent: None,
+        reply_to_message_id: Some(reply.id.clone()),
+    }
 }
 
 #[cfg(all(test, feature = "full-tests"))]
@@ -8377,12 +8369,18 @@ mod agent_lifecycle_tests {
 
         assert_eq!(
             native,
-            vec!["[agent-native: ToolSearch(status=unknown; arguments not reported)]".to_string()],
+            vec![
+                "[agent-native: ToolSearch(status=unknown; arguments not reported)]"
+                    .to_string()
+                    .into()
+            ],
             "an agent's own tool is native"
         );
         assert_eq!(
             kronn,
-            vec!["[kronn-internal: disc_append(status=unknown; )]".to_string()],
+            vec!["[kronn-internal: disc_append(status=unknown; )]"
+                .to_string()
+                .into()],
             "and Kronn's own stays in its bucket, as on the CLI path"
         );
     }
@@ -8397,6 +8395,25 @@ mod agent_lifecycle_tests {
         let mut native = Vec::new();
         lift_acp_tool_calls(&[emitted], &mut kronn, &mut native);
         assert_eq!(native.len(), 1, "the emitted shape must be recognised");
+    }
+
+    #[test]
+    fn retitled_acp_tool_calls_count_once_per_id_even_with_repeated_start_frames() {
+        let start = super::runner::acp_call_marker(Some("first"), "shell");
+        let done = crate::agents::tool_trace::from_acp(&serde_json::json!({
+            "toolCallId":"first", "title":"git status", "status":"completed",
+        }))
+        .unwrap();
+        let other = super::runner::acp_call_marker(Some("second"), "shell");
+        let mut native = Vec::new();
+        lift_acp_tool_calls(
+            &[start.clone(), start, done.marker(), other],
+            &mut Vec::new(),
+            &mut native,
+        );
+        assert_eq!(native.len(), 2);
+        assert!(native[0].body.contains("git status(status=completed;"));
+        assert!(native[1].body.contains("shell(status=unknown;"));
     }
 
     #[test]
@@ -8423,17 +8440,19 @@ mod agent_lifecycle_tests {
             repeated.marker(),
             format!("{}Bash", crate::agents::runner::ACP_TOOL_MARKER),
         ];
-        let mut kronn = vec!["[kronn-internal: disc_append()]".to_string()];
-        let mut native = vec!["[agent-native: Bash()]".to_string()];
+        let mut kronn = vec!["[kronn-internal: disc_append()]".to_string().into()];
+        let mut native = vec!["[agent-native: Bash()]".to_string().into()];
         lift_acp_tool_calls(&lines, &mut kronn, &mut native);
         assert_eq!(kronn.len(), 1);
         assert_eq!(native.len(), 2, "same tool name is not the same invocation");
-        assert!(kronn[0].starts_with("[kronn-internal: disc_append(status=completed;"));
-        assert!(kronn[0].contains("hello"));
-        assert!(!kronn[0].contains("fixture-private"));
-        assert!(native[0].contains("echo first"));
-        assert!(native[1].contains("status=failed"));
-        assert!(native[1].contains("echo second"));
+        assert!(kronn[0]
+            .body
+            .starts_with("[kronn-internal: disc_append(status=completed;"));
+        assert!(kronn[0].body.contains("hello"));
+        assert!(!kronn[0].body.contains("fixture-private"));
+        assert!(native[0].body.contains("echo first"));
+        assert!(native[1].body.contains("status=failed"));
+        assert!(native[1].body.contains("echo second"));
         assert!(lines.iter().all(|line| !forwards_to_log_panel(line)));
     }
 
@@ -9560,6 +9579,76 @@ mod resume_delta_tests {
     use crate::agents::runner::AcpSessionStore;
     use crate::models::{AgentType, DiscussionMessage, MessageChannel, MessageRole};
     use chrono::Utc;
+
+    #[test]
+    fn http_tool_duration_requires_an_adjacent_matching_execution() {
+        let marker = r#"kronn_http_tool_exec:{"version":1,"turn":1,"name":"read_file","ok":true,"duration_ms":17}"#;
+        let old = r#"kronn_http_tool_exec:{"version":1,"turn":1,"name":"read_file","ok":true}"#;
+        let read = "[kronn-internal: read_file() → ok]";
+        let lines = [
+            marker,
+            read,
+            read,
+            old,
+            read,
+            marker,
+            "[kronn-internal: qa_list() → ok]",
+            marker,
+            "diagnostic",
+            read,
+        ]
+        .map(String::from);
+        let calls = super::http_tool_calls(&lines, &Default::default());
+        assert_eq!(
+            calls
+                .iter()
+                .map(|call| call.duration_ms)
+                .collect::<Vec<_>>(),
+            [Some(17), None, None, None, None]
+        );
+    }
+
+    #[test]
+    fn tool_duration_is_saved_on_the_matching_system_message_only() {
+        use crate::agents::tool_trace::{from_codex, ToolCallTimer};
+        let mut timer = ToolCallTimer::default();
+        let mut event = |id, status, ms| {
+            let trace = from_codex(&serde_json::json!({
+                "id":id, "type":"command_execution", "command":"pwd", "status":status,
+            }))
+            .unwrap();
+            timer.marker(trace, ms)
+        };
+        let lines = [
+            event("a", "in_progress", 1),
+            event("b", "completed", 25),
+            event("a", "completed", 86),
+        ];
+        let mut native = Vec::new();
+        super::lift_acp_tool_calls(&lines, &mut Vec::new(), &mut native);
+        let mut reply = message("a", MessageRole::Agent);
+        reply.duration_ms = Some(999);
+        let first = super::saved_tool_call(&reply, &native[0]);
+        let second = super::saved_tool_call(&reply, &native[1]);
+        assert_eq!(first.content, second.content);
+        assert_eq!(first.duration_ms, Some(85));
+        assert_eq!(second.duration_ms, None);
+    }
+
+    #[test]
+    fn saved_tool_calls_identify_the_reply_when_two_agents_share_a_trigger() {
+        for (id, body) in [
+            ("a", "[agent-native: Bash()]"),
+            ("b", "[kronn-internal: list_files()]"),
+        ] {
+            let mut reply = message(id, MessageRole::Agent);
+            reply.reply_to_message_id = Some("shared-prompt".into());
+            let trace = super::saved_tool_call(&reply, &body.to_owned().into());
+            assert_eq!(trace.role, MessageRole::System);
+            assert_eq!(trace.content, body);
+            assert_eq!(trace.reply_to_message_id.as_deref(), Some(id));
+        }
+    }
 
     fn message(id: &str, role: MessageRole) -> DiscussionMessage {
         DiscussionMessage {

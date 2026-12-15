@@ -13,6 +13,7 @@ vi.mock('../../lib/api', () => ({
   projects: {
     list: vi.fn().mockResolvedValue([]),
     scan: vi.fn().mockResolvedValue([]),
+    newFolder: vi.fn().mockResolvedValue(null),
     create: vi.fn(),
     delete: vi.fn(),
     installTemplate: vi.fn(),
@@ -38,7 +39,11 @@ vi.mock('../../lib/api', () => ({
     }),
   },
   agents: {
-    detect: vi.fn().mockResolvedValue([]),
+    // A usable agent: without one the modal opens on the local folder (KT-2335).
+    detect: vi.fn().mockResolvedValue([{
+      name: 'Claude Code', agent_type: 'ClaudeCode', installed: true, enabled: true, runtime_available: true,
+      path: '/usr/bin/claude', version: '1.0.0', latest_version: null,
+    }]),
     install: vi.fn(),
     uninstall: vi.fn(),
     toggle: vi.fn(),
@@ -70,6 +75,9 @@ vi.mock('../../lib/api', () => ({
 }));
 
 import { Dashboard } from '../Dashboard';
+import { projects as projectsApi } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -162,5 +170,29 @@ describe('Dashboard — bootstrap MCP auto-pick', () => {
         .find(s => s.value === 'cfg-gh');
       expect(reopened).toBeTruthy();
     });
+  });
+});
+
+describe('Dashboard — bootstrap with plugins, code declined (KT-2342)', () => {
+  it('shows no error and keeps the form as it was', async () => {
+    vi.mocked(projectsApi.bootstrap).mockRejectedValueOnce(new StrongConfirmDeclined(
+      new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),
+    ));
+    await wrap(<Dashboard onReset={vi.fn()} />);
+    await openBootstrap();
+    const name = document.querySelector('input[placeholder="my-awesome-project"]') as HTMLInputElement;
+    const description = document.querySelector('textarea.dash-field-textarea') as HTMLTextAreaElement;
+    await act(async () => {
+      fireEvent.change(name, { target: { value: 'Site' } });
+      fireEvent.change(description, { target: { value: 'A site' } });
+    });
+    const submit = document.querySelector('.dash-submit-btn') as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    await act(async () => { fireEvent.click(submit); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+
+    expect(projectsApi.bootstrap).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.kr-toast-stack')?.textContent ?? '').toBe('');
+    expect(name.value).toBe('Site');
   });
 });

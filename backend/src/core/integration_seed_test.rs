@@ -414,7 +414,7 @@ fn every_seed_build_runs_confined_to_a_fresh_build_directory_alone() {
     let profile = &build.args[1];
     let work = target_of(build).parent().unwrap().to_path_buf();
     assert!(
-        profile.contains(&seatbelt_literal(&work)),
+        profile.contains(&seatbelt_literal(&work).unwrap()),
         "the build directory is writable"
     );
     // A second refresh builds in another directory: what the first left cannot follow.
@@ -423,7 +423,7 @@ fn every_seed_build_runs_confined_to_a_fresh_build_directory_alone() {
     refresh_with(&repo, &plan(), &again);
     let second = target_of(&again.calls()[0]).parent().unwrap().to_path_buf();
     assert_ne!(second, work);
-    assert!(!again.calls()[0].args[1].contains(&seatbelt_literal(&work)));
+    assert!(!again.calls()[0].args[1].contains(&seatbelt_literal(&work).unwrap()));
     for kept in [
         layout.target.clone(),
         layout.checkout.clone(),
@@ -432,7 +432,7 @@ fn every_seed_build_runs_confined_to_a_fresh_build_directory_alone() {
         repo.clone(),
     ] {
         assert!(
-            !profile.contains(&seatbelt_literal(&real_path(&kept))),
+            !profile.contains(&seatbelt_literal(&real_path(&kept)).unwrap()),
             "{} is not writable",
             kept.display()
         );

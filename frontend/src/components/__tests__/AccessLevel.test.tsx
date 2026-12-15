@@ -25,7 +25,7 @@ vi.mock('../../lib/I18nContext', () => {
   return { useT: () => ({ t, tp: t, locale: 'fr' }) };
 });
 
-import { AccessLevelControl } from '../AccessLevel';
+import { AccessLevelControl, NewRoomAccessGate } from '../AccessLevel';
 import { ApiRequestError } from '../../lib/apiRequestError';
 
 /** The refusals of the trust routes, as `gate_raise` and `changed_meanwhile` word them. */
@@ -47,9 +47,9 @@ function overview(enrolled: boolean, sandboxProtected = true): TrustOverview {
     instance: { scope: 'instance', level: 'standard', grants: true },
     effects: [
       { approval: 'quick_exec_line', from_level: 'trusted', enforced: true },
-      { approval: 'host_access', from_level: 'full', enforced: true },
+      { approval: 'host_access', from_level: 'full', enforced: false },
     ],
-    never_covered: ['credentials'],
+    never_covered: ['credentials', 'trust_settings', 'destructive_confirmations', 'peer_inheritance'],
     sandbox: { available: true, protect_vault: true, protected: sandboxProtected },
     proof: {
       enrolled, pending: false, recovery_codes_left: 10, locked_for_secs: 0,
@@ -90,6 +90,13 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const select = () => screen.getByTestId('access-level-select') as HTMLSelectElement;
+/** The approvals the raise dialog lists as what the level changes. */
+const approvals = (dialog: HTMLElement) => within(within(dialog).getByTestId('access-raise-effects'))
+  .getAllByRole('listitem').map(item => item.getAttribute('data-approval'));
+/** The lines of one folded list of the raise dialog (a closed <details> keeps them in the DOM). */
+const limitLines = (dialog: HTMLElement, id: string) => Array.from(
+  within(dialog).getByTestId(`access-raise-${id}`).querySelectorAll('li'), item => item.textContent,
+);
 
 describe('AccessLevelControl', () => {
   it('says an inherited level comes from the default access, and follows it in the select', async () => {
@@ -116,6 +123,16 @@ describe('AccessLevelControl', () => {
     await waitFor(() => expect(trustMock.clear).toHaveBeenCalledWith('room', 'r1', undefined));
     expect(trustMock.set).not.toHaveBeenCalled();
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  // KT-2335 — under the default access control the caption only repeated the
+  // section's title (« Accès par défaut »), alone under the badge.
+  it('names no origin for the default access itself', async () => {
+    trustMock.instance.mockResolvedValue({ ...view('standard', 'standard', 'instance'), setting: { scope: 'instance', level: 'standard', grants: true } });
+    render(<AccessLevelControl target={{ scope: 'instance' }} />);
+    await screen.findByTestId('access-level-select');
+    expect(screen.getByText('access.inForce:trust.level.standard')).toBeTruthy();
+    expect(screen.queryByTestId('access-origin')).toBeNull();
   });
 
   it('names a workflow as the source a room inherits from', async () => {
@@ -147,8 +164,14 @@ describe('AccessLevelControl', () => {
     expect(trustMock.set).toHaveBeenCalledTimes(1);
     expect(trustMock.set).toHaveBeenCalledWith('room', 'r1', expect.objectContaining({ level: 'full', acknowledged_risks: false }));
     // What Full changes: the Confiance effects and its own.
-    const approvals = within(dialog).getAllByRole('listitem').map(item => item.getAttribute('data-approval'));
-    expect(approvals).toEqual(['quick_exec_line', 'host_access']);
+    expect(approvals(dialog)).toEqual(['quick_exec_line', 'host_access']);
+    // Each with its risk; the one with no gate yet says so.
+    const quick = within(dialog).getByTestId('access-raise-effects').querySelector('[data-approval="quick_exec_line"]') as HTMLElement;
+    const host = within(dialog).getByTestId('access-raise-effects').querySelector('[data-approval="host_access"]') as HTMLElement;
+    expect(within(quick).getByText('trust.risk.quick_exec_line')).toBeTruthy();
+    expect(within(quick).queryByText('trust.notEnforced')).toBeNull();
+    expect(within(host).getByText('trust.risk.host_access')).toBeTruthy();
+    expect(within(host).getByText('trust.notEnforced')).toBeTruthy();
 
     const confirm = within(dialog).getByRole('button', { name: 'trust.panel.confirm:trust.level.full' });
     fireEvent.click(confirm);
@@ -172,12 +195,37 @@ describe('AccessLevelControl', () => {
     fireEvent.change(select(), { target: { value: 'trusted' } });
 
     const dialog = await screen.findByRole('alertdialog');
+    // What Confiance changes, without the Full access effects.
+    expect(approvals(dialog)).toEqual(['quick_exec_line']);
     expect(screen.queryByTestId('access-proof-input')).toBeNull();
-    expect(within(dialog).getByTestId('access-no-authenticator')).toBeTruthy();
+    const note = within(dialog).getByTestId('access-no-authenticator');
+    expect(within(note).getByRole('link', { name: 'trust.panel.proofEnrolLink' }).getAttribute('href'))
+      .toBe('/config/security#settings-authenticator');
     fireEvent.click(within(dialog).getByRole('button', { name: 'trust.panel.confirm:trust.level.trusted' }));
     await waitFor(() => expect(trustMock.set).toHaveBeenCalledWith('room', 'r1', {
       level: 'trusted', acknowledged_risks: true, acknowledged_vault_unprotected: false, proof: undefined,
     }));
+  });
+
+  it('follows the enrolment link to the authenticator card on the page, closing the dialog and writing nothing', async () => {
+    trustMock.overview.mockResolvedValue(overview(false));
+    trustMock.get.mockResolvedValue(view(null, 'standard', 'instance'));
+    trustMock.set.mockImplementation(gated(view('trusted', 'trusted', 'room')));
+    const card = document.createElement('div');
+    card.id = 'settings-authenticator';
+    card.scrollIntoView = vi.fn();
+    document.body.appendChild(card);
+    try {
+      render(<AccessLevelControl target={ROOM} />);
+      await screen.findByTestId('access-origin');
+      fireEvent.change(select(), { target: { value: 'trusted' } });
+      fireEvent.click(await screen.findByTestId('access-raise-enrol-link'));
+      expect(card.scrollIntoView).toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(trustMock.set).toHaveBeenCalledTimes(1);
+    } finally {
+      card.remove();
+    }
   });
 
   it('cancelling a raise writes nothing and leaves the level as it was', async () => {
@@ -203,10 +251,94 @@ describe('AccessLevelControl', () => {
     fireEvent.change(select(), { target: { value: 'trusted' } });
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('trust.panel.vaultUnavailable:')).toBeTruthy();
+    expect(within(dialog).getByText('access.raise.unconfined')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'trust.panel.confirm:trust.level.trusted' }));
     await waitFor(() => expect(trustMock.set).toHaveBeenCalledWith('room', 'r1', expect.objectContaining({
       acknowledged_risks: true, acknowledged_vault_unprotected: true,
     })));
+  });
+
+  it('lists what stays reachable, what the OS sandbox keeps closed and what no level approves, folded before the code', async () => {
+    trustMock.get.mockResolvedValue(view(null, 'standard', 'instance'));
+    trustMock.set.mockImplementation(gated(view('trusted', 'trusted', 'room')));
+    render(<AccessLevelControl target={ROOM} />);
+    await screen.findByTestId('access-origin');
+    fireEvent.change(select(), { target: { value: 'trusted' } });
+    const dialog = await screen.findByRole('alertdialog');
+
+    expect(limitLines(dialog, 'reachable')).toEqual([
+      'trust.panel.reachable.projectDatabases', 'trust.panel.reachable.network', 'trust.panel.reachable.kronnApi',
+      'trust.panel.reachable.otherRepositories', 'trust.panel.reachable.cliCredentials',
+    ]);
+    // KT-2295: the container and VM runtimes are closed too.
+    expect(limitLines(dialog, 'closed')).toEqual(['trust.panel.closed.kronnData', 'trust.panel.closed.runtimes']);
+    expect(limitLines(dialog, 'never')).toEqual([
+      'trust.never.credentials', 'trust.never.trust_settings', 'trust.never.destructive_confirmations', 'trust.never.peer_inheritance',
+    ]);
+    const titles = { reachable: 'trust.panel.reachableTitle', closed: 'trust.panel.closedTitle', never: 'trust.panel.neverTitle' };
+    for (const [id, title] of Object.entries(titles)) {
+      const list = within(dialog).getByTestId(`access-raise-${id}`) as HTMLDetailsElement;
+      expect(list.tagName, id).toBe('DETAILS');
+      expect(list.open, id).toBe(false);
+      expect(list.querySelector('summary')?.textContent, id).toBe(title);
+    }
+    // After what the level changes, before the code field.
+    const limits = within(dialog).getByTestId('access-raise-limits');
+    expect(within(dialog).getByTestId('access-raise-effects').compareDocumentPosition(limits) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy();
+    expect(limits.compareDocumentPosition(screen.getByTestId('access-proof-input')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    ['protected', { available: true, protect_vault: true, protected: true }],
+    ['unavailable', { available: false, reason: 'bwrap is not installed', protect_vault: true, protected: false }],
+    ['turned off', { available: true, protect_vault: false, protected: false }],
+  ] as const)('claims what the sandbox closes only while it holds (vault %s)', async (state, sandbox) => {
+    trustMock.overview.mockResolvedValue({ ...overview(true), sandbox });
+    trustMock.get.mockResolvedValue(view(null, 'standard', 'instance'));
+    trustMock.set.mockImplementation(gated(view('trusted', 'trusted', 'room')));
+    render(<AccessLevelControl target={ROOM} />);
+    await screen.findByTestId('access-origin');
+    fireEvent.change(select(), { target: { value: 'trusted' } });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(limitLines(dialog, 'reachable')).toHaveLength(5);
+    if (state === 'protected') {
+      expect(limitLines(dialog, 'closed')).toEqual(['trust.panel.closed.kronnData', 'trust.panel.closed.runtimes']);
+      expect(limitLines(dialog, 'never')).toHaveLength(4);
+      expect(within(dialog).queryByTestId('access-raise-vault-gap')).toBeNull();
+    } else {
+      // Nothing is closed and Kronn's secrets and authenticator seed are readable: the warning says so instead.
+      expect(within(dialog).queryByTestId('access-raise-closed')).toBeNull();
+      expect(limitLines(dialog, 'never')).toEqual(['trust.never.destructive_confirmations', 'trust.never.peer_inheritance']);
+      expect(within(within(dialog).getByTestId('access-raise-vault-gap')).getByText('access.raise.unconfined')).toBeTruthy();
+    }
+  });
+
+  it('names the setting when the owner turned the vault protection off', async () => {
+    trustMock.overview.mockResolvedValue({ ...overview(true), sandbox: { available: true, protect_vault: false, protected: false } });
+    trustMock.get.mockResolvedValue(view(null, 'standard', 'instance'));
+    trustMock.set.mockImplementation(gated(view('trusted', 'trusted', 'room')));
+    render(<AccessLevelControl target={ROOM} />);
+    expect(await screen.findByText('trust.control.vaultOff')).toBeTruthy();
+    fireEvent.change(select(), { target: { value: 'trusted' } });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('trust.panel.vaultOff')).toBeTruthy();
+  });
+
+  it('says how long a locked confirmation stays locked, and still takes a recovery code', async () => {
+    const locked = overview(true);
+    trustMock.overview.mockResolvedValue({ ...locked, proof: { ...locked.proof, locked_for_secs: 42 } });
+    trustMock.get.mockResolvedValue(view(null, 'standard', 'instance'));
+    trustMock.set.mockImplementation(gated(view('trusted', 'trusted', 'room')));
+    render(<AccessLevelControl target={ROOM} />);
+    await screen.findByTestId('access-origin');
+    fireEvent.change(select(), { target: { value: 'trusted' } });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('trust.panel.proofLocked:42')).toBeTruthy();
+    // The server takes a recovery code during a lockout: the field stays.
+    fireEvent.change(screen.getByTestId('access-proof-input'), { target: { value: 'abcd-efgh-ijkl' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'trust.panel.confirm:trust.level.trusted' }));
+    await waitFor(() => expect(trustMock.set).toHaveBeenLastCalledWith('room', 'r1', { level: 'trusted', ...GATES('abcd-efgh-ijkl') }));
   });
 
   it('keeps the dialog and says why when the server refuses the code', async () => {
@@ -267,6 +399,8 @@ describe('AccessLevelControl', () => {
         name: 'access.raise.agentTitle:trust.level.full|Claude Code',
       });
       expect(agentsMock.set).toHaveBeenCalledTimes(1);
+      // An agent's raise says what stays reachable and closed, as a scope's does.
+      expect(limitLines(dialog, 'closed')).toContain('trust.panel.closed.runtimes');
       fireEvent.change(screen.getByTestId('access-proof-input'), { target: { value: '654321' } });
       fireEvent.click(within(dialog).getByRole('button', { name: 'trust.panel.confirm:trust.level.full' }));
       await waitFor(() => expect(agentsMock.set).toHaveBeenCalledWith(ROOM, 'ClaudeCode', {
@@ -332,6 +466,9 @@ describe('AccessLevelControl', () => {
 
       const dialog = await screen.findByRole('alertdialog', { name: 'access.raise.resetTitle' });
       expect(within(dialog).getByText('access.raise.resetIntro')).toBeTruthy();
+      // A reset names no level: no effects, no lists of what a level leaves open.
+      expect(within(dialog).queryByTestId('access-raise-effects')).toBeNull();
+      expect(within(dialog).queryByTestId('access-raise-limits')).toBeNull();
       expect(trustMock.clear).toHaveBeenCalledTimes(1);
       expect(trustMock.clear).toHaveBeenCalledWith('room', 'r1', undefined);
       expect(select().value).toBe('standard');
@@ -511,5 +648,112 @@ describe('AccessLevelControl', () => {
     fireEvent.change(select(), { target: { value: 'standard' } });
     expect(await screen.findByText(/server down/)).toBeTruthy();
     expect(trustMock.set).toHaveBeenCalledWith('workflow', 'w1', expect.objectContaining({ level: 'standard' }));
+  });
+});
+
+describe('the words of the raise confirmation, in every locale', () => {
+  const REACHABLE = ['projectDatabases', 'network', 'kronnApi', 'otherRepositories', 'cliCredentials'];
+  const NEVER = ['credentials', 'trust_settings', 'destructive_confirmations', 'peer_inheritance'];
+  const load = async () => (await import('../../lib/i18n/testing')).dictionaries as Record<string, Record<string, string>>;
+
+  it('closes the container runtimes, names the one project setting that reopens Docker, and keeps Docker off the reachable list', async () => {
+    const dictionaries = await load();
+    for (const [locale, text] of Object.entries(dictionaries)) {
+      for (const key of REACHABLE) expect(text[`trust.panel.reachable.${key}`], `${locale} ${key}`).not.toMatch(/Docker/);
+      expect(text['trust.panel.closed.runtimes'], locale).toMatch(/Docker.*Podman.*Kubernetes/);
+      expect(text['trust.panel.closed.runtimes'], locale).toContain(text['projects.validationsAccess.trustDocker']);
+    }
+    const fr = dictionaries.fr;
+    // The network and Kronn's own API stay open: the agents' MCP bridge goes through it.
+    expect(fr['trust.panel.reachable.network']).toMatch(/réseau/);
+    expect(fr['trust.panel.reachable.kronnApi']).toMatch(/API de Kronn/);
+    expect(fr['trust.panel.closed.kronnData']).toMatch(/clé de chiffrement/);
+    expect(`${fr['trust.panel.closed.kronnData']} ${fr['trust.panel.closed.runtimes']}`).not.toMatch(/port d'API|réseau est fermé/);
+    expect(fr['trust.effect.validations_docker']).toMatch(/dans un projet qui l'autorise/);
+    expect(fr['trust.risk.validations_docker']).toMatch(/désactivé par défaut/);
+    expect(fr['trust.risk.validations_docker']).toMatch(/root sur l'hôte/);
+  });
+
+  it('says what an unprotected vault opens besides Kronn\'s data, in every locale', async () => {
+    for (const [locale, text] of Object.entries(await load())) {
+      expect(text['access.raise.unconfined'], locale).toMatch(/Docker.*Kubernetes/);
+      expect(text['trust.notEnforced'], locale).toBeTruthy();
+    }
+  });
+
+  it('never claims secrets are never readable, and names the missing vault protection without the old « coffre »', async () => {
+    const dictionaries = await load();
+    for (const [locale, text] of Object.entries(dictionaries)) {
+      expect(NEVER.map(kind => text[`trust.never.${kind}`]).join(' '), locale)
+        .not.toMatch(/jamais lisibles|never readable|nunca son legibles/i);
+    }
+    const fr = dictionaries.fr;
+    expect(fr['trust.control.vaultUnavailable']).toMatch(/sandbox-exec ni bubblewrap/);
+    expect(fr['trust.panel.vaultUnavailable']).toMatch(/indisponible sur cette machine/);
+    expect(`${fr['trust.control.vaultUnavailable']} ${fr['trust.panel.vaultUnavailable']}`).not.toMatch(/coffre/);
+  });
+
+  // KT-2335 — a level is named as the picker names it, never by its engine value.
+  it('names the level the owner browser needs as the level picker does', async () => {
+    for (const [locale, text] of Object.entries(await load())) {
+      for (const key of ['trust.risk.owner_browser', 'wf.ownerBrowser.hint']) {
+        expect(text[key], `${locale} ${key}`).toContain(text['trust.level.full']);
+        expect(text[key], `${locale} ${key}`).not.toMatch(/\bFull\b(?! access)/);
+      }
+    }
+  });
+
+  // KT-2335 — the Spanish vault is « almacén » everywhere, as in the quick-action effect.
+  it('names the vault sandbox with one word in Spanish', async () => {
+    const { es } = await load();
+    for (const key of ['qe.levelApproved', 'qe.levelApprovedNoSandbox', 'trust.effect.quick_exec_line']) {
+      expect(es[key], key).toMatch(/sandbox del almacén/);
+      expect(es[key], key).not.toMatch(/bóveda/);
+    }
+  });
+});
+
+describe('NewRoomAccessGate', () => {
+  it('applies the level only to the new room before its first turn', async () => {
+    const ready = vi.fn();
+    trustMock.set.mockResolvedValue(view('standard', 'standard', 'room'));
+    render(<NewRoomAccessGate id="r1" level="standard" onReady={ready} onStop={vi.fn()} />);
+    await waitFor(() => expect(ready).toHaveBeenCalledOnce());
+    expect(trustMock.set).toHaveBeenCalledWith('room', 'r1', expect.objectContaining({ level: 'standard', acknowledged_risks: false }));
+    expect(trustMock.setInstance).not.toHaveBeenCalled();
+  });
+
+  it('starts once after a confirmed increase', async () => {
+    const ready = vi.fn();
+    trustMock.overview.mockResolvedValue(overview(false));
+    trustMock.set.mockImplementation(gated(view('full', 'full', 'room')));
+    render(<NewRoomAccessGate id="r1" level="full" onReady={ready} onStop={vi.fn()} />);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(ready).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'trust.panel.confirm:trust.level.full' }));
+    await waitFor(() => expect(ready).toHaveBeenCalledOnce());
+    expect(trustMock.set).toHaveBeenLastCalledWith('room', 'r1', expect.objectContaining({ level: 'full', acknowledged_risks: true }));
+  });
+
+  it('does not launch if an increase is cancelled', async () => {
+    const ready = vi.fn();
+    const stop = vi.fn();
+    trustMock.set.mockImplementation(gated(view('full', 'full', 'room')));
+    render(<NewRoomAccessGate id="r1" level="full" onReady={ready} onStop={stop} />);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(ready).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalled();
+    expect(trustMock.set).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fall back to inherited full access after a failed downgrade', async () => {
+    const ready = vi.fn();
+    const stop = vi.fn();
+    trustMock.set.mockRejectedValue(conflict());
+    render(<NewRoomAccessGate id="r1" level="standard" onReady={ready} onStop={stop} />);
+    await waitFor(() => expect(stop).toHaveBeenCalledWith('access.conflict'));
+    expect(ready).not.toHaveBeenCalled();
   });
 });

@@ -4793,17 +4793,32 @@ pub async fn cancel_audit(
                 pid,
                 project_id
             );
-            // Kill the process tree: first try killing the process group, then the process itself
-            let _ = crate::core::cmd::sync_tool_cmd("kill")
-                .args(["-9", &format!("-{}", pid)]) // negative PID = process group
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-            let _ = crate::core::cmd::sync_tool_cmd("kill")
-                .args(["-9", &pid.to_string()])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            // The agent leads a group of its own (setpgid at spawn): the group
+            // goes, then the process itself. By kill(2), never a `kill`
+            // program (KT-2378).
+            #[cfg(unix)]
+            {
+                crate::core::cmd::kill_group(pid);
+                // SAFETY: getpid(2) only reads this process's id.
+                let own = unsafe { libc::getpid() };
+                if let Some(pid) = libc::pid_t::try_from(pid)
+                    .ok()
+                    .filter(|pid| *pid > 1 && *pid != own)
+                {
+                    // SAFETY: a plain signal to the agent's process.
+                    unsafe {
+                        libc::kill(pid, libc::SIGKILL);
+                    }
+                }
+            }
+            // Windows has no `kill`: the tree goes as a run's own stop ends it (KT-2396).
+            #[cfg(windows)]
+            {
+                let _ = crate::core::cmd::taskkill_tree(pid)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
         }
     }
 

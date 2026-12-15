@@ -390,27 +390,13 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
         Err(e) => tracing::warn!("Orphan scan probe failed: {}", e),
     }
 
-    // ── Registry sync ─────────────────────────────────────────────────────
-    // Re-mirror registry-managed fields (`api_spec`, `description`,
-    // `transport`) onto existing DB rows so users who configured a plugin
-    // before a registry enrichment (e.g. GitHub gained `api_spec` after
-    // its initial config was saved) don't have to click "Refresh registry"
-    // by hand for the workflow wizard to see the new capability.
-    let synced = state
-        .db
-        .with_conn(|conn| {
-            let registry = kronn::core::registry::builtin_registry();
-            kronn::db::mcps::sync_registry_servers_to_db(conn, &registry)
-        })
-        .await;
-    match synced {
-        Ok(n) if n > 0 => tracing::info!(
-            "Registry sync: refreshed {} existing MCP server row(s) from builtin registry",
-            n
-        ),
-        Ok(_) => tracing::info!("Registry sync: nothing to refresh (no registered plugins yet)"),
-        Err(e) => tracing::warn!("Registry sync failed: {}", e),
-    }
+    // ── Plugins ───────────────────────────────────────────────────────────
+    // Catalogue rows re-mirrored (a plugin configured before a registry
+    // enrichment sees it without « Refresh registry »), hashes, the seal of the
+    // launches stored before approvals, then every CLI file: the desktop runs
+    // the same function (KT-2355).
+    let secret = state.config.read().await.encryption_secret.clone();
+    mcp_scanner::prepare_plugins_in(&state.db, secret).await;
 
     // KT-1750 — the commit identity and sign-off each project card set, before the
     // first worker commit or merge of this boot reads them.
@@ -836,28 +822,6 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
         }
     }
 
-    // Sync all MCP configs to disk on startup (ensures all agents have up-to-date configs)
-    {
-        let db = state.db.clone();
-        let cfg = state.config.read().await;
-        if let Some(secret) = cfg.encryption_secret.clone() {
-            drop(cfg); // Release read lock before blocking
-            if let Err(e) = db
-                .with_conn(move |conn| {
-                    mcp_scanner::sync_all_projects(conn, &secret);
-                    Ok(())
-                })
-                .await
-            {
-                tracing::warn!("MCP startup sync failed: {}", e);
-            } else {
-                tracing::info!("MCP configs synced to disk for all projects");
-            }
-        } else {
-            tracing::debug!("No encryption secret — skipping MCP startup sync");
-        }
-    }
-
     // KT-819 A4 — a project installed before KT-841 still carries the "FIRST-RUN
     // TASK" block in the docs entry file every agent reads, until an audit runs.
     // At boot no audit holds a project's docs, so it is retired here.
@@ -1074,6 +1038,7 @@ async fn run(env_token: Option<String>) -> anyhow::Result<()> {
         orchestration_recovery.deferred_resumes,
     );
 
+    kronn::core::peer_links::start_accepting_requests();
     // Graceful shutdown: wait for SIGTERM/SIGINT, then let in-flight requests finish
     let served = axum::serve(
         listener,

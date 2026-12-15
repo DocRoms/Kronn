@@ -15,6 +15,7 @@
  * the HTTP-error path, and the abort path on a representative subset.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fr from '../i18n/locales/fr';
 
 function makeSSEStream(events: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -64,11 +65,14 @@ describe('ollama.pull', () => {
   });
 
   it('turns a clean EOF without a terminal event into an actionable error', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     mockStreamingFetch([sse('progress', { status: 'pulling manifest', digest: null, completed: null, total: null })]);
+    await (await import('../i18n')).loadLocale('fr');
     const { ollama } = await import('../api');
     const onError = vi.fn();
     await ollama.pull('llama3.2:1b', { onProgress: vi.fn(), onSuccess: vi.fn(), onError }, new AbortController().signal);
-    expect(onError).toHaveBeenCalledWith(expect.stringContaining('closed before completion'));
+    // KT-2386 — a lost download stopped: the person starts it again.
+    expect(onError).toHaveBeenCalledWith(fr['stream.downloadLost']);
   });
 
   it('surfaces the shared SSE limiter error payload', async () => {
@@ -201,7 +205,9 @@ describe('projects.partialAuditStream', () => {
     // A backend crash / proxy cut after start must not bypass the terminal
     // seal by simply closing the socket (the MCP bridge distinguishes
     // stream_closed the same way).
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     mockStreamingFetch([sse('start', START_OK)]);
+    await (await import('../i18n')).loadLocale('fr');
     const { projects } = await import('../api');
     const onDone = vi.fn();
     const onError = vi.fn();
@@ -209,7 +215,7 @@ describe('projects.partialAuditStream', () => {
       onStepStart: vi.fn(), onChunk: vi.fn(), onStepDone: vi.fn(), onDone, onError,
     });
     expect(onError).toHaveBeenCalledTimes(1);
-    expect(onError).toHaveBeenCalledWith(expect.stringContaining('closed before a terminal event'));
+    expect(onError).toHaveBeenCalledWith(fr['stream.runLost']);
     expect(onDone).not.toHaveBeenCalled();
   });
 
@@ -563,10 +569,12 @@ describe('discussions.sendMessageStream / reviseMessageStream / runAgent', () =>
   });
 
   it('treats an accepted stream EOF without done as an interruption', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     mockStreamingFetch([
       sse('accepted', { message_id: 'u-1', sort_order: 1, duplicate: false }),
       sse('chunk', { text: 'saved prefix' }),
     ]);
+    await (await import('../i18n')).loadLocale('fr');
     const { discussions } = await import('../api');
     const onChunk = vi.fn();
     const onDone = vi.fn();
@@ -590,7 +598,33 @@ describe('discussions.sendMessageStream / reviseMessageStream / runAgent', () =>
     });
     expect(onChunk).toHaveBeenCalledWith('saved prefix');
     expect(onDone).not.toHaveBeenCalled();
-    expect(onError).toHaveBeenCalledWith(expect.stringContaining('closed before a terminal event'));
+    // KT-2386 — the reply goes on server-side: the person reopens it.
+    expect(onError).toHaveBeenCalledWith(fr['stream.runLost']);
+  });
+
+  it('passes on whether the custom-API description was placed masked (KT-2343)', async () => {
+    mockStreamingFetch([
+      sse('accepted', { message_id: 'u-2', sort_order: 3, duplicate: false, description_masked: true }),
+      sse('done', {}),
+    ]);
+    const { discussions } = await import('../api');
+    const onAccepted = vi.fn();
+
+    await discussions.sendMessageStream(
+      'd-1',
+      { content: 'hi', assistant_description: 'use token=abc' } as never,
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      undefined,
+      undefined,
+      onAccepted,
+    );
+
+    expect(onAccepted).toHaveBeenCalledWith({
+      message_id: 'u-2', sort_order: 3, duplicate: false, description_masked: true,
+    });
   });
 
   it('runAgent POSTs to /run with a null body', async () => {
@@ -829,6 +863,26 @@ describe('workflows.triggerStream', () => {
     const onError = vi.fn();
     await workflows.triggerStream('wf-1', vi.fn(), vi.fn(), vi.fn(), onError);
     expect(onError).toHaveBeenCalledWith('HTTP 500');
+  });
+
+  // Round 3 (SHOULD-FIX 4) — a trigger refused on its configuration reaches the
+  // page coded, and the page words it in its language, never in the English sentence.
+  it('hands a coded refusal to the page, which words it in the interface language', async () => {
+    const english = 'Workflow not launched, no run was created: step « call » runs the sub-workflow « Revue », which is disabled: a human reviews and enables it in Kronn, then launches this one again.';
+    const params = { step: 'call', child: 'Revue', child_id: 'wf-child' };
+    mockStreamingFetch([sse('error', { error: english, error_code: 'sub_workflow_child_disabled', error_params: params })]);
+    const i18n = await import('../i18n');
+    await i18n.loadLocale('fr');
+    const { workflows } = await import('../api');
+    const { configRefusalText } = await import('../agentLaunch');
+    const onError = vi.fn();
+    await workflows.triggerStream('wf-1', vi.fn(), vi.fn(), vi.fn(), onError);
+    expect(onError).toHaveBeenCalledWith(english, { code: 'sub_workflow_child_disabled', params });
+    const [, refusal] = onError.mock.calls[0] as [string, { code: string; params: Record<string, string> }];
+    const shown = configRefusalText((key, ...args) => i18n.t('fr', key, ...args), refusal.code, refusal.params);
+    const { default: words } = await import('../i18n/locales/fr');
+    expect(shown).toBe(words['refusal.subWorkflowChildDisabled'].replace('{0}', 'call').replace('{1}', 'Revue'));
+    expect(shown).not.toContain('Workflow not launched');
   });
 });
 

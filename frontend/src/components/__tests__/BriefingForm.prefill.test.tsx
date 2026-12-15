@@ -2,9 +2,10 @@
 // project fact takes an optional note.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useEffect, useState } from 'react';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
-import type { BriefingDetectedDoc, BriefingFact, SavedBriefing } from '../../types/generated';
+import type { BriefingDetectedDoc, BriefingFact, ProjectRule, SavedBriefing } from '../../types/generated';
 
 vi.mock('../../lib/api', async () => {
   const { buildApiMock } = await import('../../test/apiMock');
@@ -12,6 +13,7 @@ vi.mock('../../lib/api', async () => {
 });
 
 import { BriefingForm } from '../BriefingForm';
+import { BriefingProjectRules } from '../BriefingProjectRules';
 import { cleanFactNotes, emptyProjectAnswers, projectUnanswered } from '../briefingProjectCards';
 import { mergeSavedDocs } from '../briefingDocs';
 import { projects as projectsApi } from '../../lib/api';
@@ -90,6 +92,21 @@ const checked = (key: string) =>
   within(card(key)).getAllByRole('radio').find(r => r.getAttribute('aria-checked') === 'true')?.textContent;
 const submit = () => fireEvent.click(screen.getByRole('button', { name: /^(Save|Enregistrer|Guardar)$/i }));
 const payload = () => mocked(projectsApi.saveBriefing).mock.calls[0][1];
+/** Resolves in the microtask after the commit that draws `selector`, before any later task runs. */
+const drawn = (selector: string) => new Promise<void>(resolve => {
+  const observer = new MutationObserver(() => {
+    if (document.querySelector(selector)) { observer.disconnect(); resolve(); }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+});
+
+const ARCHITECTURE: BriefingDetectedDoc = { path: 'ARCHITECTURE.md', kind: 'markdown', is_dir: false, last_commit: '2024-05-01' };
+const keep = (path: string) => screen.getByRole('checkbox', { name: `Garder ${path}` });
+const addByHand = async (path: string) => {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Autre chemin de documentation' }), { target: { value: path } });
+  fireEvent.click(screen.getByTestId('briefing-docs-add'));
+  await waitFor(() => expect(document.querySelector(`[data-doc-path="${path}"]`)).not.toBeNull());
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -150,7 +167,11 @@ describe('BriefingForm prefill (KT-1196)', () => {
     mocked(projectsApi.saveBriefing).mockResolvedValueOnce(true);
     wrap();
     await screen.findByTestId('briefing-prefilled');
-    await waitFor(() => expect(document.querySelector('[data-doc-path="docs"]')).not.toBeNull());
+    await waitFor(() => {
+      const readme = document.querySelector('[data-doc-path="README.md"]') as HTMLElement | null;
+      expect(readme).not.toBeNull();
+      expect(within(readme as HTMLElement).getByRole('checkbox', { name: /README\.md$/ })).toBeChecked();
+    });
     submit();
     await waitFor(() => expect(projectsApi.saveBriefing).toHaveBeenCalledTimes(1));
     const sent = payload();
@@ -167,6 +188,119 @@ describe('BriefingForm prefill (KT-1196)', () => {
     expect(sent.td_to_tasks).toBe(true);
     expect(sent.cross_audit_agents).toEqual(['ClaudeCode', 'Codex']);
     expect(sent.project_rules).toEqual(SAVED.project_rules);
+  });
+
+  // KT-2296 — the sections reported their rows from a passive effect, so a save
+  // in the window between the draw and that effect sent none.
+  it('a save sent as soon as the saved rows are drawn keeps their locations and rules', async () => {
+    mocked(projectsApi.savedBriefing).mockResolvedValueOnce(SAVED);
+    mocked(projectsApi.saveBriefing).mockResolvedValueOnce(true);
+    const rows = drawn('[data-doc-path="docs"]');
+    wrap();
+    await rows;
+    submit();
+    await waitFor(() => expect(projectsApi.saveBriefing).toHaveBeenCalledTimes(1));
+    expect(payload().existing_docs).toEqual({ locations: [{ ...SAVED.existing_docs!.locations[0], last_commit: null }] });
+    expect(payload().project_rules).toEqual(SAVED.project_rules);
+  });
+
+  it('a save while the detection still runs keeps the saved locations', async () => {
+    mocked(projectsApi.briefingDocs).mockReturnValue(new Promise(() => {}));
+    mocked(projectsApi.savedBriefing).mockResolvedValueOnce(SAVED);
+    mocked(projectsApi.saveBriefing).mockResolvedValueOnce(true);
+    wrap();
+    await screen.findByTestId('briefing-prefilled');
+    submit();
+    await waitFor(() => expect(projectsApi.saveBriefing).toHaveBeenCalledTimes(1));
+    expect(payload().existing_docs).toEqual({ locations: [{ ...SAVED.existing_docs!.locations[0], last_commit: null }] });
+  });
+
+  // KT-2296 — the detection used to replace the rows shown: a path added by hand
+  // while it ran was neither saved nor kept.
+  it('a path added by hand while the detection runs is saved', async () => {
+    mocked(projectsApi.briefingDocs).mockReturnValue(new Promise(() => {}));
+    mocked(projectsApi.savedBriefing).mockResolvedValueOnce(SAVED);
+    mocked(projectsApi.checkBriefingDoc).mockResolvedValueOnce(ARCHITECTURE);
+    mocked(projectsApi.saveBriefing).mockResolvedValueOnce(true);
+    wrap();
+    await screen.findByTestId('briefing-prefilled');
+    await addByHand('ARCHITECTURE.md');
+    submit();
+    await waitFor(() => expect(projectsApi.saveBriefing).toHaveBeenCalledTimes(1));
+    expect(payload().existing_docs.locations.map((l: { path: string }) => l.path)).toEqual(['README.md', 'ARCHITECTURE.md']);
+  });
+
+  it('a path added by hand while the detection runs survives its answer', async () => {
+    let answer: (docs: BriefingDetectedDoc[]) => void = () => {};
+    mocked(projectsApi.briefingDocs).mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    mocked(projectsApi.savedBriefing).mockResolvedValueOnce(SAVED);
+    mocked(projectsApi.checkBriefingDoc).mockResolvedValueOnce(ARCHITECTURE);
+    mocked(projectsApi.saveBriefing).mockResolvedValueOnce(true);
+    wrap();
+    await screen.findByTestId('briefing-prefilled');
+    await addByHand('ARCHITECTURE.md');
+    await act(async () => { answer(DETECTED); });
+    await waitFor(() => expect(document.querySelector('[data-doc-path="docs"]')).not.toBeNull());
+    expect(keep('ARCHITECTURE.md')).toBeChecked();
+    expect(keep('README.md')).toBeChecked();
+    expect(keep('docs')).not.toBeChecked();
+    expect(document.querySelector('[data-doc-path="README.md"]')).toHaveTextContent('2024-03-02');
+    submit();
+    await waitFor(() => expect(projectsApi.saveBriefing).toHaveBeenCalledTimes(1));
+    expect(payload().existing_docs.locations.map((l: { path: string }) => l.path)).toEqual(['README.md', 'ARCHITECTURE.md']);
+  });
+
+  it('a path added by hand before the saved briefing answers survives it', async () => {
+    let answer: (saved: SavedBriefing) => void = () => {};
+    mocked(projectsApi.savedBriefing).mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    mocked(projectsApi.checkBriefingDoc).mockResolvedValueOnce(ARCHITECTURE);
+    wrap();
+    await addByHand('ARCHITECTURE.md');
+    await act(async () => { answer(SAVED); });
+    await waitFor(() => expect(document.querySelector('[data-doc-path="docs"]')).not.toBeNull());
+    expect([...document.querySelectorAll('[data-doc-path]')].map(row => row.getAttribute('data-doc-path')))
+      .toEqual(['README.md', 'ARCHITECTURE.md', 'docs']);
+    expect(keep('ARCHITECTURE.md')).toBeChecked();
+  });
+
+  it('a row unchecked while the detection runs stays unchecked when it answers', async () => {
+    let answer: (docs: BriefingDetectedDoc[]) => void = () => {};
+    mocked(projectsApi.briefingDocs).mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    mocked(projectsApi.savedBriefing).mockResolvedValueOnce(SAVED);
+    wrap();
+    await screen.findByTestId('briefing-prefilled');
+    fireEvent.click(keep('README.md'));
+    expect(keep('README.md')).not.toBeChecked();
+    await act(async () => { answer(DETECTED); });
+    await waitFor(() => expect(document.querySelector('[data-doc-path="docs"]')).not.toBeNull());
+    expect(keep('README.md')).not.toBeChecked();
+  });
+
+  it("a saved path already added by hand keeps the reader's row when the saved briefing answers", async () => {
+    let answer: (saved: SavedBriefing) => void = () => {};
+    mocked(projectsApi.savedBriefing).mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    mocked(projectsApi.checkBriefingDoc)
+      .mockResolvedValueOnce(DETECTED[0])
+      .mockResolvedValueOnce(ARCHITECTURE);
+    wrap();
+    await addByHand('README.md');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note sur README.md' }), { target: { value: 'from the reader' } });
+    await addByHand('ARCHITECTURE.md');
+    fireEvent.click(keep('ARCHITECTURE.md'));
+    await act(async () => {
+      answer({
+        ...SAVED,
+        existing_docs: {
+          locations: [
+            SAVED.existing_docs!.locations[0],
+            { path: 'ARCHITECTURE.md', kind: 'markdown', state: 'recent', note: 'saved note', source_of_truth: false, last_commit: null },
+          ],
+        },
+      });
+    });
+    await waitFor(() => expect(document.querySelector('[data-doc-path="docs"]')).not.toBeNull());
+    expect(screen.getByRole('textbox', { name: 'Note sur README.md' })).toHaveValue('from the reader');
+    expect(keep('ARCHITECTURE.md')).not.toBeChecked();
   });
 
   it('without a saved briefing the form starts empty and keeps every detected location', async () => {
@@ -314,5 +448,24 @@ describe('briefing prefill helpers (KT-1196)', () => {
     expect(rows[0].is_dir).toBe(true);
     expect(rows[1].last_commit).toBe('2020-01-01');
     expect(mergeSavedDocs(DETECTED, null).every(r => r.included)).toBe(true);
+  });
+});
+
+// KT-2296 — in the form, the docs section's report re-renders it synchronously,
+// which also flushes the rules' pending passive effect; alone, the editor shows
+// whether it reports its rows in the commit that draws them.
+describe('BriefingProjectRules report (KT-2296)', () => {
+  it('reports the rules it is given in the commit that draws them', async () => {
+    const onChange = vi.fn();
+    const rules = SAVED.project_rules!.rules;
+    const Host = () => {
+      const [initial, setInitial] = useState<ProjectRule[] | null>(null);
+      useEffect(() => { void Promise.resolve(rules).then(setInitial); }, []);
+      return initial && <BriefingProjectRules initial={initial} onChange={onChange} />;
+    };
+    const rows = drawn('[data-rule-kind="rule"]');
+    render(<I18nProvider><Host /></I18nProvider>);
+    await rows;
+    expect(onChange).toHaveBeenLastCalledWith(rules);
   });
 });

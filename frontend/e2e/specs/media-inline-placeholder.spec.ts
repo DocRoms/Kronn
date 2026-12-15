@@ -145,10 +145,23 @@ test('a launch materializes an inline placeholder that becomes the asset in plac
   expect(firstId).not.toBe(secondId);
 
   // The backend worker sweeps every 5s; the stub answers synchronously, so
-  // both settle within one or two sweeps. The SAME bubble becomes successful
-  // and exposes the exact asset to the canonical Assets viewer.
-  await expect(firstCard).toHaveAttribute('data-status', 'success', { timeout: 30_000 });
-  await expect(secondBubble.getByTestId('run-status-card')).toHaveAttribute('data-status', 'success', { timeout: 30_000 });
+  // both settle within one or two sweeps. Read on the server first (KT-2201):
+  // a slow sweep and a card that misses the settle are different failures.
+  for (const bubble of [firstBubble, secondBubble]) {
+    const runId = await bubble.getAttribute('data-media-run-id');
+    await expect.poll(async () => {
+      const run = await (await request.get(`/api/runs/${runId}`)).json();
+      return run?.data?.status;
+    }, { message: `media job ${runId} settles server-side`, timeout: 30_000 }).toBe('success');
+  }
+  // The SAME bubble becomes successful and exposes the exact asset to the
+  // canonical Assets viewer. A card off screen waits to be seen before it
+  // reads again, and the first preview can push the second one out: each is
+  // read where the user sees it.
+  for (const card of [firstCard, secondBubble.getByTestId('run-status-card')]) {
+    await card.scrollIntoViewIfNeeded();
+    await expect(card).toHaveAttribute('data-status', 'success', { timeout: 10_000 });
+  }
   // The status card hydrates from its own run subscription while the bubble's
   // asset comes from the relist, so the asset lands just after the success.
   // Waiting for it is the real contract; reading it once only tests timing.

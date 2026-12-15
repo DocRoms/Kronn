@@ -784,8 +784,17 @@ fn the_facts_come_from_the_real_git_history() {
 
 #[test]
 fn a_directory_that_is_not_a_repository_has_no_history() {
-    let dir = tempfile::tempdir().unwrap();
-    let facts = CommitFacts::detect(dir.path());
+    // git looks for a repository in every parent folder, and a lane's temp folder lies
+    // inside the project's own checkout (`target/<lane>/.kronn-tmp`), where a plain temp
+    // folder is a sub-folder of that checkout. So the folder is put inside a repository
+    // with history on purpose, and a `.git` that names no repository makes it no
+    // repository, wherever the temp folder is.
+    let scratch = repo(&["feat: a commit the folder must never see"]);
+    let dir = scratch.path().join("no-repository");
+    std::fs::create_dir(&dir).unwrap();
+    let gone = scratch.path().join("gone");
+    std::fs::write(dir.join(".git"), format!("gitdir: {}\n", gone.display())).unwrap();
+    let facts = CommitFacts::detect(&dir);
     assert_eq!(facts.analysed(), 0);
     assert!(facts
         .render_block("docs/workflow/commits.md")

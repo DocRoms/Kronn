@@ -67,7 +67,10 @@ async fn state_with_project(folder: &std::path::Path) -> AppState {
     .await
     .unwrap();
     let config = Arc::new(RwLock::new(crate::core::config::default_config()));
-    AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS)
+    let state = AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS);
+    // A discussion on an agent that cannot start is refused (KT-2323).
+    state.declare_installed(&[AgentType::ClaudeCode]);
+    state
 }
 
 fn quick_prompt() -> QuickPrompt {
@@ -638,6 +641,7 @@ async fn a_batch_child_whose_finished_execution_holds_a_checkout_only_refuses_as
 /// the refusal names that child. Once the work is gone, the delete removes
 /// every child's worktree and branch.
 #[tokio::test]
+#[serial_test::parallel]
 async fn deleting_a_batch_whose_child_holds_unsaved_work_is_refused_before_anything_goes() {
     let (repo, _, feature) = owner_checkout();
     let state = state_with_project(repo.path()).await;
@@ -1194,6 +1198,7 @@ async fn a_resume_job_claimed_after_the_last_check_is_cancelled_with_the_batch()
 /// that branch when the batch is deleted, and the response says so; its
 /// worktree goes.
 #[tokio::test]
+#[serial_test::parallel]
 async fn deleting_a_batch_keeps_a_childs_branch_with_unique_commits_and_says_so() {
     let (repo, _, feature) = owner_checkout();
     let state = state_with_project(repo.path()).await;
@@ -1693,6 +1698,7 @@ async fn until(mut done: impl FnMut() -> bool) {
 /// side, the dispatch checks while the row is still there and starts its
 /// agent during the delete's pause.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_dispatch_racing_the_batch_delete_waits_for_its_start_lock_and_runs_no_agent() {
     use futures::FutureExt;
     let (repo, _, feature) = owner_checkout();
@@ -1849,6 +1855,7 @@ async fn stopping_a_batch_stops_every_dispatch_and_resume_job_of_its_children() 
 /// changed since its checks) changes nothing: no row goes, no resume job is
 /// cancelled, no token is signalled, every worktree stays.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_batch_delete_refused_in_its_transaction_changes_nothing() {
     use futures::FutureExt;
     let (repo, _, _) = owner_checkout();
@@ -1968,6 +1975,7 @@ async fn a_linear_run_is_refused_by_the_batch_delete_and_stop_before_any_change(
 /// the locks: its unsaved work refuses the whole delete, as the delete of
 /// that discussion alone would.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_worktree_attached_after_the_first_look_is_judged_before_the_delete() {
     use futures::FutureExt;
     let (repo, _, _) = owner_checkout();
@@ -2551,6 +2559,7 @@ async fn re_attaching_disc_git_actions_wait_for_the_discussions_lock() {
 /// once, with its branch, and reports nothing kept. Removing it a second time
 /// failed and listed the gone worktree as kept.
 #[tokio::test]
+#[serial_test::parallel]
 async fn two_children_sharing_one_worktree_have_it_removed_once() {
     let (repo, _, feature) = owner_checkout();
     let state = state_with_project(repo.path()).await;
@@ -2683,6 +2692,7 @@ async fn deleting_a_batch_keeps_a_worktree_shared_outside_it_and_says_so() {
 /// KT-2270 — a discussion outside the batch that takes a child's worktree
 /// after the delete judged it keeps that worktree, and the response says so.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_worktree_shared_during_a_batch_delete_is_kept_and_said() {
     use futures::FutureExt;
     let (repo, _, feature) = owner_checkout();
@@ -2718,6 +2728,7 @@ async fn a_worktree_shared_during_a_batch_delete_is_kept_and_said() {
 /// KT-2270 — a discussion that shared a child's worktree when the delete
 /// judged it, and left it before the removal, is not named: the worktree goes.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_sharer_gone_before_the_removal_is_not_named_and_the_worktree_goes() {
     use futures::FutureExt;
     let (repo, _, feature) = owner_checkout();
@@ -2807,6 +2818,7 @@ async fn a_batch_that_changes_during_its_delete_is_refused_as_changed() {
 /// KT-2270 — a child's worktree switched to another branch keeps that branch,
 /// under a code naming the discussion's own branch.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_childs_worktree_on_another_branch_keeps_it_as_not_the_discussions() {
     let (repo, _, feature) = owner_checkout();
     let state = state_with_project(repo.path()).await;
@@ -2846,6 +2858,7 @@ async fn a_childs_worktree_on_another_branch_keeps_it_as_not_the_discussions() {
 /// KT-2270 — a child whose row names no branch keeps its worktree's branch,
 /// under the `no_own_branch` code.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_child_naming_no_branch_keeps_its_worktrees_branch_as_not_its_own() {
     let (repo, _, feature) = owner_checkout();
     let state = state_with_project(repo.path()).await;
@@ -2893,6 +2906,7 @@ async fn a_child_naming_no_branch_keeps_its_worktrees_branch_as_not_its_own() {
 /// KT-2270 — a child's worktree written to after the delete judged it is
 /// kept with its work, under the `unsaved_work` code.
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_worktree_written_to_during_a_batch_delete_is_kept_as_unsaved_work() {
     use futures::FutureExt;
     let (repo, _, feature) = owner_checkout();
@@ -2948,6 +2962,7 @@ async fn a_worktree_written_to_during_a_batch_delete_is_kept_as_unsaved_work() {
 /// KT-2270 — a child's branch another discussion names stays when its
 /// worktree goes, under the `branch_in_use` code.
 #[tokio::test]
+#[serial_test::parallel]
 async fn deleting_a_batch_keeps_a_branch_another_discussion_names_as_in_use() {
     let (repo, _, feature) = owner_checkout();
     let state = state_with_project(repo.path()).await;

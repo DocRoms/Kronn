@@ -60,7 +60,10 @@ pub mod core {
     pub mod model_catalog;
     pub mod native_files;
     pub mod net_expose;
+    pub mod ollama_registry;
     pub mod operator_secret;
+    pub mod peer_links;
+    pub mod plugin_reach;
     pub mod profiles;
     pub mod prompt_limit;
     pub mod quick_exec;

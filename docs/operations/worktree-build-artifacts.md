@@ -174,10 +174,10 @@ real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:10283-10340#validation_build_path]
-[src: file: backend/src/api/orchestration.rs:10342-10438#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:10170-10187#run_one_validation_with]
-[src: file: backend/src/api/orchestration.rs:10593-10655#run_one_validation_checked_with_runner]
+[src: file: backend/src/api/orchestration.rs:10387-10444#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:10354-10450#validation_metadata_command]
+[src: file: backend/src/api/orchestration.rs:10274-10291#run_one_validation_with]
+[src: file: backend/src/api/orchestration.rs:10605-10667#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
 target or unknown qualification caches. The only automatic reclamation remains
@@ -315,7 +315,7 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/cmd.rs:395-404#sync_cmd_with]
 [src: file: backend/src/core/task_worker_env.rs:849]
 [src: file: backend/src/core/task_worker_lane_warm.rs:843]
-[src: file: backend/src/agents/runner.rs:15761-15770#agent_launch_priority]
+[src: file: backend/src/agents/runner.rs:15865-15874#agent_launch_priority]
 [src: file: backend/src/core/quick_exec.rs:665-689#build_command]
 [src: file: backend/src/workflows/steps.rs:1411]
 [src: file: backend/src/workflows/exec_step.rs:74-90#EXEC_STEP_PRIORITY]
@@ -515,8 +515,8 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_lane_warm.rs:1526-1538#warm_lane_cancellable]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2690-2702#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:644#has_lib_target]
-[src: file: backend/src/core/task_worker_sandbox.rs:400-451#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:15623-15672#warm_failure_notice]
+[src: file: backend/src/core/task_worker_sandbox.rs:422-476#seatbelt_profile_with]
+[src: file: backend/src/api/orchestration.rs:15925-15974#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -979,9 +979,9 @@ and the worker is told about all three:
 
 | Limit | Value | Who owns it |
 |---|---|---|
-| Per shell command | Claude Code's own cap is 10 minutes (`BASH_MAX_TIMEOUT_MS`); Kronn now sets **60 min** | Settings > Workers, `workers.bash_max_timeout_min` (1 to 240) |
-| Per shell command when it names no limit | Claude Code's own default is 2 minutes; Kronn now sets **15 min** | Settings > Workers, `workers.bash_default_timeout_min` (1 to the maximum) |
-| Generation (the whole turn) | `server.agent_global_timeout_min`, 30 min by default, clamped to 1 to 240 | Settings > Server |
+| Per shell command | Claude Code's own cap is 10 minutes (`BASH_MAX_TIMEOUT_MS`); Kronn now sets **20 min**, below the 30-minute generation limit (60 before KT-2335) | Settings › Work › Workers, `workers.bash_max_timeout_min` (1 to 240) |
+| Per shell command when it names no limit | Claude Code's own default is 2 minutes; Kronn now sets **15 min** | Settings › Work › Workers, `workers.bash_default_timeout_min` (1 to the maximum) |
+| Generation (the whole turn) | `server.agent_global_timeout_min`, 30 min by default, clamped to 1 to 240 | Settings › Agents and models › Agents |
 
 **Kronn sets the shell limits itself.** Every Claude task worker is launched
 with `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` taken from the two
@@ -1032,13 +1032,13 @@ worker's own environment predates the setting), and on a warmed lane a filtered
 `cargo test --lib` is well inside any cap. These are single observations under
 load, not a performance guarantee.
 
-[src: file: backend/src/models/setup.rs:145-159#bash_max_timeout_min]
-[src: file: backend/src/models/setup.rs:364-371#effective_bash_timeouts_ms]
+[src: file: backend/src/models/setup.rs:150-164#bash_max_timeout_min]
+[src: file: backend/src/models/setup.rs:369-376#effective_bash_timeouts_ms]
 [src: file: backend/src/core/task_worker_env.rs:1117-1127#apply_bash_timeouts]
-[src: file: backend/src/agents/runner.rs:16275-16277#apply_bash_timeouts]
-[src: file: backend/src/core/worktree.rs:6014-6015#set_bash_timeouts]
+[src: file: backend/src/agents/runner.rs:16381-16383#apply_bash_timeouts]
+[src: file: backend/src/core/worktree.rs:6646-6647#set_bash_timeouts]
 [src: file: backend/src/core/child_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
-[src: file: backend/src/api/orchestration.rs:11346-11356]
+[src: file: backend/src/api/orchestration.rs:11358-11368]
 [src: file: backend/src/core/task_worker_lane_warm.rs:872]
 [src: file: frontend/src/components/settings/WorkersSection.tsx:71#WorkersSection]
 
@@ -1094,9 +1094,9 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2750-2758#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:641-643#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:14951-14956#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:15805-15808#record_toolchain_smoke_check_on]
-[src: file: backend/src/db/orchestration.rs:8975#refusal_for]
+[src: file: backend/src/api/orchestration.rs:15253-15258#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:16107-16110#record_toolchain_smoke_check_on]
+[src: file: backend/src/db/orchestration.rs:9188#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
 
@@ -1315,9 +1315,9 @@ lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1253-1257#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1233-1242#exceeded]
-[src: file: backend/src/api/orchestration.rs:14138-14151#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:19256-19258#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:22604#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:14440-14453#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:19711#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:23172#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2899-2999#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]

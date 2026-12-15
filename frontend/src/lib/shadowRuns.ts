@@ -6,7 +6,7 @@
 import { labelNamesAnotherModel } from './shadowNaming';
 import { AGENT_LABELS } from './constants';
 import type {
-  ExecutionIdentity, MergeStatus, RunStatus, ShadowExecution, ShadowMerge, ShadowMergeReport, ShadowStatus, StepShadow, StepShadowComparison,
+  ExecutionIdentity, MergeStatus, ShadowExecution, ShadowMerge, ShadowMergeReport, ShadowStatus, StepShadow, StepShadowComparison,
   WorkflowRun, WorkflowStep,
 } from '../types/generated';
 
@@ -265,17 +265,6 @@ export const executionKey = (execution: ShadowExecution): string => execution.sh
 /** `shadow.status.*` key of a stored execution. */
 export function shadowStatusKey(status: ShadowStatus): string {
   return `wf.shadow.status.${status}`;
-}
-
-/** `run.status.*` key of a run or step status. */
-export function runStatusKey(status: RunStatus): string {
-  switch (status) {
-    case 'Pending': return 'run.status.queued';
-    case 'WaitingApproval': return 'run.status.waiting_approval';
-    case 'StoppedByGuard': return 'run.status.stopped_by_guard';
-    case 'WaitingQuota': return 'run.status.quota';
-    default: return `run.status.${status.toLowerCase()}`;
-  }
 }
 
 /** Cut on a code point, never inside a surrogate pair. */

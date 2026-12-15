@@ -1,5 +1,5 @@
 import type { ApiDefaultHeader, ApiEndpoint, CustomApiField, CustomApiPayload } from '../types/generated';
-import { isKnownNonSensitiveHeader, isPlaceholder } from '../lib/assistantSecrets';
+import { SECRET_MASK, isKnownNonSensitiveHeader, isPlaceholder } from '../lib/assistantSecrets';
 
 export type Translator = (key: string, ...args: (string | number)[]) => string;
 
@@ -77,10 +77,11 @@ export function buildContextBlock(snapshot: CustomApiFormSnapshot, t: Translator
     : declaredHeaders.map(h => (headerValueIsShareable(h)
       ? `  - ${h.name}: ${h.value}`
       : `  - ${h.name}${h.value.trim() ? ' ✓' : ' (empty)'}`)).join('\n');
+  // The description travels apart: the server places it as an agent reads
+  // it stored (KT-2343).
   return `${t('mcp.custom.helper.ctx.header')}
 - name        : ${snapshot.name || t('mcp.custom.helper.ctx.empty')}
 - base_url    : ${snapshot.base_url || t('mcp.custom.helper.ctx.empty')}
-- description : ${snapshot.description || t('mcp.custom.helper.ctx.empty')}
 - docs_url    : ${snapshot.docs_url || t('mcp.custom.helper.ctx.empty')}
 - fields      :
 ${fieldsLine}
@@ -103,7 +104,66 @@ export function customApiSecrets(snapshot: CustomApiFormSnapshot): string[] {
   ].filter(value => value.trim() !== '');
 }
 
-export function applyToCustomForm(parsed: Record<string, unknown>): Partial<CustomApiPayload> {
+/** What Apply writes into the form. */
+const APPLIED_KEYS = [
+  'name', 'base_url', 'description', 'docs_url', 'fields', 'endpoints', 'default_headers', 'test_endpoint',
+];
+
+/** What a model writes for a value it read masked: Kronn's `***` (also in
+ *  `***REDACTED***`), escaped or as other common placeholders (KT-2343). */
+const MASK_SHAPES = [SECRET_MASK, '\\*\\*\\*', '[REDACTED]', '•••'];
+
+function holdsMask(value: unknown): boolean {
+  if (typeof value === 'string') {
+    const upper = value.toUpperCase();
+    return MASK_SHAPES.some(shape => upper.includes(shape));
+  }
+  if (Array.isArray(value)) return value.some(holdsMask);
+  if (value !== null && typeof value === 'object') return Object.values(value).some(holdsMask);
+  return false;
+}
+
+/** Heads a sent message whose description the server placed masked: it
+ *  writes the message's first line (KT-2343). */
+export const MASKED_DESCRIPTION_HEADER = '=== DESCRIPTION (sensitive values masked) ===';
+/** The same, when the description was placed as sent. */
+export const DESCRIPTION_HEADER = '=== DESCRIPTION ===';
+
+/** Whether the server placed the description of this stored message masked. */
+export function descriptionWasMasked(content: string): boolean {
+  return content.startsWith(`${MASKED_DESCRIPTION_HEADER}\n`);
+}
+
+/** A stored helper message as the person reads it: the description header
+ *  the server wrote, in English for the model, shown in the person's
+ *  language, on a paragraph of its own above the indented description. */
+export function localizeDescriptionHeader(content: string, t: Translator): string {
+  const headers: [string, string][] = [
+    [MASKED_DESCRIPTION_HEADER, 'mcp.custom.helper.descriptionHeaderMasked'],
+    [DESCRIPTION_HEADER, 'mcp.custom.helper.descriptionHeader'],
+  ];
+  for (const [header, key] of headers) {
+    if (content.startsWith(`${header}\n`)) return `${t(key)}\n${content.slice(header.length)}`;
+  }
+  return content;
+}
+
+/** The proposed fields Apply leaves out: saved, the mask would replace what
+ *  is stored. Once the assistant received the description masked, a proposed
+ *  description is left out whatever its text. */
+export function maskedProposalFields(parsed: Record<string, unknown>, descriptionMasked = false): string[] {
+  return APPLIED_KEYS.filter(key => (
+    (key === 'description' && descriptionMasked && parsed[key] !== undefined && parsed[key] !== null)
+    || holdsMask(parsed[key])
+  ));
+}
+
+export function applyToCustomForm(
+  proposal: Record<string, unknown>,
+  descriptionMasked = false,
+): Partial<CustomApiPayload> {
+  const masked = maskedProposalFields(proposal, descriptionMasked);
+  const parsed = Object.fromEntries(Object.entries(proposal).filter(([key]) => !masked.includes(key)));
   const updates: Partial<CustomApiPayload> = {};
   if (typeof parsed.name === 'string') updates.name = parsed.name;
   if (typeof parsed.base_url === 'string') updates.base_url = parsed.base_url;

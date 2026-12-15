@@ -46,7 +46,8 @@ export function WorkflowProjectScopeControl({ value, onChange, projects, homePro
               checked={mode === option}
               onChange={() => selectMode(option)}
             />
-            {t(`wiz.projectScope.${option}`)}
+            {/* KT-2325 — without a home project, « this project only » means no project at all. */}
+            {t(option === 'home' && !homeProjectId ? 'wiz.projectScope.noProject' : `wiz.projectScope.${option}`)}
           </label>
         ))}
       </div>

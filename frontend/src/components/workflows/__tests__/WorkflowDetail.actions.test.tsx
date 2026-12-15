@@ -166,10 +166,11 @@ describe('WorkflowDetail — header actions', () => {
     ] });
     const cause = 'news (qa-deleted): QuickApi `qa-deleted` does not exist';
     getRun.mockResolvedValue({ ...summary, step_results: [{ ...summary.step_results[0], output: cause }] });
+    // The collapsed row previews it as plain text, markdown code marks dropped.
     const { container } = renderDetail({ runs: [summary] });
     const row = container.querySelector<HTMLButtonElement>('.wf-run-compact')!;
     if (row.getAttribute('aria-expanded') !== 'true') fireEvent.click(row);
-    expect(await screen.findByText(cause)).toBeInTheDocument();
+    expect(await screen.findByText(cause.replace(/`/g, ''))).toBeInTheDocument();
     expect(getRun).toHaveBeenCalledWith('wf-1', 'collect-run');
   });
 
@@ -389,8 +390,8 @@ describe('WorkflowDetail — runs list', () => {
     ];
     renderDetail({ runs });
     expect(screen.getByText('wf.detail.runsTitle')).toBeInTheDocument();
-    expect(screen.getByText('Success')).toBeInTheDocument();
-    expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(screen.getByText('run.status.success')).toBeInTheDocument();
+    expect(screen.getByText('run.status.failed')).toBeInTheDocument();
   });
 
   it('loads the next server page when older runs remain', () => {
@@ -436,16 +437,16 @@ describe('WorkflowDetail — runs list', () => {
     renderDetail({ runs: [mkRun({ id: 'r-secret', status: 'Success' })] });
     // #6 — terminal runs render collapsed; expand to reach the RunDetail body
     // where the secured execution-variable inspector lives.
-    fireEvent.click(screen.getByRole('button', { name: /Success/ }));
+    fireEvent.click(screen.getByRole('button', { name: /run\.status\.success/ }));
     expect(screen.getByRole('button', { name: 'executionVariables.inspect' })).toBeInTheDocument();
   });
 
   it('collapses the runs list when the chevron toggle is clicked', () => {
     renderDetail({ runs: [mkRun({ id: 'r1', status: 'Success' })] });
-    expect(screen.getByText('Success')).toBeInTheDocument();
+    expect(screen.getByText('run.status.success')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('wf.detail.collapseRuns'));
     // Collapsed → the run card (and the empty-state) are unmounted.
-    expect(screen.queryByText('Success')).toBeNull();
+    expect(screen.queryByText('run.status.success')).toBeNull();
     expect(screen.queryByText('wf.noRuns')).toBeNull();
   });
 });
@@ -457,7 +458,7 @@ describe('WorkflowDetail — per-run actions', () => {
     const { props } = renderDetail({ runs: [mkRun({ id: 'run-42', status: 'Success' })] });
     // #6 — terminal runs render as a collapsed compact row; expand to reach
     // the full RunDetail (and its delete button).
-    fireEvent.click(screen.getByRole('button', { name: /Success/ }));
+    fireEvent.click(screen.getByRole('button', { name: /run\.status\.success/ }));
     fireEvent.click(screen.getByTitle('wf.deleteRun'));
     expect(props.onDeleteRun).toHaveBeenCalledWith('run-42');
   });
@@ -560,6 +561,23 @@ describe('WorkflowDetail — synthesized live run', () => {
     expect(screen.getByText('wf.detail.stepsProgress')).toBeInTheDocument();
   });
 
+  // KT-2359 — the runner's in-flight row names the running step; the next
+  // one waits.
+  it('shows the step the runner holds in flight as current, and the next one as waiting', () => {
+    const run = mkRun({
+      id: 'live-run',
+      status: 'Running',
+      finished_at: null,
+      step_results: [mkStepResult({ step_name: 'analyze', status: 'Running', started_at: '2026-05-29T10:00:01Z' })],
+    });
+    const { container } = renderDetail({ runs: [run], liveRun: null });
+    const current = container.querySelectorAll('.wf-live-step[data-state="current"]');
+    expect(current).toHaveLength(1);
+    expect(current[0]).toHaveTextContent('analyze');
+    const next = [...container.querySelectorAll('.wf-live-step')].find(el => el.textContent?.includes('notify_done'));
+    expect(next).toHaveTextContent('wf.pending');
+  });
+
   it('synthesized live run exposes a confirm-gated cancel button hitting cancelRun', async () => {
     vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
     const run = mkRun({
@@ -616,7 +634,7 @@ describe('WorkflowDetail — finished banner', () => {
   it('renders a success banner', () => {
     const { container } = render(<LiveFinishedBanner status="Success" stepsExecuted={3} t={t} />);
     expect(container.querySelector('[data-status="success"]')).not.toBeNull();
-    expect(screen.getByText('wf.runDone(Success)')).toBeInTheDocument();
+    expect(screen.getByText('wf.runDone(run.status.success)')).toBeInTheDocument();
   });
 
   it('renders a waiting banner distinct from failed', () => {
@@ -628,7 +646,7 @@ describe('WorkflowDetail — finished banner', () => {
   it('renders a failed banner for any non-success/non-waiting status', () => {
     const { container } = render(<LiveFinishedBanner status="Failed" stepsExecuted={2} t={t} />);
     expect(container.querySelector('[data-status="failed"]')).not.toBeNull();
-    expect(screen.getByText('wf.runDone(Failed)')).toBeInTheDocument();
+    expect(screen.getByText('wf.runDone(run.status.failed)')).toBeInTheDocument();
   });
 
   it('mounts the finished banner inside the detail tree when liveRun is finished', () => {
@@ -683,7 +701,7 @@ describe('WorkflowDetail — batch conversations chip', () => {
     });
     // #6 — the (terminal) parent run is a collapsed compact row; expand it so
     // the batch chip (rendered alongside the full RunDetail) is present.
-    fireEvent.click(await screen.findByRole('button', { name: /Success/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /run\.status\.success/ }));
     // No I18nProvider in the test tree → useT() falls back to the default
     // context whose t() returns the raw key (args dropped), so the chip
     // label is the bare key.
@@ -701,13 +719,13 @@ describe('WorkflowDetail — compact run rows', () => {
       .toHaveAttribute('data-current', 'true');
     // Collapsed: the full RunDetail (its delete button) is not mounted.
     expect(screen.queryByTitle('wf.deleteRun')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Success/ }));
+    fireEvent.click(screen.getByRole('button', { name: /run\.status\.success/ }));
     expect(screen.getByTitle('wf.deleteRun')).toBeInTheDocument();
   });
 
   it('expands a non-terminal run by default (needs attention)', () => {
     renderDetail({ runs: [mkRun({ id: 'r1', status: 'WaitingApproval', finished_at: null })] });
-    const row = screen.getByRole('button', { name: /WaitingApproval/ });
+    const row = screen.getByRole('button', { name: /run\.status\.waiting_approval/ });
     expect(row).toHaveAttribute('aria-expanded', 'true');
   });
 
@@ -725,7 +743,7 @@ describe('WorkflowDetail — compact run rows', () => {
       })],
     });
 
-    const row = screen.getByRole('button', { name: /Interrupted.*Running.*Success/ });
+    const row = screen.getByRole('button', { name: /run\.status\.interrupted.*run\.status\.running.*run\.status\.success/ });
     expect(row).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByTestId('wf-run-status-trail')).toBeInTheDocument();
   });

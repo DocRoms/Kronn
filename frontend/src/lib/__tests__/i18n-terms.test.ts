@@ -45,6 +45,7 @@ describe('glossary file', () => {
 
   it('records the owner decisions', () => {
     expect(glossary.register.fr.use).toBe('vous');
+    expect(glossary.register.zh.use).toBe('您');
     const byId = Object.fromEntries(glossary.concepts.map(c => [c.id, c]));
     expect(byId['main-agent'].terms).toEqual({ en: 'main agent', fr: 'agent principal', es: 'agente principal', zh: '主代理' });
     expect(byId.task.terms.fr).toBe('tâche');
@@ -275,6 +276,29 @@ describe('the French register has no baseline', () => {
     expect(report.failures).toEqual([
       { locale: 'fr', key: 'mermaid.parseError', reason: 'register', violations: ['register:fr:Vérifie'] },
     ]);
+  });
+});
+
+describe('the Chinese register: « 您 », never « 你 » (KT-2341)', () => {
+  it('reports « 你 » anywhere in a zh label: inside a word, and in prose glued to a URL', () => {
+    expect(violations('zh', '你的项目')).toEqual(['register:zh:你']);
+    expect(violations('zh', '您好！请确认你已审阅。')).toEqual(['register:zh:你']);
+    expect(violations('zh', '请打开 http://127.0.0.1）以恢复你的密钥')).toEqual(['register:zh:你']);
+    expect(violations('zh', 'KRONN_PUBLIC_ORIGIN=https://你的地址')).toEqual(['register:zh:你']);
+    expect(violations('zh', '您好！请确认您已审阅您的项目。')).toEqual([]);
+  });
+
+  it('refuses « 你 » in a shipped zh UI label, never in an agent prompt key, and passes « 您 »', () => {
+    const zh = dictionaries.zh as Record<string, string>;
+    const check = (next: Record<string, string>) =>
+      terms.checkTerms({ dictionaries: { ...(dictionaries as Dicts), zh: next }, glossary, baseline: baselineJson as Baseline }).failures;
+    // Each allowed prompt key does say « 你 »: the allow-list is what lets it through.
+    for (const key of Object.keys(glossary.register.zh.allowKeys)) expect(zh[key], key).toMatch(/你/);
+    expect(check(zh)).toEqual([]);
+    expect(check({ ...zh, 'trust.proof.recoveryTitle': '你的 10 个备用代码' })).toEqual([
+      { locale: 'zh', key: 'trust.proof.recoveryTitle', reason: 'register', violations: ['register:zh:你'] },
+    ]);
+    expect(check({ ...zh, 'trust.proof.recoveryTitle': '您的 10 个备用代码' })).toEqual([]);
   });
 });
 
