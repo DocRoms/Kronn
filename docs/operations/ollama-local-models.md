@@ -314,8 +314,8 @@ another model or a CLI default. Explicit operator settings still take priority;
 failed assignment reads refuse launch. A target with no selected or assigned
 identity keeps the existing no-model preflight behavior; this change does not
 introduce new discovery for unconfigured runtimes.
-[src: file: backend/src/core/model_catalog/mod.rs:1252-1281#requested_model]
-[src: file: backend/src/core/model_catalog/mod.rs:1491-1524#requested_launch_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1273-1302#requested_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1512-1545#requested_launch_model]
 
 The production integration fixture links the library without `cfg(test)` and
 uses isolated SQLite plus explicit loopback endpoints. It actually creates,
@@ -881,7 +881,7 @@ without `completion`. [src: url: https://docs.ollama.com/capabilities/decision]
   a model out of the chat pickers.
   [src: url: https://github.com/ollama/ollama/pull/16615]
   [src: file: backend/src/core/model_catalog/ollama_discovery.rs:147-162#catalog_capabilities]
-  [src: file: backend/src/core/model_catalog/mod.rs:807-849#ollama_capabilities]
+  [src: file: backend/src/core/model_catalog/mod.rs:828-870#ollama_capabilities]
 - A catalogue entry without `chat` is refused by the chat preflight, and the
   pickers leave it out; a saved choice stays visible, disabled, saying it is a
   decision model. An entry with no capability list stays usable.

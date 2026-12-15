@@ -196,7 +196,7 @@ See [Claude discovery and freshness](../gotchas/claude-catalogue-discovery.md).
 [src: file: frontend/src/components/settings/AgentsSection.tsx:1000#SearchableSelect]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-194#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-74#useModelCatalogSnapshot]
-[src: file: backend/src/core/model_catalog/mod.rs:420-430#discover_inner]
+[src: file: backend/src/core/model_catalog/mod.rs:433-443#discover_inner]
 
 Saving a tier rereads the current settings and replaces only the selected
 field, preserving other agents' values and showing the new value only after

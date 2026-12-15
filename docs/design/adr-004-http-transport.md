@@ -38,7 +38,7 @@ before any request reaches the provider. An entry with no recorded
 capabilities (every CLI-native discovery, or a model never covered by a
 connection test) is neither confirmed nor denied, consistent with the
 existing "unknown is not blocked" policy — only a positive mismatch refuses.
-[src: file: backend/src/core/model_catalog/mod.rs:1208-1234] (capability check in
+[src: file: backend/src/core/model_catalog/mod.rs:1229-1255] (capability check in
 `decide_model`, which `preflight_check` reaches through `preflight_resolve`) [src: file: backend/src/http_transport.rs:43-51]
 (`entry_supports_capability`)
 

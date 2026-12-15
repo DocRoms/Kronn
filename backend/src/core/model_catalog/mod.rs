@@ -393,7 +393,20 @@ async fn discover(agent_type: &AgentType) -> DiscoveryOutcome {
         let _ = TEST_DISCOVERY_CALLS.try_with(|calls| calls.set(calls.get() + 1));
         return outcome;
     }
-    match timeout(DISCOVERY_TIMEOUT, discover_inner(agent_type)).await {
+    bounded_discovery(agent_type, discover_inner(agent_type)).await
+}
+
+async fn bounded_discovery(
+    agent_type: &AgentType,
+    discovery: impl std::future::Future<Output = DiscoveryOutcome>,
+) -> DiscoveryOutcome {
+    // OpenCode opens a real ACP session, including its configured MCP servers.
+    // The usual discovery deadline can expire before a single server times out.
+    let budget = match agent_type {
+        AgentType::OpenCode => crate::acp::SESSION_SETUP_TIMEOUT,
+        _ => DISCOVERY_TIMEOUT,
+    };
+    match timeout(budget, discovery).await {
         Ok(outcome) => outcome,
         Err(_) => DiscoveryOutcome::Timeout,
     }
@@ -582,8 +595,8 @@ const MAX_OPENCODE_PROJECT_SCOPES: usize = 16;
 /// carry their own OpenCode config; they are the only ones worth asking.
 fn opencode_project_scopes(
     projects: &[(String, std::path::PathBuf)],
-) -> Vec<(String, std::path::PathBuf)> {
-    let mut scopes: Vec<(String, std::path::PathBuf)> = projects
+) -> (Vec<(String, std::path::PathBuf)>, bool) {
+    let mut scopes: Vec<_> = projects
         .iter()
         .filter(|(_, dir)| {
             dir.is_dir()
@@ -600,8 +613,9 @@ fn opencode_project_scopes(
             "more projects carry an OpenCode config than one refresh consults; the rest are left out"
         );
         scopes.truncate(MAX_OPENCODE_PROJECT_SCOPES);
+        return (scopes, false);
     }
-    scopes
+    (scopes, true)
 }
 
 /// Fold what OpenCode offers inside some projects into what it offers
@@ -615,6 +629,7 @@ fn opencode_project_scopes(
 fn merge_project_scopes(
     global: DiscoveryOutcome,
     scoped: Vec<(String, DiscoveryOutcome)>,
+    mut complete: bool,
 ) -> DiscoveryOutcome {
     let DiscoveryOutcome::Live(mut models) = global else {
         return global;
@@ -637,6 +652,7 @@ fn merge_project_scopes(
                 }
             }
             other => {
+                complete = false;
                 let reason = reason_for(&other).map(|(reason, _)| reason);
                 tracing::warn!(
                     project = %project,
@@ -646,22 +662,27 @@ fn merge_project_scopes(
             }
         }
     }
-    DiscoveryOutcome::Live(models)
+    if complete {
+        DiscoveryOutcome::Live(models)
+    } else {
+        // A missing scope can be the only source of a local model. Keep the
+        // positive observations without declaring absent models disappeared.
+        DiscoveryOutcome::Listing {
+            models,
+            served: ServedListing::Partial,
+        }
+    }
 }
 
 /// OpenCode discovery: the neutral directory and every project scope, run
 /// together so the whole refresh keeps one discovery bound.
 async fn discover_opencode(db: &Database) -> DiscoveryOutcome {
     discover_opencode_with(db, |dir| async move {
-        match timeout(
-            DISCOVERY_TIMEOUT,
+        bounded_discovery(
+            &AgentType::OpenCode,
             acp_discovery::discover_in(&AgentType::OpenCode, &dir),
         )
         .await
-        {
-            Ok(outcome) => outcome,
-            Err(_) => DiscoveryOutcome::Timeout,
-        }
     })
     .await
 }
@@ -674,23 +695,23 @@ where
     F: Fn(std::path::PathBuf) -> Fut,
     Fut: std::future::Future<Output = DiscoveryOutcome>,
 {
-    let projects = db
+    let (scopes, complete) = db
         .with_conn(crate::db::projects::list_projects)
         .await
         .map(|projects| {
-            projects
+            let projects = projects
                 .into_iter()
                 .map(|project| {
                     let dir = crate::core::scanner::resolve_host_path(&project.path);
                     (project.name, dir)
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            opencode_project_scopes(&projects)
         })
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "could not list projects for OpenCode discovery; only the user-level catalogue is read");
-            Vec::new()
+            (Vec::new(), false)
         });
-    let scopes = opencode_project_scopes(&projects);
     let discover_scope = &discover_scope;
     let scoped = futures::future::join_all(
         scopes
@@ -698,7 +719,7 @@ where
             .map(|(name, dir)| async move { (name, discover_scope(dir).await) }),
     );
     let (global, scoped) = tokio::join!(discover(&AgentType::OpenCode), scoped);
-    merge_project_scopes(global, scoped)
+    merge_project_scopes(global, scoped, complete)
 }
 
 async fn discover_and_reconcile(
@@ -3296,7 +3317,7 @@ mod tests {
         std::fs::create_dir_all(impostor.join("opencode.json")).unwrap();
         let gone = root.path().join("gone");
 
-        let scopes = opencode_project_scopes(&[
+        let (scopes, complete) = opencode_project_scopes(&[
             ("bench".into(), bench.clone()),
             ("app".into(), app.clone()),
             ("plain".into(), plain),
@@ -3304,6 +3325,7 @@ mod tests {
             ("gone".into(), gone),
         ]);
 
+        assert!(complete);
         assert_eq!(
             scopes,
             vec![("bench".to_string(), bench), ("app".to_string(), app)]
@@ -3335,6 +3357,7 @@ mod tests {
                     DiscoveryOutcome::Live(vec![offered("ollama/qwen3.8:27b")]),
                 ),
             ],
+            true,
         );
 
         let DiscoveryOutcome::Live(models) = merged else {
@@ -3373,14 +3396,61 @@ mod tests {
                     DiscoveryOutcome::Live(vec![offered("ollama/qwen3.8:27b")]),
                 ),
             ],
+            true,
         );
 
-        let DiscoveryOutcome::Live(models) = merged else {
+        let DiscoveryOutcome::Listing {
+            models,
+            served: ServedListing::Partial,
+        } = merged
+        else {
             panic!("one project's failure must not fail the refresh");
         };
         assert_eq!(
             ids(&models),
             vec!["opencode/big-pickle", "ollama/qwen3.8:27b"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_opencode_refresh_cannot_make_a_local_model_disappear() {
+        let database = test_db();
+        let local = "ollama/local";
+        let snapshot = DiscoveryOutcome::Live(vec![offered(local)]);
+        let refresh = || refresh_if_stale(&database, AgentType::OpenCode, true);
+        TEST_DISCOVERY.scope(snapshot, refresh()).await.unwrap();
+        for complete in [false, true] {
+            let listing = merge_project_scopes(
+                DiscoveryOutcome::Live(vec![offered("opencode/remote")]),
+                vec![],
+                complete,
+            );
+            let view = TEST_DISCOVERY.scope(listing, refresh()).await.unwrap();
+            let entry = view.models.iter().find(|m| m.model_id == local).unwrap();
+            assert_eq!(
+                entry.unavailable_reason,
+                complete.then_some(ModelUnavailableReason::Disappeared)
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn opencode_discovery_allows_a_cold_session_but_still_times_out() {
+        let slow = |seconds| async move {
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+            DiscoveryOutcome::Live(vec![offered("ollama/local")])
+        };
+        assert!(matches!(
+            bounded_discovery(&AgentType::OpenCode, slow(28)).await,
+            DiscoveryOutcome::Live(_)
+        ));
+        assert_eq!(
+            bounded_discovery(&AgentType::OpenCode, slow(100)).await,
+            DiscoveryOutcome::Timeout
+        );
+        assert_eq!(
+            bounded_discovery(&AgentType::Codex, slow(28)).await,
+            DiscoveryOutcome::Timeout
         );
     }
 
@@ -3397,6 +3467,7 @@ mod tests {
                     "bench".into(),
                     DiscoveryOutcome::Live(vec![offered("ollama/qwen3.8:27b")]),
                 )],
+                true,
             );
             assert_eq!(merged, failure);
         }
