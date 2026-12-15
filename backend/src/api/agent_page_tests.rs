@@ -628,3 +628,42 @@ async fn native_pages_follow_a_renamed_slug_within_their_scope() {
     let unchanged = call(&own, "page_get", json!({"page_id":id})).await;
     assert_eq!(unchanged.content["slug"], "suivi-b");
 }
+
+#[test]
+fn artifact_links_reach_http_tools_and_the_rendering_agent() {
+    use crate::core::skill_guide::{guide, WORKFLOW_GUIDE};
+
+    let section = guide(WORKFLOW_GUIDE, Some("Human deliverables")).unwrap();
+    let handoff = section["content"].as_str().unwrap();
+    let example = r#"<a href="https://example.org/report?lang=en#page=12" target="_blank" rel="noopener noreferrer">View report</a>"#;
+    let rule = handoff
+        .lines()
+        .filter_map(|line| line.strip_prefix("> "))
+        .find(|line| line.contains(example))
+        .expect("copyable link in the prompt passed to the renderer");
+    for term in [
+        "initial and dynamic",
+        "query parameters and fragments",
+        "same-origin",
+        "current tab",
+        "local buttons",
+        "section links",
+        r##"<a href="#details">Details</a>"##,
+    ] {
+        assert!(rule.contains(term), "missing {term}");
+    }
+    let catalogue = full_discussion_catalogue();
+    for name in ["page_create", "page_update_html"] {
+        let tool = catalogue
+            .iter()
+            .find(|t| t["function"]["name"] == name)
+            .unwrap();
+        let description = tool["function"]["description"].as_str().unwrap();
+        assert!(
+            description.contains(r#"HTTP(S) links need target="_blank" for Kronn's relay."#),
+            "{name}"
+        );
+        let manual = tool_manual(Some(name), None);
+        assert!(manual["manual"].as_str().unwrap().contains(rule), "{name}");
+    }
+}

@@ -96,8 +96,8 @@ entry is an arrival like any other.
 - **Artifact links** — a sandboxed Artifact asks the parent to open a link; the
   relay resolves any same-origin address of the app (a legacy hash included)
   to its canonical path and follows it in the current tab, and opens anything
-  else in a new one. `[src: file: frontend/src/lib/live-page-sandbox.ts:881-896#internalKronnLinkPath]`
-  `[src: file: frontend/src/lib/live-page-sandbox.ts:915-923#navigateInternal]`
+  else in a new one. `[src: file: frontend/src/lib/live-page-sandbox.ts:902-917#internalKronnLinkPath]`
+  `[src: file: frontend/src/lib/live-page-sandbox.ts:936-944#navigateInternal]`
 - **Arrival intents** — what a navigation asks the page to do once it lands
   (run the agent, focus a batch group, open a discussion's Git panel on a
   workspace, flash a just-improved Quick Prompt, point Configuration at the

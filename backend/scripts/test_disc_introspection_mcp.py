@@ -7922,6 +7922,18 @@ class LivePageToolTests(unittest.TestCase):
         self.assertNotIn("closed 12 ", instructions)
         self.assertNotIn("closed 9", instructions)
 
+    def test_artifact_links_match_the_http_tools_and_renderer_handoff(self):
+        from pathlib import Path
+
+        doctrine = (Path(__file__).resolve().parents[1] / "src/workflows/authoring_doctrine.md").read_text()
+        rule = next(line[2:] for line in doctrine.splitlines()
+                    if line.startswith("> ") and '<a href="https://example.org/report?' in line)
+        catalogue = self.mod._handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        for name in ("page_create", "page_update_html"):
+            tool = next(t for t in catalogue["result"]["tools"] if t["name"] == name)
+            self.assertIn('HTTP(S) links need target="_blank" for Kronn\'s relay.', tool["description"])
+            self.assertIn(rule, self.mod.call_tool_manual({"tool": name})["manual"])
+
     def test_page_list_returns_compact_discovery_shape(self):
         page = {
             "id": "page-1", "title": "Adobe", "slug": "adobe",

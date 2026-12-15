@@ -1589,10 +1589,10 @@ TOOLS = [
         "name": "page_create",
         "description": (
             "Call page_list first. Create a sandboxed HTML Artifact with permission. "
-            "Inherits the room's project. Host CLIs can create standalone pages. "
-            "Use its id in PublishPageData. "
-            "For data and action buttons see "
-            "tool_manual({tool: \"page_create\"})."
+            "Inherits room project. Host CLI supports standalone pages. "
+            "Use id in PublishPageData. "
+            "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
+            "tool_manual covers data and actions."
         ),
         "inputSchema": {
             "type": "object",
@@ -1625,10 +1625,10 @@ TOOLS = [
     {
         "name": "page_update_html",
         "description": (
-            "New immutable HTML revision of an Artifact; datasets and history "
-            "are kept. Call page_get first; send the complete HTML, "
-            "not a patch. `slug` renames it. Manual: "
-            "`tool_manual({tool: \"page_update_html\"})`."
+            "Call page_get first. Send full HTML for a new immutable revision. "
+            "Keep datasets and history. Use slug to rename. "
+            "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
+            "Actions in tool_manual."
         ),
         "inputSchema": {
             "type": "object",
@@ -10287,9 +10287,16 @@ ROOM_WORK_PROTOCOL = (
     "is not a read. Keep plan writes event-driven; host compliance is not guaranteed."
 )
 
-# The inline button contract, shared by the two tools that write Page HTML so
+# The link and inline button contracts, shared by both HTML tools so
 # their manuals cannot drift apart.
-_PAGE_ACTION_CONTRACT = (
+_PAGE_HTML_CONTRACT = (
+    "For initial and dynamic HTTP(S) links, Kronn's relay requires `target=\"_blank\"`. Prefer "
+    "`rel=\"noopener noreferrer\"`. Preserve query parameters and fragments. Example: `<a "
+    "href=\"https://example.org/report?lang=en#page=12\" target=\"_blank\" rel=\"noopener "
+    "noreferrer\">View report</a>`. Recognized same-origin Kronn routes may open in the current "
+    "tab. Keep local buttons and section links inside the Artifact. Use `<a "
+    "href=\"#details\">Details</a>` for a section with `id=\"details\"`, without `target`."
+    "\n\n"
     "A human-gated inline action pairs a visible element carrying "
     "`data-kronn-action=\"stable-ref\"` with an inert "
     "`<script type=\"application/kronn-action\" data-action-id=\"stable-ref\">` "
@@ -10673,7 +10680,7 @@ TOOL_MANUALS = {
         "may omit discussion_id and create a standalone Artifact. The returned id is the exact "
         "PublishPageData.page_publish.page_id. HTML reads the initial value from "
         "window.KronnPageData and listens for the `kronn:page-data` CustomEvent."
-        "\n\n" + _PAGE_ACTION_CONTRACT
+        "\n\n" + _PAGE_HTML_CONTRACT
     ),
     "page_update_html": (
         "`slug` renames the Artifact, alone or with `html`: lowercase ASCII letters, digits and "
@@ -10683,7 +10690,7 @@ TOOL_MANUALS = {
         "`data-action-id` and its button's `data-kronn-action` unchanged across "
         "revisions: the reference is what ties a button to its past launches. A block "
         "removed from the HTML keeps its launches as history, marked as coming from an "
-        "older revision.\n\n" + _PAGE_ACTION_CONTRACT
+        "older revision.\n\n" + _PAGE_HTML_CONTRACT
     ),
     "workflow_create_draft": (
         "Before composing, read the workflow guide: tool_manual({tool: \"workflow-architect\"}), "

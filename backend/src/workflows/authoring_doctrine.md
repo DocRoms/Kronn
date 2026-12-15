@@ -22,6 +22,8 @@ For a read-only request, no publication, missing tools or missing permission, de
 Pass a compact handoff to the delivering Agent's `prompt_template` or saved Quick Prompt. Include the project, confirmed permissions and known page id, even when the agent has no history. For example, adapt this to the agreed format.
 
 > Offer one standalone Artifact. Keep source figures unchanged. Separate recommendations from confirmed decisions, dated evidence, assumptions and limits. Keep links to sources and exports. Without explicit permission, deliver inline. When authorized, your first call must be page_list. Check project and purpose with page_get. Update a match, create only if none exists. For a one-off, put all content in the HTML and send datasets: []. Verify with page_get and link /pages/<id>.
+>
+> For initial and dynamic HTTP(S) links, Kronn's relay requires `target="_blank"`. Prefer `rel="noopener noreferrer"`. Preserve query parameters and fragments. Example: `<a href="https://example.org/report?lang=en#page=12" target="_blank" rel="noopener noreferrer">View report</a>`. Recognized same-origin Kronn routes may open in the current tab. Keep local buttons and section links inside the Artifact. Use `<a href="#details">Details</a>` for a section with `id="details"`, without `target`.
 
 ### Decision tree
 

@@ -793,7 +793,7 @@ allow-listed key (`LIVE_PAGE_PREF_KEYS`, today `notice-dismissed`), a boolean
 value and the Artifact the frame shows; it stores it in the host's `localStorage`
 (`kronn:page-pref:<page id>:<key>`, errors swallowed) and never acts on it.
 `runtimeData` hands the stored flags back as `KronnPageData.prefs`.
-`[src: file: frontend/src/lib/live-page-sandbox.ts:631-634#KronnPagePref]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts:652-655#KronnPagePref]`
 `[src: file: frontend/src/lib/live-page-sandbox.ts:54-60#LIVE_PAGE_PREF_KEYS]`
 
 `TaskBoard` (zero tokens) reads or changes the planning tasks carrying the
@@ -944,6 +944,17 @@ The frontend renders an Artifact in an iframe with `sandbox="allow-scripts"` and
 credentials. It cannot fetch APIs: the authenticated parent loads datasets from
 Kronn, then posts a versioned, validated snapshot into the frame.
 
+For links in static or generated HTML, use
+`<a href="https://example.org/report?lang=en#page=12" target="_blank" rel="noopener noreferrer">View report</a>`.
+The relay requires `target="_blank"` for HTTP(S) anchors. It follows recognized
+same-origin Kronn routes in the current tab and opens external links separately.
+Preserve the query and fragment. For a section in this Artifact, use
+`<a href="#details">Details</a>` and `id="details"` without a target. The frame
+handles the jump locally because resolving a fragment against the host URL
+would reload the app inside the frame. Missing sections leave the view intact.
+[src: file: frontend/src/lib/live-page-sandbox.ts:622-647#scrollIntoView]
+[src: file: frontend/src/lib/live-page-sandbox.ts:1032-1040#navigateInternal]
+
 Images load only from `data:` and `blob:` URIs. An image behind authentication,
 such as a Jira attachment thumbnail, is fetched by an `ApiCall` with
 `api_response: Binary` and published as a data URI; see
@@ -1070,7 +1081,7 @@ be treated as a confirmed absence of components. Action-state marking and
 dataset delivery are separate bridge operations, so an action's `succeeded`
 state alone does not refresh those details.
 [src: file: frontend/src/lib/live-page-sandbox.ts:541-560#markActions]
-[src: file: frontend/src/lib/live-page-sandbox.ts:725-728]
+[src: file: frontend/src/lib/live-page-sandbox.ts:746-749]
 
 Authoring guidance for shared automation reports: the next action must be
 understandable without the author's operational knowledge. A failed attempt
@@ -1130,8 +1141,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:10265-10300#_PAGE_ACTION_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10678#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10292-10332#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10685#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:394-401#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1367,8 +1378,8 @@ own cap (8) is applied by the host after its check, so refused placeholders
 never crowd out allowed ones. A fresh port always receives the full list,
 even empty. The message needs no user activation: it only positions
 host-owned content.
-[src: file: frontend/src/lib/live-page-sandbox.ts:735-764#sendEmbeds]
-[src: file: frontend/src/lib/live-page-sandbox.ts:697-706#queueEmbeds]
+[src: file: frontend/src/lib/live-page-sandbox.ts:756-785#sendEmbeds]
+[src: file: frontend/src/lib/live-page-sandbox.ts:718-727#queueEmbeds]
 
 Host. The relay checks the list structurally (bounded, finite rectangles, key
 grammar, URL length; a malformed clip becomes an empty one, never none)
