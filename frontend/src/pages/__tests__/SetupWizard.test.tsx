@@ -18,6 +18,7 @@ vi.mock('../../lib/api', () => ({
     complete: vi.fn().mockResolvedValue(undefined),
   },
   projects: {
+    list: vi.fn().mockResolvedValue([]),
     create: vi.fn().mockResolvedValue({ id: 'p1', name: 'repo1' }),
     scan: vi.fn().mockResolvedValue([]),
   },
@@ -138,7 +139,7 @@ describe('SetupWizard — step 0 (agents detection)', () => {
     const body = document.body.textContent!;
     expect(body).toContain('Agents');
     expect(body).toContain('Dépôts');
-    expect(body).toContain('Terminé');
+    expect(body).toContain('Résumé');
   });
 
   it('shows "no agent detected" message when no agents are found', async () => {
@@ -399,10 +400,13 @@ describe('SetupWizard — navigation to step 1 (repos)', () => {
     // While scanning is in progress, the loader should appear
     expect(document.body.textContent).toContain('Scan des dépôts git');
 
+    const proceed = document.body.querySelector<HTMLButtonElement>('.setup-btn-primary');
+    expect(proceed?.disabled).toBe(true);
     // Resolve the promise to let the component settle
     await act(async () => {
       resolveScan([]);
     });
+    expect(proceed?.disabled).toBe(false);
   });
 
   it('shows detected repos when scan returns results', async () => {
@@ -558,7 +562,7 @@ describe('SetupWizard — step 2 (completion)', () => {
     const continuerBtn2 = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
     await act(async () => { continuerBtn2!.click(); });
 
-    expect(document.body.textContent).toContain('Configuration terminée');
+    expect(document.body.textContent).toContain('Récapitulatif');
 
     // Trigger completion
     const dashboardBtn = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Accéder au dashboard'));
@@ -569,7 +573,7 @@ describe('SetupWizard — step 2 (completion)', () => {
     expect(onComplete).toHaveBeenCalledOnce();
   });
 
-  it('shows Configuration terminee heading in step 2', async () => {
+  it('shows the summary heading in step 2', async () => {
     const agent = makeAgent({ installed: true });
     vi.mocked(agentsApi.detect).mockResolvedValue([agent]);
     vi.mocked(projectsApi.scan).mockResolvedValue([makeRepo({ name: 'repo1', path: '/repos/repo1' })]);
@@ -583,7 +587,7 @@ describe('SetupWizard — step 2 (completion)', () => {
     const btn2 = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Continuer'));
     await act(async () => { btn2!.click(); });
 
-    expect(document.body.textContent).toContain('Configuration terminée');
+    expect(document.body.textContent).toContain('Récapitulatif');
     expect(document.body.textContent).toContain('Accéder au dashboard');
   });
 
@@ -618,6 +622,52 @@ describe('SetupWizard — step 2 (completion)', () => {
     await clickButton('Accéder au dashboard');
     expect(setupApi.setScanPaths).toHaveBeenLastCalledWith({ paths: ['/home/u', '/work'] });
     expect(projectsApi.create).toHaveBeenCalledWith(work);
+  });
+
+  it('keeps setup open on a failed project and retries only missing repositories', async () => {
+    const alpha = makeRepo({ name: 'alpha', path: '/work/alpha' });
+    const beta = makeRepo({ name: 'beta', path: '/work/beta' });
+    vi.mocked(projectsApi.list).mockResolvedValueOnce([{ path: alpha.path } as Project]);
+    vi.mocked(agentsApi.detect).mockResolvedValue([makeAgent({ installed: true })]);
+    vi.mocked(projectsApi.scan).mockResolvedValue([
+      makeRepo({ has_project: true }), alpha, beta, makeRepo({ hidden: true, path: '/work/hidden' }),
+    ]);
+    vi.mocked(projectsApi.create)
+      .mockResolvedValueOnce({ id: 'alpha' } as Project)
+      .mockRejectedValueOnce(new ApiRequestError('disk full'));
+    const onComplete = vi.fn();
+    await wrap(<SetupWizard initialStatus={null} onComplete={onComplete} />);
+    await clickButton('Continuer');
+    await passAccessStep();
+    await clickButton('Continuer');
+    await clickButton('Accéder au dashboard');
+
+    expect(setupApi.complete).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+    const alert = document.body.querySelector('[data-testid="setup-complete-error"]');
+    expect(alert?.textContent).toContain('beta');
+    expect(alert?.textContent).toContain('disk full');
+    await clickButton('Réessayer');
+    expect(vi.mocked(projectsApi.create).mock.calls.map(([r]) => r.path))
+      .toEqual([alpha.path, beta.path, beta.path]);
+    expect(setupApi.complete).toHaveBeenCalledOnce();
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+
+  it('does not import the previous scan after the last path is removed', async () => {
+    vi.mocked(agentsApi.detect).mockResolvedValue([makeAgent({ installed: true })]);
+    vi.mocked(projectsApi.scan).mockResolvedValue([makeRepo()]);
+    const onComplete = vi.fn();
+    await wrap(<SetupWizard initialStatus={makeStatus({ default_scan_path: '/work' })} onComplete={onComplete} />);
+    await clickButton('Continuer');
+    await passAccessStep();
+    const remove = document.body.querySelector<HTMLButtonElement>('.setup-path-row button');
+    await act(async () => { remove!.click(); });
+    await clickButton('Passer');
+    await clickButton('Accéder au dashboard');
+    expect(setupApi.setScanPaths).toHaveBeenLastCalledWith({ paths: [] });
+    expect(projectsApi.create).not.toHaveBeenCalled();
+    expect(onComplete).toHaveBeenCalledOnce();
   });
 
   // KT-2331 — a failed completion is said on the Done step, which retries.

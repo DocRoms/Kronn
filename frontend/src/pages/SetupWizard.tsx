@@ -5,7 +5,7 @@ import { useT } from '../lib/I18nContext';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { localizedRefusal } from '../lib/userError';
 import {
-  Cpu, FolderSearch, Scan, ChevronRight, Check, Download, Loader2, RefreshCw,
+  Cpu, FolderSearch, Scan, ChevronRight, Check, ClipboardList, Download, Loader2, RefreshCw,
   GitBranch, FolderOpen, Eye, Copy, ShieldAlert,
 } from 'lucide-react';
 import { KronnMark } from '../components/KronnMark';
@@ -38,7 +38,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
     { id: 'agents', label: t('setup.step.agents'), icon: Cpu },
     { id: 'access', label: t('setup.step.access'), icon: ShieldAlert },
     { id: 'repos', label: t('setup.step.repos'), icon: FolderSearch },
-    { id: 'done', label: t('setup.step.done'), icon: Check },
+    { id: 'done', label: t('setup.step.done'), icon: ClipboardList },
   ] as const;
   const [step, setStep] = useState(0);
   const [agents, setAgents] = useState<AgentDetection[]>(initialStatus?.agents_detected ?? []);
@@ -68,6 +68,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
   // KT-2337 — the agents this machine has first; the ones to install after, under their own heading.
   const orderedAgents = (['ready', 'finish', 'install'] as const)
     .flatMap(state => agents.filter(agent => agentSetupStage(agent) === state));
+  const visibleRepos = repos.filter(r => !r.hidden);
+  const hiddenRepos = repos.filter(r => r.hidden);
+  const displayRepos = showHidden ? repos : visibleRepos;
   const accessAgents = agents.filter(a =>
     (a.installed || a.runtime_available) && a.enabled && supportsAccessLevel(a.agent_type));
   const nativeAgents = accessAgents.filter(a => isNativeAgent(a.agent_type));
@@ -149,19 +152,20 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
     setScanning(true);
     setError(null);
     try {
-      const saving = extraPaths && extraPaths.length > 0;
+      const saving = extraPaths !== undefined;
       if (saving) {
         await setupApi.setScanPaths({ paths: extraPaths });
       }
       // KT-2331 — the scan of « Détecter les dépôts »: it walks the saved paths,
       // with no time limit that would empty the list.
-      const found = await projectsApi.scan();
+      const found = extraPaths?.length === 0 ? [] : await projectsApi.scan();
       setRepos(found);
       if (saving) setExplored(extraPaths);
       if (found.length === 0 && !showManualPath) {
         setShowManualPath(true);
       }
     } catch (e) {
+      setRepos([]);
       setError(e instanceof Error ? e.message : t('setup.scanFailed'));
     } finally {
       setScanning(false);
@@ -173,12 +177,18 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
   };
 
   const handleAddPath = () => {
-    if (newPath) {
+    if (newPath && !scanning) {
       const updated = [...paths, newPath];
       setPaths(updated);
       setNewPath('');
       handleScan(updated);
     }
+  };
+
+  const handleRemovePath = (index: number) => {
+    const remaining = paths.filter((_, j) => j !== index);
+    setPaths(remaining);
+    void handleScan(remaining);
   };
 
   const handlePicked = (chosen: string[]) => {
@@ -198,14 +208,21 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
     setCompleting(true);
     setCompleteError(null);
     try {
-      // Setup keeps the paths the wizard shows.
-      const effectivePaths = paths.length > 0
-        ? paths
-        : initialStatus?.default_scan_path
-          ? [initialStatus.default_scan_path]
-          : [];
-      if (effectivePaths.length > 0) {
-        await setupApi.setScanPaths({ paths: effectivePaths });
+      if (paths.length > 0) {
+        await setupApi.setScanPaths({ paths });
+      }
+      // A retry can follow a partial import, even one whose response was lost.
+      const registered = new Set(completeError && visibleRepos.length > 0
+        ? (await projectsApi.list()).map(project => project.path)
+        : []);
+      for (const repo of visibleRepos) {
+        if (repo.has_project || registered.has(repo.path)) continue;
+        try {
+          await projectsApi.create(repo);
+          registered.add(repo.path);
+        } catch (e) {
+          throw new Error(`${repo.name} — ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+        }
       }
       await setupApi.complete();
     } catch (e) {
@@ -215,14 +232,6 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
       completingRef.current = false;
       return;
     }
-    for (const repo of repos.filter(r => !r.hidden)) {
-      try {
-        await projectsApi.create(repo);
-      } catch {
-        // Skip repos that fail
-      }
-    }
-    completingRef.current = false;
     onComplete();
   };
 
@@ -467,11 +476,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
           )}
 
           {/* ── STEP 2: Repos ── */}
-          {step === 2 && (() => {
-            const visibleRepos = repos.filter(r => !r.hidden);
-            const hiddenRepos = repos.filter(r => r.hidden);
-            const displayRepos = showHidden ? repos : visibleRepos;
-            return (
+          {step === 2 && (
             <div>
               <div className="flex-between">
                 <h2 className="setup-h2">{t('setup.detectedRepos')}</h2>
@@ -549,10 +554,10 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                       onChange={(e) => setNewPath(e.target.value)}
                       onKeyDown={(e) => { if (e.key === 'Enter') handleAddPath(); }}
                     />
-                    <button className="btn btn-secondary" onClick={() => setPicking(true)}>
+                    <button className="btn btn-secondary" disabled={scanning} onClick={() => setPicking(true)}>
                       <FolderOpen size={14} /> {t('setup.browse')}
                     </button>
-                    <button className="btn btn-secondary" onClick={handleAddPath}>
+                    <button className="btn btn-secondary" disabled={scanning} onClick={handleAddPath}>
                       <Scan size={14} /> {t('setup.scan')}
                     </button>
                   </div>
@@ -561,7 +566,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                       {paths.map((p, i) => (
                         <div key={i} className="setup-path-row">
                           <code className="code">{p}</code>
-                          <button className="btn btn-ghost btn-icon" onClick={() => setPaths(paths.filter((_, j) => j !== i))}>&times;</button>
+                          <button className="btn btn-ghost btn-icon" disabled={scanning} onClick={() => handleRemovePath(i)}>&times;</button>
                         </div>
                       ))}
                     </div>
@@ -577,14 +582,13 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 />
               )}
 
-              <Button variant="primary" size="lg" className="setup-btn-primary" onClick={() => setStep(3)}>
+              <Button variant="primary" size="lg" className="setup-btn-primary" disabled={scanning} onClick={() => setStep(3)}>
                 {visibleRepos.length > 0
                   ? <>{t('setup.continue')} <ChevronRight size={16} /></>
                   : <>{t('setup.skip')} <ChevronRight size={16} /></>}
               </Button>
             </div>
-            );
-          })()}
+          )}
 
           {/* ── STEP 3: Done ── */}
           {step === 3 && (
@@ -601,15 +605,17 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 </>
               ) : (
                 <>
-                  <div className="setup-done-icon">&#x2713;</div>
                   <h2 className="setup-h2">{t('setup.configDone')}</h2>
                   <p className="setup-desc">
-                    {t('setup.summary', tp('setup.summaryAgents', installedCount), tp('setup.summaryRepos', repos.length))}
+                    {t('setup.summary', tp('setup.summaryAgents', installedCount), tp('setup.summaryRepos', visibleRepos.length))}
                   </p>
                   {completeError && (
                     <div className="setup-error" role="alert" data-testid="setup-complete-error">
                       {t('setup.completeFailed', completeError)}
                     </div>
+                  )}
+                  {completeError && (
+                    <Button variant="neutral" onClick={() => setStep(2)}>{t('setup.back')}</Button>
                   )}
                   <Button variant="primary" size="lg" className="setup-btn-primary" onClick={handleComplete}>
                     {completeError ? t('setup.retry') : t('setup.goToDashboard')} <ChevronRight size={16} />
