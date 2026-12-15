@@ -26,7 +26,7 @@ pub(super) fn declarations() -> Vec<Value> {
     let mut add_dataset = dataset.clone();
     add_dataset["page_id"] = selector.clone();
     [
-        ("page_list", "List shared Artifacts (id, title, slug, project, data revision and timestamps). Reuse an existing destination before authoring PublishPageData.", json!({}), json!([])),
+        ("page_list", "List shared Artifacts (id, title, slug, project, data revision and timestamps). For a complex brief, offer one summary Artifact. Check project and purpose with page_get. Write only with permission. Reuse a matching destination for PublishPageData.", json!({}), json!([])),
         ("page_get", "Read a shared Artifact by id or slug: current HTML revision, datasets, retained points, workflow and discussion links. Read before editing.", json!({"page_id":selector}), json!(["page_id"])),
         ("page_create", "Create a sandboxed Artifact and its first immutable HTML revision. Call page_list first; use the returned id in PublishPageData. Read tool_manual for data and action buttons.", json!({
             "title":{"type":"string","description":"Title, 1-200 chars."},
@@ -34,7 +34,7 @@ pub(super) fn declarations() -> Vec<Value> {
             "project_id":{"type":"string","description":"Optional project binding; otherwise inherits the current scope."},
             "discussion_id":{"type":"string","description":"Optional origin discussion; otherwise inherits the current room."},
             "html":{"type":"string","description":"Complete self-contained HTML."},
-            "datasets":{"type":"array","description":"Named PublishPageData contracts; may be empty.","items":{"type":"object","properties":dataset,"required":["name","kind"]}}
+            "datasets":{"type":"array","description":"For a standalone summary always send an empty array []. Declare named datasets only for data updates via PublishPageData.","items":{"type":"object","properties":dataset,"required":["name","kind"]}}
         }), json!(["title","html","datasets"])),
         ("page_update_html", "New immutable HTML revision of an Artifact; keeps datasets and publication history. Read page_get first; send the complete HTML. `slug` renames it. Read tool_manual for action buttons.", json!({"page_id":selector,"html":{"type":"string","description":"Complete HTML document."},"slug":{"type":"string"}}), json!(["page_id"])),
         ("page_add_dataset", "Attach a dataset so PublishPageData can write to it. Idempotent on name+kind; reusing a name with another kind conflicts.", add_dataset, json!(["page_id","name","kind"]))

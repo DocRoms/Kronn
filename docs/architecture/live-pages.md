@@ -1132,7 +1132,7 @@ block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:10265-10300#_PAGE_ACTION_CONTRACT]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:10678#page_update_html]`
-`[src: file: backend/src/skills/workflow-architect.md:392-399#data-kronn-action-state]`
+`[src: file: backend/src/skills/workflow-architect.md:394-401#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
 both the action's result-discussion anchor and the existing Page-to-discussion

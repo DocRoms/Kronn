@@ -7910,6 +7910,9 @@ class LivePageToolTests(unittest.TestCase):
         })
         instructions = response["result"]["instructions"]
         self.assertIn("Artifacts (shared HTML reports)", instructions)
+        create = next(t for t in self.mod.TOOLS if t["name"] == "page_create")
+        self.assertIn("standalone summary always send an empty array", create["inputSchema"]["properties"]["datasets"]["description"])
+        self.assertIn("For a complex brief, offer one summary Artifact. Check project and purpose with page_get. Write only with permission.", instructions)
         self.assertIn("page_list", instructions)
         self.assertIn("page_add_dataset", instructions)
         self.assertIn("page_delete_dataset", instructions)

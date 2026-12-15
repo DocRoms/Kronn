@@ -2,6 +2,27 @@
 
 This schema says what is POSSIBLE. This doctrine says what is PREFERABLE when several step types can do the same job. `workflow_step_schema` (field `authoring_doctrine`) and the `workflow-architect` guide serve this exact text; read it before composing or editing a workflow.
 
+### Human deliverables
+
+Choose the reading experience before choosing steps.
+
+- Give a short answer directly when it settles the question.
+- For a brief, audit, comparison, test report or plan where the reader must connect a recommendation with evidence or several files, **offer one summary Artifact** even if none was requested. Use judgment, without a file count threshold. For a one-off decision use a self-contained HTML document, no cron, no monitoring and no extra Agent to rephrase existing work.
+- For tracking that actually needs fresh data, reuse declared datasets and feed them with `PublishPageData`. Schedule updates only on request.
+
+For a read-only request, no publication, missing tools or missing permission, deliver the usable summary inline. Offer the view without writing. Creation and revision each need permission.
+
+**Order of operations for an authorized view**
+
+1. Always call `page_list` first, even for an apparently new request. If discovery fails, stay inline.
+2. Call `page_get` for candidates to verify the project and purpose. Never repurpose an unrelated page.
+3. For a match, use `page_update_html` only if changed and authorized. Preserve existing sections, datasets and links. Only when no match exists and creation is authorized, use `page_create` with `datasets: []` for a standalone document.
+4. Verify the saved page with `page_get`. Return a short summary and a direct link using its real id (`/pages/<id>`). Keep the sources and useful exports accessible.
+
+Pass a compact handoff to the delivering Agent's `prompt_template` or saved Quick Prompt. Include the project, confirmed permissions and known page id, even when the agent has no history. For example, adapt this to the agreed format.
+
+> Offer one standalone Artifact. Keep source figures unchanged. Separate recommendations from confirmed decisions, dated evidence, assumptions and limits. Keep links to sources and exports. Without explicit permission, deliver inline. When authorized, your first call must be page_list. Check project and purpose with page_get. Update a match, create only if none exists. For a one-off, put all content in the HTML and send datasets: []. Verify with page_get and link /pages/<id>.
+
 ### Decision tree
 
 For each step, take the first line that fits.
@@ -9,7 +30,7 @@ For each step, take the first line that fits.
 1. A fixed list of items used as data → `JsonData`.
 2. One dataset built from several independent sources → `CollectApiData`; saved Quick APIs (`qa_list`) and Quick Execs (`qe_list`) first, inline `quick_exec` only for a one-off.
 3. Selecting, renaming, aggregating or coercing typed JSON → `TransformData`, never an Agent or an Exec.
-4. The result feeds an Artifact → `PublishPageData` (`page_list` first; reuse an Artifact).
+4. The result updates an Artifact dataset → `PublishPageData` (`page_list` first; reuse an Artifact).
 5. Sending something to a webhook URL → `Notify`.
 6. An HTTP call to a service that has a plugin (`mcp_list`) → `ApiCall`; the same call on N items → `BatchApiCall`; several calls forming one dataset → `CollectApiData`. A saved Quick API first (`quick_api_id`). No plugin yet: propose a Custom API plugin to the user before anything else.
 7. Deterministic logic on data already in the run (parse, compare, compute, filter, build, test, git) → `Exec`.
@@ -38,5 +59,5 @@ An Exec that runs `gh api` costs zero tokens, like an ApiCall. Cost does not tel
 ### Size and shape
 
 - A workflow holds 1 to 20 steps, and `on_failure` 0 to 20. There is no ideal count: one step, one responsibility. Past 20, move a coherent chunk into a `SubWorkflow`.
-- The last step is whichever delivers the result: `PublishPageData` for an Artifact pipeline, `Notify` for a webhook, an Agent in FreeText for a human-readable report. Structured output is for handing data to a later step.
+- The last step is whichever delivers the result: `PublishPageData` for an Artifact pipeline, `Notify` for a webhook, an Agent in FreeText for an inline report or the agreed Artifact handoff above. Structured output is for handing data to a later step.
 - Exec accepts `bash -c`, `python3 -c` and `node -e` when the binary is allowlisted: run values travel as later arguments, never inside the code (see Exec). An Exec line you write that takes run values waits for a human's approval; tell the user which steps. Reach for an Agent plus a shell only when the step needs reasoning.

@@ -351,6 +351,11 @@ async fn native_page_family_loads_and_dispatches_all_five_operations() {
     let core = tiered(full.clone());
     let family = declarations_for_family("pages");
     assert_eq!(family, declarations());
+    let list = family
+        .iter()
+        .find(|t| t["function"]["name"] == "page_list")
+        .unwrap();
+    assert!(list["function"]["description"].as_str().unwrap().contains("For a complex brief, offer one summary Artifact. Check project and purpose with page_get. Write only with permission."));
     for tool in &family {
         let name = &tool["function"]["name"];
         assert!(full.iter().any(|t| &t["function"]["name"] == name));

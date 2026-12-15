@@ -1118,6 +1118,12 @@ which returns its role and table of contents; `section` returns one section
 (`backend/src/core/skill_guide.rs`, route `GET /api/skills/{id}/guide`). Tool
 descriptions stay short and point at it.
 
+For a decision brief, read the **Human deliverables** section. Pass the
+chosen format and permissions to the delivering step or Quick Prompt.
+A standalone summary can use an Artifact with an empty dataset list.
+Keep a read-only summary in the reply. A data-backed view can reuse
+existing datasets through `PublishPageData`.
+
 The short design doctrine (decision tree, equal-cost rules, ApiCall limits;
 KT-1216) is one file, `backend/src/workflows/authoring_doctrine.md`, with two
 doors that cannot drift because both read it: the `authoring_doctrine` field of
