@@ -367,6 +367,14 @@ button.activity-row-link:hover .activity-row-name {
   border-left: 3px solid var(--kr-warning-amber);
 }
 
+.notif-row[data-build="active"] {
+  border-left-color: var(--kr-accent);
+}
+
+.notif-row[data-build="ready"] {
+  border-left-color: var(--kr-success);
+}
+
 .notif-row:last-child {
   border-bottom: none;
 }

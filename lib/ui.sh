@@ -520,3 +520,19 @@ open_url() {
     "$cmd" "$url" >/dev/null 2>&1 &
     return 0
 }
+
+# The native launcher passes the same per-session failure path to Vite and
+# the supervisor. Publish only a phase, separately from fatal exit codes.
+# Atomic replacement lets a tab joining mid-build read a complete value.
+dev_backend_build_phase() {
+    local file="${KRONN_DEV_BACKEND_FAILURE_FILE:-}" dir="${KRONN_DEV_BACKEND_STATE_DIR:-}"
+    [[ -n "$file" && -n "$dir" ]] || return 0
+    if [[ "$1" == idle ]]; then
+        rm -f "$file.build" || true
+    else
+        local tmp="$dir/phase-$$"
+        if printf '%s\n' "$1" >"$tmp"; then
+            mv -f "$tmp" "$file.build" || true
+        fi
+    fi
+}

@@ -1,6 +1,7 @@
 /// <reference types="vitest" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { nativeBuildPlugin } from './vite-native-build.ts';
 import { framePolicyPlugin } from './vite-frame-policy.ts';
 import { Agent as HttpAgent } from 'node:http';
 import { Agent as HttpsAgent } from 'node:https';
@@ -15,7 +16,7 @@ const backendAgent = new URL(backendTarget).protocol === 'https:'
 export default defineConfig({
   // A task worker's node_modules is a read-only link: its lane gives a writable cache.
   ...(process.env.VITE_CACHE_DIR ? { cacheDir: process.env.VITE_CACHE_DIR } : {}),
-  plugins: [react(), framePolicyPlugin(backendTarget)],
+  plugins: [react(), framePolicyPlugin(backendTarget), nativeBuildPlugin()],
   worker: {
     format: 'es',
   },

@@ -50,6 +50,7 @@ export type NoticeKind =
   | 'credentials_unavailable'
   | 'config_set_aside'
   | 'token_refused'
+  | 'native_build'
   | 'update_available'
   | 'reset_error';
 

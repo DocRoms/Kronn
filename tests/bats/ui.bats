@@ -838,6 +838,7 @@ EOF
 
     run env \
         PATH="$fake_bin:$PATH" \
+        KRONN_DEV_BACKEND_FAILURE_FILE="$BATS_TEST_TMPDIR/startup" \
         KRONN_DEV_BACKEND_DIR="$fake_backend_dir" \
         KRONN_DEV_BACKEND_BINARY="$fake_backend" \
         KRONN_DEV_BACKEND_HEALTH_URL="http://test.invalid/health" \
@@ -860,11 +861,12 @@ EOF
             }
             trap cleanup_fixture EXIT
             for _ in $(seq 1 400); do
-                [[ -s "$2" ]] && break
+                [[ -s "$2" && -s "$KRONN_DEV_BACKEND_FAILURE_FILE.build" ]] && break
                 sleep 0.025
             done
             [[ -s "$2" ]]
             [[ ! -e "$3" ]]
+            grep -qx building "$KRONN_DEV_BACKEND_FAILURE_FILE.build"
             kill -0 "$supervisor"
             printf "continue\n" >&4
             for _ in $(seq 1 400); do
@@ -872,6 +874,11 @@ EOF
                 sleep 0.025
             done
             [[ -e "$3" ]]
+            for _ in $(seq 1 80); do
+                [[ ! -e "$KRONN_DEV_BACKEND_FAILURE_FILE.build" ]] && break
+                sleep 0.025
+            done
+            [[ ! -e "$KRONN_DEV_BACKEND_FAILURE_FILE.build" ]]
         ' _ "$PROJECT_ROOT/scripts/dev-backend-supervisor.sh" "$starts" "$cargo_done" "$cargo_release"
 
     assert_success
@@ -910,6 +917,7 @@ EOF
 
     run env \
         PATH="$fake_bin:$PATH" \
+        KRONN_DEV_BACKEND_FAILURE_FILE="$BATS_TEST_TMPDIR/startup" \
         KRONN_DEV_BACKEND_DIR="$fake_backend_dir" \
         KRONN_DEV_BACKEND_BINARY="$fake_backend" \
         KRONN_DEV_BACKEND_TARGET_DIR="$BATS_TEST_TMPDIR/target with spaces" \
@@ -933,6 +941,8 @@ EOF
             grep -q "keeping the last successful backend online" "$2"
             [[ -s "$3" ]]
             [[ ! -e "$4" ]]
+            [[ ! -e "$KRONN_DEV_BACKEND_FAILURE_FILE" ]]
+            grep -qx blocked "$KRONN_DEV_BACKEND_FAILURE_FILE.build"
             kill -0 "$supervisor"
         ' _ "$PROJECT_ROOT/scripts/dev-backend-supervisor.sh" "$BATS_TEST_TMPDIR/supervisor.log" "$starts" "$cargo_marker"
 

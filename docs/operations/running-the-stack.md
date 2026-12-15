@@ -15,6 +15,13 @@ stack, not to start a task. Content verbatim.
 - Logs: `./kronn logs` or `make logs`.
 - Dev backend only: `make dev-backend` (watchexec with auto-reload).
 - Dev frontend only: `make dev-frontend` (Vite dev server on :5173).
+- On native startup, the bell shows a background build while the previous
+  backend serves the UI. An unchanged build clears the notice. A replacement
+  reports a restart and confirms readiness after the health check. If the
+  build fails or the disk guard blocks it, the previous backend keeps serving.
+  The launcher shares a session-specific phase with Vite, so the bell can
+  explain the transition even while the backend is offline.
+  [src: file: scripts/dev-backend-supervisor.sh:140-175#dev_backend_build_phase]
 - Native hot reload waits for the replacement backend with the same policy as
   initial startup: `KRONN_DEV_READY_ATTEMPTS` probes (default 300), separated by
   `KRONN_DEV_READY_INTERVAL` seconds (default 1). Each HTTP probe has a one-second
@@ -23,8 +30,8 @@ stack, not to start a task. Content verbatim.
   supervisor distinguishes a readiness timeout from an actual process exit;
   even exit 0 before readiness is a failed reload. An intentional stop does not
   create a backend-failure marker.
-  [src: file: scripts/dev-backend-supervisor.sh:109-116#backend_ready]
-  [src: file: scripts/dev-backend-supervisor.sh:202-211#readiness_status]
+  [src: file: scripts/dev-backend-supervisor.sh:111-118#backend_ready]
+  [src: file: scripts/dev-backend-supervisor.sh:221-229#readiness_status]
   [src: file: lib/ui.sh:381-400#wait_for_process_http_ready]
   [src: file: backend/src/main.rs:393-399#prepare_plugins_in]
   [src: file: backend/src/main.rs:1035#TcpListener]
