@@ -9,7 +9,7 @@ use axum::{extract::Query, Json};
 use serde::Deserialize;
 
 use crate::core::usage::{self, UsageReport};
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 
 #[derive(Debug, Deserialize)]
 pub struct UsageQuery {
@@ -98,11 +98,18 @@ SELECT day, provider, SUM(cost), COUNT(*) - COUNT(cost)
 pub async fn get_http_usage(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
 ) -> Json<ApiResponse<Vec<HttpUsageDay>>> {
-    match state.db.with_dedicated_read_conn(recorded_http_costs).await {
-        Ok(rows) => Json(ApiResponse::ok(rows)),
+    let result = state.db.with_dedicated_read_conn(recorded_http_costs).await;
+    Json(http_usage_response(result))
+}
+
+fn http_usage_response(
+    result: anyhow::Result<Vec<HttpUsageDay>>,
+) -> ApiResponse<Vec<HttpUsageDay>> {
+    match result {
+        Ok(rows) => ApiResponse::ok(rows),
         Err(error) => {
             tracing::warn!(%error, "could not aggregate HTTP agent costs");
-            Json(ApiResponse::err("HTTP usage unavailable"))
+            ApiResponse::err_coded(ApiErrorCode::Internal, "HTTP usage unavailable")
         }
     }
 }
@@ -110,6 +117,21 @@ pub async fn get_http_usage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_http_usage_is_coded_and_never_looks_like_zero_spend() {
+        let missing_schema = rusqlite::Connection::open_in_memory().unwrap();
+        let reply = http_usage_response(recorded_http_costs(&missing_schema));
+        assert!(!reply.success);
+        assert!(reply.data.is_none());
+        assert_eq!(reply.error_code.as_deref(), Some("internal"));
+        assert_eq!(reply.error.as_deref(), Some("HTTP usage unavailable"));
+
+        let empty = http_usage_response(Ok(Vec::new()));
+        assert!(empty.success);
+        assert!(empty.data.unwrap().is_empty());
+        assert!(empty.error_code.is_none());
+    }
 
     #[test]
     fn http_costs_exclude_cli_and_copies_and_preserve_missing_prices() {

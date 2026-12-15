@@ -1036,7 +1036,7 @@ fn build_tool_catalogue() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "room_scope",
-                "description": "This room's project reach. Without `project`: what it reaches, the pending requests and the requestable projects (by name). With `project`: ask a human for that project. See tool_manual.",
+                "description": "Call without arguments to inspect project access. Request with project, access (code for edits) and reason. Check the result: pending needs human approval, granted_by_trust allows access.",
                 "parameters": {
                     "type": "object",
                     "properties": {

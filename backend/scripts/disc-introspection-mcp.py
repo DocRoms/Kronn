@@ -225,7 +225,7 @@ TOOLS = [
     },
     {
         "name": "room_scope",
-        "description": "Room's project reach; `project` asks a human. See tool_manual.",
+        "description": "Request project access (code for edits). Check status.",
         "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}, "access": {"enum": ["read", "plan", "code"]}, "reason": {"type": "string"}}},
     },
     {

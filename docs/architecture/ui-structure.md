@@ -136,7 +136,7 @@ entry is an arrival like any other.
   when A → B → A never committed B, and Back to the first entry keeps its key.
   `[src: file: frontend/src/main.tsx:53-58#useTransitions]`
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx:37-52#addressed]`
-  `[src: file: frontend/src/routes/DiscussionsRoute.tsx:98#addressToken]`
+  `[src: file: frontend/src/routes/DiscussionsRoute.tsx:101#addressToken]`
   `[src: file: frontend/src/pages/DiscussionsPage.tsx:218-222#addressToken]`
   `[src: file: frontend/src/pages/DiscussionsPage.tsx:2393-2402#addressToken]`
 - **Open in a new tab** — anything that opens a view with an address opens it

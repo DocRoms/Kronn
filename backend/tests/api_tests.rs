@@ -20175,6 +20175,12 @@ async fn mcp_host_sync_router_confines_an_inherited_host_home() {
                 .env(MCP_HOST_ISOLATION_CHILD, "1")
                 .env(MCP_HOST_ISOLATION_MODE, mode)
                 .env(MCP_HOST_SENTINEL, sentinel_root.path())
+                // Exercise actual adapter writes even when the runner disables
+                // host sync. Confine every home lookup to this disposable
+                // child first, including the unisolated control.
+                .env("HOME", sentinel_root.path())
+                .env("USERPROFILE", sentinel_root.path())
+                .env_remove("KRONN_HOST_MCP_SYNC")
                 .env("KRONN_DATA_DIR", data_dir)
                 .env("KRONN_HOST_HOME", sentinel_root.path())
                 .spawn()

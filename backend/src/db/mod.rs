@@ -171,7 +171,10 @@ impl Database {
     pub fn open_in_memory() -> Result<Self> {
         let mut conn = Connection::open_in_memory().context("Failed to open in-memory database")?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+        #[cfg(not(any(test, feature = "test-support")))]
         migrations::run(&conn)?;
+        #[cfg(any(test, feature = "test-support"))]
+        copy_test_schema(&mut conn)?;
         let resource_changes = Arc::new(resource_changes::ResourceChanges::default());
         resource_changes::watch(&mut conn, &resource_changes);
         Ok(Self {
@@ -573,5 +576,82 @@ mod data_dir_permission_tests {
             0o644,
             "files that are not the database are left alone"
         );
+    }
+}
+
+/// KT-2411 — in a shared test process, migrate a pristine database once.
+/// The source never leaves this function. Each test gets a separate SQLite
+/// connection and its own copy of both the schema and the seed rows. Install
+/// change hooks only on that copy, after the backup handle has been dropped.
+#[cfg(any(test, feature = "test-support"))]
+fn copy_test_schema(dest: &mut Connection) -> Result<()> {
+    use rusqlite::backup::{Backup, StepResult};
+
+    static TEMPLATE: Mutex<Option<Connection>> = Mutex::new(None);
+    let mut cached = TEMPLATE
+        .lock()
+        .map_err(|_| anyhow::anyhow!("test schema lock poisoned"))?;
+    let source = match cached.as_ref() {
+        Some(conn) => conn,
+        None => {
+            let conn = Connection::open_in_memory()?;
+            conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+            migrations::run(&conn)?;
+            cached.insert(conn)
+        }
+    };
+    let backup = Backup::new(source, dest)?;
+    anyhow::ensure!(
+        matches!(backup.step(-1)?, StepResult::Done),
+        "incomplete test schema copy"
+    );
+    Ok(())
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod memory_fixture_tests {
+    use super::*;
+
+    #[test]
+    fn copied_schema_matches_a_direct_migration_and_keeps_foreign_keys() -> Result<()> {
+        let fresh = Connection::open_in_memory()?;
+        fresh.execute_batch("PRAGMA foreign_keys=ON;")?;
+        migrations::run(&fresh)?;
+        let schema = |conn: &Connection| -> rusqlite::Result<Vec<String>> {
+            conn.prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        };
+        let db = Database::open_in_memory()?;
+        let copy = db.conn.lock().unwrap();
+        assert_eq!(schema(&copy)?, schema(&fresh)?);
+        assert!(copy.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, bool>(0))?);
+        assert_eq!(
+            copy.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))?,
+            "ok"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parallel_fixtures_share_neither_data_nor_schema_changes() -> Result<()> {
+        let open = || -> Result<()> {
+            let db = Database::open_in_memory()?;
+            let conn = db.conn.lock().unwrap();
+            let migrations: i64 =
+                conn.query_row("SELECT COUNT(*) FROM _migrations", [], |row| row.get(0))?;
+            assert!(migrations > 0);
+            conn.execute_batch(
+                "CREATE TABLE fixture_private (id INTEGER PRIMARY KEY); DELETE FROM _migrations;",
+            )?;
+            Ok(())
+        };
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..4).map(|_| scope.spawn(open)).collect();
+            for thread in threads {
+                thread.join().unwrap()?;
+            }
+            open()
+        })
     }
 }

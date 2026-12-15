@@ -4188,22 +4188,22 @@ fn tools_notice_matches_whether_tools_were_actually_declared() {
         "the anti-hallucination clause is what the old NO-file-access wording protected: {with}"
     );
 
-    // Codex review (2026-08-24): the notice told the model git was
-    // "read-only (no commit, no checkout)" while `git_commit` was declared
-    // on the same request — the exact KT-338 contradiction, in a corner
-    // this test's other assertions did not cover.
+    // KT-338, KT-2400: Full rooms can commit. Restricted rooms should
+    // never create tasks or launch workers to commit a file.
     assert!(
         with.contains("git_commit"),
         "a declared git_commit must be named, or the model will not call it: {with}"
     );
-    assert!(
-        with.contains(
-            "declared \
-         only to a task delivery run"
-        ) || with.contains("Committing (`git_commit`) is declared"),
-        "since KT-2316 only a delivery run is offered git_commit; the `edit` \
-             family no longer brings it: {with}"
-    );
+    // The edit family alone never confers commit rights.
+    assert!(!with.contains("only to a task delivery run"), "{with}");
+    for rule in [
+        "only when declared (Full access room or task delivery)",
+        "report the uncommitted changes",
+        "Never create tasks or launch workers",
+        "use `room_scope` when offered",
+    ] {
+        assert!(with.contains(rule), "missing {rule}: {with}");
+    }
     assert!(
         !with.contains("no commit"),
         "declaring git_commit while the prose still says 'no commit' is the exact \

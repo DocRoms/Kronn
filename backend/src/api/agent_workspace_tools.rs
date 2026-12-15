@@ -392,7 +392,7 @@ impl Refusal {
             ),
             Refusal::ReadOnlyRoot(path) => format!(
                 "refused: `{path}` is in a project opened read-only for you: only a `code` \
-                 grant lets you edit it."
+                 grant lets you edit it. Request it via `room_scope` (project, access=code, reason)."
             ),
             Refusal::SecretFile(path) => format!(
                 "refused: `{path}` holds credentials: it is never read or written through \

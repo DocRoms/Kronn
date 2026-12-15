@@ -1180,8 +1180,9 @@ const RUN_TIME_PROGRAMS_ALLOWED: &[(&str, usize, usize)] = &[
     // on the claude CLI. The Exec step's program may be git, or start it: in a managed
     // worktree the worktrees are verified first and every git it starts carries the lane's
     // switches, its repository the one git finds.
+    // login_status moved from readiness.rs. It probes the selected CLI's account.
+    ("agents/login.rs", 1, 0),
     ("agents/mod.rs", 3, 5),
-    ("agents/readiness.rs", 1, 0),
     ("agents/runner.rs", 3, 3),
     ("api/git_ops.rs", 2, 0),
     // The plugin probe prepares the command and, for a confined launch,

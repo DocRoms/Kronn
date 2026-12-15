@@ -1369,6 +1369,13 @@ async fn lowering_full_access_restores_the_saved_grant_even_for_an_existing_http
                     write.content
                 );
                 assert_eq!(path.exists(), grant == "code");
+                if !write.ok {
+                    let reason = write.content.to_string();
+                    assert!(
+                        reason.contains("room_scope") && reason.contains("access=code"),
+                        "{reason}"
+                    );
+                }
                 let late = exec(
                     agent,
                     "git_commit",

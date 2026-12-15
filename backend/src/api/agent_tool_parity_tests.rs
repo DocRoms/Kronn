@@ -337,6 +337,14 @@ fn room_scope_names_the_same_access_levels_on_both_sides() {
         .map(|level| level.trim().trim_matches('"'))
         .collect();
     assert_eq!(bridge_enum, levels);
+    let guidance = native["function"]["description"].as_str().unwrap();
+    assert!(guidance.contains("granted_by_trust") && guidance.contains("pending"));
+    let bridge = script.split_once("\"name\": \"room_scope\"").unwrap().1;
+    assert!(bridge
+        .split_once("\"inputSchema\"")
+        .unwrap()
+        .0
+        .contains("code for edits"));
 
     // Both manuals carry the same level wording, word for word.
     let bridge_manual = script

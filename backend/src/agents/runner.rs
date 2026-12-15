@@ -3508,8 +3508,8 @@ pub fn gate_http_tools(
 /// Two different truths, and stating the wrong one silently defeats the tool
 /// loop: with tools declared on the request, a prose "you have no tools" makes
 /// the model refuse to call them (observed 2026-08-09 — `tools_declared=5` on
-/// the wire, yet it answered "je ne peux pas exécuter d'outils ici"). File
-/// access is absent either way.
+/// the wire, yet it answered "je ne peux pas exécuter d'outils ici").
+/// Only the tools declared for this turn grant file access.
 pub fn http_agent_tools_notice(has_tools: bool) -> &'static str {
     if has_tools {
         // Keep only rules here; tool descriptions travel in the request catalogue.
@@ -3521,11 +3521,13 @@ pub fn http_agent_tools_notice(has_tools: bool) -> &'static str {
          `git_log` read its repository, and `web_fetch` retrieves an http(s) \
          URL server-side. Changing a file (`write_file`, `edit_file`, \
          `edit_lines`, `insert_after_line`) comes with the `edit` family, which \
-         you load when the task needs it. Committing (`git_commit`) is declared \
-         only to a task delivery run; elsewhere, say what you changed and the \
-         human or a CLI agent commits it. \
-         Every tool carries its own description: read it instead of \
-         assuming what it does or what it needs. Never claim to have read, \
+         you load when needed. Use `git_commit` only when declared (Full access \
+         room or task delivery). If a requested commit is unavailable, \
+         report the uncommitted changes. Never create tasks or launch workers \
+         to get around a missing tool. \
+         For missing project access, use `room_scope` when offered. Request \
+         `code` for edits and check the returned status before acting. \
+         Read each tool's description. Never claim to have read, \
          edited or written a file you did not obtain through those tools, and \
          never guess an edit you have not anchored to what you actually read. \
          Reading another discussion of this project is read-only, and what you \
@@ -3537,10 +3539,8 @@ pub fn http_agent_tools_notice(has_tools: bool) -> &'static str {
          When the answer depends on data you were not given, CALL the matching \
          tool instead of guessing or saying you cannot. And a tool's output is \
          something you RECEIVE, never something you compose: never present, \
-         quote or summarise a result before the call has returned it. Call, \
-         wait, then report what actually came back — a fabricated result that \
-         merely has the right shape is worse than admitting you have not \
-         looked yet."
+         quote or summarise a result before the call has returned it. \
+         Distinguish successful calls from failed attempts in your report."
     } else {
         "=== TOOLS ===\n\nYou have NO executable tools and NO file access in this \
          mode. You cannot read, write or modify ANY file (including docs/). Answer \
