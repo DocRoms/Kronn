@@ -7851,7 +7851,7 @@ pub fn parse_context_length(show_response: &serde_json::Value) -> Option<u64> {
         .and_then(|(_, v)| v.as_u64())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OllamaModelProfile {
     pub context_length: Option<u64>,
     pub storage_format: Option<String>,
@@ -7928,26 +7928,17 @@ async fn provider_image_support(
     }
 }
 
-/// Ask Ollama for the stable metadata Kronn needs while running `model`, with
-/// a process-lifetime cache (one `/api/show` per model per boot).
-/// `None` means transport failure and is deliberately not cached.
+#[path = "runner_ollama_cache.rs"]
+pub(crate) mod ollama_cache;
+
+/// Share verified profiles across runs. A failed probe is retried next time.
 pub async fn ollama_model_profile(base: &str, model: &str) -> Option<OllamaModelProfile> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, OllamaModelProfile>>,
-    > = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    // Key on base+model: switching the Ollama endpoint in config must not
-    // serve the previous server's limits for the rest of the process.
-    let cache_key = format!("{base}|{model}");
-    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&cache_key).cloned()) {
-        return Some(hit);
-    }
-    // Ok(_) = definitive answer from Ollama (cacheable — the profile is static
-    // per model tag). Err = transport failure:
-    // NOT cached. /api/show typically fires at the first Ollama step after
-    // boot, exactly when Ollama may be busy cold-loading a 32b model — one
-    // transient 5s miss must not pin the 8192 fallback (and its silent
-    // truncation) for the whole process lifetime.
+    ollama_cache::profile(base, model)
+        .await
+        .map(|p| p.model.clone())
+}
+
+async fn fetch_ollama_profile(base: &str, model: &str) -> Option<OllamaModelProfile> {
     // KT-382 — bounded retry. The probe fires at the first Ollama step after
     // boot, which is exactly when Ollama may be cold-loading a 27b model and
     // blowing past 5s. A single miss used to hand the whole call the 8192
@@ -7981,12 +7972,7 @@ pub async fn ollama_model_profile(base: &str, model: &str) -> Option<OllamaModel
         }
     }
     match fetched {
-        Ok(profile) => {
-            if let Ok(mut c) = cache.lock() {
-                c.insert(cache_key, profile.clone());
-            }
-            Some(profile)
-        }
+        Ok(profile) => Some(profile),
         Err(()) => {
             tracing::warn!(
                 "Ollama /api/show failed for {model} — portable ctx fallback for this call only (will retry next step)"
@@ -8034,54 +8020,7 @@ pub async fn ollama_missing_model_error(base: &str, model: &str) -> Option<Strin
 /// What each pulled model weighs, from `/api/tags`, cached per endpoint. The
 /// window a machine can hold depends on it, and `/api/show` does not carry it.
 pub async fn ollama_model_size_bytes(base: &str, model: &str) -> Option<u64> {
-    type SizeCache = std::sync::Mutex<std::collections::HashMap<String, HashMap<String, u64>>>;
-    use std::collections::HashMap;
-    static CACHE: std::sync::OnceLock<SizeCache> = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache
-        .lock()
-        .ok()
-        .and_then(|c| c.get(base).and_then(|sizes| sizes.get(model)).copied())
-    {
-        return Some(hit);
-    }
-    let fetched = async {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-            .map_err(|_| ())?;
-        let body = client
-            .get(format!("{}/api/tags", base.trim_end_matches('/')))
-            .send()
-            .await
-            .map_err(|_| ())?
-            .error_for_status()
-            .map_err(|_| ())?
-            .json::<serde_json::Value>()
-            .await
-            .map_err(|_| ())?;
-        Ok::<_, ()>(
-            body["models"]
-                .as_array()
-                .map(|models| {
-                    models
-                        .iter()
-                        .filter_map(|entry| {
-                            Some((entry["name"].as_str()?.to_string(), entry["size"].as_u64()?))
-                        })
-                        .collect::<HashMap<String, u64>>()
-                })
-                .unwrap_or_default(),
-        )
-    }
-    .await;
-    // A transport failure is not an answer: no guess, and nothing cached.
-    let Ok(sizes) = fetched else { return None };
-    let found = sizes.get(model).copied();
-    if let Ok(mut c) = cache.lock() {
-        c.insert(base.to_string(), sizes);
-    }
-    found
+    ollama_cache::size(base, model).await
 }
 
 /// The Ollama server's own `(major, minor)`, cached per endpoint. Used to scope
@@ -8184,13 +8123,23 @@ pub fn fit_ollama_num_ctx(body: &mut serde_json::Value, ctx_cap: u64) {
 /// shadow's `max_tokens`): a tool-free request then sizes both the window and
 /// `num_predict` on it, so the answer it asks for fits (KT-2289).
 pub fn fit_ollama_num_ctx_for(body: &mut serde_json::Value, ctx_cap: u64, requested: Option<u64>) {
+    fit_ollama_window(body, ctx_cap, requested, Default::default());
+}
+
+fn fit_ollama_window(
+    body: &mut serde_json::Value,
+    ctx_cap: u64,
+    requested: Option<u64>,
+    margin: ollama_cache::Margin,
+) -> u64 {
     let messages = super::vision::messages_wire_len(body);
     let tools = reachable_tools_bytes(body);
     let ceiling = ctx_cap.max(OLLAMA_NUM_CTX_FLOOR);
     let tool_free = body["tools"].as_array().is_none_or(Vec::is_empty);
     // The prose ratio left too little room for both measured shadows (KT-2289).
+    let baseline = (messages as u64).div_ceil(HISTORY_BYTES_PER_TOKEN);
     let (prompt, reply) = if tool_free {
-        let prompt = (messages as u64).div_ceil(HISTORY_BYTES_PER_TOKEN);
+        let prompt = margin.reserve(baseline, ceiling);
         let reply = requested.unwrap_or_else(|| tool_free_reply_reserve(ceiling, prompt));
         (prompt, reply)
     } else {
@@ -8217,6 +8166,7 @@ pub fn fit_ollama_num_ctx_for(body: &mut serde_json::Value, ctx_cap: u64, reques
     if let Some(num_predict) = num_predict {
         body["options"]["num_predict"] = serde_json::json!(num_predict);
     }
+    baseline
 }
 
 /// How many tokens one turn may generate, or `None` when the operator lifted
@@ -10685,6 +10635,7 @@ pub async fn start_ollama_http_with_idle(
     // A throttled local model must say so where the run is read, not only in a
     // log file nobody has open. Collected here so the Ollama arm can set it.
     let mut ctx_notice: Option<String> = None;
+    let mut local_profile = None;
     let (base, body, ctx_cap, model_trained_context, model_storage_format, ctx_cap_origin) =
         if is_openai_wire_agent(agent_type) {
             let base = match agent_type {
@@ -10721,7 +10672,8 @@ pub async fn start_ollama_http_with_idle(
             // /api/show, cached), clamped to a RAM-safe ceiling. Zero configuration:
             // a user who pulled qwen3:32b gets its real window instead of a silent 8K
             // truncation. Env override still wins for experts.
-            let model_profile = ollama_model_profile(&base, model).await;
+            local_profile = ollama_cache::profile(&base, model).await;
+            let model_profile = local_profile.as_ref().map(|p| p.model.clone());
             if model_profile.is_none() {
                 if let Some(missing) = ollama_missing_model_error(&base, model).await {
                     return Err(missing);
@@ -10948,9 +10900,22 @@ pub async fn start_ollama_http_with_idle(
     }
     // A tool-free Ollama request sizes its window on the asked budget itself.
     let sized_by_window = !is_openai_wire && tools_declared == 0;
-    if !is_openai_wire {
-        fit_ollama_num_ctx_for(&mut body, ctx_cap, max_tokens.filter(|_| sized_by_window));
-    }
+    let calibration = local_profile
+        .filter(|_| sized_by_window && format.is_none() && prepared_images.sent.is_empty());
+    let baseline = if is_openai_wire {
+        0
+    } else {
+        let margin = match &calibration {
+            Some(profile) => profile.margin().await,
+            None => Default::default(),
+        };
+        fit_ollama_window(
+            &mut body,
+            ctx_cap,
+            max_tokens.filter(|_| sized_by_window),
+            margin,
+        )
+    };
     // Read discussion grants once; bounded workers cannot request them.
     let ceiling_allowance = match executor.as_ref() {
         Some(exec) if tool_run_mode == crate::agents::tools::ToolRunMode::General => {
@@ -11510,6 +11475,12 @@ pub async fn start_ollama_http_with_idle(
             let stripped_text_calls = thinking_filter.stripped_text_calls();
 
             let calls = pending_tools.finish();
+            if got_done && !got_error && current_http_turn == 1 {
+                if let Some(profile) = &calibration {
+                    let window = body["options"]["num_ctx"].as_u64().unwrap_or(0);
+                    profile.observe(baseline, tally.prompt, window).await;
+                }
+            }
             // A provider that reports no usage is charged its estimated prompt.
             step_input_tokens = step_input_tokens.saturating_add(if tally.prompt > 0 {
                 tally.prompt

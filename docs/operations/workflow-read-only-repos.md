@@ -52,8 +52,8 @@ container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:6079-6082#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5391-5393#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3702-3712#apply]
-[src: file: backend/src/agents/runner.rs:16125-16134#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16395-16399#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:16096-16105#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16366-16370#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:573-593#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -61,8 +61,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:15949-15968#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16138-16150#is_codex]
+[src: file: backend/src/agents/runner.rs:15920-15939#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16109-16121#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even

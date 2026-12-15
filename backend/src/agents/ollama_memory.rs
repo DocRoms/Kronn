@@ -77,7 +77,7 @@ impl KvCacheType {
 }
 
 /// What one token of context adds to the cache, as a count of values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KvShape {
     /// Keys and values stored for one token, summed over every layer whose cache
     /// grows with the context. Layers with a constant state (linear attention)

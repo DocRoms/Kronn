@@ -762,6 +762,7 @@ pub async fn refresh_ollama_catalog_at(
     let target = db::agent_runtime_target_id(&AgentType::Ollama);
     match &outcome {
         Ok(tags) => {
+            crate::agents::runner::ollama_cache::refresh(base_url, tags).await;
             let known = ollama_capabilities(database, &target, base_url, tags).await;
             let models = ollama_discovery::discovered_models(tags, &known);
             let reconcile_target = target.clone();

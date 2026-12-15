@@ -480,7 +480,7 @@ saved, the disclosure explicitly says the reason was not recorded.
 `[src: file: frontend/src/components/ToolCallsGroup.tsx:79-126#ToolHistory]`
 `[src: file: backend/src/agents/tool_trace.rs:41-64#ToolCallTimer]`
 `[src: file: backend/src/api/discussions/streaming.rs:7495-7522#saved_tool_call]`
-`[src: file: backend/src/agents/runner.rs:9550-9560#http_tool_duration]`
+`[src: file: backend/src/agents/runner.rs:9500-9510#http_tool_duration]`
 `[src: file: frontend/src/components/ActivityToggle.tsx:6-21#ActivityToggle]`
 `[src: file: frontend/src/components/MessageVariants.tsx:130-185#logsInDetails]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1765-1767#ToolCallsGroup]`

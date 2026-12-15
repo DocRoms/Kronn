@@ -303,9 +303,9 @@ call. Its command-builder branch is a non-inference `echo` sentinel,
 like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3668-3673#is_http_chat_agent]
-[src: file: backend/src/agents/runner.rs:10638-10659#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:15165-15178#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:15500-15505#Ollama]
+[src: file: backend/src/agents/runner.rs:10588-10609#start_ollama_http_with_idle]
+[src: file: backend/src/agents/runner.rs:15136-15149#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:15471-15476#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -342,7 +342,7 @@ launch (`crud.rs` stamps `discussions.model` from the QP).
 
 ## "Stable output", NOT bit-exact determinism
 
-`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9263-9323#build_ollama_chat_body] sends
+`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9213-9273#build_ollama_chat_body] sends
 `temperature:0, top_k:1, seed:42` as INTERNAL constants (no per-step knob).
 On Apple Metal the float reduction order isn't guaranteed, so two logits within
 epsilon can flip the argmax (more so under Q4 quant) → output is *greedy-stable*,
@@ -377,10 +377,22 @@ tool-free prompt: Kronn may request less. A run that declares tools requests the
 ceiling up front because tool results grow the conversation after model load.
 For a tool-free step or shadow, Kronn estimates the prompt at three bytes
 per token from the serialized messages, counting each image at a fixed cost.
+Kronn can reserve more space when Ollama reports a higher input count for a
+successful plain-text turn. The margin increases immediately and falls in
+five-percentage-point increments. It cannot more than double the base
+estimate. Images, structured outputs, tools and missing or near-limit counts
+do not teach the next turn. No extra inference is needed.
 The answer gets the remaining space, up to 32,768 tokens by default. A step
 or shadow can set its own `max_tokens`. The estimate varies in accuracy by
 model and language. Ollama reports the measured input as `prompt_eval_count`.
-[src: file: backend/src/agents/runner.rs:8186-8220#fit_ollama_num_ctx_for]
+[src: file: backend/src/agents/runner.rs:8125-8170#fit_ollama_num_ctx_for]
+Kronn reuses the parsed model profile and a numerical input-cost ratio in
+`ollama-cache/` under its data directory. The cache file name hashes the
+endpoint, model tag and installed digest. It contains no prompts, responses
+or endpoint URL. Without a digest the cache stays in memory. Refreshing
+the installed catalogue checks for new digests. Otherwise the next use
+after five minutes refreshes the listing. A changed digest starts fresh,
+and an unreadable cache falls back to asking Ollama for the model profile.
 The dedicated `kronn::ollama` event records the requested `num_ctx`, trained
 window and resolution origin. The portable fallback is also announced in the
 run output; it must never look like a fact about the model.
@@ -673,8 +685,8 @@ policy is unchanged: `Fail` rejects output that remains invalid, while
 `Continue` may keep invalid raw output. Prompt-based output is not a guarantee
 of schema compliance. Repeated launches, including a repair launch, negotiate
 the capability independently; no persistent capability cache is written.
-`[src: file: backend/src/agents/runner.rs:10349-10383#rejects_structured_output]`
-`[src: file: backend/src/agents/runner.rs:11105-11143#format_fallback_notice]`
+`[src: file: backend/src/agents/runner.rs:10299-10333#rejects_structured_output]`
+`[src: file: backend/src/agents/runner.rs:11070-11108#format_fallback_notice]`
 `[src: file: backend/src/workflows/steps.rs:1271-1294#ollama_envelope_format]`
 
 **Quality escalation** (`steps.rs::escalation_step`): if a LOCAL (Ollama)
@@ -844,7 +856,7 @@ where Ollama runs. [src: file: backend/src/api/ollama_health.rs:35-57#fetch_serv
    9428 of 9500 prompt tokens on a second turn). Older MLX servers lack
    prompt-prefix reuse (ollama/ollama#17829), which is not what a suggestion
    should steer a user to.
-   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8133-8137#mlx_prefix_cache_reused]
+   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8072-8076#mlx_prefix_cache_reused]
 
 When it is, the `-mlx` builds are listed first with an "Optimized for Mac" mark,
 then the portable list. Everywhere else the list is exactly the portable one.
