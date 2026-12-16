@@ -858,6 +858,29 @@ async fn a_step_without_a_merge_has_no_merge_block() {
     assert_eq!(summary["executions"][0]["key"], "main");
 }
 
+/// The condense pass spends what is left of the step's `max_duration_secs`:
+/// once a slow shadow has used it up, the condense pass never starts and the
+/// main review stands, the merge reported failed on the step's ceiling.
+#[tokio::test]
+async fn a_condense_pass_past_the_steps_max_duration_leaves_the_main_output() {
+    let mut fx = merged_fixture("proj-merge-cut", faithful_condense()).await;
+    let mut slow = scripted(LOCAL_REVIEW);
+    slow.delay = Some(std::time::Duration::from_millis(2_000));
+    fx.model_for(AgentType::Codex, slow);
+    let mut wf = merged_workflow(&fx, Some(merge()));
+    wf.steps[1].max_duration_secs = Some(1);
+    let run = fx.run(&wf, "run-merge-cut").await;
+    assert_eq!(result_of(&run, "review").output, MAIN_REVIEW);
+    assert!(condense_prompts(&fx).is_empty(), "the condense pass ran");
+    let report = comparison(&fx, "run-merge-cut")
+        .await
+        .merge
+        .expect("the merge is reported");
+    assert_eq!(report.status, MergeStatus::Failed, "{report:?}");
+    let note = report.note.clone().unwrap_or_default();
+    assert!(note.contains("Maximum duration exceeded (1s)"), "{note}");
+}
+
 /// KT-2197 — a shadow still answering when its step ends: a later step that
 /// publishes the step's shadows reads it ended, never frozen `running`.
 #[tokio::test]

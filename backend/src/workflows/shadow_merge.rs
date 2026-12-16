@@ -1180,6 +1180,7 @@ async fn save(
 /// condense pass replaces the step's output (and the decision its signals
 /// made); otherwise `outcome` is left exactly as the main execution produced it.
 /// `step` is the step as it ran, `input` what the main step received.
+#[allow(clippy::too_many_arguments)]
 pub async fn merge_step(
     state: &AppState,
     workflow: &Workflow,
@@ -1188,6 +1189,9 @@ pub async fn merge_step(
     index: usize,
     input: &ShadowInput,
     outcome: &mut StepOutcome,
+    // The step's maximum duration: the condense pass spends what is left of
+    // it, never a fresh one, and a cut leaves the main output standing.
+    deadline: Option<super::steps::StepDeadline>,
 ) {
     let Some(merge) = step.shadow_merge.as_ref().filter(|merge| merge.enabled) else {
         return;
@@ -1299,7 +1303,7 @@ pub async fn merge_step(
     .await;
     let answered = tokio::time::timeout(
         Duration::from_secs(limit),
-        super::steps::execute_step(
+        super::steps::execute_step_until(
             &condense,
             &input.project_path,
             input.project_id.as_deref(),
@@ -1319,6 +1323,7 @@ pub async fn merge_step(
             Some(&state.db),
             None,
             Some(&run.id),
+            deadline,
         ),
     )
     .await;

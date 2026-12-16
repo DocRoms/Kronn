@@ -317,6 +317,7 @@ pub fn blank_step(name: &str, kind: StepType, agent: AgentType) -> WorkflowStep 
         on_result: vec![],
         on_timeout: None,
         stall_timeout_secs: None,
+        max_duration_secs: None,
         retry: None,
         delay_after_secs: None,
         skill_ids: vec![],
