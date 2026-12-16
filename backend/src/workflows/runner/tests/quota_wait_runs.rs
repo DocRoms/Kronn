@@ -793,3 +793,23 @@ async fn a_quota_resume_runs_the_quick_prompt_revision_the_run_pinned() {
     assert!(last.contains("APPROVED-TEXT"), "{last}");
     assert!(prompts.iter().all(|p| !p.contains("INJECTED-TEXT")));
 }
+
+/// KT-2263 — the old fixed refusal landed inside the first backoff window.
+/// Keep testing that boundary even though the live fixture now resets later.
+#[test]
+fn the_paris_reset_one_minute_away_obeys_the_five_minute_backoff() {
+    use crate::workflows::quota_wait::{classify, plan_wait};
+    use chrono::{Duration, TimeZone};
+
+    let reset = Utc.with_ymd_and_hms(2026, 1, 14, 20, 40, 0).unwrap();
+    let refusal = "[Agent provider error] You've hit your session limit · resets 9:40pm (Europe/Paris) (HTTP 429; terminal_reason=api_error)";
+    for (now, expected) in [
+        (reset - Duration::minutes(1), reset),
+        (reset + Duration::seconds(1), reset + Duration::seconds(2)),
+    ] {
+        let classified = classify(refusal, now).expect("a quota refusal");
+        assert_eq!(classified.reset_at, Some(expected));
+        let wait = plan_wait(&mut Default::default(), "analyse", classified, now);
+        assert_eq!(wait.wake_at, Some(now + Duration::minutes(5)));
+    }
+}
