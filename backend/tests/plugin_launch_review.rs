@@ -312,8 +312,8 @@ async fn a_created_launch_nobody_approved_never_reads_the_shared_stores() {
         return;
     }
     if let Err(reason) = kronn::core::trust_sandbox::host_sandbox() {
-        eprintln!("skipped: no sandbox can be applied here ({reason})");
-        return;
+        let missing = format!("no sandbox can be applied here ({reason})");
+        return kronn::core::cmd::skip_without_real_sandbox(&missing);
     }
     let h = harness(HostSyncMode::None).await;
     kronn::core::child_env::set_var("KRONN_HOST_MCP_SYNC", "0");

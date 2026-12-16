@@ -1332,8 +1332,8 @@ mod tests {
     #[serial_test::serial]
     async fn a_level_approved_inline_source_cannot_read_the_encryption_key() {
         if let Err(reason) = crate::core::task_worker_sandbox::Mechanism::usable_on_host() {
-            eprintln!("skipped: no sandbox can be applied here ({reason})");
-            return;
+            let missing = format!("no sandbox can be applied here ({reason})");
+            return crate::core::cmd::skip_without_real_sandbox(&missing);
         }
         let data = tempfile::tempdir().unwrap();
         let key = data.path().join("encryption_key");

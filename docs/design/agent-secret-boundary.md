@@ -1087,9 +1087,9 @@ Tests: `backend/tests/quick_exec_agent_activation.rs` (production router),
 `backend/src/api/trust_gate_tests.rs` (Trusted with and without a sandbox, the
 grant transaction, the stale-read refusal, a human's form save of a level's
 line) and `backend/src/workflows/exec_step_trust_tests.rs` (the spawn refusal
-without a sandbox). The real-sandbox key read
-(`KRONN_TEST_REAL_SANDBOX=1`) runs on macOS only: the Ubuntu CI does not
-install `bwrap`.
+without a sandbox). The real-sandbox key read runs under
+`KRONN_TEST_REAL_SANDBOX=1`: the Ubuntu CI installs `bwrap`, and a real-sandbox
+test that cannot apply it fails there instead of skipping (KT-2274).
 
 ### 4.7 Transparency in the UI
 

@@ -111,11 +111,13 @@ pub fn sandbox_can_be_applied(mechanism: Mechanism) -> bool {
 }
 
 /// The mechanism of this host when the OS sandbox can actually be applied
-/// from this process; `None` (the test self-skips) otherwise.
+/// from this process; `None` (the test self-skips, or fails under
+/// `KRONN_TEST_REAL_SANDBOX=1`) otherwise.
 pub fn live_mechanism() -> Option<Mechanism> {
     let mechanism = Mechanism::of_host().filter(|m| sandbox_can_be_applied(*m));
     if mechanism.is_none() {
-        eprintln!("skipped: the OS sandbox cannot be applied from this process");
+        let missing = "the OS sandbox cannot be applied from this process";
+        crate::core::cmd::skip_without_real_sandbox(missing);
     }
     mechanism
 }

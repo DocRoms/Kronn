@@ -793,8 +793,8 @@ async fn a_probe_runs_a_rewritten_launch_under_the_vault_sandbox() {
         return;
     }
     if let Err(reason) = kronn::core::trust_sandbox::host_sandbox() {
-        eprintln!("skipped: no sandbox can be applied here ({reason})");
-        return;
+        let missing = format!("no sandbox can be applied here ({reason})");
+        return kronn::core::cmd::skip_without_real_sandbox(&missing);
     }
     let harness = Harness::new(false).await;
     kronn::core::trust_sandbox::set_protect_vault(true);

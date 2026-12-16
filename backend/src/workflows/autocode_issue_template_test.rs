@@ -520,8 +520,8 @@ fn under_the_validation_seatbelt_profile_the_probe_reports_a_refused_loopback_co
     };
 
     let Some(open) = probe_under("(version 1)(allow default)") else {
-        eprintln!("skipped: the Seatbelt profile cannot be applied from this process");
-        return;
+        let missing = "the Seatbelt profile cannot be applied from this process";
+        return crate::core::cmd::skip_without_real_sandbox(missing);
     };
     assert!(open.contains("loopback-probe=allowed"), "{open}");
 

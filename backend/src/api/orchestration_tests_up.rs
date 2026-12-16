@@ -4684,19 +4684,19 @@ fn host_sandbox_that_applies() -> Option<crate::core::task_worker_sandbox::Mecha
         Mechanism::Bubblewrap => command.args(["--ro-bind", "/", "/", "true"]),
     };
     let applies = command.output().is_ok_and(|output| output.status.success());
-    if !applies {
-        eprintln!("skipped: the OS sandbox cannot be applied from this process");
-    }
     applies.then_some(mechanism)
 }
 
 /// KT-1268 — the validation of a worker's tree runs under the lane's
 /// sandbox: its build script writes inside the lane, cannot write outside
-/// it, cannot reach a loopback service.
+/// it, cannot reach a loopback service. A host that cannot apply the
+/// sandbox skips it, and fails it under `KRONN_TEST_REAL_SANDBOX=1`
+/// (KT-2274).
 #[tokio::test]
 async fn validation_of_a_worker_tree_runs_under_the_lane_sandbox() {
     let Some(mechanism) = host_sandbox_that_applies() else {
-        return;
+        let missing = "the OS sandbox cannot be applied from this process";
+        return crate::core::cmd::skip_without_real_sandbox(missing);
     };
     let repo = tempfile::tempdir().unwrap().keep().canonicalize().unwrap();
     let worktree = repo

@@ -106,7 +106,7 @@ pub fn real_agents_forbidden() -> bool {
 
 /// Opt-in that lets an integration test start the machine's own OS sandbox
 /// launcher (`sandbox-exec`, `bwrap`): `1`, set by the one who runs those tests
-/// on purpose (CI does). Read only where [`real_sandbox_refusal`] applies.
+/// on purpose (CI does). It also requires it: [`skip_without_real_sandbox`].
 pub const REAL_SANDBOX_ENV: &str = "KRONN_TEST_REAL_SANDBOX";
 
 /// Why the OS sandbox launcher of the machine must not be started, when this is
@@ -123,7 +123,7 @@ pub fn real_sandbox_refusal() -> Option<String> {
     if crate::core::test_mode::on() || !real_agents_forbidden() {
         return None;
     }
-    let opted_in = crate::core::child_env::var(REAL_SANDBOX_ENV).is_ok_and(|value| value == "1");
+    let opted_in = real_sandbox_opted_in();
     (!opted_in).then(|| {
         format!("an integration test does not start the OS sandbox of the machine ({REAL_SANDBOX_ENV}=1 opts in)")
     })
@@ -979,6 +979,23 @@ pub fn open_in_system<T: AsRef<OsStr>>(target: T) -> std::io::Result<()> {
 fn rebuild_for_tool(mut command: std::process::Command) -> std::process::Command {
     crate::core::child_env::isolate(&mut command, ChildRoute::Tool);
     command
+}
+
+/// Whether [`REAL_SANDBOX_ENV`] is `1`.
+pub fn real_sandbox_opted_in() -> bool {
+    crate::core::child_env::var(REAL_SANDBOX_ENV).is_ok_and(|value| value == "1")
+}
+
+/// A test that needs the host's OS sandbox, or a program it runs under it, and
+/// lacks it: skipped, or failed under [`REAL_SANDBOX_ENV`] so that CI never
+/// takes a skip for a proof (KT-2274).
+#[cfg(any(test, feature = "test-support"))]
+#[track_caller]
+pub fn skip_without_real_sandbox(missing: &str) {
+    if real_sandbox_opted_in() {
+        panic!("{REAL_SANDBOX_ENV}=1 requires the host's OS sandbox, but {missing}");
+    }
+    eprintln!("skipped: {missing}");
 }
 
 /// Test support: a committed repository and a program that leaves a marker

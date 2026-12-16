@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::cmd::skip_without_real_sandbox;
 use crate::core::task_worker_sandbox::Mechanism;
 use serial_test::serial;
 use std::path::Path;
@@ -349,13 +350,14 @@ fn a_docker_volume_written_with_a_tilde_a_variable_or_a_relative_link_is_caught(
 // ── the real sandbox ────────────────────────────────────────────────────────
 // Applied for real where the host allows it (macOS locally, Linux in CI); a
 // host that cannot apply a sandbox, or that is inside another one (macOS
-// refuses a nested Seatbelt), skips with a line on stderr.
+// refuses a nested Seatbelt), skips with a line on stderr, and fails instead
+// under KRONN_TEST_REAL_SANDBOX=1 (KT-2274).
 
 fn real_confinement(protected: Vec<PathBuf>) -> Option<LevelConfinement> {
     match Mechanism::usable_on_host() {
         Ok(mechanism) => Some(LevelConfinement::with(mechanism, protected)),
         Err(reason) => {
-            eprintln!("skipped: no sandbox can be applied here ({reason})");
+            skip_without_real_sandbox(&format!("no sandbox can be applied here ({reason})"));
             None
         }
     }
@@ -366,21 +368,62 @@ const CLONE: &str = "import ctypes, sys; libc = ctypes.CDLL(None, use_errno=True
                      sys.exit(libc.clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) != 0)";
 
 async fn succeeds(confinement: Option<&LevelConfinement>, program: &str, args: &[&str]) -> bool {
+    run(confinement, program, args).await.0
+}
+
+/// Printed inside the sandbox before the command: its absence means the
+/// launcher failed to start or set up, which is never a denial (KT-2274).
+const STARTED: &str = "kronn-sandbox-started\n";
+
+/// Whether `program args` succeeded, and its stdout. Under a confinement, a
+/// launcher that never reached the command fails the test with its stderr.
+async fn run(
+    confinement: Option<&LevelConfinement>,
+    program: &str,
+    args: &[&str],
+) -> (bool, String) {
     let cwd = std::env::temp_dir();
-    let probe = probe(program, args, &cwd);
-    let mut command = match confinement {
-        Some(confinement) => confinement.command(&probe, ChildRoute::QuickExec).unwrap(),
-        None => {
-            let mut command = crate::core::cmd::async_cmd(program, ChildRoute::QuickExec);
-            command.args(&probe.args).current_dir(&cwd);
-            command
-        }
+    let Some(confinement) = confinement else {
+        let mut command = crate::core::cmd::async_cmd(program, ChildRoute::QuickExec);
+        command
+            .args(args)
+            .current_dir(&cwd)
+            .stdin(std::process::Stdio::null());
+        return match command.output().await {
+            Ok(out) => (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+            ),
+            Err(_) => (false, String::new()),
+        };
     };
-    command
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .stdin(std::process::Stdio::null());
-    command.status().await.map(|s| s.success()).unwrap_or(false)
+    let script = format!("printf '{}'; exec \"$@\"", STARTED.replace('\n', "\\n"));
+    let mut wrapped = vec!["-c", &script, "sh", program];
+    wrapped.extend_from_slice(args);
+    let probe = probe("sh", &wrapped, &cwd);
+    let mut command = confinement.command(&probe, ChildRoute::QuickExec).unwrap();
+    command.stdin(std::process::Stdio::null());
+    let out = command
+        .output()
+        .await
+        .unwrap_or_else(|error| panic!("the sandbox launcher did not start: {error}"));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    match stdout.strip_prefix(STARTED) {
+        Some(rest) => (out.status.success(), rest.to_string()),
+        None => panic!(
+            "the sandbox never started `{program}` ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    }
+}
+
+/// A file outside any protected directory, for the controls inside a sandbox.
+fn harmless_file() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = real_path(dir.path()).join("README");
+    std::fs::write(&file, "hello").unwrap();
+    (dir, file)
 }
 
 /// A data dir shaped like Kronn's, with the files a command must not read.
@@ -409,6 +452,11 @@ async fn a_level_approved_line_cannot_read_the_encryption_key_or_the_database() 
     else {
         return;
     };
+    let (_dir, harmless) = harmless_file();
+    assert!(
+        succeeds(Some(&confinement), "cat", &[&harmless.to_string_lossy()]).await,
+        "control: a file outside the data dir is read inside the sandbox"
+    );
     for name in [
         "encryption_key",
         "kronn.db",
@@ -439,9 +487,9 @@ async fn a_level_approved_line_cannot_read_the_encryption_key_or_the_database() 
 #[serial]
 async fn a_level_approved_line_cannot_walk_around_the_tmpfs_through_proc() {
     let data = fake_data_dir();
-    if !matches!(Mechanism::usable_on_host(), Ok(Mechanism::Bubblewrap)) {
-        eprintln!("skipped: no bubblewrap can be applied here");
-        return;
+    if let Err(reason) = Mechanism::usable_on_host() {
+        let missing = format!("no bubblewrap can be applied here ({reason})");
+        return skip_without_real_sandbox(&missing);
     }
     let confinement = LevelConfinement::with(
         Mechanism::Bubblewrap,
@@ -455,6 +503,13 @@ async fn a_level_approved_line_cannot_walk_around_the_tmpfs_through_proc() {
     assert!(
         succeeds(None, "cat", &[&through_proc]).await,
         "control: the key is readable through /proc without the sandbox"
+    );
+    // Control: the sandbox's own /proc walks to a file outside the data dir.
+    let (_dir, harmless) = harmless_file();
+    let own_proc = format!("/proc/self/root{}", harmless.display());
+    assert!(
+        succeeds(Some(&confinement), "cat", &[&own_proc]).await,
+        "control: {own_proc} is read inside the sandbox"
     );
     assert!(
         !succeeds(Some(&confinement), "cat", &[&through_proc]).await,
@@ -470,15 +525,33 @@ async fn a_level_approved_line_cannot_write_into_the_data_dir() {
     else {
         return;
     };
+    let elsewhere = tempfile::tempdir().unwrap();
+    let written = real_path(elsewhere.path()).join("written");
+    let control = format!("echo x > '{}'", written.display());
+    assert!(
+        succeeds(Some(&confinement), "bash", &["-c", &control]).await,
+        "control: a file outside the data dir is written inside the sandbox"
+    );
+    assert!(
+        written.exists(),
+        "control: the write outside reached the disk"
+    );
+    // Seatbelt denies the write; bwrap lets it land in its tmpfs, which dies
+    // with the command: either way the real data dir is untouched.
+    let kept_out = |wrote: bool| !wrote || confinement.mechanism() == Mechanism::Bubblewrap;
     let target = data.path().join("planted");
     let script = format!("echo x > '{}'", target.display());
-    assert!(!succeeds(Some(&confinement), "bash", &["-c", &script]).await);
+    assert!(kept_out(
+        succeeds(Some(&confinement), "bash", &["-c", &script]).await
+    ));
     assert!(!target.exists(), "the sandbox let a command plant a file");
     let overwrite = format!(
         "echo x > '{}'",
         data.path().join("encryption_key").display()
     );
-    assert!(!succeeds(Some(&confinement), "bash", &["-c", &overwrite]).await);
+    assert!(kept_out(
+        succeeds(Some(&confinement), "bash", &["-c", &overwrite]).await
+    ));
     assert_eq!(
         std::fs::read_to_string(data.path().join("encryption_key")).unwrap(),
         "secret"
@@ -1301,8 +1374,7 @@ async fn a_level_approved_line_cannot_connect_to_a_runtime_socket() {
     let target = |path: &Path| path.to_string_lossy().into_owned();
     let (sock, linked) = (target(&run.join("d.sock")), target(&link));
     if !succeeds(None, "python3", &["-I", "-c", connect, &sock]).await {
-        eprintln!("skipped: no python3 to connect with");
-        return;
+        return skip_without_real_sandbox("no python3 to connect with");
     }
     assert!(succeeds(None, "python3", &["-I", "-c", connect, &linked]).await);
     let Some(vault) = real_confinement(Vec::new()) else {
@@ -1449,8 +1521,7 @@ async fn a_level_approved_line_cannot_connect_to_a_runtime_socket() {
 #[serial]
 async fn a_benign_command_runs_under_this_host_s_level_sandbox() {
     if let Err(reason) = Mechanism::usable_on_host() {
-        eprintln!("skipped: no sandbox can be applied here ({reason})");
-        return;
+        return skip_without_real_sandbox(&format!("no sandbox can be applied here ({reason})"));
     }
     set_test_unavailable(None);
     set_protect_vault(true);
@@ -1460,6 +1531,102 @@ async fn a_benign_command_runs_under_this_host_s_level_sandbox() {
                   && d=\"${TMPDIR:-/tmp}/kt2295-smoke-$$\" && mkdir -p \"$d/sub\" && rm -r \"$d\" \
                   && ls / > /dev/null";
     assert!(succeeds(Some(&level), "bash", &["-c", script]).await);
+}
+
+/// Answers each connection on `path` the way a Docker daemon answers `/_ping`.
+#[cfg(unix)] // a unix socket server
+fn serve_ping(path: &Path) {
+    use std::io::{Read, Write};
+    let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let (mut request, mut chunk) = (Vec::new(), [0u8; 512]);
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(read) if read > 0 => request.extend_from_slice(&chunk[..read]),
+                    _ => break,
+                }
+            }
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
+        }
+    });
+}
+
+/// Whether `GET /_ping` through the Unix socket `socket` answers `OK`.
+#[cfg(unix)] // unix sockets
+async fn pings(confinement: Option<&LevelConfinement>, socket: &Path) -> bool {
+    let socket = socket.to_string_lossy();
+    let args = [
+        "-sS",
+        "--fail",
+        "--noproxy",
+        "*",
+        "--max-time",
+        "10",
+        "--unix-socket",
+        &socket,
+        "http://localhost/_ping",
+    ];
+    let (ok, body) = run(confinement, "curl", &args).await;
+    ok && body.trim() == "OK"
+}
+
+/// KT-2295 — the ticket's channel: `curl --unix-socket` pings a Docker daemon
+/// outside, never under this host's `level_confinement()`, where an unrelated
+/// socket still answers. A stand-in daemon named by `DOCKER_HOST` everywhere,
+/// and the host's live `/var/run/docker.sock` when it answers (GitHub's runners).
+#[cfg(unix)] // unix sockets under sandbox-exec or bwrap
+#[tokio::test]
+#[serial]
+async fn a_level_approved_line_cannot_ping_the_docker_daemon() {
+    if let Err(reason) = Mechanism::usable_on_host() {
+        return skip_without_real_sandbox(&format!("no sandbox can be applied here ({reason})"));
+    }
+    if !succeeds(None, "curl", &["--version"]).await {
+        return skip_without_real_sandbox("no curl to ping the daemon with");
+    }
+    set_test_unavailable(None);
+    set_protect_vault(true);
+    let base = tempfile::tempdir().unwrap();
+    let root = real_path(base.path());
+    let (free, stand_in) = (root.join("free.sock"), root.join("docker.sock"));
+    serve_ping(&free);
+    serve_ping(&stand_in);
+    let host = format!("unix://{}", stand_in.display());
+    let named = crate::core::child_env::with_withheld_env(
+        &[("DOCKER_HOST", host.as_str())],
+        level_confinement,
+    );
+    let mut daemons = vec![(stand_in, named)];
+    let live = PathBuf::from("/var/run/docker.sock");
+    if pings(None, &live).await {
+        daemons.push((live, level_confinement()));
+    }
+    for (socket, level) in daemons {
+        let level = level.expect("a sandbox on this host");
+        assert!(
+            level.runtimes().files.contains(&socket),
+            "the level does not close {}: {:?}",
+            socket.display(),
+            level.runtimes()
+        );
+        assert!(
+            pings(None, &socket).await,
+            "control: {} answers outside the sandbox",
+            socket.display()
+        );
+        assert!(
+            pings(Some(&level), &free).await,
+            "control: an unrelated socket answers inside the sandbox"
+        );
+        assert!(
+            !pings(Some(&level), &socket).await,
+            "{} answered inside the sandbox",
+            socket.display()
+        );
+    }
 }
 
 /// The real sandbox: the docker contexts are read, never written.

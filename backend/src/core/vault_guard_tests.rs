@@ -418,10 +418,9 @@ fn every_claude_launch_denies_the_data_dir_to_its_file_tools() {
 #[test]
 #[serial]
 fn a_shell_under_the_wrap_loses_the_data_dir_and_keeps_the_rest() {
-    let usable = Mechanism::Seatbelt.check_usable().is_ok();
-    if !usable {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Seatbelt.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let data = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
@@ -461,9 +460,9 @@ fn a_shell_under_the_wrap_loses_the_data_dir_and_keeps_the_rest() {
 #[test]
 #[serial]
 fn a_shell_under_the_codex_replacement_keeps_the_mode_and_loses_the_data_dir() {
-    if Mechanism::Seatbelt.check_usable().is_err() {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Seatbelt.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let data = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
@@ -573,9 +572,9 @@ fn a_work_dir_next_to_the_data_dir_is_not_closed_by_any_profile() {
 #[test]
 #[serial]
 fn a_shell_in_a_work_dir_next_to_the_data_dir_reads_it_and_loses_the_data_dir() {
-    if Mechanism::Seatbelt.check_usable().is_err() {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Seatbelt.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join(".tmpData");
@@ -980,9 +979,9 @@ fn a_room_launch_without_a_confinement_stays_on_codexs_read_only_default() {
 #[test]
 #[serial]
 fn a_shell_under_the_room_profile_edits_its_roots_and_nothing_that_runs_later() {
-    if Mechanism::Seatbelt.check_usable().is_err() {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Seatbelt.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let room = room_fixture();
     let elsewhere = tempfile::tempdir().unwrap();
@@ -1118,9 +1117,9 @@ fn linked_fixture() -> LinkedFixture {
 #[serial]
 fn a_linked_worktree_commits_on_its_own_branch_behind_the_codex_profile_and_nowhere_else() {
     use crate::agents::read_only_repos::codex_room_launch;
-    if Mechanism::Seatbelt.check_usable().is_err() {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Seatbelt.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let fixture = linked_fixture();
     let launch = codex_room_launch(&fixture.work, &[]).unwrap();
@@ -1352,9 +1351,9 @@ fn the_room_bubblewrap_args_seal_the_own_git_dir() {
 #[test]
 #[serial]
 fn a_main_checkout_commits_on_its_branch_behind_the_codex_profile_and_plants_nothing() {
-    if Mechanism::Seatbelt.check_usable().is_err() {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Seatbelt.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let (_temp, work) = main_checkout_fixture();
     let launch = crate::agents::read_only_repos::codex_room_launch(&work, &[]).unwrap();
@@ -1466,9 +1465,9 @@ fn a_main_checkout_commits_on_its_branch_behind_the_codex_profile_and_plants_not
 #[test]
 #[serial]
 fn a_codex_room_hides_the_secrets_of_the_whole_disk_and_keeps_templates() {
-    if Mechanism::Seatbelt.check_usable().is_err() {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Seatbelt.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let (_temp, work) = main_checkout_fixture();
     let others = tempfile::tempdir().unwrap();
@@ -1578,9 +1577,9 @@ fn lane_link_fixture(work: &Path, base: &Path) -> (PathBuf, PathBuf) {
 #[test]
 #[serial]
 fn a_codex_room_cannot_read_through_a_link_inside_a_hidden_lane() {
-    if Mechanism::Seatbelt.check_usable().is_err() {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Seatbelt.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let (_temp, work) = main_checkout_fixture();
     let others = tempfile::tempdir().unwrap();
@@ -1625,9 +1624,9 @@ fn a_codex_room_cannot_read_through_a_link_inside_a_hidden_lane() {
 #[test]
 #[serial]
 fn a_shell_under_bubblewrap_cannot_read_through_a_link_inside_a_hidden_lane() {
-    if Mechanism::Bubblewrap.check_usable().is_err() {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Bubblewrap.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let (_temp, work) = main_checkout_fixture();
     let others = tempfile::tempdir().unwrap();
@@ -1674,9 +1673,9 @@ fn a_shell_under_bubblewrap_cannot_read_through_a_link_inside_a_hidden_lane() {
 #[test]
 #[serial]
 fn a_shell_under_bubblewrap_cannot_plant_or_replace_the_own_git_dir() {
-    if Mechanism::Bubblewrap.check_usable().is_err() {
-        eprintln!("skipped: a sandbox cannot be applied from here");
-        return;
+    if let Err(reason) = Mechanism::Bubblewrap.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let (_temp, work) = main_checkout_fixture();
     let launch = crate::agents::read_only_repos::codex_room_launch(&work, &[]).unwrap();

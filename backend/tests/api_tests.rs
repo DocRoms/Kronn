@@ -835,8 +835,8 @@ async fn a_level_approved_quick_exec_cannot_read_the_encryption_key_through_the_
         return;
     }
     if let Err(reason) = kronn::core::trust_sandbox::host_sandbox() {
-        eprintln!("skipped: no sandbox can be applied here ({reason})");
-        return;
+        let missing = format!("no sandbox can be applied here ({reason})");
+        return kronn::core::cmd::skip_without_real_sandbox(&missing);
     }
     let state = test_state();
     let app = build_router_with_auth(state.clone(), false);

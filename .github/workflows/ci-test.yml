@@ -340,6 +340,17 @@ jobs:
           name: backend-test-archive
           path: ${{ runner.temp }}
 
+      # The real-sandbox tests fail without bwrap (KT-2274). Ubuntu 24.04 lets a
+      # program create user namespaces through its AppArmor profile: bwrap's only.
+      - name: Install bubblewrap for the real-sandbox tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n}\n' \
+            | sudo tee /etc/apparmor.d/bwrap > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid -- true
+
       # `slice:` deals the tests round-robin, so each third costs about the
       # same. `%8m` pools the profiles per binary: one file per test process
       # would be thousands of multi-MB files. An extracted test binary no
@@ -357,8 +368,8 @@ jobs:
           KRONN_DOCS_CITATIONS_REPORT_DIR: ${{ runner.temp }}/docs-citations
           KRONN_TEMPLATES_DIR: ${{ github.workspace }}/templates
           LLVM_PROFILE_FILE: ${{ runner.temp }}/profraw/shard-${{ matrix.shard }}-%8m.profraw
-          # An integration test starts the runner's own OS sandbox only when
-          # opted in; plain `cargo test` on a laptop leaves it unset (KT-1608).
+          # Opts the integration tests in to the runner's OS sandbox (KT-1608),
+          # and fails any real-sandbox test that cannot apply it (KT-2274).
           KRONN_TEST_REAL_SANDBOX: "1"
         run: |
           cargo nextest run --archive-file "$RUNNER_TEMP/kronn-tests.tar.zst" \

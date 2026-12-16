@@ -228,7 +228,8 @@ fn real_confinement(hidden: Vec<PathBuf>) -> Option<LevelConfinement> {
     match Mechanism::usable_on_host() {
         Ok(mechanism) => Some(LevelConfinement::with(mechanism, hidden)),
         Err(reason) => {
-            eprintln!("skipped: no sandbox can be applied here ({reason})");
+            let missing = format!("no sandbox can be applied here ({reason})");
+            crate::core::cmd::skip_without_real_sandbox(&missing);
             None
         }
     }

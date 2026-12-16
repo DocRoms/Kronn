@@ -212,8 +212,8 @@ fn a_level_approved_step_runs_unconfined_when_the_vault_protection_is_off() {
 #[serial]
 async fn a_level_approved_step_cannot_read_the_encryption_key() {
     if let Err(reason) = Mechanism::usable_on_host() {
-        eprintln!("skipped: no sandbox can be applied here ({reason})");
-        return;
+        let missing = format!("no sandbox can be applied here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
     }
     let data = tempfile::tempdir().unwrap();
     std::fs::write(data.path().join("encryption_key"), "TOPSECRET").unwrap();
