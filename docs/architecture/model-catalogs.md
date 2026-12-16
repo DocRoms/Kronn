@@ -279,9 +279,9 @@ explained disabled option, and clears an incompatible effort in the same save
 that changes the model. Even without available modes, the control remains
 usable to clear an invalid saved effort. The selector sits beside each mode's
 model picker; the cards of other runtimes carry none (KT-1807).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:317-362#saveTierPreference]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:313-358#saveTierPreference]
 [src: file: frontend/src/components/settings/AgentsSection.tsx:1065-1091#renderEffortSelect]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1057-1063#renderTierEfforts]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1041-1047#renderTierEfforts]
 
 ## Migration and test invariants
 

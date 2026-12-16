@@ -9,7 +9,7 @@ The correction reads the shared catalogue, selects the exact runtime namespace
 and preserves an unknown configured model as a disabled, explicitly labelled
 option. Cache provenance never becomes a live discovery merely because the
 snapshot request succeeded. Clearing an override is an explicit action; its
-placeholder and card preview show the catalogue's tier assignment when known.
+placeholder and agent preview show the catalogue's tier assignment when known.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:132-195#catalogModelOptions]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
 [src: file: frontend/src/components/settings/AgentsSection.tsx:992-1017#renderSelect]
@@ -17,10 +17,10 @@ placeholder and card preview show the catalogue's tier assignment when known.
 The settings endpoint replaces the whole model-tier document. Before a save,
 the editor rereads it and merges only the selected agent/tier, guarded against
 synchronous re-entry. It updates its displayed state after a successful write,
-not optimistically. This preserves edits already saved by another card, but is
+not optimistically. This preserves edits already saved in another tab, but is
 not a server-side compare-and-swap guarantee against another client writing
 between that GET and POST.
-[src: file: frontend/src/components/settings/AgentsSection.tsx:317-362#saveTierPreference]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:313-358#saveTierPreference]
 
 The component regressions cover dynamic IDs, runtime separation, OpenCode,
 manual Kiro/Vibe entries, unavailable/cache metadata, empty/error recovery,
@@ -31,14 +31,14 @@ They mock the API and do not mutate provider accounts or user settings.
 
 ## Ollama settings use the same catalogue
 
-Ollama's card selects only `agent:ollama` from the saved snapshot; the installed
+The Ollama tab selects only `agent:ollama` from the saved snapshot; the installed
 inventory remains separate input for download/context controls and size hints.
-Its three tier controls remain visible offline or without installed models.
+Its tier controls remain available on the Ollama tab offline or without installed models.
 Unknown configured IDs and unavailable rows stay visible and disabled; failed
 or pending snapshot reads and offline health never turn cached data into live
 discovery. Reloading that snapshot or typing a query does not probe Ollama.
-[src: file: frontend/src/components/settings/OllamaCard.tsx:473-475#savedTarget]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:250-300#pickTierModel]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:484-486#savedTarget]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:267-286#pickTierModel]
 
 Tier writes reread the complete settings document, merge only the selected
 field, reject synchronous re-entry and replace the displayed value only after
@@ -49,11 +49,11 @@ and resets also use a synchronous guard, including their follow-up inventory
 read; the manual refresh cannot race those writes. Automatic labels no longer
 promise an embedded default model: the known configured/catalogue fallback ID
 is appended separately.
-[src: file: frontend/src/components/settings/OllamaCard.tsx:188-216#refresh]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:250-273#pickTierModel]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:275-331#saveContextOverride]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:721-722#tiersLoadError]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:496-500#configuredDefault]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:201-229#refresh]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:267-286#pickTierModel]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:288-344#saveContextOverride]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:662-663#tiersLoadError]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:508-512#configuredDefault]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:105-141#merges]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:182-194#initial]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.test.tsx:269-288#serializes]

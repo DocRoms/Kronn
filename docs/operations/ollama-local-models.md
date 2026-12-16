@@ -698,19 +698,18 @@ metric that reveals which steps are too hard for the chosen local model.
 
 ## Downloading, updating and Mac MLX builds from Settings (KT-930)
 
-Config › Agents › Local models › Ollama.
+Settings › Agents and models › Local models.
 
-### The download block folds
+### Switching between settings and downloads
 
-The "Download a model" block opens by itself while nothing is installed (a first
-use) and is folded as soon as one model is. It is the way to ADD a model, not
-something to scroll past forever. Once the user clicks it, that choice is kept in
-this browser under `kronn:ollamaDownloadOpen` and wins over the default; the
-default itself is never written, so someone who never touched it keeps the
-automatic behaviour. Folded, its summary line counts the suggestions and the
-downloads in progress. A download or an update in flight is drawn above the
-block, outside the fold, with its progress and its Cancel, so folding the block
-back does not hide it. [src: file: frontend/src/components/settings/OllamaCard.tsx:173-175#usePersistentFold]
+With Ollama online, **+ Add** opens the suggested models. It is selected by
+default until a model is installed. The **Ollama** tab contains the installed
+models and their settings. A manual selection is remembered in this browser
+under `kronn:ollamaDownloadOpen`. A link to a model opens its settings without
+overwriting that preference. Progress and **Cancel** stay above both tabs
+during a download or update.
+[src: file: frontend/src/components/settings/OllamaCard.tsx:175-184#usePersistentFold]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:758-778#PullProgressRow]
 [src: file: frontend/src/hooks/usePersistentFold.ts:13-31#usePersistentFold]
 
 ### The suggestions, and what "verified" means here
@@ -753,7 +752,7 @@ download that fails in front of the user.
 
 ### Updating an installed model
 
-The installed models are listed inside the download block with an **Update**
+The **Ollama** tab lists installed models with an **Update**
 button, hidden for a model the registry confirmed up to date (a **Not checked**
 model keeps it, since nothing was confirmed). It is the download flow pointed at a tag Ollama already holds:
 `POST /api/ollama/pull` with that exact tag, the same progress, the same Cancel,
@@ -762,10 +761,10 @@ separate update endpoint to drift from the download one. [src: file: backend/src
 
 Update re-asks Ollama for the tag; the files that did not change stay as they are.
 Next to each model's Update button a badge says whether the tag has moved on:
-**Update available**, **Up to date**, or **Not checked**. When the block is
-folded, its summary counts the updates waiting. Updating a model withholds its
+**Update available**, **Up to date**, or **Not checked**. The **Ollama** tab shows the
+number of available updates. Updating a model withholds its
 badge until the library has been asked again, so a verdict that described the
-replaced copy is never shown. [src: file: frontend/src/components/settings/OllamaCard.tsx:464-470#freshnessOf]
+replaced copy is never shown. [src: file: frontend/src/components/settings/OllamaCard.tsx:473-479#freshnessOf]
 
 ### Reading the official library
 
@@ -819,7 +818,7 @@ newer render supersedes is followed by another fresh one, never by a cached one
 that raced it. [src: file: backend/src/core/ollama_registry.rs:53-62#recheck]
 [src: file: backend/src/core/ollama_registry.rs:359-364#recheck_at]
 [src: file: backend/src/api/ollama.rs:123-130#fresh]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:417-444#recheckedTick]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:439-471#recheckedTick]
 
 To check one model by hand:
 
