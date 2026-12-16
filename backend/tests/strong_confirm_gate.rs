@@ -5644,6 +5644,7 @@ async fn kt2371_a_chat_is_created_already_shared_once_the_code_is_given() {
         .send(req("POST", "/api/contacts/ghost/chat", None).code(&harness.codes[0]))
         .await;
     assert_eq!(unknown["success"], false, "{status} {unknown}");
+    assert_eq!(unknown["error_code"], "contact_not_found", "{unknown}");
     let guard = bridge();
     let token = guard.value().to_owned();
     let (status, by_agent) = harness
@@ -5765,4 +5766,43 @@ async fn kt2410_an_existing_chat_opens_with_no_code_even_for_a_contact_to_re_pai
     assert!(!asks(status, &refused), "{status} {refused}");
     assert_eq!(refused["error_code"], "contact_needs_repair", "{refused}");
     assert_eq!(refused["error_params"]["contact"], "Zoe", "{refused}");
+}
+
+/// KT-2410 — losing the contact while the confirmation is open must not
+/// create a discussion or tell the caller that pairing failed.
+#[tokio::test]
+async fn a_contact_removed_during_chat_confirmation_is_not_found() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_contact_removed_during_chat_confirmation_is_not_found",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    seed_contact_grants(&harness).await;
+    let state = &harness.state;
+    let count = || {
+        state.db.with_conn(|conn| {
+            Ok(
+                conn.query_row("SELECT COUNT(*) FROM discussions", [], |row| {
+                    row.get::<_, i64>(0)
+                })?,
+            )
+        })
+    };
+    let before = count().await.unwrap();
+    let result = kronn::api::contacts::start_chat_checked(state, "c-mallory".into(), async {
+        let deleted = state
+            .db
+            .with_conn(|conn| kronn::db::contacts::delete_contact(conn, "c-mallory"))
+            .await
+            .unwrap();
+        assert!(deleted);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(!result.success);
+    assert_eq!(result.error_code.as_deref(), Some("contact_not_found"));
+    assert_eq!(count().await.unwrap(), before);
 }

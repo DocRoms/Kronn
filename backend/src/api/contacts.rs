@@ -448,7 +448,7 @@ pub async fn give_back_checked(
         .db
         .with_conn(move |conn| {
             let Some(contact) = crate::db::contacts::get_contact(conn, &contact_id)? else {
-                return Ok(Err((ApiErrorCode::ContactNotStored, "Contact not found")));
+                return Ok(Err((ApiErrorCode::ContactNotFound, "Contact not found")));
             };
             if !crate::db::contacts::dials_outbound(&contact.status) {
                 return Ok(Err((ApiErrorCode::GiveBackUnproven, GIVE_BACK_UNPROVEN)));
@@ -528,7 +528,12 @@ pub async fn start_chat_checked(
         Ok((Some(contact), None)) => {
             return Ok(Json(chat_refused(&contact.pseudo, &contact.status)))
         }
-        Ok((None, _)) => return Ok(Json(ApiResponse::err("Contact not found"))),
+        Ok((None, _)) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactNotFound,
+                "Contact not found",
+            )))
+        }
         Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {e}")))),
     };
     let (title, language) = {
@@ -566,7 +571,10 @@ pub async fn start_chat_checked(
             Ok(Json(ApiResponse::ok(discussion_id)))
         }
         Ok(Err(Some(status))) => Ok(Json(chat_refused(&contact.pseudo, &status))),
-        Ok(Err(None)) => Ok(Json(ApiResponse::err("Contact not found"))),
+        Ok(Err(None)) => Ok(Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactNotFound,
+            "Contact not found",
+        ))),
         Err(e) => Ok(Json(ApiResponse::err(e.to_string()))),
     }
 }
@@ -743,7 +751,10 @@ pub async fn delete(
         .await
     {
         Ok(true) => Json(ApiResponse::ok(())),
-        Ok(false) => Json(ApiResponse::err("Contact not found")),
+        Ok(false) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactNotFound,
+            "Contact not found",
+        )),
         Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
     }
 }
@@ -948,7 +959,12 @@ pub async fn ping(
 
     let contact = match contact {
         Ok(Some(c)) => c,
-        Ok(None) => return Json(ApiResponse::err("Contact not found")),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactNotFound,
+                "Contact not found",
+            ))
+        }
         Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
     };
     if !state.p2p.enabled() {

@@ -9775,6 +9775,7 @@ const zh: TranslationDict = {
   "pages.defaultTodo.keepMine": "保留我的版本",
   "pages.defaultTodo.confirmApply": "用 Kronn 的新版本替换您的待办看板？",
   "refusal.pluginEnvInvalid": "无法保存此插件的环境变量：名称不能为空，也不能包含 « = » 或空字节；值不能包含空字节。",
+  "refusal.contactNotFound": "找不到此联系人。请刷新联系人列表。",
   "refusal.contactNotStored": "配对过程中该联系人发生了变化。请索取新代码并重新粘贴。",
   "refusal.giveBackNothing": "没有可恢复的内容：原联系人的讨论已恢复或已删除。",
   "refusal.contactNeedsRepair": "{0} 拒绝连接：请先重新配对该联系人（其条目上的“重新配对”），然后再次打开聊天。",

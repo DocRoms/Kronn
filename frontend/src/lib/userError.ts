@@ -159,6 +159,7 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   contact_invite_unavailable: [{ key: 'refusal.contactInviteUnavailable', params: [] }],
   contact_peer_unreachable: [{ key: 'refusal.contactPeerUnreachable', params: ['address'] }],
   contact_peer_refused: [{ key: 'refusal.contactPeerRefused', params: [] }],
+  contact_not_found: [{ key: 'refusal.contactNotFound', params: [] }],
   contact_not_stored: [{ key: 'refusal.contactNotStored', params: [] }],
   // KT-2369 — a plain kronn: address beyond this machine, and the shared-room refusals.
   contact_plain_address: [{ key: 'refusal.contactPlainAddress', params: ['address'] }],

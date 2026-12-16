@@ -28,7 +28,7 @@ bundle.rs 23
 cli_telemetry.rs 7
 comfyui.rs 10
 compare.rs 14
-contacts.rs 24
+contacts.rs 21
 context_audit.rs 19
 default_contents.rs 2
 desktop_port.rs 5

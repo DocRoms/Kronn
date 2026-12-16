@@ -315,6 +315,8 @@ pub enum ApiErrorCode {
     ContactPeerUnreachable,
     /// The other Kronn refused the pairing.
     ContactPeerRefused,
+    /// The local contact is absent, including after a confirmation prompt.
+    ContactNotFound,
     /// The contact changed while the other Kronn was being asked.
     ContactNotStored,
     /// KT-2369 — a plain `kronn:` address on the network: only `kronns:`
@@ -411,6 +413,7 @@ impl ApiErrorCode {
             ApiErrorCode::ContactInviteUnavailable => "contact_invite_unavailable",
             ApiErrorCode::ContactPeerUnreachable => "contact_peer_unreachable",
             ApiErrorCode::ContactPeerRefused => "contact_peer_refused",
+            ApiErrorCode::ContactNotFound => "contact_not_found",
             ApiErrorCode::ContactNotStored => "contact_not_stored",
             ApiErrorCode::ContactPlainAddress => "contact_plain_address",
             ApiErrorCode::RoomNotShared => "room_not_shared",
