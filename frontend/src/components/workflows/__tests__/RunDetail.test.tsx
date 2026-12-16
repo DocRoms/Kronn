@@ -10,13 +10,14 @@
 //     counter instead of the static "running…" placeholder.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act, fireEvent, within } from '@testing-library/react';
+import { render, screen, act, fireEvent, within, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 import type { WorkflowRun, WorkflowStep, StepResult, StepShadowComparison, WorkflowAgentAttempt } from '../../../types/generated';
 
 vi.mock('../../../lib/api', () => buildApiMock());
 
 import { RunDetail } from '../RunDetail';
+import { workflows as workflowsApi } from '../../../lib/api';
 import { runStatusTimeline, tryParseTriageManifest } from '../../../lib/workflowUiUtils';
 
 const t = (key: string, ...args: (string | number)[]) =>
@@ -800,6 +801,137 @@ describe('RunDetail — Gate decision panel (0.7.0 Phase 4 — human-in-the-loop
       approveBtn.click();
     });
     expect(onDecide).toHaveBeenCalledWith({ decision: 'approve', comment: null });
+  });
+
+  it('sends the picked target with request_changes when the gate offers several', async () => {
+    const onDecide = vi.fn().mockResolvedValue(undefined);
+    const run = mkRun({
+      status: 'WaitingApproval',
+      finished_at: null,
+      step_results: [
+        mkResult({ step_name: 'releve', step_kind: 'Gate', status: 'WaitingApproval', output: 'OK?' }),
+      ],
+    });
+    const steps = [
+      mkStep({ name: 'releve', step_type: { type: 'Gate' }, gate_request_changes_targets: ['recette', 'develop'] }),
+    ];
+    vi.mocked(workflowsApi.runGateChoices).mockResolvedValueOnce(['recette', 'develop']);
+    const { container } = render(
+      <RunDetail run={run} workflowSteps={steps} onDelete={() => {}} onDecide={onDecide} />,
+    );
+    await waitFor(() => expect(container.querySelector('.wf-gate-target select')).not.toBeNull());
+    const picker = container.querySelector('.wf-gate-target select') as HTMLSelectElement;
+    expect(Array.from(picker.options).map(o => o.value)).toEqual(['recette', 'develop']);
+    expect(picker.value).toBe('recette');
+    await act(async () => {
+      fireEvent.change(picker, { target: { value: 'develop' } });
+    });
+    await act(async () => {
+      fireEvent.change(container.querySelector('textarea')!, { target: { value: 'bug in code' } });
+    });
+    await act(async () => {
+      screen.getByText(/wf\.gate\.requestChanges$/).closest('button')!.click();
+    });
+    expect(onDecide).toHaveBeenCalledWith({
+      decision: 'request_changes',
+      comment: 'bug in code',
+      target: 'develop',
+    });
+  });
+
+  it('keeps the feedback typed before the gate choices arrive', async () => {
+    const onDecide = vi.fn().mockResolvedValue(undefined);
+    const run = mkRun({
+      status: 'WaitingApproval',
+      finished_at: null,
+      step_results: [
+        mkResult({ step_name: 'releve', step_kind: 'Gate', status: 'WaitingApproval', output: 'OK?' }),
+      ],
+    });
+    const steps = [
+      mkStep({ name: 'releve', step_type: { type: 'Gate' }, gate_request_changes_targets: ['recette', 'develop'] }),
+    ];
+    let answer: (targets: string[]) => void = () => {};
+    vi.mocked(workflowsApi.runGateChoices).mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    const { container } = render(
+      <RunDetail run={run} workflowSteps={steps} onDelete={() => {}} onDecide={onDecide} />,
+    );
+    await act(async () => {
+      fireEvent.change(container.querySelector('textarea')!, { target: { value: 'typed while loading' } });
+    });
+    await act(async () => { answer(['recette', 'develop']); });
+    await waitFor(() => expect(container.querySelector('.wf-gate-target select')).not.toBeNull());
+    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('typed while loading');
+    expect((container.querySelector('.wf-gate-target select') as HTMLSelectElement).value).toBe('recette');
+    await act(async () => {
+      screen.getByText(/wf\.gate\.requestChanges$/).closest('button')!.click();
+    });
+    expect(onDecide).toHaveBeenCalledWith({
+      decision: 'request_changes',
+      comment: 'typed while loading',
+      target: 'recette',
+    });
+  });
+
+  it('starts the next Gate with a fresh form when the run moves on before refreshing', async () => {
+    const onDecide = vi.fn(() => new Promise<void>(() => {}));
+    const waitingOn = (gate: string) => mkRun({
+      status: 'WaitingApproval',
+      finished_at: null,
+      step_results: [mkResult({ step_name: gate, step_kind: 'Gate', status: 'WaitingApproval', output: 'OK?' })],
+    });
+    const steps = [
+      mkStep({ name: 'a', step_type: { type: 'Gate' } }),
+      mkStep({ name: 'b', step_type: { type: 'Gate' } }),
+    ];
+    const { container, rerender } = render(
+      <RunDetail run={waitingOn('a')} workflowSteps={steps} onDelete={() => {}} onDecide={onDecide} />,
+    );
+    await act(async () => {
+      fireEvent.change(container.querySelector('textarea')!, { target: { value: 'about A' } });
+    });
+    const approve = () => screen.getByText(/wf\.gate\.approve$/).closest('button') as HTMLButtonElement;
+    await act(async () => { approve().click(); });
+    expect(approve().disabled).toBe(true);
+    rerender(<RunDetail run={waitingOn('b')} workflowSteps={steps} onDelete={() => {}} onDecide={onDecide} />);
+    expect(approve().disabled).toBe(false);
+    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('offers the targets of the run\'s revision, not those added to the workflow since', async () => {
+    const run = mkRun({
+      status: 'WaitingApproval',
+      finished_at: null,
+      step_results: [
+        mkResult({ step_name: 'releve', step_kind: 'Gate', status: 'WaitingApproval', output: 'OK?' }),
+      ],
+    });
+    const edited = [
+      mkStep({ name: 'releve', step_type: { type: 'Gate' }, gate_request_changes_targets: ['recette', 'develop', 'added'] }),
+    ];
+    vi.mocked(workflowsApi.runGateChoices).mockResolvedValueOnce(['recette', 'develop']);
+    const { container } = render(
+      <RunDetail run={run} workflowSteps={edited} onDelete={() => {}} onDecide={() => {}} />,
+    );
+    await waitFor(() => expect(container.querySelector('.wf-gate-target select')).not.toBeNull());
+    const picker = container.querySelector('.wf-gate-target select') as HTMLSelectElement;
+    expect(Array.from(picker.options).map(o => o.value)).toEqual(['recette', 'develop']);
+    expect(workflowsApi.runGateChoices).toHaveBeenCalledWith(run.workflow_id, run.id);
+  });
+
+  it('shows no target picker for a gate with a single target', () => {
+    const run = mkRun({
+      status: 'WaitingApproval',
+      finished_at: null,
+      step_results: [
+        mkResult({ step_name: 'releve', step_kind: 'Gate', status: 'WaitingApproval', output: 'OK?' }),
+      ],
+    });
+    const steps = [mkStep({ name: 'releve', step_type: { type: 'Gate' }, gate_request_changes_target: 'recette' })];
+    const { container } = render(
+      <RunDetail run={run} workflowSteps={steps} onDelete={() => {}} onDecide={() => {}} />,
+    );
+    expect(container.querySelector('.wf-gate-target')).toBeNull();
   });
 
   it('blocks request_changes when comment is empty (UX guard before API)', async () => {

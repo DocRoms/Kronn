@@ -1182,6 +1182,37 @@ describe('WorkflowWizard — step-type swaps', () => {
     expect(body.value).toBe('{"text":"hi"}');
   });
 
+  it('a maximum duration goes with the step type it applies to', () => {
+    toSteps();
+    fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
+    fireEvent.change(screen.getByLabelText('wiz.maxDuration'), { target: { value: '4500' } });
+    chooseStepType('wiz.stepTypeGate');
+    // A Gate takes no maximum duration: the field is gone…
+    expect(screen.queryByLabelText('wiz.maxDuration')).not.toBeInTheDocument();
+    chooseStepType('wiz.stepTypeAgent');
+    // …and so is the value, which the server would refuse on the Gate.
+    const advanced = screen.queryAllByText('wiz.advanced');
+    if (advanced.length > 0 && !screen.queryByLabelText('wiz.maxDuration')) fireEvent.click(advanced[0]);
+    expect((screen.getByLabelText('wiz.maxDuration') as HTMLInputElement).value).toBe('');
+  });
+
+  it('unticking the last extra target of a list-only Gate keeps its default', () => {
+    toSteps([
+      mkStep({ name: 'develop' }),
+      mkStep({ name: 'lint' }),
+      mkStep({ name: 'recette' }),
+      mkStep({ name: 'gate', step_type: { type: 'Gate' }, gate_request_changes_targets: ['develop', 'lint'] }),
+    ]);
+    const select = screen.getByLabelText('wiz.gateRequestChangesTarget') as HTMLSelectElement;
+    expect(select.value).toBe('develop');
+    const lint = within(screen.getByText('wiz.gateRequestChangesAlso').closest('fieldset') as HTMLElement)
+      .getByLabelText('lint') as HTMLInputElement;
+    expect(lint.checked).toBe(true);
+    fireEvent.click(lint);
+    // Request changes still replays `develop`, never the step before the Gate.
+    expect((screen.getByLabelText('wiz.gateRequestChangesTarget') as HTMLSelectElement).value).toBe('develop');
+  });
+
   it('swapping to Gate reveals the gate message field and editing it works', () => {
     toSteps();
     chooseStepType('wiz.stepTypeGate');
@@ -1316,6 +1347,82 @@ describe('WorkflowWizard — step reorder + advanced toggle', () => {
       el => (el as HTMLInputElement).value,
     );
     expect(after).toEqual(['beta', 'main']);
+  });
+
+  describe('a Gate follows its targets when a step is renamed or removed', () => {
+    const gateSteps = () => [
+      mkStep({ name: 'recette' }),
+      mkStep({ name: 'develop' }),
+      mkStep({ name: 'gate', step_type: { type: 'Gate' }, gate_message: 'OK?', gate_request_changes_targets: ['recette', 'develop'] }),
+    ];
+    const toStepsPage = (steps: WorkflowStep[]) => {
+      renderWizard({ editWorkflow: mkWorkflow({ steps }) });
+      fireEvent.click(screen.getByText('wiz.next')); // Infos → Trigger
+      fireEvent.click(screen.getByText('wiz.next')); // Trigger → Steps
+    };
+    const save = async () => {
+      fireEvent.click(screen.getByText('wiz.next')); // Steps → Config
+      fireEvent.click(screen.getByText('wiz.next')); // Config → Summary
+      fireEvent.click(screen.getByText('wiz.save'));
+      await waitFor(() => expect(updateMock).toHaveBeenCalled());
+      return updateMock.mock.calls[0][1].steps.find((s: WorkflowStep) => s.name === 'gate');
+    };
+
+    it('renaming a target step renames it in the Gate', async () => {
+      toStepsPage(gateSteps());
+      const field = screen.getByDisplayValue('develop');
+      fireEvent.focus(field);
+      fireEvent.change(field, { target: { value: 'dev' } });
+      fireEvent.blur(field);
+      const gate = await save();
+      expect(gate.gate_request_changes_targets).toEqual(['recette', 'dev']);
+    });
+
+    it('a name already taken is refused on blur, so the Gate keeps its target', async () => {
+      toStepsPage([
+        mkStep({ name: 'dev' }),
+        mkStep({ name: 'develop' }),
+        mkStep({ name: 'lint' }),
+        mkStep({ name: 'gate', step_type: { type: 'Gate' }, gate_message: 'OK?', gate_request_changes_targets: ['dev', 'lint'] }),
+      ]);
+      const rename = (field: HTMLElement, value: string) => {
+        fireEvent.focus(field);
+        fireEvent.change(field, { target: { value } });
+        fireEvent.blur(field);
+      };
+      const nameField = (n: number) => screen.getAllByLabelText('wiz.stepName')[n];
+      rename(nameField(1), 'dev');
+      expect((nameField(1) as HTMLInputElement).value).toBe('develop');
+      rename(nameField(0), 'tools');
+      rename(nameField(1), 'deploy');
+      const gate = await save();
+      expect(gate.gate_request_changes_targets).toEqual(['tools', 'lint']);
+      expect(updateMock.mock.calls[0][1].steps.map((s: WorkflowStep) => s.name)).toEqual(['tools', 'deploy', 'lint', 'gate']);
+    });
+
+    it('typing a rename through another step\'s name never captures its target', async () => {
+      toStepsPage([
+        mkStep({ name: 'dev' }),
+        mkStep({ name: 'develop' }),
+        mkStep({ name: 'lint' }),
+        mkStep({ name: 'gate', step_type: { type: 'Gate' }, gate_message: 'OK?', gate_request_changes_targets: ['dev', 'lint'] }),
+      ]);
+      const field = screen.getByDisplayValue('develop');
+      fireEvent.focus(field);
+      fireEvent.change(field, { target: { value: 'dev' } });
+      fireEvent.change(field, { target: { value: 'deploy' } });
+      fireEvent.blur(field);
+      const gate = await save();
+      expect(gate.gate_request_changes_targets).toEqual(['dev', 'lint']);
+    });
+
+    it('removing a target step drops it from the Gate, which saves its default alone', async () => {
+      toStepsPage(gateSteps());
+      fireEvent.click(screen.getAllByLabelText('wiz.removeStep')[1]);
+      const gate = await save();
+      expect(gate.gate_request_changes_targets).toEqual([]);
+      expect(gate.gate_request_changes_target).toBe('recette');
+    });
   });
 
   it('removing a step drops it from the list (>1 step)', () => {
