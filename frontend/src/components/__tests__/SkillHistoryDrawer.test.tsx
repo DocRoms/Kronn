@@ -1,5 +1,6 @@
 // KT-1434 — SkillHistoryDrawer: the version count, the timeline, the diff of
 // two neighbours, and a restore that asks first and reloads the skill.
+import { describeViolations, runAxe } from '../../test/axe';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
@@ -59,6 +60,7 @@ describe('SkillHistoryDrawer (KT-1434)', () => {
 
     fireEvent.click(restore);
     let ask = await screen.findByRole('alertdialog', { name: 'Restaurer la version 1 ?' });
+    expect(describeViolations(await runAxe(ask))).toEqual([]);
     expect(ask).toHaveAccessibleDescription(/rien n’est perdu/);
     // Escape answers no and closes the question only: the drawer stays open.
     fireEvent.keyDown(within(ask).getByRole('button', { name: 'Annuler' }), { key: 'Escape' });
