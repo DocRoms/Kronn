@@ -189,6 +189,18 @@ async fn a_host_synced_launch_change_needs_the_code_to_reach_the_cli_file() {
         "an unproven launch reached the CLI file: {written}"
     );
     assert!(asks(status, &answer), "{status} {answer}");
+    // The owner's launch was approved: a save over a pending one approves
+    // nothing (round 8 R8-S4).
+    let secret = h
+        .state
+        .config
+        .read()
+        .await
+        .encryption_secret
+        .clone()
+        .unwrap();
+    let approve = move |conn: &_| kronn::db::mcps::approve_current_launch(conn, "cfg-a", &secret);
+    assert!(h.state.db.with_conn(approve).await.unwrap());
 
     let (status, answer) = h
         .send("PATCH", PLUGIN, Some(rewrite), Some(&h.codes[0]))

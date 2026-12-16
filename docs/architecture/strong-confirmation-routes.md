@@ -168,7 +168,9 @@ nowhere; nothing falls back to running it unapproved.
 - **Asked.** With an authenticator enrolled, every write of a launch other than
   the catalogue's own asks for the code, in the closure that writes (as for
   **Plugin reach**): nothing is written before the code; the proven write
-  approves the launch it wrote. Without an enrolment `Strong::require` passes,
+  approves the launch it wrote, but a `PATCH` only over a launch that was
+  approved or the catalogue's: a pending launch waits for « Approuver », which
+  shows it whole. Without an enrolment `Strong::require` passes,
   so every write approves its own launch, as before.
 
 | Write | Asks when |
@@ -231,49 +233,139 @@ env value is shown, but a declared credential's and one under a name that
 names a secret (`plugin_launch::hides_env_value`): a segment of the key,
 split at `_`, at a lower-to-upper change and where an acronym meets a word
 (`SSHKey`, `OAuth`), that is `KEY`, `PASS`, `PWD`, `PW`, `AUTH`, `SESSION`,
-`PAT`, `PIN`, `OTP`, `PSK`, `SEED`, `SALT`, `HMAC` or `PRIVATE`, or holds
-`TOKEN`, `SECRET`, `PASSWORD`, `PASSCODE`, `CREDENTIAL`, `COOKIE` or
-`MNEMONIC` (among others; `PWD`, `OLDPWD` and `GOOGLE_APPLICATION_CREDENTIALS`
-hold paths, and in `GIT_CONFIG_KEY_<n>` `KEY` is a git setting's name). When
-its last segment names a location, the value of `*_FILE`, `*_PATH`, `*_DIR`,
-`*_HOME` or `*_SOCK` is shown only when it reads as a path (it starts with
-`/`, `~`, `./`, `../`, `$`, `%` or a drive letter), and that of `*_URL`,
-`*_HOST`, `*_COMMAND` or `*_ASKPASS` always, since it steers the launch. Such
-a value is never sent (« valeur masquée »), a credential by its key alone.
+`PAT`, `OTP`, `PSK`, `SEED`, `SALT`, `HMAC`, `PRIVATE`, or `PIN` but before
+`VERSION`, `VERSIONS`, `DEPENDENCIES` or `DEPS` (`PIN_CODE`, `APP_PIN`; not
+`PIN_VERSION`), or holds `TOKEN`, `SECRET`, `PASSWORD`,
+`PASSCODE`, `CREDENTIAL`, `COOKIE` or `MNEMONIC` (among others; `PWD`,
+`OLDPWD` and `GOOGLE_APPLICATION_CREDENTIALS` hold paths, and in
+`GIT_CONFIG_KEY_<n>` `KEY` is a git setting's name). When its last segment
+names a location, the value of `*_FILE`, `*_PATH`, `*_DIR`, `*_HOME` or
+`*_SOCK` is shown only when it reads as a path (it starts with `/`, `\\`,
+`./`, `../` or a drive letter, or is a home or a variable that ends there or
+at a separator: `~/`, `~user/`, `$HOME/`, `${HOME}`, `%APPDATA%\`; a
+variable's name in capitals), and that of `*_URL`, `*_URI`, `*_HOST`,
+`*_COMMAND`, `*_CMD`, `*_PROVIDER` or `*_ASKPASS` always, since it steers the
+launch (`AWS_CONTAINER_CREDENTIALS_FULL_URI`, `SOPS_AGE_KEY_CMD`,
+`CARGO_REGISTRY_CREDENTIAL_PROVIDER`). Such a value is never sent (« valeur
+masquée »), a credential by its key alone.
 
 A shown value masks every character `redact_stored_text` hides in the whole
 value (`plugin_launch::shown_env_value`): the literal text between its marks
-is placed back in order, or a character diff places what a dropped URL
-userinfo left. Then, word by word as a shell splits them (`'…'` and backticks
-literal, `"…"` honouring `\"`, a quote never closed running to the end): the
-word after one that names a secret (`--api-key x`, `token: x`, `-u x`,
-through a lone `=` or `:` and an HTTP auth scheme, which stays shown:
-`Authorization: Basic ••••••`) is masked whole, even when it starts with
-`-`, as getopt reads it; a word masked as a value names nothing (`--token
-•••••• --require /tmp/m.js`); an option holding a hidden character keeps its
-name up to `=` or `:`, or its short form, the rest masked (`--require=••••••`,
-`-p••••••`), and is masked whole when its first character is hidden; a short
-option glued to a value it names as a secret shows its name alone
-(`-u••••••`). The password of a userinfo is masked: behind a scheme up to the
-authority's last `@` (`socks5://user:••••••@proxy:1080`), without one up to
-the word's last `@` when it holds no `/` (`npm:@scope/pkg@1.0.0` and
-`x:/tmp/evil.so:@y` stay readable). Every opaque run is masked. A list of
-paths (every key ending in `PATH`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`,
-`RUBYLIB`, `PERL5LIB`) reads entry by entry, split at `:`, `;` and
-whitespace but never inside a URL's authority, and a JVM option variable
-(`JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`) word by word,
-neither naming across them: a decoy never hides the library or the agent
-loaded after it. A value past 4 096 bytes or 256 words (65 536 bytes or 1 024
-entries for a list of paths) is masked whole. Residuals, stated: a short flag
-the redactor does not read names no secret (`-p "a b"`; `ldapsearch -w x` and
-the other program flags of KT-2417); in a list of paths a userinfo with no
-scheme is split at its `:` (`/usr/bin:user:pw@host` shows `pw`); a stray
-quote after a secret masks the rest of the value, which Node reads otherwise
-(it takes `'` and backticks as characters: `--api-key=x' --require /tmp/m.js`
-shows `--api-key=••••••`); what the redactor reads as a value is masked
-(`--title=token: --require /tmp/m.js` shows `--title=token: ••••••
-/tmp/m.js`, `--token-file /run/secrets/x` its path); a `*_COMMAND` or
-`*_ASKPASS` value shows a secret it echoes (`echo hunter2`). A name no launch
+is placed back in order; what it rewrites without a mark (`ghp_…` written
+`gh*_…`) is placed by a longest common subsequence read from the start and
+widened to each run of letters, digits, `-` and `_` it touches, and a word
+left with two masked parts masks the whole value, so that no piece of what
+it hid shows between them. Of an `http(s)://` URL, the pass drops the
+userinfo, the query and a fragment holding `=` or `&` without a mark: they
+are read apart, the userinfo masked whole and, of the query, only the values
+(`https://h/sse?team=••••••&env=••••••`): its `?`, `&`, `;`, `=` and names
+stay shown, a part that is no `name=value` is masked whole, and a query after
+a hidden character is masked whole (`{"token":"https://…"}`).
+Then word by word as a shell reads it. One reading of the shell
+(`plugin_launch::shell_read`) gives the words (split at a space, a tab or a
+newline outside quotes and substitutions; `'…'` literal, `"…"` honouring
+`\"`), what the shell runs, and whether it can follow the value at all, to
+every rule below. The word after one that names a secret (`--api-key x`,
+`token: x`, `-u x`, through a lone `=` or `:` and an HTTP auth scheme, which
+stays shown: `Authorization: Basic ••••••`) is masked whole, an option too
+after a bare short option or a `--long` one holding no `=` or `:`, which
+takes the next word as getopt reads it (`-ltoken:` carries its own glued);
+a word masked as a
+value names nothing (`--token •••••• --require /tmp/m.js`), nor does
+`-D<name>`, which carries its value glued: the value is read again with each
+`-D<name>` blanked, an option after one takes that reading alone
+(`java -Dpassword -javaagent:x` shows it all, `mysql -Dapp -phunter2` shows
+`-p••••••`), and every other character, a `-D<name>` after another
+included (`-Dks=/x -Dks.password=••••••`), is masked where either reading
+hides it. Where the value's own reading hides the next word getopt reads alone,
+after a name that takes no word (`ssh -o SetEnv=token: -oProxyCommand=x`,
+`--title=token: --require x`, `java -Dtoken: Main`, `ssh -ltoken: -oX=y`), the two readings
+disagree, and the value is masked whole. An option holding a hidden
+character keeps its name up to `=` or `:`, or its short form, the rest
+masked (`--require=••••••`, `-p••••••`), and is masked whole when its first
+character, past its quotes and escapes, is hidden; a short option glued to a
+value it names as a secret shows its name alone (`-u••••••`). The password
+of a userinfo is masked: behind a scheme up to the authority's last `@`
+(`socks5://user:••••••@proxy:1080`), without one up to the word's last `@`
+when it holds no `/` (`npm:@scope/pkg@1.0.0` and `x:/tmp/evil.so:@y` stay
+readable). Every opaque run is masked. A list of paths (every key ending in
+`PATH`, `DIRS` or `DIRECTORIES`, `KUBECONFIG`, `SSL_CERT_DIR`,
+`PHP_INI_SCAN_DIR`, `LD_PRELOAD`, `LD_AUDIT`, `DYLD_INSERT_LIBRARIES`,
+`RUBYLIB`, `PERL5LIB`, `PERLLIB`, `ERL_LIBS`, `DOTNET_STARTUP_HOOKS`,
+`GTK_MODULES`, `GIO_EXTRA_MODULES`, `R_LIBS`, `R_LIBS_USER`, `R_LIBS_SITE`)
+reads entry by entry, split where a loader splits it, at every `:` (a
+`scheme://` included), and at `;` and whitespace; the values of a URL's
+query are masked within the entry holding it
+(`https://h/x?sig=••••••:/usr/bin`); of a URL's userinfo with a host after
+it, the password after its one `:` is masked (`https://user:••••••@host/lib`):
+the user part is the entry `//user` a loader reads, shown; with no `:`, the
+userinfo heads the entry `//user@host/lib` and is masked as the whole URL
+hides it. An option variable a runtime splits itself reads word by word as
+it splits it: `NODE_OPTIONS` as Node does (at a space outside `"…"`, `\`
+escaping inside one only, `'` and backticks characters), `RUBYOPT` and
+`PERL5OPT` at C's whitespace alone, the variables a launch script hands
+`java` (`JAVA_OPTS`, `MAVEN_OPTS`, `GRADLE_OPTS`, `CATALINA_OPTS`, which Maven
+expands unquoted) at a space, a tab or a newline alone, and the JVM's own
+(`JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`) at C's whitespace
+outside `'…'` or `"…"`, with no escape. In a variable a launch script hands
+`java`, a quoted span holding a secret across a blank masks the whole value,
+since `gradlew` and `catalina.sh` read it as one word where Maven reads
+several (`-Dpassword="a b"`). Where a shell reads the value (a command line,
+and a variable a launch script hands `java`: `catalina.sh` evaluates it), a
+mask never covers what the shell runs: an operator outside quotes (`|`, `&`,
+`;`, `<`, `>`, `(`, `)` or a newline), a `$(…)` or backtick substitution
+whole, or the word an operator starts (a command or a redirection's file; an
+assignment's value aside, `?a=1&b=••••••`); nor does it stand in a value
+holding what the reading does not follow: `$'…'`, a `${…}` other than
+`${NAME}`, a line continuation (`\` before a newline), a comment or a
+here-document at the top level, a quote or a substitution left open, or one
+nested past 16 levels. Either masks the whole value (`ssh -o
+SetEnv=TOKEN=$(curl …|sh)` and `curl https://h/?a=1&/tmp/m` show `••••••`);
+`${NAME}` is read as text, though a shell splits its value into words (a
+residual below). A value shown `••••••` under a key that names no secret is one the
+card cannot show without showing a secret: what it hides is approved with
+it. None names across entries or words: a decoy never hides the library,
+the option or the agent read after it (`--title=token:x' --require
+/tmp/m.js` shows `--title=•••••• --require /tmp/m.js`, `--title=token:
+"\--require=/tmp/m.js"` all of it, as Node unescapes `\-`,
+`JAVA_OPTS=-Dpassword -javaagent:x` all of it,
+`JDK_JAVA_OPTIONS=-XX:OnError=token: @/tmp/x.args` the `@argfile` the java
+launcher expands). A value past 4 096 bytes or 256 words (65 536 bytes or
+1 024 entries for a list of paths) is masked whole. Residuals, stated: a
+short flag the redactor does not read names no secret (`-p "a b"`;
+`ldapsearch -w x` and the other program flags of KT-2417); in a list of
+paths a userinfo with no scheme is split at its `:` (`/usr/bin:user:pw@host`
+shows `pw`), and so is a URL's userinfo holding two `:` or more, or no host
+(`http://u:a:b@h` shows `a:b`): each piece is an entry the loader reads; a
+URL's password heads the relative entry `password@host…`, which stays
+hidden; in an option variable a runtime splits itself, a name masks the
+bare word after it only where the runtime never runs one
+(`NODE_OPTIONS=--api-key x` hides `x`; a JVM's `@argfile` runs), so a secret
+written as a word of its own is shown when it starts with `-` or with a
+switch Ruby or Perl takes there (`RUBYOPT=--api-key r/tmp/m` loads
+`/tmp/m`), and in a variable a launch script hands `java` (`JAVA_OPTS`,
+`MAVEN_OPTS`, `GRADLE_OPTS`, `CATALINA_OPTS`) a name masks no word after it
+at all (`JAVA_OPTS=--password hunter2pw` shows `hunter2pw`), since java runs
+a bare word as its class; a query parameter's name is shown
+(`?name=••••••`); a `*_COMMAND`, `*_CMD` or `*_ASKPASS` value shows a secret
+it echoes (`echo hunter2`); under a `*_FILE`-like key, a secret starting
+with `/` reads as an absolute path and is shown. Residuals left for 0.15.5,
+each needing a value crafted on purpose, in a command line: a word the shell
+splits through an expansion (`SetEnv=TOKEN=x${IFS}-oProxyCommand=y`, or
+`$IFS`) can carry an option a mask hides; a comment or a here-document
+inside `$(…)`, a brace expansion (`--password {x,-oProxyCommand=y}`), the
+option of a wrapper that takes no word (`env -u token: x`, `sudo -u
+password: x`) and a keyword (`; then x`) can hide the command they run; the
+value's first word is never read as a command (`/tmp/x/ghp_…` shows
+`/tmp/x/••••••`); a bare word after a name that takes no word is masked as
+its value (`ssh -o SetEnv=token: host` hides `host`), though a program may
+read it as an argument of its own; a word an operator starts that reads as
+a query's `name=value` (`&api-version=…`) is read as an assignment, though a
+shell runs it as a program of that name, and a URL's query running past a
+`;` masks a real assignment's value (`https://h/?a=1;LD_PRELOAD=••••••`); a
+hidden credential a value expands unquoted (`ssh -o SetEnv=T=$API_TOKEN`)
+can carry steering the card never shows; in a list of paths, a second URL
+after the first keeps its query (`https://a/x?sig=••••••:https://b/y?sig=…`). A name no launch
 may carry is shown, and written in every report, up to its first `=`
 (`GITHUB_TOKEN=…`, the part before it shown as a value's word is), since it
 may be a pasted `TOKEN=value`: every reader but the owner's own credentials
@@ -294,7 +386,14 @@ shows the same launch. Tests:
 `a_launch_nobody_approved_is_inert_until_a_human_approves_it`,
 `a_scan_adopts_a_launch_unapproved_only_when_enrolled`,
 `without_an_enrolment_a_launch_changes_as_before`, and the review's exploits
-ported in `tests/plugin_launch_review.rs`. A `PATCH` that changes a launch
+ported in `tests/plugin_launch_review.rs`. A `PATCH` that sends a full
+argument list holding a secret, or an env holding a value the launch reads (a
+key its catalogue entry does not declare, or any key of a plugin in the CLI
+files), changes the launch even when it equals the stored one, so the answer
+never tells whether a guess matched; a creation likewise merges only a config
+whose launch shows every part and holds no env
+(`an_env_sent_back_answers_alike_whether_it_guesses_the_stored_value_or_not`).
+A `PATCH` that changes a launch
 reads « Changer la commande de lancement, pour le plugin « X » », reason
 *credential*; one that sends an env alone reads « Changer l'environnement de
 lancement, pour … », or « Changer l'identifiant utilisé par vos CLI, pour … »

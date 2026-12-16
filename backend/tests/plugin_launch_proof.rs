@@ -385,6 +385,12 @@ async fn every_launch_change_asks_for_the_code_and_the_proven_save_approves_it()
     assert_eq!(stored.env_keys, ["KT2355_TOKEN"]);
     assert_eq!(harness.stored("cfg-kt2355-bare").await.args_override, None);
     assert!(!harness.approved("cfg-kt2355").await);
+    // The owner approved the launch before editing it: a save over a pending
+    // launch approves nothing (round 8 R8-S4).
+    let secret = harness.secret().await;
+    let approve =
+        move |conn: &_| kronn::db::mcps::approve_current_launch(conn, "cfg-kt2355", &secret);
+    assert!(harness.state.db.with_conn(approve).await.unwrap());
 
     let grant = harness.grant_for("PATCH", PLUGIN, &harness.codes[0]).await;
     let (status, answer) = harness

@@ -3609,7 +3609,8 @@ pub struct CleanupOrphanEnvResponse {
 /// PATCH /api/mcps/configs/:id — update config. A save that takes the plugin
 /// to more projects, discussions or CLI files (KT-2342), or that changes a
 /// launch only a human may approve (KT-2355), asks for the strong confirmation
-/// once one is enrolled; the proven save approves the launch it wrote.
+/// once one is enrolled; the proven save approves the launch it wrote when the
+/// one before it was approved.
 #[allow(clippy::result_large_err)] // the refusal is the response, as `Strong::require` returns it
 pub async fn update_config(
     State(state): State<AppState>,
@@ -3732,6 +3733,13 @@ pub async fn update_config(
                         launch_change(conn, &old_config, &req, args_override.as_ref(), &secret)?;
                     let carried =
                         !launch_changed && approval_carried(conn, &old_config, &req, &secret)?;
+                    // A save approves the launch it writes only over an approved
+                    // one: a pending launch waits for « Approuver », which shows it
+                    // whole. With no authenticator, every write approves its own.
+                    let approves = launch_changed
+                        && (!crate::core::trust_proof::treat_as_enrolled(
+                            crate::core::config::config_dir().ok().as_deref(),
+                        ) || stored_launch_approved(conn, &old_config, &secret)?);
                     if !proven
                         && (crate::core::plugin_reach::config_widens(&old_config, &req)
                             || launch_changed)
@@ -3802,7 +3810,7 @@ pub async fn update_config(
                     }
                     // A proven save approves the launch it wrote; a move in or out
                     // of the CLI files keeps the approval it had (KT-2355).
-                    if launch_changed || carried {
+                    if approves || carried {
                         db::mcps::approve_current_launch(conn, &config_id, &secret)?;
                     }
 
@@ -3924,7 +3932,8 @@ pub async fn approve_config_launch(
 /// that differs from the one it holds: other arguments, or an env whose keys
 /// or undeclared values differ, or, once in the CLI files, whose credentials
 /// do. Both launches are judged where the save leaves the config. An env that
-/// cannot be read and is replaced counts as a change.
+/// cannot be read and is replaced counts as a change, and so does a sent value
+/// the launch reads or a full argument list holding a secret, even unchanged.
 fn launch_change(
     conn: &Connection,
     stored: &McpConfig,
@@ -3957,6 +3966,15 @@ fn launch_change(
             return Ok(true);
         }
     }
+    // Likewise an env value the launch reads (a creation merges no env either,
+    // `shows_everything`): sent, it is a change even when it equals the stored
+    // one, so a right guess and a wrong one get the same answer.
+    if req.env.as_ref().is_some_and(|env| {
+        env.keys()
+            .any(|key| synced || !plugin_launch::is_declared(&server.id, key))
+    }) {
+        return Ok(true);
+    }
     Ok(match (&before, &req.env) {
         (Some(old), new) => {
             let new = new.as_ref().unwrap_or(old);
@@ -3982,6 +4000,15 @@ fn approval_carried(
     if plugin_launch::host_synced(mode) == plugin_launch::host_synced(&stored.host_sync) {
         return Ok(false);
     }
+    stored_launch_approved(conn, stored, secret)
+}
+
+/// Whether the launch `stored` holds is approved, or is the catalogue's own.
+fn stored_launch_approved(
+    conn: &Connection,
+    stored: &McpConfig,
+    secret: &str,
+) -> anyhow::Result<bool> {
     let Some(server) = db::mcps::list_servers(conn)?
         .into_iter()
         .find(|server| server.id == stored.server_id)
@@ -12798,7 +12825,8 @@ mod launch_approval_tests {
     }
 
     /// Claude round 4 B1: a list of paths never gives back a password the
-    /// whole value hides, in a URL or anywhere else.
+    /// whole value hides, in a URL or anywhere else. Round 8 R8-B3: the user
+    /// part, an entry a loader reads (`//m2user`), is shown.
     #[test]
     fn a_list_of_paths_never_gives_back_what_the_whole_value_hides() {
         for key in [
@@ -12823,13 +12851,12 @@ mod launch_approval_tests {
             ] {
                 let (shown, masked) = reviewed(key, value);
                 assert!(!shown.contains(secret), "{key}={value} -> {shown}");
-                assert!(!shown.contains("m2user"), "{key}={value} -> {shown}");
                 assert!(masked, "{key}={value}");
             }
             let (shown, _) = reviewed(key, "/opt/lib;https://m2user:M2SemiPw9@m2.example/x");
             assert_eq!(
                 shown,
-                format!("/opt/lib;https://{MASKED_VALUE}m2.example/x"),
+                format!("/opt/lib;https://m2user:{MASKED_VALUE}@m2.example/x"),
                 "{key}"
             );
         }
@@ -12877,9 +12904,9 @@ mod launch_approval_tests {
                 "{variable}={value}"
             );
         }
-        // As getopt reads it, the word after `--api-key` is its value.
+        // Node reads `--require=…` as an option of its own (round 8).
         let (shown, _) = reviewed("NODE_OPTIONS", "--api-key --require=/tmp/evil.js");
-        assert_eq!(shown, format!("--api-key {MASKED_VALUE}"));
+        assert_eq!(shown, "--api-key --require=/tmp/evil.js");
     }
 
     /// Claude round 4: a proxy or a trust store steers where the launch's
