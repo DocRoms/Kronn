@@ -229,7 +229,8 @@ wall-clock ceiling: unlike `stall_timeout_secs` it fires even while the step is
 still producing output. The process is killed, the step fails with
 `Maximum duration exceeded (Ns)` and keeps its partial output, it is not
 retried, and a declared `on_timeout` routes the run exactly as it does for a
-stall (Goto a recovery step, or Stop). Absent = no ceiling. Set it below the
+stall (Goto a recovery step, or Stop). A repair, escalation or debate call
+spends what remains of the same ceiling, never a new one. Absent = no ceiling. Set it below the
 run's own guard so the step is cut on its own instead of the whole run being
 stopped.
 [src: file: backend/src/models/setup.rs:1376-1389#MAX_AGENT_GLOBAL_TIMEOUT_MIN]
