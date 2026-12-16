@@ -4,7 +4,7 @@
 //! the wire and no proof can be replayed. A peer that merely answers on its port
 //! is not linked.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 #[derive(Default, Clone, Copy)]
@@ -27,6 +27,9 @@ pub struct PeerLinks {
     /// KT-2370 — per contact, the inbound hash a handshake this side dialled
     /// to the contact's address proved: the pairing holds at that address.
     proven_outbound: Mutex<HashMap<String, String>>,
+    /// KT-2409 — the contacts a message came from that this side could not
+    /// check: their next link asks again for what was missed.
+    catch_up_owed: Mutex<HashSet<String>>,
 }
 
 /// Which side of the link changed.
@@ -86,6 +89,30 @@ impl PeerLinks {
                 .get(contact_id)
                 .is_some_and(|proven| proven == hash)
         })
+    }
+
+    /// KT-2409 — a message from `contact_id` could not be checked here.
+    pub fn owe_catch_up(&self, contact_id: &str) {
+        self.catch_up_owed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(contact_id.to_owned());
+    }
+
+    /// Whether a catch-up is owed to `contact_id`.
+    pub fn owes_catch_up(&self, contact_id: &str) -> bool {
+        self.catch_up_owed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(contact_id)
+    }
+
+    /// Whether a catch-up was owed to `contact_id`; it is not owed any more.
+    pub fn take_catch_up(&self, contact_id: &str) -> bool {
+        self.catch_up_owed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(contact_id)
     }
 
     pub fn is_online(&self, contact_id: &str) -> bool {

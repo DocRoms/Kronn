@@ -2198,9 +2198,14 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         migrations::run_through(&conn, "322_federated_message_origin").unwrap();
-        for (n, (id, pseudo)) in [("c-bob", "Bob"), ("c-carol", "Carol"), ("c-dan", "Dan")]
-            .into_iter()
-            .enumerate()
+        for (n, (id, pseudo)) in [
+            ("c-bob", "Bob"),
+            ("c-carol", "Carol"),
+            ("c-dan", "Dan"),
+            ("c-eve", "Eve"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             conn.execute(
                 "INSERT INTO contacts (id, pseudo, kronn_url, invite_code, status, created_at, updated_at)
@@ -2245,6 +2250,7 @@ mod tests {
             // Listed too, older or more recent, but not titled as a chat.
             ("d-older", "Projet Y", true, r#"["c-bob"]"#, "2025-12-15"),
             ("d-project", "Projet X", true, r#"["c-bob"]"#, "2026-01-06"),
+            ("d-eve", "Projet Eve", true, r#"["c-eve"]"#, "2025-11-01"),
             // Listed, then its agent turned back on.
             (
                 "d-revived",
@@ -2306,5 +2312,135 @@ mod tests {
         // A chat made here since, renamed, comes before any received one.
         room("chat-carol", "Carol", true, r#"["c-carol"]"#, "2026-01-20");
         assert_eq!(chat("c-carol").as_deref(), Some("chat-carol"));
+        // A chat titled in any interface language comes before an older room.
+        room("chat-eve", "Chat — Eve", true, r#"["c-eve"]"#, "2026-03-01");
+        for title in ["Conversation — Eve", "Conversación — Eve", "聊天 — Eve"] {
+            conn.execute(
+                "UPDATE discussions SET title = ?1 WHERE id = 'chat-eve'",
+                [title],
+            )
+            .unwrap();
+            assert_eq!(chat("c-eve").as_deref(), Some("chat-eve"), "{title}");
+        }
+    }
+
+    /// Finding 5 (owner decision) — a copy Kronn 0.14.2 received lists no
+    /// member: the upgrade makes its host its member again, also one migration
+    /// 297 left to re-pair (accepted, or `pending`: added from a code, or
+    /// auto-added from an unknown peer before 0.14.3; it acts only once the
+    /// owner pairs it again), so it is written in and its messages reach the
+    /// host. A copy its host withdrew after the upgrade stays withdrawn. A copy whose
+    /// host is unknown, no longer a contact, a request or refused, one that
+    /// lists a member and a room hosted here keep their members. Running it
+    /// again changes nothing.
+    #[test]
+    fn an_upgraded_database_writes_again_in_a_copy_from_before_0_14_3() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        migrations::run_through(&conn, "296_step_shadows").unwrap();
+        for (n, (id, pseudo, status)) in [
+            ("c-repair", "Repair", "accepted"),
+            ("c-waiting", "Waiting", "pending"),
+            ("c-alice", "Alice", "accepted"),
+            ("c-bob", "Bob", "accepted"),
+            ("c-gone", "Gone", "accepted"),
+            ("c-asked", "Asked", STATUS_REQUESTED),
+            ("c-refused", "Refused", "refused"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // The first two, paired before migration 297, are left to re-pair.
+            if n == 2 {
+                migrations::run_through(&conn, "322_federated_message_origin").unwrap();
+            }
+            conn.execute(
+                "INSERT INTO contacts (id, pseudo, kronn_url, invite_code, status, created_at, updated_at)
+                 VALUES (?1, ?2, 'http://127.0.0.1:1', ?3, ?4, datetime('now'), datetime('now'))",
+                params![id, pseudo, format!("kronn:{pseudo}@127.0.0.1:{}", 4200 + n), status],
+            )
+            .unwrap();
+        }
+        // As Kronn 0.14.2 stored a copy: no member, its sharer in its title.
+        for (id, title) in [
+            ("d-alice", "Plan (shared by Alice)"),
+            ("d-bob", "Notes (shared by Bob)"),
+            ("d-repair", "Notes (shared by Repair)"),
+            ("d-waiting", "Plan (shared by Waiting)"),
+            ("d-later", "Later (shared by Bob)"),
+            ("d-kept", "Kept (shared by Bob)"),
+            ("d-left", "Old (shared by Gone)"),
+            ("d-ghost", "Ghost (shared by Nobody)"),
+            ("d-asked", "Draft (shared by Asked)"),
+            ("d-refused", "Draft (shared by Refused)"),
+            ("d-hosted", "Mine"),
+        ] {
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, participants_json, created_at,
+                   updated_at, message_count, workspace_mode, no_agent, shared_id, shared_with_json)
+                 VALUES (?1, ?2, 'ClaudeCode', 'fr', '[]', '2025-03-10T09:00:00Z',
+                   '2025-03-12T10:00:00.250Z', 0, 'Direct', 0, ?3, '[]')",
+                params![id, title, format!("s-{id}")],
+            )
+            .unwrap();
+        }
+        migrations::run_through(&conn, "328_legacy_contact_chats").unwrap();
+        // Under 0.15.4: Bob shares a copy again then withdraws it, another
+        // copy lists a member, and a host is no longer a contact.
+        let share = |id: &str, members: &[String]| {
+            crate::db::discussions::update_discussion_sharing(
+                &conn,
+                id,
+                &format!("s-{id}"),
+                members,
+            )
+            .unwrap();
+        };
+        share("d-later", &["c-bob".to_owned()]);
+        share("d-later", &[]);
+        conn.execute_batch(
+            "UPDATE discussions SET shared_with_json = '[\"c-alice\"]' WHERE id = 'd-kept';
+             DELETE FROM contacts WHERE id = 'c-gone';",
+        )
+        .unwrap();
+        migrations::run(&conn).unwrap();
+        let members = |id: &str| {
+            conn.query_row(
+                "SELECT shared_with_json FROM discussions WHERE id = ?1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(members("d-alice"), r#"["c-alice"]"#);
+        assert_eq!(members("d-bob"), r#"["c-bob"]"#);
+        assert_eq!(members("d-repair"), r#"["c-repair"]"#);
+        assert_eq!(members("d-waiting"), r#"["c-waiting"]"#);
+        let to_repair: String = conn
+            .query_row(
+                "SELECT group_concat(id) FROM
+                   (SELECT id FROM contacts WHERE status = ?1 ORDER BY id)",
+                [STATUS_NEEDS_REPAIR],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(to_repair, "c-repair,c-waiting");
+        assert_eq!(members("d-kept"), r#"["c-alice"]"#);
+        for id in [
+            "d-later",
+            "d-left",
+            "d-ghost",
+            "d-asked",
+            "d-refused",
+            "d-hosted",
+        ] {
+            assert_eq!(members(id), "[]", "{id}");
+        }
+        let again = include_str!("sql/329_member_of_early_copies.sql");
+        assert_eq!(
+            conn.execute(again, []).unwrap(),
+            0,
+            "it changed something again"
+        );
     }
 }

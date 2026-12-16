@@ -3337,30 +3337,113 @@ async fn kt2401_no_answer_repeats_an_id_no_kronn_makes() {
 
 /// Review round 7 — a database error before the sender's membership is known
 /// closes the socket, as a revocation does: only a failed write is answered
-/// « not saved ».
+/// « not saved ». Review round 8 — it is logged with the SQLite code and no
+/// unbounded id, and the contact's next link asks again for what this side
+/// missed, once that request can be built.
 #[tokio::test]
 async fn kt2409_a_failed_membership_check_is_never_answered_as_not_stored() {
+    let (_guard, sink) = capture_logs();
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let member = test_contact_id(TEST_PEER_CODE);
     shared_room(&state, "d-room", "s-room", &[&member]).await;
     let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
-    // From now on, every read of the discussions fails on this connection.
-    state
-        .db
-        .with_conn(|conn| {
-            conn.execute_batch(
-                "CREATE TEMP VIEW discussions AS SELECT * FROM main.discussions
-                 WHERE abs(-9223372036854775808) > 0;",
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+    // Until dropped, every read of the discussions fails on this connection.
+    let unreadable =
+        |sql: &'static str| state.db.with_conn(move |conn| Ok(conn.execute_batch(sql)?));
+    unreadable(
+        "CREATE TEMP VIEW discussions AS SELECT * FROM main.discussions
+         WHERE abs(-9223372036854775808) > 0;",
+    )
+    .await
+    .unwrap();
     send_frame(&mut peer, peer_chat("s-room", "m-unchecked")).await;
     let answer = next_frame_of_type(&mut rx, "delivery_refused", 3 * SECOND).await;
     assert!(
         answer.is_none(),
         "answered before membership was known: {answer:?}"
+    );
+    let long = "x".repeat(4096);
+    let frame: WsMessage = serde_json::from_value(peer_chat(&long, &long)).unwrap();
+    let sender = kronn::api::ws::PeerAuth::ContactId(member.clone());
+    kronn::api::ws::ingest_relayable_frame(&state, &frame, &sender).await;
+    let logs = String::from_utf8(sink.lock().unwrap().clone()).unwrap();
+    let line = logs
+        .lines()
+        .find(|line| line.contains("WARN") && line.contains("m-unchecked"))
+        .unwrap_or_else(|| panic!("no WARN names the message: {logs}"));
+    assert!(line.contains("s-room") && line.contains("code="), "{line}");
+    let warned = logs
+        .matches("Could not check a peer message's sender")
+        .count();
+    assert_eq!(warned, 2, "{logs}");
+    assert!(!logs.contains(&long), "an unbounded id reached the logs");
+    let link = || async move {
+        let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
+            .await
+            .unwrap();
+        let (mut tx, mut rx) = StreamExt::split(ws);
+        assert!(ws_peer_handshake(&mut tx, &mut rx, TEST_PEER_CODE, TEST_PEER_SECRET).await);
+        (tx, rx)
+    };
+    // A link whose catch-up cannot be built yet leaves it owed. Its answer
+    // to a ping comes once the welcome's backlog is built.
+    let (mut tx, mut rx) = link().await;
+    send_ws(&mut tx, &WsMessage::Ping { timestamp: 1 }).await;
+    let pong = next_ws_matching(&mut rx, 3 * SECOND, |m| matches!(m, WsMessage::Pong { .. }));
+    assert!(pong.await.is_some(), "no answer to the ping");
+    let logs = String::from_utf8(sink.lock().unwrap().clone()).unwrap();
+    let line = logs
+        .lines()
+        .find(|line| line.contains("WARN") && line.contains("Could not build a catch-up"))
+        .unwrap_or_else(|| panic!("a catch-up that cannot be built is not logged: {logs}"));
+    assert!(line.contains(&member) && line.contains("code="), "{line}");
+    drop((tx, rx));
+    unreadable("DROP VIEW temp.discussions;").await.unwrap();
+    let (_tx, mut rx) = link().await;
+    let request = next_frame_of_type(&mut rx, "disc_sync_request", 3 * SECOND)
+        .await
+        .expect("what was missed is not asked for again");
+    assert_eq!(request["shared_discussion_id"], "s-room", "{request}");
+}
+
+/// Review round 8 — a catch-up owed to a contact that dials here is paid only
+/// once its requests are written: a socket dropped while they wait keeps it.
+#[tokio::test]
+async fn kt2409_an_owed_catch_up_outlives_a_socket_dropped_before_it_is_written() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    // Asked for first, and larger than the sockets' buffers: the rest waits.
+    shared_room(&state, "d-0-large", &"s".repeat(15 << 20), &[&member]).await;
+    shared_room(&state, "d-room", "s-room", &[&member]).await;
+    state.peer_links.owe_catch_up(&member);
+    enable_p2p(&state).await;
+    insert_test_contact(&state, TEST_PEER_CODE, "accepted").await;
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let stream = socket.connect(addr).await.unwrap();
+    let url = format!("ws://{addr}/api/ws");
+    let (ws, _) = tokio_tungstenite::client_async(url.as_str(), stream)
+        .await
+        .unwrap();
+    let (mut tx, mut rx) = StreamExt::split(ws);
+    assert!(ws_peer_handshake(&mut tx, &mut rx, TEST_PEER_CODE, TEST_PEER_SECRET).await);
+    tokio::time::sleep(SECOND / 2).await;
+    drop((tx, rx));
+    tokio::time::sleep(SECOND / 2).await;
+    let (ws, _) = tokio_tungstenite::connect_async(url.as_str())
+        .await
+        .unwrap();
+    let (mut tx, mut rx) = StreamExt::split(ws);
+    assert!(ws_peer_handshake(&mut tx, &mut rx, TEST_PEER_CODE, TEST_PEER_SECRET).await);
+    let asked = next_ws_matching(
+        &mut rx,
+        10 * SECOND,
+        |m| matches!(m, WsMessage::DiscSyncRequest { shared_discussion_id, .. } if shared_discussion_id == "s-room"),
+    );
+    assert!(
+        asked.await.is_some(),
+        "the owed catch-up was lost with the socket"
     );
 }

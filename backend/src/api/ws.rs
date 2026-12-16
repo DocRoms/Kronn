@@ -626,7 +626,15 @@ async fn handle_socket(
         // A dialler drops room traffic that precedes the welcome. The backlog
         // loaded after the welcome and the dialler's catch-up cover it.
         let mut welcomed = false;
+        // The contact a catch-up is owed to, once its requests are queued.
+        let mut owed: Option<String> = None;
         loop {
+            if pending.is_empty() {
+                // Every queued request is written: the debt is paid.
+                if let Some(id) = owed.take() {
+                    state.peer_links.take_catch_up(&id);
+                }
+            }
             let msg = tokio::select! {
                 _ = std::future::ready(()), if !pending.is_empty() => {
                     let Some(invite) = pending.pop_front() else { continue };
@@ -698,6 +706,16 @@ async fn handle_socket(
                         pending.extend(
                             crate::api::federation::mirror_checks(&state, &contact_id).await,
                         );
+                        // A message this side could not check is asked for
+                        // again, as a dialler's catch-up does.
+                        if state.peer_links.owes_catch_up(&contact_id) {
+                            let requests =
+                                crate::core::ws_client::catch_up_requests(&state, &contact_id);
+                            if let Some(requests) = requests.await {
+                                pending.extend(requests);
+                                owed = Some(contact_id.clone());
+                            }
+                        }
                     }
                     crate::api::federation::share_delivered(&state, &msg, &contact_id).await;
                 }
@@ -1637,6 +1655,24 @@ impl PartialEq for Ingest {
     }
 }
 
+/// A peer message's room and id as a log repeats them: only those an answer
+/// would (`delivery_refusal`).
+fn logged_ids<'a>(room: &'a str, message_id: &'a str) -> (Option<&'a str>, Option<&'a str>) {
+    (
+        (room.len() <= MAX_ECHOED_ID).then_some(room),
+        peer_message_id_valid(message_id).then_some(message_id),
+    )
+}
+
+/// The SQLite code of `error`: neither the message nor an error containing its
+/// text belongs in logs.
+pub(crate) fn sqlite_code(error: &anyhow::Error) -> Option<rusqlite::ErrorCode> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<rusqlite::Error>())
+        .and_then(rusqlite::Error::sqlite_error_code)
+}
+
 /// KT-2369 — the chat frame re-broadcast for a peer's message, built from the
 /// row stored here and the contact as stored here.
 fn stored_chat_frame(
@@ -1716,6 +1752,9 @@ async fn ingest_authorized(
                 resolved_targets,
                 reply_to_message_id.clone(),
             );
+            let PeerAuth::ContactId(sender) = &peer;
+            let sender = sender.clone();
+            let (room, id) = logged_ids(shared_discussion_id, message_id);
             let written = state
                 .db
                 .with_conn(move |conn| {
@@ -1763,21 +1802,24 @@ async fn ingest_authorized(
                     };
                     Ok(Some(Some(write())))
                 })
-                .await
-                .ok()
-                .flatten()?;
+                .await;
+            let written = match written {
+                Ok(written) => written?,
+                Err(error) => {
+                    // The check failed, not the sender: the socket closes, and
+                    // the next link asks again for what this side missed.
+                    tracing::warn!(room = ?room, message_id = ?id,
+                        code = ?sqlite_code(&error), "Could not check a peer message's sender");
+                    state.peer_links.owe_catch_up(&sender);
+                    return None;
+                }
+            };
             let written = match written {
                 None => Err(crate::models::DeliveryRefusal::NotMember),
                 Some(Ok(frame)) => Ok(frame),
                 Some(Err(error)) => {
-                    // Neither the message nor an error containing its text
-                    // belongs in logs: the SQLite code alone.
-                    let code = error
-                        .chain()
-                        .find_map(|cause| cause.downcast_ref::<rusqlite::Error>())
-                        .and_then(rusqlite::Error::sqlite_error_code);
-                    tracing::warn!(room = ?shared_discussion_id, message_id = ?message_id,
-                        code = ?code, "Could not store peer message");
+                    tracing::warn!(room = ?room, message_id = ?id,
+                        code = ?sqlite_code(&error), "Could not store peer message");
                     Err(crate::models::DeliveryRefusal::NotStored)
                 }
             };

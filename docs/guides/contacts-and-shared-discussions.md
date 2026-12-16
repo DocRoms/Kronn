@@ -258,6 +258,12 @@ On the receiving side:
   written on your side. Messages of a shared discussion stored before 0.15.4
   have no known author, so neither side edits them.
 - **A message that cannot reach a member says so:** « Not delivered to Bob ».
+- **A copy received before 0.14.3** listed no member. The upgrade to 0.15.4
+  makes its sharer its member again, so you write in it as before. If the
+  sharer stopped sharing it since, Kronn learns it when it next reaches
+  them: the copy turns read-only, and a message sent before that shows
+  « Not delivered to Alice ». A sharer to re-pair is its member too: until
+  you pair again, what you write there shows « Not delivered to Alice ».
 - **A copy received before 0.15.4** whose sharer Kronn cannot tell says so in
   its Sharing panel. It is not shared further and cannot be joined again by
   code; ask its host to share it again if needed.

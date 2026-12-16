@@ -1017,8 +1017,9 @@ pub fn chat_title(ui_language: &str, pseudo: &str) -> String {
 /// A chat Kronn 0.15.3 made has an ordinary shared id: the upgrade listed it
 /// once in `legacy_contact_chats` (migration 328). One hosted here still has
 /// no agent; a received copy never had that flag. One hosted here comes
-/// first, still titled as a chat first, then the oldest: a room a contact
-/// shares later, whatever its id or title, never takes the place of a chat.
+/// first, still titled as a chat (in any interface language) first, then the
+/// oldest: a room a contact shares later, whatever its id or title, never
+/// takes the place of a chat.
 pub fn existing_chat(conn: &Connection, contact_id: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
@@ -1031,10 +1032,11 @@ pub fn existing_chat(conn: &Connection, contact_id: &str) -> Result<Option<Strin
            AND json_array_length(shared_with_json) = 1
            AND json_extract(shared_with_json, '$[0]') = ?1
          ORDER BY shared_host_contact_id IS NULL DESC,
-                  (shared_host_contact_id IS NULL AND title GLOB 'Chat — *') DESC,
+                  (shared_host_contact_id IS NULL AND EXISTS (SELECT 1 FROM json_each(?2)
+                      WHERE substr(title, 1, length(value)) = value)) DESC,
                   created_at, id
          LIMIT 1",
-            params![contact_id],
+            params![contact_id, serde_json::to_string(CHAT_TITLE_PREFIXES)?],
             |row| row.get(0),
         )
         .optional()?)
@@ -3109,7 +3111,9 @@ pub fn list_shared_sync_points(conn: &Connection) -> Result<Vec<(String, i64)>> 
         Ok((shared_id, max_ts))
     })?;
     let mut out = Vec::new();
-    for r in rows.filter_map(|r| r.ok()) {
+    // A row that cannot be read fails the list: a catch-up never skips one.
+    for r in rows {
+        let r = r?;
         let since =
             r.1.map(parse_dt)
                 .map(|dt| dt.timestamp_millis())

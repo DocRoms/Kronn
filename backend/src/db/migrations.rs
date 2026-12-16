@@ -1218,6 +1218,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "328_legacy_contact_chats",
         include_str!("sql/328_legacy_contact_chats.sql"),
     ),
+    (
+        "329_member_of_early_copies",
+        include_str!("sql/329_member_of_early_copies.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

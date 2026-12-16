@@ -285,7 +285,9 @@ variant, the contact id, so no public-code path remains.
   `unknown`, never guessed. Its WARN names the room, the message id and
   the SQLite code, never the text. Only a failed write is `not_stored`: a
   database error before the sender's membership is known closes the socket,
-  as a revocation does. A member whose contact is gone or not
+  as a revocation does, with a WARN of its own; the next link with that
+  contact, whichever side dials, asks for the messages newer than the newest
+  one held. A member whose contact is gone or not
   dialled is recorded too. The sender keeps the mark and its reason in
   `message_undelivered` (migration 327), and the message shows « not
   delivered to » that member; a storage failure says to send it again. The

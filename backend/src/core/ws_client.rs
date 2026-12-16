@@ -500,6 +500,34 @@ where
         .is_ok()
 }
 
+/// One F4 catch-up request per shared discussion `contact_id` belongs to, for
+/// the messages newer than the newest one held here. None on a DB error.
+pub async fn catch_up_requests(state: &AppState, contact_id: &str) -> Option<Vec<WsMessage>> {
+    let member_id = contact_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            let mut requests = Vec::new();
+            for (shared_discussion_id, since_timestamp) in
+                crate::db::discussions::list_shared_sync_points(conn)?
+            {
+                if crate::db::discussions::shared_member(conn, &shared_discussion_id, &member_id)? {
+                    requests.push(WsMessage::DiscSyncRequest {
+                        shared_discussion_id,
+                        since_timestamp,
+                    });
+                }
+            }
+            Ok(requests)
+        })
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(contact = %contact_id, code = ?crate::api::ws::sqlite_code(error),
+                "Could not build a catch-up");
+        })
+        .ok()
+}
+
 /// The F4 catch-up: ask this peer to re-send what we missed in each shared
 /// discussion while either side was offline (the answers dedup on message_id).
 /// Only the shares this contact belongs to: a sync request names its shared id.
@@ -513,29 +541,15 @@ async fn request_catch_up<S>(
 where
     S: futures::Sink<tungstenite::Message> + Unpin,
 {
-    let member_id = contact_id.to_owned();
-    let sync_points = state
-        .db
-        .with_conn(move |conn| {
-            let points = crate::db::discussions::list_shared_sync_points(conn)?;
-            Ok(points
-                .into_iter()
-                .filter(|(shared_id, _)| {
-                    crate::db::discussions::shared_member(conn, shared_id, &member_id)
-                        .unwrap_or(false)
-                })
-                .collect::<Vec<_>>())
-        })
-        .await
-        .unwrap_or_default();
-    for (shared_discussion_id, since_timestamp) in sync_points {
-        let request = WsMessage::DiscSyncRequest {
-            shared_discussion_id,
-            since_timestamp,
-        };
-        if !send_if_authorized(ws_sender, state, peer, &request).await {
+    let requests = catch_up_requests(state, contact_id).await;
+    for request in requests.iter().flatten() {
+        if !send_if_authorized(ws_sender, state, peer, request).await {
             return false;
         }
+    }
+    // KT-2409 — written: what a failed check owed this contact is paid.
+    if requests.is_some() {
+        state.peer_links.take_catch_up(contact_id);
     }
     // KT-2401 — what was shared with this contact while it was offline.
     for invite in crate::api::federation::pending_share_invites(state, contact_id).await {
@@ -908,6 +922,57 @@ mod tests {
             .await
             .unwrap();
         contact
+    }
+
+    /// KT-2409 (review round 8) — the catch-up a dialler writes pays what a
+    /// failed check owed the contact; one the DB could not build does not.
+    #[tokio::test]
+    async fn a_written_catch_up_pays_what_was_owed() {
+        let state = test_state();
+        let id = insert(&state, "http://127.0.0.1:9").await.id;
+        let (member, peer) = (id.clone(), crate::api::ws::PeerAuth::ContactId(id.clone()));
+        let sql = |sql: &'static str| state.db.with_conn(move |conn| Ok(conn.execute_batch(sql)?));
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO discussions (id, title, agent, language, participants_json,
+                     created_at, updated_at, message_count, workspace_mode, no_agent,
+                     shared_id, shared_with_json)
+                     VALUES ('d-room', 'Shared', 'ClaudeCode', 'fr', '[]', datetime('now'),
+                     datetime('now'), 0, 'Direct', 1, 's-room', json_array(?1))",
+                    [member],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        state.peer_links.owe_catch_up(&id);
+        let mut sent: Vec<tungstenite::Message> = Vec::new();
+        for unreadable in [
+            "CREATE TEMP VIEW discussions AS SELECT * FROM main.discussions
+             WHERE abs(-9223372036854775808) > 0;",
+            // The rooms are listed, but no membership can be read.
+            "CREATE TEMP VIEW discussions AS SELECT id, shared_id,
+             CASE WHEN abs(-9223372036854775808) > 0 THEN shared_with_json END
+             AS shared_with_json FROM main.discussions;",
+        ] {
+            sql(unreadable).await.unwrap();
+            assert!(request_catch_up(&mut sent, &state, &peer, &id).await);
+            sql("DROP VIEW temp.discussions;").await.unwrap();
+            assert!(sent.is_empty(), "{sent:?}");
+            assert!(
+                state.peer_links.take_catch_up(&id),
+                "paid by nothing written"
+            );
+            state.peer_links.owe_catch_up(&id);
+        }
+        assert!(request_catch_up(&mut sent, &state, &peer, &id).await);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(
+            !state.peer_links.take_catch_up(&id),
+            "still owed once written"
+        );
     }
 
     /// Accept one WS connection and report when its stream ends.
