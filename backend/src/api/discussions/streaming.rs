@@ -4755,6 +4755,8 @@ pub(super) async fn make_agent_stream_inner(
     } else {
         None
     };
+    // An HTTP agent has no CLI decision: its turn runs with its plan's access.
+    let http_access = http_room_plan.as_ref().map(|room| room.access.clone());
     let room_reach_plan = if let Some(room) = http_room_plan {
         scope_access = Some(room.access);
         room.plan
@@ -4833,7 +4835,8 @@ pub(super) async fn make_agent_stream_inner(
     }
 
     // KT-2103 — what this turn runs with, stored on its reply.
-    let access_record = serde_json::to_string(&match room_access.as_ref() {
+    let turn_access = room_access.as_ref().or(http_access.as_ref());
+    let access_record = serde_json::to_string(&match turn_access {
         Some(access) => access.record(),
         None => crate::core::access::AccessRecord::without_decision(
             full_access,
@@ -11195,3 +11198,7 @@ mod pinned_batch_child_tests;
 #[cfg(test)]
 #[path = "streaming_briefing_tests.rs"]
 mod briefing_completion_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "streaming_access_record_tests.rs"]
+mod access_record_tests;

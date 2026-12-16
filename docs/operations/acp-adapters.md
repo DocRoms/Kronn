@@ -77,7 +77,7 @@ else the end of stderr.
 [src: file: backend/src/agents/runner.rs:13984-13987#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:5887]
 [src: file: backend/src/agents/runner.rs:5991]
-[src: file: backend/src/api/discussions/streaming.rs:4859]
+[src: file: backend/src/api/discussions/streaming.rs:4862]
 [src: file: backend/src/agents/runner.rs:15678]
 [src: file: backend/src/acp/claude_adapter.rs:553]
 
@@ -272,7 +272,7 @@ project path never reuses that identifier.
   user prompt, the history attaches them only when that prompt has one
   response. Unattributed calls remain in a separate disclosure. An MCP call
   can finish while the service it contacted rejected the request.
-  [src: file: backend/src/api/discussions/streaming.rs:7495-7522#saved_tool_call]
+  [src: file: backend/src/api/discussions/streaming.rs:7498-7525#saved_tool_call]
   [src: file: frontend/src/lib/discussionMessageGrouping.ts:54-112#groupMessagesWithToolFold]
   [src: file: frontend/src/components/ToolCallsGroup.tsx:52-93#ToolCallsGroup]
   [src: file: frontend/src/hooks/useTurnLogs.ts:7-29#useTurnLogs]
