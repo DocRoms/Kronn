@@ -2305,6 +2305,7 @@ export const discussions = {
     | 'partial_response'
     | 'peer_messages'
     | 'undelivered'
+    | 'not_stored'
     | 'received_from'
     | 'unknown_origin'
     | 'share_pending'

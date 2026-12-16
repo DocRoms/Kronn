@@ -201,11 +201,18 @@ There are two ways to share:
 - **A new chat:** click a contact's name in the sidebar (« Chat with Bob »).
   It opens « Chat — Bob » (titled in your interface language), a discussion
   already shared with Bob, with no agent. If either of you already opened
-  this chat with the contact button, it opens again without a new code.
+  this chat with the contact button, it opens again without a new code,
+  even when Bob is marked re-pair. A chat opened this way before 0.15.4
+  opens again too: at the upgrade, a discussion with no agent that you
+  shared with Bob alone counts as your chat with him, and so does the copy
+  Bob shared with you if it still has its « Chat — » title.
   Groups and other shared discussions stay separate.
   For a new chat, Kronn creates it and shares it in
   one step, after the authenticator code when one is enrolled: if you cancel,
-  or the share is refused, no discussion is created.
+  or the share is refused, no discussion is created. A new chat needs an
+  accepted contact: re-pair a contact marked re-pair first.
+  If Bob later shares the chat he opened with someone else, Bob's name
+  still opens it on your side: your copy only knows Bob as its member.
 
 ![Details › Sharing: shared with Bob, online, receives the messages](../screenshots/contacts/share-panel.png)
 
@@ -214,7 +221,8 @@ Sharing panel says « offline: gets this discussion as soon as it comes
 online » until its Kronn reconnects; the discussion then reaches it with
 nothing to do. A share you take back meanwhile never reaches it.
 Kronn keeps up to 100 waiting invitations per contact. Beyond that limit,
-older invitations drop out of the queue. Sharing permissions stay in place.
+the invitations of the discussions with the oldest activity drop out of the
+queue. Sharing permissions stay in place.
 
 **Only the messages written after the share** reach the contact. The earlier
 messages stay on your side.
@@ -398,7 +406,10 @@ After pairing:
 | « This contact has not been reached at its own address yet. … » | Wait until the contact is online, then give the discussions back. |
 | « The host has not shared this discussion with you. Ask it to share the discussion with you. » (join by code) | The host has an authenticator enrolled: a join code no longer shares the room by itself. Ask the host to share it with you. |
 | A contact marked « unencrypted » | It was added with a plain `kronn:` code on the network under `KRONN_ALLOW_PLAIN_CONTACTS=1`: its messages can be read and forged. Declare a TLS proxy on both sides and pair again with `kronns:` codes. |
-| « Not delivered to Bob » on a message | Bob is deleted or must be re-paired. Re-pair him, then send the message again. |
+| « Not delivered to Bob » on a message, with « Bob: their Kronn could not save this message » | Bob's Kronn hit a storage error (a full disk, for example). Send the message again. |
+| « Not delivered to Bob » on a message, with any other line | Bob is deleted or must be re-paired. Re-pair him, then send the message again. |
+| « The connection to Bob is refused: re-pair this contact … » (clicking Bob's name) | You have no chat with Bob yet, and Bob must be re-paired first: [re-pair](#7-re-pair-a-contact), then click his name again. |
+| « Bob is not an accepted contact yet: … » (clicking Bob's name) | The pairing is not complete: Bob is a request, or has not confirmed the code yet. Finish the pairing, then click his name again. |
 
 See also:
 

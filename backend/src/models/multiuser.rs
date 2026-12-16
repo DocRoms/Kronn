@@ -410,11 +410,14 @@ pub enum WsMessage {
         target_contact: Option<String>,
     },
     /// KT-2369 — sent back on the socket a chat message arrived on, when the
-    /// receiver refused it (the sender is not a member of that discussion
-    /// there). Peer to peer only: never on the local bus, never relayed.
+    /// receiver refused it. Peer to peer only: never on the local bus, never
+    /// relayed.
     DeliveryRefused {
         shared_discussion_id: String,
         message_id: String,
+        /// KT-2409 — why; a peer that sends none refused a non-member.
+        #[serde(default)]
+        reason: DeliveryRefusal,
     },
     /// KT-2369 — a message of `discussion_id` did not reach the member named
     /// `pseudo` (empty for a deleted contact). Local only.
@@ -460,6 +463,27 @@ pub enum WsMessage {
     PeerWelcome {
         protocol: u32,
     },
+}
+
+/// KT-2409 — why a contact refused a chat message, for `WsMessage::DeliveryRefused`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryRefusal {
+    /// The sender is not a member of that discussion there.
+    #[default]
+    NotMember,
+    /// That Kronn could not save the message.
+    NotStored,
+}
+
+impl DeliveryRefusal {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotMember => "not_member",
+            Self::NotStored => "not_stored",
+        }
+    }
 }
 
 /// What happened to a contact, for `WsMessage::ContactChanged`.

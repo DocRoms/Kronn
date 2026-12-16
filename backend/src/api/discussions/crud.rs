@@ -129,6 +129,7 @@ fn load_detail(
     };
     let peer_messages = crate::db::discussions::list_peer_message_authors(conn, &id)?;
     let undelivered = crate::db::discussions::list_undelivered(conn, &id)?;
+    let not_stored = crate::db::discussions::list_not_stored(conn, &id)?;
     let received_from = crate::db::discussions::shared_host(conn, &id)?;
     let unknown_origin = crate::db::discussions::list_unknown_origin_messages(conn, &id)?;
     let share_pending = crate::db::discussions::share_pending(conn, &id)?;
@@ -143,6 +144,7 @@ fn load_detail(
         default_targets,
         peer_messages,
         undelivered,
+        not_stored,
         received_from,
         unknown_origin,
         share_pending,

@@ -1210,6 +1210,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "326_discussion_mcp_requests",
         include_str!("sql/326_discussion_mcp_requests.sql"),
     ),
+    (
+        "327_delivery_refusal_reason",
+        include_str!("sql/327_delivery_refusal_reason.sql"),
+    ),
+    (
+        "328_legacy_contact_chats",
+        include_str!("sql/328_legacy_contact_chats.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

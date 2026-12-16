@@ -330,6 +330,13 @@ pub enum ApiErrorCode {
     GiveBackUnproven,
     /// KT-2370 — nothing to give back to that contact.
     GiveBackNothing,
+    /// KT-2410 — no chat with that contact yet, and it refuses the connection:
+    /// re-pair it first; `error_params.contact` names it.
+    ContactNeedsRepair,
+    /// KT-2410 — no chat with that contact yet, and it is not accepted (a
+    /// request, a pairing not confirmed, a refused contact);
+    /// `error_params.contact` names it.
+    ContactNotAccepted,
 }
 
 impl ApiErrorCode {
@@ -410,6 +417,8 @@ impl ApiErrorCode {
             ApiErrorCode::MessageOriginUnknown => "message_origin_unknown",
             ApiErrorCode::GiveBackUnproven => "give_back_unproven",
             ApiErrorCode::GiveBackNothing => "give_back_nothing",
+            ApiErrorCode::ContactNeedsRepair => "contact_needs_repair",
+            ApiErrorCode::ContactNotAccepted => "contact_not_accepted",
         }
     }
 }

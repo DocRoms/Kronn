@@ -87,6 +87,30 @@ describe('a message a member did not receive (KT-2369)', () => {
     },
   );
 
+  // KT-2409 (review round 5, S1) — a member whose Kronn could not save the
+  // message is told apart: sending it again reaches it, no re-pair needed.
+  it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
+    'says a member could not save it, apart from a refusal, in %s',
+    language => {
+      const dict = LOCALES[language] as Record<string, string>;
+      const { rerender } = render(
+        <I18nProvider>
+          <MessageBubble {...props(language)} msg={message({ author_pseudo: null })} undeliveredTo={['Bob']} notStoredBy={['Bob']} />
+        </I18nProvider>,
+      );
+      const marker = () => screen.getByTestId('message-undelivered');
+      expect(marker()).toHaveTextContent(interpolate(dict['disc.notDeliveredHintNotStored'], ['Bob']));
+      expect(marker()).not.toHaveTextContent(dict['disc.notDeliveredHint']);
+      rerender(
+        <I18nProvider>
+          <MessageBubble {...props(language)} msg={message({ author_pseudo: null })} undeliveredTo={['Bob', 'Carol']} notStoredBy={['Bob']} />
+        </I18nProvider>,
+      );
+      expect(marker()).toHaveTextContent(interpolate(dict['disc.notDeliveredHintNotStored'], ['Bob']));
+      expect(marker()).toHaveTextContent(dict['disc.notDeliveredHint']);
+    },
+  );
+
   it('says nothing for a message every member received', () => {
     render(<I18nProvider><MessageBubble {...props('en')} msg={message()} /></I18nProvider>);
     expect(screen.queryByTestId('message-undelivered')).toBeNull();

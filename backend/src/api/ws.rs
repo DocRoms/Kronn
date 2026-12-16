@@ -623,6 +623,9 @@ async fn handle_socket(
         // Only the writer drains the offline backlog. A stalled peer must
         // still be able to send messages, including while its welcome drains.
         let mut pending = std::collections::VecDeque::new();
+        // A dialler drops room traffic that precedes the welcome. The backlog
+        // loaded after the welcome and the dialler's catch-up cover it.
+        let mut welcomed = false;
         loop {
             let msg = tokio::select! {
                 _ = std::future::ready(()), if !pending.is_empty() => {
@@ -654,7 +657,7 @@ async fn handle_socket(
                             Some(Admission::Frontend) => {}
                             Some(Admission::Peer(contact_id)) => {
                                 // A peer only gets relayable frames, never its own echo.
-                                if !msg.is_peer_relayable() {
+                                if !welcomed || !msg.is_peer_relayable() {
                                     continue;
                                 }
                                 if let Some(key) = msg.relay_dedup_key() {
@@ -685,6 +688,7 @@ async fn handle_socket(
                 let admitted = admission_rx.borrow().clone();
                 if let Some(Admission::Peer(contact_id)) = admitted {
                     if matches!(msg, WsMessage::PeerWelcome { .. }) {
+                        welcomed = true;
                         pending =
                             crate::api::federation::pending_share_invites(&state, &contact_id)
                                 .await
@@ -857,6 +861,7 @@ async fn handle_socket(
             if let WsMessage::DeliveryRefused {
                 shared_discussion_id,
                 message_id,
+                reason,
             } = &ws_msg
             {
                 crate::api::federation::record_refused_delivery(
@@ -864,6 +869,7 @@ async fn handle_socket(
                     contact_id,
                     shared_discussion_id,
                     message_id,
+                    *reason,
                 )
                 .await;
                 continue;
@@ -883,9 +889,11 @@ async fn handle_socket(
                     break;
                 }
                 Ingest::Skip => {}
-                Ingest::Refused => {
-                    if let Some(refusal) = delivery_refusal(&ws_msg) {
-                        let _ = direct_tx.send(refusal).await;
+                Ingest::Refused(reason) => {
+                    // Dropped when this peer stopped reading: the receive half
+                    // never waits on it.
+                    if let Some(refusal) = delivery_refusal(&ws_msg, reason) {
+                        let _ = direct_tx.try_send(refusal);
                     }
                 }
                 Ingest::Broadcast(frame) => {
@@ -1058,10 +1066,11 @@ pub async fn peer_challenge(
         rate_limit::charge(peer_ip);
         return None;
     }
+    // Charged before any other answer, P2P turned off since the upgrade included.
+    let within_quota = rate_limit::charge(peer_ip);
     if !state.p2p.enabled() {
         return None;
     }
-    let within_quota = rate_limit::charge(peer_ip);
     let code = invite_code.to_owned();
     let keys = state
         .db
@@ -1182,8 +1191,11 @@ pub async fn admit_peer_proof(
     None
 }
 
-/// KT-2369 — the answer to a chat message this side refused.
-pub fn delivery_refusal(msg: &WsMessage) -> Option<WsMessage> {
+/// KT-2369 — the answer to a chat message this side refused, and why (KT-2409).
+pub fn delivery_refusal(
+    msg: &WsMessage,
+    reason: crate::models::DeliveryRefusal,
+) -> Option<WsMessage> {
     match msg {
         WsMessage::ChatMessage {
             shared_discussion_id,
@@ -1192,6 +1204,7 @@ pub fn delivery_refusal(msg: &WsMessage) -> Option<WsMessage> {
         } => Some(WsMessage::DeliveryRefused {
             shared_discussion_id: shared_discussion_id.clone(),
             message_id: message_id.clone(),
+            reason,
         }),
         WsMessage::DiscSyncRequest {
             shared_discussion_id,
@@ -1575,8 +1588,9 @@ pub enum Ingest {
     /// The peer lost its authorization: close the connection.
     Revoked,
     /// KT-2369 — a chat message from a peer that is not a member of that
-    /// discussion here: answered with `DeliveryRefused`, so its author knows.
-    Refused,
+    /// discussion here, or that this side could not save (KT-2409): answered
+    /// with `DeliveryRefused` and the reason, so its author knows.
+    Refused(crate::models::DeliveryRefusal),
 }
 
 /// Persist an inbound peer frame (chat message / discussion invite) and report
@@ -1592,11 +1606,10 @@ pub enum Ingest {
 /// halves so a frame is persisted exactly once regardless of which socket it
 /// arrives on.
 pub async fn ingest_relayable_frame(state: &AppState, msg: &WsMessage, peer: &PeerAuth) -> Ingest {
-    let refused = std::sync::atomic::AtomicBool::new(false);
+    let refused = std::sync::OnceLock::new();
     match ingest_authorized(state, msg, peer, &refused).await {
         Some(Some(frame)) => Ingest::Broadcast(Box::new(frame)),
-        Some(None) if refused.load(std::sync::atomic::Ordering::Relaxed) => Ingest::Refused,
-        Some(None) => Ingest::Skip,
+        Some(None) => refused.get().copied().map_or(Ingest::Skip, Ingest::Refused),
         None => Ingest::Revoked,
     }
 }
@@ -1607,6 +1620,7 @@ impl PartialEq for Ingest {
             (Ingest::Broadcast(a), Ingest::Broadcast(b)) => {
                 serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
             }
+            (Ingest::Refused(a), Ingest::Refused(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
@@ -1648,7 +1662,7 @@ async fn ingest_authorized(
     state: &AppState,
     msg: &WsMessage,
     peer: &PeerAuth,
-    refused: &std::sync::atomic::AtomicBool,
+    refused: &std::sync::OnceLock<crate::models::DeliveryRefusal>,
 ) -> Option<Option<WsMessage>> {
     if !state.p2p.enabled() {
         return None;
@@ -1733,20 +1747,30 @@ async fn ingest_authorized(
                     tx.commit()?;
                     Ok(Some(Some(frame)))
                 })
-                .await
-                .unwrap_or_else(|_| {
-                    // Neither the message nor an error containing its text belongs in logs.
+                .await;
+            let written = match written {
+                Ok(written) => {
+                    written.map(|member| member.ok_or(crate::models::DeliveryRefusal::NotMember))
+                }
+                Err(error) => {
+                    // Neither the message nor an error containing its text
+                    // belongs in logs: the SQLite code alone.
+                    let code = error
+                        .chain()
+                        .find_map(|cause| cause.downcast_ref::<rusqlite::Error>())
+                        .and_then(rusqlite::Error::sqlite_error_code);
                     tracing::warn!(room = ?shared_discussion_id, message_id = ?message_id,
-                        "Could not store peer message");
-                    Some(None)
-                });
+                        code = ?code, "Could not store peer message");
+                    Some(Err(crate::models::DeliveryRefusal::NotStored))
+                }
+            };
             match written {
                 None => None,
-                Some(None) => {
-                    refused.store(true, std::sync::atomic::Ordering::Relaxed);
+                Some(Err(reason)) => {
+                    let _ = refused.set(reason);
                     Some(None)
                 }
-                Some(Some(frame)) => Some(frame),
+                Some(Ok(frame)) => Some(frame),
             }
         }
         WsMessage::MessageRevised {
@@ -1962,7 +1986,7 @@ async fn ingest_authorized(
                 None => return None,
                 Some(false) => {
                     // Same direct response for an unknown or no-longer-shared id.
-                    refused.store(true, std::sync::atomic::Ordering::Relaxed);
+                    let _ = refused.set(crate::models::DeliveryRefusal::NotMember);
                     return Some(None);
                 }
                 Some(true) => {}
@@ -3192,6 +3216,29 @@ mod origin_and_admission_tests {
         for ip in [known, unknown, admitted] {
             rate_limit::reset(ip);
         }
+    }
+
+    /// Review round 5 (N5) — a hello that arrives once P2P was turned off
+    /// after the upgrade is charged like any other: ten of them ban the IP.
+    #[tokio::test]
+    async fn a_hello_after_p2p_turned_off_is_still_charged() {
+        let state = state();
+        state.p2p.set(false);
+        let ip = IpAddr::V4(std::net::Ipv4Addr::new(10, 66, 0, 41));
+        rate_limit::reset(ip);
+        for _ in 0..10 {
+            let nonce = crate::core::peer_links::new_nonce();
+            assert!(
+                peer_challenge(&state, "kronn:Known@10.0.0.71:3456", &nonce, false, ip)
+                    .await
+                    .is_none()
+            );
+        }
+        assert!(
+            rate_limit::is_banned(ip),
+            "hellos that found P2P off went uncharged"
+        );
+        rate_limit::reset(ip);
     }
 
     #[tokio::test]

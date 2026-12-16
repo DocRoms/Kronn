@@ -166,6 +166,9 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   message_origin_unknown: [{ key: 'refusal.messageOriginUnknown', params: [] }],
   give_back_unproven: [{ key: 'refusal.giveBackUnproven', params: [] }],
   give_back_nothing: [{ key: 'refusal.giveBackNothing', params: [] }],
+  // KT-2410 — « Chat » with no chat yet, for a contact that is not accepted.
+  contact_needs_repair: [{ key: 'refusal.contactNeedsRepair', params: ['contact'] }],
+  contact_not_accepted: [{ key: 'refusal.contactNotAccepted', params: ['contact'] }],
 };
 
 /** Whether the interface words this refusal itself (its code is in the table). */

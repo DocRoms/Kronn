@@ -5689,3 +5689,80 @@ async fn kt2371_a_chat_is_created_already_shared_once_the_code_is_given() {
     assert_eq!(members, r#"["c-mallory"]"#);
     assert!(no_agent && shared);
 }
+
+/// KT-2410 (review round 5, S2) — « Chat » reopens the chat Kronn 0.15.3 made
+/// with the contact button, with no code, and opens it for a contact to
+/// re-pair too. With no chat yet, a contact to re-pair is told what to do,
+/// and no code is asked.
+#[tokio::test]
+async fn kt2410_an_existing_chat_opens_with_no_code_even_for_a_contact_to_re_pair() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2410_an_existing_chat_opens_with_no_code_even_for_a_contact_to_re_pair",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    seed_contact_grants(&harness).await;
+    harness
+        .state
+        .db
+        .with_conn(|conn| {
+            // No agent, an ordinary shared id, Mallory its only member: there
+            // when the upgrade ran, which lists it once.
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, participants_json,
+                 created_at, updated_at, message_count, workspace_mode, no_agent,
+                 shared_id, shared_with_json)
+                 VALUES ('d-old-chat', 'Chat — Mallory', 'ClaudeCode', 'fr', '[]',
+                 datetime('now'), datetime('now'), 0, 'Direct', 1,
+                 '9d1c7c52-2f0e-4c39-9d43-3f1a2b8e6c10', '[\"c-mallory\"]')",
+                [],
+            )?;
+            conn.execute(
+                "DELETE FROM _migrations WHERE name = '328_legacy_contact_chats'",
+                [],
+            )?;
+            kronn::db::migrations::run(conn)?;
+            let now = chrono::Utc::now();
+            kronn::db::contacts::insert_contact(
+                conn,
+                &kronn::models::Contact {
+                    id: "c-zoe".into(),
+                    pseudo: "Zoe".into(),
+                    avatar_email: None,
+                    kronn_url: "http://127.0.0.1:4998".into(),
+                    invite_code: "kronn:Zoe@127.0.0.1:4998".into(),
+                    status: "needs_repair".into(),
+                    created_at: now,
+                    updated_at: now,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, opened) = harness
+        .send(req("POST", "/api/contacts/c-mallory/chat", None))
+        .await;
+    assert_eq!(opened["data"], "d-old-chat", "{status} {opened}");
+    harness
+        .state
+        .db
+        .with_conn(|conn| {
+            kronn::db::contacts::update_contact_status(conn, "c-mallory", "needs_repair")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, opened) = harness
+        .send(req("POST", "/api/contacts/c-mallory/chat", None))
+        .await;
+    assert_eq!(opened["data"], "d-old-chat", "{status} {opened}");
+    let (status, refused) = harness
+        .send(req("POST", "/api/contacts/c-zoe/chat", None))
+        .await;
+    assert!(!asks(status, &refused), "{status} {refused}");
+    assert_eq!(refused["error_code"], "contact_needs_repair", "{refused}");
+    assert_eq!(refused["error_params"]["contact"], "Zoe", "{refused}");
+}

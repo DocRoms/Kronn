@@ -504,7 +504,7 @@ pub async fn give_back_checked(
 /// already shared with it. A share (D19): checked first, then `confirm` (the
 /// strong confirmation, `api::contact_grants`), then the discussion and its
 /// share are written in one transaction: a refusal or a cancel creates nothing.
-/// The new discussion's id.
+/// The chat's id: the existing one, or the new one.
 #[allow(clippy::result_large_err)] // the refusal is the response
 pub async fn start_chat_checked(
     state: &AppState,
@@ -520,14 +520,15 @@ pub async fn start_chat_checked(
             Ok((contact, chat))
         })
         .await;
+    // KT-2410 — an existing chat is a local read: it opens whatever the
+    // contact's status, with no code.
     let contact = match contact {
-        Ok((Some(contact), existing)) if contact.status == "accepted" => {
-            if let Some(id) = existing {
-                return Ok(Json(ApiResponse::ok(id)));
-            }
-            contact
+        Ok((Some(_), Some(existing))) => return Ok(Json(ApiResponse::ok(existing))),
+        Ok((Some(contact), None)) if contact.status == "accepted" => contact,
+        Ok((Some(contact), None)) => {
+            return Ok(Json(chat_refused(&contact.pseudo, &contact.status)))
         }
-        Ok(_) => return Ok(Json(ApiResponse::err("Contact not accepted"))),
+        Ok((None, _)) => return Ok(Json(ApiResponse::err("Contact not found"))),
         Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {e}")))),
     };
     let (title, language) = {
@@ -542,28 +543,52 @@ pub async fn start_chat_checked(
     let created = state
         .db
         .with_conn(move |conn| {
-            // Still accepted when it is written.
-            if !crate::db::contacts::contact_id_is_accepted(conn, &cid)? {
-                anyhow::bail!("Contact not accepted");
-            }
             // Another click may have created it while confirmation was open.
             if let Some(id) = crate::db::discussions::existing_chat(conn, &cid)? {
-                return Ok((id, None));
+                return Ok(Ok((id, None)));
+            }
+            // Still accepted when it is written.
+            match crate::db::contacts::get_contact(conn, &cid)? {
+                Some(now) if now.status == "accepted" => {}
+                Some(now) => return Ok(Err(Some(now.status))),
+                None => return Ok(Err(None)),
             }
             let (id, shared_id) =
                 crate::db::discussions::create_shared_chat(conn, &ttl, &language, &cid)?;
-            Ok((id, Some(shared_id)))
+            Ok(Ok((id, Some(shared_id))))
         })
         .await;
     match created {
-        Ok((discussion_id, shared_id)) => {
+        Ok(Ok((discussion_id, shared_id))) => {
             if let Some(shared_id) = shared_id {
                 crate::api::federation::announce_share(state, shared_id, title).await;
             }
             Ok(Json(ApiResponse::ok(discussion_id)))
         }
+        Ok(Err(Some(status))) => Ok(Json(chat_refused(&contact.pseudo, &status))),
+        Ok(Err(None)) => Ok(Json(ApiResponse::err("Contact not found"))),
         Err(e) => Ok(Json(ApiResponse::err(e.to_string()))),
     }
+}
+
+/// KT-2410 — no chat with a contact that is not accepted: what to do first,
+/// worded by the interface.
+fn chat_refused(pseudo: &str, status: &str) -> ApiResponse<String> {
+    let mut refused = if status == crate::db::contacts::STATUS_NEEDS_REPAIR {
+        ApiResponse::err_coded(
+            ApiErrorCode::ContactNeedsRepair,
+            "This contact refuses the connection: re-pair it, then open the chat again",
+        )
+    } else {
+        ApiResponse::err_coded(
+            ApiErrorCode::ContactNotAccepted,
+            "A chat opens with an accepted contact only",
+        )
+    };
+    refused
+        .error_params
+        .insert("contact".into(), pseudo.to_owned());
+    refused
 }
 
 /// Body of `POST /api/contacts/pair`: a peer completes a pairing with a pairing

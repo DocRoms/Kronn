@@ -279,10 +279,15 @@ variant, the contact id, so no public-code path remains.
   its origin (`messages.origin_contact_id`, migration 322); a `MessageRevised`
   from anyone else is refused, and this side offers no edit on it.
 - **A message that does not arrive says so.** The receiver answers a message it
-  refuses (the sender is not a member there) with `DeliveryRefused` on the same
-  socket; a member whose contact is gone or not dialled is recorded too. The
-  sender keeps it in `message_undelivered` and the message shows « not delivered
-  to » that member.
+  refuses with `DeliveryRefused` on the same socket, with its reason
+  (KT-2409): `not_member`, the sender is not a member there, or `not_stored`,
+  it could not save the message. Its WARN names the room, the message id and
+  the SQLite code, never the text. A member whose contact is gone or not
+  dialled is recorded too. The sender keeps the mark and its reason in
+  `message_undelivered` (migration 327), and the message shows « not
+  delivered to » that member; a storage failure says to send it again. A
+  refusal never waits for a peer that stopped reading: past four queued, it is
+  dropped.
 - **Grants ask for the code.** With an authenticator enrolled, generating a
   pairing code, adding a contact, sharing a discussion and giving a deleted
   contact's discussions back ask for it once. Each handler validates the whole

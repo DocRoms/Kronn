@@ -4005,6 +4005,11 @@ export type DeliveryManifestV1 = { version: string, task_ref: string, head_sha: 
  */
 tests_executed?: TestsExecuted | null, };
 
+/**
+ * KT-2409 — why a contact refused a chat message, for `WsMessage::DeliveryRefused`.
+ */
+export type DeliveryRefusal = "not_member" | "not_stored";
+
 export type DependencyCheckStatus = "UpToDate" | "UpdatesAvailable" | "Unsupported" | "Unavailable" | "Error" | "TimedOut" | "NotInstalled";
 
 export type DependencyManagerUpdate = { manager: string, manifest: string, status: DependencyCheckStatus, outdated: number, major: number, packages?: Array<DependencyUpdatePackage>,
@@ -4547,6 +4552,11 @@ peer_messages: { [key in string]: string },
  * empty pseudo is a deleted contact).
  */
 undelivered: { [key in string]: Array<string> },
+/**
+ * KT-2409 — among `undelivered`, the members whose Kronn could not save
+ * the message: sending it again may reach them.
+ */
+not_stored: { [key in string]: Array<string> },
 /**
  * KT-2371 — the contact this discussion was received from; None for a
  * discussion hosted here. Only its host takes a member's access back.
@@ -16067,4 +16077,8 @@ started_at: string,
 /**
  * Increases with every frame of one run.
  */
-seq: number, progress: AgentRunProgress, } | { "type": "workflow_step_room_changed", discussion_id: string, } | { "type": "embed_origins_changed" } | { "type": "live_page_data_changed", page_id: string, data_revision: number, } | { "type": "share_withdrawn", shared_discussion_id: string, } | { "type": "delivery_refused", shared_discussion_id: string, message_id: string, } | { "type": "message_not_delivered", discussion_id: string, message_id: string, pseudo: string, } | { "type": "contact_changed", contact_id: string, pseudo: string, change: ContactChange, };
+seq: number, progress: AgentRunProgress, } | { "type": "workflow_step_room_changed", discussion_id: string, } | { "type": "embed_origins_changed" } | { "type": "live_page_data_changed", page_id: string, data_revision: number, } | { "type": "share_withdrawn", shared_discussion_id: string, } | { "type": "delivery_refused", shared_discussion_id: string, message_id: string,
+/**
+ * KT-2409 — why; a peer that sends none refused a non-member.
+ */
+reason: DeliveryRefusal, } | { "type": "message_not_delivered", discussion_id: string, message_id: string, pseudo: string, } | { "type": "contact_changed", contact_id: string, pseudo: string, change: ContactChange, };

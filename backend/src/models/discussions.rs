@@ -156,6 +156,10 @@ pub struct DiscussionDetail {
     /// empty pseudo is a deleted contact).
     #[serde(default)]
     pub undelivered: HashMap<String, Vec<String>>,
+    /// KT-2409 — among `undelivered`, the members whose Kronn could not save
+    /// the message: sending it again may reach them.
+    #[serde(default)]
+    pub not_stored: HashMap<String, Vec<String>>,
     /// KT-2371 — the contact this discussion was received from; None for a
     /// discussion hosted here. Only its host takes a member's access back.
     #[serde(default)]

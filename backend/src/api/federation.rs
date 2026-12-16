@@ -118,7 +118,13 @@ fn record_unreachable_members(
             // KT-2370 — a deleted contact's marker names its peer.
             None => crate::db::contacts::deleted_member_pseudo(member).unwrap_or_default(),
         };
-        if crate::db::discussions::record_undelivered(conn, message_id, member, &pseudo)? {
+        if crate::db::discussions::record_undelivered(
+            conn,
+            message_id,
+            member,
+            &pseudo,
+            crate::models::DeliveryRefusal::NotMember,
+        )? {
             recorded.push(pseudo);
         }
     }
@@ -178,9 +184,13 @@ pub async fn pending_share_invites(state: &AppState, contact_id: &str) -> Vec<Ws
         .collect()
 }
 
+/// The most copies of one host checked each time its link comes up.
+pub const MAX_MIRROR_CHECKS: i64 = 100;
+
 /// KT-2401 — check copies on a link opened by their host. The request
 /// carries no message and asks for no history. The ordinary catch-up on
-/// the dialling side already performs the same membership check.
+/// the dialling side already performs the same membership check. Bounded
+/// like the waiting shares: the most recently active copies first.
 pub async fn mirror_checks(state: &AppState, contact_id: &str) -> Vec<WsMessage> {
     let host = contact_id.to_owned();
     state
@@ -189,9 +199,10 @@ pub async fn mirror_checks(state: &AppState, contact_id: &str) -> Vec<WsMessage>
             let mut stmt = conn.prepare(
                 "SELECT shared_id FROM discussions WHERE shared_host_contact_id = ?1
              AND shared_id IS NOT NULL AND EXISTS (
-                 SELECT 1 FROM json_each(shared_with_json) WHERE value = ?1)",
+                 SELECT 1 FROM json_each(shared_with_json) WHERE value = ?1)
+             ORDER BY updated_at DESC, rowid DESC LIMIT ?2",
             )?;
-            let rows = stmt.query_map([host], |row| {
+            let rows = stmt.query_map(rusqlite::params![host, MAX_MIRROR_CHECKS], |row| {
                 Ok(WsMessage::DiscSyncRequest {
                     shared_discussion_id: row.get(0)?,
                     since_timestamp: i64::MAX,
@@ -223,12 +234,14 @@ pub async fn share_delivered(state: &AppState, msg: &WsMessage, contact_id: &str
 /// KT-2369 — a contact refused a message of a shared discussion. When P2P is
 /// on, it is still an accepted contact and a member there, and the message
 /// belongs to that discussion, the message is marked as not delivered to it,
-/// and the open transcript is told. The same gates as any other peer frame.
+/// with the reason it gave (KT-2409), and the open transcript is told. The
+/// same gates as any other peer frame.
 pub async fn record_refused_delivery(
     state: &AppState,
     contact_id: &str,
     shared_id: &str,
     message_id: &str,
+    reason: crate::models::DeliveryRefusal,
 ) {
     let (cid, sid, mid) = (
         contact_id.to_owned(),
@@ -257,14 +270,18 @@ pub async fn record_refused_delivery(
             let pseudo = crate::db::contacts::get_contact(conn, &cid)?
                 .map(|contact| contact.pseudo)
                 .unwrap_or_default();
-            let new = crate::db::discussions::record_undelivered(conn, &mid, &cid, &pseudo)?;
+            let new =
+                crate::db::discussions::record_undelivered(conn, &mid, &cid, &pseudo, reason)?;
             Ok(new.then_some((did, pseudo)))
         })
         .await
         .ok()
         .flatten();
     if let Some((discussion_id, pseudo)) = recorded {
-        tracing::warn!("federation: {pseudo} refused message {message_id} of {shared_id}");
+        tracing::warn!(
+            reason = reason.as_str(),
+            "federation: {pseudo} refused message {message_id} of {shared_id}"
+        );
         let _ = state.ws_broadcast.send(WsMessage::MessageNotDelivered {
             discussion_id,
             message_id: message_id.to_owned(),

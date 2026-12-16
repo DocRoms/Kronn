@@ -299,6 +299,9 @@ describe('contact and shared-room refusals (KT-2369)', () => {
     ['message_origin_unknown', 'This message of a shared discussion predates Kronn 0.15.4', {}],
     ['give_back_unproven', 'This contact has not connected from its own address yet', {}],
     ['give_back_nothing', 'No discussion to give back to this contact', {}],
+    // KT-2410 — « Chat » with no chat yet, for a contact that is not accepted.
+    ['contact_needs_repair', 'This contact refuses the connection: re-pair it, then open the chat again', { contact: 'Bob' }],
+    ['contact_not_accepted', 'A chat opens with an accepted contact only', { contact: 'Bob' }],
   ];
 
   it.each(coded)('words %s in every language', (code, english, params) => {
@@ -311,6 +314,7 @@ describe('contact and shared-room refusals (KT-2369)', () => {
       expect(shown).not.toMatch(/^refusal\./);
       expect(shown).not.toMatch(/\{\d\}/);
       if (params.address) expect(shown).toContain(params.address);
+      if (params.contact) expect(shown).toContain(params.contact);
     }
   });
 

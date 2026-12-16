@@ -2184,4 +2184,91 @@ mod tests {
         assert_eq!(host("d-gone"), unknown, "no contact goes by that name");
         assert_eq!(host("d-hosted"), None, "a discussion hosted here");
     }
+
+    /// KT-2410 (review round 5, S2) — on a database from 0.15.3, the chat its
+    /// contact button made stays the one the contact's row opens, on the side
+    /// that made it and on the side that received it. A group room, a room
+    /// with an agent, another received room and a room made after the
+    /// upgrade are not taken for it. Running again changes nothing.
+    #[test]
+    fn an_upgraded_database_keeps_the_chats_of_the_contact_button() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        migrations::run_through(&conn, "322_federated_message_origin").unwrap();
+        for (n, (id, pseudo)) in [("c-bob", "Bob"), ("c-carol", "Carol")]
+            .into_iter()
+            .enumerate()
+        {
+            conn.execute(
+                "INSERT INTO contacts (id, pseudo, kronn_url, invite_code, status, created_at, updated_at)
+                 VALUES (?1, ?2, 'http://127.0.0.1:1', ?3, 'accepted', datetime('now'), datetime('now'))",
+                params![id, pseudo, format!("kronn:{pseudo}@127.0.0.1:{}", 4100 + n)],
+            )
+            .unwrap();
+        }
+        let room = |id: &str, title: &str, no_agent: bool, members: &str, at: &str| {
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, participants_json, created_at,
+                   updated_at, message_count, workspace_mode, no_agent, shared_id, shared_with_json)
+                 VALUES (?1, ?2, 'ClaudeCode', 'fr', '[]', ?3, ?3, 0, 'Direct', ?4, ?5, ?6)",
+                params![id, title, at, no_agent, format!("{id}-5f0c2c1e"), members],
+            )
+            .unwrap();
+        };
+        room(
+            "d-chat",
+            "Chat — Bob",
+            true,
+            r#"["c-bob"]"#,
+            "2026-01-01T00:00:00Z",
+        );
+        room(
+            "d-group",
+            "Team",
+            true,
+            r#"["c-bob","c-carol"]"#,
+            "2026-01-02T00:00:00Z",
+        );
+        room(
+            "d-agent",
+            "Chat — Bob",
+            false,
+            r#"["c-bob"]"#,
+            "2026-01-03T00:00:00Z",
+        );
+        room(
+            "d-plan",
+            "Plan (shared by Bob)",
+            false,
+            r#"["c-bob"]"#,
+            "2026-01-04T00:00:00Z",
+        );
+        room(
+            "d-copy",
+            "Chat — Me (shared by Carol)",
+            false,
+            r#"["c-carol"]"#,
+            "2026-01-01T00:00:00Z",
+        );
+        migrations::run(&conn).unwrap();
+        migrations::run(&conn).unwrap();
+        room(
+            "d-later",
+            "Notes",
+            true,
+            r#"["c-carol"]"#,
+            "2026-01-05T00:00:00Z",
+        );
+        let chat = |contact: &str| crate::db::discussions::existing_chat(&conn, contact).unwrap();
+        assert_eq!(
+            chat("c-bob").as_deref(),
+            Some("d-chat"),
+            "the chat made here"
+        );
+        assert_eq!(
+            chat("c-carol").as_deref(),
+            Some("d-copy"),
+            "the chat received"
+        );
+    }
 }

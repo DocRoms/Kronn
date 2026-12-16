@@ -5777,6 +5777,82 @@ describe('DiscussionsPage', () => {
     vi.mocked(contactsApi.list).mockResolvedValue([]);
   });
 
+  it('« Chat » opens the chat with a contact to re-pair, and says what to do when there is none (KT-2410)', async () => {
+    // Review round 5 (S2) — the server opens an existing chat whatever the
+    // contact's status; with none, its refusal is worded here, not « could not open ».
+    seedContactsExpanded();
+    vi.mocked(contactsApi.list).mockResolvedValue([
+      { id: 'c1', pseudo: 'Alice', avatar_email: null, kronn_url: 'https://alice.example', invite_code: 'kronns:Alice@alice.example', status: 'needs_repair', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
+    ]);
+    vi.mocked(contactsApi.startChat).mockReset();
+    vi.mocked(contactsApi.startChat).mockResolvedValueOnce('d-chat');
+    vi.mocked(discussionsApi.get).mockImplementation(async id => makeListDiscussion(id, 0));
+    const chat = { ...makeListDiscussion('d-chat', 0), shared_id: '9d1c7c52-2f0e-4c39-9d43-3f1a2b8e6c10', shared_with: ['c1'] };
+    vi.mocked(toastFn).mockClear();
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[chat]}
+        configLanguage="fr"
+        agentAccess={null}
+        refetchDiscussions={noop}
+        refetchProjects={noop}
+        onNavigate={noop}
+        toast={toastFn}
+        {...liftedProps()}
+      />
+    );
+    const row = () => waitFor(() => {
+      const open = document.querySelector('.disc-contact-open') as HTMLElement | null;
+      expect(open).not.toBeNull();
+      return open as HTMLElement;
+    });
+    vi.mocked(discussionsApi.get).mockClear();
+    const first = await row();
+    await act(async () => { fireEvent.click(first); });
+    await waitFor(() => expect(discussionsApi.get).toHaveBeenCalledWith('d-chat'));
+    expect(toastFn).not.toHaveBeenCalledWith(expect.anything(), 'error');
+
+    const english = 'This contact refuses the connection: re-pair it, then open the chat again';
+    vi.mocked(contactsApi.startChat).mockRejectedValueOnce(new ApiRequestError(english, 'contact_needs_repair', {
+      success: false, data: null, error: english, error_code: 'contact_needs_repair', error_params: { contact: 'Alice' },
+    }));
+    const again = await row();
+    await act(async () => { fireEvent.click(again); });
+    await waitFor(() => expect(toastFn).toHaveBeenCalledWith(expect.stringContaining('Alice refuse la connexion'), 'error'));
+    vi.mocked(contactsApi.list).mockResolvedValue([]);
+  });
+
+  it('says a contact whose Kronn could not save a message gets it again, not that it took the room back (KT-2409)', async () => {
+    // Review round 5 (S1) — a received room whose host is an accepted
+    // contact: only a refusal of a member there reads « taken back ».
+    seedContactsExpanded();
+    vi.mocked(contactsApi.list).mockResolvedValue([
+      { id: 'c1', pseudo: 'Alice', avatar_email: null, kronn_url: 'https://alice.example', invite_code: 'kronns:Alice@alice.example', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
+    ]);
+    const sent = {
+      id: 'm-sent', role: 'User' as const, channel: 'main' as const, content: 'Bonjour', agent_type: null,
+      timestamp: '2026-01-01T00:00:01Z', tokens_used: 0, auth_mode: null, author_pseudo: null,
+    };
+    const room = {
+      ...makeListDiscussion('mirror', 1), received_from: 'c1', shared_id: 'share', shared_with: ['c1'], no_agent: true,
+      messages: [sent], undelivered: { 'm-sent': ['Alice'] }, not_stored: { 'm-sent': ['Alice'] },
+    };
+    vi.mocked(discussionsApi.get).mockResolvedValue(room);
+    await wrap(
+      <DiscussionsPage projects={[]} agents={[]} allDiscussions={[room]} initialActiveDiscussionId="mirror"
+        configLanguage="fr" agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+        onNavigate={noop} toast={toastFn} {...liftedProps()} />,
+    );
+    await waitFor(() => expect(document.querySelector('.disc-contact-open')).not.toBeNull());
+    const marker = await screen.findByTestId('message-undelivered');
+    await waitFor(() => expect(marker).toHaveTextContent("Alice : son Kronn n'a pas pu enregistrer ce message"));
+    expect(marker).not.toHaveTextContent('vous a retiré cette discussion');
+    vi.mocked(contactsApi.list).mockResolvedValue([]);
+  });
+
   it('shows contacts section in sidebar when contacts exist', async () => {
     seedContactsExpanded();
     // Mock contacts.list to return contacts

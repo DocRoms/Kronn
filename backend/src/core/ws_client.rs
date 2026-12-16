@@ -707,6 +707,7 @@ async fn handle_peer_connection(
             if let WsMessage::DeliveryRefused {
                 shared_discussion_id,
                 message_id,
+                reason,
             } = &ws_msg
             {
                 crate::api::federation::record_refused_delivery(
@@ -714,6 +715,7 @@ async fn handle_peer_connection(
                     contact_id,
                     shared_discussion_id,
                     message_id,
+                    *reason,
                 )
                 .await;
                 continue;
@@ -725,9 +727,11 @@ async fn handle_peer_connection(
             match crate::api::ws::ingest_relayable_frame(state, &ws_msg, &peer).await {
                 crate::api::ws::Ingest::Revoked => break,
                 crate::api::ws::Ingest::Skip => {}
-                crate::api::ws::Ingest::Refused => {
-                    if let Some(refusal) = crate::api::ws::delivery_refusal(&ws_msg) {
-                        let _ = reply_tx.send(refusal).await;
+                crate::api::ws::Ingest::Refused(reason) => {
+                    // Dropped when the peer stopped reading: the receive half
+                    // never waits on it.
+                    if let Some(refusal) = crate::api::ws::delivery_refusal(&ws_msg, reason) {
+                        let _ = reply_tx.try_send(refusal);
                     }
                 }
                 crate::api::ws::Ingest::Broadcast(frame) => {
