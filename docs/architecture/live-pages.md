@@ -690,7 +690,7 @@ paints them. Discussion cards never read a skin.
   objects override them for that theme, picked from the host's `data-theme`
   and followed live (`dark`, `arcade`, `gotham`, `matrix` are dark).
   `[src: file: frontend/src/lib/live-page-action-skin.ts:126-147#extractActionSkin]`
-  `[src: file: frontend/src/components/LivePageActionOverlay.tsx:43]`
+  `[src: file: frontend/src/components/LivePageActionOverlay.tsx:44]`
 - **Allow-list.** Colours `surface`, `surface-alt`, `text`, `text-muted`,
   `accent`, `accent-text`, `border`, `field-bg`, `field-text`; `radius`
   (0 to 16 px); `border-width` (0 to 4 px); `font` in `system`, `mono`,
@@ -1080,7 +1080,7 @@ fence carries one intention.
 [src: file: frontend/src/lib/live-page-sandbox.ts:350-353#ACTION_STATE_STYLE]
 [src: file: frontend/src/hooks/useLivePageActions.ts:174-218#handleIntent]
 [src: file: frontend/src/hooks/useLivePageActions.ts:287-299#anyInFlight]
-[src: file: frontend/src/components/LivePageActionOverlay.tsx:53#Escape]
+[src: file: frontend/src/components/LivePageActionOverlay.tsx:54#Escape]
 [src: file: frontend/src/components/DiscussionActionCard.tsx:39-41#relaunch]
 
 When authoring a local row move after an action succeeds, preserve the row's
@@ -1172,7 +1172,7 @@ even when two tiles share the same `action_ref` string for different Artifacts.
 `[src: file: frontend/src/hooks/useLivePageActions.ts:86-99#useLivePageActions]`
 `[src: file: frontend/src/hooks/useLivePageActions.ts:174-179#handleIntent]`
 `[src: file: frontend/src/hooks/useLivePageActions.ts:220-227#handleChanged]`
-`[src: file: frontend/src/components/LivePageActionOverlay.tsx:118-130#LivePageActionCard]`
+`[src: file: frontend/src/components/LivePageActionOverlay.tsx:119-131#LivePageActionCard]`
 The standalone tab and mosaic tiles have no Dashboard shell to navigate
 within, so a terminal action's "open discussion" jump opens the
 discussion's own address in a fresh same-origin tab (`noopener,noreferrer`)

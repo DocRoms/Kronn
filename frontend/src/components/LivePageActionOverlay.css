@@ -93,8 +93,9 @@
   text-decoration: underline;
 }
 
+/* Same room as the previous-launch link: the close button never covers it. */
 .live-page-action-overlay__trust-notice {
-  margin: 0 24px 6px 0;
+  margin: 0 38px 6px 0;
   padding: 6px 8px;
   border: 1px solid rgba(var(--kr-warning-rgb), .4);
   border-radius: var(--kr-r-sm);

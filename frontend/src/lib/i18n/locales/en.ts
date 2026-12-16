@@ -3772,6 +3772,7 @@ const en: TranslationDict = {
   'disc.action.state.failed': 'Failed',
   'disc.action.state.cancelled': 'Cancelled',
   'disc.action.state.preflight_failed': 'Preflight failed',
+  'disc.action.state.notStarted': 'Not started',
   'pages.action.previousLaunch': 'Last launch: {0} — view',
   'livePage.gate.title': 'Decide the Gate “{1}” of {0}?',
   'livePage.gate.message': 'This Page asks Kronn to decide this Gate. Only this button decides it.',

@@ -1,4 +1,5 @@
 // KT-2323 — whether an agent can start here, and how a refused launch is said.
+import { CONCURRENCY_LIMIT_REACHED } from './actionDiagnostic';
 import { ApiRequestError } from './apiRequestError';
 import { AGENT_LABELS } from './constants';
 import { refusalParams } from './userError';
@@ -92,7 +93,7 @@ export function configRefusalText(
   code: string | null | undefined,
   params: Readonly<Record<string, string>> | null | undefined,
 ): string | null {
-  if (code === 'concurrency_limit_reached') return concurrencyRefusalText(t, params);
+  if (code === CONCURRENCY_LIMIT_REACHED) return concurrencyRefusalText(t, params);
   const step = params?.step;
   if (step === undefined) return null;
   if (code === 'sub_workflow_foreach_needs_worktree') return t('refusal.subWorkflowForeachNeedsWorktree', step);

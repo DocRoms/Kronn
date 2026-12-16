@@ -151,6 +151,40 @@ describe('LivePageActionOverlay', () => {
     expect(onChanged).toHaveBeenCalledWith(previous, 1);
   });
 
+  // KT-1516 — the row's last launch, refused at its workflow's run limit, reads as not started.
+  it('names a previous launch refused at the run limit as not started', () => {
+    const previous = {
+      id: 'launch-1', state: 'preflight_failed', diagnostic_code: 'concurrency_limit_reached',
+    } as unknown as LivePageAction;
+    render(
+      <LivePageActionOverlay
+        active={{ ...activeAt(8), previous }}
+        action={action}
+        onChanged={() => {}}
+        onClose={() => {}}
+        onOpenDiscussion={() => {}}
+      />,
+    );
+    expect(screen.getByTestId('page-action-overlay-previous')).toHaveTextContent('Dernier lancement : Non lancé — voir');
+  });
+
+  // KT-1516 — the close button sits over the top right corner: a notice there
+  // keeps clear of it, as the previous-launch link does.
+  it('keeps the notices clear of the close button', () => {
+    const rule = (selector: string) => {
+      const start = CSS.indexOf(`${selector} {`);
+      return CSS.slice(start, CSS.indexOf('}', start));
+    };
+    const px = (block: string, property: string) =>
+      Number(new RegExp(`\\n\\s*${property}:\\s*(\\d+)px`).exec(block)?.[1]);
+    const close = rule('.live-page-action-overlay__close');
+    const covered = px(close, 'inset-inline-end') + px(close, 'width');
+    const rightMargin = (selector: string) => Number(/\n\s*margin:\s*\S+\s+(\d+)px/.exec(rule(selector))?.[1]);
+    expect(covered).toBeGreaterThan(0);
+    expect(rightMargin('.live-page-action-overlay__previous')).toBeGreaterThan(covered);
+    expect(rightMargin('.live-page-action-overlay__trust-notice')).toBeGreaterThan(covered);
+  });
+
   it('shows no previous-launch link on a running card', () => {
     const previous = { id: 'launch-1', state: 'succeeded' } as unknown as LivePageAction;
     render(

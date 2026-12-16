@@ -228,6 +228,23 @@ describe('DiscussionActionCard', () => {
     expect(screen.getByTestId('action-card-diagnostic')).toHaveTextContent('refusal.subWorkflowChildDisabled:review_each/Revue');
   });
 
+  // KT-1516 — a launch refused at its workflow's run limit was never started:
+  // no preparation failed, so its chip does not say one did.
+  it('labels a launch refused at the run limit as not started, and only that refusal', () => {
+    const refused = (diagnostic_code: string, diagnostic_params: Record<string, string>) => (
+      <DiscussionActionCard
+        action={action({ kind: 'workflow', state: 'preflight_failed', diagnostic: 'Refused.', diagnostic_code, diagnostic_params })}
+        onChanged={vi.fn()}
+        onOpenDiscussion={vi.fn()}
+      />
+    );
+    const chip = () => document.querySelector('.ui-thread-card-state');
+    const { rerender } = render(refused('concurrency_limit_reached', { active: '1', max: '1', run: '5d917cf0' }));
+    expect(chip()).toHaveTextContent('disc.action.state.notStarted');
+    rerender(refused('sub_workflow_child_disabled', { step: 'review_each', child: 'Revue', child_id: 'c1' }));
+    expect(chip()).toHaveTextContent('disc.action.state.preflight_failed');
+  });
+
   it('shows agent suggestions as editable and can restore the original value', () => {
     render(
       <DiscussionActionCard

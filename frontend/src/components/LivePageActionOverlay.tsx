@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import type { LivePageAction } from '../types/generated';
 import type { LivePageActiveActionState } from '../hooks/useLivePageActions';
 import { resolveActionSkin, skinThemeFor, type ActionSkin } from '../lib/live-page-action-skin';
+import { actionStateLabel } from '../lib/actionDiagnostic';
 import { useT } from '../lib/I18nContext';
 import { LivePageActionCard } from './LivePageActionCard';
 import './LivePageActionOverlay.css';
@@ -107,7 +108,7 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
           onClick={() => onChanged(previous, activation)}
           data-testid="page-action-overlay-previous"
         >
-          {t('pages.action.previousLaunch', t(`disc.action.state.${previous.state}`))}
+          {t('pages.action.previousLaunch', actionStateLabel(t, previous))}
         </button>
       )}
       {active.trustNotice && (

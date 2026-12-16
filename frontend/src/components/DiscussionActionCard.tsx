@@ -16,7 +16,7 @@ import { PendingActivationNotice } from './QuickExecActivation';
 import { usePendingActivations } from '../hooks/usePendingActivations';
 import { WorkflowStepAgents, type StepAgentChoices } from './WorkflowStepAgents';
 import { DisabledWorkflowsReview } from './workflows/DisabledWorkflowsReview';
-import { actionDiagnosticCode, isLaunchOutcomeUnknown } from '../lib/actionDiagnostic';
+import { actionDiagnosticCode, actionStateLabel, isLaunchOutcomeUnknown } from '../lib/actionDiagnostic';
 import './DiscussionActionCard.css';
 
 interface Props {
@@ -303,7 +303,7 @@ export function KronnActionCard<T extends KronnAction>({
       icon={<Play />}
       title={`${kindLabel} · ${current.target_name}`}
       state={proposed ? 'pending' : current.state === 'cancelled' ? 'refused' : 'resolved'}
-      stateLabel={t(`disc.action.state.${current.state}`)}
+      stateLabel={actionStateLabel(t, current)}
       stateIcon={ACTIVE_STATES.has(current.state) ? <Loader2 className="spin" />
         : current.state === 'succeeded' ? <CheckCircle2 />
         : failed ? <AlertTriangle />

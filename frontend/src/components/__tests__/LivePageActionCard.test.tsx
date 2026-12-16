@@ -328,6 +328,7 @@ describe('LivePageActionCard', () => {
     const diagnostic = screen.getByTestId('action-card-diagnostic');
     expect(diagnostic).toHaveTextContent('refusal.concurrencyLimitReached:1/1 refusal.concurrencyLimitHeldBy:5d917cf0');
     expect(diagnostic).not.toHaveTextContent('Concurrency limit reached');
+    expect(document.querySelector('.ui-thread-card-state')).toHaveTextContent('disc.action.state.notStarted');
     expect(screen.queryByTestId('action-card-starting')).not.toBeInTheDocument();
     expect(screen.getByTestId('action-card-relaunch')).toBeInTheDocument();
   });

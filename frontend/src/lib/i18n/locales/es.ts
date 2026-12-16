@@ -3772,6 +3772,7 @@ const es: TranslationDict = {
   'disc.action.state.failed': 'Fallida',
   'disc.action.state.cancelled': 'Cancelada',
   'disc.action.state.preflight_failed': 'Preparación fallida',
+  'disc.action.state.notStarted': 'No iniciado',
   'pages.action.previousLaunch': 'Último lanzamiento: {0} — ver',
   'livePage.gate.title': '¿Decidir el Gate «{1}» de {0}?',
   'livePage.gate.message': 'Esta Page pide a Kronn que decida este Gate. Solo este botón lo decide.',

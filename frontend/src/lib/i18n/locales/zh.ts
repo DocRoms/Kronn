@@ -3751,6 +3751,7 @@ const zh: TranslationDict = {
   "disc.action.state.failed": "失败",
   "disc.action.state.cancelled": "已取消",
   "disc.action.state.preflight_failed": "预检失败",
+  "disc.action.state.notStarted": "未启动",
   "pages.action.previousLaunch": "上次启动：{0} — 查看",
   "livePage.gate.title": "要决定 {0} 的 Gate“{1}”吗？",
   "livePage.gate.message": "此 Page 请求 Kronn 决定这个 Gate。只有此按钮会做出决定。",
