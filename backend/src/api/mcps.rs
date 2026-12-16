@@ -9640,6 +9640,12 @@ mod tests {
             eprintln!("no sandbox mechanism on this host");
             return;
         };
+        // Tests pick the host's mechanism without its launcher (a CI runner
+        // without bwrap): the launch is then refused, never run unconfined.
+        if sandbox_launcher(expected.mechanism()).is_none() {
+            assert!(refused_for_no_launcher(&built));
+            return;
+        }
         let Ok(process) = built else {
             panic!("`sh` is on the PATH of the probe");
         };
@@ -9669,27 +9675,37 @@ mod tests {
     fn under_the_sandbox_a_missing_plugin_program_is_still_called_missing() {
         use crate::core::task_worker_sandbox::Mechanism;
         use crate::core::trust_sandbox::LevelConfinement;
-        let Some(mechanism) = Mechanism::of_host() else {
-            return;
-        };
-        let confined = || Some(LevelConfinement::with(mechanism, Vec::new()));
         let none = std::collections::HashMap::new();
-        for command in [
-            "kronn-kt2355-no-such-program",
-            "/kronn-kt2355/bin/kronn-kt2355-no-such-program",
-            "./kronn-kt2355-no-such-program",
-        ] {
-            assert!(
-                matches!(
-                    mcp_probe_command_under(confined(), command, &[], &none),
-                    Err(StdioFailure::ProgramNotFound)
-                ),
-                "{command}"
-            );
+        // Both mechanisms on every host: the other one's launcher is absent, so
+        // the refusal of a missing launcher runs too (a CI runner lacks bwrap).
+        for mechanism in [Mechanism::Seatbelt, Mechanism::Bubblewrap] {
+            let confined = || Some(LevelConfinement::with(mechanism, Vec::new()));
+            for command in [
+                "kronn-kt2355-no-such-program",
+                "/kronn-kt2355/bin/kronn-kt2355-no-such-program",
+                "./kronn-kt2355-no-such-program",
+            ] {
+                assert!(
+                    matches!(
+                        mcp_probe_command_under(confined(), command, &[], &none),
+                        Err(StdioFailure::ProgramNotFound)
+                    ),
+                    "{mechanism:?} {command}"
+                );
+            }
+            let sh = mcp_probe_command_under(confined(), "sh", &[], &none);
+            if sandbox_launcher(mechanism).is_some() {
+                assert!(sh.is_ok(), "{mechanism:?}");
+            } else {
+                assert!(refused_for_no_launcher(&sh), "{mechanism:?}");
+            }
         }
-        assert!(mcp_probe_command_under(confined(), "sh", &[], &none).is_ok());
         // Unconfined, the spawn error tells a missing program, as before.
         assert!(mcp_probe_command_under(None, "kronn-kt2355-no-such-program", &[], &none).is_ok());
+    }
+
+    fn refused_for_no_launcher(built: &Result<tokio::process::Command, StdioFailure>) -> bool {
+        matches!(built, Err(StdioFailure::Other(detail)) if detail.contains("is not on Kronn's own PATH"))
     }
 
     /// KT-2333 — a program that exists but cannot start is no missing program.
