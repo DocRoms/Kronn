@@ -202,7 +202,8 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # KT-2387: `task_exec_prepare` and `task_exec_launch` take `create_from`, paid
 # for inside their own declarations: ceiling lowered by 4 B (84_181 -> 84_177).
 # The compact catalogue saved 28 B. KT-2429 adds the link rule and saves 2 B more.
-CATALOGUE_MAX_BYTES = 84_013
+# The current 117 declarations and envelope take 8 fewer bytes.
+CATALOGUE_MAX_BYTES = 84_005
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is
