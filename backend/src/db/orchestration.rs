@@ -4370,7 +4370,7 @@ pub fn hold_refused_integration(
                 "parked": parked.as_str(),
             }),
         )?;
-        announce_integration_refusal(conn, &execution, parked, reason, fix, now)?;
+        announce_integration_refusal(conn, &execution, parked, reason, fix, now, false)?;
         Ok(Some(parked))
     })
 }
@@ -4745,6 +4745,7 @@ fn announce_validation_timeout(
 }
 
 /// Post the refusal in the principal room, message and steering card together.
+/// `landed`: the target already moved, only the task could not close (KT-1515).
 fn announce_integration_refusal(
     conn: &Connection,
     execution: &TaskExecution,
@@ -4752,6 +4753,7 @@ fn announce_integration_refusal(
     reason: &str,
     fix: &str,
     now: DateTime<Utc>,
+    landed: bool,
 ) -> Result<()> {
     let exec_id = execution.id.as_str();
     let occurrence: i64 = conn.query_row(
@@ -4780,6 +4782,28 @@ fn announce_integration_refusal(
     let redact = crate::core::redact::redact_stored_text;
     let (reason, fix) = (redact(reason), redact(fix));
     let (headline, body, next, highlight) = match (parked, lang) {
+        (_, RoomLang::Fr) if landed => (
+            "Tâche non clôturée",
+            format!(
+                "L'exécution `{exec_id}` (**{title}**) est appliquée sur la branche cible, \
+                 mais sa tâche n'a pas pu être clôturée : {reason}\n\n\
+                 Elle est `Interrupted` ; la branche cible porte déjà le commit approuvé."
+            ),
+            "Puis relancez avec `task_exec_resume` : Kronn clôt l'exécution sans redéplacer \
+             la branche cible.",
+            format!("{reference} est intégrée mais sa tâche reste ouverte."),
+        ),
+        (_, RoomLang::En) if landed => (
+            "Task not closed",
+            format!(
+                "Execution `{exec_id}` (**{title}**) is applied to the target branch, but \
+                 its task could not be closed: {reason}\n\n\
+                 It is `Interrupted`; the target branch already carries the approved commit."
+            ),
+            "Then resume with `task_exec_resume`: Kronn closes the execution without moving \
+             the target branch again.",
+            format!("{reference} is integrated but its task stays open."),
+        ),
         (TaskExecutionStatus::ChangesRequested, RoomLang::Fr) => (
             "Conflit de fusion",
             format!("L’intégration de **{title}** est suspendue. {reason}\n\nLe worker HTTP ne peut pas fusionner les branches. La branche cible est intacte et le worktree est conservé."),
@@ -4906,10 +4930,17 @@ fn announce_integration_refusal(
                 lang.pick("intégration bloquée", "integration blocked")
             ),
             highlight: &highlight,
-            impact: lang.pick(
-                "La branche cible n'avance pas tant que la cause n'est pas corrigée.",
-                "The target branch does not advance until the cause is fixed.",
-            ),
+            impact: if landed {
+                lang.pick(
+                    "La tâche reste ouverte tant que la cause n'est pas corrigée.",
+                    "The task stays open until the cause is fixed.",
+                )
+            } else {
+                lang.pick(
+                    "La branche cible n'avance pas tant que la cause n'est pas corrigée.",
+                    "The target branch does not advance until the cause is fixed.",
+                )
+            },
             action_required: crate::db::discussion_important::ImportantAction::owed(
                 &fix,
                 lang.pick("Humain", "Human"),
@@ -4923,6 +4954,54 @@ fn announce_integration_refusal(
         &message.timestamp.to_rfc3339(),
     )?;
     Ok(())
+}
+
+/// KT-1515 — the target moved but the task could not close: journal it and tell
+/// the principal room, unless the last refusal of the execution said the same.
+pub fn announce_landed_refusal(
+    conn: &Connection,
+    exec_id: &str,
+    reason: &str,
+    fix: &str,
+    actor: &OrchestrationActor,
+) -> Result<()> {
+    in_savepoint(conn, |conn| {
+        let Some(execution) = get_task_execution(conn, exec_id)? else {
+            return Ok(());
+        };
+        let last: Option<String> = conn
+            .query_row(
+                "SELECT changes_json FROM task_execution_events \
+                 WHERE task_execution_id = ?1 AND action = 'integration_refused' \
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                [exec_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let repeated = last
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .is_some_and(|last| last["landed"] == true && last["reason"] == reason);
+        if repeated {
+            return Ok(());
+        }
+        let parked = TaskExecutionStatus::Interrupted;
+        record_execution_event(
+            conn,
+            exec_id,
+            "integration_refused",
+            None,
+            None,
+            actor,
+            serde_json::json!({
+                "reason": reason,
+                "code": BlockedReasonCode::IntegrationRefused.as_str(),
+                "fix": fix,
+                "parked": parked.as_str(),
+                "landed": true,
+            }),
+        )?;
+        announce_integration_refusal(conn, &execution, parked, reason, fix, Utc::now(), true)
+    })
 }
 
 /// The id prefix of a Docker elevation card: only Kronn posts a message under
@@ -6499,6 +6578,7 @@ pub fn commit_integration_rework(
             input.reason,
             fix,
             Utc::now(),
+            false,
         )?;
         tx.commit()?;
         return Ok(IntegrationReworkOutcome::Reworked);
@@ -8172,7 +8252,7 @@ pub fn unverified_worker_dod(conn: &Connection, exec_id: &str) -> Result<Vec<(St
 
 /// KT-1515 — `(reference, status)` of the task of `exec_id` when it is no longer
 /// `in_progress`: the Integrated checkpoint completes only a task in progress.
-pub fn task_left_in_progress(conn: &Connection, exec_id: &str) -> Result<Option<(String, String)>> {
+fn task_left_in_progress(conn: &Connection, exec_id: &str) -> Result<Option<(String, String)>> {
     Ok(conn
         .query_row(
             "SELECT t.task_number, t.status FROM task_executions e
@@ -8187,12 +8267,20 @@ pub fn task_left_in_progress(conn: &Connection, exec_id: &str) -> Result<Option<
 }
 
 /// KT-1515 — why the Integrated checkpoint would not complete the task of
-/// `exec_id`, with the fix; `None` when it would.
-pub fn task_completion_refusal(conn: &Connection, exec_id: &str) -> Result<Option<String>> {
+/// `exec_id`, as `(cause, fix)`; `None` when it would. Read from durable state
+/// only, so it holds before the target moves what the checkpoint refuses after.
+pub fn task_completion_refusal(
+    conn: &Connection,
+    exec_id: &str,
+) -> Result<Option<(String, String)>> {
     if let Some((reference, status)) = task_left_in_progress(conn, exec_id)? {
-        return Ok(Some(format!(
-            "task {reference} is `{status}`, not `in_progress` (its status was changed while \
-             this execution held it): set it back to `in_progress` with `task_update`"
+        return Ok(Some((
+            format!(
+                "task {reference} is `{status}`, not `in_progress`: its status was changed \
+                 while this execution held it, and an integration completes only a task in \
+                 progress"
+            ),
+            format!("Remettez {reference} en `in_progress` (`task_update`)."),
         )));
     }
     let unverified = unverified_worker_dod(conn, exec_id)?;
@@ -8204,9 +8292,9 @@ pub fn task_completion_refusal(conn: &Connection, exec_id: &str) -> Result<Optio
         .map(|(dod_id, sentence)| format!("`{dod_id}` ({sentence})"))
         .collect::<Vec<_>>()
         .join(", ");
-    Ok(Some(format!(
-        "the DoD has item(s) the approve did not verify: {listed}: tick each with its \
-         evidence with `task_update_dod`"
+    Ok(Some((
+        format!("the DoD has item(s) the approve did not verify: {listed}"),
+        "Cochez chaque item avec sa preuve (`task_update_dod`).".to_string(),
     )))
 }
 

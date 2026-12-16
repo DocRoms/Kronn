@@ -10,13 +10,13 @@ directly to the CLI. A bridge reload therefore resumes the principal room instea
 of the child.
 [src: file: backend/src/api/orchestration.rs:10995-11015#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:11143-11147#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:24437-24438#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:24438-24439#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6482-6517#call_task_exec_accept_worker_offer]
 
 The terminal return path remains compatibility code for offers accepted by older
 bridges. It emits return messages only when it actually moved legacy child-owned
 state; an execution-scoped worker already in its origin is a no-op.
-[src: file: backend/src/db/orchestration.rs:7913-7956#return_cli_worker_to_origin]
+[src: file: backend/src/db/orchestration.rs:7993-8036#return_cli_worker_to_origin]
 
 ## Historical pre-KT-837 recovery contract
 
@@ -94,8 +94,8 @@ do not require a return because they never transfer the session.
 [src: file: backend/src/db/sql/171_cli_worker_bindings.sql:1-11#task_execution_cli_bindings]
 [src: file: backend/src/db/worker_offers.rs:523-533#pin]
 [src: file: backend/src/db/cli_worker_bindings.rs:33-73#pin]
-[src: file: backend/src/db/orchestration.rs:7913-7920#return_cli_worker_to_origin]
-[src: file: backend/src/db/orchestration.rs:10509-10533#restore_reassigned_cli_worker_to_origin]
+[src: file: backend/src/db/orchestration.rs:7993-8000#return_cli_worker_to_origin]
+[src: file: backend/src/db/orchestration.rs:10597-10621#restore_reassigned_cli_worker_to_origin]
 
 The return refuses a source binding or active membership moved to a third room,
 and rolls back the associated state transition. An explicitly unlinked known

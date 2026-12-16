@@ -1,6 +1,7 @@
 //! KT-1515 — an approved delivery integrates its reviewed head without a new
-//! attempt, and a task moved out of `in_progress` meanwhile holds the
-//! integration with its cause instead of failing after the target moved.
+//! attempt; a task moved out of `in_progress` or an unverified DoD item holds
+//! the integration with its cause before the target moves, and a refusal after
+//! the move is told to the room.
 
 use super::*;
 
@@ -135,6 +136,32 @@ fn is_ancestor(repo: &Path, ancestor: &str, of: &str) -> bool {
         .success()
 }
 
+/// Tick the DoD item `sentence` of the task with its evidence (`task_update_dod`).
+async fn tick_dod_item(db: &Database, task_ref: &str, sentence: &str) {
+    let (reference, sentence) = (task_ref.to_string(), sentence.to_string());
+    db.with_conn(move |conn| {
+        let task = crate::db::planning::get_task(conn, &reference)?.context("task")?;
+        let item = task
+            .definition_of_done
+            .iter()
+            .find(|item| item.sentence == sentence)
+            .context("DoD item")?;
+        crate::db::planning::update_dod_item(
+            conn,
+            &reference,
+            &item.id,
+            &crate::models::UpdatePlanningDodItemRequest {
+                completed: true,
+                evidence: Some("checked on the candidate".into()),
+                actor: test_actor(),
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
 /// KT-1515 — an approved delivery whose head merges the moved `main` back in
 /// lands as approved and closes its task; a second launch of the task during
 /// the integration is refused and starts nothing.
@@ -255,14 +282,14 @@ async fn kt1515_a_task_moved_out_of_progress_holds_the_apply_until_fixed() {
 
 /// KT-1515 — the state of 30/10: Git landed the approved head, then the task
 /// was found out of `in_progress`. The resume names the cause and the fix
-/// instead of a bare `TaskNotCompletable`, and closes the execution once the
-/// task is back in progress.
+/// instead of a bare `TaskNotCompletable`, the room is told once, and the
+/// execution closes once the task is back in progress.
 #[tokio::test]
 #[serial_test::parallel]
 async fn kt1515_a_landed_integration_names_why_its_task_cannot_complete() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
-    let (task_ref, _parent, exec_id, head, main_tip) =
+    let (task_ref, parent_id, exec_id, head, main_tip) =
         approved_merge_of_main(&db, repo.path()).await;
     // The saga up to `Applying`: the delivered head holds `main`, so it is its
     // own candidate. Git lands it, and the process stops before the last step.
@@ -297,6 +324,23 @@ async fn kt1515_a_landed_integration_names_why_its_task_cannot_complete() {
     let parked = exec_of(&db, &exec_id).await;
     assert_eq!(parked.status, TaskExecutionStatus::Interrupted);
     assert_eq!(parked.integrated_sha, None);
+    let notices = refusal_notices(&db, &parent_id).await;
+    assert_eq!(notices.len(), 1, "the room is told once: {notices:?}");
+    assert!(
+        notices[0].contains(&format!("{task_ref} is `todo`, not `in_progress`"))
+            && notices[0].contains("`task_update`")
+            && notices[0].contains("task_exec_resume"),
+        "{}",
+        notices[0]
+    );
+    let Json(again) =
+        resume_execution(State(recovery_test_state(&db)), Path(exec_id.clone())).await;
+    assert!(!again.success);
+    assert_eq!(
+        refusal_notices(&db, &parent_id).await.len(),
+        1,
+        "the same refusal is not posted twice"
+    );
 
     set_task_status(&db, &task_ref, PlanningTaskStatus::InProgress).await;
     let Json(resumed) =
@@ -306,6 +350,78 @@ async fn kt1515_a_landed_integration_names_why_its_task_cannot_complete() {
     assert_eq!(done.status, TaskExecutionStatus::Done);
     assert_eq!(done.integrated_sha.as_deref(), Some(head.as_str()));
     assert_eq!(done.attempt_no, 0);
+    assert_eq!(
+        task_state(&db, &task_ref).await,
+        (PlanningTaskStatus::Done, 1)
+    );
+}
+
+/// KT-1515 — a DoD item added while the approved execution validates: the
+/// integration holds before the target moves and names the item and its fix;
+/// ticked with its evidence, the resume lands the approved head.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn kt1515_an_unverified_dod_item_holds_before_the_target_moves() {
+    let repo = init_repo();
+    let control = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (execution, task_ref, _) = approved_execution_with_commit(
+        &db,
+        repo.path(),
+        "kt1515-dod",
+        "slow.marker",
+        "dod",
+        vec![gated_validation(control.path())],
+    )
+    .await;
+    let main_tip = git_rev(repo.path(), "main");
+    let job = tokio::spawn({
+        let db = db.clone();
+        let id = execution.id.clone();
+        async move { run_integration(&db, &id).await }
+    });
+    wait_for_file(&control.path().join("started")).await;
+    add_dod_item_by_update(&db, &execution.id, "added during the validation").await;
+    std::fs::write(control.path().join("release"), "").unwrap();
+
+    let held = job.await.unwrap();
+    let Ok(IntegrationOutcome::Refused { reason }) = held else {
+        panic!("the integration must hold before the target moves, got {held:?}");
+    };
+    assert!(reason.contains("(added during the validation)"), "{reason}");
+    assert_eq!(
+        git_rev(repo.path(), "main"),
+        main_tip,
+        "the target did not move"
+    );
+    let parked = exec_of(&db, &execution.id).await;
+    assert_eq!(parked.status, TaskExecutionStatus::Blocked);
+    assert_eq!(
+        parked.blocked_from_status,
+        Some(TaskExecutionStatus::Applying)
+    );
+    let notices = refusal_notices(&db, &execution.parent_discussion_id).await;
+    assert!(
+        notices
+            .iter()
+            .any(|notice| notice.contains("added during the validation")
+                && notice.contains("task_update_dod")
+                && notice.contains("task_exec_resume")),
+        "{notices:?}"
+    );
+
+    tick_dod_item(&db, &task_ref, "added during the validation").await;
+    let Json(resumed) =
+        resume_execution(State(recovery_test_state(&db)), Path(execution.id.clone())).await;
+    assert!(resumed.success, "{:?}", resumed.error);
+    let done = exec_of(&db, &execution.id).await;
+    assert_eq!(done.status, TaskExecutionStatus::Done);
+    assert_eq!(done.attempt_no, execution.attempt_no, "no new attempt");
+    assert_eq!(
+        done.integrated_sha.as_deref(),
+        Some(git_rev(repo.path(), "main").as_str())
+    );
+    assert_ne!(git_rev(repo.path(), "main"), main_tip);
     assert_eq!(
         task_state(&db, &task_ref).await,
         (PlanningTaskStatus::Done, 1)

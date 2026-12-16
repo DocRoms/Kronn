@@ -5887,7 +5887,7 @@ async fn validate_and_apply(
                 );
                 return hold_integration(db, exec_id, generic, reason, &fix).await;
             }
-            if let Some((reason, fix)) = task_left_in_progress_hold(db, exec_id).await? {
+            if let Some((reason, fix)) = task_completion_hold(db, exec_id).await? {
                 return hold_integration(db, exec_id, generic, reason, &fix).await;
             }
             match worktree::fast_forward_target_to(
@@ -5979,26 +5979,16 @@ async fn validate_and_apply(
     }
 }
 
-/// KT-1515 — the hold reason and fix of a task moved out of `in_progress`, read
-/// right before the target moves: the Integrated checkpoint would refuse it after.
-async fn task_left_in_progress_hold(
+/// KT-1515 — the hold reason and fix of a task the Integrated checkpoint would not
+/// complete (status, unverified DoD), read right before the target moves.
+async fn task_completion_hold(
     db: &Database,
     exec_id: &str,
 ) -> Result<Option<(String, String)>, ProvisionError> {
     let id = exec_id.to_string();
-    let left = db
-        .with_conn(move |conn| crate::db::orchestration::task_left_in_progress(conn, &id))
+    db.with_conn(move |conn| crate::db::orchestration::task_completion_refusal(conn, &id))
         .await
-        .map_err(|error| ProvisionError::Internal(error.to_string()))?;
-    Ok(left.map(|(reference, status)| {
-        (
-            format!(
-                "task {reference} is `{status}`, not `in_progress`: its status was changed while \
-                 this execution held it, and an integration completes only a task in progress"
-            ),
-            format!("Remettez {reference} en `in_progress` (`task_update`)."),
-        )
-    }))
+        .map_err(|error| ProvisionError::Internal(error.to_string()))
 }
 
 /// Drop a stale candidate and pin the integration on `target_sha` (→ `Integrating`).
@@ -6721,10 +6711,9 @@ pub async fn finish_recovered_apply(
             .map_err(|error| internal(error.to_string()))?;
             return Ok(IntegrationOutcome::Refused { reason });
         }
-        if let Some((reason, _)) = task_left_in_progress_hold(db, &execution.id).await? {
+        if let Some((reason, fix)) = task_completion_hold(db, &execution.id).await? {
             return Err(ProvisionError::CheckpointRefused(format!(
-                "{reason}: set it back to `in_progress` with `task_update`, then resume the \
-                 execution again"
+                "{reason}. {fix} Then resume the execution again (`task_exec_resume`)."
             )));
         }
         claim_recovered_apply(db, &execution.id, "guarded_apply_recheck_complete").await?;
@@ -8945,27 +8934,39 @@ pub async fn checkpoint(
                 }
             };
             let outcome = commit_integration_checkpoint(conn, &id, step, &backend_actor())?;
-            // KT-1515 — read after the rollback, so the refusal names its cause.
-            let refusal = match outcome {
-                IntegrationCheckpointOutcome::TaskNotCompletable => {
-                    crate::db::orchestration::task_completion_refusal(conn, &id)?
-                }
-                _ => None,
-            };
-            Ok((outcome, refusal))
+            if outcome != IntegrationCheckpointOutcome::TaskNotCompletable {
+                return Ok((outcome, None));
+            }
+            // KT-1515 — read after the rollback; the target already moved, so the
+            // room is told the cause and the fix as for a hold.
+            let (cause, fix) = crate::db::orchestration::task_completion_refusal(conn, &id)?
+                .unwrap_or_else(|| {
+                    (
+                        "the task could not be completed".to_string(),
+                        "Vérifiez le statut et la DoD de la tâche.".to_string(),
+                    )
+                });
+            let announced = crate::db::orchestration::announce_landed_refusal(
+                conn,
+                &id,
+                &cause,
+                &fix,
+                &backend_actor(),
+            );
+            if let Err(error) = announced {
+                tracing::warn!(execution_id = %id, %error, "landed refusal not announced");
+            }
+            Ok((outcome, Some((cause, fix))))
         })
         .await
         .map_err(|e| ProvisionError::Internal(e.to_string()))?;
-    match outcome {
-        IntegrationCheckpointOutcome::Committed { .. } => Ok(()),
-        IntegrationCheckpointOutcome::TaskNotCompletable => {
-            let cause = refusal.unwrap_or_else(|| "the task left `in_progress`".to_string());
-            Err(ProvisionError::CheckpointRefused(format!(
-                "the integration cannot complete its task: {cause}, then resume the execution \
-                 (`task_exec_resume`)"
-            )))
-        }
-        other => Err(ProvisionError::Internal(format!(
+    match (outcome, refusal) {
+        (IntegrationCheckpointOutcome::Committed { .. }, _) => Ok(()),
+        (_, Some((cause, fix))) => Err(ProvisionError::CheckpointRefused(format!(
+            "the integration cannot complete its task: {cause}. {fix} Then resume the \
+             execution (`task_exec_resume`)."
+        ))),
+        (other, None) => Err(ProvisionError::Internal(format!(
             "integration checkpoint refused: {other:?}"
         ))),
     }

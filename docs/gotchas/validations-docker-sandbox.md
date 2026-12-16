@@ -23,7 +23,7 @@ itself is stopped.
   authenticator enrolled it asks for the code first; a refusal needs neither
   (KT-2332). Only a message Kronn posted counts, and no agent token can answer
   it, even with a code.
-  [src: file: backend/src/db/orchestration.rs:5081-5136#record_docker_elevation]
+  [src: file: backend/src/db/orchestration.rs:5160-5215#record_docker_elevation]
 - A project's validations reach is a human setting, in the project's settings:
   sandbox only (default), Docker allowed (the sandbox plus the resolved Docker
   socket, nothing else), or full access (no sandbox, behind a warning).
@@ -35,8 +35,8 @@ itself is stopped.
   Kronn's data folder (keys, database) into a container. With it off, a
   validation a level ran that needed Docker is held with a message naming the
   setting, and no elevation card is posted.
-  [src: file: backend/src/api/orchestration.rs:9700#of_run]
-  [src: file: backend/src/api/orchestration.rs:9910-9912#DOCKER_HELD_FIX]
+  [src: file: backend/src/api/orchestration.rs:9701#of_run]
+  [src: file: backend/src/api/orchestration.rs:9911-9913#DOCKER_HELD_FIX]
 - The reach changes the sandbox, never where a validation builds (KT-2024):
   at every reach the command gets the environment of its lane (its build and
   data directories, ports and build budget), whatever target directory the

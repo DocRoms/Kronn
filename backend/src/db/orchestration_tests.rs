@@ -5360,14 +5360,14 @@ fn integrated_checkpoint_rolls_back_when_plan_task_is_not_in_progress() {
     .unwrap();
     assert_eq!(outcome, IntegrationCheckpointOutcome::TaskNotCompletable);
     // KT-1515 — the refusal names its cause and the fix, not the bare variant.
-    let refusal = task_completion_refusal(&conn, &exec)
+    let (cause, fix) = task_completion_refusal(&conn, &exec)
         .unwrap()
         .expect("a cause");
     assert!(
-        refusal.contains("task KT-902 is `idea`, not `in_progress`")
-            && refusal.contains("task_update"),
-        "{refusal}"
+        cause.contains("task KT-902 is `idea`, not `in_progress`"),
+        "{cause}"
     );
+    assert!(fix.contains("`task_update`"), "{fix}");
     let (status, integrated): (String, Option<String>) = conn
         .query_row(
             "SELECT status, integrated_sha FROM task_executions WHERE id = ?1",
@@ -5544,10 +5544,11 @@ fn a_task_does_not_reach_done_with_an_unticked_dod_item_unless_it_is_post_integr
     )
     .unwrap();
     assert_eq!(refused, IntegrationCheckpointOutcome::TaskNotCompletable);
-    let refusal = task_completion_refusal(&conn, &exec)
+    let (cause, fix) = task_completion_refusal(&conn, &exec)
         .unwrap()
         .expect("a cause");
-    assert!(refusal.contains("`dod-x` (X holds)"), "{refusal}");
+    assert!(cause.contains("`dod-x` (X holds)"), "{cause}");
+    assert!(fix.contains("`task_update_dod`"), "{fix}");
     let task_status: String = conn
         .query_row(
             "SELECT status FROM planning_tasks WHERE id = 't-dod-unticked'",

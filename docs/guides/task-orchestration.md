@@ -236,7 +236,7 @@ KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
 [src: file: backend/src/api/orchestration.rs:16594-16595#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:16625-16648#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:16626-16649#parent_milestones]
 [src: file: backend/src/api/orchestration.rs:13501-13525#publish_accepted_delivery_or_warn]
 [src: file: backend/src/api/orchestration_tests_up.rs:26226-26336#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
@@ -270,7 +270,7 @@ The activity clock default is 20 minutes
 (`KRONN_TASK_ACTIVITY_TIMEOUT_SECS`, or the campaign's resilience policy, which
 wins). A tool call in flight (a cold build run by the worker itself) is activity
 up to `KRONN_TASK_TOOL_IN_FLIGHT_CAP_SECS` (2 h by default).
-[src: file: backend/src/db/orchestration.rs:9602-9607#DEFAULT_ACTIVITY_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:9690-9695#DEFAULT_ACTIVITY_TIMEOUT_SECS]
 
 **Queue deadline.** An execution queued longer than the queue deadline is
 reported, never interrupted: the principal room receives one orchestration
@@ -281,8 +281,8 @@ deadline is 6 hours by default and is set host-wide with
 `KRONN_TASK_QUEUE_TIMEOUT_SECS` (a positive number of seconds; an unusable value
 falls back to the default). It counts from the creation of the queued dispatch.
 A resumed execution queues a new dispatch and gets its own deadline.
-[src: file: backend/src/db/orchestration.rs:9630-9633#DEFAULT_QUEUE_TIMEOUT_SECS]
-[src: file: backend/src/db/orchestration.rs:9641-9643#queue_wait_reported]
+[src: file: backend/src/db/orchestration.rs:9718-9721#DEFAULT_QUEUE_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:9729-9731#queue_wait_reported]
 
 ### Highlight a message without changing the task
 
@@ -586,22 +586,25 @@ exception is the KT-1254 live check, which is not asked of the approve and keeps
 the task `in_progress` until the principal ticks it with evidence. There is a
 single model for it: the item's `verification` column, no sentence convention.
 
-The guard runs twice. BEFORE the integration touches the target, an item that
-neither the approve nor the delivery verified (one added between approve and
-integration, say) holds the approval as `IntegrationRefused`: the target does not
-move and no execution is left parked with its code already on it. The
-`Integrated` checkpoint then re-checks in the same transaction as the `done`
-move, and rolls back on a leftover.
+The guard runs three times. BEFORE the integration touches the target, an item
+that neither the approve nor the delivery verified (one added between approve
+and integration, say) holds the approval as `IntegrationRefused`: the target
+does not move and no execution is left parked with its code already on it. It
+runs again right before the target moves, since validations take minutes
+(KT-1515). The `Integrated` checkpoint then re-checks in the same transaction as
+the `done` move, and rolls back on a leftover.
 
 The task's own status is checked the same way (KT-1515): the checkpoint
 completes only a task still `in_progress`. A task moved out of it while its
-execution integrates (a `task_update status=todo` to launch it again, say)
-holds the integration as `IntegrationRefused` right before the target moves:
-the execution parks `Blocked` from `Applying`, and the principal room is told
-which task, its status and the fix. Set the task back to `in_progress`, then
-`task_exec_resume` lands the approved head; no new attempt starts. A change
-that slips in after the target moved makes the checkpoint refuse with the same
-cause and fix, and the same resume closes the execution.
+execution integrates (a `task_update status=todo` to launch it again, say), or a
+DoD item added during the validations, holds the integration as
+`IntegrationRefused` right before the target moves: the execution parks
+`Blocked` from `Applying`, and the principal room is told the task, the cause
+and the fix. Set the task back to `in_progress`, or tick the item with its
+evidence (`task_update_dod`), then `task_exec_resume` lands the approved head;
+no new attempt starts. A change that slips in after the target moved makes the
+checkpoint refuse with the same cause and fix, told once to the room as well,
+and the same resume closes the execution without moving the target again.
 
 What a later manual write does to the evidence of a worker item:
 
@@ -720,7 +723,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:20726#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:20727#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the

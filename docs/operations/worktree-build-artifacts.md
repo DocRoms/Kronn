@@ -1094,9 +1094,9 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2750-2758#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:641-643#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:15314-15319#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:16168-16171#record_toolchain_smoke_check_on]
-[src: file: backend/src/db/orchestration.rs:9228#refusal_for]
+[src: file: backend/src/api/orchestration.rs:15315-15320#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:16169-16172#record_toolchain_smoke_check_on]
+[src: file: backend/src/db/orchestration.rs:9316#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
 
@@ -1316,8 +1316,8 @@ gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1252-1256#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1232-1241#exceeded]
 [src: file: backend/src/api/orchestration.rs:14501-14514#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:19772#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:23233#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:19773#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:23234#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2898-2998#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
