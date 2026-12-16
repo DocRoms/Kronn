@@ -625,40 +625,104 @@ fn without_references(value: &str) -> String {
     literal
 }
 
+/// Credential words a header name part may hold anywhere; `pwd` is in no
+/// English word.
+const LONG_CREDENTIAL_WORDS: [&str; 14] = [
+    "password",
+    "passwd",
+    "passphrase",
+    "passcode",
+    "pwd",
+    "secret",
+    "token",
+    "session",
+    "signature",
+    "credential",
+    "cookie",
+    "apikey",
+    "authorization",
+    "authentication",
+];
+
 /// Whether a header's name says it carries a credential, by its parts
-/// between `-`, `_` or `.`: a part holding a long credential word anywhere
-/// (`Authorization`, `X-TrackerToken`, `X-DbPassword`, `X-PasswordValue`,
-/// `X-CookieJar`), a part ending in a short one, plural or not (`X-Api-Key`,
-/// `X-BasicAuth`, `X-Api-Keys`, `X-AdminPwd`), or `pass` alone
-/// (`X-Cache-Bypass`, `X-Keyboard-Layout` and `X-Author` say nothing).
-/// `X-Api-Version` says nothing: its value may be `2`, which every text
-/// holds.
+/// between `-`, `_` or `.` (see [`credential_part`]). `X-Api-Version` says
+/// nothing: its value may be `2`, which every text holds.
 fn credential_header_name(name: &str) -> bool {
     name.to_ascii_lowercase()
         .split(['-', '_', '.'])
-        .any(|part| {
-            let singular = part.strip_suffix('s').unwrap_or(part);
-            part == "pass"
-                || [
-                    "password",
-                    "passwd",
-                    "passphrase",
-                    "passcode",
-                    "secret",
-                    "token",
-                    "session",
-                    "signature",
-                    "credential",
-                    "cookie",
-                    "apikey",
-                    "authorization",
-                    "authentication",
-                ]
+        .any(credential_part)
+}
+
+/// Whether a lowercase name part names a credential: it holds a long word
+/// anywhere (`X-DbPassword`, `X-PasswordValue`, `X-CookieJar`), or ends in
+/// `key`, `auth`, `jwt` or `pass`, plural or not, before digits or a value
+/// suffix (`X-Api-Keys`, `X-AccessKey2`, `X-KeyValue`, `X-AuthCode`,
+/// `X-DbPass`). `X-Keyboard-Layout`, `X-Author` and `X-Cache-Bypass` say
+/// nothing.
+fn credential_part(part: &str) -> bool {
+    let stem = part.trim_end_matches(|c: char| c.is_ascii_digit());
+    let head = ["value", "code", "id", "data", "string", "str", "val"]
+        .iter()
+        .find_map(|suffix| stem.strip_suffix(suffix))
+        .unwrap_or(stem);
+    LONG_CREDENTIAL_WORDS.iter().any(|word| part.contains(word))
+        || [stem, head].iter().any(|text| {
+            let singular = text.strip_suffix('s').unwrap_or(text);
+            ["key", "auth", "jwt"]
                 .iter()
-                .any(|word| part.contains(word))
-                || ["key", "auth", "pwd", "jwt"]
+                .any(|word| text.ends_with(word) || singular.ends_with(word))
+                || (text.ends_with("pass")
+                    && ![
+                        "bypass",
+                        "compass",
+                        "surpass",
+                        "trespass",
+                        "overpass",
+                        "underpass",
+                    ]
                     .iter()
-                    .any(|word| part.ends_with(word) || singular.ends_with(word))
+                    .any(|word| text.ends_with(word)))
+        })
+}
+
+/// Whether each part of `name` naming a credential is a long credential
+/// word qualified by a setting, glued (`X-TokenLimit`) or as the next part
+/// (`X-Session-Affinity`).
+fn setting_header_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let parts: Vec<&str> = name.split(['-', '_', '.']).collect();
+    let setting = |text: &str| {
+        [
+            "version",
+            "timeout",
+            "mode",
+            "policy",
+            "affinity",
+            "limit",
+            "count",
+            "ttl",
+            "expiry",
+            "expires",
+            "length",
+            "size",
+            "type",
+            "format",
+            "algorithm",
+            "alg",
+            "method",
+            "less",
+        ]
+        .contains(&text)
+    };
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| credential_part(part))
+        .all(|(at, part)| {
+            LONG_CREDENTIAL_WORDS.iter().any(|word| {
+                part.strip_prefix(word).is_some_and(setting)
+                    || (part == word && parts.get(at + 1).is_some_and(|next| setting(next)))
+            })
         })
 }
 
@@ -671,10 +735,19 @@ fn credential_header_name(name: &str) -> bool {
 /// - else, the whole value only when it is one token shaped like a
 ///   credential, and the tokens shaped like one (`X-Version: 2` and
 ///   `Accept-Encoding: gzip, deflate` add nothing).
+///
+/// A name of settings only ([`setting_header_name`]) with a short plain
+/// value is another name: `X-Token-Limit: 4096` would hide every `4096`.
 pub fn add_header_literal(set: &mut SecretSet, name: &str, value: &str) {
     let literal = without_references(value);
     let references = value.contains("${");
-    if credential_header_name(name) {
+    let trimmed = value.trim();
+    let setting = setting_header_name(name)
+        && trimmed.len() < MIN_ANYWHERE_LEN
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if credential_header_name(name) && !setting {
         if !references {
             set.add(&literal);
         }
@@ -2940,13 +3013,14 @@ mod tests {
     }
 
     /// Round 16 (round-15 review, F3) — a header name says it carries a
-    /// credential by its parts, measured on 88 names that carry one and 65
-    /// that do not (the substring rule with `api` named 16 of the 65): one
-    /// credential name missed, two plain ones named. A literal
+    /// credential by its parts, measured on 96 names that carry one and 68
+    /// that do not (the substring rule with `api` named 16 of the first 65):
+    /// one credential name missed, two plain ones named. A literal
     /// `X-Api-Version: 2` leaves every `2` of an answer; a part ending in a
-    /// credential word (`X-DbPassword`, round-16 review, S2) or holding a
-    /// long one (`X-PasswordValue`, verification review, n3) names one, so
-    /// its bare value is masked.
+    /// credential word (`X-DbPassword`, round-16 review, S2), holding a long
+    /// one (`X-PasswordValue`, verification review, n3) or ending in a short
+    /// one before digits or a value suffix (`X-KeyValue`, `X-DbPass`,
+    /// r18-a) names one, so its bare value is masked.
     #[test]
     fn a_header_name_names_a_credential_by_its_parts() {
         let carrying: Vec<&str> =
@@ -2966,7 +3040,8 @@ mod tests {
             X-JWT-Assertion X-Upload-Token X-SessionId X-Cisco-Meraki-API-Key \
             X-TBA-Auth-Key X-Functions-Key X-DbPassword X-UserPassword X-SmtpPasswd \
             X-AdminPwd X-UserSession X-BasicAuth X-OAuth X-Api-Keys X-PasswordValue \
-            X-SessionValue X-TokenValue X-SecretRef X-CookieJar X-Honeycomb-Team"
+            X-SessionValue X-TokenValue X-SecretRef X-CookieJar X-Key2 X-AccessKey2 \
+            X-KeyValue X-AuthCode X-PwdValue X-Pwd2 X-DbPass X-SmtpPass2 X-Honeycomb-Team"
                 .split_whitespace()
                 .collect();
         let plain: Vec<&str> =
@@ -2982,10 +3057,11 @@ mod tests {
             Dropbox-API-Select-User Dropbox-API-Path-Root X-Ms-Version X-Ms-Date \
             Idempotency-Key X-Idempotency-Key Prefer X-Http-Method-Override \
             X-Forwarded-Proto DNT X-B3-TraceId Traceparent X-Request-Timeout \
-            X-Workspace-Id X-Organization-Id X-Project-Id X-Account-Id X-Customer-Id"
+            X-Workspace-Id X-Organization-Id X-Project-Id X-Account-Id X-Customer-Id \
+            X-Authority X-Keystone X-Compass-Heading"
                 .split_whitespace()
                 .collect();
-        assert_eq!((carrying.len(), plain.len()), (88, 65));
+        assert_eq!((carrying.len(), plain.len()), (96, 68));
         let missed: Vec<&str> = carrying
             .iter()
             .copied()
@@ -3012,10 +3088,57 @@ mod tests {
         add_header_literal(&mut set, "X-DbPassword", "correcthorsebattery");
         add_header_literal(&mut set, "X-PasswordValue", "correcthorsestaple");
         add_header_literal(&mut set, "X-SessionValue", "correcthorsesession");
+        add_header_literal(&mut set, "X-KeyValue", "correcthorsekeyring");
+        add_header_literal(&mut set, "X-DbPass", "correcthorsepass");
         assert_eq!(
             set.scrub("login failed for correcthorsebattery, correcthorsestaple and correcthorsesession end"),
             "login failed for ***, *** and *** end"
         );
+        assert_eq!(
+            set.scrub("denied: correcthorsekeyring, correcthorsepass end"),
+            "denied: ***, *** end"
+        );
+    }
+
+    /// Round 18 (verification review, r18-b) — a long credential word
+    /// qualified by a setting (`X-Session-Affinity`, `X-TokenLimit`) names a
+    /// setting: its short plain value stays a word of the answer. A value
+    /// shaped like a credential, of 8 bytes or more or not plain, or a name
+    /// with another credential part, the setting before the word or the word
+    /// inside a longer part, is still masked.
+    #[test]
+    fn a_credential_word_qualified_by_a_setting_keeps_a_short_value() {
+        let mut set = SecretSet::new();
+        for (name, value) in [
+            ("X-SessionAffinity", "true"),
+            ("X-Session-Affinity", "sticky"),
+            ("X-TokenLimit", "4096"),
+            ("X-Signature-Version", "2"),
+            ("X-CookiePolicy", "strict"),
+            ("X-Passwordless", "on"),
+        ] {
+            add_header_literal(&mut set, name, value);
+        }
+        let answer =
+            r#"{"sticky": true, "limit": 4096, "version": 2, "policy": "strict", "on": 1}"#;
+        assert_eq!(set.scrub(answer), answer);
+        for (name, value) in [
+            ("X-Session-Mode", "r18mode0123abc"),
+            ("X-Session-Mode", "correcthorse"),
+            ("X-Session-Mode", "a:secr3"),
+            ("X-Token-Limit-Secret", "hunt2x"),
+            ("X-Version-Token", "tok123"),
+            ("X-DbPassword-Mode", "hunt3r"),
+            ("X-DbPasswordMode", "hunt4r"),
+        ] {
+            let mut set = SecretSet::new();
+            add_header_literal(&mut set, name, value);
+            assert_eq!(
+                set.scrub(&format!("Echo {value} end")),
+                "Echo *** end",
+                "{name}: {value}"
+            );
+        }
     }
 
     /// Round 16 (round-15 review, F4) — a run of markers the text holds is
