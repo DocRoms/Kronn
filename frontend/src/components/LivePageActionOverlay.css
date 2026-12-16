@@ -74,23 +74,27 @@
 /* Keep the header's state chip clear of the close button. */
 .live-page-action-overlay .discussion-action-card .ui-thread-card-head { padding-inline-end: 38px; }
 
-/* The row's finished launch stays one click away from the fresh offer. */
+/* The row's finished launch stays one click away from the fresh offer: a link,
+   on the card's own surface rather than loose over the Page. */
 .live-page-action-overlay__previous {
   display: block;
   margin: 0 38px 6px 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--kr-text-muted);
-  font-size: 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--kr-border);
+  border-radius: var(--kr-r-sm);
+  background: var(--kr-bg-surface);
+  color: var(--kr-accent-ink);
+  font-family: inherit;
+  font-size: var(--kr-fs-base);
   text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
 }
 
 .live-page-action-overlay__previous:hover,
 .live-page-action-overlay__previous:focus-visible {
-  color: var(--kr-text-primary);
-  text-decoration: underline;
+  border-color: var(--kr-border-strong);
 }
 
 /* Same room as the previous-launch link: the close button never covers it. */

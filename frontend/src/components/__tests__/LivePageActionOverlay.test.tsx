@@ -20,8 +20,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // thin fixture would otherwise fail inside the real card and say nothing about
 // positioning.
 vi.mock('../LivePageActionCard', () => ({
-  LivePageActionCard: ({ skin }: { skin?: Record<string, string> | null }) => (
-    <div data-testid="card" data-skin={JSON.stringify(skin ?? {})} />
+  LivePageActionCard: ({ skin, outcomeUnknown }: { skin?: Record<string, string> | null; outcomeUnknown?: boolean }) => (
+    <div data-testid="card" data-skin={JSON.stringify(skin ?? {})} data-outcome-unknown={String(Boolean(outcomeUnknown))} />
   ),
 }));
 // The French dictionary itself, interpolated as the app does.
@@ -216,6 +216,24 @@ describe('LivePageActionOverlay', () => {
     );
     expect(screen.getByRole('alert')).toBe(screen.getByTestId('page-action-outcome-unknown'));
     expect(screen.queryByTestId('page-action-trust-notice')).toBeNull();
+    expect(screen.getByTestId('card')).toHaveAttribute('data-outcome-unknown', 'true');
+  });
+
+  // KT-1516 — once the reader acted on the card, it shows that launch, not the old doubt.
+  it('drops the unknown result once the card shows a launch', () => {
+    const coder = { ...action, target_name: 'Coder' } as unknown as LivePageAction;
+    const launched = { ...coder, id: 'page-launch:2', state: 'running' } as unknown as LivePageAction;
+    render(
+      <LivePageActionOverlay
+        active={{ ...activeAt(8), outcomeUnknown: true, card: launched }}
+        action={launched}
+        onChanged={() => {}}
+        onClose={() => {}}
+        onOpenDiscussion={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('page-action-outcome-unknown')).toBeNull();
+    expect(screen.getByTestId('card')).toHaveAttribute('data-outcome-unknown', 'false');
   });
 });
 

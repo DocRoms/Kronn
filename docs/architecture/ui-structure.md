@@ -379,7 +379,7 @@ path; `kronn-action` is the canonical contract for new agent proposals.
 `[src: file: backend/src/db/kronn_action_engine.rs:321-444#claim_launch]`
 `[src: file: backend/src/db/kronn_action_engine.rs:143-178#stale]`
 `[src: file: backend/src/api/discussion_actions.rs:69-102#claim_launch]`
-`[src: file: frontend/src/components/DiscussionActionCard.tsx:145-168#provenanceLabel]`
+`[src: file: frontend/src/components/DiscussionActionCard.tsx:148-171#provenanceLabel]`
 
 **Right-pane header surface:** master/detail pages use
 `.collection-detail-header` for the shared subtle accent gradient and bottom

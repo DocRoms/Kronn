@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LivePageAction } from '../../types/generated';
 import { ApiRequestError } from '../../lib/apiRequestError';
+import { workflowPath } from '../../lib/routes';
 
 const mocks = vi.hoisted(() => ({
   getAction: vi.fn(),
@@ -334,7 +335,7 @@ describe('LivePageActionCard', () => {
   });
 
   // KT-1516 — a launch whose result the server could not read back is never a success.
-  it('says a launch result is unknown, where to check it, and never relaunches it', async () => {
+  it('says a launch result is unknown, puts checking its runs first, and never relaunches it', async () => {
     const offer = action({ kind: 'workflow', target_id: 'wf-1', target_name: 'Coder', values: [] });
     mocks.launchAction.mockRejectedValue(new ApiRequestError(
       'Kronn could not confirm whether this launch of workflow "Coder" started.', 'launch_outcome_unknown',
@@ -347,9 +348,29 @@ describe('LivePageActionCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /disc\.action\.launch/ }));
     const alert = await screen.findByText('disc.action.outcomeUnknown:Coder');
     expect(alert).toHaveAttribute('role', 'alert');
+    // Its run may exist: the main action checks the runs; launching stays possible.
+    const viewRuns = screen.getByTestId('action-card-view-runs');
+    expect(viewRuns).toHaveClass('ui-thread-card-primary');
+    expect(viewRuns).toHaveTextContent('disc.action.viewRuns');
+    expect(screen.getByTestId('action-card-launch')).not.toHaveClass('ui-thread-card-primary');
+    expect(screen.getByTestId('action-card-launch')).toBeEnabled();
+    fireEvent.click(viewRuns);
+    expect(window.location.pathname).toBe(workflowPath('wf-1'));
+    window.history.replaceState(null, '', '/');
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(mocks.launchAction).toHaveBeenCalledTimes(1);
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  // KT-1516 — a trusted click whose result is unknown opens the card on the same choice.
+  it('opens on checking the runs when a trusted launch of the row has an unknown result', () => {
+    const offer = action({ kind: 'workflow', target_id: 'wf-1', target_name: 'Coder', values: [] });
+    catalog.getWorkflow.mockResolvedValue({ id: 'wf-1', steps: [] });
+    catalog.detect.mockResolvedValue([]);
+    catalog.autoDisabled.mockResolvedValue([]);
+    render(<LivePageActionCard action={offer} offer={offer} outcomeUnknown onChanged={vi.fn()} onOpenDiscussion={vi.fn()} />);
+    expect(screen.getByTestId('action-card-view-runs')).toHaveClass('ui-thread-card-primary');
+    expect(screen.getByTestId('action-card-launch')).not.toHaveClass('ui-thread-card-primary');
   });
 
   it('a retry after a failure keeps what the reader typed', async () => {

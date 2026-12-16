@@ -716,7 +716,7 @@ paints them. Discussion cards never read a skin.
   reads `--kac-*` with fallbacks on the plain card, and every rule is scoped
   under the Page wrapper.
   `[src: file: frontend/src/components/LivePageActionSkin.css:11-18]`
-  `[src: file: frontend/src/components/LivePageActionCard.tsx:47]`
+  `[src: file: frontend/src/components/LivePageActionCard.tsx:50]`
 
 ## « Ma Todo », the default board (KT-1030)
 
@@ -1081,7 +1081,7 @@ fence carries one intention.
 [src: file: frontend/src/hooks/useLivePageActions.ts:174-218#handleIntent]
 [src: file: frontend/src/hooks/useLivePageActions.ts:287-299#anyInFlight]
 [src: file: frontend/src/components/LivePageActionOverlay.tsx:54#Escape]
-[src: file: frontend/src/components/DiscussionActionCard.tsx:39-41#relaunch]
+[src: file: frontend/src/components/DiscussionActionCard.tsx:40-42#relaunch]
 
 When authoring a local row move after an action succeeds, preserve the row's
 detail fields and update any separate detail dataset and in-memory index before
@@ -1134,7 +1134,7 @@ binding and the card follows it. A placeholder is shown as an example
 (`e.g. …`), since an empty field sends nothing, unless its author already
 phrased it as an example or an instruction.
 [src: file: frontend/src/lib/live-page-sandbox.ts:466-473#openSlot]
-[src: file: frontend/src/components/DiscussionActionCard.tsx:77-87#examplePlaceholder]
+[src: file: frontend/src/components/DiscussionActionCard.tsx:80-90#examplePlaceholder]
 
 Once launched, a card tells what the run produced, the same way on an Artifact and
 in a Discussion. A workflow's steps are listed (name, type, status, duration)
@@ -1172,7 +1172,7 @@ even when two tiles share the same `action_ref` string for different Artifacts.
 `[src: file: frontend/src/hooks/useLivePageActions.ts:86-99#useLivePageActions]`
 `[src: file: frontend/src/hooks/useLivePageActions.ts:174-179#handleIntent]`
 `[src: file: frontend/src/hooks/useLivePageActions.ts:220-227#handleChanged]`
-`[src: file: frontend/src/components/LivePageActionOverlay.tsx:119-131#LivePageActionCard]`
+`[src: file: frontend/src/components/LivePageActionOverlay.tsx:121-133#LivePageActionCard]`
 The standalone tab and mosaic tiles have no Dashboard shell to navigate
 within, so a terminal action's "open discussion" jump opens the
 discussion's own address in a fresh same-origin tab (`noopener,noreferrer`)
@@ -1404,7 +1404,7 @@ or a Back never types it in again (the legacy `#settings/artifacts?origin=…`
 redirects there); a standalone Artifact or mosaic keeps running and opens the
 settings in a new tab.
 [src: file: frontend/src/lib/live-page-embeds.ts:70-116#planLivePageEmbeds]
-[src: file: frontend/src/lib/live-page-navigation.ts:139-157]
+[src: file: frontend/src/lib/live-page-navigation.ts:146-164]
 [src: file: frontend/src/routes/SettingsRoute.tsx:16-35]
 [src: file: frontend/src/lib/legacyRoutes.ts:31-38]
 `LivePageEmbedOverlay` renders a layer sized to the iframe's content box with

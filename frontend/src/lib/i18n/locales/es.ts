@@ -3855,6 +3855,7 @@ const es: TranslationDict = {
   'settings.cardActions': 'Más acciones sobre {0}',
   'settings.embeds.revokeConfirm': '¿Dejar de autorizar el contenido de {0}?',
   'disc.action.launch': 'Iniciar',
+  'disc.action.viewRuns': 'Ver las ejecuciones',
   'disc.action.openDiscussion': 'Abrir discusión',
   'disc.action.relaunch': 'Volver a iniciar',
   'disc.action.starting': 'Iniciando la ejecución…',

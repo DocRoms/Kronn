@@ -3833,6 +3833,7 @@ const zh: TranslationDict = {
   "settings.embeds.revoke": "移除授权",
   "settings.embeds.revokeConfirm": "不再允许来自 {0} 的内容？",
   "disc.action.launch": "启动",
+  "disc.action.viewRuns": "查看运行记录",
   "disc.action.openDiscussion": "打开讨论",
   "disc.action.relaunch": "再次启动",
   "disc.action.starting": "正在启动运行…",

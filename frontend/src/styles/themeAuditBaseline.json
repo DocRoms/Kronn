@@ -151,7 +151,7 @@
       "breakpoint": 1
     },
     "components/LivePageActionOverlay.css": {
-      "font-size": 2,
+      "font-size": 1,
       "radius": 1
     },
     "components/LivePageResources.css": {

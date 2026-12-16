@@ -4,8 +4,8 @@ import { useT } from '../../lib/I18nContext';
 import { localizedRefusal } from '../../lib/userError';
 import { requireIsolationAndEnable } from '../../lib/workflowIsolation';
 import { approveShownLines } from '../../lib/approveShownLines';
-import { navigateAppTab } from '../../lib/live-page-navigation';
-import { automationPath, isStandalonePath, workflowPath } from '../../lib/routes';
+import { openInApp } from '../../lib/live-page-navigation';
+import { automationPath, workflowPath } from '../../lib/routes';
 import type { AutoDisabledWorkflow } from '../../types/generated';
 import { AutoDisabledReview } from './AutoDisabledReview';
 
@@ -16,12 +16,6 @@ interface Props {
   banner: (count: number) => string;
   /** Called once workflows were enabled here. */
   onEnabled?: () => void;
-}
-
-/** A standalone Page keeps running: Automation opens in a new tab. */
-function openInApp(path: string) {
-  if (isStandalonePath(window.location.pathname)) window.open(path, '_blank', 'noopener,noreferrer');
-  else navigateAppTab(path);
 }
 
 /**

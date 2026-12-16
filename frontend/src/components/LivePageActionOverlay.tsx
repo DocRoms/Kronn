@@ -77,6 +77,8 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
   if (!active || !action) return null;
   const inSlot = active.anchor.slot === true;
   const previous = active.previous;
+  // Until the reader acts on the card: then it shows that launch instead.
+  const outcomeUnknown = Boolean(active.outcomeUnknown) && !active.card;
   return (
     <div
       ref={cardRef}
@@ -116,7 +118,7 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
           {t('pages.trust.cardNotice', t(`pages.trust.reason.${active.trustNotice}`))}
         </p>
       )}
-      {active.outcomeUnknown && (
+      {outcomeUnknown && (
         <p className="live-page-action-overlay__trust-notice" role="alert" data-testid="page-action-outcome-unknown">
           {t('disc.action.outcomeUnknown', action.target_name)}
         </p>
@@ -133,6 +135,7 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
         skin={skinVars}
         onChanged={handleChanged}
         onOpenDiscussion={onOpenDiscussion}
+        outcomeUnknown={outcomeUnknown}
       />
     </div>
   );
