@@ -15,7 +15,7 @@ itself is stopped.
 - A validation that fails because of its environment (Docker unreachable or
   closed, a launch the sandbox refused) is not sent back to the worker: the
   execution is held with a card naming the fix, and its approval stays.
-  [src: file: backend/src/api/orchestration.rs:9759-9841#environment_cause]
+  [src: file: backend/src/api/orchestration.rs:9809-9891#environment_cause]
 - When the sandbox kept Docker closed, Kronn also posts an elevation card:
   refuse, allow for this discussion, or allow for the project. An answer that
   allows records the grant and resumes the integration on its own. It comes
@@ -35,8 +35,8 @@ itself is stopped.
   Kronn's data folder (keys, database) into a container. With it off, a
   validation a level ran that needed Docker is held with a message naming the
   setting, and no elevation card is posted.
-  [src: file: backend/src/api/orchestration.rs:9652#of_run]
-  [src: file: backend/src/api/orchestration.rs:9862-9864#DOCKER_HELD_FIX]
+  [src: file: backend/src/api/orchestration.rs:9700#of_run]
+  [src: file: backend/src/api/orchestration.rs:9910-9912#DOCKER_HELD_FIX]
 - The reach changes the sandbox, never where a validation builds (KT-2024):
   at every reach the command gets the environment of its lane (its build and
   data directories, ports and build budget), whatever target directory the

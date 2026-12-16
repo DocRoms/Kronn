@@ -8170,6 +8170,46 @@ pub fn unverified_worker_dod(conn: &Connection, exec_id: &str) -> Result<Vec<(St
     )
 }
 
+/// KT-1515 — `(reference, status)` of the task of `exec_id` when it is no longer
+/// `in_progress`: the Integrated checkpoint completes only a task in progress.
+pub fn task_left_in_progress(conn: &Connection, exec_id: &str) -> Result<Option<(String, String)>> {
+    Ok(conn
+        .query_row(
+            "SELECT t.task_number, t.status FROM task_executions e
+               JOIN planning_tasks t ON t.id = e.task_id
+              WHERE e.id = ?1",
+            params![exec_id],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .filter(|(_, status)| status != "in_progress")
+        .map(|(number, status)| (format!("KT-{number}"), status)))
+}
+
+/// KT-1515 — why the Integrated checkpoint would not complete the task of
+/// `exec_id`, with the fix; `None` when it would.
+pub fn task_completion_refusal(conn: &Connection, exec_id: &str) -> Result<Option<String>> {
+    if let Some((reference, status)) = task_left_in_progress(conn, exec_id)? {
+        return Ok(Some(format!(
+            "task {reference} is `{status}`, not `in_progress` (its status was changed while \
+             this execution held it): set it back to `in_progress` with `task_update`"
+        )));
+    }
+    let unverified = unverified_worker_dod(conn, exec_id)?;
+    if unverified.is_empty() {
+        return Ok(None);
+    }
+    let listed = unverified
+        .iter()
+        .map(|(dod_id, sentence)| format!("`{dod_id}` ({sentence})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(Some(format!(
+        "the DoD has item(s) the approve did not verify: {listed}: tick each with its \
+         evidence with `task_update_dod`"
+    )))
+}
+
 /// Commit one integration-saga step: pin its checkpoint columns and its transition
 /// in a single transaction (ADR §4bis, KT-320 DoD-7). The four columns declared by
 /// migration 127 come alive here — until this, the boot-time reconciliation reasoned

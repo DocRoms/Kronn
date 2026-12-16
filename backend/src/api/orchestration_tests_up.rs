@@ -37261,6 +37261,9 @@ mod agent_fallback_runs;
 // KT-2084 — deleting a discussion spares a worker's checkout and unmerged branches.
 #[path = "orchestration/tests/discussion_delete.rs"]
 mod discussion_delete;
+// KT-1515 — an approve integrates the reviewed head, or holds with its cause.
+#[path = "orchestration/tests/approved_integration.rs"]
+mod approved_integration;
 
 /// A parent room `d-parent` whose Codex turn `job-1` is running and launched
 /// `t-1`'s execution (returned), plus every room-agent identity that must NOT

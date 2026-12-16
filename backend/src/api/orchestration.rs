@@ -5887,6 +5887,9 @@ async fn validate_and_apply(
                 );
                 return hold_integration(db, exec_id, generic, reason, &fix).await;
             }
+            if let Some((reason, fix)) = task_left_in_progress_hold(db, exec_id).await? {
+                return hold_integration(db, exec_id, generic, reason, &fix).await;
+            }
             match worktree::fast_forward_target_to(
                 repo,
                 target_branch,
@@ -5974,6 +5977,28 @@ async fn validate_and_apply(
             backup_ref,
         };
     }
+}
+
+/// KT-1515 — the hold reason and fix of a task moved out of `in_progress`, read
+/// right before the target moves: the Integrated checkpoint would refuse it after.
+async fn task_left_in_progress_hold(
+    db: &Database,
+    exec_id: &str,
+) -> Result<Option<(String, String)>, ProvisionError> {
+    let id = exec_id.to_string();
+    let left = db
+        .with_conn(move |conn| crate::db::orchestration::task_left_in_progress(conn, &id))
+        .await
+        .map_err(|error| ProvisionError::Internal(error.to_string()))?;
+    Ok(left.map(|(reference, status)| {
+        (
+            format!(
+                "task {reference} is `{status}`, not `in_progress`: its status was changed while \
+                 this execution held it, and an integration completes only a task in progress"
+            ),
+            format!("Remettez {reference} en `in_progress` (`task_update`)."),
+        )
+    }))
 }
 
 /// Drop a stale candidate and pin the integration on `target_sha` (→ `Integrating`).
@@ -6695,6 +6720,12 @@ pub async fn finish_recovered_apply(
             .await
             .map_err(|error| internal(error.to_string()))?;
             return Ok(IntegrationOutcome::Refused { reason });
+        }
+        if let Some((reason, _)) = task_left_in_progress_hold(db, &execution.id).await? {
+            return Err(ProvisionError::CheckpointRefused(format!(
+                "{reason}: set it back to `in_progress` with `task_update`, then resume the \
+                 execution again"
+            )));
         }
         claim_recovered_apply(db, &execution.id, "guarded_apply_recheck_complete").await?;
         match worktree::fast_forward_target_to(repo, target_branch, target_sha, merge_sha) {
@@ -8890,9 +8921,11 @@ pub async fn checkpoint(
     exec_id: &str,
     step: CheckpointStep,
 ) -> Result<(), ProvisionError> {
-    use crate::db::orchestration::{commit_integration_checkpoint, IntegrationStep};
+    use crate::db::orchestration::{
+        commit_integration_checkpoint, IntegrationCheckpointOutcome, IntegrationStep,
+    };
     let id = exec_id.to_string();
-    let outcome = db
+    let (outcome, refusal) = db
         .with_conn(move |conn| {
             let step = match &step {
                 CheckpointStep::Anchored(sha) => {
@@ -8911,12 +8944,27 @@ pub async fn checkpoint(
                     }
                 }
             };
-            commit_integration_checkpoint(conn, &id, step, &backend_actor())
+            let outcome = commit_integration_checkpoint(conn, &id, step, &backend_actor())?;
+            // KT-1515 — read after the rollback, so the refusal names its cause.
+            let refusal = match outcome {
+                IntegrationCheckpointOutcome::TaskNotCompletable => {
+                    crate::db::orchestration::task_completion_refusal(conn, &id)?
+                }
+                _ => None,
+            };
+            Ok((outcome, refusal))
         })
         .await
         .map_err(|e| ProvisionError::Internal(e.to_string()))?;
     match outcome {
-        crate::db::orchestration::IntegrationCheckpointOutcome::Committed { .. } => Ok(()),
+        IntegrationCheckpointOutcome::Committed { .. } => Ok(()),
+        IntegrationCheckpointOutcome::TaskNotCompletable => {
+            let cause = refusal.unwrap_or_else(|| "the task left `in_progress`".to_string());
+            Err(ProvisionError::CheckpointRefused(format!(
+                "the integration cannot complete its task: {cause}, then resume the execution \
+                 (`task_exec_resume`)"
+            )))
+        }
         other => Err(ProvisionError::Internal(format!(
             "integration checkpoint refused: {other:?}"
         ))),
