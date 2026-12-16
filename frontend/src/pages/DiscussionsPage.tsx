@@ -1,4 +1,5 @@
 import { Fragment, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useDeferredValue } from 'react';
+import type { MediaRetry } from '../lib/mediaRunResult';
 import { workflowExecLines } from '../lib/agentExecLines';
 import { projectPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
@@ -867,7 +868,7 @@ export function DiscussionsPage({
     setAssetOpenRequest(current => ({ assetId, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
   // KT-1214 — a failed generation reopens the Creator with what was asked.
-  const [mediaRetryRequest, setMediaRetryRequest] = useState<{ prompt: string; modality: 'image' | 'video'; nonce: number } | null>(null);
+  const [mediaRetryRequest, setMediaRetryRequest] = useState<(MediaRetry & { nonce: number }) | null>(null);
   // Dropped when the panel closes, so reopening it does not replay the
   // retried prompt.
   const [retryPanelOpen, setRetryPanelOpen] = useState(showAssetsPanel);
@@ -875,14 +876,14 @@ export function DiscussionsPage({
     setRetryPanelOpen(showAssetsPanel);
     if (!showAssetsPanel) setMediaRetryRequest(null);
   }
-  const retryMediaGeneration = useCallback((prompt: string, modality: 'image' | 'video') => {
+  const retryMediaGeneration = useCallback((retry: MediaRetry) => {
     setShowGitPanel(false);
     setShowTerminalPanel(false);
     setShowPlanPanel(false);
     setShowSettingsPanel(false);
     setShowAccessPanel(false);
     setShowAssetsPanel(true);
-    setMediaRetryRequest(current => ({ prompt, modality, nonce: (current?.nonce ?? 0) + 1 }));
+    setMediaRetryRequest(current => ({ ...retry, nonce: (current?.nonce ?? 0) + 1 }));
   }, []);
   const mediaJobsRelistTimer = useRef<{ id: number; discId: string } | null>(null);
   const scheduleMediaJobsRelist = useCallback((discId: string) => {

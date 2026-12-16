@@ -134,8 +134,19 @@ pub struct GenerateMediaResponse {
     pub connection_name: String,
 }
 
+/// Requested controls for a retry, independent of the measured output.
+/// Keep provider state, endpoints and fallback history out of the receipt.
+#[derive(Debug, Serialize)]
+pub struct MediaJobSettings {
+    duration_secs: Option<u32>,
+    resolution: Option<String>,
+    aspect_ratio: Option<String>,
+    generate_audio: Option<bool>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct MediaJobView {
+    pub requested: MediaJobSettings,
     pub id: String,
     pub modality: MediaModality,
     pub status: MediaJobStatus,
@@ -816,6 +827,12 @@ pub async fn get_job(
         .await
     {
         Ok(Some(job)) => Json(ApiResponse::ok(MediaJobView {
+            requested: MediaJobSettings {
+                duration_secs: job.params.duration_secs,
+                resolution: job.params.resolution,
+                aspect_ratio: job.params.aspect_ratio,
+                generate_audio: job.params.generate_audio,
+            },
             id: job.id,
             modality: job.modality,
             status: job.status,

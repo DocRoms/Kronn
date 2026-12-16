@@ -29872,6 +29872,7 @@ async fn media_generate_queues_a_job_using_the_configured_model() {
             "discussion_id": "disc-media",
             "duration_secs": 5,
             "resolution": "480p",
+            "aspect_ratio": "1:1",
             "generate_audio": false
         }),
     )
@@ -29888,6 +29889,12 @@ async fn media_generate_queues_a_job_using_the_configured_model() {
     assert_eq!(job["data"]["modality"], "video");
     assert_eq!(job["data"]["status"], "pending");
     assert_eq!(job["data"]["attempts"], 0);
+    assert_eq!(
+        job["data"]["requested"],
+        serde_json::json!({
+            "duration_secs": 5, "resolution": "480p", "aspect_ratio": "1:1", "generate_audio": false
+        })
+    );
     // Nothing billed and nothing rendered yet: absent, not zero.
     assert!(job["data"]["cost_usd"].is_null());
     assert!(job["data"]["width"].is_null());

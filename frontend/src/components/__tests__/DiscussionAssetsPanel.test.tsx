@@ -1,3 +1,4 @@
+import type { ExternalApiConnectionView } from '../../lib/api';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ContextFile } from '../../types/generated';
@@ -88,7 +89,7 @@ describe('DiscussionAssetsPanel', () => {
     economy_model: null, default_model: null, reasoning_model: null,
     image_model: 'image-model', video_model: null, media_endpoint: null,
     created_at: '2026-08-31T10:00:00Z', updated_at: '2026-08-31T10:00:00Z',
-  } as never;
+  } as ExternalApiConnectionView;
 
   /** A clip of the discussion, as the viewer sees it. */
   function clip(overrides: Partial<ContextFile> = {}): ContextFile {
@@ -281,6 +282,42 @@ describe('DiscussionAssetsPanel', () => {
     expect(screen.getByRole('textbox')).toHaveValue('une mascotte pour une chaîne TV');
     expect(screen.getByTestId('media-slot-conn-1:image')).toHaveAttribute('aria-checked', 'true');
     expect(mediaApi.generate).not.toHaveBeenCalled();
+  });
+
+  it('restores the original local slot and square format on retry without launching', async () => {
+    const local = { ...imageConnection, id: 'local:comfyui', display_name: 'ComfyUI' };
+    render(
+      <DiscussionAssetsPanel
+        discussionId="disc-1" files={[]} connections={[imageConnection, local]}
+        onClose={vi.fn()} onNavigateMessage={vi.fn()} t={t}
+        retryRequest={{
+          prompt: 'origami', modality: 'image', nonce: 1, slotKey: 'local:comfyui:image',
+          requested: { aspect_ratio: '1:1' },
+        }}
+      />,
+    );
+    expect(await screen.findByTestId('media-slot-local:comfyui:image')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('media-generate-form')).toHaveTextContent('1:1');
+    expect(mediaApi.generate).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit choice when the original local slot is gone', async () => {
+    render(
+      <DiscussionAssetsPanel
+        discussionId="disc-1" files={[]} connections={[imageConnection]}
+        onClose={vi.fn()} onNavigateMessage={vi.fn()} t={t}
+        retryRequest={{ prompt: 'origami', modality: 'image', nonce: 1, slotKey: 'local:comfyui:image' }}
+      />,
+    );
+    const provider = await screen.findByTestId('media-slot-conn-1:image');
+    expect(screen.queryByText('disc.media.estimateUnknown')).not.toBeInTheDocument();
+    expect(screen.getByText('disc.media.retrySourceUnavailable')).toBeInTheDocument();
+    expect(provider).toHaveAttribute('aria-checked', 'false');
+    fireEvent.submit(screen.getByTestId('media-generate-form'));
+    expect(mediaApi.generate).not.toHaveBeenCalled();
+    fireEvent.click(provider);
+    expect(screen.queryByText('disc.media.retrySourceUnavailable')).not.toBeInTheDocument();
+    expect(provider).toHaveAttribute('aria-checked', 'true');
   });
 
   it('opens the exact requested asset once and allows an explicit reopen', async () => {

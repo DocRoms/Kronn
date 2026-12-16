@@ -1,3 +1,5 @@
+import type { MediaJobSettings, MediaReferenceMode } from './api';
+
 // Reads the media fields a run carries, defensively.
 //
 // The projection is versioned by the backend (`schema_version: 1`), and every
@@ -12,6 +14,15 @@
 export const MEDIA_RUN_SCHEMA_VERSION = 1;
 
 export type MediaRunModality = 'image' | 'video';
+
+export interface MediaRetry {
+  prompt: string;
+  modality: MediaRunModality;
+  slotKey?: string;
+  model?: string;
+  requested?: MediaJobSettings;
+  reference?: { assetIds: string[]; mode: MediaReferenceMode };
+}
 
 export type MediaRunDetails = {
   modality: MediaRunModality;

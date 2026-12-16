@@ -2779,6 +2779,7 @@ const en: TranslationDict = {
   'disc.media.localNoCost': 'Local generation on ComfyUI: no cost.',
   'disc.media.retry': 'Retry…',
   'disc.media.failedModel': 'Model used:',
+  'disc.media.retrySourceUnavailable': 'The original connection or model is unavailable. Choose a model to retry.',
   'disc.media.generate': 'Generate',
   'disc.media.generateFromImage.image': 'Generate an image from this picture',
   'disc.media.generateFromImage.video': 'Generate a video from this picture',

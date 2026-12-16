@@ -4061,7 +4061,15 @@ export interface GeneratedMediaJob {
   message_id: string;
 }
 
+export interface MediaJobSettings {
+  aspect_ratio?: string | null;
+  duration_secs?: number | null;
+  resolution?: string | null;
+  generate_audio?: boolean | null;
+}
+
 export interface MediaJobView {
+  requested?: MediaJobSettings;
   id: string;
   modality: MediaModality;
   status: string;

@@ -2766,6 +2766,7 @@ const zh: TranslationDict = {
   "disc.media.localNoCost": "在 ComfyUI 上本地生成：无费用。",
   "disc.media.retry": "重试…",
   "disc.media.failedModel": "使用的模型：",
+  "disc.media.retrySourceUnavailable": "原连接或模型不可用。请选择模型后重试。",
   "disc.media.generate": "生成",
   "disc.media.generateFromImage.image": "基于此图片生成图像",
   "disc.media.generateFromImage.video": "基于此图片生成视频",

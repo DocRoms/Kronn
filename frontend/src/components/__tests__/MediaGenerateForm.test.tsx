@@ -154,6 +154,46 @@ describe('MediaGenerateForm', () => {
     ).toBeInTheDocument();
   });
 
+  it('waits for the video catalogue before replaying a silent portrait clip', async () => {
+    const model = 'bytedance/seedance-2.0-mini';
+    const requested = { duration_secs: 2, resolution: '480p', aspect_ratio: '9:16', generate_audio: false };
+    mediaApi.capabilities.mockResolvedValue({
+      model,
+      capabilities: {
+        durations_secs: [2, 5], resolutions: ['480p', '720p'], aspect_ratios: ['16:9', '9:16'], generate_audio: true,
+      },
+    });
+    mediaApi.generate.mockResolvedValue({ job_id: 'job-retry', model });
+    render(
+      <MediaGenerateForm
+        discussionId="d-1" connections={[connection()]} t={t}
+        retry={{ slotKey: 'conn-1:video', prompt: 'origami', modality: 'video', model, requested }}
+      />,
+    );
+    const submit = screen.getByRole('button', { name: /disc\.media\.generate/ });
+    expect(submit).toBeDisabled();
+    fireEvent.submit(screen.getByTestId('media-generate-form'));
+    expect(mediaApi.generate).not.toHaveBeenCalled();
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledTimes(1));
+    expect(mediaApi.generate.mock.calls[0][0]).toMatchObject({
+      connection_id: 'conn-1', modality: 'video', prompt: 'origami', ...requested,
+    });
+  });
+
+  it('requires a new choice if the same connection now uses a different model', () => {
+    render(
+      <MediaGenerateForm
+        discussionId="d-1" connections={[connection()]} t={t}
+        retry={{ slotKey: 'conn-1:image', prompt: 'origami', modality: 'image', model: 'retired' }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /disc\.media\.generate/ })).toBeDisabled();
+    expect(screen.getByTestId('media-slot-conn-1:image')).toHaveAttribute('aria-checked', 'false');
+    expect(mediaApi.generate).not.toHaveBeenCalled();
+  });
+
   it('does not launch on mount or submit twice from synchronous clicks', async () => {
     let resolveGeneration!: (value: { job_id: string; status: string; model: string; discussion_id: string; message_id: string }) => void;
     mediaApi.generate.mockReturnValue(new Promise(resolve => { resolveGeneration = resolve; }));
