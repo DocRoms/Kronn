@@ -1744,6 +1744,12 @@ describe('WorkflowWizard — step reorder + advanced toggle', () => {
     const timeout = screen.getByPlaceholderText('600') as HTMLInputElement;
     fireEvent.change(timeout, { target: { value: '120' } });
     expect(timeout.value).toBe('120');
+    // The wall-clock ceiling sits beside it and updates independently.
+    const maxDuration = screen.getByLabelText('wiz.maxDuration') as HTMLInputElement;
+    expect(maxDuration.value).toBe('');
+    fireEvent.change(maxDuration, { target: { value: '4500' } });
+    expect(maxDuration.value).toBe('4500');
+    expect(timeout.value).toBe('120');
     // Re-clicking collapses again (toggle path covered).
     fireEvent.click(toggles[0]);
     expect(screen.getByPlaceholderText('wiz.stepPosition:1')).toBeInTheDocument();

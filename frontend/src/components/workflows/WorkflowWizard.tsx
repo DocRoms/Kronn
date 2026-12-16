@@ -1371,6 +1371,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         on_timeout: s.on_timeout,
         retry: s.retry,
         stall_timeout_secs: s.stall_timeout_secs,
+        max_duration_secs: s.max_duration_secs,
         delay_after_secs: s.delay_after_secs,
         external_effect: s.external_effect,
         mode: s.mode,
@@ -2480,7 +2481,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             const isAdvOpen = expandedStepAdvanced === i;
             const hasAdvanced = (step.on_result && step.on_result.length > 0) ||
               step.agent_settings ||
-              step.stall_timeout_secs || step.retry || step.delay_after_secs || step.external_effect || step.room_id || step.read_only_repos?.length || step.shadows?.length;
+              step.stall_timeout_secs || step.max_duration_secs || step.retry || step.delay_after_secs || step.external_effect || step.room_id || step.read_only_repos?.length || step.shadows?.length;
             const multiAgentReview = step.multi_agent_review;
             const activeStepType = step.step_type?.type ?? 'Agent';
             const activeTypeOption = stepTypeOption(activeStepType);
@@ -5006,6 +5007,21 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       </div>
 
                       <div>
+                        <label className="wf-label">{t('wiz.maxDuration')}</label>
+                        <input
+                          type="number" min={0}
+                          className="wf-input"
+                          style={{ width: 90 }}
+                          value={step.max_duration_secs ?? ''}
+                          onChange={e => updateStep(i, {
+                            max_duration_secs: e.target.value ? parseInt(e.target.value) : null,
+                          })}
+                          aria-label={t('wiz.maxDuration')}
+                          title={t('wiz.maxDurationHint')}
+                        />
+                      </div>
+
+                      <div>
                         <label className="wf-label">{t('wiz.delayAfter')}</label>
                         <input
                           type="number" min={0}
@@ -5852,6 +5868,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               {s.on_result && s.on_result.length > 0 && <span className="text-dim text-xs"> [{tp('wiz.summary.conditions', s.on_result.length)}]</span>}
               {s.retry && <span className="text-dim text-xs"> [{t('wiz.summary.retry', s.retry.max_retries)}]</span>}
               {s.stall_timeout_secs && <span className="text-dim text-xs"> [{t('wiz.summary.timeout', s.stall_timeout_secs)}]</span>}
+              {s.max_duration_secs && <span className="text-dim text-xs"> [{t('wiz.summary.maxDuration', s.max_duration_secs)}]</span>}
               {s.delay_after_secs && <span className="text-dim text-xs"> [{t('wiz.summary.delay', s.delay_after_secs)}]</span>}
             </div>
             );
