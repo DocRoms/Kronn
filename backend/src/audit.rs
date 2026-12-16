@@ -32,14 +32,17 @@ pub mod core {
     pub mod audit_ecosystems;
     pub mod audit_state;
     pub mod audit_validation;
+    pub mod brief_conventions;
     pub mod briefing_docs;
     pub mod ci_facts;
+    pub mod commit_facts;
     pub mod cross_audit;
     pub mod cross_audit_decision;
     pub mod doc_commands;
     pub mod doc_provenance;
     pub mod docs_folder;
     pub mod docs_merge;
+    pub mod docs_write_filter;
     pub mod generated_paths;
     pub mod legacy_docs;
     pub mod project_rules;
@@ -62,6 +65,14 @@ pub mod db {
 pub use crate::db::Database;
 pub use crate::models::AppConfig;
 pub use crate::state::*;
+
+// Tests of `core::docs_write_filter` kept in their wrapper when it moved up from kronn-l1.
+#[cfg(test)]
+#[allow(non_snake_case)] // <module path>__<test module>
+mod uptests {
+    #[cfg(all(test, feature = "full-tests"))]
+    mod core__docs_write_filter__upstream_test;
+}
 
 /// The `backend/` folder: this crate's manifest sits two folders below it.
 pub const BACKEND_DIR: &str = {

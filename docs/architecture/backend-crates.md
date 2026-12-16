@@ -101,6 +101,16 @@ kronn-l0, kronn-l1's `core::repository_resources` and the audit's
 `core::ci_facts` and `core::secret_facts`; nothing in kronn-l0 or kronn-l1 uses
 them.
 
+In 0.15.4 kronn-l0 went over the size limit, and three more modules moved up
+from it into kronn-audit: the commit conventions a repository's history shows
+(`core::commit_facts`), which the audit states; the project conventions a
+worker's brief states from them (`core::brief_conventions`); and the secret
+check of the docs an agent writes (`core::docs_write_filter`). They use
+kronn-l0 only. kronn-l2's `api::orchestration` and `workflows::runner` and
+kronn-l3's audit reach them through the `core` that `kronn-l2` re-exports.
+The tests of `core::docs_write_filter` that read the upstream through its
+public API moved with it, from kronn-l1's `mod uptests` to kronn-audit's.
+
 `kronn-plugins` is the third (KT-2135), above kronn-l2 and below kronn-l3:
 the API of plugins, MCP servers and API connections (`api::mcps`), the
 portability of a plugin selection (`api::plugin_portability`) and the checks
