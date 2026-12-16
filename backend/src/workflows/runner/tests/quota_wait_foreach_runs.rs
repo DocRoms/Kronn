@@ -151,6 +151,7 @@ impl crate::acp::AcpTransport for ReviewRefused {
 }
 
 struct Tree {
+    started: tokio::time::Instant,
     state: crate::AppState,
     root_id: String,
     prompts: Arc<Mutex<Vec<String>>>,
@@ -160,6 +161,20 @@ struct Tree {
 }
 
 impl Tree {
+    /// Git and the ACP lifeline still use real processes. Bound the test harness
+    /// on the host clock, independently of the runner's paused clock.
+    async fn settled_on_host(&self, state: &crate::AppState) -> WorkflowRun {
+        let start = std::time::Instant::now();
+        loop {
+            let run = stored(state, &self.root_id).await;
+            if !matches!(run.status, RunStatus::Pending | RunStatus::Running) {
+                return run;
+            }
+            assert!(start.elapsed().as_secs() < 60, "the run did not settle");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
     fn prompts(&self) -> Vec<String> {
         self.prompts.lock().unwrap().clone()
     }
@@ -297,6 +312,12 @@ async fn tree_shaped(id: &str, refusal: &str, refusals: usize, shape: Shape) -> 
     run.workspace_path = Some(worktree.to_string_lossy().into_owned());
     insert_wf_and_run(&state, &workflow, &run).await;
     let (_, tokens, agents) = test_state_and_configs();
+    // Only the two active-time tests use a held step. Finish real Git setup
+    // before pausing this test's current-thread runtime (KT-2379).
+    if shape.resumed_hold.is_some() {
+        tokio::time::pause();
+    }
+    let started = tokio::time::Instant::now();
     execute_run(
         state.clone(),
         &workflow,
@@ -310,6 +331,7 @@ async fn tree_shaped(id: &str, refusal: &str, refusals: usize, shape: Shape) -> 
     .await
     .expect("the root pauses, it does not error");
     Tree {
+        started,
         state,
         root_id,
         prompts,
@@ -624,9 +646,6 @@ fn an_item_failed_before_the_quota_wait_is_counted_not_replayed_on_each_wake() {
 #[test]
 fn a_child_with_the_default_timeout_resumes_after_a_reset_past_it() {
     on_big_stack(async {
-        // Active time is a share of this test's own run, however long a loaded
-        // host makes it; the three-hour pause would not fit (KT-2379).
-        let started = std::time::Instant::now();
         let hold = std::time::Duration::from_millis(600);
         let shape = Shape {
             resumed_hold: Some(hold),
@@ -648,7 +667,7 @@ fn a_child_with_the_default_timeout_resumes_after_a_reset_past_it() {
             crate::workflows::quota_wait::wake_due_runs(&state, wake_at).await,
             vec![tree.root_id.clone()]
         );
-        let done = wait_until_settled(&state, &tree.root_id).await;
+        let done = tree.settled_on_host(&state).await;
         assert_eq!(done.status, RunStatus::Success, "{:?}", done.step_results);
         let resumed = tree.child("T2").await;
         assert_eq!(resumed.id, waiting.id);
@@ -661,7 +680,7 @@ fn a_child_with_the_default_timeout_resumes_after_a_reset_past_it() {
         );
         let child_ms: u64 = resumed.state[TIMEOUT_ACTIVE_MS_STATE_KEY].parse().unwrap();
         let root_ms: u64 = done.state[TIMEOUT_ACTIVE_MS_STATE_KEY].parse().unwrap();
-        let ran_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let ran_ms = u64::try_from(tree.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         assert!(
             child_ms >= in_flight_ms && child_ms <= ran_ms,
             "{child_ms} in {ran_ms}"
@@ -863,10 +882,8 @@ fn a_record_naming_another_child_or_another_wait_spares_no_failure() {
     });
 }
 
-/// The pause is not counted, but active time is: a child whose carried time
-/// plus its resumed step overruns its Timeout is still stopped. An hour's
-/// Timeout, so that a loaded host never stops the first pass (KT-2379); the
-/// carried time leaves half a second of it to the resumed step.
+/// Carry all but half a second into a resumed review that takes three
+/// seconds on the runner's clock. The guard must interrupt that review.
 #[test]
 fn a_resumed_child_that_overruns_its_timeout_is_still_stopped() {
     on_big_stack(async {
@@ -891,12 +908,17 @@ fn a_resumed_child_that_overruns_its_timeout_is_still_stopped() {
             crate::workflows::quota_wait::wake_due_runs(&state, wake_of(&root)).await,
             vec![tree.root_id.clone()]
         );
-        let done = wait_until_settled(&state, &tree.root_id).await;
+        let done = tree.settled_on_host(&state).await;
         let summary = &done.step_results.last().unwrap().output;
         assert!(summary.contains("2 ok / 1 échec(s)"), "{summary}");
         let stopped = tree.child("T2").await;
         assert_eq!(stopped.id, waiting.id);
         assert_eq!(stopped.status, RunStatus::StoppedByGuard);
+        assert_eq!(
+            tree.prompts().iter().filter(|p| *p == "REVIEW-T2").count(),
+            2,
+            "the guard must stop the resumed review, not its setup"
+        );
         let review = stopped.step_results.last().unwrap();
         assert!(review.output.contains("Timeout guard"), "{}", review.output);
     });
