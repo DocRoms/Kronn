@@ -24,6 +24,7 @@
  * then deletes the parent `workflow_run` (cascade-deletes children).
  */
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { readableAgentName } from '../../src/lib/sharedDiscussions';
 import { DashboardPage } from '../pages/DashboardPage';
 import { WorkflowsPage } from '../pages/WorkflowsPage';
 
@@ -226,21 +227,26 @@ test.describe('Compare-agents — chip selector + multi-disc fan-out (UI level)'
     expect(targets?.map(target => target.agent)).toEqual(expect.arrayContaining(agents));
     expect(targets?.every(target => target.tier === 'default')).toBe(true);
 
-    // Cross-check via /api/discussions: each disc carries a distinct
-    // agent and the shared workflow_run_id.
-    const discAgents = new Set<string>();
+    // Named HTTP connections can share an agent type, but never a discussion.
+    expect(new Set(j.data.discussion_ids).size).toBe(targetCount);
+    const discAgents: string[] = [];
     const siblings: Array<{ id: string; agent: string }> = [];
     for (const did of j.data.discussion_ids as string[]) {
       const dr = await request.get(`/api/discussions/${did}`);
       const dj = await dr.json();
       expect(dj?.success).toBe(true);
       expect(dj.data.workflow_run_id).toBe(runId);
-      discAgents.add(dj.data.agent as string);
-      // « <Quick Prompt> · <agent> · <tier> »: the agent tells siblings apart.
-      const title = dj.data.title as string;
-      siblings.push({ id: did, agent: title.split(' · ')[1] ?? title });
+      const agent = dj.data.agent as string;
+      discAgents.push(agent);
+      // Generated titles use enum names and may still be animating. The
+      // stable identity shows a readable agent name or a named HTTP connection.
+      const label = agent === 'Custom'
+        ? (dj.data.title as string).split(' · ').slice(1, -1).join(' · ')
+        : readableAgentName(agent);
+      expect(label).toBeTruthy();
+      siblings.push({ id: did, agent: label });
     }
-    expect(discAgents.size).toBe(targetCount);
+    expect(discAgents.sort()).toEqual(targets?.map(target => target.agent).sort());
 
     // Sidebar visibility — the launch lands on the first child, and every
     // sibling is a row of the discussions list once its refetch is in. The
@@ -253,7 +259,7 @@ test.describe('Compare-agents — chip selector + multi-disc fan-out (UI level)'
     for (const sibling of siblings) {
       const row = sidebar.locator(`[data-row-id="${sibling.id}"]`);
       await expect(row, `sibling ${sibling.agent} should be listed`).toBeVisible({ timeout: 15_000 });
-      await expect(row).toContainText(sibling.agent);
+      await expect(row.locator('.disc-item-agent .ui-agent-identity-name')).toHaveText(sibling.agent);
     }
   });
 });
