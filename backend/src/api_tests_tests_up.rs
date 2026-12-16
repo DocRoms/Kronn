@@ -4839,7 +4839,9 @@ async fn config_model_tiers_returns_config() {
 // ─── Q16: Export/Import API ───────────────────────────────────────────────
 
 #[tokio::test]
+#[serial] // The export gate reads the process-wide authenticator, even with auth disabled.
 async fn config_export_returns_zip() {
+    let _data_dir = isolate_config_dir();
     let state = test_state();
     let app = build_router_with_auth(state, false);
     let req = Request::builder()
