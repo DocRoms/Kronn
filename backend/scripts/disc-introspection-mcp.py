@@ -1590,6 +1590,7 @@ TOOLS = [
         "description": (
             "Call page_list first. Create a sandboxed HTML Artifact with permission. "
             "Inherits room project. Host CLI supports standalone pages. "
+            "After an uncertain result or slug conflict, check page_list and page_get before retrying. "
             "Use id in PublishPageData. "
             "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
             "tool_manual covers data and actions."
@@ -8045,6 +8046,9 @@ def call_page_get(args):
     return result
 
 
+_AUTO_PAGE_CREATES = {}
+
+
 def call_page_create(args):
     """Create the Page destination before a PublishPageData workflow step."""
     title = args.get("title")
@@ -8079,7 +8083,28 @@ def call_page_create(args):
             body["project_id"] = inherited
     actor = _agent_type_for_session()
     body["created_by_agent"] = None if actor == "Unknown" else actor
-    return _unwrap(_http("POST", "/api/pages", body))
+    # KT-2441. A launched bridge serves one request at a time. Remember only
+    # successful auto-slug creates in this process, never the HTML or datasets.
+    # An explicit slug on the first attempt still allows deliberate variants.
+    key = None
+    if body.get("discussion_id") and os.environ.get("KRONN_BRIDGE_TOKEN"):
+        payload = {k: v for k, v in body.items() if k != "slug"}
+        key = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).digest()
+        previous = _AUTO_PAGE_CREATES.get(key)
+        if previous:
+            # Check access again and report the current state, even after a rename.
+            encoded = urllib.parse.quote(previous, safe="")
+            page = _unwrap(_http("GET", f"/api/pages/{encoded}"))
+            return {**page, "kronn_notice": (
+                "This launch already created this Artifact. No new copy was made. "
+                "Use the returned id and slug. Verify the current revision before editing."
+            )}
+    result = _unwrap(_http("POST", "/api/pages", body))
+    if key and not body.get("slug") and isinstance(result, dict) and result.get("id"):
+        if len(_AUTO_PAGE_CREATES) >= 32:
+            _AUTO_PAGE_CREATES.pop(next(iter(_AUTO_PAGE_CREATES)))
+        _AUTO_PAGE_CREATES[key] = result["id"]
+    return result
 
 
 _PAGE_HTML_MAX_BYTES = 24 * 1024 * 1024  # PAGE_HTML_SAFETY_BYTES of PUT /api/pages/{id}/html

@@ -7976,6 +7976,43 @@ class LivePageToolTests(unittest.TestCase):
             ],
         )
 
+    def test_auto_slug_retry_in_one_launch_does_not_create_copies(self):
+        args = {"title": "Report", "html": "<h1>April</h1>", "datasets": [],
+                "discussion_id": "d", "project_id": "p"}
+        original = {"id": "p1", "slug": "report", "title": "Report"}
+        with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": "fixture"}), \
+             mock.patch.object(self.mod, "_agent_type_for_session", return_value="OpenCode"), \
+             mock.patch.object(self.mod, "_http", return_value=self._env(original)) as http:
+            self.mod.call_page_create(args)
+            for slug in (None, "report-v1", "report-v2"):
+                replay = self.mod.call_page_create(dict(args, slug=slug))
+                self.assertEqual(replay["id"], "p1")
+                self.assertIn("already created", replay["kronn_notice"])
+            self.assertEqual([c.args[:2] for c in http.call_args_list],
+                             [("POST", "/api/pages")] + [("GET", "/api/pages/p1")] * 3)
+            http.return_value = {"success": False, "error": "scope revoked"}
+            with self.assertRaisesRegex(RuntimeError, "scope revoked"):
+                self.mod.call_page_create(args)
+            self.assertEqual(http.call_args.args[0], "GET")
+            http.return_value = self._env(original)
+            for change in ({"project_id": "p2"}, {"discussion_id": "d2"},
+                           {"html": "<h1>May</h1>"}, {"datasets": [{"name": "x"}]}):
+                self.mod.call_page_create(dict(args, **change))
+                self.assertEqual(http.call_args.args[0], "POST")
+
+    def test_explicit_slugs_and_unbound_host_creations_stay_independent(self):
+        args = {"title": "Report", "html": "<h1>April</h1>", "datasets": [],
+                "discussion_id": "d", "project_id": "p"}
+        with mock.patch.object(self.mod, "_agent_type_for_session", return_value="OpenCode"), \
+             mock.patch.object(self.mod, "_http", return_value=self._env({"id": "p1"})) as http:
+            with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": "fixture"}):
+                for slug in ("first", "second"):
+                    self.mod.call_page_create(dict(args, slug=slug))
+            with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": ""}):
+                self.mod.call_page_create(args)
+                self.mod.call_page_create(args)
+            self.assertEqual([c.args[0] for c in http.call_args_list], ["POST"] * 4)
+
     def test_page_create_inherits_project_and_stamps_agent(self):
         args = {
             "title": "Adobe report",
