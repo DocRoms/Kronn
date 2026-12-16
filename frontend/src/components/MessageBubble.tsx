@@ -380,6 +380,8 @@ export interface MessageBubbleProps {
   undeliveredTo?: readonly string[];
   /** KT-2409 — among them, those whose Kronn could not save it. */
   notStoredBy?: readonly string[];
+  /** Among them, those whose Kronn gave a reason this version does not know. */
+  unknownRefusalBy?: readonly string[];
   /** KT-2371 — in a shared discussion, the contacts a message written here
    *  goes to when it names no agent. */
   sharedTo?: readonly string[];
@@ -406,7 +408,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   const { msg, workflowStep, isLastUser, isLastAgent, isEditing, isCopied, isTtsActive, ttsState: tts, isExpandedSummary,
     prevUserTs, defaultAgent, defaultAgentAlias, targetConnectionAliases = {}, summaryCache, language, sending, editingText, hasFullAccess, fullAccessMigrated = false,
     defaultTargets = [],
-    onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, customApiHelper = false, projectId, quotaResumed = false, noticeSettled = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], fromPeer = null, originUnknown = false, undeliveredTo = [], notStoredBy = [], sharedTo = [], undeliveredHint = null, t } = props;
+    onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, customApiHelper = false, projectId, quotaResumed = false, noticeSettled = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], fromPeer = null, originUnknown = false, undeliveredTo = [], notStoredBy = [], unknownRefusalBy = [], sharedTo = [], undeliveredHint = null, t } = props;
   // KT-2369 — another Kronn's message shows its fences as text: no card of
   // this side (a question, a plan action, a document) acts on its behalf.
   const cardsDiscussionId = fromPeer || originUnknown ? undefined : discussionId;
@@ -1337,20 +1339,24 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
         )}
         </div>
   );
+  const named = (names: readonly string[]) => names.map(name => name || t('disc.deletedContact')).join(', ');
+  // The members neither line above names, for the generic hint.
+  const refusedTo = [...undeliveredTo];
+  for (const name of [...notStoredBy, ...unknownRefusalBy]) {
+    const at = refusedTo.indexOf(name);
+    if (at >= 0) refusedTo.splice(at, 1);
+  }
   const trail = (
         <>
         {undeliveredTo.length > 0 && (
           <div className="disc-msg-undelivered" role="status" data-testid="message-undelivered">
             <AlertTriangle size={11} aria-hidden="true" />
             <span>
-              <strong>{t('disc.notDelivered', undeliveredTo.map(name => name || t('disc.deletedContact')).join(', '))}</strong>
+              <strong>{t('disc.notDelivered', named(undeliveredTo))}</strong>
               {/* KT-2409 — a member whose Kronn could not save it gets it if it is sent again. */}
-              {notStoredBy.length > 0 && (
-                <small>{t('disc.notDeliveredHintNotStored', notStoredBy.map(name => name || t('disc.deletedContact')).join(', '))}</small>
-              )}
-              {undeliveredTo.length > notStoredBy.length && (
-                <small>{undeliveredHint ?? t('disc.notDeliveredHint')}</small>
-              )}
+              {notStoredBy.length > 0 && <small>{t('disc.notDeliveredHintNotStored', named(notStoredBy))}</small>}
+              {unknownRefusalBy.length > 0 && <small>{t('disc.notDeliveredHintUnknown', named(unknownRefusalBy))}</small>}
+              {refusedTo.length > 0 && <small>{undeliveredHint ?? t('disc.notDeliveredHint', named(refusedTo))}</small>}
             </span>
           </div>
         )}

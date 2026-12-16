@@ -141,6 +141,7 @@ type LoadedDiscussion = Discussion
     | 'peer_messages'
     | 'undelivered'
     | 'not_stored'
+    | 'unknown_refusal'
     | 'received_from'
     | 'unknown_origin'
     | 'share_pending'
@@ -4277,6 +4278,7 @@ export function DiscussionsPage({
                 originUnknown={activeDiscussion.unknown_origin?.includes(msg.id) ?? false}
                 undeliveredTo={activeDiscussion.undelivered?.[msg.id] ?? EMPTY_NAMES}
                 notStoredBy={activeDiscussion.not_stored?.[msg.id] ?? EMPTY_NAMES}
+                unknownRefusalBy={activeDiscussion.unknown_refusal?.[msg.id] ?? EMPTY_NAMES}
                 sharedTo={activeSharedTo}
                 undeliveredHint={activeUndeliveredHint}
                 defaultTargets={activeDiscussion.default_targets ?? EMPTY_TARGETS}

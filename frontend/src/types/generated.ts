@@ -4008,7 +4008,7 @@ tests_executed?: TestsExecuted | null, };
 /**
  * KT-2409 — why a contact refused a chat message, for `WsMessage::DeliveryRefused`.
  */
-export type DeliveryRefusal = "not_member" | "not_stored";
+export type DeliveryRefusal = "not_member" | "not_stored" | "unknown";
 
 export type DependencyCheckStatus = "UpToDate" | "UpdatesAvailable" | "Unsupported" | "Unavailable" | "Error" | "TimedOut" | "NotInstalled";
 
@@ -4557,6 +4557,11 @@ undelivered: { [key in string]: Array<string> },
  * the message: sending it again may reach them.
  */
 not_stored: { [key in string]: Array<string> },
+/**
+ * Among `undelivered`, the members whose Kronn gave a reason this
+ * version does not know.
+ */
+unknown_refusal: { [key in string]: Array<string> },
 /**
  * KT-2371 — the contact this discussion was received from; None for a
  * discussion hosted here. Only its host takes a member's access back.

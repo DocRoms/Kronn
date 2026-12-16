@@ -83,7 +83,9 @@ describe('a message a member did not receive (KT-2369)', () => {
       expect(marker).toHaveTextContent(
         interpolate(dict['disc.notDelivered'], [`Bob, ${dict['disc.deletedContact']}`]),
       );
-      expect(marker).toHaveTextContent(dict['disc.notDeliveredHint']);
+      expect(marker).toHaveTextContent(
+        interpolate(dict['disc.notDeliveredHint'], [`Bob, ${dict['disc.deletedContact']}`]),
+      );
     },
   );
 
@@ -100,14 +102,25 @@ describe('a message a member did not receive (KT-2369)', () => {
       );
       const marker = () => screen.getByTestId('message-undelivered');
       expect(marker()).toHaveTextContent(interpolate(dict['disc.notDeliveredHintNotStored'], ['Bob']));
-      expect(marker()).not.toHaveTextContent(dict['disc.notDeliveredHint']);
+      expect(marker()).not.toHaveTextContent(interpolate(dict['disc.notDeliveredHint'], ['Bob']));
       rerender(
         <I18nProvider>
           <MessageBubble {...props(language)} msg={message({ author_pseudo: null })} undeliveredTo={['Bob', 'Carol']} notStoredBy={['Bob']} />
         </I18nProvider>,
       );
       expect(marker()).toHaveTextContent(interpolate(dict['disc.notDeliveredHintNotStored'], ['Bob']));
-      expect(marker()).toHaveTextContent(dict['disc.notDeliveredHint']);
+      // Review round 6 (NIT-4) — the generic line names the others.
+      expect(marker()).toHaveTextContent(interpolate(dict['disc.notDeliveredHint'], ['Carol']));
+      expect(marker()).not.toHaveTextContent(interpolate(dict['disc.notDeliveredHint'], ['Bob, Carol']));
+      // A reason a newer Kronn sent is not guessed: its own line, not the generic one.
+      rerender(
+        <I18nProvider>
+          <MessageBubble {...props(language)} msg={message({ author_pseudo: null })} undeliveredTo={['Bob', 'Dan']} unknownRefusalBy={['Dan']} />
+        </I18nProvider>,
+      );
+      expect(marker()).toHaveTextContent(interpolate(dict['disc.notDeliveredHintUnknown'], ['Dan']));
+      expect(marker()).toHaveTextContent(interpolate(dict['disc.notDeliveredHint'], ['Bob']));
+      expect(marker()).not.toHaveTextContent(interpolate(dict['disc.notDeliveredHint'], ['Bob, Dan']));
     },
   );
 

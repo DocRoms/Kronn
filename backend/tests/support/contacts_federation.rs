@@ -2821,6 +2821,30 @@ async fn kt2409_a_storage_failure_reaches_the_sender_as_a_storage_failure() {
         serde_json::json!(["TestPeer"]),
         "the first reason stuck: {detail}"
     );
+    // A reason only a newer Kronn knows still marks the message, with no
+    // cause guessed for it.
+    let later = type_message(&state, "d-sent", "refused for a new reason").await;
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "delivery_refused",
+            "shared_discussion_id": "s-sent",
+            "message_id": later,
+            "reason": "rate_limited",
+        }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let detail = get_json(router(&state), "/api/discussions/d-sent").await.1;
+    let data = &detail["data"];
+    for field in ["undelivered", "unknown_refusal"] {
+        assert_eq!(
+            data[field][&later],
+            serde_json::json!(["TestPeer"]),
+            "{detail}"
+        );
+    }
+    assert!(data["not_stored"][&later].is_null(), "{detail}");
 
     // The receiving side: its answer names the cause.
     shared_room(&state, "d-full", "s-full", &[&member]).await;

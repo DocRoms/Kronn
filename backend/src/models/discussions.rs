@@ -160,6 +160,10 @@ pub struct DiscussionDetail {
     /// the message: sending it again may reach them.
     #[serde(default)]
     pub not_stored: HashMap<String, Vec<String>>,
+    /// Among `undelivered`, the members whose Kronn gave a reason this
+    /// version does not know.
+    #[serde(default)]
+    pub unknown_refusal: HashMap<String, Vec<String>>,
     /// KT-2371 — the contact this discussion was received from; None for a
     /// discussion hosted here. Only its host takes a member's access back.
     #[serde(default)]

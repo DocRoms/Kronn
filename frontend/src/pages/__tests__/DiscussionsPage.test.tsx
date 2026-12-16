@@ -5836,9 +5836,11 @@ describe('DiscussionsPage', () => {
       id: 'm-sent', role: 'User' as const, channel: 'main' as const, content: 'Bonjour', agent_type: null,
       timestamp: '2026-01-01T00:00:01Z', tokens_used: 0, auth_mode: null, author_pseudo: null,
     };
+    const other = { ...sent, id: 'm-other', content: 'Encore', timestamp: '2026-01-01T00:00:02Z' };
     const room = {
-      ...makeListDiscussion('mirror', 1), received_from: 'c1', shared_id: 'share', shared_with: ['c1'], no_agent: true,
-      messages: [sent], undelivered: { 'm-sent': ['Alice'] }, not_stored: { 'm-sent': ['Alice'] },
+      ...makeListDiscussion('mirror', 2), received_from: 'c1', shared_id: 'share', shared_with: ['c1'], no_agent: true,
+      messages: [sent, other], undelivered: { 'm-sent': ['Alice'], 'm-other': ['Alice'] },
+      not_stored: { 'm-sent': ['Alice'] }, unknown_refusal: { 'm-other': ['Alice'] },
     };
     vi.mocked(discussionsApi.get).mockResolvedValue(room);
     await wrap(
@@ -5847,9 +5849,12 @@ describe('DiscussionsPage', () => {
         onNavigate={noop} toast={toastFn} {...liftedProps()} />,
     );
     await waitFor(() => expect(document.querySelector('.disc-contact-open')).not.toBeNull());
-    const marker = await screen.findByTestId('message-undelivered');
-    await waitFor(() => expect(marker).toHaveTextContent("Alice : son Kronn n'a pas pu enregistrer ce message"));
-    expect(marker).not.toHaveTextContent('vous a retiré cette discussion');
+    await waitFor(() => expect(screen.getAllByTestId('message-undelivered')).toHaveLength(2));
+    const [marker, unknown] = screen.getAllByTestId('message-undelivered');
+    expect(marker).toHaveTextContent("Alice : son Kronn n'a pas pu enregistrer ce message");
+    // A reason a newer Kronn sent is said as such, not as « taken back ».
+    expect(unknown).toHaveTextContent("Alice : son Kronn n'a pas accepté ce message");
+    for (const shown of [marker, unknown]) expect(shown).not.toHaveTextContent('vous a retiré cette discussion');
     vi.mocked(contactsApi.list).mockResolvedValue([]);
   });
 

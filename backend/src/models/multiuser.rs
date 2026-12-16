@@ -475,6 +475,10 @@ pub enum DeliveryRefusal {
     NotMember,
     /// That Kronn could not save the message.
     NotStored,
+    /// A reason a newer Kronn sent that this one does not know: the frame
+    /// still counts, and its cause is not guessed.
+    #[serde(other)]
+    Unknown,
 }
 
 impl DeliveryRefusal {
@@ -482,6 +486,7 @@ impl DeliveryRefusal {
         match self {
             Self::NotMember => "not_member",
             Self::NotStored => "not_stored",
+            Self::Unknown => "unknown",
         }
     }
 }

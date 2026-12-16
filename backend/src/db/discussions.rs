@@ -1015,18 +1015,23 @@ pub fn chat_title(ui_language: &str, pseudo: &str) -> String {
 /// KT-2410 — only a chat created by the contact action carries this shared
 /// id on both sides. A room title is editable and is never proof of a chat.
 /// A chat Kronn 0.15.3 made has an ordinary shared id: the upgrade listed it
-/// once in `legacy_contact_chats` (migration 328).
+/// once in `legacy_contact_chats` (migration 328). One hosted here still has
+/// no agent; a received copy never had that flag. A `chat-` room comes
+/// first, then one still titled as a chat, then the most recent.
 pub fn existing_chat(conn: &Connection, contact_id: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT id FROM discussions
          WHERE archived = 0
            AND ((no_agent = 1 AND shared_id GLOB 'chat-*')
-                OR id IN (SELECT discussion_id FROM legacy_contact_chats))
+                OR (id IN (SELECT discussion_id FROM legacy_contact_chats)
+                    AND (no_agent = 1 OR shared_host_contact_id IS NOT NULL)))
            AND (shared_host_contact_id IS NULL OR shared_host_contact_id = ?1)
            AND json_array_length(shared_with_json) = 1
            AND json_extract(shared_with_json, '$[0]') = ?1
-         ORDER BY updated_at DESC, id LIMIT 1",
+         ORDER BY shared_id GLOB 'chat-*' DESC, title GLOB 'Chat — *' DESC,
+                  updated_at DESC, id
+         LIMIT 1",
             params![contact_id],
             |row| row.get(0),
         )
@@ -3710,29 +3715,26 @@ pub fn record_undelivered(
 }
 
 /// KT-2409 — among the members each message of `discussion_id` did not reach,
-/// those whose Kronn could not save it.
-pub fn list_not_stored(
+/// those that gave `reason`.
+pub fn list_refused_for(
     conn: &Connection,
     discussion_id: &str,
+    reason: crate::models::DeliveryRefusal,
 ) -> Result<std::collections::HashMap<String, Vec<String>>> {
     let mut stmt = conn.prepare(
         "SELECT u.message_id, u.pseudo FROM message_undelivered u
          JOIN messages m ON m.id = u.message_id
          WHERE m.discussion_id = ?1 AND u.reason = ?2 ORDER BY u.created_at, u.pseudo",
     )?;
-    let rows = stmt.query_map(
-        params![
-            discussion_id,
-            crate::models::DeliveryRefusal::NotStored.as_str()
-        ],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-    )?;
-    let mut not_stored = std::collections::HashMap::<String, Vec<String>>::new();
+    let rows = stmt.query_map(params![discussion_id, reason.as_str()], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut refused = std::collections::HashMap::<String, Vec<String>>::new();
     for row in rows {
         let (message_id, pseudo) = row?;
-        not_stored.entry(message_id).or_default().push(pseudo);
+        refused.entry(message_id).or_default().push(pseudo);
     }
-    Ok(not_stored)
+    Ok(refused)
 }
 
 /// KT-2369 — the members each message of `discussion_id` did not reach.

@@ -407,7 +407,8 @@ After pairing:
 | « The host has not shared this discussion with you. Ask it to share the discussion with you. » (join by code) | The host has an authenticator enrolled: a join code no longer shares the room by itself. Ask the host to share it with you. |
 | A contact marked « unencrypted » | It was added with a plain `kronn:` code on the network under `KRONN_ALLOW_PLAIN_CONTACTS=1`: its messages can be read and forged. Declare a TLS proxy on both sides and pair again with `kronns:` codes. |
 | « Not delivered to Bob » on a message, with « Bob: their Kronn could not save this message » | Bob's Kronn hit a storage error (a full disk, for example). Send the message again. |
-| « Not delivered to Bob » on a message, with any other line | Bob is deleted or must be re-paired. Re-pair him, then send the message again. |
+| « Not delivered to Bob » on a message, with « Bob: their Kronn did not accept this message, for a reason this version does not know » | Bob runs a newer Kronn. Send the message again; if it fails again, update Kronn. |
+| « Not delivered to Bob » on a message, with « Bob: the connection is refused, or the discussion is no longer there » | Bob is deleted or must be re-paired. Re-pair him, then send the message again. |
 | « The connection to Bob is refused: re-pair this contact … » (clicking Bob's name) | You have no chat with Bob yet, and Bob must be re-paired first: [re-pair](#7-re-pair-a-contact), then click his name again. |
 | « Bob is not an accepted contact yet: … » (clicking Bob's name) | The pairing is not complete: Bob is a request, or has not confirmed the code yet. Finish the pairing, then click his name again. |
 

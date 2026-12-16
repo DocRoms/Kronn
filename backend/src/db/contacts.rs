@@ -2188,8 +2188,9 @@ mod tests {
     /// KT-2410 (review round 5, S2) — on a database from 0.15.3, the chat its
     /// contact button made stays the one the contact's row opens, on the side
     /// that made it and on the side that received it. A group room, a room
-    /// with an agent, another received room and a room made after the
-    /// upgrade are not taken for it. Running again changes nothing.
+    /// with an agent (even one listed then given its agent back), another
+    /// received room, a more recent room not titled as a chat and a room made
+    /// after the upgrade are not taken for it. Running again changes nothing.
     #[test]
     fn an_upgraded_database_keeps_the_chats_of_the_contact_button() {
         let conn = Connection::open_in_memory().unwrap();
@@ -2215,50 +2216,51 @@ mod tests {
             )
             .unwrap();
         };
-        room(
-            "d-chat",
-            "Chat — Bob",
-            true,
-            r#"["c-bob"]"#,
-            "2026-01-01T00:00:00Z",
-        );
-        room(
-            "d-group",
-            "Team",
-            true,
-            r#"["c-bob","c-carol"]"#,
-            "2026-01-02T00:00:00Z",
-        );
-        room(
-            "d-agent",
-            "Chat — Bob",
-            false,
-            r#"["c-bob"]"#,
-            "2026-01-03T00:00:00Z",
-        );
-        room(
-            "d-plan",
-            "Plan (shared by Bob)",
-            false,
-            r#"["c-bob"]"#,
-            "2026-01-04T00:00:00Z",
-        );
-        room(
-            "d-copy",
-            "Chat — Me (shared by Carol)",
-            false,
-            r#"["c-carol"]"#,
-            "2026-01-01T00:00:00Z",
-        );
+        for (id, title, no_agent, members, at) in [
+            ("d-chat", "Chat — Bob", true, r#"["c-bob"]"#, "2026-01-01"),
+            (
+                "d-group",
+                "Team",
+                true,
+                r#"["c-bob","c-carol"]"#,
+                "2026-01-02",
+            ),
+            ("d-agent", "Chat — Bob", false, r#"["c-bob"]"#, "2026-01-03"),
+            (
+                "d-plan",
+                "Plan (shared by Bob)",
+                false,
+                r#"["c-bob"]"#,
+                "2026-01-04",
+            ),
+            (
+                "d-copy",
+                "Chat — Me (shared by Carol)",
+                false,
+                r#"["c-carol"]"#,
+                "2026-01-01",
+            ),
+            // Listed too: more recent, but not titled as a chat.
+            ("d-project", "Projet X", true, r#"["c-bob"]"#, "2026-01-06"),
+            // Listed, then its agent turned back on.
+            (
+                "d-revived",
+                "Chat — Bob",
+                true,
+                r#"["c-bob"]"#,
+                "2026-01-07",
+            ),
+        ] {
+            room(id, title, no_agent, members, at);
+        }
         migrations::run(&conn).unwrap();
         migrations::run(&conn).unwrap();
-        room(
-            "d-later",
-            "Notes",
-            true,
-            r#"["c-carol"]"#,
-            "2026-01-05T00:00:00Z",
-        );
+        conn.execute(
+            "UPDATE discussions SET no_agent = 0 WHERE id = 'd-revived'",
+            [],
+        )
+        .unwrap();
+        room("d-later", "Notes", true, r#"["c-carol"]"#, "2026-01-05");
         let chat = |contact: &str| crate::db::discussions::existing_chat(&conn, contact).unwrap();
         assert_eq!(
             chat("c-bob").as_deref(),
@@ -2270,5 +2272,8 @@ mod tests {
             Some("d-copy"),
             "the chat received"
         );
+        // A chat made since, renamed, comes before any listed one.
+        room("chat-carol", "Carol", true, r#"["c-carol"]"#, "2025-12-01");
+        assert_eq!(chat("c-carol").as_deref(), Some("chat-carol"));
     }
 }

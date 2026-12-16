@@ -129,7 +129,9 @@ fn load_detail(
     };
     let peer_messages = crate::db::discussions::list_peer_message_authors(conn, &id)?;
     let undelivered = crate::db::discussions::list_undelivered(conn, &id)?;
-    let not_stored = crate::db::discussions::list_not_stored(conn, &id)?;
+    let refused = |reason| crate::db::discussions::list_refused_for(conn, &id, reason);
+    let not_stored = refused(crate::models::DeliveryRefusal::NotStored)?;
+    let unknown_refusal = refused(crate::models::DeliveryRefusal::Unknown)?;
     let received_from = crate::db::discussions::shared_host(conn, &id)?;
     let unknown_origin = crate::db::discussions::list_unknown_origin_messages(conn, &id)?;
     let share_pending = crate::db::discussions::share_pending(conn, &id)?;
@@ -145,6 +147,7 @@ fn load_detail(
         peer_messages,
         undelivered,
         not_stored,
+        unknown_refusal,
         received_from,
         unknown_origin,
         share_pending,

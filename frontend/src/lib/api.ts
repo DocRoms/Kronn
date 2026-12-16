@@ -2306,6 +2306,7 @@ export const discussions = {
     | 'peer_messages'
     | 'undelivered'
     | 'not_stored'
+    | 'unknown_refusal'
     | 'received_from'
     | 'unknown_origin'
     | 'share_pending'
