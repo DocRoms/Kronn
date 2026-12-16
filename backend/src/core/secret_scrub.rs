@@ -626,11 +626,13 @@ fn without_references(value: &str) -> String {
 }
 
 /// Whether a header's name says it carries a credential, by its parts
-/// between `-`, `_` or `.`: a part ending in a credential word, plural or
-/// not (`Authorization`, `X-Api-Key`, `X-TrackerToken`, `X-DbPassword`,
-/// `X-BasicAuth`, `X-Api-Keys`), or `pass` alone (`X-Cache-Bypass` says
-/// nothing). `X-Api-Version` or `X-Author` says nothing: its value may be
-/// `2` or `json`, which every text holds.
+/// between `-`, `_` or `.`: a part holding a long credential word anywhere
+/// (`Authorization`, `X-TrackerToken`, `X-DbPassword`, `X-PasswordValue`,
+/// `X-CookieJar`), a part ending in a short one, plural or not (`X-Api-Key`,
+/// `X-BasicAuth`, `X-Api-Keys`, `X-AdminPwd`), or `pass` alone
+/// (`X-Cache-Bypass`, `X-Keyboard-Layout` and `X-Author` say nothing).
+/// `X-Api-Version` says nothing: its value may be `2`, which every text
+/// holds.
 fn credential_header_name(name: &str) -> bool {
     name.to_ascii_lowercase()
         .split(['-', '_', '.'])
@@ -638,26 +640,25 @@ fn credential_header_name(name: &str) -> bool {
             let singular = part.strip_suffix('s').unwrap_or(part);
             part == "pass"
                 || [
-                    "key",
-                    "token",
-                    "secret",
-                    "auth",
-                    "authorization",
-                    "authentication",
-                    "cookie",
                     "password",
                     "passwd",
                     "passphrase",
                     "passcode",
-                    "pwd",
+                    "secret",
+                    "token",
                     "session",
-                    "sessionid",
                     "signature",
                     "credential",
-                    "jwt",
+                    "cookie",
+                    "apikey",
+                    "authorization",
+                    "authentication",
                 ]
                 .iter()
-                .any(|word| part.ends_with(word) || singular.ends_with(word))
+                .any(|word| part.contains(word))
+                || ["key", "auth", "pwd", "jwt"]
+                    .iter()
+                    .any(|word| part.ends_with(word) || singular.ends_with(word))
         })
 }
 
@@ -2939,11 +2940,12 @@ mod tests {
     }
 
     /// Round 16 (round-15 review, F3) — a header name says it carries a
-    /// credential by its parts, measured on 83 names that carry one and 65
+    /// credential by its parts, measured on 88 names that carry one and 65
     /// that do not (the substring rule with `api` named 16 of the 65): one
     /// credential name missed, two plain ones named. A literal
     /// `X-Api-Version: 2` leaves every `2` of an answer; a part ending in a
-    /// credential word names one (`X-DbPassword`, round-16 review, S2), so
+    /// credential word (`X-DbPassword`, round-16 review, S2) or holding a
+    /// long one (`X-PasswordValue`, verification review, n3) names one, so
     /// its bare value is masked.
     #[test]
     fn a_header_name_names_a_credential_by_its_parts() {
@@ -2963,7 +2965,8 @@ mod tests {
             X-Token X-Key Key X-Webhook-Secret X-Authorization Authentication \
             X-JWT-Assertion X-Upload-Token X-SessionId X-Cisco-Meraki-API-Key \
             X-TBA-Auth-Key X-Functions-Key X-DbPassword X-UserPassword X-SmtpPasswd \
-            X-AdminPwd X-UserSession X-BasicAuth X-OAuth X-Api-Keys X-Honeycomb-Team"
+            X-AdminPwd X-UserSession X-BasicAuth X-OAuth X-Api-Keys X-PasswordValue \
+            X-SessionValue X-TokenValue X-SecretRef X-CookieJar X-Honeycomb-Team"
                 .split_whitespace()
                 .collect();
         let plain: Vec<&str> =
@@ -2982,7 +2985,7 @@ mod tests {
             X-Workspace-Id X-Organization-Id X-Project-Id X-Account-Id X-Customer-Id"
                 .split_whitespace()
                 .collect();
-        assert_eq!((carrying.len(), plain.len()), (83, 65));
+        assert_eq!((carrying.len(), plain.len()), (88, 65));
         let missed: Vec<&str> = carrying
             .iter()
             .copied()
@@ -3007,9 +3010,11 @@ mod tests {
             r#"{"page": 2, "items": [{"id": 2}], "format": "json", "since": "2022-11-28"}"#;
         assert_eq!(set.scrub(answer), answer);
         add_header_literal(&mut set, "X-DbPassword", "correcthorsebattery");
+        add_header_literal(&mut set, "X-PasswordValue", "correcthorsestaple");
+        add_header_literal(&mut set, "X-SessionValue", "correcthorsesession");
         assert_eq!(
-            set.scrub("login failed for correcthorsebattery end"),
-            "login failed for *** end"
+            set.scrub("login failed for correcthorsebattery, correcthorsestaple and correcthorsesession end"),
+            "login failed for ***, *** and *** end"
         );
     }
 
