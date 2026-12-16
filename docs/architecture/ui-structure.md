@@ -483,7 +483,14 @@ saved, the disclosure explicitly says the reason was not recorded.
 `[src: file: backend/src/agents/runner.rs:9500-9510#http_tool_duration]`
 `[src: file: frontend/src/components/ActivityToggle.tsx:6-21#ActivityToggle]`
 `[src: file: frontend/src/components/MessageVariants.tsx:130-185#logsInDetails]`
-`[src: file: frontend/src/components/MessageBubble.tsx:1779-1781#ToolCallsGroup]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1786-1788#ToolCallsGroup]`
+
+When a completed Ollama reply has no recorded tool calls linked to it,
+the footer states that fact (KT-2440). An acknowledgement such as “OK”
+does not prove a file changed. The label is informational, leaves the
+reply untouched and never triggers a retry. Partial replies and imported
+messages without reliable turn metadata are excluded.
+`[src: file: frontend/src/components/MessageBubble.tsx:1512-1522#noRecordedCall]`
 
 **Per-reply cancellation:** every durable pending/running agent response is
 rendered in its source turn as one `AgentWorking` block (queued, running or

@@ -2410,6 +2410,11 @@ button.disc-contact-open {
   font-weight: 500;
 }
 
+.disc-msg-tool-evidence {
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-fs-xs);
+}
+
 .disc-msg-token-count {
   color: var(--kr-text-ghost);
   font-size: var(--kr-fs-2xs);

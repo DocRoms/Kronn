@@ -67,6 +67,32 @@ describe('PublishCard', () => {
     expect(await screen.findByText('https://github.com/o/docs-api/pull/7')).toBeInTheDocument();
   });
 
+  it('sends one draft request for all three approved tips when the human selects draft', async () => {
+    const projects = ['portal', 'sdk', 'site'];
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: projects.map(id => repository(id, 'docs/doc42')),
+    });
+    mocks.publish.mockResolvedValue(projects.map(id => ({
+      project_id: id, project_name: id, branch: 'docs/doc42', outcome: 'opened',
+      request_url: `https://github.com/o/${id}/pull/1`, detail: 'main',
+    })));
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    const draft = await screen.findByRole('checkbox', { name: 'publish.draft' });
+    fireEvent.click(draft);
+    expect(draft).toBeChecked();
+    fireEvent.click(screen.getByTestId('publish-card-submit'));
+    await waitFor(() => expect(mocks.publish).toHaveBeenCalledWith('room', {
+      draft: true,
+      repositories: projects.map(id => ({ project_id: id, branch: 'docs/doc42', tip: `tip-${id}` })),
+    }));
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+    for (const id of projects) {
+      expect(await screen.findByText(`https://github.com/o/${id}/pull/1`)).toBeInTheDocument();
+    }
+  });
+
   it('explains a missing origin and leaves only the other project selected', async () => {
     mocks.publication.mockResolvedValue({
       discussion_id: 'room',

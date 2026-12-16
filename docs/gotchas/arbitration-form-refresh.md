@@ -51,10 +51,10 @@ stable, and supplies fresh values through a per-message React context. Polling
 is unchanged and citation verdicts still update. Question/planning-card keys
 include the discussion, message and fence identity, so changing the question
 does not transfer the previous draft.
-`[src: file: frontend/src/components/MessageBubble.tsx:2227-2243#MarkdownRenderContext]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2248-2320#MarkdownPre]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2341-2346#discussionMdComponents]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2383-2385#renderContext]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2234-2250#MarkdownRenderContext]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2255-2327#MarkdownPre]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2348-2353#discussionMdComponents]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2390-2392#renderContext]`
 
 Seven product regressions cover question-store refresh, same-reference and
 repeated equivalent sources, changing citation verdicts in paragraphs/lists,

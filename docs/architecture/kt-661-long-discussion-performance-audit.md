@@ -68,15 +68,15 @@ alone does not establish a user-visible duration.
 4. A `MessageBubble` passes normal text through `MessageBody`, which splits
    injected context and sends the content to `ReactMarkdown` with
    `remark-gfm` and `remark-emoji`.
-   [src: file: frontend/src/components/MessageBubble.tsx:2482-2530#MessageBody]
-   [src: file: frontend/src/components/MessageBubble.tsx:2434-2447#ReactMarkdown]
+   [src: file: frontend/src/components/MessageBubble.tsx:2489-2537#MessageBody]
+   [src: file: frontend/src/components/MessageBubble.tsx:2441-2454#ReactMarkdown]
    Each message first renders as plain text and upgrades to Markdown once it is
    near the viewport or the browser is idle, so every message is still parsed.
-   [src: file: frontend/src/components/MessageBubble.tsx:2387-2419#canDefer]
+   [src: file: frontend/src/components/MessageBubble.tsx:2394-2426#canDefer]
    There is a per-message
    200,000-character fallback that avoids this Markdown path for very large
    individual messages; it does not cap the count of ordinary messages.
-   [src: file: frontend/src/components/MessageBubble.tsx:2176-2183#MAX_MARKDOWN_CHARS]
+   [src: file: frontend/src/components/MessageBubble.tsx:2183-2190#MAX_MARKDOWN_CHARS]
 5. The active-detail change also triggers an effect that filters the complete
    array to mark the discussion seen.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:2005-2019#markDiscussionSeen]

@@ -9501,6 +9501,7 @@ const zh: TranslationDict = {
   "disc.toolRepeatRefused": "未执行调用。Kronn 检测到重复请求。",
   "disc.toolRoundLimit": "未执行调用。已达到工具调用轮次上限。",
   "disc.toolBudgetLimit": "未执行调用。已达到调用次数上限。",
+  "disc.noRecordedToolCall": "未记录工具调用",
   "disc.noToolMatches": "没有符合筛选条件的调用。",
   "disc.toolDuration": "本次调用的观测耗时",
   "disc.toolCallCompleted": "调用已完成",

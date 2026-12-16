@@ -1509,6 +1509,12 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
         )}
         </>
   );
+  // KT-2440 — report only what is attached to this completed reply. An
+  // acknowledgement alone proves neither execution nor failure.
+  const noRecordedCall = msg.role === 'Agent' && msg.agent_type === 'Ollama'
+    && msg.channel === 'main' && (msg.kind ?? 'standard') === 'standard'
+    && msg.reply_to_message_id && msg.duration_ms != null && !msg.recovered_partial
+    && !msg.source_msg_id && !props.toolMessages?.length && !strayToolList;
   const footerInfo = (
           <>
             {msg.tokens_used > 0 && <span className="disc-msg-token-count">{msg.tokens_used.toLocaleString(locale)} tok</span>}
@@ -1528,6 +1534,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
               </span>
             )}
             {msg.auth_mode && <span className="disc-msg-auth-mode" data-mode={msg.auth_mode === 'override' ? 'override' : 'local'}>{msg.auth_mode === 'override' ? t('disc.authApiKey') : t('disc.authLocal')}</span>}
+            {noRecordedCall && <span className="disc-msg-tool-evidence">{t('disc.noRecordedToolCall')}</span>}
             {durationLabel && <span className="disc-msg-duration"><Clock size={8} /> {durationLabel}</span>}
             {msg.role === 'Agent' && lintSeverity && lint && (
               <button
