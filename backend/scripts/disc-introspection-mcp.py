@@ -8006,10 +8006,10 @@ def call_qe_list(_args):
 def call_page_list(args):
     """Compact Page discovery for workflow composition."""
     project_id = args.get("project_id")
-    path = "/api/pages"
-    if project_id:
-        path += "?" + urllib.parse.urlencode({"project_id": project_id})
-    data = _unwrap(_http("GET", path)) or []
+    # Keep the route literal at the call site so the bridge route test
+    # distinguishes listing Artifacts (GET) from creating them (POST).
+    query = "?" + urllib.parse.urlencode({"project_id": project_id}) if project_id else ""
+    data = _unwrap(_http("GET", f"/api/pages{query}")) or []
     return [
         {
             "id": page.get("id"),

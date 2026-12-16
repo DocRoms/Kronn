@@ -7169,3 +7169,32 @@ async fn kt2424_global_qa_returns_its_one_run_through_mcp() {
     }
     server.abort();
 }
+
+/// Artifact discovery must work before page_create, with and without a project filter.
+#[tokio::test]
+async fn page_list_only_returns_artifacts_in_the_room_scope() {
+    let (app, _repos, db) = fixture_with_db().await;
+    // The shared fixture seeds only page identifiers. Listing reads their revisions.
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            "INSERT INTO live_page_revisions (id, page_id, revision, html, created_at)
+             SELECT 'rev-' || id, id, 1, '<p></p>', created_at FROM live_pages;
+             UPDATE live_pages SET current_revision_id = 'rev-' || id;",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let guard = bridge_for("room-a");
+    let token = Some(guard.value());
+    for path in ["/api/pages", "/api/pages?project_id=p1"] {
+        let (status, response) = call(&app, "GET", path, token, None).await;
+        assert_eq!(status, 200, "{path}: {response}");
+        assert_eq!(response["success"], true, "{path}: {response}");
+        let pages = response["data"].as_array().unwrap();
+        assert_eq!(pages.len(), 1, "{path}: {response}");
+        assert_eq!(pages[0]["id"], "page-a", "{path}: {response}");
+    }
+    let (status, _) = call(&app, "GET", "/api/pages?project_id=p2", token, None).await;
+    assert_eq!(status, 403);
+}

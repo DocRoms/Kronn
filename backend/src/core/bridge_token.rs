@@ -718,6 +718,7 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
     r("PUT", "/api/quick-execs/{id}", Write, &[("id", QE)]),
     r("POST", "/api/quick-execs/{id}/run", Effect, &[("id", QE)]),
     r("POST", "/api/agent-api/call", Effect, &[]),
+    r("GET", "/api/pages", Read, &[]),
     r("POST", "/api/pages", Write, &[]),
     r("GET", "/api/pages/{id}", Read, &[("id", G)]),
     r("PATCH", "/api/pages/{id}", Write, &[("id", G)]),

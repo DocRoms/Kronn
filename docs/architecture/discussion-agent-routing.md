@@ -61,7 +61,7 @@ discussion agent sets `discussions.no_agent` without pausing, removing, or
 hiding joined peers. The mode switch retires pending native dispatches in the
 same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
-[src: file: backend/src/db/discussions.rs:1217-1236#set_disc_no_agent_within_tx]
+[src: file: backend/src/db/discussions.rs:1228-1247#set_disc_no_agent_within_tx]
 [src: file: backend/src/db/agent_dispatch.rs:1036-1124#claim_with_limits]
 [src: file: backend/src/db/agent_dispatch.rs:1412-1430#mark_agent_started]
 
@@ -121,15 +121,15 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:13-26#QueuedMessage]
 [src: file: frontend/src/hooks/useMessageQueue.ts:162-258#processingDiscsRef]
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
-[src: file: backend/src/db/discussions.rs:1636-1656#insert_user_message_with_dispatches]
+[src: file: backend/src/db/discussions.rs:1647-1667#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:3896-3898#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:3941-3943#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1338-1346#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:4152-4414#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:4197-4459#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
-[src: file: backend/src/api/federation.rs:314-359#federate_message_revision]
-[src: file: backend/src/api/ws.rs:1673-1681#resolved_targets]
-[src: file: backend/src/api/ws.rs:1337#target_agent]
+[src: file: backend/src/api/federation.rs:331-376#federate_message_revision]
+[src: file: backend/src/api/ws.rs:1698-1706#resolved_targets]
+[src: file: backend/src/api/ws.rs:1361#target_agent]
 
 New-discussion aliases follow the same independent fan-out contract. Creation
 persists the initial typed targets and keeps every native target visible as a
@@ -166,7 +166,7 @@ on the root turn, or no marker), computed from `message_targets`.
 [src: file: backend/src/db/discussions.rs:2078-2122#native_agents_scheduled_for_root_turn]
 [src: file: backend/src/api/discussions/crud.rs:720-732#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
-[src: file: backend/src/api/discussions/crud.rs:1242-1246#attach_discussion_participants]
+[src: file: backend/src/api/discussions/crud.rs:1247-1251#attach_discussion_participants]
 [src: file: backend/src/api/discussions/streaming.rs:2920-3032#independent_sibling_notice]
 [src: file: backend/src/api/discussions/streaming.rs:2820-2875#discussion_at_dispatch_trigger]
 [src: file: backend/src/api/discussions/streaming.rs:2878-2913#thread_under_trigger]
@@ -188,7 +188,7 @@ transaction. Exact CLI identities create no local runner: the addressed session
 receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
-[src: file: backend/src/db/discussions.rs:1857-1876#insert_message_with_targets_and_dispatches]
+[src: file: backend/src/db/discussions.rs:1868-1887#insert_message_with_targets_and_dispatches]
 [src: file: backend/src/api/disc_invite.rs:1802-1821#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in

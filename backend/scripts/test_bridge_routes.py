@@ -132,6 +132,7 @@ class BridgeRouteListTests(unittest.TestCase):
         self.assertIn(("PUT", "/api/skills/{}"), self.calls)
         self.assertIn(("*", "/api/orchestration/tool/launch"), self.calls)
         self.assertIn(("GET", "/api/planning/tasks"), self.calls)
+        self.assertIn(("GET", "/api/pages"), self.calls)
 
     def test_every_bridge_call_is_granted(self):
         granted_paths = {path for _, path in self.granted}

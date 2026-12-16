@@ -320,9 +320,9 @@ clear the old override only when the persisted agent, tier or connection
 actually changes. Each setter updates its field and clears the model in the
 same SQL statement. Resending an unchanged selection preserves its override;
 ordinary title edits and historical message models remain untouched.
-[src: file: backend/src/db/discussions.rs:1376-1384#update_discussion_tier]
-[src: file: backend/src/db/discussions.rs:1424-1455#update_discussion_agent]
-[src: file: backend/src/db/discussions.rs:1470-1485#update_discussion_connection]
+[src: file: backend/src/db/discussions.rs:1387-1395#update_discussion_tier]
+[src: file: backend/src/db/discussions.rs:1435-1466#update_discussion_agent]
+[src: file: backend/src/db/discussions.rs:1481-1496#update_discussion_connection]
 
 An explicit JSON `connection_id: null` is distinct from an absent field.
 Clearing a connection is validated against the effective agent before any
@@ -333,7 +333,7 @@ merely to compare targets.
 [src: file: backend/src/models/discussions.rs:647-656#connection_id]
 [src: file: backend/src/api/discussions/crud.rs:1144-1174#validate_connection_target]
 [src: file: backend/src/api/discussions/crud.rs:1210-1234#invalidate_summary_cache]
-[src: file: backend/src/db/discussions.rs:1365-1374#get_discussion_agent]
+[src: file: backend/src/db/discussions.rs:1376-1385#get_discussion_agent]
 
 Seven isolated Router/SQLite regressions cover changed and unchanged targets,
 null versus absent, invalid-target refusal and historical answer preservation.

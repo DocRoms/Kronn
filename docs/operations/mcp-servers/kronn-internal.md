@@ -1334,7 +1334,7 @@ other visible timeline message.
 [src: file: backend/src/api/disc_invite.rs:130-132#note_count] [src: file: backend/src/api/disc_invite.rs:449-454#note_count]
 [src: file: backend/src/api/disc_source.rs:1815-1902#disc_load_other]
 [src: file: backend/src/api/discussions/messaging.rs:620-697#MessageChannel]
-[src: file: backend/src/db/discussions.rs:1755-1795#insert_note_message]
+[src: file: backend/src/db/discussions.rs:1766-1806#insert_note_message]
 
 A workflow Agent step receives its rendered `prompt_template` separately from
 the room transcript. A workflow may therefore inject a launch variable into
