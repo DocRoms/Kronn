@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 /** Per-pulse chance that a given MatrixText will re-scramble. Tuned so
  *  that with ~20 visible MatrixText instances and a pulse every 8-14s,
@@ -23,16 +23,10 @@ const FRAME_MS = 16;
  *
  *  Whitespace characters (spaces, newlines, tabs) are always locked to
  *  their target value — scrambling spaces would make the text width
- *  jump around, which looks awful in a sidebar.
- *
- *  Caller can still mutate the ref returned by `stopRef` to abort early
- *  (rare — e.g. if the component unmounts mid-decode, but the effect
- *  cleanup already handles that). */
+ *  jump around, which looks awful in a sidebar. */
 export function useMatrixDecode(target: string, active: boolean): string {
   const [display, setDisplay] = useState<string>(active ? '' : target);
   const [pulseTick, setPulseTick] = useState(0);
-  const lastTargetRef = useRef<string>('');
-  const lastPulseRef = useRef<number>(0);
 
   // Global `matrix:pulse` event — fired by ThemeEffects every 8-14s
   // when the matrix theme is active. Each MatrixText instance rolls a
@@ -50,19 +44,9 @@ export function useMatrixDecode(target: string, active: boolean): string {
   }, [active]);
 
   useEffect(() => {
-    if (!active) {
-      // Inactive rendering returns `target` directly below. Leave the animated
-      // state alone so switching back on observes a target change and starts a
-      // fresh decode without mirroring props into state from an effect.
-      lastTargetRef.current = '';
-      lastPulseRef.current = pulseTick;
-      return;
-    }
-    const targetChanged = lastTargetRef.current !== target;
-    const pulseFired = lastPulseRef.current !== pulseTick;
-    if (!targetChanged && !pulseFired) return;
-    lastTargetRef.current = target;
-    lastPulseRef.current = pulseTick;
+    if (!active) return;
+    // StrictMode replays setup after cancelling the first interval. Each
+    // setup must own a new timer even when the dependencies are unchanged.
 
     // Settle order: left-to-right feels unnatural (too predictable), so
     // we shuffle the char indices — each frame settles a few more.
