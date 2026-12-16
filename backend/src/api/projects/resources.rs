@@ -3503,9 +3503,18 @@ mod tests {
 
     /// #942 — in Docker a repository outside the read-write mounts is seen only
     /// through the read-only host home: the panel reads it there.
-    #[tokio::test]
-    #[serial_test::serial]
-    async fn a_repository_seen_only_through_the_host_home_mount_lists_its_resources() {
+    #[test]
+    fn a_repository_seen_only_through_the_host_home_mount_lists_its_resources() {
+        // The simulated Docker mounts affect every concurrent repository write,
+        // including skill publication in tests that do not change the environment.
+        crate::core::test_mode::in_own_process_async(
+            module_path!(),
+            "a_repository_seen_only_through_the_host_home_mount_lists_its_resources",
+            check_read_only_host_mount,
+        );
+    }
+
+    async fn check_read_only_host_mount() {
         let state = test_state();
         let mount = tempfile::tempdir().unwrap();
         write_native_skill(
@@ -3514,24 +3523,6 @@ mod tests {
             "review",
             "Review",
             "Body.",
-        );
-        /// Puts the process back as it was, a failed assertion included.
-        struct Restore([(&'static str, Option<std::ffi::OsString>); 3]);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                crate::core::scanner::test_host_home_mount::set(None);
-                crate::core::scanner::test_host_home_mount::set_mount_table(None);
-                for (name, value) in &self.0 {
-                    match value {
-                        Some(value) => crate::core::child_env::set_var(name, value),
-                        None => crate::core::child_env::remove_var(name),
-                    }
-                }
-            }
-        }
-        let _restore = Restore(
-            ["KRONN_HOST_HOME", "KRONN_IN_DOCKER", "KRONN_REPOS_DIR"]
-                .map(|name| (name, crate::core::child_env::var_os(name))),
         );
         crate::core::child_env::set_var("KRONN_HOST_HOME", "/home/someone");
         // Docker, with the read-write repositories mounted elsewhere.
