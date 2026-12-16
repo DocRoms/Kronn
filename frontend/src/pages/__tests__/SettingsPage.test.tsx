@@ -355,7 +355,7 @@ describe('SettingsPage', () => {
     // Profiles: a link to Automation › « Consignes des agents » (KT-1924)
     expect(body).toContain('Profils');
     expect(body).toContain('chaque étape Agent');
-    expect(body).toContain('chaque carte agent');
+    expect(body).toContain('l’onglet de chaque agent');
     // Database section: on the System sub-page, not drawn before its first visit.
     expect(document.getElementById('settings-database')).toBeNull();
     fireEvent.click(screen.getByTestId('settings-subpage-system'));

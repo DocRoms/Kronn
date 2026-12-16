@@ -207,6 +207,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
       'config.maxAgents', 'settings.globalTimeout', 'settings.localGlobalTimeout', 'settings.stallTimeout',
       'config.agentDefaultsTitle', 'config.defaultTierLabel', 'config.defaultSummaryLabel', 'config.agentHandoffTitle',
       'config.agentFleetTitle', 'agents.concurrency', 'config.discoverKeys',
+      'config.modeCliTitle', 'config.agentsToInstallTitle', 'config.externalApiTitle', 'config.extApi.addConnection',
     ],
     anchors: ['settings-agent-handoffs'],
     anchorPrefixes: ['agent-config-'],

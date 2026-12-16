@@ -147,7 +147,7 @@
     },
     "zh": {
       "agent": {
-        "智能体": 158
+        "智能体": 157
       },
       "credentials": {
         "凭证": 11
@@ -161,7 +161,7 @@
         "MCPs?": 51
       },
       "provider": {
-        "提供方": 18
+        "提供方": 17
       },
       "quick-action": {
         "Quick APIs?": 24,
@@ -171,7 +171,7 @@
         "沙盒": 3
       },
       "settings": {
-        "配置": 177
+        "配置": 176
       },
       "task": {
         "规划": 18
@@ -1637,11 +1637,9 @@
       "config.dbProfiles": ["57081bda","term:settings:配置"],
       "config.defaultSummaryInfoHistory": ["8c121770","term:discussion:对话","term:agent:智能体"],
       "config.defaultSummaryInfoMcp": ["dc37f14f","term:agent:智能体"],
-      "config.defaultTierHint": ["2b89a0fc","term:agent:智能体","term:settings:配置"],
       "config.extApi.keyConfigured": ["9bc9f1db","term:settings:配置"],
       "config.extApi.mediaHint": ["9100d3f9","term:provider:提供方"],
       "config.extApi.mediaUnknownWarning": ["af5c92ba","term:provider:提供方"],
-      "config.externalApiHelp": ["ac1890cc","term:provider:提供方"],
       "config.externalMcps": ["f4ebd796","term:plugin:MCPs?"],
       "config.languagesHint": ["49e3c01a","term:agent:智能体"],
       "config.maxAgentsHint": ["f3947ff4","term:settings:配置"],

@@ -79,6 +79,10 @@
   padding: var(--kr-space-3) 0;
 }
 
+.ui-tab-panel[hidden] {
+  display: none;
+}
+
 @media (pointer: coarse) {
   .ui-tab,
   .ui-tabs[data-size="sm"] .ui-tab {

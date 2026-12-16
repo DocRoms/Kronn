@@ -25,6 +25,8 @@ export interface TabsProps {
   value?: string;
   /** First selected tab when the component holds the state (default: the first enabled tab). */
   defaultValue?: string;
+  /** Keep inactive forms and their local state alive, hidden from keyboard and screen readers. */
+  keepMounted?: boolean;
   onChange?: (id: string) => void;
   size?: 'sm' | 'md';
   className?: string;
@@ -33,7 +35,7 @@ export interface TabsProps {
 /** KT-1880 — tabs with the WAI-ARIA roles (tablist, tab, tabpanel): one tab
  *  in the Tab order, the arrows move between tabs and select them, Home and
  *  End go to the first and last, a disabled tab is skipped. */
-export function Tabs({ label, tabs, actions, value, defaultValue, onChange, size = 'md', className }: TabsProps) {
+export function Tabs({ label, tabs, actions, value, defaultValue, onChange, keepMounted = false, size = 'md', className }: TabsProps) {
   const base = useId();
   const firstEnabled = tabs.find(tab => !tab.disabled)?.id;
   const [own, setOwn] = useState(defaultValue ?? firstEnabled);
@@ -89,21 +91,24 @@ export function Tabs({ label, tabs, actions, value, defaultValue, onChange, size
       })}
     </div>
   );
-  const active = tabs.find(tab => tab.id === selected);
+  const panels = tabs.filter(tab => tab.panel !== undefined && (keepMounted || tab.id === selected));
   return (
     <div className={className ? `ui-tabs ${className}` : 'ui-tabs'} data-size={size}>
       {actions ? <div className="ui-tabs-header">{list}{actions}</div> : list}
-      {active?.panel !== undefined && (
+      {panels.map(tab => (
         <div
+          key={keepMounted ? tab.id : 'active'}
+          hidden={tab.id !== selected}
+          inert={tab.id !== selected || undefined}
           role="tabpanel"
-          id={panelId(active.id)}
-          aria-labelledby={tabId(active.id)}
+          id={panelId(tab.id)}
+          aria-labelledby={tabId(tab.id)}
           tabIndex={0}
           className="ui-tab-panel"
         >
-          {active.panel}
+          {tab.panel}
         </div>
-      )}
+      ))}
     </div>
   );
 }

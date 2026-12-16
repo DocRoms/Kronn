@@ -299,7 +299,7 @@
       "font-size": 12,
       "radius": 28,
       "colour": 7,
-      "breakpoint": 11
+      "breakpoint": 10
     },
     "pages/SetupWizard.css": {
       "font-size": 3,

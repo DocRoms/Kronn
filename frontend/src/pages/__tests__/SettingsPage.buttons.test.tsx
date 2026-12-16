@@ -59,6 +59,7 @@ const BEFORE: Record<string, string[]> = {
  *  state is the header's status badge now, and the « … » menu entry says the
  *  action (« Mettre en pause », or « Réactiver » on a paused agent). */
 const RENAMED: Record<string, string> = {
+  'Mode API externe': 'Connexions HTTP',
   '🗑 Purger': 'Purger',
   Actif: 'Mettre en pause',
   // KT-2369 — the hint says what the switch is no longer needed for.

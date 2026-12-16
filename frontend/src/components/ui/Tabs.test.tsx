@@ -14,6 +14,25 @@ const TABS: TabItem[] = [
 ];
 
 describe('Tabs', () => {
+  it('preserves drafts on request and only exposes the selected form to the keyboard', async () => {
+    const user = userEvent.setup();
+    render(<Tabs label="Providers" keepMounted tabs={[
+      { id: 'one', label: 'One', panel: <input aria-label="First" /> },
+      { id: 'two', label: 'Two', panel: <input aria-label="Second" /> },
+    ]} />);
+    await user.type(screen.getByRole('textbox'), 'Draft');
+    await user.click(screen.getByRole('tab', { name: 'Two' }));
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Two');
+    expect(screen.getByRole('textbox')).toHaveAccessibleName('Second');
+    const inactive = screen.getByLabelText('First').closest('[role="tabpanel"]');
+    expect(inactive).toHaveAttribute('hidden');
+    expect(inactive).toHaveAttribute('inert');
+    expect(screen.getByRole('tabpanel')).not.toHaveAttribute('inert');
+    await user.click(screen.getByRole('tab', { name: 'One' }));
+    expect(screen.getByRole('textbox')).toHaveValue('Draft');
+  });
+
+
   it('keeps auxiliary actions outside the tablist and its arrow navigation', async () => {
     const user = userEvent.setup();
     render(<Tabs label="File" tabs={TABS} actions={<button>Download</button>} />);

@@ -75,7 +75,10 @@ const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 2, 'settings-
 const CONTROL_CHANGES: Record<string, ControlCount> = {
   // KT-1925 (owner): the agent card's header holds one action and a « … » menu; the
   // enable toggle and Uninstall became entries of that menu (3 buttons → 2).
-  'settings-agent-config': { buttons: -2, fields: 0, links: 1 },
+  // The installed CLI in this fixture now has its own tab.
+  'settings-agent-config': { buttons: -1, fields: 0, links: 1 },
+  // Ollama settings remain accessible while the local server is offline.
+  'settings-local-models': { buttons: 1, fields: 0, links: 0 },
   // Annual and all-time usage tabs.
   'settings-usage': { buttons: 2, fields: 0, links: 0 },
   'settings-trust': { buttons: -3, fields: 1, links: 0 },

@@ -6,7 +6,7 @@ import { localizedRefusal, userError } from '../../lib/userError';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import { isStrongDeclined } from '../../lib/strongConfirm';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
-import { useIsMobile } from '../../hooks/useMediaQuery';
+import { Tabs } from '../ui/Tabs';
 import { OllamaCard } from './OllamaCard';
 import { AgentFallbackControl } from './AgentFallbackControl';
 import { CatalogHint } from './CatalogHint';
@@ -69,7 +69,7 @@ import {
   Plus, Trash2, Download, Check,
   Loader2, RefreshCw, X, Eye, EyeOff, Play, StopCircle,
   ExternalLink, FolderSearch, ArrowUpCircle, Copy, Gauge, FileText, Palette, GitFork, Info, Layers,
-  Pencil, Terminal, HardDrive, Shuffle, Circle, ChevronRight,
+  Pencil, Terminal, HardDrive, Shuffle, Circle,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
@@ -212,11 +212,16 @@ export function AgentsSection({
   // The tier to point at, kept until it is found: the arrival intent is
   // acknowledged at once (a reload or a Back must not replay it), while the
   // picker only renders once the agents and the catalogue have loaded.
+  const [cliTab, setCliTab] = useState(revealAgent?.agentType ?? modelTierTarget?.agentType);
+  const [connectionTarget, setConnectionTarget] = useState<{ id: string } | null>(null);
   const [pendingTierTarget, setPendingTierTarget] = useState(modelTierTarget);
   const [takenTierTarget, setTakenTierTarget] = useState(modelTierTarget);
   if (modelTierTarget !== takenTierTarget) {
     setTakenTierTarget(modelTierTarget);
-    if (modelTierTarget) setPendingTierTarget(modelTierTarget);
+    if (modelTierTarget) {
+      setPendingTierTarget(modelTierTarget);
+      if (modelTierTarget.agentType !== 'Ollama') setCliTab(modelTierTarget.agentType);
+    }
   }
   useEffect(() => {
     if (modelTierTarget) onModelTierTargetConsumed?.();
@@ -264,22 +269,13 @@ export function AgentsSection({
     // on the first try instead of retrying against a card that never renders.
     return new Set([modelTierTarget?.agentType, revealAgent?.agentType].filter((agent): agent is string => Boolean(agent)));
   });
-  // KT-2337 — the list of agents to install: as the person left it once shown;
-  // until then open while no command-line agent is there. An address or a search
-  // hit on one of its lines opens it.
-  const toInstall = (agentType: string | undefined) => agents.some(
-    agent => agent.agent_type === agentType && agentSetupStage(agent) === 'install',
-  );
-  const [installListOpen, setInstallListOpen] = useState<boolean | null>(
-    () => (toInstall(revealAgent?.agentType) ? true : null),
-  );
   const [takenReveal, setTakenReveal] = useState(revealAgent);
   if (revealAgent !== takenReveal) {
     setTakenReveal(revealAgent);
     if (revealAgent && !expandedAgents.has(revealAgent.agentType)) {
       setExpandedAgents(new Set(expandedAgents).add(revealAgent.agentType));
     }
-    if (toInstall(revealAgent?.agentType)) setInstallListOpen(true);
+    if (revealAgent && revealAgent.agentType !== 'Ollama') setCliTab(revealAgent.agentType);
   }
   const [tierEditing, setTierEditing] = useState<Record<string, {
     economy: string; default: string; reasoning: string;
@@ -785,15 +781,13 @@ export function AgentsSection({
     );
   };
 
-  /** « via <card> » on an inherited media fallback: opens and scrolls to the card that holds it. */
-  const openConnectionCard = (connection: string) => {
+  /** Inherited media fallbacks link to the tab that owns them. */
+  const openConnection = (connection: string) => {
     if (connection === COMFYUI_OWNER) {
       document.querySelector('[data-agent-type="ComfyUI"]')?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
       return;
     }
-    Array.from(document.querySelectorAll<HTMLElement>('[data-connection-id]'))
-      .find((card) => card.dataset.connectionId === connection)
-      ?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    setConnectionTarget({ id: connection });
   };
 
   /** KT-1706 — one image or video row of ComfyUI or of a connection, with its fallback. */
@@ -806,7 +800,7 @@ export function AgentsSection({
       model={model}
       view={fallbackData.overview?.media?.find(view => view.owner === owner && view.mode === mode)}
       options={buildMediaOptions(mediaConnections, comfyMedia, 'ComfyUI')}
-      onOpenConnection={openConnectionCard}
+      onOpenConnection={openConnection}
       onChange={async next => {
         await configApi.setConnectionFallback({ owner, mode, fallback: next });
         fallbackData.refetch();
@@ -895,8 +889,7 @@ export function AgentsSection({
   // KT-586 — three ways of reaching a model, three zones. Ollama used to be a
   // special case inside the CLI loop; it is not a CLI, it is the local one.
   const allCliAgents = fleetAgents.filter(agent => agent.agent_type !== 'Ollama');
-  // KT-2337 — a CLI that is not on this machine is a line to install, not a card:
-  // cards are for the agents the person has, ready ones first.
+  // KT-2337 — installed CLIs get their own tab, ready ones first.
   const cliAgents = [
     ...allCliAgents.filter(isUsable),
     ...allCliAgents.filter(agent => agent.enabled && agentSetupStage(agent) === 'finish'),
@@ -904,24 +897,15 @@ export function AgentsSection({
   ];
   const missingCliAgents = allCliAgents.filter(agent => agentSetupStage(agent) === 'install');
   const localAgents = fleetAgents.filter(agent => agent.agent_type === 'Ollama');
-  // Alternating rather than balanced by height: a card must not change column
-  // when a neighbour is expanded — that is the jump this layout exists to
-  // avoid. Two columns, each one a stack that only moves within itself.
-  // One column below the grid's breakpoint, and then the split must not show:
-  // stacking the two lists would read 1, 3, 5, 7, 2, 4, 6.
-  const singleColumn = useIsMobile(900);
-  const agentColumns = singleColumn
-    ? [cliAgents]
-    : [
-        cliAgents.filter((_, index) => index % 2 === 0),
-        cliAgents.filter((_, index) => index % 2 === 1),
-      ];
+  // Remember a direct link while discovery runs. The install list is itself
+  // a tab, so selecting it also survives the first successful install.
+  const selectedCli = cliAgents.some(agent => agent.agent_type === cliTab) ? cliTab
+    : missingCliAgents.length && (cliTab === 'install' || missingCliAgents.some(agent => agent.agent_type === cliTab))
+      ? 'install' : cliAgents[0]?.agent_type ?? 'install';
+  if (!cliTab && allCliAgents.length) setCliTab(selectedCli);
 
   // KT-2337 — one count everywhere: the agents a person can run now.
   const readyAgentCount = agents.filter(isUsable).length;
-  // Shown once the agents are known: from then on the person decides, so the list
-  // does not close under them when their first install lands.
-  if (installListOpen === null && agents.length > 0) setInstallListOpen(cliAgents.length === 0);
 
   // KT-586 — rendered from two independent columns rather than one grid, so
   // a tall card does not leave a hole beside it and expanding one never moves
@@ -1137,7 +1121,7 @@ export function AgentsSection({
     );
   };
 
-  const renderAgentCard = (agent: AgentDetection) => {
+  const renderAgentPanel = (agent: AgentDetection) => {
           // KT-339 — LiteLLM, NVIDIA and any other OpenAI-compatible service are
           // now named connections in the unified External API zone below, so the
           // fleet loop never renders them as their own cards.
@@ -1158,12 +1142,7 @@ export function AgentsSection({
           const quotaBlocked = quotaState !== undefined;
           const quotaResetTime = formatQuotaResetTime(quotaState?.reset_at, locale);
 
-          // An agent with nothing to set (OpenCode, Kiro) has no Edit button; a hidden
-          // copy keeps its place so the row's actions line up with the other cards.
-          const configureButton = !(agent.installed || agent.runtime_available) ? null : !tf ? (
-            <span className="set-agent-configure-slot" aria-hidden="true" data-testid={`agent-configure-slot-${agent.agent_type}`} />
-          ) : (
-            // KT-1925 — the card's one action, in its header.
+          const configureButton = !tf || !(agent.installed || agent.runtime_available) ? null : (
             <IconButton
               size="sm"
               variant="neutral"
@@ -1681,6 +1660,8 @@ export function AgentsSection({
                 <OllamaCard
                   t={t}
                   modelCostSuffix={modelCostSuffix}
+                  color={agentColor('Ollama', mentionColors)}
+                  reveal={pendingTierTarget?.agentType === 'Ollama' ? pendingTierTarget : revealAgent?.agentType === 'Ollama' ? revealAgent : null}
                   title={renderAgentNameControl('Ollama', 'Ollama')}
                   headerAccessory={renderConcurrencyControl('Ollama')}
                   modelsBlock={(pickers, hint) => renderFallbackControl('Ollama', { pickers, hint })}
@@ -2034,81 +2015,86 @@ export function AgentsSection({
               <small>{t('config.modeCliHint')}</small>
             </span>
           </div>
-          {cliAgents.length === 0 ? (
+          {cliAgents.length === 0 && (
             <p className="set-agent-none-ready" role="note" data-testid="agent-cli-none-ready">{t('config.agentsNoneReady')}</p>
-          ) : (
-            <div className="set-agent-mode-grid">
-              {agentColumns.map((column, index) => (
-                <div className="set-agent-mode-col" key={index}>
-                  {column.map(renderAgentCard)}
-                </div>
-              ))}
-            </div>
           )}
-          {missingCliAgents.length > 0 && (
-            <details
-              className="set-agent-install-list"
-              open={installListOpen ?? cliAgents.length === 0}
-              onToggle={event => setInstallListOpen(event.currentTarget.open)}
-              data-testid="agent-install-list"
-            >
-              <summary>
-                <ChevronRight size={14} className="set-agent-install-chevron" aria-hidden="true" />
-                <strong>{t('config.agentsToInstallTitle')}</strong>
-                <span className="set-agent-install-count">{missingCliAgents.length}</span>
-              </summary>
-              <p className="set-agent-install-hint">{t('config.agentsToInstallHint')}</p>
-              <ul>
-                {missingCliAgents.map(agent => (
-                  <li
-                    key={agent.agent_type}
-                    id={`agent-config-${agent.agent_type}`}
-                    className="set-agent-install-row"
-                    data-agent-type={agent.agent_type}
-                    data-testid={`agent-install-row-${agent.agent_type}`}
-                  >
-                    <span className="set-agent-install-name">
-                      <strong>{agent.name}</strong>
-                      <span className="set-origin-badge">{agent.origin}</span>
-                    </span>
-                    <small className="set-agent-install-pitch">{t(`config.agentPitch.${agent.agent_type}`)}</small>
-                    {agent.install_command ? (
-                      <span className="set-agent-install-command">
-                        <code className="set-code" title={agent.install_command}>{agent.install_command}</code>
-                        <IconButton
-                          size="sm"
-                          variant="neutral"
-                          label={t('config.agentInstallCopy', agent.name)}
-                          icon={<Copy size={11} />}
-                          onClick={() => {
-                            navigator.clipboard.writeText(agent.install_command ?? '').then(
-                              () => toast(t('common.copied'), 'success'),
-                              () => toast(agent.install_command ?? '', 'info'),
-                            );
-                          }}
-                        />
-                      </span>
-                    ) : <span aria-hidden="true" />}
-                    <Button
-                      size="sm"
-                      className="set-agent-install-btn"
-                      onClick={() => handleInstallAgent(agent)}
-                      disabled={installing !== null || inDocker}
-                      title={inDocker ? t('config.dockerInstallTooltip', agent.install_command ?? '') : undefined}
-                      icon={installing === agent.name ? <Loader2 size={10} className="set-spin" /> : <Download size={10} />}
-                      data-testid={`agent-install-${agent.agent_type}`}
-                    >
-                      {installing === agent.name ? '...' : t('setup.install')}
-                    </Button>
-                    {installRefusal?.agent === agent.agent_type && (
-                      <div className="set-agent-runtime-warning set-agent-install-refusal" role="alert" data-testid={`agent-install-refusal-${agent.agent_type}`}>
-                        {installRefusal.message}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </details>
+          {allCliAgents.length > 0 && (
+            <Tabs
+              className="set-agent-tabs"
+              label={t('config.modeCliTitle')}
+              value={selectedCli}
+              onChange={setCliTab}
+              keepMounted
+              tabs={[
+                ...cliAgents.map(agent => ({
+                  id: agent.agent_type,
+                  label: agent.name,
+                  icon: <Circle size={10} stroke="none" fill={agentColor(agent.agent_type, mentionColors)} />,
+                  panel: renderAgentPanel(agent),
+                })),
+                ...(missingCliAgents.length ? [{
+                  id: 'install',
+                  label: t('config.agentsToInstallTitle'),
+                  icon: <Download size={14} />,
+                  badge: missingCliAgents.length,
+                  panel: (
+                    <div className="set-agent-install-list" data-testid="agent-install-list">
+                      <p className="set-agent-install-hint">{t('config.agentsToInstallHint')}</p>
+                      <ul>
+                        {missingCliAgents.map(agent => (
+                          <li
+                            key={agent.agent_type}
+                            id={`agent-config-${agent.agent_type}`}
+                            className="set-agent-install-row"
+                            data-agent-type={agent.agent_type}
+                            data-testid={`agent-install-row-${agent.agent_type}`}
+                          >
+                            <span className="set-agent-install-name">
+                              <strong>{agent.name}</strong>
+                              <span className="set-origin-badge">{agent.origin}</span>
+                            </span>
+                            <small className="set-agent-install-pitch">{t(`config.agentPitch.${agent.agent_type}`)}</small>
+                            {agent.install_command ? (
+                              <span className="set-agent-install-command">
+                                <code className="set-code" title={agent.install_command}>{agent.install_command}</code>
+                                <IconButton
+                                  size="sm"
+                                  variant="neutral"
+                                  label={t('config.agentInstallCopy', agent.name)}
+                                  icon={<Copy size={11} />}
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(agent.install_command ?? '').then(
+                                      () => toast(t('common.copied'), 'success'),
+                                      () => toast(agent.install_command ?? '', 'info'),
+                                    );
+                                  }}
+                                />
+                              </span>
+                            ) : <span aria-hidden="true" />}
+                            <Button
+                              size="sm"
+                              className="set-agent-install-btn"
+                              onClick={() => handleInstallAgent(agent)}
+                              disabled={installing !== null || inDocker}
+                              title={inDocker ? t('config.dockerInstallTooltip', agent.install_command ?? '') : undefined}
+                              icon={installing === agent.name ? <Loader2 size={10} className="set-spin" /> : <Download size={10} />}
+                              data-testid={`agent-install-${agent.agent_type}`}
+                            >
+                              {installing === agent.name ? '...' : t('setup.install')}
+                            </Button>
+                            {installRefusal?.agent === agent.agent_type && (
+                              <div className="set-agent-runtime-warning set-agent-install-refusal" role="alert" data-testid={`agent-install-refusal-${agent.agent_type}`}>
+                                {installRefusal.message}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ),
+                }] : []),
+              ]}
+            />
           )}
         </section>
 
@@ -2121,7 +2107,7 @@ export function AgentsSection({
               <small>{t('config.modeLocalHint')}</small>
             </span>
           </div>
-          <div className="set-agent-mode-grid">
+          <div className="set-agent-mode-content">
             {localRows}
             {comfyRow}
           </div>
@@ -2138,6 +2124,7 @@ export function AgentsSection({
           toast={toast}
           modelCostSuffix={modelCostSuffix}
           onModelTiersChanged={refetchAgentAccess}
+          revealConnection={connectionTarget}
           modelsBlock={renderConnectionBlock}
         />
 
@@ -2203,8 +2190,8 @@ export function AgentsSection({
   if (!split) return agentsPart;
   return sections({
     agents: agentsPart,
-    localModels: <div className="set-agent-mode-grid" data-testid="agent-mode-local">{localRows}</div>,
-    media: <div className="set-agent-mode-grid" data-testid="agent-mode-media">{comfyRow}</div>,
+    localModels: <div className="set-agent-mode-content" data-testid="agent-mode-local">{localRows}</div>,
+    media: <div className="set-agent-mode-content" data-testid="agent-mode-media">{comfyRow}</div>,
     compression: compressionPart,
     catalogue: cataloguePart,
   });
