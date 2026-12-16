@@ -1563,7 +1563,7 @@ TOOLS = [
         "description": (
             "List Artifacts, optionally by project_id. "
             "Check matches with page_get. "
-            "Multiple workflows can reuse a page_id for PublishPageData."
+            "Workflows can share a page_id for PublishPageData."
         ),
         "inputSchema": {
             "type": "object",
@@ -1573,14 +1573,14 @@ TOOLS = [
     {
         "name": "page_get",
         "description": (
-            "Read by id or slug before editing or linking. "
-            "Returns HTML revision, "
-            "datasets, retained points and linked workflows and discussions."
+            "Read before editing or linking. "
+            "HTML revision, "
+            "datasets, retained points, linked workflows and discussions."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "page_id": {"type": "string", "description": "Id or slug from page_list."},
+                "page_id": {"type": "string", "description": "Id or slug."},
             },
             "required": ["page_id"],
         },
@@ -1588,9 +1588,9 @@ TOOLS = [
     {
         "name": "page_create",
         "description": (
-            "Call page_list first. Create a sandboxed HTML Artifact with permission. "
+            "page_list first. Create a sandboxed HTML Artifact with permission. "
             "Inherits room project. Host CLI supports standalone pages. "
-            "After an uncertain result or slug conflict, check page_list and page_get before retrying. "
+            "Unsure or slug taken? Check page_list and page_get before retry. "
             "Use id in PublishPageData. "
             "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
             "tool_manual covers data and actions."
@@ -1598,14 +1598,14 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "title": {"type": "string", "description": "Title, 1-200 chars."},
-                "slug": {"type": "string", "description": "Optional ASCII slug."},
-                "project_id": {"type": "string", "description": "Optional project binding."},
-                "discussion_id": {"type": "string", "description": "Optional origin discussion."},
+                "title": {"type": "string", "description": "1-200 chars."},
+                "slug": {"type": "string", "description": "ASCII slug."},
+                "project_id": {"type": "string", "description": "Project binding."},
+                "discussion_id": {"type": "string", "description": "Origin discussion."},
                 "html": {"type": "string", "description": "Self-contained HTML."},
                 "datasets": {
                     "type": "array",
-                    "description": "For a standalone summary always send an empty array []. Declare named datasets only for data updates via PublishPageData.",
+                    "description": "For a standalone summary always send an empty array []. Name datasets only for PublishPageData.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -1626,15 +1626,15 @@ TOOLS = [
     {
         "name": "page_update_html",
         "description": (
-            "Call page_get first. Send full HTML for a new immutable revision. "
-            "Keep datasets and history. Use slug to rename. "
+            "page_get first. Full HTML creates an immutable revision. "
+            "Keeps datasets and history. Rename via slug. "
             "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
             "Actions in tool_manual."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "page_id": {"type": "string", "description": "Id or slug from page_list."},
+                "page_id": {"type": "string", "description": "Id or slug."},
                 "html": {"type": "string", "description": "Complete HTML document."},
                 "slug": {"type": "string"},
             },
@@ -1644,8 +1644,8 @@ TOOLS = [
     {
         "name": "page_add_dataset",
         "description": (
-            "Attach a dataset PublishPageData can write. Idempotent on "
-            "name+kind; a name reused with another kind conflicts."
+            "Add a PublishPageData dataset. Idempotent on "
+            "name+kind. Same name, different kind conflicts."
         ),
         "inputSchema": {
             "type": "object",
