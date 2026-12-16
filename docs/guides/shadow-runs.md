@@ -68,7 +68,7 @@ A comparison means something only if the step loads a known version.
 - **Quick Prompts.** An Agent step linked to a Quick Prompt has a version
   picker next to it (`quick_prompt_version`); unset, the step follows the
   latest version.
-  [src: file: backend/src/models/workflows.rs:938#quick_prompt_version]
+  [src: file: backend/src/models/workflows.rs:946#quick_prompt_version]
 
 ## Set up the shadows of a step
 
@@ -84,7 +84,7 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:3354#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/api/workflows.rs:3409#AGENT_SHADOW_REFUSAL]
 [src: file: backend/src/workflows/shadow.rs:1739-1741#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
@@ -100,7 +100,7 @@ local model. The budget caps it.
 Mark every step that posts, sends or writes outside Kronn (a message, a ticket,
 an API call) with **Acts outside Kronn**, under the step's advanced settings.
 That is the step's `external_effect` flag.
-[src: file: backend/src/models/workflows.rs:845#external_effect]
+[src: file: backend/src/models/workflows.rs:853#external_effect]
 
 A shadow never runs such a step, and never a Gate: saving refuses shadows on
 them, and one saved by hand is recorded as *skipped* instead of run. A later step
@@ -415,7 +415,7 @@ loads and the one each of its shadows tests.
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
 [src: file: backend/src/workflows/shadow.rs:1801#promote]
-[src: file: backend/src/api/workflows.rs:3275-3279#promote_shadow]
+[src: file: backend/src/api/workflows.rs:3330-3334#promote_shadow]
 
 ## From the workflow-level shadow
 

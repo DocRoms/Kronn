@@ -179,6 +179,7 @@
       ],
       "optional": [
         "gate_request_changes_target (step name to loop back to on 'request changes')",
+        "gate_request_changes_targets (several step names the operator picks from on 'request changes', first = default; takes precedence over gate_request_changes_target; each must exist)",
         "gate_checkpoint_before (commit the run worktree before the gate; isolated runs only)",
         "gate_auto_approve_secs"
       ],

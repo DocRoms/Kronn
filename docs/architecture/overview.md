@@ -67,13 +67,13 @@ Three Docker services behind nginx gateway:
 - **Path resolution**: `resolve_host_path` uses Docker mount priority (prefers /host-home over /home/priol).
 - **macOS Docker agent bootstrap (0.3.5)**: on macOS hosts, host-mounted binaries are Darwin (macOS) executables that cannot run in the Linux container. `entrypoint.sh` detects `KRONN_HOST_OS=macOS` and installs Linux versions of Claude Code (npm), Codex (npm), and Kiro (curl) inside the container. `find_binary()` skips host-mounted Darwin binaries for `claude`, `codex`, `copilot`, `kiro-cli` when `host_is_macos()`. `~/.npm/bin` is mounted at `/host-bin/npm` via `KRONN_NPM_BIN` env var (auto-detected by Makefile `npm bin -g`).
 
-- **Ollama local LLM (0.4.0)**: unlike other agents (CLI spawn), Ollama uses HTTP API streaming (`POST OLLAMA_HOST/api/chat`). System context (MCP, skills, profiles, directives) is sent as `role: system`, user prompt as `role: user` — the model doesn't confuse context with question. The system context also states the concrete runtime model and maps `Ollama` / `@ollama` to self, so a weaker local model cannot copy a Claude identity from another participant's history. LiteLLM receives the equivalent route/alias identity guard. [src: file: backend/src/agents/runner.rs:3667-3682#http_agent_identity_context] Token tracking from `prompt_eval_count` + `eval_count` in the `done: true` response chunk. Cost: always $0. Docker: `OLLAMA_HOST` env var resolves to `host.docker.internal:11434` (macOS/Windows) or requires `OLLAMA_HOST=0.0.0.0 ollama serve` on WSL/Linux. Health endpoint returns contextual hints per environment. Setup wizard in Settings with 4 states (install → launch → pull models → model picker). `api/ollama.rs` for health+models, execution in `runner.rs:start_ollama_http()`.
+- **Ollama local LLM (0.4.0)**: unlike other agents (CLI spawn), Ollama uses HTTP API streaming (`POST OLLAMA_HOST/api/chat`). System context (MCP, skills, profiles, directives) is sent as `role: system`, user prompt as `role: user` — the model doesn't confuse context with question. The system context also states the concrete runtime model and maps `Ollama` / `@ollama` to self, so a weaker local model cannot copy a Claude identity from another participant's history. LiteLLM receives the equivalent route/alias identity guard. [src: file: backend/src/agents/runner.rs:3685-3700#http_agent_identity_context] Token tracking from `prompt_eval_count` + `eval_count` in the `done: true` response chunk. Cost: always $0. Docker: `OLLAMA_HOST` env var resolves to `host.docker.internal:11434` (macOS/Windows) or requires `OLLAMA_HOST=0.0.0.0 ollama serve` on WSL/Linux. Health endpoint returns contextual hints per environment. Setup wizard in Settings with 4 states (install → launch → pull models → model picker). `api/ollama.rs` for health+models, execution in `runner.rs:start_ollama_http()`.
 - **LiteLLM private reasoning (0.9.5)**: OpenAI-compatible streams pass
   through a stateful leading-block filter. Initial `<think>` and `<thinking>`
   content is withheld even when tags are split across chunks or never closed;
   once visible answer content starts, identically named literal tags are
   preserved. The same final sanitizer runs on persisted discussion output.
-  [src: file: backend/src/agents/runner.rs:9710-9820#LeadingThinkingFilter]
+  [src: file: backend/src/agents/runner.rs:9724-9834#LeadingThinkingFilter]
   [src: file: backend/src/api/discussions/streaming.rs:6463-6464#strip_leading_thinking_blocks]
 
 ### Discussions
@@ -229,7 +229,8 @@ wall-clock ceiling: unlike `stall_timeout_secs` it fires even while the step is
 still producing output. The process is killed, the step fails with
 `Maximum duration exceeded (Ns)` and keeps its partial output, it is not
 retried, and a declared `on_timeout` routes the run exactly as it does for a
-stall (Goto a recovery step, or Stop). Absent = no ceiling. Set it below the
+stall (Goto a recovery step, or Stop). A repair, escalation or debate call
+spends what remains of the same ceiling, never a new one. Absent = no ceiling. Set it below the
 run's own guard so the step is cut on its own instead of the whole run being
 stopped.
 [src: file: backend/src/models/setup.rs:1369-1382#MAX_AGENT_GLOBAL_TIMEOUT_MIN]
@@ -269,7 +270,7 @@ is still cut, by its own (wider) bound, with a reason naming the tool instead
 of accusing the model of a silence it never had.
 [src: file: backend/src/agents/idle_watchdog.rs:45-58#TOOL_TIMEOUT_MULTIPLIER] [src: file: backend/src/agents/idle_watchdog.rs:131-170#begin_tool]
 [src: file: backend/src/agents/idle_watchdog.rs:290-303#tool_stall_reason]
-[src: file: backend/src/agents/runner.rs:6659-6666#IdleWatchdog] [src: file: backend/src/agents/runner.rs:6758-6773#begin_tool]
+[src: file: backend/src/agents/runner.rs:6679-6686#IdleWatchdog] [src: file: backend/src/agents/runner.rs:6778-6793#begin_tool]
 [src: file: backend/src/agents/runner_idle_test.rs:1823-1946#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
 [src: file: backend/src/acp.rs:1650-1664#ToolCallEnded] [src: file: backend/src/acp.rs:524-529#Activity]
 
@@ -598,7 +599,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   [src: file: backend/src/workflows/quota_wait.rs:306-340#park]
   [src: file: backend/src/workflows/quota_wait.rs:183-223#wake_due_runs]
   [src: file: backend/src/workflows/quota_wait.rs:197-240#wake_one]
-  [src: file: backend/src/workflows/runner.rs:5342-5392#check_resume_preconditions]
+  [src: file: backend/src/workflows/runner.rs:5389-5439#check_resume_preconditions]
   [src: file: backend/src/workflows/runner.rs:442-487#WorkflowTimeoutClock]
   [src: file: backend/src/workflows/runner.rs:491-507#checkpoint]
   [src: file: backend/src/workflows/quota_wait.rs:233-276#reschedule_after_deadline]
@@ -722,7 +723,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
 
   Isolation itself stays the workflow's decision: inheriting a recipe never
   turns a read-only fan-out into an isolated run.
-  [src: file: backend/src/workflows/runner.rs:513-537#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:5998-6010#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
+  [src: file: backend/src/workflows/runner.rs:513-537#resolved_workspace_hooks] [src: file: backend/src/workflows/runner.rs:6045-6057#a_project_recipe_does_not_force_a_worktree_on_a_workflow_that_wants_none]
 
 **MCP injection:**
 - `read_all_mcp_contexts()` reads `.mcp.json` and per-project MCP context files (`docs/operations/mcp-servers/*.md`).
@@ -1052,7 +1053,7 @@ definition from the database — keep it, and the step provenance names the agen
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
 `[src: file: backend/src/workflows/step_agents.rs:58-134#validate]` `[src: file: backend/src/workflows/step_agents.rs:216-273#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1416-1436#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:7189-7191#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:7189-7245#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:7099#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/api/workflows.rs:7244-7246#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:7244-7300#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:7154#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:
@@ -1073,4 +1074,4 @@ condenser, `on_failure` steps, fallback links (a link the rule refuses is
 skipped like one that cannot launch). The refusal names the step and, for a
 child, the sub-workflow it lives in.
 `[src: file: backend/src/workflows/run_preflight.rs:79-201#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1697#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:169-179#step_can_launch]`
-`[src: file: backend/src/workflows/steps.rs:1480-1489#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1495-1507#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:363-376#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:904-910#select_refusing]`
+`[src: file: backend/src/workflows/steps.rs:1712-1727#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1738-1750#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:265-278#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:907-913#select_refusing]`
