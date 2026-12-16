@@ -1978,7 +1978,7 @@ fn full_step(variant: usize) -> Value {
         "mcp_config_ids": ["mcp-1"], "agent_settings": agent_settings(),
         "on_result": [{ "contains": "DONE", "action": { "type": "Goto", "step_name": "step_0", "max_iterations": 2 } }],
         "on_timeout": { "type": "Goto", "step_name": "step_0", "max_iterations": 1 },
-        "stall_timeout_secs": 60, "retry": { "max_retries": 2, "backoff": "linear" }, "delay_after_secs": 5,
+        "stall_timeout_secs": 60, "max_duration_secs": 900, "retry": { "max_retries": 2, "backoff": "linear" }, "delay_after_secs": 5,
         "skill_ids": ["skill-1"], "external_effect": true,
         "shadows": [{
             "id": "sh", "label": "Shadow", "enabled": true, "project_ids": ["proj-1"], "sample_every": 2,
@@ -2005,6 +2005,7 @@ fn full_step(variant: usize) -> Value {
         "api_pagination": pages, "api_timeout_ms": 1000, "api_max_retries": 1,
         "api_output_var": "out", "api_response": { "type": "Binary", "accept": ["image/png"], "max_bytes": 1024 },
         "gate_message": "Approve?", "gate_request_changes_target": "step_0",
+        "gate_request_changes_targets": ["step_0", "step_1"],
         "gate_notify_url": "https://hooks.example.test/gate", "gate_checkpoint_before": true,
         "gate_auto_approve_after_secs": 60,
     });
@@ -2603,6 +2604,7 @@ const KEPT: &[&str] = &[
     "step.quick_prompt_id",
     "step.notify_config.method",
     "step.gate_request_changes_target",
+    "step.gate_request_changes_targets.*",
     "step.exec_script_files.*.sha256",
     "step.collect_api_data.sources.*.quick_api_id",
     "step.collect_api_data.sources.*.quick_exec_id",

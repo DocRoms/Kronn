@@ -3935,7 +3935,14 @@ export type DecideRunRequest = { decision: string, comment?: string | null,
  * stale caller (e.g. the auto-approve timer armed on gate A) from
  * deciding a later gate B it never saw. 2026-06-10 audit P1.
  */
-gate_step?: string | null, };
+gate_step?: string | null,
+/**
+ * For `request_changes` on a gate that offers several targets
+ * (`gate_request_changes_targets`): the step to send the run back to.
+ * Absent = the gate's first target; a step the gate does not offer is
+ * refused.
+ */
+target?: string | null, };
 
 /**
  * Response for [`decide_run`].
@@ -15903,6 +15910,14 @@ gate_message?: string | null,
  * Set explicitly to a step name for non-default targets.
  */
 gate_request_changes_target?: string | null,
+/**
+ * Several steps the operator may send the run back to on "Request
+ * Changes" (e.g. `["recette", "develop"]`); the operator picks one when
+ * deciding, and the first is the default. When empty, the single
+ * `gate_request_changes_target` above is the only choice — see
+ * [`WorkflowStep::gate_request_changes_choices`].
+ */
+gate_request_changes_targets?: Array<string>,
 /**
  * 0.7.0 P1-1 — optional webhook URL to POST when the run enters
  * `WaitingApproval` on this gate. Best-effort fire-and-forget;

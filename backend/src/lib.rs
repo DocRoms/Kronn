@@ -2686,6 +2686,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             post(api::workflows::decide_run),
         )
         .route(
+            "/api/workflows/{id}/runs/{run_id}/gate-choices",
+            get(api::workflows::run_gate_choices),
+        )
+        .route(
             "/api/workflows/{id}/runs/{run_id}/test-worktree",
             post(api::workflows::test_worktree).delete(api::workflows::delete_test_worktree),
         )

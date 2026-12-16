@@ -851,6 +851,7 @@ fn workflow_step_api_call_roundtrip() {
         api_response: None,
         gate_message: None,
         gate_request_changes_target: None,
+        gate_request_changes_targets: Vec::new(),
         gate_notify_url: None,
         gate_checkpoint_before: None,
         gate_auto_approve_after_secs: None,
