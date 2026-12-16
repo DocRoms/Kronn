@@ -6632,7 +6632,9 @@ mod tests {
     /// Round 16 (round-15 review, F1, F3, F5) — an imported plugin's literal
     /// default headers mask what they carry in a call's output and leave
     /// the rest: `X-Api-Version: 2` no `2` of the answer, a URL's password
-    /// under `X-Target`, a padded Basic token whose letters hold `key`.
+    /// under `X-Target`, a padded Basic token whose letters hold `key`; a
+    /// bare password under `X-DbPassword` and a quoted token after `Token`
+    /// (round-16 review, S1, S2).
     #[test]
     fn literal_default_headers_mask_their_credentials_and_leave_the_answer() {
         let mut plugin = mk_plugin(
@@ -6647,6 +6649,8 @@ mod tests {
                 "https://alice:r16urlpass0123@api.example.com/v1",
             ),
             ("Authorization", "Basic YWxpY2U6MkEyc2VjcmV0IQ=="),
+            ("X-DbPassword", "correcthorsebattery"),
+            ("X-Trace", "Token token=\"opensesame\""),
         ]
         .into_iter()
         .map(|(name, value)| ApiDefaultHeader {
@@ -6656,8 +6660,8 @@ mod tests {
         .collect();
         let set = call_secrets(&plugin, &HashMap::new());
         assert_eq!(
-            set.scrub(r#"{"page": 2, "items": [{"id": 2}], "echo": "YWxpY2U6MkEyc2VjcmV0IQ== 2A2secret! r16urlpass0123"}"#),
-            r#"{"page": 2, "items": [{"id": 2}], "echo": "*** *** ***"}"#
+            set.scrub(r#"{"page": 2, "items": [{"id": 2}], "echo": "YWxpY2U6MkEyc2VjcmV0IQ== 2A2secret! r16urlpass0123 correcthorsebattery", "error": "invalid token opensesame"}"#),
+            r#"{"page": 2, "items": [{"id": 2}], "echo": "*** *** *** ***", "error": "invalid token ***"}"#
         );
     }
 

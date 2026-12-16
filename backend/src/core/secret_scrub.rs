@@ -426,7 +426,9 @@ pub fn scheme_word(word: &str) -> bool {
         "oauth2",
         "ssws",
         "negotiate",
+        "hmac-md5",
         "hmac-sha1",
+        "hmac-sha224",
         "hmac-sha256",
         "hmac-sha384",
         "hmac-sha512",
@@ -504,10 +506,14 @@ fn add_user_info(set: &mut SecretSet, value: &str) {
 ///   ( ) < >`;
 /// - with `positions`, a token is in a credential's position after a
 ///   [`scheme_word`] (never a token itself), under a key naming a secret
-///   (`password=`, `"private_key_id":`, `password=` before a quoted value),
-///   or after such a `key:`, when it holds 4 bytes and is not a URL; a lone
-///   `:` ends a scheme; what follows a scheme or such a key is never a key
-///   itself (`Basic <base64>==`);
+///   (`password=`, `"private_key_id":`), or after such a `key:` or `key=`
+///   standing alone, when it holds 4 bytes and is not a URL; a lone `:`
+///   ends a scheme; what follows such a key is never a key itself;
+/// - a chunk ending in one `=` names such a key (`password=`, `Token
+///   token=` before a quoted value) unless it reads as base64
+///   `user:password`; before an opening quote it is that key only, never a
+///   credential itself; else it may also be a padded token, and any other
+///   chunk ending in `=` is one (`Basic <base64>==`);
 /// - a token in that position, or shaped like a credential
 ///   ([`credential_shaped`]), is added, with its edge `-.:_~` trimmed when
 ///   that leaves 8 bytes;
@@ -536,13 +542,24 @@ pub fn add_credential_tokens(set: &mut SecretSet, value: &str, positions: bool) 
         }
         // `key=value`; a chunk ending in `=` only is a token, base64
         // padded. Where no value is expected, one `=` after a key naming a
-        // secret also opens a value (`password=` before a quoted one).
+        // secret also opens a value, after a scheme too (`Token token="…"`),
+        // unless the chunk decodes to `user:password` (`Basic <base64>=`).
         let padded = chunk
             .find('=')
             .filter(|&at| chunk[at..].chars().all(|c| c == '='));
         let names_key = padded.is_some_and(|at| {
-            !after_scheme && !pending && at + 1 == chunk.len() && secret_key(&chunk[..at])
+            !pending
+                && at + 1 == chunk.len()
+                && secret_key(&chunk[..at])
+                && !base64_text(chunk).is_some_and(|text| text.contains(':'))
         });
+        // Before an opening quote, it is that key only, whose name is no
+        // credential (`oauth_consumer_key="…"`).
+        if names_key && opens_quote(&cleaned, chunk) {
+            pending = true;
+            after_scheme = false;
+            continue;
+        }
         let (key, token) = match chunk.find('=') {
             Some(at) if padded.is_none() => (Some(&chunk[..at]), &chunk[at + 1..]),
             _ => (None, *chunk),
@@ -587,6 +604,14 @@ pub fn add_credential_tokens(set: &mut SecretSet, value: &str, positions: bool) 
     add_user_info(set, value);
 }
 
+/// Whether `chunk`, a slice of `text`, is followed by a quote that opens a
+/// value (`token="…"`), not by one closing a value the chunk ends (`"…="`).
+fn opens_quote(text: &str, chunk: &str) -> bool {
+    let start = chunk.as_ptr() as usize - text.as_ptr() as usize;
+    let quote = text[start + chunk.len()..].chars().next();
+    quote.is_some_and(|c| c == '"' || c == '\'') && text[..start].chars().next_back() != quote
+}
+
 /// `value` with each `${…}` reference (to its end) replaced by a space.
 fn without_references(value: &str) -> String {
     let mut literal = String::with_capacity(value.len());
@@ -601,37 +626,38 @@ fn without_references(value: &str) -> String {
 }
 
 /// Whether a header's name says it carries a credential, by its parts
-/// between `-`, `_` or `.`: a credential word (`Authorization`, `Cookie`,
-/// `X-Auth`, `X-Session-Id`, `Stripe-Signature`) or a part ending in `key`,
-/// `token` or `secret` (`X-Api-Key`, `ApiKey`, `X-TrackerToken`).
-/// `X-Api-Version` or `X-Author` says nothing: its value may be `2` or
-/// `json`, which every text holds.
+/// between `-`, `_` or `.`: a part ending in a credential word, plural or
+/// not (`Authorization`, `X-Api-Key`, `X-TrackerToken`, `X-DbPassword`,
+/// `X-BasicAuth`, `X-Api-Keys`), or `pass` alone (`X-Cache-Bypass` says
+/// nothing). `X-Api-Version` or `X-Author` says nothing: its value may be
+/// `2` or `json`, which every text holds.
 fn credential_header_name(name: &str) -> bool {
     name.to_ascii_lowercase()
         .split(['-', '_', '.'])
         .any(|part| {
-            [
-                "authorization",
-                "authentication",
-                "cookie",
-                "auth",
-                "pass",
-                "password",
-                "passwd",
-                "passphrase",
-                "passcode",
-                "pwd",
-                "session",
-                "sessionid",
-                "signature",
-                "credential",
-                "credentials",
-                "jwt",
-            ]
-            .contains(&part)
-                || ["key", "token", "secret"]
-                    .iter()
-                    .any(|word| part.ends_with(word))
+            let singular = part.strip_suffix('s').unwrap_or(part);
+            part == "pass"
+                || [
+                    "key",
+                    "token",
+                    "secret",
+                    "auth",
+                    "authorization",
+                    "authentication",
+                    "cookie",
+                    "password",
+                    "passwd",
+                    "passphrase",
+                    "passcode",
+                    "pwd",
+                    "session",
+                    "sessionid",
+                    "signature",
+                    "credential",
+                    "jwt",
+                ]
+                .iter()
+                .any(|word| part.ends_with(word) || singular.ends_with(word))
         })
 }
 
@@ -2795,17 +2821,22 @@ mod tests {
     /// naming a secret is a value, never a key: a base64 token whose letters
     /// hold `key` (`MkEy`) is masked with its password, padded once or twice,
     /// after `Basic`, `"token":` or `password=`, and standing alone; the
-    /// `realm=prod` after it is no credential.
+    /// `realm=prod` after it is no credential, whether the token decodes to
+    /// `user:password` with one `=` or to a word with two (round-16 review,
+    /// N3).
     #[test]
     fn a_padded_base64_token_holding_a_key_word_is_masked() {
         let padded = "YWxpY2U6MkEyc2VjcmV0IQ==";
         let once = "YWxpY2U6MkEyc2VjcmV0IXg=";
+        let word = "cjE2MkEyYmVhcmVyMA==";
         for (value, token, password) in [
             (format!("Basic {padded}"), padded, "2A2secret!"),
             (format!("Basic {once}"), once, "2A2secret!x"),
             (format!("{{\"token\": \"{padded}\"}}"), padded, "2A2secret!"),
             (format!("password=\"{padded}\""), padded, "2A2secret!"),
             (format!("Basic {padded}, realm=prod"), padded, "2A2secret!"),
+            (format!("Basic {once}, realm=prod"), once, "2A2secret!x"),
+            (format!("Bearer {word}, realm=prod"), word, "r162A2bearer0"),
             (once.to_string(), once, "2A2secret!x"),
         ] {
             for name in ["", "Authorization"] {
@@ -2820,13 +2851,62 @@ mod tests {
         }
     }
 
+    /// Round 16 (round-16 review, S1, N1, N2) — `<key>=` before a quoted
+    /// value opens it after a scheme word too (`Token token="…"`, `OAuth
+    /// oauth_token="…"`, `Digest response="…"`), under a header naming a
+    /// credential, one naming nothing and as a value; the key's name is no
+    /// credential, so it stays a word. A quote closing a token leaves it a
+    /// token, and a token that decodes to `user:password` opens no value:
+    /// the word after it stays.
+    #[test]
+    fn a_key_before_a_quoted_value_opens_it_after_a_scheme_too() {
+        for (value, secret) in [
+            ("Token token=\"opensesame\"", "opensesame"),
+            (
+                "OAuth oauth_token=\"opensesamex\", oauth_version=\"1.0\"",
+                "opensesamex",
+            ),
+            (
+                "OAuth oauth_consumer_key=\"ck0123456789\", oauth_nonce=\"opensesamey\"",
+                "ck0123456789",
+            ),
+            (
+                "Digest response=\"opensesamez\", username=\"alice\"",
+                "opensesamez",
+            ),
+        ] {
+            for name in ["", "Authorization", "X-Trace"] {
+                let mut set = SecretSet::new();
+                add_shape(&mut set, name, value);
+                assert_eq!(
+                    set.scrub(&format!(
+                        "Keys token= oauth_token= oauth_consumer_key= response= stay; echo {secret} end"
+                    )),
+                    "Keys token= oauth_token= oauth_consumer_key= response= stay; echo *** end",
+                    "{name}: {value}"
+                );
+            }
+        }
+        let mut set = SecretSet::new();
+        add_header_literal(&mut set, "X-Trace", "\"r16Keyring0123abc=\"");
+        add_credential_value(&mut set, "YWxpY2U6MkEyc2VjcmV0IXg= backup");
+        assert_eq!(
+            set.scrub("Echo r16Keyring0123abc= and 2A2secret!x, backup end"),
+            "Echo *** and ***, backup end"
+        );
+    }
+
     /// Round 16 (round-15 review, F2) — a signing scheme is a word of an
     /// exact list: `hmac-<secret>` names no scheme, so it is masked as the
-    /// token it is, after `Bearer` or alone under a header naming nothing.
+    /// token it is, after `Bearer` or alone under a header naming nothing;
+    /// `HMAC-MD5` and `HMAC-SHA224` are on it, so a header naming them stays
+    /// a word (round-16 review, N4).
     #[test]
     fn a_signing_scheme_is_a_word_of_an_exact_list() {
         for word in [
+            "HMAC-MD5",
             "HMAC-SHA1",
+            "hmac-sha224",
             "hmac-sha256",
             "HMAC-SHA384",
             "hmac-sha512",
@@ -2850,17 +2930,21 @@ mod tests {
         let mut set = SecretSet::new();
         add_credential_value(&mut set, "Bearer hmac-9f8e7d6c5b4a3210");
         add_header_literal(&mut set, "X-Trace", "hmac-sk_live_r16secret0123");
+        add_header_literal(&mut set, "X-Sig-Alg", "HMAC-MD5");
+        add_header_literal(&mut set, "X-Sig-Alg", "HMAC-SHA224");
         assert_eq!(
-            set.scrub("Echo hmac-9f8e7d6c5b4a3210 and hmac-sk_live_r16secret0123 end"),
-            "Echo *** and *** end"
+            set.scrub("Echo hmac-9f8e7d6c5b4a3210 and hmac-sk_live_r16secret0123, signed HMAC-MD5 or HMAC-SHA224 end"),
+            "Echo *** and ***, signed HMAC-MD5 or HMAC-SHA224 end"
         );
     }
 
     /// Round 16 (round-15 review, F3) — a header name says it carries a
-    /// credential by its parts, measured on 75 names that carry one and 65
-    /// that do not (the substring rule with `api` named 16 of the 65, 73 of
-    /// the 75): one credential name missed, two plain ones named. A literal
-    /// `X-Api-Version: 2` leaves every `2` of an answer.
+    /// credential by its parts, measured on 83 names that carry one and 65
+    /// that do not (the substring rule with `api` named 16 of the 65): one
+    /// credential name missed, two plain ones named. A literal
+    /// `X-Api-Version: 2` leaves every `2` of an answer; a part ending in a
+    /// credential word names one (`X-DbPassword`, round-16 review, S2), so
+    /// its bare value is masked.
     #[test]
     fn a_header_name_names_a_credential_by_its_parts() {
         let carrying: Vec<&str> =
@@ -2878,7 +2962,8 @@ mod tests {
             Circle-Token X-Plex-Token X-Sentry-Auth X-TrackerToken X-AuthToken Token \
             X-Token X-Key Key X-Webhook-Secret X-Authorization Authentication \
             X-JWT-Assertion X-Upload-Token X-SessionId X-Cisco-Meraki-API-Key \
-            X-TBA-Auth-Key X-Functions-Key X-Honeycomb-Team"
+            X-TBA-Auth-Key X-Functions-Key X-DbPassword X-UserPassword X-SmtpPasswd \
+            X-AdminPwd X-UserSession X-BasicAuth X-OAuth X-Api-Keys X-Honeycomb-Team"
                 .split_whitespace()
                 .collect();
         let plain: Vec<&str> =
@@ -2897,7 +2982,7 @@ mod tests {
             X-Workspace-Id X-Organization-Id X-Project-Id X-Account-Id X-Customer-Id"
                 .split_whitespace()
                 .collect();
-        assert_eq!((carrying.len(), plain.len()), (75, 65));
+        assert_eq!((carrying.len(), plain.len()), (83, 65));
         let missed: Vec<&str> = carrying
             .iter()
             .copied()
@@ -2921,6 +3006,11 @@ mod tests {
         let answer =
             r#"{"page": 2, "items": [{"id": 2}], "format": "json", "since": "2022-11-28"}"#;
         assert_eq!(set.scrub(answer), answer);
+        add_header_literal(&mut set, "X-DbPassword", "correcthorsebattery");
+        assert_eq!(
+            set.scrub("login failed for correcthorsebattery end"),
+            "login failed for *** end"
+        );
     }
 
     /// Round 16 (round-15 review, F4) — a run of markers the text holds is
