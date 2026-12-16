@@ -20258,6 +20258,11 @@ async fn mcp_host_sync_router_confines_an_inherited_host_home() {
         }
     }
 
+    // Exercise real writes only in this dedicated child. Both the outside
+    // sentinel and the ordinary test fixture are disposable directories.
+    kronn::core::mcp_scanner::register_host_sync_router_fixture(
+        host_fixture.as_deref().unwrap_or(&sentinel),
+    );
     let app = build_router_with_auth(state, false);
     let create_body = serde_json::json!({
         "server_id": "mcp-github",

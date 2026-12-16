@@ -86,14 +86,14 @@ and ids for three sources, for both image and video, then changes the local
 slot before the worker runs.
 [src: commit: 9f3889ee2]
 [src: file: backend/src/api/media.rs:2038-2044#resolve_references]
-[src: file: backend/tests/api_tests.rs:30853-30857#media_generate_accepts_an_exact_filename_of_this_rooms_image_only]
+[src: file: backend/tests/api_tests.rs:30858-30862#media_generate_accepts_an_exact_filename_of_this_rooms_image_only]
 [src: file: backend/tests/support/api_media_references.rs:159#comfyui_three_sources_survive_a_slot_change_between_the_api_and_worker]
 
 The old CI catalogue failure was a 220-byte increase in the media tool
 declaration. Compact guidance retains the source, ordering, limit and slot
 contracts. At the time of this measurement, the catalogue used 84,389 bytes,
 61 bytes below the previous ceiling. Subsequent reductions lowered the ceiling again.
-[src: file: backend/scripts/ci/mcp_surface_budget.py:205#CATALOGUE_MAX_BYTES]
+[src: file: backend/scripts/ci/mcp_surface_budget.py:206#CATALOGUE_MAX_BYTES]
 [src: file: backend/scripts/disc-introspection-mcp.py:2378]
 
 The October 21 video evidence is historical; no new real generation was run

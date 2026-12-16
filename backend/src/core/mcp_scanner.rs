@@ -1063,6 +1063,80 @@ pub trait HostMcpSync: Sync {
     fn post_write(&self, _path: &Path) {}
 }
 
+// KT-2434: keep the permission to write global configs private. The public
+// project sync is called by tests, too, often with no KRONN_DATA_DIR.
+#[derive(Clone)]
+struct HostSyncScope {
+    #[cfg(any(test, feature = "test-support"))]
+    fixture: Option<PathBuf>,
+}
+
+// Only the router regression in a dedicated child process opts in to
+// adapter writes. Neither HOME nor a sync environment flag can opt in.
+#[cfg(any(test, feature = "test-support"))]
+static ROUTER_FIXTURE: std::sync::OnceLock<HostSyncScope> = std::sync::OnceLock::new();
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn register_host_sync_router_fixture(home: &Path) {
+    assert!(crate::core::config::in_test_binary());
+    assert!(ROUTER_FIXTURE.set(HostSyncScope::fixture(home)).is_ok());
+}
+
+impl HostSyncScope {
+    fn current() -> Option<Self> {
+        if crate::core::config::in_test_binary() {
+            #[cfg(any(test, feature = "test-support"))]
+            return ROUTER_FIXTURE.get().cloned();
+            #[cfg(not(any(test, feature = "test-support")))]
+            return None;
+        }
+        let bridge = crate::agents::runner::disc_introspection_mcp_path_for_shared_config();
+        if [
+            std::env::current_dir().ok(),
+            std::env::current_exe().ok(),
+            bridge.map(PathBuf::from),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|path| in_linked_checkout(&path))
+        {
+            tracing::info!("MCP host sync skipped for a linked checkout");
+            return None;
+        }
+        Some(Self {
+            #[cfg(any(test, feature = "test-support"))]
+            fixture: None,
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn fixture(home: &Path) -> Self {
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let resolved = home.canonicalize().unwrap();
+        assert!(resolved != temp && resolved.starts_with(temp));
+        Self {
+            fixture: Some(home.to_owned()),
+        }
+    }
+}
+
+// Git stores a file pointing at the shared metadata in linked worktrees
+// and submodules. Check the original and resolved paths for symlinked bridges.
+fn in_linked_checkout(path: &Path) -> bool {
+    let linked = |p: &Path| p.ancestors().any(|dir| dir.join(".git").is_file());
+    linked(path) || path.canonicalize().is_ok_and(|p| linked(&p))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn run_host_sync_in_fixture(
+    home: &Path,
+    t: &dyn HostMcpSync,
+    conn: &rusqlite::Connection,
+    secret: &str,
+) {
+    run_host_sync(&HostSyncScope::fixture(home), t, conn, secret);
+}
+
 /// Generic orchestrator for `HostMcpSync` impls. Centralises:
 /// 1. parent-dir creation
 /// 2. mtime-checked atomic write (TD-host-sync-flock)
@@ -1072,12 +1146,24 @@ pub trait HostMcpSync: Sync {
 /// The workflow-run gate (TD-host-sync-workflow-race) is handled at
 /// `sync_affected_projects` entry, OUT of this loop, so all four CLIs
 /// back off in lockstep.
-pub fn run_host_sync(t: &dyn HostMcpSync, conn: &rusqlite::Connection, secret: &str) {
+fn run_host_sync(
+    _scope: &HostSyncScope,
+    t: &dyn HostMcpSync,
+    conn: &rusqlite::Connection,
+    secret: &str,
+) {
     let label = t.label();
     let plan = match t.prepare(conn, secret) {
         Some(p) => p,
         None => return,
     };
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(home) = &_scope.fixture {
+        assert!(plan.path.starts_with(home));
+        if let Some((path, ..)) = &plan.followup_write {
+            assert!(path.starts_with(home));
+        }
+    }
     if let Some(parent) = plan.path.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
             tracing::error!(
@@ -3067,6 +3153,12 @@ pub fn sync_affected_projects(conn: &rusqlite::Connection, project_ids: &[String
     // recommendation 5 + `kronn doctor` for the user-facing version.
     warn_missing_host_binaries(conn);
 
+    if let Some(scope) = HostSyncScope::current() {
+        sync_global_cli_configs(&scope, conn, secret);
+    }
+}
+
+fn sync_global_cli_configs(scope: &HostSyncScope, conn: &rusqlite::Connection, secret: &str) {
     // Sync global host-CLI configs (once, not per-project). Each function
     // filters by `host_sync ∈ {GlobalOnly, MirrorAll}` and merges with
     // existing entries to preserve user-managed (non-Kronn) MCPs.
@@ -3092,7 +3184,7 @@ pub fn sync_affected_projects(conn: &rusqlite::Connection, project_ids: &[String
     }
     let registry: &[&dyn HostMcpSync] = &[&CodexSync, &CopilotSync, &ClaudeSync, &GeminiSync];
     for sync in registry {
-        run_host_sync(*sync, conn, secret);
+        run_host_sync(scope, *sync, conn, secret);
     }
 }
 
@@ -6479,7 +6571,7 @@ Always send emails from contact@example.com
         };
 
         crate::core::child_env::set_var("KRONN_HOST_MCP_SYNC", "0");
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(root.path()), &conn, "test-secret");
         assert!(
             written(root.path()).is_empty(),
             "{:?}",
@@ -6488,7 +6580,7 @@ Always send emails from contact@example.com
 
         // Control: without the switch the same call does write the bridge entry.
         crate::core::child_env::remove_var("KRONN_HOST_MCP_SYNC");
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(root.path()), &conn, "test-secret");
         assert!(written(root.path()).contains(&".copilot/mcp-config.json"));
     }
 
@@ -6668,13 +6760,44 @@ Always send emails from contact@example.com
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
 
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(&home), &conn, "test-secret");
         sync_all_projects(&conn, "test-secret");
 
         assert_eq!(
             tree_digest(&home),
             before,
             "no file under HOME may change or appear"
+        );
+    }
+
+    #[test]
+    fn a_test_process_cannot_repoint_global_cli_configs_without_an_isolated_data_dir() {
+        crate::core::test_mode::in_own_process(
+            module_path!(),
+            "a_test_process_cannot_repoint_global_cli_configs_without_an_isolated_data_dir",
+            || {
+                let _restore = EnvRestore::capture(&HOST_SYNC_ENV);
+                let root = tempfile::tempdir().unwrap();
+                let home = fake_home_with_user_configs(root.path());
+                let before = tree_digest(&home);
+                crate::core::child_env::set_var("HOME", &home);
+                for name in &HOST_SYNC_ENV[1..] {
+                    crate::core::child_env::remove_var(name);
+                }
+                let conn = rusqlite::Connection::open_in_memory().unwrap();
+                crate::db::migrations::run(&conn).unwrap();
+                sync_all_projects(&conn, "test-secret");
+                assert!(
+                    tree_digest(&home) == before,
+                    "global CLI files changed under test"
+                );
+                crate::core::child_env::set_var("KRONN_HOST_MCP_SYNC", "1");
+                sync_affected_projects(&conn, &[], "test-secret");
+                assert!(
+                    tree_digest(&home) == before,
+                    "an inherited switch enabled a test write"
+                );
+            },
         );
     }
 
@@ -6692,7 +6815,7 @@ Always send emails from contact@example.com
         crate::db::migrations::run(&conn).unwrap();
         let read = |path: &str| std::fs::read_to_string(home.join(path)).unwrap();
 
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(&home), &conn, "test-secret");
         let copilot: serde_json::Value =
             serde_json::from_str(&read(".copilot/mcp-config.json")).unwrap();
         assert!(
@@ -6715,8 +6838,62 @@ Always send emails from contact@example.com
         let default_dir = crate::core::config::default_config_dir().unwrap();
         crate::core::child_env::set_var("KRONN_DATA_DIR", &default_dir);
         std::fs::remove_file(home.join(".copilot/mcp-config.json")).unwrap();
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(&home), &conn, "test-secret");
         assert!(read(".copilot/mcp-config.json").contains("kronn-internal"));
+    }
+
+    #[test]
+    fn linked_checkout_cannot_supply_a_global_bridge() {
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join(".git");
+        let scripts = root.path().join("backend/scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        let bridge = scripts.join("disc-introspection-mcp.py");
+        std::fs::write(&bridge, "").unwrap();
+        std::fs::create_dir(&marker).unwrap();
+        assert!(!in_linked_checkout(&bridge));
+        std::fs::remove_dir(&marker).unwrap();
+        std::fs::write(marker, "gitdir: ../main/.git/worktrees/kt2355").unwrap();
+        assert!(in_linked_checkout(&bridge));
+        assert!(in_linked_checkout(&scripts));
+    }
+
+    #[test]
+    #[serial]
+    fn codex_github_sync_replaces_http_transport_with_stdio() {
+        let _restore = EnvRestore::capture(&HOST_SYNC_ENV);
+        let root = tempfile::tempdir().unwrap();
+        let home = fake_home_with_user_configs(root.path());
+        crate::core::child_env::set_var("KRONN_HOST_HOME", &home);
+        crate::core::child_env::remove_var("KRONN_IN_DOCKER");
+        crate::core::child_env::remove_var("KRONN_MCP_SECRET_REFERENCES");
+        let path = home.join(".codex/config.toml");
+        std::fs::write(
+            &path,
+            r#"[mcp_servers.github]
+url = "https://example.invalid/mcp"
+bearer_token_env_var = "FAKE_TOKEN"
+"#,
+        )
+        .unwrap();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        host_synced_server(&conn, "github");
+        let secret = crate::core::crypto::generate_secret();
+        crate::db::mcps::approve_every_launch(&conn, &secret).unwrap();
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, &secret);
+        let doc: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
+        let github = &doc["mcp_servers"]["github"];
+        assert_eq!(
+            github["command"].as_str(),
+            std::env::current_exe().unwrap().to_str()
+        );
+        for key in ["url", "bearer_token_env_var", "type", "http_headers"] {
+            assert!(
+                github.get(key).is_none(),
+                "unexpected transport field {key}"
+            );
+        }
     }
 
     fn host_synced_server(conn: &rusqlite::Connection, label: &str) {
@@ -6799,8 +6976,8 @@ Always send emails from contact@example.com
         };
         let set = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
 
-        run_host_sync(&CodexSync, &conn, secret);
-        run_host_sync(&CopilotSync, &conn, secret);
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, secret);
+        run_host_sync_in_fixture(&home, &CopilotSync, &conn, secret);
         assert_eq!(
             codex_keys(),
             set(&["kronn-internal", "kronn-owned", "user-codex"])
@@ -6823,8 +7000,8 @@ Always send emails from contact@example.com
         conn.execute("DELETE FROM mcp_configs WHERE id = 'cfg-kronn-owned'", [])
             .unwrap();
 
-        run_host_sync(&CodexSync, &conn, secret);
-        run_host_sync(&CopilotSync, &conn, secret);
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, secret);
+        run_host_sync_in_fixture(&home, &CopilotSync, &conn, secret);
         assert_eq!(
             codex_keys(),
             set(&["added-later", "kronn-internal", "user-codex"])
@@ -6901,16 +7078,16 @@ Always send emails from contact@example.com
             .map(|(config, _)| std::fs::read_to_string(config).unwrap())
             .collect();
 
-        run_host_sync(&CopilotSync, &conn, "test-secret");
-        run_host_sync(&CodexSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CopilotSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, "test-secret");
         for ((config, backup), original) in originals.iter().zip(&before) {
             assert!(config.exists());
             assert_eq!(&std::fs::read_to_string(backup).unwrap(), original);
         }
 
         // Second sync: ownership state exists, so no further backup slot.
-        run_host_sync(&CopilotSync, &conn, "test-secret");
-        run_host_sync(&CodexSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CopilotSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, "test-secret");
         for (config, backup) in &originals {
             assert!(config.exists());
             assert!(!backup.with_extension("2").exists());
@@ -7094,7 +7271,12 @@ Always send emails from contact@example.com
             .unwrap();
         };
         let entry_after_sync = || {
-            run_host_sync(&ClaudeSync, &conn, &crate::core::crypto::generate_secret());
+            run_host_sync_in_fixture(
+                &home,
+                &ClaudeSync,
+                &conn,
+                &crate::core::crypto::generate_secret(),
+            );
             let doc: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(&claude).unwrap()).unwrap();
             doc["mcpServers"].get("db").cloned()

@@ -240,6 +240,13 @@ project path never reuses that identifier.
   templates and keeps a refusal from ending the turn. See
   [auditing with an ACP agent](../architecture/audit-acp-agents.md).
   [src: file: backend/src/acp/secret_files.rs:51-86#is_secret_file] [src: file: backend/src/acp/secret_files.rs:238-260#opencode_config_content]
+- **Host configuration.** Run the main instance from its primary checkout.
+  Kronn skips global MCP writes when the executable, working directory or
+  shared bridge belongs to a linked Git worktree. This also applies when
+  `KRONN_HOST_MCP_SYNC=1`. Project configuration still syncs.
+  [src: file: backend/src/core/mcp_scanner.rs:1085-1110]
+  [src: file: backend/src/core/mcp_scanner.rs:1125-1128#in_linked_checkout]
+  [src: file: backend/src/core/mcp_scanner.rs:3134-3162#sync_affected_projects]
 - **Codex project tools.** Full Access preapproves the tools of the MCP
   servers admitted by the project broker on each turn, including resumes.
   The sandbox flag alone cannot grant this permission. Workers and steps
@@ -248,7 +255,7 @@ project path never reuses that identifier.
   checks both ownership records, the command, arguments and environment
   before using the host key. Only the permission is passed on the command
   line. Ambiguous names and mismatched credential entries get no such grant.
-  [src: file: backend/src/core/mcp_scanner.rs:7350-7431#synced_codex_project_keys]
+  [src: file: backend/src/core/mcp_scanner.rs:7529-7610#synced_codex_project_keys]
   [src: file: backend/src/acp/codex_adapter.rs:1489-1576#synced_project_tools_use_the_codex_key_without_exposing_credentials]
   [src: file: backend/src/acp/codex_adapter.rs:211-352#codex_project_mcp_override]
   [src: file: backend/src/acp/codex_adapter.rs:592-619]

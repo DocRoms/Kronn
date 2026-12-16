@@ -4291,7 +4291,7 @@ args = ["@example/old-mcp"]
             write_general_mcp_json(&conn, secret, &general.to_string_lossy()).unwrap();
             let syncs: [&dyn HostMcpSync; 4] = [&CodexSync, &CopilotSync, &ClaudeSync, &GeminiSync];
             for sync in syncs {
-                run_host_sync(sync, &conn, secret);
+                run_host_sync_in_fixture(&home, sync, &conn, secret);
             }
         };
         sync_all();

@@ -33,6 +33,7 @@ async fn harness(host_sync: HostSyncMode) -> Harness {
     kronn::core::child_env::set_var("KRONN_DATA_DIR", data.path());
     kronn::core::child_env::set_var("HOME", home.path());
     kronn::core::child_env::set_var("KRONN_HOST_HOME", home.path());
+    kronn::core::mcp_scanner::register_host_sync_router_fixture(home.path());
     kronn::core::child_env::set_var("KRONN_HOST_MCP_SYNC", "1");
     let secret = kronn::core::crypto::generate_secret();
     let key = kronn::core::crypto::parse_secret(&secret).unwrap();
