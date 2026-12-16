@@ -570,6 +570,12 @@ const PLUGIN_WRITERS: &[PluginWriter] = &[
     ),
     (
         "core/mcp_scanner.rs",
+        "codex_github_sync_replaces_http_transport_with_stdio",
+        &[],
+        TEST_SUPPORT,
+    ),
+    (
+        "core/mcp_scanner.rs",
         "codex_and_copilot_sync_never_remove_a_server_kronn_does_not_own",
         &[],
         TEST_SUPPORT,
