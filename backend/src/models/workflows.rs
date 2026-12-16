@@ -1074,6 +1074,14 @@ pub struct WorkflowStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_request_changes_target: Option<String>,
 
+    /// Several steps the operator may send the run back to on "Request
+    /// Changes" (e.g. `["recette", "develop"]`); the operator picks one when
+    /// deciding, and the first is the default. When empty, the single
+    /// `gate_request_changes_target` above is the only choice — see
+    /// [`WorkflowStep::gate_request_changes_choices`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gate_request_changes_targets: Vec<String>,
+
     /// 0.7.0 P1-1 — optional webhook URL to POST when the run enters
     /// `WaitingApproval` on this gate. Best-effort fire-and-forget;
     /// failures are logged but never block the run. Templated, so
@@ -1295,7 +1303,23 @@ pub struct WorkflowStep {
     pub delegate_subtasks: Option<DelegateSubtasksConfig>,
 }
 
-crate::debug_without_secrets!(WorkflowStep { id, name, step_type, description, agent, prompt_template, mode, output_format, mcp_config_ids, agent_settings, on_result, on_timeout, stall_timeout_secs, max_duration_secs, retry, delay_after_secs, skill_ids, external_effect, shadows, shadow_merge, profile_ids, directive_ids, batch_quick_prompt_id, batch_items_from, batch_wait_for_completion, batch_max_items, batch_workspace_mode, batch_chain_prompt_ids, batch_concurrent_limit, quick_api_id, quick_prompt_id, quick_prompt_version, notify_config, api_plugin_slug, api_config_id, api_endpoint_path, api_method, api_path_params, api_query, api_body, api_extract, api_pagination, api_timeout_ms, api_max_retries, api_output_var, api_response, gate_message, gate_request_changes_target, gate_notify_url, gate_checkpoint_before, gate_auto_approve_after_secs, exec_command, exec_args, exec_timeout_secs, exec_setup_command, exec_setup_args, exec_stdin, exec_script_files, exec_unmodelled_args_approved, exec_agent_written, exec_approved_by_trust, exec_agent_lines, json_data_payload, collect_api_data, transform_data, page_publish, task_board, decide, sub_workflow_id, sub_workflow_foreach_file, multi_agent_review, room_id, read_only_repos, delegate_subtasks; masked: api_headers, quick_prompt_variables, sub_workflow_variables });
+impl WorkflowStep {
+    /// The steps a Gate offers on "Request Changes", default first: the
+    /// `gate_request_changes_targets` list, or the single legacy
+    /// `gate_request_changes_target` as a one-element list, or nothing.
+    pub fn gate_request_changes_choices(&self) -> Vec<String> {
+        if !self.gate_request_changes_targets.is_empty() {
+            return self.gate_request_changes_targets.clone();
+        }
+        self.gate_request_changes_target
+            .iter()
+            .filter(|name| !name.trim().is_empty())
+            .cloned()
+            .collect()
+    }
+}
+
+crate::debug_without_secrets!(WorkflowStep { id, name, step_type, description, agent, prompt_template, mode, output_format, mcp_config_ids, agent_settings, on_result, on_timeout, stall_timeout_secs, max_duration_secs, retry, delay_after_secs, skill_ids, external_effect, shadows, shadow_merge, profile_ids, directive_ids, batch_quick_prompt_id, batch_items_from, batch_wait_for_completion, batch_max_items, batch_workspace_mode, batch_chain_prompt_ids, batch_concurrent_limit, quick_api_id, quick_prompt_id, quick_prompt_version, notify_config, api_plugin_slug, api_config_id, api_endpoint_path, api_method, api_path_params, api_query, api_body, api_extract, api_pagination, api_timeout_ms, api_max_retries, api_output_var, api_response, gate_message, gate_request_changes_target, gate_request_changes_targets, gate_notify_url, gate_checkpoint_before, gate_auto_approve_after_secs, exec_command, exec_args, exec_timeout_secs, exec_setup_command, exec_setup_args, exec_stdin, exec_script_files, exec_unmodelled_args_approved, exec_agent_written, exec_approved_by_trust, exec_agent_lines, json_data_payload, collect_api_data, transform_data, page_publish, task_board, decide, sub_workflow_id, sub_workflow_foreach_file, multi_agent_review, room_id, read_only_repos, delegate_subtasks; masked: api_headers, quick_prompt_variables, sub_workflow_variables });
 
 /// KT-909 — what a `DelegateSubtasks` step delegates and how.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]

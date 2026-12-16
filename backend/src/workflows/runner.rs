@@ -4813,9 +4813,40 @@ pub fn max_iterations_for(total_steps: usize) -> usize {
 /// but optional for the others.
 #[derive(Debug, Clone)]
 pub enum GateDecision {
-    Approve { comment: Option<String> },
-    RequestChanges { comment: String },
-    Reject { comment: Option<String> },
+    Approve {
+        comment: Option<String>,
+    },
+    /// `target`: the step the operator picked among the gate's choices;
+    /// `None` = the gate's first choice (or the step before the gate).
+    RequestChanges {
+        comment: String,
+        target: Option<String>,
+    },
+    Reject {
+        comment: Option<String>,
+    },
+}
+
+/// The step a "Request Changes" goes back to: the operator's pick, which must be
+/// one of the gate's `choices`; with no pick, the first choice (`None` when the
+/// gate offers none, so the caller falls back to the step before the gate).
+pub fn resolve_request_changes_target(
+    gate: &str,
+    choices: Vec<String>,
+    picked: Option<&str>,
+) -> Result<Option<String>> {
+    match picked.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) if choices.iter().any(|c| c == name) => Ok(Some(name.to_string())),
+        Some(name) => Err(anyhow::anyhow!(
+            "Gate `{gate}` does not offer `{name}` as a request-changes target (choices: {})",
+            if choices.is_empty() {
+                "none".to_string()
+            } else {
+                choices.join(", ")
+            }
+        )),
+        None => Ok(choices.into_iter().next()),
+    }
 }
 
 /// Resume a paused workflow run after the operator has decided.
@@ -4860,6 +4891,23 @@ pub async fn resume_run(
         .checked_sub(1)
         .ok_or_else(|| anyhow!("Cannot resume run {}: no step results", run.id))?;
 
+    // The operator's pick must be one of the gate's choices; checked BEFORE
+    // anything of the run is touched.
+    let request_target = match &decision {
+        GateDecision::RequestChanges { target, .. } => {
+            let gate_name = &run.step_results[gate_step_idx].step_name;
+            let gate_def = workflow.steps.iter().find(|s| &s.name == gate_name);
+            resolve_request_changes_target(
+                gate_name,
+                gate_def
+                    .map(|s| s.gate_request_changes_choices())
+                    .unwrap_or_default(),
+                target.as_deref(),
+            )?
+        }
+        _ => None,
+    };
+
     {
         let last = &mut run.step_results[gate_step_idx];
         if last.status != RunStatus::WaitingApproval {
@@ -4886,7 +4934,7 @@ pub async fn resume_run(
                 last.status = RunStatus::Success;
                 append_decision_footer(last, "Approuvé", comment.as_deref());
             }
-            GateDecision::RequestChanges { comment } => {
+            GateDecision::RequestChanges { comment, .. } => {
                 last.status = RunStatus::Success;
                 append_decision_footer(last, "Changements demandés", Some(comment));
             }
@@ -4907,7 +4955,7 @@ pub async fn resume_run(
     // `{{state.last_human_feedback}}`. (Same mechanism as `state.last_review`
     // from the review→implement loop, but for the HUMAN gate path.)
     match &decision {
-        GateDecision::RequestChanges { comment } if !comment.trim().is_empty() => {
+        GateDecision::RequestChanges { comment, .. } if !comment.trim().is_empty() => {
             run.state
                 .insert("last_human_feedback".into(), comment.clone());
         }
@@ -4968,8 +5016,7 @@ pub async fn resume_run(
         // positional `truncate(target_idx)` cut step_results at the wrong
         // place. Resolve the gate step in `workflow.steps` BY NAME instead
         // (the same model `next_step_index_for_resume` uses on resume).
-        let gate_step_def = workflow.steps.iter().find(|s| s.name == gate_step_name);
-        let target_name = gate_step_def.and_then(|s| s.gate_request_changes_target.clone());
+        let target_name = request_target;
 
         // Workflow-steps index of the target (where to replay FROM).
         // Default: the step linearly before the gate. Named-but-missing
@@ -6122,6 +6169,7 @@ mod tests {
             api_response: None,
             gate_message: None,
             gate_request_changes_target: None,
+            gate_request_changes_targets: Vec::new(),
             gate_notify_url: None,
             gate_checkpoint_before: None,
             gate_auto_approve_after_secs: None,
@@ -6483,6 +6531,7 @@ mod tests {
             api_response: None,
             gate_message: None,
             gate_request_changes_target: None,
+            gate_request_changes_targets: Vec::new(),
             gate_notify_url: None,
             gate_checkpoint_before: None,
             gate_auto_approve_after_secs: None,

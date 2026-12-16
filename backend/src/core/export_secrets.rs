@@ -2985,6 +2985,7 @@ const STEP: Fields = &[
     ),
     ("api_endpoint_path", Leaf(Text)),
     ("gate_request_changes_target", KEEP),
+    ("gate_request_changes_targets", IDS),
     ("gate_notify_url", Leaf(Mask)),
     ("exec_command", Leaf(Command)),
     ("exec_args", Leaf(Args("exec_command"))),

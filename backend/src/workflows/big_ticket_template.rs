@@ -344,6 +344,7 @@ pub fn blank_step(name: &str, kind: StepType, agent: AgentType) -> WorkflowStep 
         api_response: None,
         gate_message: None,
         gate_request_changes_target: None,
+        gate_request_changes_targets: Vec::new(),
         gate_notify_url: None,
         gate_checkpoint_before: None,
         gate_auto_approve_after_secs: None,

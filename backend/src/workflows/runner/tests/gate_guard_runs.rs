@@ -376,6 +376,7 @@ async fn a_shared_mode_gate_checkpoint_never_touches_the_operator_checkout() {
         "run-ckp-shared",
         GateDecision::RequestChanges {
             comment: "again".into(),
+            target: None,
         },
     )
     .await;
@@ -450,6 +451,7 @@ async fn an_isolated_gate_checkpoints_the_run_worktree_and_leaves_the_checkout_a
         "run-ckp-isolated",
         GateDecision::RequestChanges {
             comment: "again".into(),
+            target: None,
         },
     )
     .await;
@@ -520,6 +522,7 @@ async fn request_changes_loops_trip_loop_detection_even_though_history_is_trunca
             restart,
             GateDecision::RequestChanges {
                 comment: "again".into(),
+                target: None,
             },
         )
         .await;
@@ -527,6 +530,103 @@ async fn request_changes_loops_trip_loop_detection_even_though_history_is_trunca
         assert_eq!(fx.prompt_markers(), vec!["prepare"; 3], "restart={restart}");
         assert_eq!(decisions, 3, "restart={restart}");
     }
+}
+
+/// A gate offering two request-changes targets, `prepare` then `analyse`.
+fn two_target_steps(legacy_only: bool) -> Vec<WorkflowStep> {
+    let mut prepare = fake_step("prepare");
+    prepare.prompt_template = "PREPARE-MARKER".into();
+    let mut analyse = fake_step("analyse");
+    analyse.prompt_template = "ANALYSE-MARKER".into();
+    let mut gate = fake_step("review");
+    gate.step_type = StepType::Gate;
+    if legacy_only {
+        gate.gate_request_changes_target = Some("analyse".into());
+    } else {
+        gate.gate_request_changes_targets = vec!["prepare".into(), "analyse".into()];
+    }
+    vec![prepare, analyse, gate]
+}
+
+async fn markers_after_request_changes(
+    id: &str,
+    steps: Vec<WorkflowStep>,
+    target: Option<&str>,
+) -> Vec<&'static str> {
+    let mut fx = fixture(id, SESSION_LIMIT, 0, LONG).await;
+    fx.workflow.guards = guards(100, 3);
+    fx.workflow.steps = steps;
+    run_deciding_gates(
+        &fx,
+        &format!("run-{id}"),
+        false,
+        GateDecision::RequestChanges {
+            comment: "again".into(),
+            target: target.map(str::to_string),
+        },
+    )
+    .await;
+    fx.prompt_markers()
+}
+
+#[tokio::test]
+async fn request_changes_goes_back_to_the_target_the_operator_picked() {
+    let markers =
+        markers_after_request_changes("rc-pick", two_target_steps(false), Some("analyse")).await;
+    assert_eq!(
+        markers.iter().filter(|m| **m == "prepare").count(),
+        1,
+        "{markers:?}"
+    );
+    assert!(
+        markers.iter().filter(|m| **m == "analyse").count() >= 2,
+        "{markers:?}"
+    );
+}
+
+#[tokio::test]
+async fn request_changes_without_a_pick_goes_back_to_the_first_target() {
+    let markers = markers_after_request_changes("rc-default", two_target_steps(false), None).await;
+    assert!(
+        markers.iter().filter(|m| **m == "prepare").count() >= 2,
+        "{markers:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_legacy_single_target_still_decides_where_request_changes_goes() {
+    let markers = markers_after_request_changes("rc-legacy", two_target_steps(true), None).await;
+    assert_eq!(
+        markers.iter().filter(|m| **m == "prepare").count(),
+        1,
+        "{markers:?}"
+    );
+    assert!(
+        markers.iter().filter(|m| **m == "analyse").count() >= 2,
+        "{markers:?}"
+    );
+}
+
+#[test]
+fn a_target_outside_the_gates_choices_is_refused() {
+    let choices = vec!["prepare".to_string(), "analyse".to_string()];
+    let refused = resolve_request_changes_target("review", choices.clone(), Some("back"))
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("does not offer `back`"), "{refused}");
+    assert_eq!(
+        resolve_request_changes_target("review", choices.clone(), Some(" analyse ")).unwrap(),
+        Some("analyse".to_string())
+    );
+    assert_eq!(
+        resolve_request_changes_target("review", choices, None).unwrap(),
+        Some("prepare".to_string())
+    );
+    assert_eq!(
+        resolve_request_changes_target("review", vec![], None).unwrap(),
+        None
+    );
+    assert!(resolve_request_changes_target("review", vec![], Some("x")).is_err());
 }
 
 // ─── KT-1046 — the tree's LLM budget survives a crash inside a foreach ────
