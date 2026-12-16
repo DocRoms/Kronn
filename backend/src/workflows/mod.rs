@@ -1321,6 +1321,7 @@ mod tests {
             on_result: vec![],
             on_timeout: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             skill_ids: vec![],
             external_effect: false,

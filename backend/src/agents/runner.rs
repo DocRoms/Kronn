@@ -2579,6 +2579,8 @@ pub struct ScriptedProcess {
     /// `next_line` never resolves — the only way to reach a deadline branch in a
     /// test, since a drained scripted stream ends the loop normally.
     hangs_forever: bool,
+    /// `wait` never resolves: the output closed but the process never exits.
+    exit_hangs: bool,
     /// Usage a structured transport (ACP) would report for the run.
     reported_usage: Option<u64>,
     reported_cost_usd_micros: Option<u64>,
@@ -2601,6 +2603,7 @@ impl ScriptedProcess {
             killed: false,
             stderr: Vec::new(),
             hangs_forever: false,
+            exit_hangs: false,
             reported_usage: None,
             reported_cost_usd_micros: None,
             reported_prompt_cache: PromptCacheUsage::default(),
@@ -2621,6 +2624,7 @@ impl ScriptedProcess {
             killed: false,
             stderr: Vec::new(),
             hangs_forever: false,
+            exit_hangs: false,
             reported_usage: None,
             reported_cost_usd_micros: None,
             reported_prompt_cache: PromptCacheUsage::default(),
@@ -2670,6 +2674,12 @@ impl ScriptedProcess {
         self
     }
 
+    /// A process whose output ends but that never exits.
+    pub fn with_exit_that_never_comes(mut self) -> Self {
+        self.exit_hangs = true;
+        self
+    }
+
     /// A process that produces nothing and never exits, so the caller's deadline
     /// is the only thing that can end the loop. Pair with a paused Tokio clock.
     pub fn hanging() -> Self {
@@ -2714,6 +2724,9 @@ impl AgentIo for ScriptedProcess {
         self.killed = true;
     }
     async fn wait(&mut self) -> Option<AgentExit> {
+        if self.exit_hangs {
+            std::future::pending::<()>().await;
+        }
         Some(self.exit)
     }
     fn try_wait(&mut self) -> Option<AgentExit> {

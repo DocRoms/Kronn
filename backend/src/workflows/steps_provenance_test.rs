@@ -41,6 +41,15 @@ fn typed(step: &mut WorkflowStep, policy: OnInvalid) {
 }
 
 async fn run(step: &WorkflowStep, replies: Vec<(u16, serde_json::Value)>) -> StepResult {
+    run_delayed(step, replies, std::time::Duration::ZERO).await
+}
+
+/// [`run`] with every provider reply held back by `delay`.
+async fn run_delayed(
+    step: &WorkflowStep,
+    replies: Vec<(u16, serde_json::Value)>,
+    delay: std::time::Duration,
+) -> StepResult {
     let server = MockServer::start().await;
     let count = replies.len();
     let next = AtomicUsize::new(0);
@@ -49,7 +58,9 @@ async fn run(step: &WorkflowStep, replies: Vec<(u16, serde_json::Value)>) -> Ste
         .respond_with(move |_: &wiremock::Request| {
             let index = next.fetch_add(1, Ordering::SeqCst);
             let (status, body) = replies.get(index).expect("unexpected provider request");
-            ResponseTemplate::new(*status).set_body_json(body)
+            ResponseTemplate::new(*status)
+                .set_body_json(body)
+                .set_delay(delay)
         })
         .expect(count as u64)
         .mount(&server)
@@ -127,6 +138,72 @@ async fn provenance_distinguishes_override_inherited_tier_and_observed_model() {
             .unwrap()
             .starts_with("served-model"));
     }
+}
+
+/// `max_duration_secs` is one budget for the whole step: the envelope repair
+/// spends what the first answer left (a fresh limit would let this 2.4 s step
+/// pass a 2 s cap), and its cut routes through `on_timeout`.
+#[tokio::test]
+async fn a_repair_spends_the_steps_remaining_duration_and_routes_its_cut() {
+    let mut step = step();
+    typed(&mut step, OnInvalid::Continue);
+    step.max_duration_secs = Some(2);
+    step.on_timeout = Some(crate::models::ConditionAction::Goto {
+        step_name: "recover".into(),
+        max_iterations: None,
+    });
+    let result = run_delayed(
+        &step,
+        vec![
+            reply("initial invalid", "initial-model"),
+            reply(r#"{"data":{"ok":true},"status":"OK"}"#, "repair-model"),
+        ],
+        std::time::Duration::from_millis(1_200),
+    )
+    .await;
+    assert_eq!(result.status, RunStatus::Failed, "{}", result.output);
+    assert!(
+        result.output.contains("Maximum duration exceeded (2s)"),
+        "{}",
+        result.output
+    );
+    assert_eq!(result.condition_result.as_deref(), Some("on_timeout"));
+}
+
+/// A debate cut at the step's maximum duration keeps the last complete answer
+/// of the step (the validated pre-debate output), not only the empty partial
+/// of the cut reviewer turn.
+#[tokio::test]
+async fn a_debate_cut_at_the_max_duration_keeps_the_last_complete_answer() {
+    let mut step = step();
+    typed(&mut step, OnInvalid::Fail);
+    step.max_duration_secs = Some(2);
+    step.multi_agent_review = Some(MultiAgentReviewConfig {
+        reviewer_agent: AgentType::LiteLlm,
+        reviewer_tier: None,
+        debate_prompt: "Review it".into(),
+        max_rounds: Some(1),
+    });
+    let result = run_delayed(
+        &step,
+        vec![
+            reply(r#"{"data":{"ok":true},"status":"OK"}"#, "initial-model"),
+            reply("Please revise", "review-model"),
+        ],
+        std::time::Duration::from_millis(1_200),
+    )
+    .await;
+    assert_eq!(result.status, RunStatus::Failed, "{}", result.output);
+    assert!(
+        result.output.contains("Maximum duration exceeded (2s)"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result.output.contains("last complete answer") && result.output.contains(r#""ok":true"#),
+        "{}",
+        result.output
+    );
 }
 
 #[tokio::test]

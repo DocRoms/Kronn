@@ -954,6 +954,20 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
     }
     crate::core::skill_versions::validate_pins(&s.skill_ids)
         .map_err(|e| format!("Step « {} »: {e}", s.name))?;
+    if let Some(max) = s.max_duration_secs {
+        if max == 0 {
+            return Err(format!(
+                "Step « {} »: `max_duration_secs` must be at least 1 second (omit it for no ceiling)",
+                s.name
+            ));
+        }
+        if !matches!(s.step_type, StepType::Agent | StepType::Exec) {
+            return Err(format!(
+                "Step « {} »: `max_duration_secs` only applies to Agent and Exec steps",
+                s.name
+            ));
+        }
+    }
     match (s.quick_prompt_version, s.quick_prompt_id.as_deref()) {
         (Some(0), _) => {
             return Err(format!(
@@ -10960,6 +10974,7 @@ pub async fn suggestions(
                     on_timeout: None,
                     agent_settings: None,
                     stall_timeout_secs: None,
+                    max_duration_secs: None,
                     retry: None,
                     delay_after_secs: None,
                     mcp_config_ids: vec![],
@@ -12233,6 +12248,7 @@ mod tests {
             on_timeout: None,
             agent_settings: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             mcp_config_ids: vec![],
@@ -14053,6 +14069,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn validate_max_duration_secs_rules() {
+        let mut step = WorkflowStep {
+            name: "develop".into(),
+            step_type: StepType::Agent,
+            prompt_template: "go".into(),
+            ..Default::default()
+        };
+        step.max_duration_secs = Some(4500);
+        assert!(validate_step_required_fields(&step).is_ok());
+        step.max_duration_secs = Some(0);
+        assert!(validate_step_required_fields(&step)
+            .unwrap_err()
+            .contains("max_duration_secs"));
+        step.max_duration_secs = Some(60);
+        step.step_type = StepType::Notify;
+        assert!(validate_step_required_fields(&step)
+            .unwrap_err()
+            .contains("only applies to Agent and Exec"));
     }
 
     #[test]
