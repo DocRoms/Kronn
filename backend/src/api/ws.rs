@@ -602,8 +602,8 @@ async fn handle_socket(
     // KT-2370 — the inbound hash a peer proved at admission: a re-pair changes
     // it, and the socket opened with the old secret is closed.
     let (pin_tx, pin_rx) = tokio::sync::watch::channel::<Option<String>>(None);
-    // Heartbeat answers go to this socket only, never onto the shared bus.
-    let (direct_tx, mut direct_rx) = tokio::sync::mpsc::channel::<WsMessage>(4);
+    // Heartbeat answers and refusals go to this socket only, never onto the bus.
+    let (direct_tx, mut direct_rx) = tokio::sync::mpsc::channel::<WsMessage>(PEER_ANSWERS_QUEUED);
     // A refused peer is told how to re-pair: the send half writes the close frame.
     let (refuse_tx, mut refuse_rx) = tokio::sync::mpsc::channel::<(u16, &'static str)>(1);
     // Keys of relayable frames received from this peer, never echoed back.
@@ -890,8 +890,8 @@ async fn handle_socket(
                 }
                 Ingest::Skip => {}
                 Ingest::Refused(reason) => {
-                    // Dropped when this peer stopped reading: the receive half
-                    // never waits on it.
+                    // Dropped only past `PEER_ANSWERS_QUEUED`, when this peer
+                    // stopped reading: the receive half never waits on it.
                     if let Some(refusal) = delivery_refusal(&ws_msg, reason) {
                         let _ = direct_tx.try_send(refusal);
                     }
@@ -1191,6 +1191,15 @@ pub async fn admit_peer_proof(
     None
 }
 
+/// KT-2401 — answers queued for one peer's socket: a reconnect's mirror
+/// checks, each answered, fit twice over. Past that a peer that stopped
+/// reading gets no more, and the receive half never waits on it.
+pub const PEER_ANSWERS_QUEUED: usize = 2 * crate::api::federation::MAX_MIRROR_CHECKS as usize;
+
+/// The longest shared id an answer repeats: Kronn makes far shorter ones, and
+/// a queued answer stays small.
+const MAX_ECHOED_ID: usize = 128;
+
 /// KT-2369 — the answer to a chat message this side refused, and why (KT-2409).
 pub fn delivery_refusal(
     msg: &WsMessage,
@@ -1201,15 +1210,17 @@ pub fn delivery_refusal(
             shared_discussion_id,
             message_id,
             ..
-        } => Some(WsMessage::DeliveryRefused {
-            shared_discussion_id: shared_discussion_id.clone(),
-            message_id: message_id.clone(),
-            reason,
-        }),
+        } if shared_discussion_id.len() <= MAX_ECHOED_ID && peer_message_id_valid(message_id) => {
+            Some(WsMessage::DeliveryRefused {
+                shared_discussion_id: shared_discussion_id.clone(),
+                message_id: message_id.clone(),
+                reason,
+            })
+        }
         WsMessage::DiscSyncRequest {
             shared_discussion_id,
             ..
-        } => Some(WsMessage::ShareWithdrawn {
+        } if shared_discussion_id.len() <= MAX_ECHOED_ID => Some(WsMessage::ShareWithdrawn {
             shared_discussion_id: shared_discussion_id.clone(),
             target_contact: None,
         }),
@@ -1724,35 +1735,41 @@ async fn ingest_authorized(
                     let (pseudo, code) = crate::db::contacts::get_contact(conn, origin)?
                         .map(|contact| (contact.pseudo, contact.invite_code))
                         .unwrap_or_default();
-                    let tx = conn.unchecked_transaction()?;
-                    let new = handle_incoming_chat_message(
-                        &tx,
-                        &sid,
-                        &mid,
-                        &pseudo,
-                        avatar.as_deref(),
-                        &text,
-                        ts,
-                        r,
-                        channel,
-                        at,
-                        targets.clone(),
-                        reply_to.as_deref(),
-                        origin,
-                    )?;
-                    if !new {
-                        return Ok(Some(Some(None)));
-                    }
-                    let frame = stored_chat_frame(&tx, &sid, &mid, &code, targets)?;
-                    tx.commit()?;
-                    Ok(Some(Some(frame)))
+                    // KT-2409 — only the write is answered as not stored: an
+                    // error before it closes the socket, like a revocation.
+                    let write = || -> anyhow::Result<Option<WsMessage>> {
+                        let tx = conn.unchecked_transaction()?;
+                        let new = handle_incoming_chat_message(
+                            &tx,
+                            &sid,
+                            &mid,
+                            &pseudo,
+                            avatar.as_deref(),
+                            &text,
+                            ts,
+                            r,
+                            channel,
+                            at,
+                            targets.clone(),
+                            reply_to.as_deref(),
+                            origin,
+                        )?;
+                        if !new {
+                            return Ok(None);
+                        }
+                        let frame = stored_chat_frame(&tx, &sid, &mid, &code, targets)?;
+                        tx.commit()?;
+                        Ok(frame)
+                    };
+                    Ok(Some(Some(write())))
                 })
-                .await;
+                .await
+                .ok()
+                .flatten()?;
             let written = match written {
-                Ok(written) => {
-                    written.map(|member| member.ok_or(crate::models::DeliveryRefusal::NotMember))
-                }
-                Err(error) => {
+                None => Err(crate::models::DeliveryRefusal::NotMember),
+                Some(Ok(frame)) => Ok(frame),
+                Some(Err(error)) => {
                     // Neither the message nor an error containing its text
                     // belongs in logs: the SQLite code alone.
                     let code = error
@@ -1761,16 +1778,15 @@ async fn ingest_authorized(
                         .and_then(rusqlite::Error::sqlite_error_code);
                     tracing::warn!(room = ?shared_discussion_id, message_id = ?message_id,
                         code = ?code, "Could not store peer message");
-                    Some(Err(crate::models::DeliveryRefusal::NotStored))
+                    Err(crate::models::DeliveryRefusal::NotStored)
                 }
             };
             match written {
-                None => None,
-                Some(Err(reason)) => {
+                Ok(frame) => Some(frame),
+                Err(reason) => {
                     let _ = refused.set(reason);
                     Some(None)
                 }
-                Some(Ok(frame)) => Some(frame),
             }
         }
         WsMessage::MessageRevised {

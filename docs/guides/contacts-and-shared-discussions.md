@@ -205,7 +205,9 @@ There are two ways to share:
   even when Bob is marked re-pair. A chat opened this way before 0.15.4
   opens again too: at the upgrade, a discussion with no agent that you
   shared with Bob alone counts as your chat with him, and so does the copy
-  Bob shared with you if it still has its « Chat — » title.
+  Bob shared with you if it still has its « Chat — » title. When several
+  qualify, a chat you host comes first, then the oldest: a room Bob shares
+  later never takes its place.
   Groups and other shared discussions stay separate.
   For a new chat, Kronn creates it and shares it in
   one step, after the authenticator code when one is enrolled: if you cancel,

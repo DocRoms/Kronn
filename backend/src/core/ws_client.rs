@@ -612,7 +612,8 @@ async fn handle_peer_connection(
         return PeerEnd::Other;
     }
     // KT-2369 — answers to the peer (a refused message) go out on the send half.
-    let (reply_tx, mut reply_rx) = tokio::sync::mpsc::channel::<WsMessage>(4);
+    let (reply_tx, mut reply_rx) =
+        tokio::sync::mpsc::channel::<WsMessage>(crate::api::ws::PEER_ANSWERS_QUEUED);
     let refused = std::sync::atomic::AtomicBool::new(false);
 
     // Keys of chat/invite frames received FROM this peer, never echoed back
@@ -728,8 +729,8 @@ async fn handle_peer_connection(
                 crate::api::ws::Ingest::Revoked => break,
                 crate::api::ws::Ingest::Skip => {}
                 crate::api::ws::Ingest::Refused(reason) => {
-                    // Dropped when the peer stopped reading: the receive half
-                    // never waits on it.
+                    // Dropped only past `PEER_ANSWERS_QUEUED`, when the peer
+                    // stopped reading: the receive half never waits on it.
                     if let Some(refusal) = crate::api::ws::delivery_refusal(&ws_msg, reason) {
                         let _ = reply_tx.try_send(refusal);
                     }

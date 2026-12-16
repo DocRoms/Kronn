@@ -283,12 +283,17 @@ variant, the contact id, so no public-code path remains.
   (KT-2409): `not_member`, the sender is not a member there, or `not_stored`,
   it could not save the message. A reason only a newer Kronn sends is kept as
   `unknown`, never guessed. Its WARN names the room, the message id and
-  the SQLite code, never the text. A member whose contact is gone or not
+  the SQLite code, never the text. Only a failed write is `not_stored`: a
+  database error before the sender's membership is known closes the socket,
+  as a revocation does. A member whose contact is gone or not
   dialled is recorded too. The sender keeps the mark and its reason in
   `message_undelivered` (migration 327), and the message shows « not
-  delivered to » that member; a storage failure says to send it again. A
-  refusal never waits for a peer that stopped reading: past four queued, it is
-  dropped.
+  delivered to » that member; a storage failure says to send it again. The
+  default `not_member` gives way once to a stated reason, never back: a
+  refusal that changes nothing is neither written nor announced. A refusal
+  never waits for a peer that stopped reading: up to 200 answers wait for it
+  (twice the mirror checks a link sends), and past that it is dropped. No
+  answer repeats an id longer than 128 characters.
 - **Grants ask for the code.** With an authenticator enrolled, generating a
   pairing code, adding a contact, sharing a discussion and giving a deleted
   contact's discussions back ask for it once. Each handler validates the whole

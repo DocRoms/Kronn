@@ -2189,14 +2189,16 @@ mod tests {
     /// contact button made stays the one the contact's row opens, on the side
     /// that made it and on the side that received it. A group room, a room
     /// with an agent (even one listed then given its agent back), another
-    /// received room, a more recent room not titled as a chat and a room made
-    /// after the upgrade are not taken for it. Running again changes nothing.
+    /// received room, a room not titled as a chat and a room made after the
+    /// upgrade are not taken for it. Running again changes nothing. A room a
+    /// contact shares later, even as a `chat-` room titled as a chat, never
+    /// takes the place of a chat made here or before (review round 7).
     #[test]
     fn an_upgraded_database_keeps_the_chats_of_the_contact_button() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         migrations::run_through(&conn, "322_federated_message_origin").unwrap();
-        for (n, (id, pseudo)) in [("c-bob", "Bob"), ("c-carol", "Carol")]
+        for (n, (id, pseudo)) in [("c-bob", "Bob"), ("c-carol", "Carol"), ("c-dan", "Dan")]
             .into_iter()
             .enumerate()
         {
@@ -2240,7 +2242,8 @@ mod tests {
                 r#"["c-carol"]"#,
                 "2026-01-01",
             ),
-            // Listed too: more recent, but not titled as a chat.
+            // Listed too, older or more recent, but not titled as a chat.
+            ("d-older", "Projet Y", true, r#"["c-bob"]"#, "2025-12-15"),
             ("d-project", "Projet X", true, r#"["c-bob"]"#, "2026-01-06"),
             // Listed, then its agent turned back on.
             (
@@ -2272,8 +2275,36 @@ mod tests {
             Some("d-copy"),
             "the chat received"
         );
-        // A chat made since, renamed, comes before any listed one.
-        room("chat-carol", "Carol", true, r#"["c-carol"]"#, "2025-12-01");
+        let received = |id: &str, title: &str, contact: &str, at: &str| {
+            room(id, title, true, &format!(r#"["{contact}"]"#), at);
+            conn.execute(
+                "UPDATE discussions SET shared_host_contact_id = ?2 WHERE id = ?1",
+                params![id, contact],
+            )
+            .unwrap();
+        };
+        // A chat Dan made, renamed here, is Dan's chat when it is the only one.
+        received("chat-dan", "Dan", "c-dan", "2026-01-10");
+        assert_eq!(chat("c-dan").as_deref(), Some("chat-dan"));
+        // Each contact then shares a `chat-` room titled as a chat.
+        for contact in ["c-bob", "c-carol", "c-dan"] {
+            received(
+                &format!("chat-{contact}"),
+                "Chat — Me",
+                contact,
+                "2026-02-01",
+            );
+        }
+        let decoys_ignored = [
+            ("c-bob", "d-chat"),
+            ("c-carol", "d-copy"),
+            ("c-dan", "chat-dan"),
+        ];
+        for (contact, kept) in decoys_ignored {
+            assert_eq!(chat(contact).as_deref(), Some(kept), "{contact}");
+        }
+        // A chat made here since, renamed, comes before any received one.
+        room("chat-carol", "Carol", true, r#"["c-carol"]"#, "2026-01-20");
         assert_eq!(chat("c-carol").as_deref(), Some("chat-carol"));
     }
 }

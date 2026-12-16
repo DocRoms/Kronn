@@ -2803,7 +2803,7 @@ async fn kt2409_a_storage_failure_reaches_the_sender_as_a_storage_failure() {
     );
     assert!(data["not_stored"][&refused].is_null(), "{detail}");
     // Refused again because it could not be saved (its catch-up, say): the
-    // mark keeps the latest reason.
+    // stated reason replaces the default one.
     send_frame(
         &mut peer,
         serde_json::json!({
@@ -2878,6 +2878,43 @@ async fn kt2409_a_storage_failure_reaches_the_sender_as_a_storage_failure() {
         .expect("the sender is not told");
     assert_eq!(answer["message_id"], "m-not-saved");
     assert_eq!(answer["reason"], "not_stored", "{answer}");
+}
+
+/// Review round 7 — a contact cannot toggle the reason of a refusal: the
+/// default one gives way once to a stated one, never back. A frame that
+/// changes nothing is neither written nor announced.
+#[tokio::test]
+async fn kt2409_a_refusal_changes_its_reason_once() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    shared_room(&state, "d-sent", "s-sent", &[&member]).await;
+    let message = type_message(&state, "d-sent", "refused again and again").await;
+    let mut bus = state.ws_broadcast.subscribe();
+    for reason in [None, Some("not_stored"), None, Some("rate_limited"), None] {
+        let mut frame = serde_json::json!({
+            "type": "delivery_refused",
+            "shared_discussion_id": "s-sent",
+            "message_id": message,
+        });
+        if let Some(reason) = reason {
+            frame["reason"] = reason.into();
+        }
+        send_frame(&mut peer, frame).await;
+    }
+    tokio::time::sleep(SECOND / 2).await;
+    let mut announced = 0;
+    while let Ok(event) = bus.try_recv() {
+        announced += usize::from(matches!(event, WsMessage::MessageNotDelivered { .. }));
+    }
+    assert_eq!(announced, 2, "the first refusal and its stated reason only");
+    let detail = get_json(router(&state), "/api/discussions/d-sent").await.1;
+    assert_eq!(
+        detail["data"]["not_stored"][&message],
+        serde_json::json!(["TestPeer"]),
+        "{detail}"
+    );
 }
 
 /// Review round 5 (N1) — a contact admitted while room traffic flows reads
@@ -3006,13 +3043,17 @@ async fn kt2401_the_copies_checked_for_one_host_are_bounded() {
 }
 
 /// Review round 5 (N3) — refusals to a contact that stopped reading are
-/// dropped, never waited on: what it sends next is still read.
+/// never waited on: what it sends next is still read. Review round 7 — and
+/// once it reads again, each room withdrawn since its last visit is told.
 #[tokio::test]
 async fn kt2401_refusals_to_a_contact_that_stopped_reading_never_hold_the_socket() {
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let member = test_contact_id(TEST_PEER_CODE);
     shared_room(&state, "d-live", "s-live", &[&member]).await;
+    for i in 0..12 {
+        shared_room(&state, &format!("d-gone-{i}"), &format!("s-gone-{i}"), &[]).await;
+    }
     // Far more than the socket buffers hold: the writer stalls on them.
     let big = "x".repeat(1 << 20);
     for i in 0..24 {
@@ -3025,15 +3066,15 @@ async fn kt2401_refusals_to_a_contact_that_stopped_reading_never_hold_the_socket
         )
         .await;
     }
-    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
     tokio::time::sleep(2 * SECOND).await;
-    // Each unknown room earns a refusal the stalled writer cannot send.
+    // Each withdrawn room earns a refusal the stalled writer cannot send yet.
     for i in 0..12 {
         send_frame(
             &mut peer,
             serde_json::json!({
                 "type": "disc_sync_request",
-                "shared_discussion_id": format!("s-unknown-{i}"),
+                "shared_discussion_id": format!("s-gone-{i}"),
                 "since_timestamp": 0,
             }),
         )
@@ -3056,6 +3097,18 @@ async fn kt2401_refusals_to_a_contact_that_stopped_reading_never_hold_the_socket
     assert!(
         stored_within(&state, "m-after-refusals", 5 * SECOND).await,
         "refusals waiting on a contact that stopped reading held the receive half"
+    );
+    let mut withdrawn = 0;
+    while withdrawn < 12
+        && next_frame_of_type(&mut rx, "share_withdrawn", 10 * SECOND)
+            .await
+            .is_some()
+    {
+        withdrawn += 1;
+    }
+    assert_eq!(
+        withdrawn, 12,
+        "withdrawals were lost while the writer stalled"
     );
 }
 
@@ -3099,7 +3152,11 @@ async fn kt2401_refusals_to_a_dialled_contact_that_stopped_reading_never_hold_th
             .unwrap();
     }
     shared_room(&alice, "d-bob", "s-bob", &["c-bob"]).await;
+    for i in 0..12 {
+        shared_room(&alice, &format!("d-gone-{i}"), &format!("s-gone-{i}"), &[]).await;
+    }
     let (linked_tx, linked) = tokio::sync::oneshot::channel();
+    let (read_tx, read_again) = tokio::sync::oneshot::channel::<()>();
     // Bob answers the handshake, then reads nothing more.
     let bob = tokio::spawn(async move {
         use tokio_tungstenite::tungstenite::Message;
@@ -3147,7 +3204,7 @@ async fn kt2401_refusals_to_a_dialled_contact_that_stopped_reading_never_hold_th
             .map(|i| {
                 serde_json::json!({
                     "type": "disc_sync_request",
-                    "shared_discussion_id": format!("s-unknown-{i}"),
+                    "shared_discussion_id": format!("s-gone-{i}"),
                     "since_timestamp": 0,
                 })
             })
@@ -3167,8 +3224,19 @@ async fn kt2401_refusals_to_a_dialled_contact_that_stopped_reading_never_hold_th
                 .await
                 .unwrap();
         }
-        tokio::time::sleep(10 * SECOND).await;
-        drop(rx);
+        // Bob reads again once Alice is shown to read on: every answer comes.
+        let _ = read_again.await;
+        let mut withdrawn = 0;
+        while withdrawn < 12
+            && next_ws_matching(&mut rx, 10 * SECOND, |m| {
+                matches!(m, WsMessage::ShareWithdrawn { .. })
+            })
+            .await
+            .is_some()
+        {
+            withdrawn += 1;
+        }
+        withdrawn
     });
     let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
     tokio::time::timeout(10 * SECOND, linked)
@@ -3195,10 +3263,104 @@ async fn kt2401_refusals_to_a_dialled_contact_that_stopped_reading_never_hold_th
         });
     }
     let stored = stored_within(&alice, "m-from-bob", 8 * SECOND).await;
+    let _ = read_tx.send(());
+    let withdrawn = tokio::time::timeout(30 * SECOND, bob).await;
     dialer.abort();
-    bob.abort();
     assert!(
         stored,
         "refusals waiting on a dialled contact that stopped reading held the receive half"
+    );
+    assert_eq!(
+        withdrawn.ok().and_then(Result::ok),
+        Some(12),
+        "withdrawals were lost while the writer stalled"
+    );
+}
+
+/// A chat message from the test peer into `room`, under `message_id`.
+fn peer_chat(room: &str, message_id: &str) -> Value {
+    serde_json::json!({
+        "type": "chat_message",
+        "shared_discussion_id": room,
+        "message_id": message_id,
+        "from_pseudo": "TestPeer",
+        "from_avatar_email": null,
+        "from_invite_code": TEST_PEER_CODE,
+        "content": "refused here",
+        "timestamp": chrono::Utc::now().timestamp_millis(),
+    })
+}
+
+/// Review round 7 — no answer repeats an id longer than any Kronn makes: a
+/// contact that stopped reading cannot pile such answers up here.
+#[tokio::test]
+async fn kt2401_no_answer_repeats_an_id_no_kronn_makes() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
+    let sync = |room: &str| {
+        serde_json::json!({
+            "type": "disc_sync_request",
+            "shared_discussion_id": room,
+            "since_timestamp": 0,
+        })
+    };
+    let long = "s".repeat(129);
+    for frame in [
+        sync(&long),
+        peer_chat(&long, "m-short"),
+        peer_chat("s-unknown", &"m".repeat(129)),
+        peer_chat("s-unknown", "m-answered"),
+        sync("s-answered"),
+    ] {
+        send_frame(&mut peer, frame).await;
+    }
+    let mut answers = Vec::new();
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout(3 * SECOND, StreamExt::next(&mut rx)).await
+    {
+        let tokio_tungstenite::tungstenite::Message::Text(text) = frame else {
+            continue;
+        };
+        let value: Value = serde_json::from_str(text.as_ref()).unwrap_or(Value::Null);
+        let id = match value["type"].as_str() {
+            Some("delivery_refused") => &value["message_id"],
+            Some("share_withdrawn") => &value["shared_discussion_id"],
+            _ => continue,
+        };
+        answers.push(id.as_str().unwrap_or_default().to_owned());
+        if answers.last().is_some_and(|id| id == "s-answered") {
+            break;
+        }
+    }
+    assert_eq!(answers, ["m-answered", "s-answered"]);
+}
+
+/// Review round 7 — a database error before the sender's membership is known
+/// closes the socket, as a revocation does: only a failed write is answered
+/// « not saved ».
+#[tokio::test]
+async fn kt2409_a_failed_membership_check_is_never_answered_as_not_stored() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-room", "s-room", &[&member]).await;
+    let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
+    // From now on, every read of the discussions fails on this connection.
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "CREATE TEMP VIEW discussions AS SELECT * FROM main.discussions
+                 WHERE abs(-9223372036854775808) > 0;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    send_frame(&mut peer, peer_chat("s-room", "m-unchecked")).await;
+    let answer = next_frame_of_type(&mut rx, "delivery_refused", 3 * SECOND).await;
+    assert!(
+        answer.is_none(),
+        "answered before membership was known: {answer:?}"
     );
 }

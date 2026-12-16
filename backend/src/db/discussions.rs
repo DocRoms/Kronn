@@ -1016,8 +1016,9 @@ pub fn chat_title(ui_language: &str, pseudo: &str) -> String {
 /// id on both sides. A room title is editable and is never proof of a chat.
 /// A chat Kronn 0.15.3 made has an ordinary shared id: the upgrade listed it
 /// once in `legacy_contact_chats` (migration 328). One hosted here still has
-/// no agent; a received copy never had that flag. A `chat-` room comes
-/// first, then one still titled as a chat, then the most recent.
+/// no agent; a received copy never had that flag. One hosted here comes
+/// first, still titled as a chat first, then the oldest: a room a contact
+/// shares later, whatever its id or title, never takes the place of a chat.
 pub fn existing_chat(conn: &Connection, contact_id: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
@@ -1029,8 +1030,9 @@ pub fn existing_chat(conn: &Connection, contact_id: &str) -> Result<Option<Strin
            AND (shared_host_contact_id IS NULL OR shared_host_contact_id = ?1)
            AND json_array_length(shared_with_json) = 1
            AND json_extract(shared_with_json, '$[0]') = ?1
-         ORDER BY shared_id GLOB 'chat-*' DESC, title GLOB 'Chat — *' DESC,
-                  updated_at DESC, id
+         ORDER BY shared_host_contact_id IS NULL DESC,
+                  (shared_host_contact_id IS NULL AND title GLOB 'Chat — *') DESC,
+                  created_at, id
          LIMIT 1",
             params![contact_id],
             |row| row.get(0),
@@ -3691,7 +3693,8 @@ pub fn list_unknown_origin_messages(conn: &Connection, discussion_id: &str) -> R
 }
 
 /// KT-2369 — note that `message_id` did not reach `contact_id`, and why
-/// (KT-2409); true the first time, and when the reason changes.
+/// (KT-2409); true the first time, and the one time a stated reason replaces
+/// the default `not_member`. Never back, so a contact cannot toggle it.
 pub fn record_undelivered(
     conn: &Connection,
     message_id: &str,
@@ -3702,7 +3705,8 @@ pub fn record_undelivered(
     let written = conn.execute(
         "INSERT INTO message_undelivered (message_id, contact_id, pseudo, created_at, reason)
          VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (message_id, contact_id)
-         DO UPDATE SET reason = excluded.reason WHERE reason != excluded.reason",
+         DO UPDATE SET reason = excluded.reason
+         WHERE reason = 'not_member' AND excluded.reason != 'not_member'",
         params![
             message_id,
             contact_id,
