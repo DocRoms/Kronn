@@ -223,6 +223,15 @@ summaries; changing them requires no backend restart. The agent process is also
 killed on client-requested cancellation. Partial responses retain an explicit
 timeout notice.
 [src: file: backend/src/models/setup.rs:1141-1145#agent_global_timeout_min]
+
+A workflow Agent or Exec step may also declare `max_duration_secs`, its own
+wall-clock ceiling: unlike `stall_timeout_secs` it fires even while the step is
+still producing output. The process is killed, the step fails with
+`Maximum duration exceeded (Ns)` and keeps its partial output, it is not
+retried, and a declared `on_timeout` routes the run exactly as it does for a
+stall (Goto a recovery step, or Stop). Absent = no ceiling. Set it below the
+run's own guard so the step is cut on its own instead of the whole run being
+stopped.
 [src: file: backend/src/models/setup.rs:1369-1382#MAX_AGENT_GLOBAL_TIMEOUT_MIN]
 [src: file: backend/src/api/setup.rs:1894-1901#clamp_stall_timeout_min]
 [src: file: backend/src/api/discussions/streaming.rs:5417-5447#agent_stall_timeout_min]
