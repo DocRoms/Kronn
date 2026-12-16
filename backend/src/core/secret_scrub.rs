@@ -501,19 +501,20 @@ fn add_user_info(set: &mut SecretSet, value: &str) {
 
 /// The credentials a value carries, the value itself aside (the rule G4b
 /// the round-14 review measured):
-/// - `${…}` references and the JSON escapes `\n`, `\r`, `\t` are
-///   separators, and the value is cut on whitespace and `, ; & " ' { } [ ]
-///   ( ) < >`;
+/// - `${…}` references and the JSON escapes `\n`, `\r`, `\t`, `\"`, `\'`
+///   are separators, and the value is cut on whitespace and `, ; & " ' { }
+///   [ ] ( ) < >`;
 /// - with `positions`, a token is in a credential's position after a
 ///   [`scheme_word`] (never a token itself), under a key naming a secret
 ///   (`password=`, `"private_key_id":`), or after such a `key:` or `key=`
 ///   standing alone, when it holds 4 bytes and is not a URL; a lone `:`
 ///   ends a scheme; what follows such a key is never a key itself;
 /// - a chunk ending in one `=` names such a key (`password=`, `Token
-///   token=` before a quoted value) unless it reads as base64
-///   `user:password` or is a [`padded_token`]; with `positions`, before a
-///   quote opening a value ([`quoted_spans`]) it is that key only, never a
-///   credential itself, and before an empty value it names nothing; before
+///   token=`) unless it reads as base64 `user:password`; before a quote
+///   opening a value ([`quoted_spans`]) always, else only where no value is
+///   expected and when it is no [`padded_token`]; with `positions`, before
+///   an opening quote it is that key only, and a credential only if it may
+///   be a padded token, and before an empty value it names nothing; before
 ///   a quote closing a value it is a value; else it may also be a padded
 ///   token, and any other chunk ending in `=` is one (`Basic <base64>==`);
 /// - a token in that position, or shaped like a credential
@@ -527,12 +528,13 @@ fn add_user_info(set: &mut SecretSet, value: &str) {
 /// Without `positions` (the words of a header that names no credential),
 /// only the tokens shaped like one and a URL's user info are added.
 pub fn add_credential_tokens(set: &mut SecretSet, value: &str, positions: bool) {
-    let cleaned = without_references(value)
-        .replace("\\n", " ")
-        .replace("\\r", " ")
-        .replace("\\t", " ");
+    let cleaned = ["\\n", "\\r", "\\t", "\\\"", "\\'"]
+        .iter()
+        .fold(without_references(value), |text, escape| {
+            text.replace(escape, " ")
+        });
     let chunks: Vec<&str> = cleaned
-        .split(|c: char| c.is_whitespace() || ",;&\"'{}[]()<>".contains(c))
+        .split(separator)
         .filter(|chunk| !chunk.is_empty())
         .collect();
     let quotes = quoted_spans(&cleaned);
@@ -543,30 +545,34 @@ pub fn add_credential_tokens(set: &mut SecretSet, value: &str, positions: bool) 
             after_scheme = false;
             continue;
         }
-        // `key=value`; a chunk ending in `=` only is a token, base64
-        // padded. Where no value is expected, one `=` after a key naming a
-        // secret also opens a value, after a scheme too (`Token token="…"`),
-        // unless the chunk decodes to `user:password` (`Basic <base64>=`) or
-        // is a padded token.
-        let padded = chunk
-            .find('=')
-            .filter(|&at| chunk[at..].chars().all(|c| c == '='));
-        let names_key = padded.is_some_and(|at| {
-            !pending
-                && at + 1 == chunk.len()
-                && secret_key(&chunk[..at])
-                && !base64_text(chunk).is_some_and(|text| text.contains(':'))
-                && !padded_token(chunk)
-        });
         let end = chunk.as_ptr() as usize - cleaned.as_ptr() as usize + chunk.len();
         let quote = quotes
             .binary_search_by_key(&end, |&(at, _)| at)
             .ok()
             .map(|found| quotes[found].1);
+        let opens = matches!(quote, Some(Quote::Opens | Quote::Empty));
+        // `key=value`; a chunk ending in `=` only is a token, base64
+        // padded. One `=` after a key naming a secret also opens a value,
+        // after a scheme too (`Token token=`), unless the chunk decodes to
+        // `user:password` (`Basic <base64>=`): before a quote opening a value
+        // always (`key="…"`), elsewhere where no value is expected and when
+        // the chunk is no padded token.
+        let padded = chunk
+            .find('=')
+            .filter(|&at| chunk[at..].chars().all(|c| c == '='));
+        let names_key = padded.is_some_and(|at| {
+            at + 1 == chunk.len()
+                && secret_key(&chunk[..at])
+                && !base64_text(chunk).is_some_and(|text| text.contains(':'))
+                && (opens || (!pending && !padded_token(chunk)))
+        });
         // Before a quote opening a value, it is that key only, whose name is
-        // no credential (`oauth_consumer_key="…"`); an empty value opens
-        // nothing (`oauth_token=""`).
-        if positions && names_key && matches!(quote, Some(Quote::Opens | Quote::Empty)) {
+        // no credential (`oauth_consumer_key="…"`), unless it may be a padded
+        // token too; an empty value opens nothing (`oauth_token=""`).
+        if positions && names_key && opens {
+            if padded_token(chunk) {
+                set.add(chunk);
+            }
             pending = quote == Some(Quote::Opens);
             after_scheme = false;
             continue;
@@ -640,7 +646,8 @@ enum Quote {
 
 /// The quotes of `text` that bound a quoted value, by byte offset, in
 /// order: a `"` or `'` not glued after a letter or digit (`it's`) opens a
-/// value, empty when the same quote follows it, and that quote closes it; a
+/// value, and the same quote not glued before one closes it; the value is
+/// empty when it holds separators only (a `${…}` reference, a space); a
 /// quote never closed bounds nothing.
 fn quoted_spans(text: &str) -> Vec<(usize, Quote)> {
     let mut quotes = Vec::new();
@@ -648,8 +655,10 @@ fn quoted_spans(text: &str) -> Vec<(usize, Quote)> {
     let mut previous = ' ';
     for (at, c) in text.char_indices() {
         match open {
-            Some((start, quote)) if c == quote => {
-                let role = if start + 1 == at {
+            Some((start, quote))
+                if c == quote && !text[at + 1..].starts_with(char::is_alphanumeric) =>
+            {
+                let role = if text[start + 1..at].chars().all(separator) {
                     Quote::Empty
                 } else {
                     Quote::Opens
@@ -666,6 +675,11 @@ fn quoted_spans(text: &str) -> Vec<(usize, Quote)> {
         previous = c;
     }
     quotes
+}
+
+/// Whether a character of a value separates its chunks.
+fn separator(c: char) -> bool {
+    c.is_whitespace() || ",;&\"'{}[]()<>".contains(c)
 }
 
 /// `value` with each `${…}` reference (to its end) replaced by a space.
@@ -3037,6 +3051,28 @@ mod tests {
         );
     }
 
+    /// The rows of a table `names | value | secrets | words` read wrong: each
+    /// name (`.` for a value alone) adds the value, after which its secrets
+    /// read `***` and its words stay.
+    fn wrong_rows(table: &str) -> Vec<String> {
+        let mut wrong = Vec::new();
+        for row in table.lines().filter(|row| !row.trim().is_empty()) {
+            let fields: Vec<&str> = row.split('|').map(str::trim).collect();
+            let secrets: Vec<&str> = fields[2].split_whitespace().collect();
+            let text = format!("Echo {} | {} end", secrets.join(" "), fields[3]);
+            let stars = vec!["***"; secrets.len()].join(" ");
+            for name in fields[0].split_whitespace() {
+                let mut set = SecretSet::new();
+                add_shape(&mut set, name.trim_matches('.'), fields[1]);
+                let read = set.scrub(&text);
+                if read != format!("Echo {stars} | {} end", fields[3]) {
+                    wrong.push(format!("{name}: {} -> {read}", fields[1]));
+                }
+            }
+        }
+        wrong
+    }
+
     /// Round 20 (Argon's round-20 review, findings 1 to 3) — a quote opens a
     /// value only where the value's quoted spans say so: a token before the
     /// quote closing its span is masked (`auth="Bearer <base64>="`), with or
@@ -3046,120 +3082,64 @@ mod tests {
     /// any key name read as one still mask the value.
     #[test]
     fn a_quote_opens_a_value_only_where_the_quoted_spans_say_so() {
-        let all: &[&str] = &["", "Authorization", "X-Trace"];
-        let named: &[&str] = &["", "Authorization"];
-        let token = "MkEyc2VjcmV0MTI=";
-        type Row<'a> = (&'a [&'a str], &'a str, &'a [&'a str], &'a [&'a str]);
-        let rows: [Row<'_>; 16] = [
-            (
-                &["", "Authorization", "X-Trace"],
-                "auth=\"Bearer MkEyc2VjcmV0MTI=\"",
-                &[token],
-                &["Bearer"],
-            ),
-            (
-                &["X-Auth"],
-                "\"Bearer MkEyc2VjcmV0MTI=\"",
-                &[token, "2A2secret12"],
-                &["Bearer"],
-            ),
-            (
-                &["X-Trace"],
-                "\"prefix MkEyc2VjcmV0MTI=\"",
-                &[token],
-                &["prefix"],
-            ),
-            (
-                all,
-                "OAuth oauth_token=\"\", oauth_consumer_key=\"opensesame\"",
-                &["opensesame"],
-                &["oauth_token=", "oauth_consumer_key="],
-            ),
-            (
-                named,
-                "password=\"\" token=\"opensesamq\"",
-                &["opensesamq"],
-                &["password=", "token="],
-            ),
-            (
-                all,
-                "Bearer MkEyc2VjcmV0MTI= realm=prod",
-                &[token, "2A2secret12"],
-                &["realm", "prod"],
-            ),
-            (
-                all,
-                "Bearer MkEyc2VjcmV0MTI= backup",
-                &[token, "2A2secret12"],
-                &["backup"],
-            ),
-            (all, "Token token= opensesame", &["opensesame"], &["Token"]),
-            (
-                named,
-                "\"Bearer abcdKEYefgh=\" backup",
-                &["abcdKEYefgh="],
-                &["backup"],
-            ),
-            (
-                &["X-Trace"],
-                "pre r20_KEY-secret01='tail'",
-                &["r20_KEY-secret01="],
-                &["pre", "tail"],
-            ),
-            (
-                named,
-                "Token it's token='opensesame'",
-                &["opensesame"],
-                &["Token"],
-            ),
-            (
-                named,
-                "Token keyring2= opensesame",
-                &["opensesame"],
-                &["Token"],
-            ),
-            (
-                named,
-                "Token r20_keyring= opensesame",
-                &["opensesame"],
-                &["Token"],
-            ),
-            (
-                named,
-                "Token keyring= opensesame",
-                &["opensesame"],
-                &["Token"],
-            ),
-            (
-                named,
-                "Token oauth2token= opensesame",
-                &["opensesame"],
-                &["Token"],
-            ),
-            (
-                named,
-                "Digest response= opensesame",
-                &["opensesame"],
-                &["Digest"],
-            ),
-        ];
-        let mut wrong = Vec::new();
-        for (names, value, secrets, words) in rows {
-            for name in names {
-                let mut set = SecretSet::new();
-                add_shape(&mut set, name, value);
-                let text = format!("Echo {} | {} end", secrets.join(" "), words.join(" "));
-                let masked = format!(
-                    "Echo {} | {} end",
-                    vec!["***"; secrets.len()].join(" "),
-                    words.join(" ")
-                );
-                let read = set.scrub(&text);
-                if read != masked {
-                    wrong.push(format!("{name}: {value} -> {read}"));
-                }
-            }
-        }
+        let wrong = wrong_rows(
+            r#"
+. Authorization X-Trace | auth="Bearer MkEyc2VjcmV0MTI=" | MkEyc2VjcmV0MTI= | Bearer
+X-Auth | "Bearer MkEyc2VjcmV0MTI=" | MkEyc2VjcmV0MTI= 2A2secret12 | Bearer
+X-Trace | "prefix MkEyc2VjcmV0MTI=" | MkEyc2VjcmV0MTI= | prefix
+. Authorization X-Trace | OAuth oauth_token="", oauth_consumer_key="opensesame" | opensesame | oauth_token= oauth_consumer_key=
+. Authorization | password="" token="opensesamq" | opensesamq | password= token=
+. Authorization X-Trace | Bearer MkEyc2VjcmV0MTI= realm=prod | MkEyc2VjcmV0MTI= 2A2secret12 | realm prod
+. Authorization X-Trace | Bearer MkEyc2VjcmV0MTI= backup | MkEyc2VjcmV0MTI= 2A2secret12 | backup
+. Authorization X-Trace | Token token= opensesame | opensesame | Token
+. Authorization | "Bearer abcdKEYefgh=" backup | abcdKEYefgh= | backup
+X-Trace | pre r20_KEY-secret01='tail' | r20_KEY-secret01= | pre tail
+. Authorization | Token it's token='opensesame' | opensesame | Token
+. Authorization | Token keyring2= opensesame | opensesame | Token
+. Authorization | Token r20_keyring= opensesame | opensesame | Token
+. Authorization | Token keyring= opensesame | opensesame | Token
+. Authorization | Token oauth2token= opensesame | opensesame | Token
+. Authorization | Digest response= opensesame | opensesame | Digest
+"#,
+        );
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Round 21 (Argon's round-21 review, findings 1 to 3, Claude's r21-a) —
+    /// a quoted value of references, spaces or separators only is empty, so
+    /// a word after it stays; before a quote opening a value, `key=` is that
+    /// key whatever its letters and whatever came before; an escaped quote
+    /// bounds nothing, nor does a quote glued before a letter or digit
+    /// (`realm="abc, password="`); a padded token glued to an opening quote
+    /// is masked too.
+    #[test]
+    fn a_quoted_value_is_read_through_escapes_references_and_key_letters() {
+        let wrong = wrong_rows(
+            r#"
+. Authorization X-Trace | OAuth oauth_token="${ENV.OAUTH_TOKEN}", oauth_consumer_key="opensesame" | opensesame | OAuth oauth_consumer_key=
+. Authorization X-Trace | Digest nonce="${ENV.NONCE}", response="opensesame" | opensesame | Digest
+. Authorization X-Trace | OAuth oauth_token=" ", oauth_consumer_key="opensesame" | opensesame | OAuth
+. Authorization | password="\n" token="opensesamq" | opensesamq | password= token=
+. Authorization | password="," token="opensesamq" | opensesamq | password= token=
+. Authorization X-Trace | token="${ENV.T}" realm=prod | | realm prod
+. Authorization | token="," realm=prod | | realm prod
+. Authorization X-Trace | OAuth oauth_token=${ENV.OAUTH_TOKEN}, oauth_consumer_key="opensesame" | opensesame | OAuth
+. Authorization | Authorization: token="opensesame" | opensesame | Authorization
+. Authorization X-Trace | Digest nonce123456="opensesame" | opensesame | Digest
+. Authorization X-Trace | Digest responseresponsexyz="opensesame" | opensesame | Digest
+. Authorization X-Trace | OAuth oauthNonce1="opensesame" | opensesame | OAuth
+. Authorization X-Trace | OAuth clientAuthAssertion="opensesame" | opensesame | OAuth
+. Authorization X-Auth | keyring2abc="opensesame" | opensesame |
+. Authorization X-Trace | Digest realm="Acme \"", response="opensesame" | opensesame | Digest Acme
+. Authorization X-Trace | Digest realm="5\"!", response="opensesame" | opensesame | Digest
+. Authorization X-Trace | Digest username="bob\"", password="opensesame" | opensesame | Digest bob
+. Authorization | realm="a\"", token="abcdKEYefg1h=", x="y" | abcdKEYefg1h= | realm=
+. Authorization X-Trace | Digest realm="abc, password="opensesame" | opensesame | Digest
+. Authorization | {\"password\":\"opensesame\"} | opensesame | password
+. Authorization X-Trace | Bearer MkEyc2VjcmV0MTI="opensesame" | MkEyc2VjcmV0MTI= opensesame | Bearer
+. Authorization X-Trace | Digest realm="C:\\", response="opensesame" | opensesame | Digest
+"#,
+        );
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
