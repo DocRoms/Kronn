@@ -185,3 +185,86 @@ export function isDelegateSubtasksIncomplete(step: WorkflowStep): boolean {
   if (!config?.parent_task?.trim()) return true;
   return Object.keys(config.worker_map ?? {}).length === 0 && !config.default_worker;
 }
+
+/** A Gate's `gate_request_changes_targets` from its default target (the select)
+ *  and the extra choices (the checkboxes): `[default, ...extras]`, or `[]` when
+ *  there are no extras, so a gate with one target keeps saving the single field. */
+function buildGateTargets(defaultTarget: string | null | undefined, extras: string[]): string[] {
+  if (extras.length === 0) return [];
+  return defaultTarget ? [defaultTarget, ...extras] : extras;
+}
+
+/** The step a Gate sends the run back to by default, as the server reads it
+ *  (`gate_request_changes_choices`): the head of the saved targets list, else
+ *  its explicit target, else the step before it (what the runner falls back to). */
+export function gateDefaultTarget(
+  saved: string[] | null | undefined,
+  explicit: string | null | undefined,
+  previousStep: string | null | undefined,
+): string | null {
+  return saved?.[0] || explicit || previousStep || null;
+}
+
+/** Tick or untick `name` among a Gate's extra request-changes targets.
+ *  `defaultTarget` is the effective default ([`gateDefaultTarget`]), so an
+ *  implicit "previous step" default stays first once a list is saved. */
+export function toggleGateTarget(
+  defaultTarget: string | null | undefined,
+  targets: string[],
+  name: string,
+  checked: boolean,
+): string[] {
+  const extras = targets.filter(t => t !== defaultTarget && t !== name);
+  if (checked) extras.push(name);
+  return buildGateTargets(defaultTarget, extras);
+}
+
+/** The Gate fields an editor writes when `name` is ticked or unticked among
+ *  its extra targets. Unticking the last extra empties the list, so the
+ *  default it carried moves to the single field: a list-only Gate keeps
+ *  replaying the same step, never the implicit previous one. */
+export function gateTargetsAfterToggle(
+  saved: string[] | null | undefined,
+  explicit: string | null | undefined,
+  previousStep: string | null | undefined,
+  name: string,
+  checked: boolean,
+): { gate_request_changes_targets: string[]; gate_request_changes_target: string | null } {
+  const fallback = gateDefaultTarget(saved, explicit, previousStep);
+  const targets = toggleGateTarget(fallback, saved ?? [], name, checked);
+  const single = targets.length === 0 && fallback && (fallback !== previousStep || explicit)
+    ? fallback
+    : explicit ?? null;
+  return { gate_request_changes_targets: targets, gate_request_changes_target: single };
+}
+
+/** A Gate's request-changes fields once the step `from` is renamed to `to`
+ *  (`to` null: the step is removed). A removed target leaves the list; a list
+ *  left with its default alone falls back to the single field, as the editor
+ *  saves a one-target Gate. Other steps come back unchanged. */
+export function gateTargetsAfterStepChange<T extends Pick<WorkflowStep, 'gate_request_changes_target' | 'gate_request_changes_targets'>>(
+  step: T,
+  from: string,
+  to: string | null,
+): T {
+  const list = step.gate_request_changes_targets ?? [];
+  const single = step.gate_request_changes_target ?? null;
+  if (!list.includes(from) && single !== from) return step;
+  const swap = (name: string) => (name === from ? to : name);
+  const targets = list.map(swap).filter((name): name is string => name !== null);
+  const explicit = single === null ? null : swap(single);
+  if (targets.length > 1) {
+    return { ...step, gate_request_changes_targets: targets, gate_request_changes_target: explicit };
+  }
+  return { ...step, gate_request_changes_targets: [], gate_request_changes_target: targets[0] ?? explicit };
+}
+
+/** Re-head the targets list when the default target (the select) changes. */
+export function withGateDefault(
+  oldDefault: string | null | undefined,
+  newDefault: string | null | undefined,
+  targets: string[],
+): string[] {
+  const extras = targets.filter(t => t !== oldDefault && t !== newDefault);
+  return buildGateTargets(newDefault, extras);
+}
