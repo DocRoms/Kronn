@@ -2498,11 +2498,19 @@ impl ToolExecutor for KronnToolExecutor {
                     None => {
                         let (_, Json(res)) = crate::api::discussion_scope::get_scope(
                             State(self.state.clone()),
-                            Path(discussion_id),
+                            Path(discussion_id.clone()),
                             gated.admitted.as_ref().map(|admitted| axum::Extension(admitted.caller.clone())),
                         )
                         .await;
-                        unwrap_api(call, res.success, res.data, res.error)
+                        let mut result = unwrap_api(call, res.success, res.data, res.error);
+                        if result.ok {
+                            // Only identify the verified worktree. A direct room
+                            // need not send a host path to its provider.
+                            if let Some(root) = self.discussion_root(discussion_id, true).await {
+                                result.content["workspace_root"] = json!(root);
+                            }
+                        }
+                        result
                     }
                     Some(project) => {
                         let request = match serde_json::from_value::<
@@ -3611,7 +3619,7 @@ impl KronnToolExecutor {
     ///
     ///  1. a **managed** worktree, when the room is an orchestrated task's
     ///     sub-discussion (that checkout is the one the execution owns);
-    ///  2. the verified worktree of an isolated discussion;
+    ///  2. the verified worktree of an isolated or review discussion;
     ///  3. a workspace a CLI declared for the room;
     ///  4. the project's path for a direct discussion.
     ///
@@ -3641,12 +3649,23 @@ impl KronnToolExecutor {
                 .ok()?
                 .map(std::path::PathBuf::from);
         };
+        self.discussion_root(disc_id, false).await
+    }
+
+    async fn discussion_root(
+        &self,
+        disc_id: String,
+        worktree_only: bool,
+    ) -> Option<std::path::PathBuf> {
         let resolved = self
             .state
             .db
             .with_read_conn(move |conn| {
                 let rows = crate::db::discussion_workspaces::list_for_discussion(conn, &disc_id)?;
                 if let Some(managed) = rows.iter().find(|row| row.ownership == "managed") {
+                    if worktree_only {
+                        return Ok(None);
+                    }
                     return Ok(managed
                         .canonical_path
                         .clone()
@@ -3655,12 +3674,11 @@ impl KronnToolExecutor {
                 let Some(disc) = crate::db::discussions::get_discussion(conn, &disc_id)? else {
                     return Ok(None);
                 };
-                if disc.workspace_mode == "Isolated" {
-                    // A missing, moved or switched checkout must never redirect a
-                    // tool to the main checkout, even at full access.
-                    let (Some(id), Some(path), Some(branch)) =
-                        (disc.project_id, disc.workspace_path, disc.worktree_branch)
-                    else {
+                let review = disc.workspace_mode == crate::core::worktree::REVIEW_WORKSPACE_MODE;
+                if review || disc.workspace_mode == "Isolated" {
+                    // KT-2011: never substitute the main checkout for a missing
+                    // worktree. A review has a detached HEAD, not a branch.
+                    let (Some(id), Some(path)) = (disc.project_id, disc.workspace_path) else {
                         return Ok(None);
                     };
                     let Some(project) = crate::db::projects::get_project(conn, &id)? else {
@@ -3668,18 +3686,28 @@ impl KronnToolExecutor {
                     };
                     let repo = std::path::Path::new(&project.path);
                     let checkout = std::path::Path::new(&path);
-                    if !repo.is_absolute() || !checkout.is_absolute() || branch.is_empty() {
+                    if !repo.is_absolute() || !checkout.is_absolute() || !checkout.is_dir() {
                         return Ok(None);
                     }
                     let admin = crate::core::worktree::registered_worktree_git_dir(repo, checkout)
                         .map_err(anyhow::Error::msg)?;
                     let head =
                         crate::core::fs_guard::guarded_read_head(repo, &admin.join("HEAD"), 4096)?;
-                    let expected = format!("ref: refs/heads/{branch}");
                     let matches = head.as_deref().is_some_and(|bytes| {
-                        bytes.strip_suffix(b"\n").unwrap_or(bytes) == expected.as_bytes()
+                        let head = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+                        if review {
+                            matches!(head.len(), 40 | 64) && head.iter().all(u8::is_ascii_hexdigit)
+                        } else {
+                            disc.worktree_branch.as_deref().is_some_and(|branch| {
+                                !branch.is_empty()
+                                    && head == format!("ref: refs/heads/{branch}").as_bytes()
+                            })
+                        }
                     });
                     return Ok(matches.then_some(path));
+                }
+                if worktree_only {
+                    return Ok(None);
                 }
                 if let Some(path) = rows
                     .first()
@@ -3699,6 +3727,27 @@ impl KronnToolExecutor {
             .await
             .ok()??;
         Some(std::path::PathBuf::from(resolved))
+    }
+
+    /// Distinguish a lost checkout from an unattached discussion. Only
+    /// inspect the room again on the refusal path.
+    async fn workspace_refusal(&self) -> String {
+        if let Some(id) = self.disc_id.clone() {
+            let mode = self
+                .state
+                .db
+                .with_read_conn(move |conn| {
+                    Ok(crate::db::discussions::get_discussion(conn, &id)?
+                        .map(|disc| disc.workspace_mode))
+                })
+                .await;
+            if let Ok(Some(mode)) = mode {
+                if mode == crate::core::worktree::REVIEW_WORKSPACE_MODE || mode == "Isolated" {
+                    return format!("refused: the {mode} worktree is missing or could not be verified. Restore the worktree or reopen the discussion. The main checkout was not used.");
+                }
+            }
+        }
+        crate::api::agent_workspace_tools::Refusal::NoWorkspace.message()
     }
 
     /// KT-340 — read another discussion of the SAME project.
@@ -3878,7 +3927,7 @@ impl KronnToolExecutor {
         }
         // The remaining tools are workspace-scoped.
         let Some(root) = self.workspace_root().await else {
-            return fail(call, ws::Refusal::NoWorkspace.message());
+            return fail(call, self.workspace_refusal().await);
         };
         // KT-2103 — a room turn follows its access decision, read at every call so
         // a lowered level applies at once; any other caller keeps the single root.

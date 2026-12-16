@@ -777,8 +777,13 @@ pub fn http_room_access(
         Some(
             crate::db::projects::list_projects(conn)?
                 .into_iter()
-                // Full access must not reopen an isolated room's main checkout.
-                .filter(|project| disc.workspace_mode != "Isolated" || project.id != project_id)
+                // Full access must not reopen the primary project's main
+                // checkout alongside its isolated or detached review worktree.
+                .filter(|project| {
+                    project.id != project_id
+                        || (disc.workspace_mode != "Isolated"
+                            && disc.workspace_mode != crate::core::worktree::REVIEW_WORKSPACE_MODE)
+                })
                 .filter(|project| !project.path.trim().is_empty())
                 .map(|project| std::path::PathBuf::from(project.path))
                 .collect(),

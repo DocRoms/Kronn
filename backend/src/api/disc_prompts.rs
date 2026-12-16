@@ -621,7 +621,19 @@ fn build_agent_prompt_inner(
             The answer arrives as a system message on the NEXT turn. Use ONLY when you have a real context gap. Never speculatively.\n\n",
     };
 
-    let worktree_notice = isolated_worktree_notice(disc);
+    let mut worktree_notice = isolated_worktree_notice(disc);
+    // KT-2011: an HTTP agent uses this checkout, not the project's default path.
+    if crate::agents::runner::is_http_chat_agent(agent_type)
+        && matches!(disc.workspace_mode.as_str(), "Review" | "Isolated")
+    {
+        if let Some(path) = disc.workspace_path.as_deref() {
+            worktree_notice.push_str(&format!(
+                "Git worktree ({}) · workspace_root = {}\n\n",
+                disc.workspace_mode,
+                serde_json::json!(path)
+            ));
+        }
+    }
 
     let user_msgs: Vec<_> = disc
         .messages
@@ -1552,6 +1564,20 @@ mod tests {
         disc.title = "New discussion".into();
         let prompt = build_agent_prompt(&disc, &AgentType::ClaudeCode, 0);
         assert!(!prompt.contains("Discussion topic"));
+    }
+
+    #[test]
+    fn kt2011_http_prompt_identifies_the_worktree_for_review_and_isolation() {
+        for mode in ["Review", "Isolated"] {
+            let mut disc = disc_with_messages(vec![user_msg("read the files")], "en");
+            disc.workspace_mode = mode.into();
+            disc.workspace_path = Some("/tmp/test checkout".into());
+            let prompt = build_agent_prompt(&disc, &AgentType::Ollama, 0);
+            assert!(
+                prompt.contains("workspace_root = \"/tmp/test checkout\""),
+                "{prompt}"
+            );
+        }
     }
 
     #[test]

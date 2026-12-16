@@ -26,7 +26,7 @@ Delta rendering bypasses the single-user-message shortcut and stale full-history
 summary/pinning indices. It never silently truncates unseen messages: if the
 complete delta is not smaller than the bounded full prompt, resume is declined.
 [src: file: backend/src/api/disc_prompts.rs:400-420#build_agent_delta_prompt]
-[src: file: backend/src/api/disc_prompts.rs:643-648#is_delta]
+[src: file: backend/src/api/disc_prompts.rs:655-660#is_delta]
 [src: file: backend/src/api/discussions/streaming.rs:3206-3228#messages_not_yet_seen]
 [src: file: backend/src/api/discussions/streaming.rs:3188-3231#unseen]
 

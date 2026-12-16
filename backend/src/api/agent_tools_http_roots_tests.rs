@@ -1390,3 +1390,124 @@ async fn lowering_full_access_restores_the_saved_grant_even_for_an_existing_http
         }
     }
 }
+
+async fn check_http_room_worktree(review: bool) {
+    let rooms = rooms().await;
+    identify(&rooms.own);
+    git_ok(&rooms.own, &["add", "src/lib.rs"]);
+    git_ok(&rooms.own, &["commit", "-qm", "base"]);
+    git_ok(&rooms.own, &["branch", "-M", "main"]);
+    let (mode, path, branch) = if review {
+        let wt = crate::core::worktree::create_review_worktree(
+            &rooms.own, "own", "room-a", "HEAD", None,
+        )
+        .unwrap();
+        ("Review", wt.path, None)
+    } else {
+        let wt =
+            crate::core::worktree::create_discussion_worktree(&rooms.own, "own", "room-a", "main")
+                .unwrap();
+        ("Isolated", wt.path, Some(wt.branch))
+    };
+    let checkout = std::path::PathBuf::from(&path);
+    std::fs::write(
+        rooms.own.join("src/lib.rs"),
+        "fn only_in_main_checkout() {}\n",
+    )
+    .unwrap();
+    std::fs::write(rooms.own.join("main-only.txt"), "main\n").unwrap();
+    git_ok(&rooms.own, &["add", "src/lib.rs", "main-only.txt"]);
+    git_ok(&rooms.own, &["commit", "-qm", "later change on main"]);
+    std::fs::write(checkout.join("worktree-only.txt"), "needle_in_worktree\n").unwrap();
+    rooms.state.db.with_conn(move |conn| {
+        conn.execute("UPDATE discussions SET workspace_mode=?1,workspace_path=?2,worktree_branch=?3 WHERE id='room-a'",rusqlite::params![mode,path,branch])?;
+        Ok(())
+    }).await.unwrap();
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    let read = exec(&agent, "read_file", json!({"path":"src/lib.rs"})).await;
+    assert!(read.ok, "{}", read.content);
+    assert_eq!(
+        read.content["content_sha256"],
+        content_sha(&checkout, "src/lib.rs"),
+        "{}",
+        read.content
+    );
+    for (name, args) in [
+        ("list_files", json!({})),
+        ("search_text", json!({"query":"needle_in_worktree"})),
+        ("git_status", json!({})),
+    ] {
+        let result = exec(&agent, name, args).await;
+        assert!(result.ok, "{name}: {}", result.content);
+        let text = result.content.to_string();
+        assert!(
+            text.contains("worktree-only.txt") && !text.contains("main-only.txt"),
+            "{name}: {text}"
+        );
+    }
+    let history = exec(&agent, "git_log", json!({})).await;
+    assert!(history.ok, "{}", history.content);
+    assert_eq!(history.content["commits"][0]["subject"], "base");
+    let scope = exec(&agent, "room_scope", json!({})).await;
+    assert!(scope.ok, "{}", scope.content);
+    assert_eq!(scope.content["workspace_root"], json!(checkout));
+    // Full access to other repositories must not re-open this project's main checkout.
+    let outside = exec(
+        &agent,
+        "read_file",
+        json!({"path": rooms.own.join("main-only.txt")}),
+    )
+    .await;
+    assert!(!outside.ok, "{}", outside.content);
+    let sibling = exec(
+        &agent,
+        "read_file",
+        json!({"path": rooms.other.join("src/lib.rs")}),
+    )
+    .await;
+    assert!(sibling.ok, "{}", sibling.content);
+    if review {
+        git_ok(&checkout, &["switch", "-qc", "unexpected"]);
+        let switched = exec(&agent, "read_file", json!({"path":"src/lib.rs"})).await;
+        assert!(!switched.ok, "{}", switched.content);
+        git_ok(&checkout, &["switch", "--detach"]);
+    }
+    std::fs::remove_dir_all(&checkout).unwrap();
+    let lost = exec(&agent, "read_file", json!({"path":"src/lib.rs"})).await;
+    assert!(
+        !lost.ok && lost.content.to_string().contains("worktree"),
+        "{}",
+        lost.content
+    );
+    assert!(
+        !exec(
+            &agent,
+            "write_file",
+            json!({"path":"wrong.txt","content":"lost"})
+        )
+        .await
+        .ok
+    );
+    assert!(!rooms.own.join("wrong.txt").exists());
+}
+
+#[tokio::test]
+async fn kt2011_http_reads_the_reviewed_commit_without_the_owners_later_edits() {
+    check_http_room_worktree(true).await;
+}
+
+#[tokio::test]
+async fn kt2011_http_reads_the_isolated_branch_without_the_owners_later_edits() {
+    check_http_room_worktree(false).await;
+}
+
+#[tokio::test]
+async fn kt2011_direct_room_scope_does_not_send_the_host_path() {
+    let rooms = rooms().await;
+    set_room(&rooms, TrustLevel::Full, None).await;
+    let agent = room_turn(&rooms).await;
+    let scope = exec(&agent, "room_scope", json!({})).await;
+    assert!(scope.ok, "{}", scope.content);
+    assert!(scope.content.get("workspace_root").is_none());
+}

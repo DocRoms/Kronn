@@ -33,10 +33,10 @@ references for the lifecycle actions they steer. A worker is still offered
 so a local model never has to reconstruct an opaque UUID, and it answers only
 the execution's principal or its own native worker.
 `[src: file: backend/src/api/agent_tools.rs:1720-1863#worker_room_catalogue]`
-`[src: file: backend/src/api/agent_tools.rs:4601-4625#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api/agent_tools.rs:4601-4623#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:4651-4675#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:4651-4673#native_worker_execution_for_trusted_dispatch]`
 `[src: file: backend/src/api/agent_tools.rs:3112-3145#task_exec_status]`
-`[src: file: backend/src/api/agent_tools.rs:4560-4596#native_execution_for_caller]`
+`[src: file: backend/src/api/agent_tools.rs:4613-4649#native_execution_for_caller]`
 
 The discussion SSE path resolves this scope from the durable
 `task_executions.sub_discussion_id` lineage before it constructs the HTTP tool
@@ -633,7 +633,7 @@ can select: a 198 KB answer, the full catalogue and a 32,768-token window ended 
    validation are unchanged.
    Missing required line fields are reported separately from present-but-invalid
    values so the model can correct the shape instead of guessing a new number.
-   [src: file: backend/src/api/agent_tools.rs:4652-4680#count_arg] [src: file: backend/src/api/agent_tools.rs:4150-4193#edit_lines]
+   [src: file: backend/src/api/agent_tools.rs:4696-4724#count_arg] [src: file: backend/src/api/agent_tools.rs:4199-4242#edit_lines]
 5. **Rust edits are structurally atomic** — `write_file`, `edit_file` and
    `edit_lines` parse a proposed `.rs` file in memory before the first durable
    byte. A refusal reports the exact parser position and leaves the prior bytes

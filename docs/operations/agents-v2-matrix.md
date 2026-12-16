@@ -90,7 +90,7 @@ human-gated Automation proposals and the task-delegation lifecycle from the
 first turn; history-tool discovery remains deferred until the third user
 message. This instruction contract does not imply a live provider validation
 or change session-resume and pricing limitations.
-[src: file: backend/src/api/disc_prompts.rs:1123-1153#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
+[src: file: backend/src/api/disc_prompts.rs:1137-1167#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
 [src: file: backend/src/acp.rs:1687#native_session_mcp_servers]
 
 The database test for OpenCode covers identity persistence and idempotent
