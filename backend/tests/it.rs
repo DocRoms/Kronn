@@ -99,6 +99,8 @@ mod anti_hallu_verify_outcomes;
 mod api_access_policy_scope;
 #[path = "api_tests.rs"]
 mod api_tests;
+#[path = "bridge_restart_room_binding_e2e.rs"]
+mod bridge_restart_room_binding_e2e;
 #[path = "bridge_token_effect_log.rs"]
 mod bridge_token_effect_log;
 #[path = "bridge_token_launch.rs"]
