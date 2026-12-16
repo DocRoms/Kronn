@@ -24,6 +24,14 @@ vi.mock('../LivePageActionCard', () => ({
     <div data-testid="card" data-skin={JSON.stringify(skin ?? {})} />
   ),
 }));
+// The French dictionary itself, interpolated as the app does.
+vi.mock('../../lib/I18nContext', async () => {
+  const { dictionaries } = await import('../../lib/i18n/testing');
+  const fr: Record<string, string> = dictionaries.fr;
+  const t = (key: string, ...args: (string | number)[]) =>
+    args.reduce<string>((text, arg, i) => text.split(`{${i}}`).join(String(arg)), fr[key] ?? key);
+  return { useT: () => ({ t, tp: t, locale: 'fr' }) };
+});
 import { readFileSync } from 'node:fs';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { LivePageActionOverlay } from '../LivePageActionOverlay';
@@ -155,6 +163,25 @@ describe('LivePageActionOverlay', () => {
       />,
     );
     expect(screen.queryByTestId('page-action-overlay-previous')).toBeNull();
+  });
+
+  // KT-1516 — a trusted launch whose result is unknown opens on that, not on a refusal.
+  it('says a launch result is unknown and where to check it', () => {
+    const coder = { ...action, target_name: 'Coder' } as unknown as LivePageAction;
+    render(
+      <LivePageActionOverlay
+        active={{ ...activeAt(8), outcomeUnknown: true }}
+        action={coder}
+        onChanged={() => {}}
+        onClose={() => {}}
+        onOpenDiscussion={() => {}}
+      />,
+    );
+    expect(screen.getByTestId('page-action-outcome-unknown')).toHaveTextContent(
+      'Kronn n’a pas pu confirmer si cette action a démarré un run. Elle n’a pas été relancée : vérifiez les runs du workflow « Coder » avant de la relancer.',
+    );
+    expect(screen.getByRole('alert')).toBe(screen.getByTestId('page-action-outcome-unknown'));
+    expect(screen.queryByTestId('page-action-trust-notice')).toBeNull();
   });
 });
 

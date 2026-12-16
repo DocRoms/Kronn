@@ -18,10 +18,13 @@ pub const AGENTS_UNAVAILABLE: &str = "agents_unavailable";
 pub const FOREACH_NEEDS_WORKTREE: &str = "sub_workflow_foreach_needs_worktree";
 pub const FOREACH_NEEDS_PROJECT: &str = "sub_workflow_foreach_needs_project";
 pub const CHILD_DISABLED: &str = "sub_workflow_child_disabled";
-const CONFIG_REFUSALS: [&str; 3] = [
+/// KT-1516 — a launch card's run refused at its workflow's concurrency limit.
+pub const CONCURRENCY_LIMIT_REACHED: &str = "concurrency_limit_reached";
+const CONFIG_REFUSALS: [&str; 4] = [
     FOREACH_NEEDS_WORKTREE,
     FOREACH_NEEDS_PROJECT,
     CHILD_DISABLED,
+    CONCURRENCY_LIMIT_REACHED,
 ];
 
 const HOW_TO_FIX: &str =

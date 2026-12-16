@@ -1,3 +1,11 @@
+import { ApiRequestError } from './apiRequestError';
+
+/** KT-1516 — a launch whose result the server could not read back: its run may
+ *  exist, so nothing relaunches it on its own. */
+export function isLaunchOutcomeUnknown(cause: unknown): boolean {
+  return cause instanceof ApiRequestError && cause.code === 'launch_outcome_unknown';
+}
+
 /** KT-2324 — the stable codes a launch refusal starts with (`code: detail`). */
 const DIAGNOSTIC_CODES = ['workflow_disabled'] as const;
 export type ActionDiagnosticCode = typeof DIAGNOSTIC_CODES[number];

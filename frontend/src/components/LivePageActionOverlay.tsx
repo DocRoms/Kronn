@@ -115,6 +115,11 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
           {t('pages.trust.cardNotice', t(`pages.trust.reason.${active.trustNotice}`))}
         </p>
       )}
+      {active.outcomeUnknown && (
+        <p className="live-page-action-overlay__trust-notice" role="alert" data-testid="page-action-outcome-unknown">
+          {t('disc.action.outcomeUnknown', action.target_name)}
+        </p>
+      )}
       {/* One card per click. Keyed on the activation alone, so the card
           survives its own id changing from the offer to its launch. */}
       <LivePageActionCard

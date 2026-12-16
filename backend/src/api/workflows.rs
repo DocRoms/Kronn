@@ -7148,7 +7148,8 @@ pub async fn create_manual_run_admitted(
 }
 
 /// [`start_manual_run`] whose agents refusal stays coded: a launch card stores
-/// it, for the interface to word in its language (KT-2323).
+/// it, for the interface to word in its language (KT-2323), as it does a
+/// concurrency limit refusal (KT-1516).
 pub async fn start_manual_run_coded(
     state: &AppState,
     workflow_id: &str,
@@ -7164,7 +7165,8 @@ pub async fn start_manual_run_coded(
         Uuid::new_v4().to_string(),
         None,
     )
-    .await?;
+    .await
+    .map_err(crate::workflows::concurrency::coded_limit_refusal)?;
     spawn_manual_run(state, wf, run.clone(), None, false);
     Ok(run)
 }

@@ -16,7 +16,7 @@ import { PendingActivationNotice } from './QuickExecActivation';
 import { usePendingActivations } from '../hooks/usePendingActivations';
 import { WorkflowStepAgents, type StepAgentChoices } from './WorkflowStepAgents';
 import { DisabledWorkflowsReview } from './workflows/DisabledWorkflowsReview';
-import { actionDiagnosticCode } from '../lib/actionDiagnostic';
+import { actionDiagnosticCode, isLaunchOutcomeUnknown } from '../lib/actionDiagnostic';
 import './DiscussionActionCard.css';
 
 interface Props {
@@ -253,7 +253,8 @@ export function KronnActionCard<T extends KronnAction>({
       }
       update(next);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(isLaunchOutcomeUnknown(cause) ? t('disc.action.outcomeUnknown', current.target_name)
+        : cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LivePageAction } from '../../types/generated';
+import { ApiRequestError } from '../../lib/apiRequestError';
 
 const mocks = vi.hoisted(() => ({
   getAction: vi.fn(),
@@ -301,6 +302,53 @@ describe('LivePageActionCard', () => {
       />,
     );
     expect(screen.queryByTestId('action-card-relaunch')).not.toBeInTheDocument();
+  });
+
+  // KT-1516 — the launch answer carries the refusal: the card says why, never "starting".
+  it('a launch refused for a full workflow shows its reason at once and offers a relaunch', async () => {
+    const offer = action({ kind: 'workflow', target_id: 'wf-1', target_name: 'Coder', values: [] });
+    const refused = {
+      ...offer, id: 'page-launch:2', state: 'preflight_failed' as const, binding_key: '',
+      diagnostic: 'Concurrency limit reached (1/1). Blocked by: run 5d917cf0 of "Coder" is Running. Actions: open the run, or cancel it.',
+      diagnostic_code: 'concurrency_limit_reached',
+      diagnostic_params: { active: '1', max: '1', run: '5d917cf0' },
+    };
+    mocks.launchAction.mockResolvedValue(refused);
+    catalog.getWorkflow.mockResolvedValue({ id: 'wf-1', steps: [] });
+    catalog.detect.mockResolvedValue([]);
+    catalog.autoDisabled.mockResolvedValue([]);
+    const onChanged = vi.fn();
+    const { rerender } = render(
+      <LivePageActionCard action={offer} offer={offer} onChanged={onChanged} onOpenDiscussion={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /disc\.action\.launch/ }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(refused));
+    rerender(<LivePageActionCard action={refused} offer={offer} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    // Worded in the interface language, never the server's English.
+    const diagnostic = screen.getByTestId('action-card-diagnostic');
+    expect(diagnostic).toHaveTextContent('refusal.concurrencyLimitReached:1/1 refusal.concurrencyLimitHeldBy:5d917cf0');
+    expect(diagnostic).not.toHaveTextContent('Concurrency limit reached');
+    expect(screen.queryByTestId('action-card-starting')).not.toBeInTheDocument();
+    expect(screen.getByTestId('action-card-relaunch')).toBeInTheDocument();
+  });
+
+  // KT-1516 — a launch whose result the server could not read back is never a success.
+  it('says a launch result is unknown, where to check it, and never relaunches it', async () => {
+    const offer = action({ kind: 'workflow', target_id: 'wf-1', target_name: 'Coder', values: [] });
+    mocks.launchAction.mockRejectedValue(new ApiRequestError(
+      'Kronn could not confirm whether this launch of workflow "Coder" started.', 'launch_outcome_unknown',
+    ));
+    catalog.getWorkflow.mockResolvedValue({ id: 'wf-1', steps: [] });
+    catalog.detect.mockResolvedValue([]);
+    catalog.autoDisabled.mockResolvedValue([]);
+    const onChanged = vi.fn();
+    render(<LivePageActionCard action={offer} offer={offer} onChanged={onChanged} onOpenDiscussion={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /disc\.action\.launch/ }));
+    const alert = await screen.findByText('disc.action.outcomeUnknown:Coder');
+    expect(alert).toHaveAttribute('role', 'alert');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(mocks.launchAction).toHaveBeenCalledTimes(1);
+    expect(onChanged).not.toHaveBeenCalled();
   });
 
   it('a retry after a failure keeps what the reader typed', async () => {

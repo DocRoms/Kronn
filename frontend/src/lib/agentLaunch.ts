@@ -92,6 +92,7 @@ export function configRefusalText(
   code: string | null | undefined,
   params: Readonly<Record<string, string>> | null | undefined,
 ): string | null {
+  if (code === 'concurrency_limit_reached') return concurrencyRefusalText(t, params);
   const step = params?.step;
   if (step === undefined) return null;
   if (code === 'sub_workflow_foreach_needs_worktree') return t('refusal.subWorkflowForeachNeedsWorktree', step);
@@ -100,6 +101,17 @@ export function configRefusalText(
     return t('refusal.subWorkflowChildDisabled', step, params.child);
   }
   return null;
+}
+
+/** KT-1516 — a launch refused at its workflow's limit of simultaneous runs. */
+function concurrencyRefusalText(t: T, params: Readonly<Record<string, string>> | null | undefined): string | null {
+  const active = params?.active;
+  const max = params?.max;
+  if (active === undefined || max === undefined) return null;
+  const refusal = params?.key === undefined
+    ? t('refusal.concurrencyLimitReached', active, max)
+    : t('refusal.concurrencyLimitReachedForKey', active, max, params.key);
+  return params?.run === undefined ? refusal : `${refusal} ${t('refusal.concurrencyLimitHeldBy', params.run)}`;
 }
 
 /** The runner's prefix for a run stopped on an error (`settle_errored_run`). */

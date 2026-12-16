@@ -1028,6 +1028,16 @@ declaration before a click, the declaration joined to its launch afterwards,
 with `id` naming the launch so a card follows its own run.
 `[src: file: backend/src/db/live_page_actions.rs:23-31#live_page_action_launches] [src: file: backend/src/db/live_page_actions.rs:1089-1165#launch_id]`
 
+A workflow launch answers once its run is admitted (KT-1516): the launch comes
+back `running` with its run, or `preflight_failed` with the reason, a workflow
+at its `concurrency_limit` included. That refusal is stored coded
+(`concurrency_limit_reached`, with `active`, `max`, `key` and the blocking
+`run`), so the card words it in the interface language. When the settled launch
+cannot be read back, the answer is the `launch_outcome_unknown` error: its run
+may exist, so nothing relaunches it and the card says to check the workflow's
+runs first.
+`[src: file: backend/src/api/live_page_actions.rs:216-236#workflow_launch_answer] [src: file: backend/src/workflows/concurrency.rs:227-236#coded_limit_refusal]`
+
 Action launch history retains at most 1,000 terminal rows per
 `(page_id, action_ref)`, shared across bindings and revisions. The launch involved
 in the current write is retained, then the most recently finished rows; pending,
@@ -1069,7 +1079,7 @@ fence carries one intention.
 [src: file: frontend/src/lib/live-page-sandbox.ts:541-560#markActions]
 [src: file: frontend/src/lib/live-page-sandbox.ts:350-353#ACTION_STATE_STYLE]
 [src: file: frontend/src/hooks/useLivePageActions.ts:174-218#handleIntent]
-[src: file: frontend/src/hooks/useLivePageActions.ts:276-288#anyInFlight]
+[src: file: frontend/src/hooks/useLivePageActions.ts:287-299#anyInFlight]
 [src: file: frontend/src/components/LivePageActionOverlay.tsx:53#Escape]
 [src: file: frontend/src/components/DiscussionActionCard.tsx:39-41#relaunch]
 
@@ -1159,7 +1169,7 @@ the shared offer, and never on a later click's card if the answer arrives
 late), and (for mosaic) keeps one tile's action state fully isolated from
 its siblings — a valid or fail-closed click in one tile never affects another,
 even when two tiles share the same `action_ref` string for different Artifacts.
-`[src: file: frontend/src/hooks/useLivePageActions.ts:83-96#useLivePageActions]`
+`[src: file: frontend/src/hooks/useLivePageActions.ts:86-99#useLivePageActions]`
 `[src: file: frontend/src/hooks/useLivePageActions.ts:174-179#handleIntent]`
 `[src: file: frontend/src/hooks/useLivePageActions.ts:220-227#handleChanged]`
 `[src: file: frontend/src/components/LivePageActionOverlay.tsx:118-130#LivePageActionCard]`
@@ -1195,7 +1205,7 @@ without its card. The approval lives in `live_page_action_trusts`, never in the
 HTML, and is human only: its routes (`GET /api/pages/{id}/action-trusts`,
 `POST|DELETE /api/live-page-actions/{id}/trust`) are absent from the
 bridge-token list and the handlers refuse a bridge caller.
-[src: file: backend/src/api/live_page_actions.rs:609-621#trust]
+[src: file: backend/src/api/live_page_actions.rs:652-664#trust]
 
 - **Scope.** One declaration (`page + action_ref`), bound to a SHA-256 over the
   block (kind, target, project, values), the Artifact's project and the workflow's

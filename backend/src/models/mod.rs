@@ -246,6 +246,9 @@ pub enum ApiErrorCode {
     /// A launch whose agent is not installed or not enabled: nothing was
     /// created; `error_params.agents` names them (KT-2323).
     AgentsUnavailable,
+    /// KT-1516 — a launch whose result could not be read back: its run may
+    /// exist, so it was not retried; `error_params` name the `launch_id`.
+    LaunchOutcomeUnknown,
     /// KT-2335 — a commit identity with one half only.
     CommitIdentityIncomplete,
     /// A commit name with `<`, `>`, a control character or over 200 characters.
@@ -378,6 +381,7 @@ impl ApiErrorCode {
             ApiErrorCode::AdminSecretWrong => "admin_secret_wrong",
             ApiErrorCode::LocalOrTokenRequired => "local_or_token_required",
             ApiErrorCode::AgentsUnavailable => "agents_unavailable",
+            ApiErrorCode::LaunchOutcomeUnknown => "launch_outcome_unknown",
             ApiErrorCode::CommitIdentityIncomplete => "commit_identity_incomplete",
             ApiErrorCode::CommitNameInvalid => "commit_name_invalid",
             ApiErrorCode::CommitEmailInvalid => "commit_email_invalid",

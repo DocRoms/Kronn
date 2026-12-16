@@ -4,6 +4,7 @@ import {
   configRefusalText, runFailureText, stepAgentBlocks, workflowLaunchRefusal, type AgentLaunchState,
 } from '../agentLaunch';
 import { ApiRequestError } from '../apiRequestError';
+import { dictionaries } from '../i18n/testing';
 import type { WorkflowStep } from '../../types/generated';
 
 const t = (key: string, ...args: (string | number)[]) => `${key}(${args.join('|')})`;
@@ -152,6 +153,25 @@ describe('workflow configuration refusal', () => {
   it('names the step and the disabled sub-workflow', () => {
     expect(configRefusalText(t, 'sub_workflow_child_disabled', { step: 'review_each', child: 'Revue', child_id: 'c1' }))
       .toBe('refusal.subWorkflowChildDisabled(review_each|Revue)');
+  });
+
+  // KT-1516 — a launch refused at the workflow's limit of simultaneous runs.
+  it('words a concurrency refusal with its counts, its key and the run holding the slot', () => {
+    expect(configRefusalText(t, 'concurrency_limit_reached', { active: '1', max: '1', run: '5d917cf0' }))
+      .toBe('refusal.concurrencyLimitReached(1|1) refusal.concurrencyLimitHeldBy(5d917cf0)');
+    expect(configRefusalText(t, 'concurrency_limit_reached', { active: '2', max: '2', key: 'EW-1' }))
+      .toBe('refusal.concurrencyLimitReachedForKey(2|2|EW-1)');
+    expect(configRefusalText(t, 'concurrency_limit_reached', { active: '1' })).toBeNull();
+  });
+
+  it('reads as the French card shows it', () => {
+    const fr: Record<string, string> = dictionaries.fr;
+    const frT = (key: string, ...args: (string | number)[]) =>
+      args.reduce<string>((text, arg, i) => text.split(`{${i}}`).join(String(arg)), fr[key] ?? key);
+    expect(configRefusalText(frT, 'concurrency_limit_reached', { active: '1', max: '1', run: '5d917cf0' })).toBe(
+      'Non lancé : ce workflow a déjà atteint son nombre de runs simultanés (1/1). Aucun run n’a été créé ; '
+        + 'relancez-le une fois le run en cours terminé. Run en cours : 5d917cf0.',
+    );
   });
 
   it('leaves any other code, or a code without its values, to the other readers', () => {

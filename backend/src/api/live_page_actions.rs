@@ -187,10 +187,52 @@ pub async fn launch(
     };
 
     let action_for_run = action.clone();
-    tokio::spawn(async move {
-        execute_claimed_action(state, action_for_run, variables, step_agents).await;
+    let run_state = state.clone();
+    let execution = tokio::spawn(async move {
+        execute_claimed_action(run_state, action_for_run, variables, step_agents).await;
     });
-    Json(ApiResponse::ok(action))
+    if action.kind != DiscussionActionKind::Workflow {
+        return Json(ApiResponse::ok(action));
+    }
+    // KT-1516 — a workflow's admission (concurrency limit included) is the click's
+    // answer; awaited through the task so a dropped request still settles the launch.
+    let _ = execution.await;
+    let launch_id = action.id.clone();
+    let settled = state
+        .db
+        .with_conn(move |conn| {
+            crate::db::live_page_actions::get(
+                crate::db::kronn_action_engine::Reconcile::Persisted,
+                conn,
+                &launch_id,
+            )
+        })
+        .await;
+    Json(workflow_launch_answer(&action, settled))
+}
+
+/// KT-1516 — the launch as it settled (started, or refused with its reason), or,
+/// when that cannot be read back, an unknown outcome: never a success, never retried.
+pub(crate) fn workflow_launch_answer(
+    claimed: &LivePageAction,
+    settled: anyhow::Result<Option<LivePageAction>>,
+) -> ApiResponse<LivePageAction> {
+    match settled {
+        Ok(Some(settled)) if settled.state != DiscussionActionState::Launching => {
+            ApiResponse::ok(settled)
+        }
+        _ => ApiResponse::err_coded(
+            ApiErrorCode::LaunchOutcomeUnknown,
+            format!(
+                "Kronn could not confirm whether this launch of workflow \"{}\" started. It was not retried: check the workflow's runs before launching again.",
+                claimed.target_name
+            ),
+        )
+        .with_error_params(std::collections::BTreeMap::from([
+            ("launch_id".to_string(), claimed.id.clone()),
+            ("workflow_id".to_string(), claimed.target_id.clone()),
+        ])),
+    }
 }
 
 /// KT-1025 — agent choices only fit a workflow action; checked before the
@@ -249,7 +291,7 @@ async fn start_trusted_run(
                 .map_err(|refusal| refusal.to_string()),
             )
         });
-    // An agents refusal stays coded: the card words it (KT-2323).
+    // An agents or concurrency refusal stays coded: the card words it (KT-2323, KT-1516).
     let (workflow, run) = crate::api::workflows::create_manual_run_coded(
         state,
         &action.target_id,
@@ -259,7 +301,8 @@ async fn start_trusted_run(
         uuid::Uuid::new_v4().to_string(),
         Some(admission),
     )
-    .await?;
+    .await
+    .map_err(crate::workflows::concurrency::coded_limit_refusal)?;
     crate::api::workflows::spawn_manual_run(state, workflow, run.clone(), None, false);
     Ok(run)
 }
