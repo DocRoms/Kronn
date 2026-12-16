@@ -6,12 +6,12 @@ The MCP create, update, delete, and agent-change handlers invoke
 `sync_affected_projects` or `sync_all_projects`; the former enumerates the
 Codex, Copilot, Claude, and Gemini host adapters. Any router fixture that
 exercises those MCP handlers therefore needs both owned configuration and host
-roots. [src: file: backend/src/api/mcps.rs:1087-1095#sync_pids]
-[src: file: backend/src/api/mcps.rs:1848-1860#secrets_changed]
-[src: file: backend/src/api/mcps.rs:1936-1942#cfg]
+roots. [src: file: backend/src/api/mcps.rs:2536-2543#sync_pids]
+[src: file: backend/src/api/mcps.rs:3818-3829#secrets_changed]
+[src: file: backend/src/api/mcps.rs:4077-4084#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
-[src: file: backend/src/core/mcp_scanner.rs:2570-2573#registry]
-[src: file: backend/src/core/mcp_scanner.rs:3708-3718#sync_all_projects]
+[src: file: backend/src/core/mcp_scanner.rs:3185-3188#registry]
+[src: file: backend/src/core/mcp_scanner.rs:4514-4524#sync_all_projects]
 
 `backend/tests/api_tests.rs` is a module of the single integration binary
 (`backend/tests/it.rs`), and nextest runs each of its tests in its own process. Its ordinary
@@ -62,16 +62,16 @@ and restore their prior host override. The receipt regression retains its
 Written, Unchanged, and ReadOnly assertions with RAII restoration of every
 override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:43-55]
 [src: file: backend/src/core/mcp_scanner_test.rs:58-107#HOST_ENV]
-[src: file: backend/src/core/mcp_scanner_test.rs:3464-3543#unavailable_command_is_skipped_by_codex_and_copilot_writers]
-[src: file: backend/src/core/mcp_scanner_test.rs:3678-3711#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
-[src: file: backend/src/core/mcp_scanner.rs:5751-5798#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
-[src: file: backend/src/core/mcp_scanner.rs:5800-5859#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
+[src: file: backend/src/core/mcp_scanner_test.rs:3515-3594#unavailable_command_is_skipped_by_codex_and_copilot_writers]
+[src: file: backend/src/core/mcp_scanner_test.rs:3731-3764#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
+[src: file: backend/src/core/mcp_scanner.rs:6553-6600#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
+[src: file: backend/src/core/mcp_scanner.rs:6602-6661#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
 
 Host-discovery and agent-auth unit tests that change `KRONN_HOST_HOME` are
 serial and restore the saved value; they exercise discovery/auth reads rather
-than the MCP host-sync adapters. [src: file: backend/src/core/host_mcp_discovery.rs:854-865#resolve_home_prefers_kronn_host_home]
-[src: file: backend/src/agents/mod.rs:1898-1934#gemini_without_auth_reports_setup_requirement]
-[src: file: backend/src/agents/mod.rs:1960-1979#opencode_missing_auth_file_is_unknown_not_blocked]
+than the MCP host-sync adapters. [src: file: backend/src/core/host_mcp_discovery.rs:876-887#resolve_home_prefers_kronn_host_home]
+[src: file: backend/src/agents/mod.rs:2111-2147#gemini_without_auth_reports_setup_requirement]
+[src: file: backend/src/agents/mod.rs:2173-2192#opencode_missing_auth_file_is_unknown_not_blocked]
 
 ## Synthetic router regression
 
@@ -83,14 +83,14 @@ and sends two ordinary concurrent create requests after initialization. The
 blocked child places a file inside the owned Codex fixture and verifies that a
 write failure leaves the outside sentinels unchanged. The parent re-executes its
 own test binary with `--exact`, has a 15-second deadline/kill path, and asserts
-that its own two overrides are unchanged after every child. [src: file: backend/tests/api_tests.rs:19902-20132#MCP_HOST_ISOLATION_CHILD]
+that its own two overrides are unchanged after every child. [src: file: backend/tests/api_tests.rs:20097-20348#MCP_HOST_ISOLATION_CHILD]
 
 The parent initializes the ordinary `OnceLock` before taking those environment
 snapshots. Otherwise a parallel non-serial router test can perform the first
 initialization during a child run and make the parent falsely report an
 environment leak. Keep that initialization inside the parent branch: doing it
 in the child before its RED control would hide the confinement regression.
-[src: file: backend/tests/api_tests.rs:6376-6381#isolate_config_dir]
+[src: file: backend/tests/api_tests.rs:6380-6385#isolate_config_dir]
 
 The focused regression is not a replacement for the principal's combined-suite
 qualification; it is the source-level confinement audit and regression proof

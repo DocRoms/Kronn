@@ -27,7 +27,7 @@ Every encrypted column is listed in one registry, `keystore::ENCRYPTED_COLUMNS`;
 a test compares it with the schema, so a new `*_encrypted` / cipher column
 cannot be added without the reconciler seeing it.
 [src: file: backend/src/core/keystore.rs:41-61#ENCRYPTED_COLUMNS]
-[src: file: backend/src/core/keystore.rs:4739-4776#encrypted_column_registry_matches_the_schema]
+[src: file: backend/src/core/keystore.rs:5068-5105#encrypted_column_registry_matches_the_schema]
 
 The running process still reads `config.tokens.keys` and
 `config.server.auth_token`: the boot fills them from the table, and every
@@ -444,7 +444,7 @@ all back, so local MCP secrets are never lost to a half import. GitHub
 connections are not exported; those of projects that come back by id are
 kept (the `projects` cascade no longer drops their tokens), and the report
 counts the ones whose project is gone.
-[src: file: backend/src/api/setup.rs:2772-2820#import_clear_statements]
+[src: file: backend/src/api/setup.rs:2784-2837#import_clear_statements]
 [src: file: backend/src/db/github_connections.rs:84-107#restore_rows]
 
 ## Reset

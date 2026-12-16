@@ -28,14 +28,14 @@ that applies the resulting filesystem changes.
 Linked-repository updates hold the source project's lease and acquire each reverse
 target's lease before syncing its `linked-repos.md`. A busy reverse target keeps
 its existing file; the existing best-effort synchronization logs that refusal.
-[src: file: backend/src/api/projects/crud.rs:865-1026#set_linked_repos]
+[src: file: backend/src/api/projects/crud.rs:1002-1163#set_linked_repos]
 
 Validation admission checks the lease even when no audit progress exists. A
 claimed validation job is returned to the queue without consuming an attempt.
 After preflight, cancellation-token registration and a second lease check share
 the tracker mutex, so a writer can either reject that admission or cancel its
 registered token. A dispatch already stopped by a writer cannot start afterward.
-[src: file: backend/src/api/discussions/runtime.rs:2141-2366#hold_validation_during_audit]
+[src: file: backend/src/api/discussions/runtime.rs:2169-2394#hold_validation_during_audit]
 [src: file: backend/src/api/audit/docs_write.rs:57-96#validation_cancel_guard]
 
 Human audit validation is deliberately different: it takes the lease first but
@@ -50,7 +50,7 @@ Full, Partial, or revalidation launches. The backend checks the merge branch
 before launch and again while holding the lease. The UI also holds launches for
 this state, including already audited projects; the optional-offer bypass cannot
 skip accepted commits pending integration.
-[src: file: backend/src/api/projects/template_merge.rs:373-381#audit_launch_refusal]
+[src: file: backend/src/api/projects/template_merge.rs:381-389#audit_launch_refusal]
 [src: file: backend/src/api/audit/full.rs:310-312#audit_launch_refusal]
 [src: file: backend/src/api/audit/full.rs:468-489#audit_launch_refusal]
 [src: file: backend/src/api/audit/drift.rs:295-297#audit_launch_refusal]

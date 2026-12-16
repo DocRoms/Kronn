@@ -20,7 +20,7 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
 2. Pick `LiteLLM`, `NVIDIA`, `OpenRouter` or `Other`. The first three presets
    seed their known endpoint; `Other` requires the complete base URL reachable
    from the Kronn backend.
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:66-73#PRESET_ENDPOINTS]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:70-77#PRESET_ENDPOINTS]
 3. Enter a display name and a unique mention alias. The stored alias is
    lower-cased without its leading `@`; `@name` is what a discussion uses.
    Whitespace and a second `@` are rejected. [src: file: backend/src/api/external_api_connections.rs:282-299#canonicalize_alias]
@@ -46,8 +46,8 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
    endpoint and credential have passed that test. Changing the endpoint, key or
    preset invalidates the prior result; previous mappings stay visible but
    cannot be changed until the new connection state succeeds.
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:262#modelsUnlocked]
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:691-697#changeConnection]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:266#modelsUnlocked]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:707-713#changeConnection]
 
 The model tiers remain optional: leaving one blank stores no per-connection
 override for that tier. The connection card shows the saved endpoint,
@@ -57,8 +57,8 @@ an explicit click on the eye requests the stored value. **Replace** opens a
 blank editable field, while saving without replacement preserves the current
 credential. [src: file: backend/src/api/external_api_connections.rs:1866-1872#reveal_credential]
 [src: file: backend/src/api/external_api_connections.rs:1820-1823#set_credential]
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:1117-1128#has_credential]
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:342-356#SecretField]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:1131-1147#has_credential]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:346-360#SecretField]
 
 ## LiteLLM proxy
 
@@ -91,7 +91,7 @@ to the searchable tier selectors. Because the catalogue itself is public,
 Kronn validates the credential separately before treating the connection as
 ready. Testing selected tiers can make billed chat requests; the credential
 check and catalogue request do not select a paid model.
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:66-73#PRESET_ENDPOINTS]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:70-77#PRESET_ENDPOINTS]
 [src: file: backend/src/api/external_api_connections.rs:269-280#validate_credential_format]
 [src: file: backend/src/api/external_api_connections.rs:600-611#probe_openrouter_credential]
 
@@ -100,10 +100,10 @@ its display name and current tier model, and Quick Prompt comparisons persist
 the stable connection identifier. Re-running a comparison keeps the provider
 and reasoning tier while resolving the model currently mapped to that tier, so
 an unavailable or deliberately replaced model is not forced back into a retry.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:147-160#externalConnectionSwitchTarget]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:155-168#externalConnectionSwitchTarget]
 [src: file: backend/src/models/quick.rs:509-513#connection_id]
 [src: file: frontend/src/lib/compareTargets.ts:5-9#CompareTarget]
-[src: file: backend/src/db/workflows.rs:1014-1063#connection_tier_model]
+[src: file: backend/src/db/workflows.rs:1033-1082#connection_tier_model]
 
 ## Credential handling
 
@@ -125,7 +125,7 @@ encrypted with the instance key in the `stored_credentials` table since 0.14.3
 `config.toml` without them. `#[ts(skip)]` only keeps the value out of the
 generated TypeScript model. See [key-management.md](key-management.md).
 [src: file: backend/src/core/credential_store.rs:347-350#sync_for_save]
-[src: file: backend/src/models/setup.rs:1436-1441#ApiKey]
+[src: file: backend/src/models/setup.rs:1443-1448#ApiKey]
 
 Deletion is not transactional across SQLite and the local configuration. Kronn
 deletes the connection row first, then removes the matching token entry from a
@@ -141,7 +141,7 @@ Mention the saved alias, such as `@nvidia` or `@company-proxy`, in the message.
 Kronn resolves named connection mentions before canonicalizing the requested
 agent targets, and carries the exact connection identifier in that target.
 [src: file: backend/src/db/external_api_connections.rs:251-285#target_for_connection]
-[src: file: backend/src/api/discussions/messaging.rs:647-690#resolve_connection_mentions]
+[src: file: backend/src/api/discussions/messaging.rs:739-782#resolve_connection_mentions]
 
 A message sent with no `targets`, as an API client does, also starts the room's own
 agents its text names: `@claude @ollama @nvidia` in a Claude Code room with Ollama
@@ -150,7 +150,7 @@ composer, it starts nothing for an alias in Markdown code, a quotation or a bloc
 one naming an agent outside the room. Naming only the room's own agent, or writing in a
 room whose agent is off, keeps the untargeted path: the principal, or the joined sessions
 (KT-2319).
-[src: file: backend/src/api/discussions/messaging.rs:343-376#named_room_agents]
+[src: file: backend/src/api/discussions/messaging.rs:395-428#named_room_agents]
 
 The new-discussion form merges configured OpenRouter/Other aliases with native
 agent aliases. Each alias exposes its Economy, Default and Reasoning model in
@@ -158,7 +158,7 @@ the shared selector, and creation persists the connection-qualified initial
 target rather than only the generic `Custom` wire type.
 [src: file: frontend/src/components/NewDiscussionForm.tsx:227-238#launchTargets]
 [src: file: frontend/src/lib/externalAgentIdentity.ts:63-79#externalAgentTargets]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:665-672#initialTargets]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:676-683#initialTargets]
 
 Discussion headers, messages and comparison views recover the provider name
 from that durable `MessageTarget.connection_id`; editable titles are not the
@@ -166,7 +166,7 @@ identity source once the detailed discussion is loaded. OpenAI-compatible
 usage markers are also counted for `Custom`, so OpenRouter token totals follow
 the same per-turn aggregation as LiteLLM and NVIDIA.
 [src: file: frontend/src/lib/externalAgentIdentity.ts:81-107#discussionConnectionId]
-[src: file: backend/src/agents/runner.rs:16761-16789#ollama_tokens]
+[src: file: backend/src/agents/runner.rs:16865-16893#ollama_tokens]
 
 Aliases are unique without regard to case. If an alias is already owned by
 another connection, create or update fails instead of silently routing to the
@@ -215,7 +215,7 @@ previously saved connection values into the compatibility configuration still
 read by the runner. This prevents selector tooltips and executions from keeping
 stale pre-migration model names. [src: file: backend/src/api/external_api_connections.rs:2177-2181#sync_runtime_config]
 [src: file: backend/src/db/external_api_connections.rs:44-69#sync_runtime_config]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:2119-2124#onModelTiersChanged]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:2126-2132#onModelTiersChanged]
 
 The former standalone LiteLLM settings card (`LiteLlmCard`) and its frontend
 client were removed (KT-668): nothing mounted them, and the named connection
@@ -258,7 +258,7 @@ those tokens ahead of the call.
   tokens** in the plugin list header (`POST /api/mcps/check-tokens`). The desktop
   app starts the same scheduler.
   [src: file: backend/src/core/token_checks.rs:316-334#spawn_scheduler]
-  [src: file: backend/src/lib.rs:2351-2353#check_token]
+  [src: file: backend/src/lib.rs:2433-2435#check_token]
 - **What it sends.** One authenticated GET to the connection's own provider,
   through the same ApiCall path as any call (SSRF policy, secret injection and
   OAuth / token-exchange refresh included), with the 15 s timeout of the
@@ -269,7 +269,7 @@ those tokens ahead of the call.
   the heuristic redaction of stored run output, 240 characters at most) and the
   date of its last good probe or good call. The card shows them
   (`McpConfigDisplay.token_check`).
-  [src: file: backend/src/db/mcps.rs:686-706#record_token_check]
+  [src: file: backend/src/db/mcps.rs:934-954#record_token_check]
 - **A refused probe is a refused call.** The probe runs `track_outcome`, so a 401,
   a 403 that blames the credential or a refused OAuth refresh flags the
   connection exactly as in KT-1524 (`mcp_auth_failures`, the "token refused"
@@ -326,11 +326,11 @@ those tokens ahead of the call.
   tried instead. The catalogue now answers in every discussion, and a
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
-  [src: file: backend/src/api/orchestration.rs:22088-22097#task_worker_catalogue]
+  [src: file: backend/src/api/orchestration.rs:22633-22642#task_worker_catalogue]
   [src: file: backend/scripts/disc-introspection-mcp.py:6231-6246#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:190-208#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
-  [src: file: backend/src/api/media.rs:452-481#usable_connections]
+  [src: file: backend/src/api/media.rs:463-492#usable_connections]
 - **Wrong model after an endpoint edit:** test again before selecting tiers;
   model choices are tied to the exact tested endpoint and credential state.
-  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:693-699#changeConnection]
+  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:709-715#changeConnection]

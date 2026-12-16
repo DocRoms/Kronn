@@ -419,7 +419,7 @@ gradients or pseudo-elements, and walks keyboard focus. It answers every non-GET
 with 503 and stubs the WebSocket, so it may run read-only against a live backend.
 `[src: file: frontend/src/styles/themeAudit.ts:54-59#textFloor]` `[src: file: frontend/src/styles/themeAudit.ts:235-250#measureTextContrast]` `[src: file: frontend/src/styles/themeAudit.ts:263-276#undefinedTokenUsages]`
 `[src: file: frontend/src/styles/themeAudit.ts:281-297#forcedTextOnTokenBackground]` `[src: file: frontend/src/styles/themeAudit.ts:299-325#forcedTextInInlineStyles]` `[src: file: frontend/src/styles/themeAudit.ts:342-359#undeclaredCustomProperties]`
-`[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:40-71#readOnly]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:76-79#REMEASURED]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:208-246#proposedAction]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:248-264#focusStops]`
+`[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:43-78#readOnly]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:80-83#REMEASURED]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:212-225#proposedAction]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:254-282#focusStops]`
 
 When a disposable backend runs in a container, run browser specs with local
 provider stubs in the same network namespace. Their loopback callbacks then

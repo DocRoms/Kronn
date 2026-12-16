@@ -9,7 +9,7 @@ stream with a plain `error` event. [src: file: backend/src/models/ollama.rs:119-
 
 The Settings card holds one `AbortController` per active model. Cancelling a
 download aborts the browser request and removes that model's transient progress
-state, so the same download can be started again. [src: file: frontend/src/components/settings/OllamaCard.tsx:333-399#startPull]
+state, so the same download can be started again. [src: file: frontend/src/components/settings/OllamaCard.tsx:342-408#startPull]
 
 Updating an installed model uses the same endpoint and the same card state: the
 Update button pulls the model's exact tag again (KT-930), so its progress,
@@ -21,4 +21,4 @@ fold of the block are described in
 
 The streaming client accepts both the Ollama endpoint's `message` field and the
 shared SSE limiter's backwards-compatible `error` field, and treats a clean EOF
-without a terminal event as failure. [src: file: frontend/src/lib/api.ts:3665-3703#pull]
+without a terminal event as failure. [src: file: frontend/src/lib/api.ts:3757-3796#pull]

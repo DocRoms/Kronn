@@ -47,7 +47,7 @@ full window plus accumulated tool history, then the clamp-before-resize order.
 It verifies that the schema stays complete while ordinary output is trimmed.
 The model failures do not establish whether or when their schema was truncated,
 or whether clamping caused a particular mistaken argument.
-[src: file: backend/src/agents/runner_test_tests_up.rs:2670-2738#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
+[src: file: backend/src/agents/runner_test_tests_up.rs:2683-2751#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 Attempt 4 read the JsonData and TransformData contracts separately, created the
 correct disabled draft and produced the requested result through all three
@@ -94,12 +94,12 @@ tool only reads that endpoint. The 11 MCP budget tests and 637 bridge tests
 passed then (both test files hold more tests today). Backend checks included 113
 workflow-filtered regressions, 6 clamping regressions, and all-target Clippy
 with warnings denied.
-[src: file: backend/scripts/ci/mcp_surface_budget.py:202#CATALOGUE_MAX_BYTES]
+[src: file: backend/scripts/ci/mcp_surface_budget.py:206#CATALOGUE_MAX_BYTES]
 [src: file: backend/scripts/ci/test_mcp_surface_budget.py:40-212#McpSurfaceBudgetTests]
-[src: file: backend/scripts/disc-introspection-mcp.py:9807-9809#call_workflow_step_schema]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:7625-7627#test_step_schema_reads_the_shared_backend_contract]
+[src: file: backend/scripts/disc-introspection-mcp.py:9843-9845#call_workflow_step_schema]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:7675-7677#test_step_schema_reads_the_shared_backend_contract]
 [src: file: backend/src/api/agent_workflow_tests.rs:23-248#workflow_authoring_creates_a_disabled_draft_and_preserves_omitted_fields]
-[src: file: backend/src/agents/runner_test_tests_up.rs:2619-2799#clamp_trims_the_biggest_tool_result_to_fit_the_cap]
+[src: file: backend/src/agents/runner_test_tests_up.rs:2632-2812#clamp_trims_the_biggest_tool_result_to_fit_the_cap]
 
 The [two-small-model growth check](native-catalogue-growth-2026-09-22.md)
 replays the seven existing non-workflow scenarios with the enlarged catalogue.
