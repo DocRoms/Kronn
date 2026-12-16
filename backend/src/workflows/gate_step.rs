@@ -127,6 +127,7 @@ mod tests {
             on_timeout: None,
             agent_settings: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             mcp_config_ids: vec![],

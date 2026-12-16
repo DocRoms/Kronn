@@ -286,6 +286,49 @@ async fn a_task_failure_a_refusal_a_test_failure_or_a_work_timeout_never_trigger
     ));
 }
 
+/// A step stopped at its maximum duration spent its own budget: the partial
+/// output it keeps may quote a provider overload, and the step still never
+/// re-runs on the next link (which would restart the work past the cap).
+#[tokio::test]
+async fn a_max_duration_cut_never_re_runs_the_step_on_a_fallback() {
+    let (state, agents) = state_with(Some(link(AgentType::Codex)));
+    let overload = "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}";
+    // The same words alone are the provider's: they do move the step.
+    let refused = outcome(RunStatus::Failed, overload);
+    assert!(matches!(
+        continue_after_among(
+            &state,
+            &agents,
+            &AgentType::ClaudeCode,
+            &step(),
+            &refused,
+            Some(everyone()),
+        )
+        .await,
+        Next::Rerun { .. }
+    ));
+    let (state, agents) = state_with(Some(link(AgentType::Codex)));
+    let cut = outcome(
+        RunStatus::Failed,
+        &format!(
+            "{}. Routed via on_timeout.\n\n── partial output ──\n{overload}",
+            crate::workflows::steps::max_duration_message(30)
+        ),
+    );
+    assert!(matches!(
+        continue_after_among(
+            &state,
+            &agents,
+            &AgentType::ClaudeCode,
+            &step(),
+            &cut,
+            Some(everyone()),
+        )
+        .await,
+        Next::Keep
+    ));
+}
+
 #[tokio::test]
 async fn a_step_whose_agent_has_no_fallback_fails_or_waits_as_before() {
     let (state, agents) = state_with(None);

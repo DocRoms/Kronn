@@ -82,6 +82,21 @@ pub async fn take_owner_browser_turn<'a>(
     }
 }
 
+/// [`take_owner_browser_turn`] inside the step's deadline: waiting for another
+/// step to free the browser spends the maximum duration too.
+async fn take_owner_browser_turn_until<'a>(
+    lock: &'a tokio::sync::Mutex<()>,
+    progress_tx: Option<&ProgressSender>,
+    deadline: Option<StepDeadline>,
+) -> std::result::Result<tokio::sync::MutexGuard<'a, ()>, MaxDurationExceeded> {
+    match deadline {
+        Some(cut) => tokio::time::timeout_at(cut.at, take_owner_browser_turn(lock, progress_tx))
+            .await
+            .map_err(|_| MaxDurationExceeded::at(cut)),
+        None => Ok(take_owner_browser_turn(lock, progress_tx).await),
+    }
+}
+
 /// The owner's browser refused to a step that already waited for it: a typed
 /// error so the retry loop fails the step at once instead of replaying the wait.
 #[derive(Debug)]
@@ -122,6 +137,117 @@ fn answer_cut_outcome(step: &WorkflowStep, cut: &AnswerCut) -> StepOutcome {
         format!("{}\n\n{ANSWER_CUT_NOTE}\n{}", cut.partial, cut.reason),
     );
     outcome.result.tokens_used = cut.tokens_used;
+    outcome
+}
+
+/// The wall-clock deadline of one step: set once when the step starts and
+/// shared by every agent invocation in it (attempts, envelope repair,
+/// escalation, debate), so none of them gets a fresh budget.
+#[derive(Clone, Copy, Debug)]
+pub struct StepDeadline {
+    at: tokio::time::Instant,
+    secs: u64,
+}
+
+impl StepDeadline {
+    /// `secs` from now.
+    pub fn after_secs(secs: u64) -> Self {
+        Self {
+            at: tokio::time::Instant::now() + Duration::from_secs(secs),
+            secs,
+        }
+    }
+
+    /// The step's `max_duration_secs`, counted from now; `None` without one.
+    pub fn for_step(step: &WorkflowStep) -> Option<Self> {
+        step.max_duration_secs.map(Self::after_secs)
+    }
+}
+
+/// An Agent step killed because it ran past its `max_duration_secs`, whether or
+/// not it was still producing output. The partial answer is kept, and the step
+/// is never retried: a second attempt would only spend the same budget again.
+#[derive(Debug)]
+struct MaxDurationExceeded {
+    secs: u64,
+    partial: String,
+    tokens_used: Option<u64>,
+}
+
+impl MaxDurationExceeded {
+    /// The cut at `deadline`, before any output or token was produced.
+    fn at(deadline: StepDeadline) -> Self {
+        Self {
+            secs: deadline.secs,
+            partial: String::new(),
+            tokens_used: None,
+        }
+    }
+}
+
+impl std::fmt::Display for MaxDurationExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", max_duration_message(self.secs))
+    }
+}
+
+impl std::error::Error for MaxDurationExceeded {}
+
+/// The status line of a step stopped at its maximum duration.
+pub fn max_duration_message(secs: u64) -> String {
+    format!("Maximum duration exceeded ({secs}s): the step was stopped")
+}
+
+/// How a step stopped at its `max_duration_secs` resolves: the same
+/// `on_timeout` action as a stall when the step declares one (Goto a
+/// recovery step, or Stop), a plain failure otherwise. Pure, so the routing is
+/// tested without a process. Returns `(output, condition_result, condition_action)`.
+pub fn max_duration_routing(
+    secs: u64,
+    on_timeout: &Option<ConditionAction>,
+) -> (String, Option<String>, Option<ConditionAction>) {
+    let message = max_duration_message(secs);
+    match on_timeout {
+        Some(action) => (
+            format!("{message}. Routed via on_timeout."),
+            Some("on_timeout".to_string()),
+            Some(action.clone()),
+        ),
+        None => (format!("{message}."), None, None),
+    }
+}
+
+/// A later invocation of the step (envelope repair, escalation, debate) cut
+/// at the shared deadline ends the step as the first one would: failed and
+/// routed through `on_timeout`, keeping the tokens already spent.
+fn later_cut_outcome(
+    step: &WorkflowStep,
+    cut: &MaxDurationExceeded,
+    spent: Option<u64>,
+    start: Instant,
+    mut provenance: WorkflowAgentProvenance,
+) -> StepOutcome {
+    provenance.selected_attempt = None;
+    let mut outcome = max_duration_outcome(step, cut);
+    outcome.result.tokens_used = add_tokens(spent, cut.tokens_used).or(spent);
+    outcome.result.duration_ms = start.elapsed().as_millis() as u64;
+    outcome.result.agent_provenance = Some(Box::new(provenance));
+    outcome
+}
+
+/// The outcome of an Agent step that hit its maximum duration, with what the
+/// agent had written kept after the status line.
+fn max_duration_outcome(step: &WorkflowStep, cut: &MaxDurationExceeded) -> StepOutcome {
+    let (mut output, condition_result, condition_action) =
+        max_duration_routing(cut.secs, &step.on_timeout);
+    if !cut.partial.trim().is_empty() {
+        output.push_str("\n\n── partial output ──\n");
+        output.push_str(&cut.partial);
+    }
+    let mut outcome = refusal_outcome(step, output);
+    outcome.result.tokens_used = cut.tokens_used;
+    outcome.result.condition_result = condition_result;
+    outcome.condition_action = condition_action;
     outcome
 }
 
@@ -345,6 +471,61 @@ pub async fn execute_step(
     // deletion made mid-run (see `RunSnapshotCache`). `None` for ad-hoc,
     // non-persisted invocations (e.g. the workflow "Test step" preview).
     run_id: Option<&str>,
+) -> StepOutcome {
+    execute_step_until(
+        step,
+        project_path,
+        project_id,
+        work_dir,
+        tokens_config,
+        full_access,
+        ctx,
+        progress_tx,
+        activity,
+        model_tiers,
+        http_endpoints,
+        ollama_context_overrides,
+        native_tools,
+        catalog_db,
+        room,
+        run_id,
+        StepDeadline::for_step(step),
+    )
+    .await
+}
+
+/// [`execute_step`] spending a deadline the caller already started: a fallback
+/// hop re-runs the step on another agent inside the same maximum duration.
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_step_until(
+    step: &WorkflowStep,
+    project_path: &str,
+    // Decides whether the step's agents get a GitHub token (D2).
+    project_id: Option<&str>,
+    work_dir: &str,
+    tokens_config: &TokensConfig,
+    full_access: bool,
+    ctx: &TemplateContext,
+    progress_tx: Option<ProgressSender>,
+    activity: Option<&AgentActivitySink>,
+    // 2026-06-12 (run-9 finding) — the user's [agents.model_tiers] overrides
+    // never reached workflow agent spawns: a step pinned to Reasoning ran on
+    // the BUILT-IN fallback (opus) instead of the configured model (fable).
+    // Discussions already plumb this (streaming.rs:484); workflows now do too.
+    model_tiers: Option<&crate::models::setup::ModelTiersConfig>,
+    http_endpoints: Option<&crate::models::setup::HttpEndpoints>,
+    ollama_context_overrides: Option<&std::collections::HashMap<String, u64>>,
+    native_tools: Option<Arc<dyn crate::agents::tools::ToolExecutor>>,
+    catalog_db: Option<&crate::db::Database>,
+    // KT-793 — the step's room capability; only its own agent attempts carry it.
+    room: Option<&runner::WorkflowStepBridgeContext>,
+    // ADR-005 slice 1 (KT-847) — `Some(WorkflowRun.id)` pins the
+    // skills/directives/profiles every agent spawn in this call resolves,
+    // so a later step of the SAME run isn't affected by an edit or
+    // deletion made mid-run (see `RunSnapshotCache`). `None` for ad-hoc,
+    // non-persisted invocations (e.g. the workflow "Test step" preview).
+    run_id: Option<&str>,
+    deadline: Option<StepDeadline>,
 ) -> StepOutcome {
     let start = Instant::now();
 
@@ -623,7 +804,21 @@ pub async fn execute_step(
                 max_attempts - 1,
                 delay
             );
-            tokio::time::sleep(delay).await;
+            // The backoff spends the step's maximum duration like an attempt does.
+            if let Some(cut) = deadline {
+                if tokio::time::timeout_at(cut.at, tokio::time::sleep(delay))
+                    .await
+                    .is_err()
+                {
+                    provenance.selected_attempt = None;
+                    let mut outcome = max_duration_outcome(step, &MaxDurationExceeded::at(cut));
+                    outcome.result.duration_ms = start.elapsed().as_millis() as u64;
+                    outcome.result.agent_provenance = Some(Box::new(provenance));
+                    return outcome;
+                }
+            } else {
+                tokio::time::sleep(delay).await;
+            }
         }
 
         match run_agent_with_timeout(
@@ -652,6 +847,7 @@ pub async fn execute_step(
             run_id,
             registered,
             catalog_db,
+            deadline,
         )
         .await
         {
@@ -761,9 +957,19 @@ pub async fn execute_step(
                             run_id,
                             registered,
                             catalog_db,
+                            deadline,
                         )
                         .await;
                         if let Err(ref e) = repair_res {
+                            if let Some(cut) = e.downcast_ref::<MaxDurationExceeded>() {
+                                return later_cut_outcome(
+                                    step,
+                                    cut,
+                                    total_tokens,
+                                    start,
+                                    provenance,
+                                );
+                            }
                             // The repair RUN itself failed (spawn/timeout) —
                             // distinct from "repair produced invalid output".
                             tracing::warn!("Step '{}': repair run failed: {}", step.name, e);
@@ -875,9 +1081,19 @@ pub async fn execute_step(
                                 run_id,
                                 registered,
                                 catalog_db,
+                                deadline,
                             )
                             .await;
                             if let Err(ref e) = esc_res {
+                                if let Some(cut) = e.downcast_ref::<MaxDurationExceeded>() {
+                                    return later_cut_outcome(
+                                        step,
+                                        cut,
+                                        total_tokens,
+                                        start,
+                                        provenance,
+                                    );
+                                }
                                 tracing::warn!(
                                     target: "kronn::ollama::escalation",
                                     step = %step.name,
@@ -975,8 +1191,16 @@ pub async fn execute_step(
                 if let Some(mar) = step.multi_agent_review.clone() {
                     let pre_debate = final_output.clone();
                     match run_multi_agent_debate(
-                        step, &mar, &final_output, project_path, project_id, work_dir,
-                        tokens_config, full_access, model_tiers, http_endpoints,
+                        step,
+                        &mar,
+                        &final_output,
+                        project_path,
+                        project_id,
+                        work_dir,
+                        tokens_config,
+                        full_access,
+                        model_tiers,
+                        http_endpoints,
                         ollama_context_overrides,
                         native_tools.clone(),
                         progress_tx.as_ref(),
@@ -989,7 +1213,10 @@ pub async fn execute_step(
                         attempt + 1,
                         run_id,
                         registered,
-                    ).await {
+                        deadline,
+                    )
+                    .await
+                    {
                         Ok((converged, debate_tokens, debate_tool_calls, selected_attempt)) => {
                             total_tokens = add_tokens(total_tokens, debate_tokens);
                             native_tool_calls.extend(debate_tool_calls);
@@ -1008,7 +1235,9 @@ pub async fn execute_step(
                                         _ => true,
                                     },
                                 }
-                            } else { true };
+                            } else {
+                                true
+                            };
                             if ok {
                                 if let Some(selected) = selected_attempt {
                                     provenance.selected_attempt = Some(selected);
@@ -1022,10 +1251,21 @@ pub async fn execute_step(
                                 final_output = pre_debate;
                             }
                         }
-                        Err(e) => tracing::warn!(
-                            "Step '{}' multi_agent_review debate errored ({}) — keeping the pre-debate output",
-                            step.name, e
-                        ),
+                        Err(e) => {
+                            if let Some(cut) = e.downcast_ref::<MaxDurationExceeded>() {
+                                return later_cut_outcome(
+                                    step,
+                                    cut,
+                                    total_tokens,
+                                    start,
+                                    provenance,
+                                );
+                            }
+                            tracing::warn!(
+                                "Step '{}' multi_agent_review debate errored ({}) — keeping the pre-debate output",
+                                step.name, e
+                            )
+                        }
                     }
                 }
 
@@ -1111,6 +1351,13 @@ pub async fn execute_step(
                     provenance.selected_attempt = None;
                     let mut outcome = refusal_outcome(step, refusal.clone());
                     outcome.result.tokens_used = None;
+                    outcome.result.duration_ms = start.elapsed().as_millis() as u64;
+                    outcome.result.agent_provenance = Some(Box::new(provenance));
+                    return outcome;
+                }
+                if let Some(cut) = e.downcast_ref::<MaxDurationExceeded>() {
+                    provenance.selected_attempt = None;
+                    let mut outcome = max_duration_outcome(step, cut);
                     outcome.result.duration_ms = start.elapsed().as_millis() as u64;
                     outcome.result.agent_provenance = Some(Box::new(provenance));
                     return outcome;
@@ -1633,6 +1880,8 @@ async fn run_agent_with_timeout(
     registered: &runner::RegisteredProjects,
     // Read again once the owner's browser is taken: see `_chrome_turn`.
     catalog_db: Option<&crate::db::Database>,
+    // The step's shared deadline: every invocation of the step spends it.
+    deadline: Option<StepDeadline>,
 ) -> Result<AgentOutput> {
     let started_at = chrono::Utc::now();
     let started = Instant::now();
@@ -1656,7 +1905,9 @@ async fn run_agent_with_timeout(
     // One Chrome step at a time across every run: the extension drives one browser.
     let chrome = crate::models::AgentSettings::wants_owner_browser(step.agent_settings.as_ref());
     let _chrome_turn = if chrome {
-        let turn = take_owner_browser_turn(&runner::OWNER_BROWSER_LOCK, progress_tx).await;
+        let turn =
+            take_owner_browser_turn_until(&runner::OWNER_BROWSER_LOCK, progress_tx, deadline)
+                .await?;
         // The wait has no bound, and the trust level is read live: a human may have
         // lowered it while another step held the browser, so ask again now.
         if let Some(refusal) = owner_browser_refusal(step, catalog_db, run_id).await {
@@ -1672,7 +1923,7 @@ async fn run_agent_with_timeout(
         // KT-2103 — a native runtime is held by the broker to the step's project.
         let native_access =
             crate::core::access_launch::native_step_access(&step.agent, full_access);
-        let agent_process = runner::start_agent_with_config(runner::AgentStartConfig {
+        let launch = runner::start_agent_with_config(runner::AgentStartConfig {
             provenance: Some(capture.clone()),
             activity: activity.cloned(),
             access: native_access.as_ref(),
@@ -1735,18 +1986,34 @@ async fn run_agent_with_timeout(
                 tokens_config,
                 registered.clone(),
             )
-        })
-        .await
+        });
+        // An HTTP agent answers inside its launch: the shared deadline bounds
+        // that wait too, or a slow provider would run past the step's cap.
+        let agent_process = match deadline {
+            Some(cut) => match tokio::time::timeout_at(cut.at, launch).await {
+                Ok(started) => started,
+                Err(_) => {
+                    return Err(MaxDurationExceeded {
+                        secs: cut.secs,
+                        partial: String::new(),
+                        tokens_used: None,
+                    }
+                    .into())
+                }
+            },
+            None => launch.await,
+        }
         .map_err(|e| anyhow::anyhow!(e))?;
 
         // 0.8.8 — the post-spawn consumption loop + finalize is extracted into
         // `drive_agent_to_output` (generic over `runner::AgentIo`) so it's
         // unit-testable with a `ScriptedProcess` — no real CLI, no tokens.
-        drive_agent_to_output(
+        drive_agent_to_output_bounded(
             agent_process,
             progress_tx,
             activity,
             stall_timeout,
+            deadline,
             &step.agent,
             &step.name,
         )
@@ -1908,13 +2175,56 @@ fn format_silent_exit_error(exit_desc: &str, killed_by_signal: bool, stdout: &st
 /// (0.8.8 test-seam) so the loop is exercised by a `ScriptedProcess` in
 /// tests without spawning a CLI.
 pub async fn drive_agent_to_output(
-    mut process: impl runner::AgentIo,
+    process: impl runner::AgentIo,
     progress_tx: Option<&ProgressSender>,
     activity: Option<&AgentActivitySink>,
     stall_timeout: Duration,
     agent: &AgentType,
     step_name: &str,
 ) -> Result<AgentOutput> {
+    drive_agent_to_output_bounded(
+        process,
+        progress_tx,
+        activity,
+        stall_timeout,
+        None,
+        agent,
+        step_name,
+    )
+    .await
+}
+
+/// Kills `process` at its step's maximum duration, keeping what it wrote.
+async fn kill_for_max_duration(
+    process: &mut impl runner::AgentIo,
+    cut: StepDeadline,
+    partial: String,
+) -> anyhow::Error {
+    let tokens_used = process.reported_token_usage().filter(|tokens| *tokens > 0);
+    process.kill().await;
+    MaxDurationExceeded {
+        partial,
+        tokens_used,
+        ..MaxDurationExceeded::at(cut)
+    }
+    .into()
+}
+
+/// [`drive_agent_to_output`] with a wall-clock ceiling: `step_deadline` (the
+/// step's `max_duration_secs`, shared by all its invocations) kills the
+/// process once reached, even if it is
+/// still producing output, and fails with [`MaxDurationExceeded`] carrying the
+/// partial answer. `None` = no ceiling.
+pub async fn drive_agent_to_output_bounded(
+    mut process: impl runner::AgentIo,
+    progress_tx: Option<&ProgressSender>,
+    activity: Option<&AgentActivitySink>,
+    stall_timeout: Duration,
+    step_deadline: Option<StepDeadline>,
+    agent: &AgentType,
+    step_name: &str,
+) -> Result<AgentOutput> {
+    let deadline = step_deadline.map(|d| d.at);
     let mut output = String::new();
     let mut text_blocks = runner::TextBlockJoiner::default();
     let is_stream_json = process.output_mode() == OutputMode::StreamJson;
@@ -1936,7 +2246,17 @@ pub async fn drive_agent_to_output(
     let text_stall = (!process.activity_watched()).then_some(stall_timeout);
 
     loop {
-        let next = match text_stall {
+        // An expired deadline is checked explicitly: a `timeout` of zero still
+        // returns `Ok` when the read is already ready.
+        if let Some(cut) = step_deadline.filter(|d| tokio::time::Instant::now() >= d.at) {
+            return Err(kill_for_max_duration(&mut process, cut, output).await);
+        }
+        let remaining = deadline.map(|d| d.saturating_duration_since(tokio::time::Instant::now()));
+        let wait = match (text_stall, remaining) {
+            (Some(stall), Some(left)) => Some(stall.min(left)),
+            (stall, left) => stall.or(left),
+        };
+        let next = match wait {
             Some(limit) => timeout(limit, process.next_line()).await,
             None => Ok(process.next_line().await),
         };
@@ -2013,6 +2333,22 @@ pub async fn drive_agent_to_output(
                 // Stream ended — agent finished
                 break;
             }
+            Err(_) if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) => {
+                let secs = step_deadline.map_or(0, |d| d.secs);
+                tracing::warn!(
+                    "Step '{}' ran past its maximum duration ({}s), killing agent",
+                    step_name,
+                    secs
+                );
+                let tokens_used = process.reported_token_usage().filter(|tokens| *tokens > 0);
+                process.kill().await;
+                return Err(MaxDurationExceeded {
+                    secs,
+                    partial: output,
+                    tokens_used,
+                }
+                .into());
+            }
             Err(_) => {
                 // Stall timeout — kill the process
                 tracing::warn!(
@@ -2026,8 +2362,28 @@ pub async fn drive_agent_to_output(
         }
     }
 
-    // Wait for process to finish.
-    let status = process.wait().await;
+    // Wait for process to finish, inside the step's deadline: an agent that
+    // closed its output but never exits still ends at its maximum duration.
+    // A deadline already elapsed is never beaten by an immediately ready wait.
+    if let Some(cut) = step_deadline.filter(|d| tokio::time::Instant::now() >= d.at) {
+        return Err(kill_for_max_duration(&mut process, cut, output).await);
+    }
+    let status = match step_deadline {
+        Some(cut) => match tokio::time::timeout_at(cut.at, process.wait()).await {
+            Ok(status) => status,
+            Err(_) => {
+                let tokens_used = process.reported_token_usage().filter(|tokens| *tokens > 0);
+                process.kill().await;
+                return Err(MaxDurationExceeded {
+                    partial: output,
+                    tokens_used,
+                    ..MaxDurationExceeded::at(cut)
+                }
+                .into());
+            }
+        },
+        None => process.wait().await,
+    };
     process.fix_ownership();
 
     // Drain stderr through the flushed accessor — `captured_stderr()` races
@@ -2231,6 +2587,8 @@ async fn run_multi_agent_debate(
     // See `execute_step`'s `run_id` doc — forwarded unchanged.
     run_id: Option<&str>,
     registered: &runner::RegisteredProjects,
+    // The step's shared deadline: the debate spends what the author left.
+    deadline: Option<StepDeadline>,
 ) -> Result<(String, Option<u64>, Vec<NativeToolCallLog>, Option<u32>)> {
     let max_rounds = cfg.max_rounds.unwrap_or(3).clamp(1, 5);
     let approved = |t: &str| {
@@ -2322,6 +2680,7 @@ async fn run_multi_agent_debate(
             run_id,
             registered,
             catalog_db,
+            deadline,
         )
         .await?;
         tokens = add_tokens(tokens, rev.tokens_used);
@@ -2394,6 +2753,7 @@ async fn run_multi_agent_debate(
             run_id,
             registered,
             catalog_db,
+            deadline,
         )
         .await?;
         tokens = add_tokens(tokens, auth.tokens_used);
@@ -2685,6 +3045,190 @@ mod tests {
         assert!(output.contains("Failed after"), "output: {output}");
     }
 
+    // ─── max_duration_secs — wall-clock ceiling + on_timeout routing ──────
+    #[tokio::test(start_paused = true)]
+    async fn max_duration_kills_a_step_that_never_ends_even_with_a_long_stall_timeout() {
+        let error = super::drive_agent_to_output_bounded(
+            crate::agents::runner::ScriptedProcess::hanging(),
+            None,
+            None,
+            Duration::from_secs(3_600),
+            Some(super::StepDeadline::after_secs(5)),
+            &AgentType::ClaudeCode,
+            "develop",
+        )
+        .await
+        .expect_err("the ceiling ends the step");
+        let cut = error
+            .downcast_ref::<super::MaxDurationExceeded>()
+            .expect("a typed max-duration error, not a stall");
+        assert_eq!(cut.secs, 5);
+        assert!(error.to_string().contains("Maximum duration exceeded (5s)"));
+        assert!(!is_stall_error(&error.to_string()));
+    }
+
+    /// A deadline already elapsed is never accepted as a success, even when the
+    /// next line and the final wait are immediately ready.
+    #[tokio::test(start_paused = true)]
+    async fn max_duration_already_elapsed_is_not_beaten_by_a_ready_agent() {
+        let deadline = super::StepDeadline::after_secs(5);
+        tokio::time::advance(Duration::from_secs(6)).await;
+        let error = super::drive_agent_to_output_bounded(
+            crate::agents::runner::ScriptedProcess::raw(["done"]),
+            None,
+            None,
+            Duration::from_secs(3_600),
+            Some(deadline),
+            &AgentType::ClaudeCode,
+            "develop",
+        )
+        .await
+        .expect_err("an expired deadline never yields a successful output");
+        let cut = error
+            .downcast_ref::<super::MaxDurationExceeded>()
+            .expect("a typed max-duration error");
+        assert_eq!(cut.secs, 5);
+    }
+
+    /// An agent that closed its output but never exits still ends at the step's
+    /// maximum duration, keeping what it wrote.
+    #[tokio::test(start_paused = true)]
+    async fn max_duration_bounds_the_wait_for_an_agent_that_never_exits() {
+        let error = super::drive_agent_to_output_bounded(
+            crate::agents::runner::ScriptedProcess::raw(["half the answer"])
+                .with_exit_that_never_comes(),
+            None,
+            None,
+            Duration::from_secs(3_600),
+            Some(super::StepDeadline::after_secs(5)),
+            &AgentType::ClaudeCode,
+            "develop",
+        )
+        .await
+        .expect_err("the ceiling ends the wait");
+        let cut = error
+            .downcast_ref::<super::MaxDurationExceeded>()
+            .expect("a typed max-duration error");
+        assert_eq!(cut.secs, 5);
+        assert_eq!(cut.partial, "half the answer");
+    }
+
+    /// Waiting for another step to free the owner's browser spends the step's
+    /// maximum duration: the wait ends at the deadline, the lock untouched.
+    #[tokio::test(start_paused = true)]
+    async fn max_duration_bounds_the_wait_for_the_owner_browser() {
+        let lock = tokio::sync::Mutex::new(());
+        let held = lock.lock().await;
+        let cut = super::take_owner_browser_turn_until(
+            &lock,
+            None,
+            Some(super::StepDeadline::after_secs(5)),
+        )
+        .await
+        .expect_err("the deadline ends the wait");
+        assert_eq!(cut.secs, 5);
+        drop(held);
+        assert!(super::take_owner_browser_turn_until(&lock, None, None)
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_stall_timeout_still_wins_when_it_is_the_tighter_bound() {
+        let error = super::drive_agent_to_output_bounded(
+            crate::agents::runner::ScriptedProcess::hanging(),
+            None,
+            None,
+            Duration::from_secs(2),
+            Some(super::StepDeadline::after_secs(60)),
+            &AgentType::ClaudeCode,
+            "develop",
+        )
+        .await
+        .expect_err("stalled");
+        assert!(error.downcast_ref::<super::MaxDurationExceeded>().is_none());
+        assert!(is_stall_error(&error.to_string()), "{error}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_max_duration_the_loop_is_unchanged() {
+        // Absent ceiling: a hanging process ends on the stall timeout only.
+        let error = super::drive_agent_to_output_bounded(
+            crate::agents::runner::ScriptedProcess::hanging(),
+            None,
+            None,
+            Duration::from_secs(2),
+            None,
+            &AgentType::ClaudeCode,
+            "develop",
+        )
+        .await
+        .expect_err("stalled");
+        assert!(is_stall_error(&error.to_string()), "{error}");
+        // And a run that finishes inside the ceiling is untouched by it.
+        let out = super::drive_agent_to_output_bounded(
+            crate::agents::runner::ScriptedProcess::raw(["done"]),
+            None,
+            None,
+            Duration::from_secs(2),
+            Some(super::StepDeadline::after_secs(60)),
+            &AgentType::ClaudeCode,
+            "develop",
+        )
+        .await
+        .expect("finishes");
+        assert_eq!(out.text, "done");
+    }
+
+    #[test]
+    fn max_duration_routes_through_on_timeout_like_a_stall() {
+        let goto = Some(ConditionAction::Goto {
+            step_name: "save_wip".into(),
+            max_iterations: None,
+        });
+        let (output, cond, action) = super::max_duration_routing(4500, &goto);
+        assert!(
+            output.contains("Maximum duration exceeded (4500s)"),
+            "{output}"
+        );
+        assert!(output.contains("Routed via on_timeout"), "{output}");
+        assert_eq!(cond.as_deref(), Some("on_timeout"));
+        assert!(
+            matches!(action, Some(ConditionAction::Goto { ref step_name, .. }) if step_name == "save_wip")
+        );
+        let (_, cond, action) = super::max_duration_routing(10, &Some(ConditionAction::Stop));
+        assert_eq!(cond.as_deref(), Some("on_timeout"));
+        assert!(matches!(action, Some(ConditionAction::Stop)));
+    }
+
+    #[test]
+    fn max_duration_without_on_timeout_fails_the_step_and_keeps_the_partial_output() {
+        let (output, cond, action) = super::max_duration_routing(60, &None);
+        assert!(
+            output.contains("Maximum duration exceeded (60s)"),
+            "{output}"
+        );
+        assert!(cond.is_none() && action.is_none());
+        let step = crate::models::WorkflowStep {
+            name: "develop".into(),
+            ..Default::default()
+        };
+        let cut = super::MaxDurationExceeded {
+            secs: 60,
+            partial: "half a patch".into(),
+            tokens_used: Some(42),
+        };
+        let outcome = super::max_duration_outcome(&step, &cut);
+        assert_eq!(outcome.result.status, RunStatus::Failed);
+        assert!(outcome.result.output.contains("half a patch"));
+        assert!(outcome
+            .result
+            .output
+            .contains("Maximum duration exceeded (60s)"));
+        assert_eq!(outcome.result.tokens_used, Some(42));
+        assert!(outcome.condition_action.is_none());
+    }
+
     #[test]
     fn ollama_envelope_format_wraps_typed_schema_data() {
         use crate::models::{OnInvalid, StepOutputFormat};
@@ -2844,6 +3388,7 @@ mod tests {
             None,
             None,
             &runner::RegisteredProjects::Known(Vec::new()),
+            None,
             None,
         )
         .await
@@ -3204,6 +3749,7 @@ mod tests {
             on_result: vec![],
             on_timeout: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             skill_ids: vec![],

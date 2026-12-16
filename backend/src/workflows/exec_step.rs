@@ -1046,6 +1046,13 @@ async fn execute_exec_step_under(
     }
 
     let (timeout_secs, clamp_notice) = clamped_timeout(step.exec_timeout_secs, ceiling);
+    // `max_duration_secs` is one more ceiling on the same shared budget; when it
+    // is the tighter one, or the same, hitting it is reported (and routed) as the
+    // maximum duration rather than as a plain timeout.
+    let (timeout_secs, max_duration) = match step.max_duration_secs {
+        Some(max) if max <= timeout_secs => (max.max(1), Some(max)),
+        _ => (timeout_secs, None),
+    };
 
     // ── 0.8.2 — Setup phase (worktree dep install) ──
     // When `exec_setup_command` is set, run it FIRST. Same allowlist +
@@ -1117,14 +1124,17 @@ async fn execute_exec_step_under(
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        let setup_output = match tokio::time::timeout(
+        let setup_output = match run_bounded(
+            &mut sc,
+            None,
+            MAX_OUTPUT_BYTES,
+            MAX_OUTPUT_BYTES,
             Duration::from_secs(timeout_secs),
-            run_bounded(&mut sc, None, MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES),
         )
         .await
         {
-            Ok(Ok(out)) => out,
-            Ok(Err(e)) => {
+            Ok(Bounded::Exited(out)) => out,
+            Err(e) => {
                 return fail(
                     step,
                     start,
@@ -1134,7 +1144,16 @@ async fn execute_exec_step_under(
                     ),
                 )
             }
-            Err(_) => {
+            Ok(Bounded::Expired { stdout, stderr }) if max_duration.is_some() => {
+                let partial = partial_output(stdout, stderr, &secrets);
+                return max_duration_outcome(
+                    step,
+                    start,
+                    max_duration.unwrap_or_default(),
+                    &partial,
+                );
+            }
+            Ok(Bounded::Expired { .. }) => {
                 return fail(
                     step,
                     start,
@@ -1271,9 +1290,26 @@ async fn execute_exec_step_under(
     // consumed `start.elapsed()` of the budget; the main command gets the
     // REMAINDER (floored at 1s), so a step with `exec_timeout_secs = T` can't
     // run for up to 2×T (setup T + main T) as it could before.
+    // A maximum duration is a hard cap: the main command gets exactly what
+    // the setup left of it, never a rounded-down second more, and a setup that
+    // used it all stops the step here.
     let main_timeout_secs = timeout_secs
         .saturating_sub(start.elapsed().as_secs())
         .max(1);
+    let main_deadline = if max_duration.is_some() {
+        let left = Duration::from_secs(timeout_secs).saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return max_duration_outcome(
+                step,
+                start,
+                max_duration.unwrap_or_default(),
+                &setup_output_prefix,
+            );
+        }
+        left
+    } else {
+        Duration::from_secs(main_timeout_secs)
+    };
     // A cut stdout stays whole on disk for the next steps (KT-1570); without
     // an artifacts directory nothing past the limit is held.
     let full_copy = ctx
@@ -1289,19 +1325,24 @@ async fn execute_exec_step_under(
     // drained concurrently — a write-all-then-read sequence would deadlock the
     // moment the payload + the child's own output exceed the pipe buffers
     // (~64 KB), i.e. exactly the large-backlog case this field exists for.
-    let output_future = run_bounded(&mut cmd, stdin_bytes, output_limit_bytes, stdout_kept);
-    let timed_out =
-        match tokio::time::timeout(Duration::from_secs(main_timeout_secs), output_future).await {
-            Ok(Ok(out)) => Ok(out),
-            Ok(Err(e)) => {
-                return fail(step, start, spawn_failure(&step.name, raw_command, &e));
-            }
-            Err(_) => Err(()), // timeout
-        };
-
-    let child = match timed_out {
-        Ok(out) => out,
-        Err(()) => {
+    let ran = run_bounded(
+        &mut cmd,
+        stdin_bytes,
+        output_limit_bytes,
+        stdout_kept,
+        main_deadline,
+    )
+    .await;
+    let child = match ran {
+        Ok(Bounded::Exited(out)) => out,
+        Err(e) => {
+            return fail(step, start, spawn_failure(&step.name, raw_command, &e));
+        }
+        Ok(Bounded::Expired { stdout, stderr }) if max_duration.is_some() => {
+            let partial = partial_output(stdout, stderr, &secrets);
+            return max_duration_outcome(step, start, max_duration.unwrap_or_default(), &partial);
+        }
+        Ok(Bounded::Expired { .. }) => {
             return fail(
                 step,
                 start,
@@ -1442,6 +1483,43 @@ async fn execute_exec_step_under(
     }
 }
 
+/// What a cut Exec had written, scrubbed and bounded like a finished one's.
+fn partial_output(
+    stdout: Captured,
+    stderr: Captured,
+    secrets: &crate::core::secret_scrub::SecretSet,
+) -> String {
+    let mut parts = Vec::new();
+    for (label, captured) in [("stdout", stdout), ("stderr", stderr)] {
+        let text = plain_text(captured, secrets, MAX_OUTPUT_BYTES);
+        if !text.trim().is_empty() {
+            parts.push(format!("{label}:\n{}", text.trim_end()));
+        }
+    }
+    parts.join("\n\n")
+}
+
+/// An Exec step stopped at its `max_duration_secs` (the process is killed):
+/// failed, with what it had written kept after the status line, and routed
+/// through `on_timeout` when the step declares one, exactly like an Agent step.
+fn max_duration_outcome(
+    step: &WorkflowStep,
+    start: Instant,
+    secs: u64,
+    partial: &str,
+) -> StepOutcome {
+    let (mut output, condition_result, condition_action) =
+        super::steps::max_duration_routing(secs, &step.on_timeout);
+    if !partial.trim().is_empty() {
+        output.push_str("\n\n── partial output ──\n");
+        output.push_str(partial);
+    }
+    let mut outcome = fail(step, start, output);
+    outcome.result.condition_result = condition_result;
+    outcome.condition_action = condition_action;
+    outcome
+}
+
 fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutcome {
     let msg = msg.into();
     tracing::warn!(
@@ -1486,6 +1564,7 @@ const CAPTURE_MARGIN_BYTES: usize = 4096;
 
 /// What a child stream left: at most the limit plus the margin, and how many
 /// bytes were dropped past that.
+#[derive(Default)]
 struct Captured {
     bytes: Vec<u8>,
     dropped: u64,
@@ -1497,32 +1576,42 @@ struct BoundedOutput {
     stderr: Captured,
 }
 
+/// Reads `reader` into `into`, which the caller owns: when the read is cut
+/// (the step's deadline drops this future), what was already read stays there.
 async fn read_bounded<R: AsyncRead + Unpin>(
     mut reader: R,
     keep: usize,
-) -> std::io::Result<Captured> {
-    let mut bytes = Vec::with_capacity(keep.min(64 * 1024));
-    let mut dropped = 0u64;
+    into: &mut Captured,
+) -> std::io::Result<()> {
     let mut buf = vec![0u8; 16 * 1024];
     loop {
         let read = reader.read(&mut buf).await?;
         if read == 0 {
-            return Ok(Captured { bytes, dropped });
+            return Ok(());
         }
-        let take = keep.saturating_sub(bytes.len()).min(read);
-        bytes.extend_from_slice(&buf[..take]);
-        dropped += (read - take) as u64;
+        let take = keep.saturating_sub(into.bytes.len()).min(read);
+        into.bytes.extend_from_slice(&buf[..take]);
+        into.dropped += (read - take) as u64;
     }
+}
+
+/// How a bounded run ended: the process exited, or the deadline cut it and
+/// only what it had written by then is left.
+enum Bounded {
+    Exited(BoundedOutput),
+    Expired { stdout: Captured, stderr: Captured },
 }
 
 /// Spawns `cmd` and drains stdout and stderr concurrently with the stdin
 /// feed, keeping at most `stdout_kept` / `limit` of each plus the margin.
+/// Past `deadline` the process is killed and its captures are returned.
 async fn run_bounded(
     cmd: &mut tokio::process::Command,
     stdin: Option<Vec<u8>>,
     limit: usize,
     stdout_kept: usize,
-) -> std::io::Result<BoundedOutput> {
+    deadline: Duration,
+) -> std::io::Result<Bounded> {
     let keep = limit.saturating_add(CAPTURE_MARGIN_BYTES);
     let stdout_keep = stdout_kept.max(limit).saturating_add(CAPTURE_MARGIN_BYTES);
     let mut child = cmd.spawn()?;
@@ -1535,16 +1624,30 @@ async fn run_bounded(
     let missing = || std::io::Error::other("child stream was not piped");
     let stdout = child.stdout.take().ok_or_else(missing)?;
     let stderr = child.stderr.take().ok_or_else(missing)?;
-    let (stdout, stderr, status) = tokio::try_join!(
-        read_bounded(stdout, stdout_keep),
-        read_bounded(stderr, keep),
-        child.wait()
-    )?;
-    Ok(BoundedOutput {
-        status,
-        stdout,
-        stderr,
+    let (mut out, mut err) = (Captured::default(), Captured::default());
+    let joined = tokio::time::timeout(deadline, async {
+        tokio::try_join!(
+            read_bounded(stdout, stdout_keep, &mut out),
+            read_bounded(stderr, keep, &mut err),
+            child.wait()
+        )
     })
+    .await;
+    match joined {
+        Ok(Ok((_, _, status))) => Ok(Bounded::Exited(BoundedOutput {
+            status,
+            stdout: out,
+            stderr: err,
+        })),
+        Ok(Err(e)) => Err(e),
+        Err(_) => {
+            let _ = child.start_kill();
+            Ok(Bounded::Expired {
+                stdout: out,
+                stderr: err,
+            })
+        }
+    }
 }
 
 /// Most of a cut stdout kept on disk for the next steps (`data.stdout_file`).
@@ -1945,6 +2048,7 @@ mod tests {
             on_timeout: None,
             agent_settings: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             mcp_config_ids: vec![],
@@ -2297,7 +2401,8 @@ mod tests {
     async fn a_bounded_read_keeps_the_limit_and_counts_the_rest() {
         let total = 40 * 1024 * 1024u64;
         let source = tokio::io::AsyncReadExt::take(tokio::io::repeat(b'x'), total);
-        let captured = read_bounded(source, 1000).await.unwrap();
+        let mut captured = Captured::default();
+        read_bounded(source, 1000, &mut captured).await.unwrap();
         assert_eq!(captured.bytes.len(), 1000);
         assert_eq!(captured.dropped, total - 1000);
     }
@@ -3300,6 +3405,203 @@ mod tests {
         .await;
         assert_eq!(refused.result.status, RunStatus::Failed);
         assert!(refused.result.output.contains("no home project"));
+    }
+
+    /// `max_duration_secs` stops a running Exec step, names the maximum duration
+    /// (not a plain timeout) and routes through `on_timeout`.
+    #[cfg(unix)] // runs `sleep` as a program, which Windows lacks
+    #[tokio::test]
+    async fn max_duration_stops_an_exec_step_and_routes_via_on_timeout() {
+        let mut step = exec_step("slow", Some("sleep"), vec!["30"], Some(600));
+        step.max_duration_secs = Some(1);
+        step.on_timeout = Some(crate::models::ConditionAction::Goto {
+            step_name: "recover".into(),
+            max_iterations: None,
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = execute_exec_step_under(
+            &step,
+            &["sleep".to_string()],
+            dir.path().to_str().unwrap(),
+            &TemplateContext::new(),
+            OutputPolicy::plain(MAX_OUTPUT_BYTES),
+            &[],
+            None,
+            3_600,
+        )
+        .await;
+        assert_eq!(outcome.result.status, RunStatus::Failed);
+        assert!(
+            outcome
+                .result
+                .output
+                .contains("Maximum duration exceeded (1s)"),
+            "{}",
+            outcome.result.output
+        );
+        assert_eq!(
+            outcome.result.condition_result.as_deref(),
+            Some("on_timeout")
+        );
+        assert!(matches!(
+            outcome.condition_action,
+            Some(crate::models::ConditionAction::Goto { ref step_name, .. }) if step_name == "recover"
+        ));
+    }
+
+    /// Setup and main command share the maximum duration as one deadline:
+    /// two 700 ms phases under a 1 s cap stop at the cap, not after 1.4 s
+    /// because the setup's elapsed time was rounded down to 0 s.
+    #[cfg(unix)] // runs `sleep` as a program, which Windows lacks
+    #[tokio::test]
+    async fn setup_and_main_share_the_max_duration_as_one_deadline() {
+        let mut step = exec_step("two-phases", Some("sleep"), vec!["0.7"], Some(600));
+        step.exec_setup_command = Some("sleep".into());
+        step.exec_setup_args = vec!["0.7".into()];
+        step.max_duration_secs = Some(1);
+        step.on_timeout = Some(crate::models::ConditionAction::Goto {
+            step_name: "recover".into(),
+            max_iterations: None,
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        let outcome = execute_exec_step_under(
+            &step,
+            &["sleep".to_string()],
+            dir.path().to_str().unwrap(),
+            &TemplateContext::new(),
+            OutputPolicy::plain(MAX_OUTPUT_BYTES),
+            &[],
+            None,
+            3_600,
+        )
+        .await;
+        assert_eq!(
+            outcome.result.status,
+            RunStatus::Failed,
+            "{}",
+            outcome.result.output
+        );
+        assert!(
+            outcome
+                .result
+                .output
+                .contains("Maximum duration exceeded (1s)"),
+            "{}",
+            outcome.result.output
+        );
+        assert_eq!(
+            outcome.result.condition_result.as_deref(),
+            Some("on_timeout")
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(1_300),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A maximum duration equal to the Exec timeout is still the maximum
+    /// duration: the cut is named so and routes through `on_timeout`.
+    #[cfg(unix)] // runs `sleep` as a program, which Windows lacks
+    #[tokio::test]
+    async fn a_max_duration_equal_to_the_exec_timeout_routes_via_on_timeout() {
+        let mut step = exec_step("slow", Some("sleep"), vec!["30"], Some(1));
+        step.max_duration_secs = Some(1);
+        step.on_timeout = Some(crate::models::ConditionAction::Goto {
+            step_name: "recover".into(),
+            max_iterations: None,
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = execute_exec_step_under(
+            &step,
+            &["sleep".to_string()],
+            dir.path().to_str().unwrap(),
+            &TemplateContext::new(),
+            OutputPolicy::plain(MAX_OUTPUT_BYTES),
+            &[],
+            None,
+            3_600,
+        )
+        .await;
+        assert!(
+            outcome
+                .result
+                .output
+                .contains("Maximum duration exceeded (1s)"),
+            "{}",
+            outcome.result.output
+        );
+        assert_eq!(
+            outcome.result.condition_result.as_deref(),
+            Some("on_timeout")
+        );
+    }
+
+    /// A cut Exec keeps what it wrote on both streams before the maximum
+    /// duration: diagnostics printed before a stall are the ones that matter.
+    #[cfg(unix)] // runs `sh` and `sleep` as programs, which Windows lacks
+    #[tokio::test]
+    async fn a_max_duration_cut_keeps_the_exec_partial_output() {
+        let mut step = exec_step(
+            "stalls",
+            Some("sh"),
+            vec![
+                "-c",
+                "echo before-the-stall; echo warned-on-stderr >&2; sleep 30",
+            ],
+            Some(600),
+        );
+        step.max_duration_secs = Some(1);
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = execute_exec_step_under(
+            &step,
+            &["sh".to_string()],
+            dir.path().to_str().unwrap(),
+            &TemplateContext::new(),
+            OutputPolicy::plain(MAX_OUTPUT_BYTES),
+            &[],
+            None,
+            3_600,
+        )
+        .await;
+        let output = &outcome.result.output;
+        assert_eq!(outcome.result.status, RunStatus::Failed);
+        assert!(
+            output.contains("Maximum duration exceeded (1s)"),
+            "{output}"
+        );
+        assert!(output.contains("before-the-stall"), "{output}");
+        assert!(output.contains("warned-on-stderr"), "{output}");
+    }
+
+    /// A ceiling looser than the step's own timeout changes nothing: the plain
+    /// timeout message and no routing.
+    #[cfg(unix)] // runs `sleep` as a program, which Windows lacks
+    #[tokio::test]
+    async fn a_looser_max_duration_leaves_the_exec_timeout_untouched() {
+        let mut step = exec_step("slow", Some("sleep"), vec!["30"], Some(1));
+        step.max_duration_secs = Some(600);
+        step.on_timeout = Some(crate::models::ConditionAction::Stop);
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = execute_exec_step_under(
+            &step,
+            &["sleep".to_string()],
+            dir.path().to_str().unwrap(),
+            &TemplateContext::new(),
+            OutputPolicy::plain(MAX_OUTPUT_BYTES),
+            &[],
+            None,
+            3_600,
+        )
+        .await;
+        assert!(
+            outcome.result.output.contains("timed out after 1s"),
+            "{}",
+            outcome.result.output
+        );
+        assert!(!outcome.result.output.contains("Maximum duration"));
+        assert!(outcome.condition_action.is_none());
     }
 
     /// KT-2129 — a step stored above the ceiling is stopped at the ceiling and

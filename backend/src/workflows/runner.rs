@@ -3119,6 +3119,9 @@ async fn execute_run_body(
                         // and the WorkflowDetail live-mini-dashboard then
                         // disagrees with RunDetail's `LiveStepStatus`.
                         let mut fallback_hops = 0;
+                        // Every link of the fallback chain spends the step's one
+                        // maximum duration, never a fresh one.
+                        let step_deadline = super::steps::StepDeadline::for_step(step);
                         let mut outcome = loop {
                             let full_access = crate::core::access_launch::step_full_access(
                                 Some(&state.db),
@@ -3135,7 +3138,7 @@ async fn execute_run_body(
                                 current_step.name.clone(),
                                 step_room.as_ref().and_then(|room| room.member().cloned()),
                             ));
-                            let launched = execute_step(
+                            let launched = super::steps::execute_step_until(
                                 &current_step,
                                 &project_path,
                                 workflow.project_id.as_deref(),
@@ -3154,6 +3157,7 @@ async fn execute_run_body(
                                 Some(&state.db),
                                 step_room.as_ref().map(|room| room.context()),
                                 Some(&run.id),
+                                step_deadline,
                             )
                             .await;
                             // KT-1518 — the provider's refusal (never the work's
@@ -6083,6 +6087,7 @@ mod tests {
             on_timeout: None,
             agent_settings: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             mcp_config_ids: vec![],
@@ -6444,6 +6449,7 @@ mod tests {
             on_result: vec![],
             on_timeout: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             skill_ids: vec![],

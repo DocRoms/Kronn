@@ -15116,7 +15116,16 @@ id?: string | null, name: string, step_type: StepType, description?: string | nu
  * fails the step and tips into the rollback chain). Stored in `steps_json`
  * alongside `on_result` — no migration; absent on older workflows.
  */
-on_timeout?: ConditionAction | null, stall_timeout_secs?: number | null, retry?: RetryConfig | null, delay_after_secs?: number | null, skill_ids?: Array<string>,
+on_timeout?: ConditionAction | null, stall_timeout_secs?: number | null,
+/**
+ * Hard ceiling on the step's wall-clock time, in seconds, whether or not it
+ * keeps producing output (`stall_timeout_secs` only catches silence). Past
+ * it an Agent or Exec step is killed, fails with "maximum duration exceeded"
+ * and its partial output is kept; a declared `on_timeout` then routes the
+ * run like a stall does. A step cut this way is not retried. `None` = no
+ * ceiling beyond the existing timeouts. Agent and Exec steps only.
+ */
+max_duration_secs?: number | null, retry?: RetryConfig | null, delay_after_secs?: number | null, skill_ids?: Array<string>,
 /**
  * KT-1449 — the step acts outside Kronn (posts, writes, sends): a shadow
  * never runs it, and it cannot carry shadows.

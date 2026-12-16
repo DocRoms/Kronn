@@ -87,6 +87,13 @@ Release notes for 0.9.3 and earlier are available in the
   recursed without bound on a crafted nested message.
 ### Added
 
+- Workflows: an Agent or Exec step takes `max_duration_secs` ("Max duration" in
+  the step editor), a wall-clock ceiling that, unlike `stall_timeout_secs`,
+  fires even while the step keeps producing output. Past it the step is killed
+  and fails with `Maximum duration exceeded (Ns)`, keeps its partial output and
+  is not retried; a declared `on_timeout` routes the run as it does for a stall.
+  Absent = unchanged. `0`, or a step type other than Agent or Exec, is refused
+  at save.
 - Workflows: a Claude Code Agent step can drive the owner's Chrome through
   Claude in Chrome (`agent_settings.owner_browser`, "Owner's browser" in the
   step editor). Only a human grants it: an agent that gives it to a step, or
