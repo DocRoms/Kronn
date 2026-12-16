@@ -2789,7 +2789,7 @@ const fr: TranslationDict = {
   'disc.media.localNoCost': 'Génération locale sur ComfyUI : aucun coût.',
   'disc.media.retry': 'Relancer…',
   'disc.media.failedModel': 'Modèle utilisé :',
-  'disc.media.retrySourceUnavailable': 'La connexion ou le modèle d’origine est indisponible. Choisis un modèle pour relancer la génération.',
+  'disc.media.retrySourceUnavailable': 'La connexion ou le modèle d’origine est indisponible. Choisissez un modèle pour relancer la génération.',
   'disc.media.generate': 'Générer',
   'disc.media.generateFromImage.image': 'Générer une image depuis cette image',
   'disc.media.generateFromImage.video': 'Générer une vidéo depuis cette image',
