@@ -11,7 +11,16 @@ Release notes for 0.9.3 and earlier are available in the
 
 ## [Unreleased]
 
+## [0.15.4]
+
 ### Security
+
+- The frontend development server now uses Vite 8.3.7 (GHSA-p4f5-76q4-ffq7).
+
+- Plugin launch approvals survive configuration edits only when the stored
+  launch is already approved and the change permits it. The approval view
+  masks sensitive values using the parsing rules of the consuming runtime.
+  Tool-specific password detection in exports retains the 0.15.3 behavior.
 
 - Dependencies: `cookie` 0.18.3 in the desktop lock file for RUSTSEC-2026-0594
   (private cookie nonces can repeat in a process that forks; KT-2027). The
@@ -200,6 +209,15 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Full access covers all repositories in a discussion. Returning to the previous
+  mode restores repository grants. CLI, HTTP and local agents can collaborate
+  across repositories in the same discussion.
+- Discussion replies group tool calls, timings and recorded errors under
+  Details. Markdown attachments open as rendered documents with a source view.
+- Agent settings group CLI, local and HTTP agents in tabs. Usage reports
+  include annual and all-time views, reported costs where available and a
+  breakdown when an agent is selected.
+
 - Details: every detail screen (discussion, workflow, Quick Prompt, quick
   action, quick exec, Artifact, project, task, plugin) shares one header. The
   title is the page's h1; then one main action, up to two others, « Details »,
@@ -311,6 +329,31 @@ Release notes for 0.9.3 and earlier are available in the
   moved by the chain.
 
 ### Fixed
+
+- HTTP agents in a review read the detached worktree. If the worktree is
+  missing or has switched to a branch, the tools refuse the operation instead
+  of reading the main checkout. Full access still includes the other projects
+  in the room (KT-2011, #651).
+- A restart test now verifies that a CLI's first room-scoped call restores its
+  principal discussion even after a stale transfer (KT-1514, #426).
+- The shared confirmation dialog no longer introduces a second page banner
+  when it opens inside another dialog (KT-1456, #389).
+- When someone changes a task status during an approved integration, the
+  principal can restore the status and resume the same execution. Kronn
+  identifies the task and the status that stopped it (KT-1515, #427).
+- An Artifact action now reports when its workflow has no free slot. If the
+  launch result cannot be confirmed, check the runs before trying again.
+  Kronn does not repeat the launch automatically (KT-1516, #428).
+
+- A repeated creation request for an automatically named Artifact in one agent
+  launch reuses the existing Artifact. Explicit names remain independent.
+- Retrying a media generation restores the original source, model and settings.
+  If that model is unavailable, the form asks for a new selection.
+- Shared discussions received before 0.14.3 regain eligible host memberships
+  without reopening later withdrawals. Missed messages are requested again if
+  the connection closed before the request was written.
+- Linked worktrees keep separate Vite caches. If Mermaid cannot load, the
+  diagram keeps its original source and offers a page reload.
 
 - Workflows: a polled run (the run page, MCP `workflow_run_get` and
   `workflow_run_status`) keeps each masked step output in a bounded memory
@@ -565,8 +608,6 @@ Release notes for 0.9.3 and earlier are available in the
   (`thoughtTokens`) are billed as output. A `litellm/`, `openrouter/`,
   `openai/` or `anthropic/` prefix is dropped to find the model's rate; a model
   with no rate (`gemini-*` for now) reads « no rate for model ».
-
-### Fixed
 
 - Workflows: `{{name ?? "text"}}` now renders the fallback for an optional
   launch variable that is left blank or omitted. Since #213 an omitted optional

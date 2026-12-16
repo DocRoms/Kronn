@@ -7,7 +7,20 @@ This folder is the project's living knowledge base, shared by humans and AI agen
 - **[AGENTS.md](AGENTS.md)** — Tiered context loader read by Claude Code, Codex, Gemini, Vibe, Copilot, Kiro and any agent that follows the `AGENTS.md` convention. Start here if you're an LLM.
 - **This file (`index.md`)** — Plain landing page for humans browsing the folder. Extend it with whatever helps onboarding.
 
-## Current release: 0.15.3
+## Current release: 0.15.4
+
+- Coordinate CLI, HTTP and local agents across repositories. Full access covers
+  the repositories in the discussion. Leaving that mode restores previous grants.
+  See [trust levels](architecture/trust-levels.md).
+- Inspect tool calls and recorded failures under each reply. Compare agent token
+  usage and available costs over a day, week, month, year or all time.
+- Retry media generation with the original model and settings. See the
+  [0.15.4 release notes](../CHANGELOG.md#0154) and the
+  [workflow review prompt](../README.md#whats-new-in-0154).
+
+## Earlier releases
+
+### 0.15.3
 
 - Workflows decide and compare: a Decide step picks its decision model, a step
   runs shadows whose results can be merged, and each agent card carries one
@@ -23,7 +36,7 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   See [backend crates](architecture/backend-crates.md) and the
   [0.15.3 release notes](../CHANGELOG.md).
 
-## Earlier releases
+### Previous highlights
 
 - Trust levels (Standard, Trusted, Full access) approve what you trust your
   agents to do at the scope you choose; what a level grants runs under an OS

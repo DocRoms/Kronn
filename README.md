@@ -27,16 +27,20 @@ Run your coding agents (Claude Code, Codex, Gemini CLI, OpenCode…), local mode
 - **Code where code is enough:** workflows run the mechanical steps without tokens and give each agent a small, bounded prompt. See [the Kronn way](docs/guides/the-kronn-way.md).
 - **Your machine, your rules:** agents run in an OS sandbox that hides Kronn's vault, at the trust level you choose; with Ollama, nothing leaves your laptop.
 
-> **Status: 0.15.3 (current release).** Functional but pre-1.0. Breaking changes happen between minor versions; patch versions are safe.
+> **Status: 0.15.4 (current release).** Functional but pre-1.0. Breaking changes happen between minor versions; patch versions are safe.
 > **License: AGPL-3.0.** Using Kronn locally to build *your own* product is fine; the copyleft only kicks in if you distribute a modified Kronn to others. See [License notes](#license-notes-agpl-30).
 
-## What's new in 0.15.3
+## What's new in 0.15.4
 
-- **Workflows that decide and compare:** a Decide step with its own decision model, shadows per step with an optional merged result, and one "Models and fallbacks" chain per mode on every agent card.
-- **Workers that fit your project:** lanes follow the project's own toolchains (Cargo, Node, Composer, Xcode, Make), a worker stopped by the time limit keeps its work, and an integration never touches your checkout.
-- **Safer by default, easier to share:** git on a worker's worktree runs nothing the worker wrote, a possible secret in a document is reported, and an export says what it names but does not carry.
+- **One discussion across repositories.** Ask one agent to change an API and another to update its frontend. Full access applies to every repository in the discussion. Switch back to restore the previous permissions.
+- **See what each agent did.** Open Details under a reply to inspect tool calls, durations and recorded errors. Review token usage and available costs by agent, from one day to the entire history.
+- **Retry without starting over.** A repeated Artifact creation request in the same agent run reuses the automatically named Artifact. A media retry restores the original model and settings, or asks you to choose a replacement if the model is gone.
 
-Full list of changes in the [CHANGELOG](CHANGELOG.md#0153---2026-11-19).
+**Try this prompt after updating**
+
+> Read the 0.15.4 section of Kronn’s `CHANGELOG.md` and review how I work across my repositories, including recurring tasks I haven’t moved into Kronn yet. Pick one workflow where a deterministic step could replace repeated model calls. Show which steps still need an agent, how to verify the result, and how to compare token usage before and after. Distinguish measurements from estimates. Propose the change before editing anything.
+
+[Full changelog](CHANGELOG.md#0154)
 
 ## One workflow, any engine
 
@@ -53,7 +57,7 @@ Import a lane: [cloud](docs/examples/design-system-first-visual.cloud.json), [10
 
 ## Contents
 
-- [What's new in 0.15.3](#whats-new-in-0153)
+- [What's new in 0.15.4](#whats-new-in-0154)
 - [One workflow, any engine](#one-workflow-any-engine)
 - [Key capabilities](#key-capabilities)
 - [The Kronn way](#the-kronn-way-engineering-not-incantation)
@@ -139,7 +143,7 @@ Download the installer for your OS from [Releases](https://github.com/DocRoms/Kr
 ### Docker: published images
 
 ```bash
-git clone --branch 0.15.3 --depth 1 https://github.com/DocRoms/Kronn.git   # latest stable release
+git clone --branch 0.15.4 --depth 1 https://github.com/DocRoms/Kronn.git   # latest stable release
 cd Kronn
 ./kronn start        # guided setup & launch (Docker) → http://localhost:3140
 ```

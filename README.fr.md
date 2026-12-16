@@ -27,16 +27,20 @@ Pilote tes agents de code (Claude Code, Codex, Gemini CLI, OpenCode…), tes mod
 - **Du code là où le code suffit :** les workflows exécutent les étapes mécaniques sans token et donnent à chaque agent un petit prompt borné. Voir [l'approche Kronn](docs/guides/the-kronn-way.md).
 - **Ta machine, tes règles :** les agents tournent dans un bac à sable de l'OS qui leur cache le coffre de Kronn, au niveau de confiance que tu choisis ; avec Ollama, rien ne quitte ton ordinateur.
 
-> **Statut : 0.15.3 (version actuelle).** Fonctionnel mais pré-1.0. Les versions mineures peuvent introduire des breaking changes ; les patch versions sont safe.
+> **Statut : 0.15.4 (version actuelle).** Fonctionnel mais pré-1.0. Les versions mineures peuvent introduire des breaking changes ; les patch versions sont safe.
 > **Licence : AGPL-3.0.** Utiliser Kronn localement pour développer *ton propre* produit ne déclenche pas le copyleft ; il ne s'applique que si tu redistribues une version modifiée à d'autres. Voir [Notes sur la licence](#notes-sur-la-licence-agpl-30).
 
-## Nouveautés de la 0.15.3
+## Nouveautés de la 0.15.4
 
-- **Des workflows qui décident et comparent :** une étape Decide avec son propre modèle de décision, des shadows par étape avec un résultat fusionné optionnel, et une chaîne « Modèles et replis » par mode sur chaque carte d'agent.
-- **Des workers adaptés à votre projet :** les lanes suivent les outils du projet (Cargo, Node, Composer, Xcode, Make), un worker arrêté par la limite de temps garde son travail, et une intégration ne touche jamais à votre checkout.
-- **Plus sûr par défaut, plus simple à partager :** git sur le worktree d'un worker n'exécute rien de ce que le worker a écrit, un secret possible dans un document est signalé, et un export dit ce qu'il nomme sans le contenir.
+- **Une discussion pour plusieurs dépôts.** Confie l’API à un agent et le front à un autre. L’accès complet s’applique à tous les dépôts de la discussion. En quittant ce mode, tu retrouves les droits précédents.
+- **Le détail du travail de chaque agent.** Sous chaque réponse, ouvre « Détails » pour voir les outils appelés, les durées et les erreurs enregistrées. Compare la consommation de tokens et les coûts disponibles par agent, de la journée à l’historique complet.
+- **Des relances sans repartir de zéro.** Si un agent répète la même demande de création pendant une exécution, Kronn réutilise l’Artifact nommé automatiquement. Pour une image ou une vidéo, tu retrouves le modèle et les réglages d’origine. Si le modèle a disparu, tu peux choisir son remplaçant.
 
-La liste complète des changements est dans le [CHANGELOG](CHANGELOG.md#0153---2026-11-19).
+**Un prompt à essayer après la mise à jour**
+
+> Lis la section 0.15.4 du fichier `CHANGELOG.md` de Kronn et examine ma façon de travailler sur mes dépôts, y compris les tâches récurrentes que je n’ai pas encore confiées à Kronn. Choisis un workflow où une étape déterministe pourrait remplacer des appels répétés au modèle. Montre-moi où un agent reste utile, comment vérifier le résultat et comment comparer les tokens consommés avant et après. Distingue les mesures des estimations. Propose-moi le changement avant de modifier quoi que ce soit.
+
+[Journal complet des modifications](CHANGELOG.md#0154)
 
 ## Un workflow, n'importe quel moteur
 
@@ -53,7 +57,7 @@ Importe un couloir : [cloud](docs/examples/design-system-first-visual.cloud.json
 
 ## Sommaire
 
-- [Nouveautés de la 0.15.3](#nouveautés-de-la-0153)
+- [Nouveautés de la 0.15.4](#nouveautés-de-la-0154)
 - [Un workflow, n'importe quel moteur](#un-workflow-nimporte-quel-moteur)
 - [Capacités clés](#capacités-clés)
 - [L'approche Kronn](#lapproche-kronn--de-lingénierie-pas-de-lincantation)
@@ -139,7 +143,7 @@ Télécharge l'installeur de ton OS depuis les [Releases](https://github.com/Doc
 ### Docker : images publiées
 
 ```bash
-git clone --branch 0.15.3 --depth 1 https://github.com/DocRoms/Kronn.git   # dernière version stable
+git clone --branch 0.15.4 --depth 1 https://github.com/DocRoms/Kronn.git   # dernière version stable
 cd Kronn
 ./kronn start        # installation guidée et lancement (Docker) → http://localhost:3140
 ```
