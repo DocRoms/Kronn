@@ -580,6 +580,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     },
 
     workflows: {
+      runGateChoices: resolve([]),
       promoteShadow: resolve({}),
       stepShadows: resolve([]),
       makeStepArtifact: resolve({ page_id: 'page-made', created: true }),

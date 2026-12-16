@@ -471,6 +471,7 @@ pub fn validate_launch_variables(
 ///   - `Gate`, `Exec`, `JsonData` — covered by their existing
 ///     dedicated validators; this function is a no-op for them.
 fn validate_required_fields_per_type(steps: &[WorkflowStep]) -> Result<(), String> {
+    validate_gate_request_changes_targets(steps)?;
     for s in steps {
         validate_step_required_fields(s)?;
         validate_step_models(s)?;
@@ -494,6 +495,55 @@ fn known_step_directives(steps: &[WorkflowStep], saved: &[WorkflowStep]) -> Resu
         crate::api::quick_prompts::known_directives(&step.directive_ids, kept)
             .map_err(|e| format!("Step « {} »: {e}", step.name))
     })
+}
+
+/// Every entry of a gate's `gate_request_changes_targets` must name an existing
+/// step of the same chain, other than the gate itself, once. (The legacy single
+/// `gate_request_changes_target` stays lenient: the runner falls back to the
+/// step before the gate when it is dangling.)
+fn validate_gate_request_changes_targets(steps: &[WorkflowStep]) -> Result<(), String> {
+    for gate in steps
+        .iter()
+        .filter(|s| !s.gate_request_changes_targets.is_empty())
+    {
+        if !matches!(gate.step_type, StepType::Gate) {
+            return Err(format!(
+                "Étape « {} » : `gate_request_changes_targets` n'a de sens que sur une étape Gate.",
+                gate.name
+            ));
+        }
+        let gate_pos = steps.iter().position(|s| std::ptr::eq(s, gate));
+        let mut seen = std::collections::HashSet::new();
+        for target in &gate.gate_request_changes_targets {
+            if target == &gate.name {
+                return Err(format!(
+                    "Étape Validation humaine « {} » : `gate_request_changes_targets` ne peut pas se désigner elle-même.",
+                    gate.name
+                ));
+            }
+            let Some(target_pos) = steps.iter().position(|s| &s.name == target) else {
+                return Err(format!(
+                    "Étape Validation humaine « {} » : la cible `{target}` de `gate_request_changes_targets` n'existe pas dans ce workflow.",
+                    gate.name
+                ));
+            };
+            // Request changes replays the work before the Gate: a target
+            // after it would jump forward and skip the Gate's own review.
+            if gate_pos.is_some_and(|gate_pos| target_pos > gate_pos) {
+                return Err(format!(
+                    "Étape Validation humaine « {} » : la cible `{target}` de `gate_request_changes_targets` vient après cette validation.",
+                    gate.name
+                ));
+            }
+            if !seen.insert(target) {
+                return Err(format!(
+                    "Étape Validation humaine « {} » : la cible `{target}` est listée deux fois dans `gate_request_changes_targets`.",
+                    gate.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// KT-1998 — the model ids of every step of a workflow, for a write path
@@ -955,9 +1005,10 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
     crate::core::skill_versions::validate_pins(&s.skill_ids)
         .map_err(|e| format!("Step « {} »: {e}", s.name))?;
     if let Some(max) = s.max_duration_secs {
-        if max == 0 {
+        use crate::workflows::steps::MAX_STEP_DURATION_SECS;
+        if max == 0 || max > MAX_STEP_DURATION_SECS {
             return Err(format!(
-                "Step « {} »: `max_duration_secs` must be at least 1 second (omit it for no ceiling)",
+                "Step « {} »: `max_duration_secs` must be between 1 and {MAX_STEP_DURATION_SECS} seconds (got {max}; omit it for no ceiling)",
                 s.name
             ));
         }
@@ -9313,6 +9364,12 @@ pub struct DecideRunRequest {
     /// deciding a later gate B it never saw. 2026-06-10 audit P1.
     #[serde(default)]
     pub gate_step: Option<String>,
+    /// For `request_changes` on a gate that offers several targets
+    /// (`gate_request_changes_targets`): the step to send the run back to.
+    /// Absent = the gate's first target; a step the gate does not offer is
+    /// refused.
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 /// Response for [`decide_run`].
@@ -9477,6 +9534,86 @@ pub async fn safety_check(
     )))
 }
 
+/// The "Request changes" choices of the gate `run` waits on, read from the
+/// revision the run executes (pinned at its start), else from `workflow`.
+async fn waiting_gate_choices(
+    state: &AppState,
+    run: &WorkflowRun,
+    workflow: &Workflow,
+) -> anyhow::Result<Vec<String>> {
+    let run_id = run.id.clone();
+    let pinned = state
+        .db
+        .with_read_conn(move |conn| crate::workflows::run_pins::pinned_workflow(conn, &run_id))
+        .await?;
+    let executed = pinned.as_ref().unwrap_or(workflow);
+    let Some(gate_name) = crate::db::workflows::waiting_gate_step(run) else {
+        return Ok(Vec::new());
+    };
+    Ok(executed
+        .steps
+        .iter()
+        .find(|s| s.name == gate_name)
+        .map(|s| s.gate_request_changes_choices())
+        .unwrap_or_default())
+}
+
+/// GET /api/workflows/:id/runs/:run_id/gate-choices
+///
+/// The steps the waiting gate offers on "Request changes", default first,
+/// from the revision the run executes: what `decide_run` accepts.
+pub async fn run_gate_choices(
+    State(state): State<AppState>,
+    Path((_workflow_id, run_id)): Path<(String, String)>,
+) -> Json<ApiResponse<Vec<String>>> {
+    let run = match state
+        .db
+        .with_read_conn(move |conn| crate::db::workflows::get_run(conn, &run_id))
+        .await
+    {
+        Ok(Some(run)) => run,
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::NotFound,
+                "Run not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {}", e),
+            ))
+        }
+    };
+    let wf_id = run.workflow_id.clone();
+    let workflow = match state
+        .db
+        .with_read_conn(move |conn| crate::db::workflows::get_workflow(conn, &wf_id))
+        .await
+    {
+        Ok(Some(wf)) => wf,
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::NotFound,
+                "Workflow not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {}", e),
+            ))
+        }
+    };
+    match waiting_gate_choices(&state, &run, &workflow).await {
+        Ok(choices) => Json(ApiResponse::ok(choices)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            format!("DB error: {}", e),
+        )),
+    }
+}
+
 /// POST /api/workflows/:id/runs/:run_id/decide
 ///
 /// Apply an operator's decision to a paused (Gate) run and resume it.
@@ -9552,9 +9689,43 @@ pub async fn decide_run(
             .map(str::trim)
             .filter(|c| !c.is_empty())
         {
-            Some(c) => GateDecision::RequestChanges {
-                comment: c.to_string(),
-            },
+            Some(c) => {
+                let gate_name = crate::db::workflows::waiting_gate_step(&run).unwrap_or_default();
+                // Checked against the revision the run executes, as
+                // `resume_run` will: never the workflow as edited since.
+                let choices = match waiting_gate_choices(&state, &run, &workflow).await {
+                    Ok(choices) => choices,
+                    Err(e) => {
+                        return Json(ApiResponse::err_coded(
+                            ApiErrorCode::Internal,
+                            format!("DB error: {}", e),
+                        ))
+                    }
+                };
+                // The runner resolves the default (first choice) itself.
+                let target = match crate::workflows::runner::resolve_request_changes_target(
+                    gate_name,
+                    choices,
+                    payload.target.as_deref(),
+                ) {
+                    Ok(_) => payload
+                        .target
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        .map(str::to_string),
+                    Err(e) => {
+                        return Json(ApiResponse::err_coded(
+                            ApiErrorCode::Validation,
+                            e.to_string(),
+                        ))
+                    }
+                };
+                GateDecision::RequestChanges {
+                    comment: c.to_string(),
+                    target,
+                }
+            }
             None => {
                 return Json(ApiResponse::err(
                     "request_changes requires a non-empty `comment`",
@@ -11009,6 +11180,7 @@ pub async fn suggestions(
                     api_response: None,
                     gate_message: None,
                     gate_request_changes_target: None,
+                    gate_request_changes_targets: Vec::new(),
                     gate_notify_url: None,
                     gate_checkpoint_before: None,
                     gate_auto_approve_after_secs: None,
@@ -12283,6 +12455,7 @@ mod tests {
             api_response: None,
             gate_message: None,
             gate_request_changes_target: None,
+            gate_request_changes_targets: Vec::new(),
             gate_notify_url: None,
             gate_checkpoint_before: None,
             gate_auto_approve_after_secs: None,
@@ -14073,6 +14246,7 @@ mod tests {
 
     #[test]
     fn validate_max_duration_secs_rules() {
+        use crate::workflows::steps::MAX_STEP_DURATION_SECS;
         let mut step = WorkflowStep {
             name: "develop".into(),
             step_type: StepType::Agent,
@@ -14085,6 +14259,15 @@ mod tests {
         assert!(validate_step_required_fields(&step)
             .unwrap_err()
             .contains("max_duration_secs"));
+        step.max_duration_secs = Some(MAX_STEP_DURATION_SECS);
+        assert!(validate_step_required_fields(&step).is_ok());
+        // u64::MAX would overflow the step deadline: refused before any run.
+        for too_long in [MAX_STEP_DURATION_SECS + 1, u64::MAX] {
+            step.max_duration_secs = Some(too_long);
+            assert!(validate_step_required_fields(&step)
+                .unwrap_err()
+                .contains("between 1 and 86400"));
+        }
         step.max_duration_secs = Some(60);
         step.step_type = StepType::Notify;
         assert!(validate_step_required_fields(&step)
@@ -16689,6 +16872,56 @@ mod tests {
         assert!(refused.error.unwrap().contains("approve or reject"));
     }
 
+    /// A gate's choices come from the revision the run executes: a target
+    /// added to the workflow after launch is neither offered nor accepted,
+    /// since `resume_run` would not find it in the pinned revision.
+    #[tokio::test]
+    async fn a_gate_offers_and_accepts_only_the_targets_of_the_runs_revision() {
+        let state = agent_state();
+        let mut wf = mk_workflow_for_export("gate-pinned");
+        wf.project_id = None;
+        wf.steps = vec![
+            mk_step("develop", StepType::Agent),
+            mk_step("review", StepType::Agent),
+            gate_with_targets(&["develop"]),
+        ];
+        let mut run: WorkflowRun = serde_json::from_value(serde_json::json!({
+            "id": "run-gate-pinned", "workflow_id": wf.id, "status": "WaitingApproval",
+            "step_results": [], "tokens_used": 0, "started_at": "2026-01-01T00:00:00Z",
+            "run_type": "linear", "batch_total": 0, "batch_completed": 0,
+            "batch_failed": 0, "batch_no_response": 0, "state": {}
+        }))
+        .unwrap();
+        let mut waiting = crate::workflows::safety::approval_result();
+        waiting.step_name = "releve".into();
+        run.step_results.push(waiting);
+        let mut edited = wf.clone();
+        edited.steps[2] = gate_with_targets(&["develop", "review"]);
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::workflows::insert_workflow(conn, &wf)?;
+                crate::db::workflows::insert_run(conn, &run)?;
+                crate::workflows::run_pins::pin_or_load(conn, &wf, &run)?
+                    .map_err(anyhow::Error::msg)?;
+                crate::db::workflows::update_workflow(conn, &edited)
+            })
+            .await
+            .unwrap();
+        let ids = || ("src-id-original".to_string(), "run-gate-pinned".to_string());
+
+        let Json(offered) = run_gate_choices(State(state.clone()), Path(ids())).await;
+        assert_eq!(offered.data.unwrap(), vec!["develop".to_string()]);
+
+        let payload: DecideRunRequest = serde_json::from_value(serde_json::json!({
+            "decision": "request_changes", "comment": "redo", "target": "review"
+        }))
+        .unwrap();
+        let Json(refused) = decide_run(State(state.clone()), Path(ids()), Json(payload)).await;
+        assert!(!refused.success);
+        assert!(refused.error.unwrap().contains("review"));
+    }
+
     /// KT-1037: an agent cannot resume a run of a disabled workflow; a human
     /// can try (the resume then goes through its own checks).
     #[tokio::test]
@@ -18144,6 +18377,100 @@ mod tests {
         // gate_auto_approve_after_secs defaults to None — no validation
         // applies. Manual-forever is the default, preserved here.
         validate_required_fields_per_type(&[s]).expect("None must validate");
+    }
+
+    fn gate_with_targets(targets: &[&str]) -> WorkflowStep {
+        let mut gate = mk_step("releve", StepType::Gate);
+        gate.gate_request_changes_targets = targets.iter().map(|t| t.to_string()).collect();
+        gate
+    }
+
+    #[test]
+    fn gate_request_changes_targets_must_exist_once_and_not_be_the_gate() {
+        let chain = |gate| {
+            vec![
+                mk_step("develop", StepType::Agent),
+                mk_step("recette", StepType::Agent),
+                gate,
+            ]
+        };
+        let mut agents = chain(gate_with_targets(&["recette", "develop"]));
+        for s in agents
+            .iter_mut()
+            .filter(|s| matches!(s.step_type, StepType::Agent))
+        {
+            s.prompt_template = "go".into();
+        }
+        validate_required_fields_per_type(&agents).expect("two existing targets are valid");
+
+        let missing =
+            validate_required_fields_per_type(&chain(gate_with_targets(&["nope"]))).unwrap_err();
+        assert!(
+            missing.contains("`nope`") && missing.contains("n'existe pas"),
+            "{missing}"
+        );
+        let twice =
+            validate_required_fields_per_type(&chain(gate_with_targets(&["develop", "develop"])))
+                .unwrap_err();
+        assert!(twice.contains("deux fois"), "{twice}");
+        let itself =
+            validate_required_fields_per_type(&chain(gate_with_targets(&["releve"]))).unwrap_err();
+        assert!(itself.contains("elle-même"), "{itself}");
+        let mut not_a_gate = mk_step("develop", StepType::Agent);
+        not_a_gate.gate_request_changes_targets = vec!["develop".into()];
+        assert!(validate_required_fields_per_type(&[not_a_gate])
+            .unwrap_err()
+            .contains("Gate"));
+    }
+
+    #[test]
+    fn a_gate_request_changes_target_after_the_gate_is_refused() {
+        let mut steps = vec![
+            mk_step("develop", StepType::Agent),
+            gate_with_targets(&["develop", "publish"]),
+            mk_step("publish", StepType::Agent),
+        ];
+        for s in steps
+            .iter_mut()
+            .filter(|s| matches!(s.step_type, StepType::Agent))
+        {
+            s.prompt_template = "go".into();
+        }
+        let err = validate_required_fields_per_type(&steps).unwrap_err();
+        assert!(
+            err.contains("`publish`") && err.contains("vient après cette validation"),
+            "{err}"
+        );
+        steps[1].gate_request_changes_targets = vec!["develop".into()];
+        validate_required_fields_per_type(&steps).expect("a target before the Gate is valid");
+    }
+
+    #[test]
+    fn the_legacy_single_gate_target_stays_lenient_and_is_a_one_element_choice() {
+        let mut gate = mk_step("releve", StepType::Gate);
+        gate.gate_request_changes_target = Some("gone".into());
+        validate_required_fields_per_type(&[gate.clone()]).expect("legacy stays lenient");
+        assert_eq!(
+            gate.gate_request_changes_choices(),
+            vec!["gone".to_string()]
+        );
+        gate.gate_request_changes_targets = vec!["a".into(), "b".into()];
+        assert_eq!(gate.gate_request_changes_choices(), vec!["a", "b"]);
+        assert!(mk_step("g", StepType::Gate)
+            .gate_request_changes_choices()
+            .is_empty());
+    }
+
+    #[test]
+    fn decide_request_accepts_an_optional_target() {
+        let with: DecideRunRequest = serde_json::from_value(
+            serde_json::json!({"decision": "request_changes", "comment": "x", "target": "develop"}),
+        )
+        .unwrap();
+        assert_eq!(with.target.as_deref(), Some("develop"));
+        let without: DecideRunRequest =
+            serde_json::from_value(serde_json::json!({"decision": "approve"})).unwrap();
+        assert_eq!(without.target, None);
     }
 
     fn keyed_workflow(id: &str) -> Workflow {
