@@ -1022,7 +1022,7 @@ called, and `disc_join` repeats it in the room protocol. The full document and
 diagram examples remain on demand in the Kronn Docs skill so the permanent MCP
 catalogue does not pay for a long manual.
 `[src: file: backend/scripts/disc-introspection-mcp.py:12459-12465#first_contact]`
-`[src: file: frontend/src/components/MermaidDiagram.tsx:130-138#validRoots]`
+`[src: file: frontend/src/components/MermaidDiagram.tsx:126-133#validRoots]`
 `[src: file: backend/src/api/disc_prompts.rs:469-474#rich_output_notice]`
 `[src: file: backend/src/api/disc_invite.rs:639-769#join_next_steps]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12378-12487#initialize]`

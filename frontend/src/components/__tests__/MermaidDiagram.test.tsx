@@ -296,3 +296,35 @@ describe('MermaidDiagram (0.8.3 #289)', () => {
     expect(container.querySelector('.kronn-mermaid-source')).toBeNull();
   });
 });
+
+it.each([
+  ['Failed to fetch dynamically imported module: flowchart.js', /Impossible de charger Mermaid/],
+  ['Layout failed', /Impossible d’afficher ce diagramme/],
+] as const)('reports a renderer failure accurately (%s)', async (details, notice) => {
+  const mermaid = (await import('mermaid')).default;
+  vi.mocked(mermaid.render).mockRejectedValueOnce(new Error(details));
+  wrap(<MermaidDiagram source={'flowchart LR\n  A --> B'} />);
+  expect(await screen.findByText(notice)).toBeInTheDocument();
+  expect(screen.getByText(details)).toBeInTheDocument();
+  expect(screen.queryByText(/vérifiez la syntaxe/)).toBeNull();
+});
+
+it('reports a missing Mermaid module without blaming the diagram and recovers on remount', async () => {
+  const src = 'flowchart LR\n  A --> B';
+  const mermaid = await import('mermaid');
+  vi.doMock('mermaid', () => { throw new Error('Failed to fetch dynamically imported module'); });
+  try {
+    const { container, unmount } = wrap(<MermaidDiagram source={src} />);
+    await waitFor(() => expect(container.querySelector('.kronn-mermaid-error')).not.toBeNull());
+    expect(screen.getByText(/Impossible de charger Mermaid/)).toBeInTheDocument();
+    expect(screen.queryByText(/vérifiez la syntaxe/)).toBeNull();
+    expect(container.querySelector('.kronn-mermaid-source-fallback')?.textContent).toBe(src);
+    expect(screen.getByRole('button', { name: /Recharger/ })).toBeInTheDocument();
+    unmount();
+    vi.doMock('mermaid', () => mermaid);
+    const recovered = wrap(<MermaidDiagram source={src} />);
+    await waitFor(() => expect(recovered.container.querySelector('.kronn-mermaid-svg svg')).not.toBeNull());
+  } finally {
+    vi.doMock('mermaid', () => mermaid);
+  }
+});
