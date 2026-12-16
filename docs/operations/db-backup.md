@@ -186,7 +186,7 @@ and the progress. `[src: file: backend/src/db/run_retention.rs:458-460#retention
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1467-1470#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1471-1474#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 
