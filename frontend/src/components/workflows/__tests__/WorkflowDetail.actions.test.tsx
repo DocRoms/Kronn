@@ -464,9 +464,25 @@ describe('WorkflowDetail — runs list', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(unhandled).toEqual([]);
       expect(screen.getByLabelText('executionVariables.masked')).toHaveValue('••••••');
+      expect(screen.queryByRole('alert')).toBeNull();
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
+  });
+
+  it('says why a variable was not revealed, as the other reveal screens do', async () => {
+    const { executionVariables } = await import('../../../lib/api');
+    vi.mocked(executionVariables.metadata).mockResolvedValue({
+      id: 'snap-1', resolved_at: '2026-01-01T00:00:00Z', expires_at: null, purged: false,
+      provenance: [{ name: 'token', source: 'user_input', source_ref: null, effective_source_ref: 'input', overridden: false }],
+    });
+    vi.mocked(executionVariables.reveal).mockRejectedValue(new Error('This snapshot was purged'));
+    renderDetail({ runs: [mkRun({ id: 'r-secret', status: 'Success' })] });
+    fireEvent.click(screen.getByRole('button', { name: /run\.status\.success/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'executionVariables.inspect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'executionVariables.reveal' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This snapshot was purged');
+    expect(screen.getByLabelText('executionVariables.masked')).toHaveValue('••••••');
   });
 
   it('collapses the runs list when the chevron toggle is clicked', () => {

@@ -65,6 +65,7 @@ function ExecutionVariablesInspector({ runId }: { runId: string }) {
   const [metadata, setMetadata] = useState<ExecutionVariableMetadata | null>(null);
   const [open, setOpen] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const [revealError, setRevealError] = useState<string | null>(null);
   const remaskTimers = useRef<Record<string, number>>({});
 
   useEffect(() => () => Object.values(remaskTimers.current).forEach(window.clearTimeout), []);
@@ -86,11 +87,12 @@ function ExecutionVariablesInspector({ runId }: { runId: string }) {
       return;
     }
     let value: string;
+    setRevealError(null);
     try {
       value = await executionVariablesApi.reveal('workflow', runId, name);
     } catch (error) {
-      // A closed code dialog reveals nothing; any other failure leaves it masked.
-      if (!isStrongDeclined(error)) console.warn('Execution variable not revealed:', error);
+      // A closed code dialog reveals nothing; any other failure is said, the value kept masked.
+      if (!isStrongDeclined(error)) setRevealError(error instanceof Error ? error.message : String(error));
       return;
     }
     setRevealed(current => ({ ...current, [name]: value }));
@@ -113,6 +115,7 @@ function ExecutionVariablesInspector({ runId }: { runId: string }) {
         </button>
         <p className="text-2xs text-ghost">{item.effective_source_ref}{item.overridden ? ` · ${t('executionVariables.manualOverride')}` : ''}</p>
       </div>)}
+      {revealError && <div role="alert">{revealError}</div>}
     </div>}
   </div>;
 }
