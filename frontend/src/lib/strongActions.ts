@@ -192,6 +192,8 @@ const RULES: readonly Rule[] = [
   { method: 'POST', pattern: '/api/quick-execs', key: 'strongConfirm.do.quickExecApprove', reason: 'approval' },
   { method: 'PUT', pattern: '/api/quick-execs/{id}', key: 'strongConfirm.do.quickExecApprove', reason: 'approval' },
   { method: 'POST', pattern: '/api/projects/{id}/repository-resources/approve', key: 'strongConfirm.do.repositoryApprove', reason: 'approval', subject: 'project' },
+  // KT-2353 — « Publier N PR »: named; none of the reasons above is its own.
+  { method: 'POST', pattern: '/api/discussions/{id}/publication/publish', key: 'strongConfirm.do.publishRequests', reason: 'other' },
   { method: 'POST', pattern: '/api/workflows', key: 'strongConfirm.do.workflowApprove', reason: 'approval' },
   { method: 'POST', pattern: '/api/workflows/bundle/human', key: 'strongConfirm.do.workflowApprove', reason: 'approval' },
   { method: 'PUT', pattern: '/api/workflows/{id}', key: 'strongConfirm.do.workflowApprove', reason: 'approval' },
