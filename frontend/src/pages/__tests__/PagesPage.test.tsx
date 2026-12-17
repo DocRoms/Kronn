@@ -185,7 +185,7 @@ describe('PagesPage', () => {
     act(() => { button.click(); button.click(); });
     await waitFor(() => expect(triggerDownload).toHaveBeenCalled());
     expect(pagesApi.exportArtifact).toHaveBeenCalledTimes(1);
-    expect(pagesApi.exportArtifact).toHaveBeenCalledWith(page.id);
+    expect(pagesApi.exportArtifact).toHaveBeenCalledWith(page.id, [], []);
     const [filename, blob] = vi.mocked(triggerDownload).mock.calls.at(-1)!;
     expect(filename).toBe('adobe-signals.kronn-artifact.json');
     expect(JSON.parse(await blob.text())).toEqual(bundle);

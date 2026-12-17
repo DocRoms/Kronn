@@ -2167,9 +2167,7 @@ const STEP: Fields = &[
     (
         "notify_config",
         Node(&[&[
-            // Read as free text: the export's webhook URL rule masks it whole
-            // when it can carry a credential.
-            ("url", Leaf(Text)),
+            ("url", Leaf(Mask)),
             ("method", KEEP),
             ("headers", Leaf(Headers)),
             ("body_template", Leaf(Text)),

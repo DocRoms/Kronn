@@ -36,6 +36,16 @@ pub struct RedactedField {
     pub name: String,
     /// Dotted location, e.g. `api_headers.Authorization` or `args.3`.
     pub field: String,
+    /// A Notify step's URL only: the entry of the export's `keep` list that
+    /// writes it as typed ([`redact_workflow_keeping`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep: Option<String>,
+    /// A Notify step's URL only: why it cannot be kept. `secret`: it holds a
+    /// credential the export reads in free text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep_refused: Option<String>,
 }
 
 const SECRET_HEADERS: &[&str] = &[
@@ -2844,263 +2854,6 @@ fn substitutions(
     }
 }
 
-// ── Webhook URLs ─────────────────────────────────────────────────────────
-
-/// Services that put a webhook's credential in its URL: a literal URL on one
-/// of these hosts, or on a subdomain of one, is a secret whatever its path.
-const WEBHOOK_TOKEN_HOSTS: &[&str] = &[
-    "hooks.slack.com",
-    "hooks.slack-gov.com",
-    "discord.com",
-    "discordapp.com",
-    "webhook.office.com",
-    "outlook.office.com",
-    "outlook.office365.com",
-    "logic.azure.com",
-    "api.telegram.org",
-    "chat.googleapis.com",
-    "script.google.com",
-    "hooks.zapier.com",
-    "maker.ifttt.com",
-    "ntfy.sh",
-    "webhook.site",
-    "api.flock.com",
-    "hooks.glip.com",
-    "oapi.dingtalk.com",
-    "qyapi.weixin.qq.com",
-    "open.feishu.cn",
-    "open.larksuite.com",
-];
-
-/// First labels of a host that serves hooks only (`hooks.example.test`):
-/// a path there names a hook, and that name is its credential.
-const HOOK_HOST_LABELS: &[&str] = &["hook", "hooks", "webhook", "webhooks"];
-
-/// Words that name a credential in a URL's query besides a secret's name
-/// ([`secret_name`]): a key, a signature (`sig`, `X-Amz-Signature`), an Azure
-/// Functions `code`, a session, a one-time code.
-const URL_SECRET_WORDS: &[&str] = &[
-    "key",
-    "keys",
-    "sig",
-    "signature",
-    "code",
-    "hash",
-    "hmac",
-    "session",
-    "sid",
-    "jwt",
-    "otp",
-    "pass",
-    "pwd",
-    "pw",
-    "sas",
-];
-
-/// Stands for a `{{…}}` reference while a URL is read: resolved at run
-/// time, it holds nothing literal. A URL that holds this character itself is
-/// taken for a secret.
-const REFERENCE: char = '\u{E000}';
-
-/// Whether a webhook URL (a Notify step's `url`) can carry a credential: it
-/// is then masked whole. It is kept only when it reads as a plain `http(s)`
-/// address; whatever this reader cannot read is taken for a secret:
-/// - no `http://` or `https://` (nor a leading reference); an `@` (userinfo,
-///   or Teams' path); a `%` escape; a space, a quote or any character a URL
-///   does not hold unescaped; any literal fragment;
-/// - a host of [`WEBHOOK_TOKEN_HOSTS`] or a subdomain of one, a host whose
-///   first label is one of [`HOOK_HOST_LABELS`], a host label shaped like a
-///   token ([`token_like`]), a port that is not a number;
-/// - a known webhook path ([`webhook_path`]), a path segment shaped like a
-///   token;
-/// - a query parameter named like a credential ([`url_secret_name`]) with a
-///   literal value, or a query name or value shaped like a token.
-///
-/// The URL is still read as free text afterwards, for a vendor token.
-pub(crate) fn webhook_url_secret(url: &str) -> bool {
-    if literal_part(url).is_empty() {
-        return false;
-    }
-    if url.contains(REFERENCE) {
-        return true;
-    }
-    let text = mark_references(url.trim()).replace("{{}}", &REFERENCE.to_string());
-    let readable =
-        |c: char| c == REFERENCE || c.is_ascii_alphanumeric() || "-._~!$&()*+,;=:/?#[]".contains(c);
-    if !text.chars().all(readable) {
-        return true;
-    }
-    let lowered = text.to_ascii_lowercase();
-    let start = if lowered.starts_with("https://") {
-        "https://".len()
-    } else if lowered.starts_with("http://") {
-        "http://".len()
-    } else if text.starts_with(REFERENCE) {
-        0
-    } else {
-        return true;
-    };
-    let rest = &text[start..];
-    let (rest, fragment) = rest.split_once('#').unwrap_or((rest, ""));
-    if fragment.chars().any(|c| c != REFERENCE) {
-        return true;
-    }
-    let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    if authority_secret(authority) {
-        return true;
-    }
-    let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let lowered: Vec<String> = segments
-        .iter()
-        .map(|part| part.to_ascii_lowercase())
-        .collect();
-    webhook_path(&lowered)
-        || segments.iter().any(|part| token_like(part))
-        || query
-            .split(['&', ';'])
-            .filter(|pair| !pair.is_empty())
-            .any(query_pair_secret)
-}
-
-/// The host and port of a webhook URL, as [`webhook_url_secret`] reads them.
-fn authority_secret(authority: &str) -> bool {
-    let (host, port) = match authority.strip_prefix('[') {
-        // An IPv6 address: hex digits, `:` and `.` only.
-        Some(rest) => match rest.split_once(']') {
-            Some((address, after))
-                if !address.is_empty()
-                    && address
-                        .chars()
-                        .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
-                    && (after.is_empty() || after.starts_with(':')) =>
-            {
-                ("", after.strip_prefix(':'))
-            }
-            _ => return true,
-        },
-        None => match authority.rsplit_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (authority, None),
-        },
-    };
-    let port_secret = port.is_some_and(|port| {
-        port.is_empty() || !port.chars().all(|c| c.is_ascii_digit() || c == REFERENCE)
-    });
-    if port_secret || (host.is_empty() && !authority.starts_with('[')) {
-        return true;
-    }
-    if host.is_empty() {
-        return false;
-    }
-    let labels: Vec<&str> = host.split('.').collect();
-    let label_char = |c: char| c == REFERENCE || c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    if labels
-        .iter()
-        .any(|label| label.is_empty() || !label.chars().all(label_char))
-    {
-        return true;
-    }
-    let lowered = host.to_ascii_lowercase();
-    WEBHOOK_TOKEN_HOSTS.iter().any(|known| {
-        lowered == *known
-            || lowered
-                .strip_suffix(known)
-                .is_some_and(|sub| sub.ends_with('.'))
-    }) || HOOK_HOST_LABELS.contains(&labels[0].to_ascii_lowercase().as_str())
-        || labels.iter().any(|label| token_like(label))
-}
-
-/// Path shapes that hold a webhook's token, on any host (self-hosted or
-/// proxied services), from the lowercase segments: Discord's
-/// `/api/webhooks/<id>/<token>`, Teams' `/webhookb2/` and `/IncomingWebhook/`,
-/// Slack's `/services/<team>/<channel>/<token>`, Zapier's `/hooks/catch/`,
-/// IFTTT's `/with/key/<key>`, Apps Script's `/macros/s/<id>`, Telegram's
-/// `/bot<id>:<token>`.
-fn webhook_path(segments: &[String]) -> bool {
-    let at = |index: usize| segments.get(index).map(String::as_str);
-    let after = |index: usize, word: &str| index > 0 && at(index - 1) == Some(word);
-    segments
-        .iter()
-        .enumerate()
-        .any(|(index, segment)| match segment.as_str() {
-            "webhookb2" | "incomingwebhook" => true,
-            "webhooks" => after(index, "api") && at(index + 1).is_some(),
-            "services" => segments.len() >= index + 4,
-            "catch" => after(index, "hooks"),
-            "key" => after(index, "with") && at(index + 1).is_some(),
-            "s" => after(index, "macros") && at(index + 1).is_some(),
-            other => other.strip_prefix("bot").is_some_and(|rest| {
-                rest.split_once(':')
-                    .is_some_and(|(id, _)| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
-            }),
-        })
-}
-
-/// One `name=value` of a webhook URL's query, as [`webhook_url_secret`]
-/// reads it. A name that is a reference cannot be read: a literal value
-/// under it is taken for a secret.
-fn query_pair_secret(pair: &str) -> bool {
-    let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-    let value_literal: String = value.chars().filter(|&c| c != REFERENCE).collect();
-    let named = name.contains(REFERENCE) || url_secret_name(name);
-    (named && !value_literal.is_empty() && !explicit_placeholder(&value_literal))
-        || token_like(name)
-        || token_like(value)
-}
-
-/// A query parameter's name that names a credential: a secret's name, or
-/// one holding a word of [`URL_SECRET_WORDS`].
-fn url_secret_name(name: &str) -> bool {
-    secret_name(name)
-        || name_words(name).iter().any(|word| {
-            URL_SECRET_WORDS.contains(&word.as_str())
-                || SECRET_WORDS.contains(&word.as_str())
-                || SECRET_STEMS.iter().any(|stem| word.ends_with(stem))
-        })
-}
-
-/// A piece of a URL (a host label, a path segment, a query name or value)
-/// that reads as a generated credential rather than a word, a number or a
-/// date: it holds a UUID; a run of 24 or more ASCII letters and digits; a
-/// run of 16 or more that mixes letters and digits, or changes between lower
-/// case, upper case and digits at every other character or more; or 32 or
-/// more characters of the base64url alphabet with a letter and a digit.
-/// References are dropped first, so the literal parts around one are read
-/// together.
-fn token_like(piece: &str) -> bool {
-    static UUID: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-            .expect("static UUID regex")
-    });
-    let piece: String = piece.chars().filter(|&c| c != REFERENCE).collect();
-    if UUID.is_match(&piece) {
-        return true;
-    }
-    let mixes = |run: &str| {
-        run.bytes().any(|b| b.is_ascii_digit()) && run.bytes().any(|b| b.is_ascii_alphabetic())
-    };
-    let class = |b: u8| match b {
-        b'0'..=b'9' => 0,
-        b'A'..=b'Z' => 1,
-        _ => 2,
-    };
-    let changes = |run: &str| {
-        run.as_bytes()
-            .windows(2)
-            .filter(|pair| class(pair[0]) != class(pair[1]))
-            .count()
-    };
-    piece
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|run| {
-            run.len() >= 24 || (run.len() >= 16 && (mixes(run) || 2 * changes(run) >= run.len()))
-        })
-        || piece
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-            .any(|run| run.len() >= 32 && mixes(run))
-}
-
 /// How the string fields of an exported definition are read. A field no rule
 /// names is free text ([`Scope::free_text`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3108,11 +2861,8 @@ enum Policy {
     /// An id, an enum tag, a date, an agent, model or tier: never typed as a
     /// credential, and masking one would break the import.
     Keep,
-    /// A Gate's notify URL: always masked (an export strips it anyway).
+    /// A webhook URL: a credential by itself, always masked.
     Mask,
-    /// A Notify step's URL: masked whole when it can carry a credential
-    /// ([`webhook_url_secret`]), read as free text otherwise.
-    WebhookUrl,
     /// Header name → value.
     Headers,
     /// Parameter name → value.
@@ -3143,7 +2893,7 @@ enum Rule {
     Variable,
 }
 
-use Policy::{Args, Command, Headers, Json, Mask, Pairs, Stdin, Text, WebhookUrl};
+use Policy::{Args, Command, Headers, Json, Mask, Pairs, Stdin, Text};
 use Rule::{Leaf, Node};
 
 const KEEP: Rule = Leaf(Policy::Keep);
@@ -3237,7 +2987,7 @@ const STEP: Fields = &[
     (
         "notify_config",
         Node(&[&[
-            ("url", Leaf(WebhookUrl)),
+            ("url", Leaf(Mask)),
             ("method", KEEP),
             ("headers", Leaf(Headers)),
             ("body_template", Leaf(Text)),
@@ -3460,6 +3210,8 @@ impl Scope<'_> {
             resource_id: self.resource_id.to_owned(),
             name: self.name.to_owned(),
             field,
+            keep: None,
+            keep_refused: None,
         });
     }
 
@@ -3566,13 +3318,6 @@ impl Scope<'_> {
         match (policy, value) {
             (Policy::Keep, _) => {}
             (Mask, Value::String(text)) => self.mask(text, path.to_owned()),
-            (WebhookUrl, Value::String(text)) => {
-                if webhook_url_secret(text) {
-                    self.mask(text, path.to_owned());
-                } else {
-                    self.text(path, text);
-                }
-            }
             (Headers, Value::Object(map)) => self.headers(path, map),
             (Pairs, Value::Object(map)) => self.pairs(path, map),
             (Args(program), Value::Array(items)) => {
@@ -4373,6 +4118,133 @@ pub fn redact_workflow<W: Resource<kind::Workflow>>(
     )
 }
 
+/// The entry of an export's `keep` list naming the URL of the Notify step at
+/// `index` of the list `steps` (`steps` or `on_failure`) of `workflow_id`.
+pub fn notify_url_keep(workflow_id: &str, steps: &str, index: usize) -> String {
+    format!("{workflow_id}.{steps}.{index}.notify_config.url")
+}
+
+/// [`redact_workflow`], then the URL of each Notify step `keep` names written
+/// back as typed. A Notify URL is masked by default: it can be the credential
+/// itself, and nothing in an address tells. Its listed field gives the entry
+/// that keeps it, or why it cannot be kept: a URL these readers or the
+/// baseline's mask as free text stays masked. Returns the entries of `keep`
+/// that name a Notify URL of this workflow.
+pub fn redact_workflow_keeping<W: Resource<kind::Workflow>>(
+    workflow: &mut W,
+    keep: &std::collections::BTreeSet<String>,
+    found: &mut Vec<RedactedField>,
+) -> Result<std::collections::BTreeSet<String>, RedactionError> {
+    let (id, name) = (workflow.id().to_owned(), workflow.name().to_owned());
+    let failed = |error| RedactionError {
+        kind: "workflow",
+        name: name.clone(),
+        error,
+    };
+    let original = serde_json::to_value(&*workflow).map_err(failed)?;
+    let before = found.len();
+    redact_workflow(workflow, found)?;
+    // Rollback steps are read after the steps, each list in order.
+    let steps = ["steps", "on_failure"].into_iter().flat_map(|list| {
+        let steps = original.get(list).and_then(Value::as_array);
+        steps
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(move |(index, step)| (list, index, step))
+    });
+    let mut claimed = vec![false; found.len()];
+    let mut kept = Vec::new();
+    let mut answered = std::collections::BTreeSet::new();
+    for (list, index, step) in steps {
+        let notify = step.pointer("/step_type/type").and_then(Value::as_str) == Some("Notify");
+        let Some(url) = step.pointer("/notify_config/url").and_then(Value::as_str) else {
+            continue;
+        };
+        let label = format!(
+            "{name} › {}",
+            step.get("name").and_then(Value::as_str).unwrap_or_default()
+        );
+        // Steps are listed in order: two of the same name, in that order.
+        let listed = (before..found.len()).find(|&at| {
+            let field = &found[at];
+            !claimed[at]
+                && field.kind == "workflow_step"
+                && field.resource_id == id
+                && field.name == label
+                && field.field == "notify_config.url"
+        });
+        let Some(at) = listed else {
+            continue;
+        };
+        claimed[at] = true;
+        // Any other step's URL is claimed in its turn, so a later step of the
+        // same name gets its own row, but it is never offered.
+        if !notify {
+            continue;
+        }
+        let entry = notify_url_keep(&id, list, index);
+        if free_text_masked(url) {
+            found[at].keep_refused = Some("secret".to_owned());
+        } else if keep.contains(&entry) {
+            kept.push((list, index, url.to_owned(), at));
+        } else {
+            found[at].keep = Some(entry.clone());
+        }
+        if keep.contains(&entry) {
+            answered.insert(entry);
+        }
+    }
+    if kept.is_empty() {
+        return Ok(answered);
+    }
+    let mut value = serde_json::to_value(&*workflow).map_err(failed)?;
+    for (list, index, url, _) in &kept {
+        if let Some(slot) = value.pointer_mut(&format!("/{list}/{index}/notify_config/url")) {
+            *slot = Value::String(url.clone());
+        }
+    }
+    *workflow = serde_json::from_value(value).map_err(failed)?;
+    let mut listed: Vec<usize> = kept.iter().map(|(_, _, _, at)| *at).collect();
+    listed.sort_unstable();
+    for at in listed.into_iter().rev() {
+        found.remove(at);
+    }
+    Ok(answered)
+}
+
+/// A text alone, read as an export reads a field no rule names.
+#[derive(Clone, Serialize, Deserialize)]
+struct FreeText {
+    id: String,
+    name: String,
+    text: String,
+}
+
+impl Resource<kind::QuickPrompt> for FreeText {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// Whether these readers or the baseline's mask `text` read as free text;
+/// one that cannot be read counts as masked.
+fn free_text_masked(text: &str) -> bool {
+    let mut item = FreeText {
+        id: String::new(),
+        name: String::new(),
+        text: text.to_owned(),
+    };
+    let mut found = Vec::new();
+    match redact_quick_prompt(&mut item, &mut found) {
+        Ok(()) => !found.is_empty() || item.text != text,
+        Err(_) => true,
+    }
+}
+
 pub fn redact_quick_prompt<P: Resource<kind::QuickPrompt>>(
     prompt: &mut P,
     found: &mut Vec<RedactedField>,
@@ -4550,6 +4422,8 @@ fn join_found(
             resource_id: field.resource_id,
             name: field.name,
             field: field.field,
+            keep: None,
+            keep_refused: None,
         };
         if listed.insert(field.clone()) {
             found.push(field);

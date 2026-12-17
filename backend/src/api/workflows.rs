@@ -5315,8 +5315,18 @@ pub async fn export_workflow_within(
     limits: crate::core::export_graph::Limits,
 ) -> axum::response::Response {
     let excluded = query.excluded();
+    let keep = query.kept();
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
+    // KT-2329 — writing a Notify URL as typed is the user's choice, made in
+    // the export dialog; a bridge caller reads the masked file only.
+    if bridge.is_some() && !keep.is_empty() {
+        return (
+            StatusCode::FORBIDDEN,
+            "Only the user can keep a notify URL in an export",
+        )
+            .into_response();
+    }
 
     let wf_id = id.clone();
     let wf = match state
@@ -5587,11 +5597,20 @@ pub async fn export_workflow_within(
         referenced_quick_apis,
         referenced_quick_execs,
     );
+    let mut answered = std::collections::BTreeSet::new();
     let masked = (|| {
         use crate::core::export_secrets as secrets;
-        secrets::redact_workflow(&mut exported, &mut redacted_fields)?;
+        answered.extend(secrets::redact_workflow_keeping(
+            &mut exported,
+            &keep,
+            &mut redacted_fields,
+        )?);
         for workflow in &mut referenced_workflows {
-            secrets::redact_workflow(workflow, &mut redacted_fields)?;
+            answered.extend(secrets::redact_workflow_keeping(
+                workflow,
+                &keep,
+                &mut redacted_fields,
+            )?);
         }
         for prompt in &mut referenced_quick_prompts {
             secrets::redact_quick_prompt(prompt, &mut redacted_fields)?;
@@ -5606,6 +5625,15 @@ pub async fn export_workflow_within(
     })();
     if let Err(error) = masked {
         return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+    }
+    // Only the URL of a Notify step of this file can be kept: any other entry
+    // (a header, a Gate URL, another workflow) refuses the export.
+    if keep.difference(&answered).next().is_some() {
+        return (
+            StatusCode::BAD_REQUEST,
+            "An entry of `keep` names no notify URL of this export",
+        )
+            .into_response();
     }
     let referenced_skills = crate::core::skill_bundle::bundle_skills(&skill_ids);
     // KT-2203 — the plugin of each config the steps name travels with them.

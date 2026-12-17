@@ -70,3 +70,57 @@ export async function exportRedactionNotice(blob: Blob, t: Translate, tp: Transl
   const more = fields.length > 3 ? ` (+${fields.length - 3})` : '';
   return tp('imp.exportRedacted', fields.length, `${listed}${more}`);
 }
+
+/** KT-2329 — a Notify step URL the export masked: every one is, by default.
+ *  `keep` is the entry that writes it as typed; `refused` why it cannot be. */
+export interface NotifyUrlChoice {
+  field: RedactedField;
+  keep: string | null;
+  refused: string | null;
+  /** Where its value is read for the dialog, when it can be kept: the
+   *  workflow's steps or its rollback steps (`on_failure`), at `stepIndex`. */
+  workflowId: string;
+  steps: 'steps' | 'on_failure';
+  stepIndex: number | null;
+}
+
+const KEEP_ENTRY = /\.(steps|on_failure)\.(\d+)\.notify_config\.url$/;
+
+/** The Notify step URLs among the fields an export masked. */
+export function notifyUrlChoices(fields: RedactedField[]): NotifyUrlChoice[] {
+  return fields
+    .filter(field => field.kind === 'workflow_step' && field.field === 'notify_config.url'
+      && (typeof field.keep === 'string' || typeof field.keep_refused === 'string'))
+    .map(field => {
+      const keep = typeof field.keep === 'string' ? field.keep : null;
+      const entry = keep ? KEEP_ENTRY.exec(keep) : null;
+      return {
+        field,
+        keep,
+        refused: keep ? null : field.keep_refused ?? null,
+        workflowId: field.resource_id,
+        steps: entry?.[1] === 'on_failure' ? 'on_failure' : 'steps',
+        stepIndex: entry ? Number(entry[2]) : null,
+      };
+    });
+}
+
+/** KT-2329 — an export built again: once with every Notify URL masked, which
+ *  gives the rows the dialog offers, then, when some of `kept` are still in
+ *  that file, with them written as typed. A URL a change of the file left out
+ *  is no longer kept. */
+export async function exportKeeping<F extends { blob: Blob }>(
+  build: (keep: string[]) => Promise<F>,
+  kept: string[],
+): Promise<{ file: F; text: string; urls: NotifyUrlChoice[]; kept: string[] }> {
+  let file = await build([]);
+  let text = await file.blob.text();
+  const urls = notifyUrlChoices(redactedFieldsIn(text));
+  const offered = new Set(urls.map(url => url.keep));
+  const still = kept.filter(entry => offered.has(entry));
+  if (still.length > 0) {
+    file = await build(still);
+    text = await file.blob.text();
+  }
+  return { file, text, urls, kept: still };
+}

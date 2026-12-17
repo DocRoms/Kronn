@@ -40,7 +40,7 @@ import { ExportCitedDialog } from '../components/ExportCitedDialog';
 import { citedIn } from '../lib/exportReport';
 import type { CitedObject, WorkflowSummary } from '../types/generated';
 import { triggerDownload } from '../lib/downloadBlob';
-import { exportRedactionNotice } from '../lib/redactedFields';
+import { exportKeeping, exportRedactionNotice, type NotifyUrlChoice } from '../lib/redactedFields';
 import { standaloneDiscussionMessageUrl } from '../lib/live-page-navigation';
 import { AppLink } from '../components/AppLink';
 import { CopyIdPill } from '../components/CopyIdPill';
@@ -311,7 +311,8 @@ export function PagesPage({
   const artifactExportInFlight = useRef(false);
   const { toast, ToastContainer } = useToast();
   type ArtifactExportFile = { pageId: string; title: string; filename: string; blob: Blob };
-  const [pendingArtifactExport, setPendingArtifactExport] = useState<(ArtifactExportFile & { cited: CitedObject[]; excluded: string[] }) | null>(null);
+  type PendingArtifactExport = ArtifactExportFile & { cited: CitedObject[]; excluded: string[]; urls: NotifyUrlChoice[]; kept: string[] };
+  const [pendingArtifactExport, setPendingArtifactExport] = useState<PendingArtifactExport | null>(null);
   const [pendingArtifactBusy, setPendingArtifactBusy] = useState(false);
   const [pendingArtifactError, setPendingArtifactError] = useState<string | null>(null);
   // KT-2206 — the latest rebuild of the summary's file: an older answer, or
@@ -322,6 +323,28 @@ export function PagesPage({
     setPendingArtifactBusy(false);
     setPendingArtifactError(null);
     setPendingArtifactExport(null);
+  };
+  // The bundle as a file. KT-2329 — built with every notify URL masked, then
+  // keeping the ones the user chose that it still holds.
+  const buildArtifactExport = (pageId: string, excluded: string[], kept: string[]) => exportKeeping(async keep => {
+    const bundle = await pagesApi.exportArtifact(pageId, excluded, keep);
+    return { blob: new Blob([JSON.stringify(bundle)], { type: 'application/json' }) };
+  }, kept);
+  // A row removed or put back, a URL kept or not: the bundle is built again,
+  // and the summary describes the file that downloads.
+  const rebuildArtifactExport = async (pending: PendingArtifactExport, excluded: string[], keep: string[]) => {
+    const request = ++artifactRebuild.current;
+    setPendingArtifactBusy(true);
+    setPendingArtifactError(null);
+    try {
+      const { file, text, urls, kept } = await buildArtifactExport(pending.pageId, excluded, keep);
+      if (request !== artifactRebuild.current) return;
+      setPendingArtifactExport({ ...pending, blob: file.blob, cited: citedIn(text), excluded, urls, kept });
+    } catch (cause) {
+      if (request === artifactRebuild.current) setPendingArtifactError(userError(cause));
+    } finally {
+      if (request === artifactRebuild.current) setPendingArtifactBusy(false);
+    }
   };
   const finishArtifactExport = async ({ pageId, title, filename, blob }: ArtifactExportFile) => {
     triggerDownload(filename, blob);
@@ -336,14 +359,14 @@ export function PagesPage({
     // Only the latest export's answer opens the summary or downloads.
     const request = ++artifactRebuild.current;
     try {
-      const bundle = await pagesApi.exportArtifact(detail.id);
+      const { file, text, urls } = await buildArtifactExport(detail.id, [], []);
       if (request !== artifactRebuild.current) return;
-      const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
-      const pending = { pageId: detail.id, title: detail.title, filename: `${detail.slug}.kronn-artifact.json`, blob };
+      const pending = { pageId: detail.id, title: detail.title, filename: `${detail.slug}.kronn-artifact.json`, blob: file.blob };
       setError(null);
-      // What the steps cite by id is summed up before the file leaves.
-      const cited = citedIn(bundle);
-      if (cited.length > 0) setPendingArtifactExport({ ...pending, cited, excluded: [] });
+      // What the steps cite by id, and the notify URLs the bundle masks, are
+      // summed up before the file leaves.
+      const cited = citedIn(text);
+      if (cited.length > 0 || urls.length > 0) setPendingArtifactExport({ ...pending, cited, excluded: [], urls, kept: [] });
       else await finishArtifactExport(pending);
     } catch (cause) { if (request === artifactRebuild.current) setError(userError(cause)); }
     finally { artifactExportInFlight.current = false; setExportBusy(null); }
@@ -1980,25 +2003,11 @@ export function PagesPage({
           excluded={pendingArtifactExport.excluded}
           busy={pendingArtifactBusy}
           error={pendingArtifactError}
+          urls={pendingArtifactExport.urls}
+          kept={pendingArtifactExport.kept}
           onCancel={closeArtifactSummary}
-          onChange={async excluded => {
-            // A row removed or put back: the bundle is built again, and the
-            // summary describes the file that downloads.
-            const pending = pendingArtifactExport;
-            const request = ++artifactRebuild.current;
-            setPendingArtifactBusy(true);
-            setPendingArtifactError(null);
-            try {
-              const bundle = await pagesApi.exportArtifact(pending.pageId, excluded);
-              if (request !== artifactRebuild.current) return;
-              const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
-              setPendingArtifactExport({ ...pending, blob, cited: citedIn(bundle), excluded });
-            } catch (cause) {
-              if (request === artifactRebuild.current) setPendingArtifactError(userError(cause));
-            } finally {
-              if (request === artifactRebuild.current) setPendingArtifactBusy(false);
-            }
-          }}
+          onChange={excluded => void rebuildArtifactExport(pendingArtifactExport, excluded, pendingArtifactExport.kept)}
+          onKeep={kept => void rebuildArtifactExport(pendingArtifactExport, pendingArtifactExport.excluded, kept)}
           onDownload={() => {
             const pending = pendingArtifactExport;
             closeArtifactSummary();

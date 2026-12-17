@@ -483,18 +483,29 @@ pub struct CitedPlace {
 /// KT-2206 — the export of an Artifact or a workflow without some of the
 /// objects its steps cite: `exclude` lists their ids, comma-separated.
 /// `follow_cited=false` follows no citation at all (a clone keeps calling
-/// the originals).
+/// the originals). KT-2329 — `keep` lists, comma-separated, the Notify step
+/// URLs the user chose to write as typed (`RedactedField::keep`).
 #[derive(Debug, Default, Deserialize)]
 pub struct ExportQuery {
     #[serde(default)]
     pub exclude: String,
     #[serde(default)]
     pub follow_cited: Option<bool>,
+    #[serde(default)]
+    pub keep: String,
 }
 
 impl ExportQuery {
     pub fn follows_cited(&self) -> bool {
         self.follow_cited.unwrap_or(true)
+    }
+
+    pub fn kept(&self) -> std::collections::BTreeSet<String> {
+        self.keep
+            .split(',')
+            .map(|entry| entry.trim().to_owned())
+            .filter(|entry| !entry.is_empty())
+            .collect()
     }
 
     pub fn excluded(&self) -> std::collections::BTreeSet<String> {

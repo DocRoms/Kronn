@@ -264,175 +264,295 @@ fn masks_notify_and_gate_urls_in_workflows() {
     assert!(fields.contains(&"gate_notify_url".to_string()));
 }
 
-/// A Notify step with `url`, read as an export reads it: the URL as
-/// exported and the fields listed.
-fn exported_notify_url(url: &str) -> (String, Vec<String>) {
-    let mut step = WorkflowStep {
-        name: "notify".into(),
+/// KT-2329 — a step of `step_type` posting to `url`, with an `Authorization`
+/// header, a Gate URL and nothing else.
+fn notify_step(name: &str, step_type: crate::models::StepType, url: &str) -> WorkflowStep {
+    WorkflowStep {
+        name: name.into(),
+        step_type,
         notify_config: Some(NotifyConfig {
             url: url.into(),
             method: "POST".into(),
-            headers: HashMap::new(),
+            headers: HashMap::from([("Authorization".into(), "Bearer literal-token".into())]),
             body_template: "done".into(),
         }),
+        gate_notify_url: Some("https://example.test/gate/ada".into()),
         ..WorkflowStep::default()
-    };
-    let mut found = vec![];
-    redact_steps("wf-1", "Nightly", std::iter::once(&mut step), &mut found);
-    let fields = found.into_iter().map(|field| field.field).collect();
-    (step.notify_config.unwrap().url, fields)
+    }
 }
 
-/// A webhook URL that cannot carry a credential is exported as typed and
-/// not listed: a plain address, a port, a date, ordinary query values,
-/// references resolved at run time.
+/// `steps` exported from the workflow `wf-1` keeping `keep`: the steps as
+/// written, the fields listed and the entries answered.
+fn exported_keeping(
+    steps: &[WorkflowStep],
+    keep: &[&str],
+) -> (Vec<WorkflowStep>, Vec<RedactedField>, BTreeSet<String>) {
+    let mut workflow = workflow_of("wf-1", "Nightly", steps.iter());
+    let keep = keep.iter().map(|entry| entry.to_string()).collect();
+    let mut found = vec![];
+    let answered = redact_workflow_keeping(&mut workflow, &keep, &mut found).unwrap();
+    (workflow.steps, found, answered)
+}
+
+/// KT-2329 — every Notify URL is masked by default, by these readers and by
+/// the baseline's alike, whatever it looks like: an address can be the
+/// credential itself. A Gate URL too. Its listed field offers to keep it.
 #[test]
-fn a_plain_notify_url_is_exported_as_typed() {
+fn every_notify_url_is_masked_by_default_by_both_readers() {
+    use crate::core::baseline::export_secrets as baseline;
     for url in [
         "https://example.test/hooks/ada",
-        "HTTPS://EXAMPLE.TEST/Hooks/Ada",
         "http://localhost:8080/notify",
-        "http://192.0.2.10:9000/hook",
-        "https://[::1]:8080/hook",
-        "https://example.test:8443/webhook/order-created",
-        "https://ci.example.test/job/deploy/build",
-        "https://example.test/notify/2026-12-17",
-        "https://example.test/status/build-1234/finished",
-        "https://example.test/repos/acme/web/dispatches",
-        "https://example.test/api/v1/events?channel=alerts&format=json",
-        "https://example.test/api/v1/events?id=12345&mode=live",
-        "https://example.test/hooks/ada#",
-        "https://example.test/hooks/{{steps.plan.data}}",
-        "https://example.test/hooks/ada?token={{secrets.hook}}",
-        "https://{{vars.host}}/hooks/ada",
-        "{{vars.base}}/hooks/ada",
-        "{{vars.hook}}",
-        "  https://example.test/hooks/ada  ",
+        "https://example.test/api/v10/webhooks/1234/abc-def_ghi.jkl+mno",
+        "https://example.test/notify;key=abc123",
+        "https://{{steps.fetch.data.host}}/hooks/ada",
+        "https://m.pipedream.test/ada",
+        "",
     ] {
-        let (exported, fields) = exported_notify_url(url);
-        assert_eq!(exported, url, "{url}");
-        assert!(fields.is_empty(), "{url}: {fields:?}");
-    }
-}
-
-/// A webhook URL that can carry a credential, or that this reader cannot
-/// read, is masked whole and listed: userinfo, a credential in the query, a
-/// known webhook host or path, a segment shaped like a token, a fragment,
-/// an escape, no `http(s)` scheme.
-#[test]
-fn a_notify_url_that_can_carry_a_credential_is_masked() {
-    for url in [
-        // Hosts that carry the credential in the URL.
-        concat!("https://hooks.slack.com/services/T00000000/", "B00000000/XXXXXXXXXXXXXXXXXXXXXXXX"),
-        "https://hooks.slack.com/services/{{vars.slack_path}}",
-        "https://discord.com/api/webhooks/123456789012345678/abcDEF-ghiJKL_mnoPQR",
-        "https://ptb.discordapp.com/api/webhooks/1/x",
-        "https://acme.webhook.office.com/webhookb2/1/IncomingWebhook/2/3",
-        "https://prod-12.westeurope.logic.azure.com:443/workflows/abc/triggers/manual/paths/invoke",
-        "https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage",
-        "https://chat.googleapis.com/v1/spaces/AAAA/messages",
-        "https://hooks.zapier.com/hooks/catch/123456/abcdef/",
-        "https://maker.ifttt.com/trigger/deploy/with/key/abc",
-        "https://ntfy.sh/ada-alerts",
-        "https://script.google.com/macros/s/abc/exec",
-        "https://hooks.example.test/deploy",
-        "https://webhooks.example.test/ada",
-        // Path shapes of self-hosted or proxied webhooks.
-        "https://chat.example.test/api/webhooks/123/abc",
-        "https://example.test/services/T1/B2/C3",
-        "https://example.test/webhookb2/a/b",
-        "https://example.test/hooks/catch/1/2",
-        "https://example.test/trigger/deploy/with/key/abc",
-        "https://example.test/macros/s/abc/exec",
-        "https://example.test/bot123456:ABC/sendMessage",
-        // Segments shaped like a token: Mattermost, Rocket.Chat, n8n, a
-        // base64url blob, mixed case, a long number, a vendor token.
-        "https://chat.example.test/hooks/xr3j5x3p4pfqjfd8i3gx4x3o3a",
-        "https://chat.example.test/hooks/5f3c2b1a0d9e8f7a6b5c4d3e/AbCdEfGhIjKlMnOp",
-        "https://n8n.example.test/webhook/3fa85f64-5717-4562-b3fc-2c963f66afa6",
-        "https://example.test/x/YWJjZGVmZ2hpamtsbW5v-cHFyc3R1dnd4eXo0MTIz",
-        "https://example.test/x/AbCdEfGhIjKlMnOp",
-        "https://example.test/x/123456789012345678901234",
-        "https://example.test/x/abcdefghijklmnopqrstuvwxyz",
-        "https://example.test/hooks/ada{{vars.id}}1234567890abcdef",
-        "https://example.test/x/ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-        "https://a1b2c3d4e5f6g7h8i9j0k1l2.lambda-url.eu-west-1.on.aws/",
-        // A credential in the query.
-        "https://example.test/hooks/ada?token=s3cr3t",
-        "https://example.test/hooks/ada?access_token=abc",
-        "https://example.test/hooks/ada?apiKey=abc",
-        "https://example.test/hooks/ada?key=abc",
-        "https://example.test/hooks/ada?code=abc",
-        "https://example.test/hooks/ada?sig=abc",
-        "https://example.test/hooks/ada?X-Amz-Signature=abc",
-        "https://example.test/hooks/ada?mode=live;password=hunter2",
-        "https://example.test/hooks/ada?k=Zx81Hq72Lm40Pw93Rt",
-        "https://example.test/hooks/ada?Zx81Hq72Lm40Pw93Rt",
-        "https://example.test/hooks/ada?{{vars.name}}=abc",
-        // Userinfo, and what this reader cannot read.
-        "https://user:pass@example.test/hooks/ada",
-        "https://deploy-bot@example.test/hooks/ada",
-        "https://{{vars.user}}:{{vars.pass}}@example.test/hooks/ada",
-        "https://example.test/hooks/ada#access_token=abc",
-        "https://example.test/hooks/ada#v1",
-        "https://example.test/hooks/%61da",
-        "https://example.test/hooks/ada token",
-        "https://example.test/hooks/ada\nother",
-        "https://example.test\\@other.test/",
-        "https://example.test/hooks/<your-token>",
-        "https://example.test/hooks/\"ada\"",
-        "https://example.test/hooks/équipe",
-        "https://example.test/hooks/{{",
-        "https://example.test/hooks/ada\u{E000}",
-        "https://example.test:80a/hook",
-        "https://example.test:/hook",
-        "https:///hooks/ada",
-        "https://exa mple.test/hooks/ada",
-        "https://[zz::1]/hook",
-        "https:/example.test/hooks/ada",
-        "example.test/hooks/ada",
-        "ftp://example.test/hooks/ada",
-        "javascript:alert(1)",
-    ] {
-        let (exported, fields) = exported_notify_url(url);
-        assert_eq!(exported, REDACTED, "{url}");
-        assert_eq!(fields, ["notify_config.url"], "{url}");
-    }
-}
-
-/// A Gate's notify URL stays masked whole, plain or not (an export strips
-/// it anyway), and the baseline reads a Notify step's URL as free text: a
-/// password in it is masked by either reading.
-#[test]
-fn a_gate_url_is_always_masked_and_the_baseline_reads_a_notify_url_as_text() {
-    let mut step = WorkflowStep {
-        name: "gate".into(),
-        gate_notify_url: Some("https://example.test/hooks/ada".into()),
-        ..WorkflowStep::default()
-    };
-    let mut found = vec![];
-    redact_steps("wf-1", "Nightly", std::iter::once(&mut step), &mut found);
-    assert_eq!(step.gate_notify_url.as_deref(), Some(REDACTED));
-
-    for (url, masked) in [
-        ("https://example.test/hooks/ada", false),
-        ("https://user:hunter3pw@example.test/hooks/ada", true),
-    ] {
-        let step = WorkflowStep {
-            name: "notify".into(),
-            notify_config: Some(NotifyConfig {
-                url: url.into(),
-                method: "POST".into(),
-                headers: HashMap::new(),
-                body_template: "done".into(),
-            }),
-            ..WorkflowStep::default()
+        let step = notify_step("notify", crate::models::StepType::Notify, url);
+        let extended = || {
+            let mut workflow = workflow_of("wf-1", "Nightly", std::iter::once(&step));
+            let tables: &[Fields] = &[WORKFLOW];
+            redact_as(
+                &mut workflow,
+                "workflow",
+                ("wf-1", "Nightly"),
+                tables,
+                false,
+                &mut vec![],
+            )
+            .unwrap();
+            workflow.steps.remove(0)
         };
+        let based = || {
+            let mut workflow = workflow_of("wf-1", "Nightly", std::iter::once(&step));
+            baseline::redact_workflow(&mut workflow, &mut vec![]).unwrap();
+            workflow.steps.remove(0)
+        };
+        for (reader, written) in [("live", extended()), ("baseline", based())] {
+            assert_eq!(
+                written.notify_config.unwrap().url,
+                REDACTED,
+                "{reader}: {url}"
+            );
+            assert_eq!(
+                written.gate_notify_url.as_deref(),
+                Some(REDACTED),
+                "{reader}: {url}"
+            );
+        }
+        let (steps, found, answered) = exported_keeping(std::slice::from_ref(&step), &[]);
+        assert_eq!(
+            steps[0].notify_config.as_ref().unwrap().url,
+            REDACTED,
+            "{url}"
+        );
+        assert!(answered.is_empty());
+        let listed = found
+            .iter()
+            .find(|field| field.field == "notify_config.url")
+            .unwrap();
+        assert_eq!(
+            listed.keep.as_deref(),
+            Some("wf-1.steps.0.notify_config.url"),
+            "{url}"
+        );
+        assert!(found
+            .iter()
+            .filter(|field| field.field != "notify_config.url")
+            .all(|field| field.keep.is_none() && field.keep_refused.is_none()));
+    }
+}
+
+/// KT-2329 — a Notify URL is written as typed only when its entry is in the
+/// keep list, and is then no longer listed; the step of the same name before
+/// it, its headers and the Gate URL stay masked.
+#[test]
+fn a_notify_url_is_kept_only_when_its_entry_is_listed() {
+    use crate::models::StepType;
+    let steps = [
+        notify_step(
+            "notify",
+            StepType::Notify,
+            "https://example.test/hooks/first",
+        ),
+        notify_step("notify", StepType::Notify, "https://example.test/hooks/ada"),
+    ];
+    let (written, found, answered) = exported_keeping(&steps, &["wf-1.steps.1.notify_config.url"]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
+    let kept = written[1].notify_config.as_ref().unwrap();
+    assert_eq!(kept.url, "https://example.test/hooks/ada");
+    assert_eq!(kept.headers["Authorization"], REDACTED);
+    assert_eq!(written[1].gate_notify_url.as_deref(), Some(REDACTED));
+    assert_eq!(
+        answered,
+        BTreeSet::from(["wf-1.steps.1.notify_config.url".to_string()])
+    );
+    let urls: Vec<_> = found
+        .iter()
+        .filter(|field| field.field == "notify_config.url")
+        .map(|field| field.keep.as_deref())
+        .collect();
+    assert_eq!(urls, [Some("wf-1.steps.0.notify_config.url")]);
+    assert_eq!(
+        found
+            .iter()
+            .filter(|field| field.field == "gate_notify_url")
+            .count(),
+        2
+    );
+}
+
+/// KT-2329 — a Gate step carrying a notify URL keeps its own row: a Notify
+/// step of the same name after it is offered on its own row, not the Gate's.
+#[test]
+fn a_notify_step_after_a_same_name_gate_is_offered_on_its_own_row() {
+    use crate::models::StepType;
+    let steps = [
+        notify_step("notify", StepType::Gate, "https://example.test/hooks/gate"),
+        notify_step("notify", StepType::Notify, "https://example.test/hooks/ada"),
+    ];
+    let rows = |found: &[RedactedField]| -> Vec<Option<String>> {
+        found
+            .iter()
+            .filter(|field| field.field == "notify_config.url")
+            .map(|field| field.keep.clone())
+            .collect()
+    };
+    let (_, found, _) = exported_keeping(&steps, &[]);
+    assert_eq!(
+        rows(&found),
+        [None, Some("wf-1.steps.1.notify_config.url".to_string())]
+    );
+    let (written, found, _) = exported_keeping(&steps, &["wf-1.steps.1.notify_config.url"]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
+    assert_eq!(
+        written[1].notify_config.as_ref().unwrap().url,
+        "https://example.test/hooks/ada"
+    );
+    assert_eq!(rows(&found), [None]);
+}
+
+/// KT-2329 — a rollback Notify step is offered too, on its own entry, read
+/// after the steps: a step and a rollback step of the same name keep apart.
+#[test]
+fn a_rollback_notify_url_is_offered_on_its_own_entry() {
+    use crate::models::StepType;
+    let step = notify_step("notify", StepType::Notify, "https://example.test/hooks/ada");
+    let rollback = notify_step(
+        "notify",
+        StepType::Notify,
+        "https://example.test/hooks/rollback",
+    );
+    let exported = |keep: &[&str]| {
         let mut workflow = workflow_of("wf-1", "Nightly", std::iter::once(&step));
+        workflow.on_failure = vec![rollback.clone()];
+        let keep = keep.iter().map(|entry| entry.to_string()).collect();
         let mut found = vec![];
-        crate::core::baseline::export_secrets::redact_workflow(&mut workflow, &mut found).unwrap();
-        let exported = workflow.steps.remove(0).notify_config.unwrap().url;
-        assert_eq!(exported == REDACTED, masked, "{url}: {exported}");
+        let answered = redact_workflow_keeping(&mut workflow, &keep, &mut found).unwrap();
+        (workflow, found, answered)
+    };
+    let offered = |found: &[RedactedField]| -> Vec<Option<String>> {
+        found
+            .iter()
+            .filter(|field| field.field == "notify_config.url")
+            .map(|field| field.keep.clone())
+            .collect()
+    };
+    let (workflow, found, _) = exported(&[]);
+    assert_eq!(
+        workflow.on_failure[0].notify_config.as_ref().unwrap().url,
+        REDACTED
+    );
+    assert_eq!(
+        offered(&found),
+        [
+            Some("wf-1.steps.0.notify_config.url".to_string()),
+            Some("wf-1.on_failure.0.notify_config.url".to_string())
+        ]
+    );
+    let (workflow, found, answered) = exported(&["wf-1.on_failure.0.notify_config.url"]);
+    assert_eq!(
+        workflow.steps[0].notify_config.as_ref().unwrap().url,
+        REDACTED
+    );
+    let kept = workflow.on_failure[0].notify_config.as_ref().unwrap();
+    assert_eq!(kept.url, "https://example.test/hooks/rollback");
+    assert_eq!(kept.headers["Authorization"], REDACTED);
+    assert_eq!(
+        answered,
+        BTreeSet::from(["wf-1.on_failure.0.notify_config.url".to_string()])
+    );
+    assert_eq!(
+        offered(&found),
+        [Some("wf-1.steps.0.notify_config.url".to_string())]
+    );
+}
+
+/// KT-2329 — an entry naming anything but the URL of a Notify step of this
+/// workflow keeps nothing and is not answered (the export refuses it): a
+/// header, a Gate URL, the notify URL a Gate step carries, another workflow.
+#[test]
+fn a_keep_entry_for_anything_but_a_notify_url_keeps_nothing() {
+    use crate::models::StepType;
+    let steps = [
+        notify_step("notify", StepType::Notify, "https://example.test/hooks/ada"),
+        notify_step("gate", StepType::Gate, "https://example.test/hooks/gate"),
+    ];
+    let forged = [
+        "wf-1.steps.0.notify_config.headers.Authorization",
+        "wf-1.steps.0.gate_notify_url",
+        "wf-1.steps.1.notify_config.url",
+        "wf-1.steps.1.gate_notify_url",
+        "wf-1.steps.2.notify_config.url",
+        "wf-2.steps.0.notify_config.url",
+        "wf-1.steps.00.notify_config.url",
+        "wf-1.steps.0.notify_config.url ",
+        "wf-1.on_failure.0.notify_config.url",
+        "wf-1.on_failure..notify_config.url",
+    ];
+    let (written, found, answered) = exported_keeping(&steps, &forged);
+    assert!(answered.is_empty(), "{answered:?}");
+    for step in &written {
+        let notify = step.notify_config.as_ref().unwrap();
+        assert_eq!(notify.url, REDACTED);
+        assert_eq!(notify.headers["Authorization"], REDACTED);
+        assert_eq!(step.gate_notify_url.as_deref(), Some(REDACTED));
+    }
+    let offered: Vec<_> = found
+        .iter()
+        .filter_map(|field| field.keep.as_deref())
+        .collect();
+    assert_eq!(offered, ["wf-1.steps.0.notify_config.url"]);
+}
+
+/// KT-2329 — a URL the user keeps still goes through the free-text readers:
+/// one holding a credential they know stays masked, says why, and offers no
+/// entry; the entry asking for it is answered (the file says why).
+#[test]
+fn a_kept_notify_url_holding_a_credential_stays_masked() {
+    use crate::models::StepType;
+    for url in [
+        "https://example.test/hooks?key=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH",
+        "https://example.test/hooks/ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "https://ada:correct-horse-battery@example.test/hooks",
+        "https://example.test/hooks?token=4f9c2a7e1b8d3f6a",
+    ] {
+        let step = notify_step("notify", StepType::Notify, url);
+        let entry = "wf-1.steps.0.notify_config.url";
+        let (written, found, answered) = exported_keeping(std::slice::from_ref(&step), &[entry]);
+        assert_eq!(
+            written[0].notify_config.as_ref().unwrap().url,
+            REDACTED,
+            "{url}"
+        );
+        assert_eq!(answered, BTreeSet::from([entry.to_string()]), "{url}");
+        let listed = found
+            .iter()
+            .find(|field| field.field == "notify_config.url")
+            .unwrap();
+        assert_eq!(listed.keep_refused.as_deref(), Some("secret"), "{url}");
+        assert_eq!(listed.keep, None, "{url}");
     }
 }
 
@@ -479,10 +599,7 @@ fn masks_literal_secrets_in_every_hand_typed_field_of_a_step() {
         "{{steps.plan.output}}"
     );
     assert_eq!(step.sub_workflow_variables["token"], REDACTED);
-    let notify = step.notify_config.unwrap();
-    assert_eq!(notify.body_template, REDACTED);
-    // A plain webhook URL can carry no credential: kept.
-    assert_eq!(notify.url, "https://example.test/hook");
+    assert_eq!(step.notify_config.unwrap().body_template, REDACTED);
     // The commands themselves hold nothing secret here.
     assert_eq!(step.exec_command.as_deref(), Some("deploy"));
     assert_eq!(step.exec_setup_command.as_deref(), Some("login"));
@@ -496,6 +613,7 @@ fn masks_literal_secrets_in_every_hand_typed_field_of_a_step() {
             "exec_stdin",
             "json_data_payload.api_key",
             "notify_config.body_template",
+            "notify_config.url",
             "quick_prompt_variables.password",
             "sub_workflow_variables.token",
         ]
@@ -644,9 +762,9 @@ fn masks_secrets_no_shape_gives_away_and_the_sibling_fields_of_a_step() {
         plain.notify_config.unwrap().body_template,
         r#"{"text": "done", "count": 2}"#
     );
-    // A notify URL that is a reference holds nothing literal: nothing of
-    // this step is masked.
-    assert!(found.is_empty(), "{found:?}");
+    // A notify URL is always masked: nothing else of this step is.
+    let fields: Vec<_> = found.iter().map(|field| field.field.as_str()).collect();
+    assert_eq!(fields, ["notify_config.url"]);
 }
 
 #[test]
@@ -9122,6 +9240,8 @@ mod baseline_union {
                     resource_id: "wf".into(),
                     name: "n".into(),
                     field: format!("{at}.{i}"),
+                    keep: None,
+                    keep_refused: None,
                 })
                 .collect()
         };

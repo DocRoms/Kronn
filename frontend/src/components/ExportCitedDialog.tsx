@@ -5,6 +5,8 @@ import { Button } from './ui/Button';
 import { useT } from '../lib/I18nContext';
 import { citationCounts, placeLabel } from '../lib/exportReport';
 import type { CitedObject } from '../types/generated';
+import type { NotifyUrlChoice } from '../lib/redactedFields';
+import { ExportNotifyUrls } from './ExportNotifyUrls';
 import './ExportCitedDialog.css';
 
 export interface ExportCitedDialogProps {
@@ -21,6 +23,12 @@ export interface ExportCitedDialogProps {
   busy?: boolean;
   /** Why the last rebuild failed; the summary still describes the file before it. */
   error?: string | null;
+  /** KT-2329 — the notify URLs the file masks, each of which the user may keep. */
+  urls?: NotifyUrlChoice[];
+  /** The entries of `urls` the file is built keeping. */
+  kept?: string[];
+  /** Builds the file again keeping these entries. */
+  onKeep?: (kept: string[]) => void;
 }
 
 const KINDS = ['skill', 'directive', 'profile', 'page', 'workflow', 'quick_prompt', 'quick_api', 'quick_exec'];
@@ -31,9 +39,10 @@ const KINDS = ['skill', 'directive', 'profile', 'page', 'workflow', 'quick_promp
  * carries them by default, one row per object, each one can be removed and
  * put back. Every change rebuilds the file, so the summary always describes
  * the file that downloads. What no longer exists here is listed apart and
- * cannot be added; what exists but cannot be carried says why.
+ * cannot be added; what exists but cannot be carried says why. KT-2329 —
+ * shown too when the file masks a notify URL, which the user may keep.
  */
-export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCancel, busy = false, error = null }: ExportCitedDialogProps) {
+export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCancel, busy = false, error = null, urls = [], kept = [], onKeep }: ExportCitedDialogProps) {
   const { t, tp } = useT();
   const baseId = useId();
   const available = cited.filter(object => !object.missing);
@@ -45,9 +54,12 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
   const [clicked, setClicked] = useState<string | null>(null);
   const kind = (value: string) => (KINDS.includes(value) ? t(`exp.notCarried.kind.${value}`) : value);
   const onlyWorkflows = available.length > 0 && available.every(object => object.kind === 'workflow');
-  const title = available.length === 0
-    ? tp('exp.cited.titleMissing', missing.length)
-    : tp(onlyWorkflows ? 'exp.cited.titleWorkflows' : 'exp.cited.title', included.length);
+  const choices = onKeep ? urls : [];
+  const title = cited.length === 0
+    ? tp('exp.keepUrls.dialogTitle', choices.length)
+    : available.length === 0
+      ? tp('exp.cited.titleMissing', missing.length)
+      : tp(onlyWorkflows ? 'exp.cited.titleWorkflows' : 'exp.cited.title', included.length);
   const nameOf = (id: string) => {
     const object = available.find(candidate => candidate.id === id);
     return object ? object.name || object.id : id;
@@ -67,6 +79,9 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
       </p>
       {error && (
         <p className="export-cited-warning" role="alert" data-testid="export-cited-error">{t('exp.cited.failed', error)}</p>
+      )}
+      {onKeep && choices.length > 0 && (
+        <ExportNotifyUrls urls={choices} kept={kept} onKeep={onKeep} busy={busy} titled={cited.length > 0} />
       )}
       {available.length > 0 && <>
         <p className="export-cited-intro" data-testid="export-cited-why">{t('exp.cited.why')}</p>
@@ -159,7 +174,9 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
           </ul>
         </section>
       )}
-      <p className="export-cited-hint" data-testid="export-cited-refs-hint">{t('exp.cited.refsHint')}</p>
+      {cited.length > 0 && (
+        <p className="export-cited-hint" data-testid="export-cited-refs-hint">{t('exp.cited.refsHint')}</p>
+      )}
     </Dialog>
   );
 }

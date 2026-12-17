@@ -720,7 +720,8 @@ and chained batch steps; Quick APIs referenced directly or by CollectApiData;
 static Artifact HTML/dataset contracts; and transitive sub-workflows. Import mints
 and remaps fresh ids. It strips per-user fields such as `gate_notify_url`, does
 not export API credentials, and excludes retained Artifact observations so sharing
-a workflow does not leak runtime data.
+a workflow does not leak runtime data. Every Notify step URL is masked too; the
+export dialog lets the user keep one, row by row.
 
 **8. Launch variables (manual trigger forms).** `Workflow.variables: Vec<PromptVariable>` (migration `044_workflow_variables.sql`) mirrors `QuickPrompt.variables`. When a user clicks "Lancer" on a Manual-trigger workflow with non-empty `variables`, the page shows a launch modal asking for one value per declared variable; values are merged into the run's `trigger_context` so `{{var_name}}` resolves in step prompts (existing `inject_trigger_context` handles the path). `POST /api/workflows/:id/trigger` accepts an optional `Json<TriggerWorkflowRequest>` body with `{ variables: HashMap<String,String> }`; missing/empty required variables produce an SSE error before the run starts. Legacy callers (no body) keep working — `Option<Json<...>>` → `None` → no variables. Frontend scanner (`frontend/src/lib/scanUndeclaredVars.ts`) runs live in the wizard and warns when a step prompt references a `{{var}}` that doesn't match any earlier step / state / iter / artifact / declared variable, with a 1-click "add to launch variables" affordance.
 

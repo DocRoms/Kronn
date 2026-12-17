@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeRedacted, exportRedactionNotice, redactedFieldLabel, redactedFields } from '../redactedFields';
+import { describeRedacted, exportKeeping, exportRedactionNotice, notifyUrlChoices, redactedFieldLabel, redactedFields } from '../redactedFields';
 import fr from '../i18n/locales/fr';
 
 const t = (key: string, ...args: (string | number)[]) =>
@@ -63,5 +63,52 @@ describe('exportRedactionNotice', () => {
     expect(notice).toContain('« c »');
     expect(notice).not.toContain('« d »');
     expect(notice).toMatch(/\(\+1\)$/);
+  });
+});
+
+// KT-2329 — the notify URLs an export masks, and the file built keeping some.
+describe('notify URL choices', () => {
+  const url = (name: string, extra: object) => ({
+    kind: 'workflow_step', resource_id: 'wf-1', name, field: 'notify_config.url', ...extra,
+  });
+  const keepable = url('Nightly › ping', { keep: 'wf-1.steps.2.notify_config.url' });
+  const refused = url('Nightly › slack', { keep_refused: 'secret' });
+  const rollback = url('Nightly › ping', { keep: 'wf-1.on_failure.0.notify_config.url' });
+
+  it('offers a notify URL only, by its entry, or says why it cannot be kept', () => {
+    const choices = notifyUrlChoices([
+      keepable, refused, rollback,
+      url('Nightly › old', {}),
+      { kind: 'workflow_step', resource_id: 'wf-1', name: 'Nightly › ping', field: 'notify_config.headers.Authorization', keep: 'wf-1.steps.2.notify_config.url' },
+      { kind: 'workflow_step', resource_id: 'wf-1', name: 'Nightly › gate', field: 'gate_notify_url', keep: 'wf-1.steps.3.gate_notify_url' },
+    ]);
+    expect(choices.map(choice => [choice.field.name, choice.keep, choice.refused, choice.steps, choice.stepIndex])).toEqual([
+      ['Nightly › ping', 'wf-1.steps.2.notify_config.url', null, 'steps', 2],
+      ['Nightly › slack', null, 'secret', 'steps', null],
+      ['Nightly › ping', 'wf-1.on_failure.0.notify_config.url', null, 'on_failure', 0],
+    ]);
+  });
+
+  const built = (fields: object[]) => ({ blob: new Blob([JSON.stringify({ redacted_fields: fields })]) });
+
+  it('builds once with every URL masked when none is kept', async () => {
+    const calls: string[][] = [];
+    const result = await exportKeeping(async keep => { calls.push(keep); return built([keepable, refused]); }, []);
+    expect(calls).toEqual([[]]);
+    expect(result.urls.map(choice => choice.keep)).toEqual(['wf-1.steps.2.notify_config.url', null]);
+    expect(result.kept).toEqual([]);
+  });
+
+  it('keeps only the entries the masked file still offers, then builds keeping them', async () => {
+    const calls: string[][] = [];
+    const kept = built([refused]);
+    const result = await exportKeeping(async keep => {
+      calls.push(keep);
+      return keep.length > 0 ? kept : built([keepable, refused]);
+    }, ['wf-1.steps.2.notify_config.url', 'wf-9.steps.0.notify_config.url']);
+    expect(calls).toEqual([[], ['wf-1.steps.2.notify_config.url']]);
+    expect(result.file).toBe(kept);
+    expect(result.kept).toEqual(['wf-1.steps.2.notify_config.url']);
+    expect(result.urls).toHaveLength(2);
   });
 });

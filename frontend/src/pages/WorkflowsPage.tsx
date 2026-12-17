@@ -81,7 +81,7 @@ import { triggerDownload } from '../lib/downloadBlob';
 import { mergeDeclaredAndDetected } from '../lib/workflowVariables';
 import { detectAutomationImport, type AutomationImportKind } from '../lib/automationImport';
 import { directiveText, profileText } from '../lib/builtinInstructions';
-import { describeRedacted, exportRedactionNotice, redactedFieldsIn } from '../lib/redactedFields';
+import { describeRedacted, exportKeeping, exportRedactionNotice, redactedFieldsIn, type NotifyUrlChoice } from '../lib/redactedFields';
 import { citedIn } from '../lib/exportReport';
 import { ExportCitedDialog } from '../components/ExportCitedDialog';
 import { AGENT_LABELS } from '../lib/constants';
@@ -1036,9 +1036,12 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   const [cancellingRunIds, setCancellingRunIds] = useState<Set<string>>(new Set());
 
   // A workflow export waiting for the summary of what its steps cite by id
-  // (KT-1843, KT-2206).
+  // (KT-1843, KT-2206), or of the notify URLs it masks (KT-2329).
   type WorkflowExportFile = { filename: string; blob: Blob; name: string };
-  const [pendingExport, setPendingExport] = useState<(WorkflowExportFile & { workflowId: string; cited: CitedObject[]; excluded: string[] }) | null>(null);
+  type PendingWorkflowExport = WorkflowExportFile & {
+    workflowId: string; cited: CitedObject[]; excluded: string[]; urls: NotifyUrlChoice[]; kept: string[];
+  };
+  const [pendingExport, setPendingExport] = useState<PendingWorkflowExport | null>(null);
   const [pendingExportBusy, setPendingExportBusy] = useState(false);
   const [pendingExportError, setPendingExportError] = useState<string | null>(null);
   // KT-2206 — the latest rebuild of the summary's file: an older answer, or
@@ -1049,6 +1052,23 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     setPendingExportBusy(false);
     setPendingExportError(null);
     setPendingExport(null);
+  };
+  // A row removed or put back, a URL kept or not: the file is built again,
+  // and the summary describes the file that downloads.
+  const rebuildExport = async (pending: PendingWorkflowExport, excluded: string[], keep: string[]) => {
+    const request = ++exportRebuild.current;
+    setPendingExportBusy(true);
+    setPendingExportError(null);
+    try {
+      const { file, text, urls, kept } = await exportKeeping(
+        entries => workflowsApi.exportWorkflow(pending.workflowId, excluded, entries), keep);
+      if (request !== exportRebuild.current) return;
+      setPendingExport({ ...pending, filename: file.filename, blob: file.blob, cited: citedIn(text), excluded, urls, kept });
+    } catch (e) {
+      if (request === exportRebuild.current) setPendingExportError(userError(e));
+    } finally {
+      if (request === exportRebuild.current) setPendingExportBusy(false);
+    }
   };
   const finishExport = async ({ filename, blob, name }: WorkflowExportFile) => {
     triggerDownload(filename, blob);
@@ -3888,13 +3908,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   // one's answer opens the summary or downloads.
                   const request = ++exportRebuild.current;
                   try {
-                    const { filename, blob } = await workflowsApi.exportWorkflow(detailWorkflow.id);
-                    const pending = { filename, blob, name: detailWorkflow.name };
-                    // What the steps cite by id is summed up before the file leaves.
-                    const cited = citedIn(await blob.text());
+                    const { file, text, urls } = await exportKeeping(
+                      keep => workflowsApi.exportWorkflow(detailWorkflow.id, [], keep), []);
+                    const pending = { filename: file.filename, blob: file.blob, name: detailWorkflow.name };
+                    // What the steps cite by id, and the notify URLs the file
+                    // masks, are summed up before the file leaves.
+                    const cited = citedIn(text);
                     if (request !== exportRebuild.current) return;
-                    if (cited.length > 0) setPendingExport({ ...pending, workflowId: detailWorkflow.id, cited, excluded: [] });
-                    else await finishExport(pending);
+                    if (cited.length > 0 || urls.length > 0) {
+                      setPendingExport({ ...pending, workflowId: detailWorkflow.id, cited, excluded: [], urls, kept: [] });
+                    } else await finishExport(pending);
                   } catch (e) {
                     if (request === exportRebuild.current && toastProp) toastProp(userError(e), 'error');
                   }
@@ -3907,25 +3930,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 excluded={pendingExport.excluded}
                 busy={pendingExportBusy}
                 error={pendingExportError}
+                urls={pendingExport.urls}
+                kept={pendingExport.kept}
                 onCancel={closeExportSummary}
-                onChange={async excluded => {
-                  // A row removed or put back: the file is built again, and
-                  // the summary describes the file that downloads.
-                  const pending = pendingExport;
-                  const request = ++exportRebuild.current;
-                  setPendingExportBusy(true);
-                  setPendingExportError(null);
-                  try {
-                    const { filename, blob } = await workflowsApi.exportWorkflow(pending.workflowId, excluded);
-                    const cited = citedIn(await blob.text());
-                    if (request !== exportRebuild.current) return;
-                    setPendingExport({ ...pending, filename, blob, cited, excluded });
-                  } catch (e) {
-                    if (request === exportRebuild.current) setPendingExportError(userError(e));
-                  } finally {
-                    if (request === exportRebuild.current) setPendingExportBusy(false);
-                  }
-                }}
+                onChange={excluded => void rebuildExport(pendingExport, excluded, pendingExport.kept)}
+                onKeep={kept => void rebuildExport(pendingExport, pendingExport.excluded, kept)}
                 onDownload={() => {
                   const pending = pendingExport;
                   closeExportSummary();

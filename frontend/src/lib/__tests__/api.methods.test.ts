@@ -472,6 +472,14 @@ describe('api.workflows (rest)', () => {
     const out = await workflows.exportWorkflow('wf-1');
     expect(out.filename).toBe('Prévenir-Grace.kronn-workflow.json');
   });
+  // KT-2329 — the notify URLs the user keeps, next to the cited objects left out.
+  it('exportWorkflow sends the entries to keep with those to leave out', async () => {
+    await workflows.exportWorkflow('wf-1', ['qp-1', 'qp-2'], ['wf-1.steps.0.notify_config.url']);
+    const [url] = fetchMock.mock.calls[0];
+    const query = new URL(url, 'http://x').searchParams;
+    expect(query.get('exclude')).toBe('qp-1,qp-2');
+    expect(query.get('keep')).toBe('wf-1.steps.0.notify_config.url');
+  });
   it('exportWorkflow throws on non-ok', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 404 });
     await expect(workflows.exportWorkflow('wf-1')).rejects.toThrow(/Export failed \(404\)/);

@@ -112,12 +112,12 @@ const clickExport = async () => {
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Exporter' })); });
 };
 
-const openAndExport = async (envelope: object) => {
+const openAndExport = async (envelope: object, get: (id: string) => Promise<Workflow> = async () => WORKFLOW) => {
   mockSkillsApi.list.mockResolvedValue([]);
   mockProjectsApi.usedSkills.mockResolvedValue([]);
   mockQuickPromptsApi.list.mockResolvedValue([]);
   mockWorkflowsApi.list.mockResolvedValue([SUMMARY]);
-  mockWorkflowsApi.get.mockResolvedValue(WORKFLOW);
+  mockWorkflowsApi.get.mockImplementation(get);
   mockWorkflowsApi.exportWorkflow.mockResolvedValue(file(envelope));
   const toast = vi.fn();
   await act(async () => {
@@ -128,7 +128,7 @@ const openAndExport = async (envelope: object) => {
     );
   });
   await clickExport();
-  await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledWith(SUMMARY.id));
+  await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledWith(SUMMARY.id, [], []));
   return toast;
 };
 
@@ -167,7 +167,7 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Retirer autoCode — lecture Jira du fichier' }));
     });
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [JIRA]);
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [JIRA], []);
     expect(await within(dialog).findByTestId('export-cited-warning'))
       .toHaveTextContent('Sur une autre instance, 1 étape appellera un objet absent.');
 
@@ -177,7 +177,7 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Remettre autoCode — lecture Jira dans le fichier' }));
     });
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, []);
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [], []);
     await waitFor(() => expect(within(dialog).queryByTestId('export-cited-warning')).toBeNull());
     await act(async () => { fireEvent.click(within(dialog).getByTestId('export-cited-download')); });
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
@@ -239,5 +239,48 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
     expect(screen.queryByTestId('export-cited')).toBeNull();
     expect(triggerDownload).not.toHaveBeenCalled();
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+// KT-2329 — every notify URL is masked; the user may keep one before the file leaves.
+describe('WorkflowsPage — notify URLs of an export (KT-2329)', () => {
+  const ENTRY = 'wf-alert.steps.0.notify_config.url';
+  const ALERT = { ...WORKFLOW, id: 'wf-alert', name: 'Alerter',
+    steps: [{ name: 'ping', notify_config: { url: 'https://example.test/hooks/ada', method: 'POST', headers: {}, body_template: '' } }],
+  } as unknown as Workflow;
+  const MASKED = { redacted_fields: [
+    { kind: 'workflow_step', resource_id: 'wf-alert', name: 'Alerter › ping', field: 'notify_config.url', keep: ENTRY },
+  ] };
+
+  it('masks it by default, offers to keep it, and downloads the file built keeping it', async () => {
+    await openAndExport(MASKED, async id => (id === 'wf-alert' ? ALERT : WORKFLOW));
+    const dialog = await screen.findByTestId('export-cited');
+    expect(dialog).toHaveTextContent('1 URL de notification est masquée dans le fichier');
+    expect(dialog).toHaveTextContent('URL de notification');
+    expect(dialog).toHaveTextContent('Étape « Alerter › ping »');
+    expect(dialog).not.toHaveTextContent('notify_config');
+    expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
+    const name = 'Garder dans l’export l’URL de notification de l’étape « Alerter › ping »';
+    expect(within(dialog).getByRole('checkbox', { name })).not.toBeChecked();
+    expect(triggerDownload).not.toHaveBeenCalled();
+
+    const kept = file({ redacted_fields: [] });
+    mockWorkflowsApi.exportWorkflow.mockResolvedValueOnce(file(MASKED)).mockResolvedValueOnce(kept);
+    await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name })); });
+    await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [], [ENTRY]));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name })).toBeChecked());
+    fireEvent.click(screen.getByTestId('export-cited-download'));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(triggerDownload).mock.calls[0][1]).toBe(kept.blob);
+  });
+
+  it('downloads the masked file when the user keeps nothing', async () => {
+    await openAndExport(MASKED, async id => (id === 'wf-alert' ? ALERT : WORKFLOW));
+    await screen.findByTestId('export-cited');
+    fireEvent.click(screen.getByTestId('export-cited-download'));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    const text = await (vi.mocked(triggerDownload).mock.calls[0][1] as Blob).text();
+    expect(JSON.parse(text).redacted_fields[0].keep).toBe(ENTRY);
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledTimes(1);
   });
 });

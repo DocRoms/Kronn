@@ -172,7 +172,7 @@ fn read_page(conn: &Connection, id: &str, with_data: bool) -> Result<ArtifactBun
 
 #[cfg(all(test, feature = "full-tests"))]
 fn export_bundle(conn: &Connection, id: &str) -> Result<ArtifactBundle> {
-    export_bundle_without(conn, id, &BTreeSet::new(), true)
+    export_bundle_without(conn, id, &BTreeSet::new(), true, &BTreeSet::new())
 }
 
 /// One object the Artifact export reads (KT-2206).
@@ -214,8 +214,9 @@ fn export_bundle_without(
     id: &str,
     excluded: &BTreeSet<String>,
     follow_cited: bool,
+    keep: &BTreeSet<String>,
 ) -> Result<ArtifactBundle> {
-    export_bundle_within(conn, id, excluded, follow_cited, ARTIFACT_LIMITS)
+    export_bundle_keeping(conn, id, excluded, follow_cited, keep, ARTIFACT_LIMITS)
 }
 
 /// [`export_bundle_without`] with the cited objects held to `limits` (a test
@@ -225,6 +226,19 @@ pub fn export_bundle_within(
     id: &str,
     excluded: &BTreeSet<String>,
     follow_cited: bool,
+    limits: crate::core::export_graph::Limits,
+) -> Result<ArtifactBundle> {
+    export_bundle_keeping(conn, id, excluded, follow_cited, &BTreeSet::new(), limits)
+}
+
+/// [`export_bundle_within`] writing as typed the Notify step URLs `keep`
+/// names (KT-2329); an entry naming anything else fails the export.
+pub fn export_bundle_keeping(
+    conn: &Connection,
+    id: &str,
+    excluded: &BTreeSet<String>,
+    follow_cited: bool,
+    keep: &BTreeSet<String>,
     limits: crate::core::export_graph::Limits,
 ) -> Result<ArtifactBundle> {
     use crate::core::export_graph::{admit_all, walk, Key, Loaded, Walk};
@@ -403,8 +417,16 @@ pub fn export_bundle_within(
     let mut quick_apis: Vec<_> = quick_apis.into_values().collect();
     let mut quick_execs: Vec<_> = quick_execs.into_values().collect();
     let mut quick_prompts: Vec<_> = quick_prompts.into_values().collect();
+    let mut answered = BTreeSet::new();
     for workflow in &mut workflows {
-        crate::core::export_secrets::redact_workflow(workflow, &mut redacted_fields)?;
+        answered.extend(crate::core::export_secrets::redact_workflow_keeping(
+            workflow,
+            keep,
+            &mut redacted_fields,
+        )?);
+    }
+    if keep.difference(&answered).next().is_some() {
+        bail!("An entry of `keep` names no notify URL of this export");
     }
     for prompt in &mut quick_prompts {
         crate::core::export_secrets::redact_quick_prompt(prompt, &mut redacted_fields)?;
@@ -479,11 +501,12 @@ pub async fn export(
 ) -> Json<ApiResponse<ArtifactBundle>> {
     let excluded = query.excluded();
     let follow_cited = query.follows_cited();
+    let keep = query.kept();
     match state
         .db
         .with_read_conn(move |conn| {
             let tx = conn.unchecked_transaction()?;
-            export_bundle_without(&tx, &id, &excluded, follow_cited)
+            export_bundle_without(&tx, &id, &excluded, follow_cited, &keep)
         })
         .await
     {

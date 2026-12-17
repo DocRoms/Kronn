@@ -2817,6 +2817,195 @@ async fn exports_mask_literal_secrets_and_list_the_masked_fields() {
     );
 }
 
+// KT-2329 — every notify URL is masked by default, in a workflow export and
+// in an Artifact bundle alike; the user keeps one by naming it, and nothing
+// else can be named: a header, a Gate URL, the notify URL a Gate carries.
+#[tokio::test]
+async fn a_notify_url_is_masked_unless_the_user_keeps_it_and_nothing_else_can_be_kept() {
+    let (state, _) = workflow_portability_fixture().await;
+    let token = "sk-live-1234567890abcdefghijklmn";
+    state
+        .db
+        .with_conn(move |connection| {
+            use kronn::models::{NotifyConfig, StepType, WorkflowStep};
+            let notify = |url: &str| NotifyConfig {
+                url: url.into(),
+                method: "POST".into(),
+                headers: std::collections::HashMap::from([(
+                    "Authorization".into(),
+                    "Bearer literal-token".into(),
+                )]),
+                body_template: "done".into(),
+            };
+            let mut workflow =
+                kronn::db::workflows::get_workflow(connection, "workflow-portable")?.unwrap();
+            workflow.steps.extend([
+                WorkflowStep {
+                    name: "alerter".into(),
+                    step_type: StepType::Notify,
+                    notify_config: Some(notify("https://example.test/hooks/ada")),
+                    ..WorkflowStep::default()
+                },
+                WorkflowStep {
+                    name: "valider".into(),
+                    step_type: StepType::Gate,
+                    notify_config: Some(notify("https://example.test/hooks/gate-carried")),
+                    gate_notify_url: Some("https://example.test/gate/ada".into()),
+                    ..WorkflowStep::default()
+                },
+                WorkflowStep {
+                    name: "jeton".into(),
+                    step_type: StepType::Notify,
+                    notify_config: Some(notify(&format!("https://example.test/hooks?key={token}"))),
+                    ..WorkflowStep::default()
+                },
+            ]);
+            kronn::db::workflows::update_workflow(connection, &workflow)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let app = build_router_with_auth(state.clone(), false);
+    let entry = |index: usize| format!("workflow-portable.steps.{index}.notify_config.url");
+    let hidden = [
+        "hooks/ada",
+        "hooks/gate-carried",
+        "gate/ada",
+        "literal-token",
+        token,
+    ];
+    let leaks = |text: &str, kept: &[&str]| -> Vec<String> {
+        hidden
+            .iter()
+            .filter(|value| !kept.contains(value) && text.contains(*value))
+            .map(|value| value.to_string())
+            .collect()
+    };
+    let notify_urls = |fields: &Value| -> Vec<String> {
+        fields
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|field| field["field"] == "notify_config.url")
+            .map(|field| {
+                format!(
+                    "{} {} {}",
+                    field["name"], field["keep"], field["keep_refused"]
+                )
+            })
+            .collect()
+    };
+
+    // By default: every URL masked; the plain one offers its entry, the one
+    // holding a token says why it cannot be kept.
+    let (status, _, body) = get_raw(app.clone(), "/api/workflows/workflow-portable/export").await;
+    assert_eq!(status, StatusCode::OK);
+    let text = String::from_utf8(body).unwrap();
+    assert_eq!(leaks(&text, &[]), Vec::<String>::new());
+    let file: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        notify_urls(&file["redacted_fields"]),
+        [
+            format!("\"Portable workflow › alerter\" \"{}\" null", entry(3)),
+            "\"Portable workflow › valider\" null null".to_string(),
+            "\"Portable workflow › jeton\" null \"secret\"".to_string(),
+        ]
+    );
+
+    // Kept by its entry: that URL only, written as typed and no longer listed.
+    let uri = format!("/api/workflows/workflow-portable/export?keep={}", entry(3));
+    let (status, _, body) = get_raw(app.clone(), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let text = String::from_utf8(body).unwrap();
+    assert_eq!(leaks(&text, &["hooks/ada"]), Vec::<String>::new());
+    let file: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        file["workflow"]["steps"][3]["notify_config"]["url"],
+        "https://example.test/hooks/ada"
+    );
+    assert_eq!(notify_urls(&file["redacted_fields"]).len(), 2);
+
+    // A URL holding a token stays masked even when asked for.
+    let uri = format!("/api/workflows/workflow-portable/export?keep={}", entry(5));
+    let (status, _, body) = get_raw(app.clone(), &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        leaks(&String::from_utf8(body).unwrap(), &[]),
+        Vec::<String>::new()
+    );
+
+    // Anything else named refuses the export, whatever else it keeps.
+    for forged in [
+        "workflow-portable.steps.3.notify_config.headers.Authorization".to_string(),
+        "workflow-portable.steps.4.gate_notify_url".to_string(),
+        entry(4),
+        entry(1),
+        entry(6),
+        "workflow-other.steps.0.notify_config.url".to_string(),
+        format!("{},workflow-portable.steps.4.gate_notify_url", entry(3)),
+    ] {
+        let uri = format!("/api/workflows/workflow-portable/export?keep={forged}");
+        let (status, _, body) = get_raw(app.clone(), &uri).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{forged}");
+        assert_eq!(
+            leaks(&String::from_utf8(body).unwrap(), &[]),
+            Vec::<String>::new(),
+            "{forged}"
+        );
+
+        let uri = format!("/api/pages/page-portable/export?keep={forged}");
+        let (_, _, body) = get_raw(app.clone(), &uri).await;
+        let text = String::from_utf8(body).unwrap();
+        let answer: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(answer["success"], false, "{forged}: {answer}");
+        assert_eq!(leaks(&text, &[]), Vec::<String>::new(), "{forged}");
+    }
+
+    // The Artifact bundle carries the workflow: masked, then kept the same way.
+    let (_, _, body) = get_raw(app.clone(), "/api/pages/page-portable/export").await;
+    assert_eq!(
+        leaks(&String::from_utf8(body).unwrap(), &[]),
+        Vec::<String>::new()
+    );
+    let uri = format!("/api/pages/page-portable/export?keep={}", entry(3));
+    let (_, _, body) = get_raw(app.clone(), &uri).await;
+    let text = String::from_utf8(body).unwrap();
+    assert_eq!(leaks(&text, &["hooks/ada"]), Vec::<String>::new());
+    assert!(text.contains("https://example.test/hooks/ada"), "{text}");
+
+    // Keeping is the user's choice: a bridge caller cannot make it.
+    let response = kronn::api::workflows::export_workflow_within(
+        axum::extract::State(state.clone()),
+        axum::extract::Path("workflow-portable".to_string()),
+        Some(axum::Extension(kronn::core::bridge_token::BridgeCaller {
+            token_id: "t".into(),
+            project: None,
+            own_discussions: vec![],
+            own_run: None,
+            agent: None,
+            room_agent_of: Vec::new(),
+            own_execution: None,
+            own_sessions: Vec::new(),
+            full_access: true,
+        })),
+        None,
+        axum::extract::Query(kronn::models::ExportQuery {
+            keep: entry(3),
+            ..Default::default()
+        }),
+        kronn::api::workflows::EXPORT_LIMITS,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        leaks(std::str::from_utf8(&body).unwrap(), &[]),
+        Vec::<String>::new()
+    );
+}
+
 // Snapshot complete persisted rows, including existing resources and the
 // capability latch, so rollback cannot pass by deleting/recreating old data.
 async fn workflow_import_database_snapshot(state: &AppState) -> Vec<(String, Vec<String>)> {
@@ -37607,7 +37796,7 @@ mod kt2206_pasted_ids {
             None,
             axum::extract::Query(kronn::models::ExportQuery {
                 exclude: FANNED.into(),
-                follow_cited: None,
+                ..Default::default()
             }),
             limits,
         )

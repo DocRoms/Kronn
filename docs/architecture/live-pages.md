@@ -195,7 +195,11 @@ A literal credential typed into an embedded Workflow, Quick Prompt, Quick API
 or Quick Exec (authorization header, secret query/body value, `--token`-style
 argument, `user:password@` in a URL) is replaced by a marker and listed in
 `redacted_fields`, never its value; the import preview shows that list. `{{…}}`
-references are kept.
+references are kept. A Notify step's URL and a Gate's notify URL are always
+replaced: a URL can be the credential itself. The export dialog lets the user
+keep a Notify URL, one `<workflow id>.steps.<index>.notify_config.url` entry
+(`on_failure` for a rollback step) of the `keep` query each; the server refuses any other entry, a bridge caller
+cannot keep one, and a kept URL the free-text readers mask stays masked.
 [src: file: backend/src/core/export_secrets.rs:27-28#REDACTED]
 Every string of those definitions is read: each is exported as JSON and walked
 with a rule table that says how a field is read (header map, argv, shell line,

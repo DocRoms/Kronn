@@ -10300,7 +10300,17 @@ kind: string, resource_id: string, name: string,
 /**
  * Dotted location, e.g. `api_headers.Authorization` or `args.3`.
  */
-field: string, };
+field: string,
+/**
+ * A Notify step's URL only: the entry of the export's `keep` list that
+ * writes it as typed ([`redact_workflow_keeping`]).
+ */
+keep?: string,
+/**
+ * A Notify step's URL only: why it cannot be kept. `secret`: it holds a
+ * credential the export reads in free text.
+ */
+keep_refused?: string, };
 
 /**
  * `POST /api/workflows/reenable` body: one id or many.

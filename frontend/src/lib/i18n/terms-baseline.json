@@ -28,7 +28,7 @@
         "planning": 13
       },
       "workflow": {
-        "automations?": 14
+        "automations?": 13
       },
       "worktree": {
         "workspaces?": 24
@@ -85,7 +85,7 @@
         "jetons?": 61
       },
       "workflow": {
-        "automatisations?": 13
+        "automatisations?": 12
       },
       "worktree": {
         "espaces? de travail": 8
@@ -132,7 +132,7 @@
         "planificaci(?:ón|ones)": 15
       },
       "workflow": {
-        "automatizaci(?:ón|ones)": 14,
+        "automatizaci(?:ón|ones)": 13,
         "flujos? de trabajo": 1
       },
       "worktree": {
@@ -258,7 +258,6 @@
       "git.terminalHistorical": ["44aace86","term:worktree:workspaces?"],
       "git.terminalWorkspaceUnavailable": ["6f3e60af","term:worktree:workspaces?"],
       "git.workspaceSelector": ["27419f56","term:worktree:workspaces?"],
-      "imp.redactedHint": ["5ae7d133","term:workflow:automations?"],
       "laneWarm.commandPlaceholder": ["00947122","term:worktree:workspaces?"],
       "laneWarm.rootsHelp": ["21078e5f","term:worktree:workspaces?"],
       "linkedRepos.addLink": ["d13c4ddc","term:repository:repos?"],
@@ -657,7 +656,6 @@
       "github.notice.body": ["f28e34da","term:token:jetons?"],
       "github.state.connected_stored_token": ["68e5558b","term:token:jetons?"],
       "github.turnOffNote": ["0a1b0816","term:run:lancements?","term:token:jetons?"],
-      "imp.redactedHint": ["d9b72f7c","term:workflow:automatisations?"],
       "mcp.access.hybridNote": ["49bfae43","term:plugin:MCPs?"],
       "mcp.addMerged": ["1c2306ed","term:settings:configurations?"],
       "mcp.authFailure.short": ["7e59e56f","term:token:jetons?"],
@@ -1129,7 +1127,6 @@
       "git.terminalWorkspaceUnavailable": ["73724b82","term:worktree:espacios? de trabajo"],
       "git.workspaceSelector": ["230b7775","term:worktree:espacios? de trabajo"],
       "github.turnOffNote": ["da4ceccd","term:run:lanzamientos?"],
-      "imp.redactedHint": ["c54b2d7d","term:workflow:automatizaci(?:ón|ones)"],
       "linkedRepos.addLink": ["49c5449b","term:repository:repos?"],
       "linkedRepos.confirmRemove": ["b19830c9","term:repository:repos?"],
       "linkedRepos.descriptionPlaceholder": ["40aabc48","term:repository:repos?"],

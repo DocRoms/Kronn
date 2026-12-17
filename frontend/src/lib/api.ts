@@ -3061,6 +3061,16 @@ export const planning = {
 
 // ─── Workflows ─────────────────────────────────────────────────────────────
 
+/** The query of an export: the cited objects it leaves out (KT-2206), the
+ *  notify URLs it writes as typed (KT-2329). */
+function exportQuery(exclude: string[], keep: string[]): string {
+  const query = new URLSearchParams();
+  if (exclude.length > 0) query.set('exclude', exclude.join(','));
+  if (keep.length > 0) query.set('keep', keep.join(','));
+  const text = query.toString();
+  return text ? `?${text}` : '';
+}
+
 export const workflows = {
   list: () => api<WorkflowSummary[]>('GET', '/workflows'),
   get: (id: string) => api<Workflow>('GET', `/workflows/${id}`),
@@ -3259,10 +3269,10 @@ export const workflows = {
    *  Triggers a browser file download via Content-Disposition. Different
    *  contract from the regular `api()` helper (binary-style response,
    *  not the {success, data} envelope), so we bypass it. */
-  exportWorkflow: async (id: string, exclude: string[] = []): Promise<{ filename: string; blob: Blob }> => {
+  exportWorkflow: async (id: string, exclude: string[] = [], keep: string[] = []): Promise<{ filename: string; blob: Blob }> => {
     // KT-2206 — `exclude`: the objects the steps cite that the file leaves out.
-    const query = exclude.length > 0 ? `?exclude=${encodeURIComponent(exclude.join(','))}` : '';
-    const r = await fetch(`/api/workflows/${id}/export${query}`, { credentials: 'same-origin' });
+    // KT-2329 — `keep`: the notify URLs the user chose to write as typed.
+    const r = await fetch(`/api/workflows/${id}/export${exportQuery(exclude, keep)}`, { credentials: 'same-origin' });
     if (!r.ok) throw new Error(`Export failed (${r.status})`);
     const filename = dispositionFilename(r.headers.get('content-disposition'), `workflow-${id}.kronn-workflow.json`);
     return { filename, blob: await r.blob() };
@@ -3436,8 +3446,8 @@ export const executionVariables = {
 
 export const pages = {
   /** KT-2206 — `exclude`: the objects the steps cite that the file leaves out. */
-  exportArtifact: (id: string, exclude: string[] = []) => api<ArtifactBundle>('GET',
-    `/pages/${encodeURIComponent(id)}/export${exclude.length > 0 ? `?exclude=${encodeURIComponent(exclude.join(','))}` : ''}`),
+  exportArtifact: (id: string, exclude: string[] = [], keep: string[] = []) => api<ArtifactBundle>('GET',
+    `/pages/${encodeURIComponent(id)}/export${exportQuery(exclude, keep)}`),
   previewImport: (request: ArtifactImportRequest) => api<ArtifactImportPreview>('POST', '/pages/import/preview', request),
   importArtifact: (request: ArtifactImportRequest) => api<ArtifactImportResult>('POST', '/pages/import', request),
   capability: () => api<LivePagesCapability>('GET', '/pages/capability'),
