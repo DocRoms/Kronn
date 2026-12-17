@@ -3687,12 +3687,32 @@ pub fn list_peer_message_authors(
     discussion_id: &str,
 ) -> Result<std::collections::HashMap<String, String>> {
     // KT-2369 — the name this side stored when it took the message in (a relayed
-    // author it does not know is marked so), never the one the frame claimed.
+    // author is marked so), never the one the frame claimed.
     let mut stmt = conn.prepare(
         "SELECT m.id, COALESCE(NULLIF(m.author_pseudo, ''), c.pseudo, '?') FROM messages m
          LEFT JOIN contacts c ON c.id = m.origin_contact_id
          WHERE m.discussion_id = ?1 AND m.origin_contact_id IS NOT NULL
            AND m.origin_contact_id != 'unknown-origin'",
+    )?;
+    let rows = stmt.query_map(params![discussion_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// KT-2369 — the messages of `discussion_id` its host relayed for another
+/// member, with the host's name: stored under a name other than the host's own
+/// (`relayed_author` never gives it).
+pub fn list_relayed_messages(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.id, c.pseudo FROM messages m
+         JOIN discussions d ON d.id = m.discussion_id
+         JOIN contacts c ON c.id = m.origin_contact_id
+         WHERE m.discussion_id = ?1 AND d.shared_host_contact_id = m.origin_contact_id
+           AND COALESCE(m.author_pseudo, '') != c.pseudo",
     )?;
     let rows = stmt.query_map(params![discussion_id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

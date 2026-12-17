@@ -27,7 +27,7 @@ invite tokens (`backend/src/api/disc_invite.rs:9-10`, SHA-256, shown once).
 - The clear value is still needed: it is returned to the UI by `list_contacts`,
   re-sent as `from_invite_code` by the outbound client, and used as the host
   identity of file announcements.
-  [src: file: backend/src/core/ws_client.rs:174] [src: file: backend/src/api/federation.rs:615]
+  [src: file: backend/src/core/ws_client.rs:174] [src: file: backend/src/api/federation.rs:617]
 
 ## The fix (KT-1650)
 

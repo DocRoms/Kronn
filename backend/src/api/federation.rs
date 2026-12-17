@@ -95,6 +95,7 @@ pub async fn federate_message(state: &AppState, disc_id: &str, msg: &DiscussionM
             .collect(),
         targets,
         reply_to_message_id: msg.reply_to_message_id.clone(),
+        relayed_author_code: None,
     });
 
     // F8 — also announce any files pinned to this message so the peer can fetch
@@ -486,8 +487,8 @@ pub async fn respond_to_sync_request(state: &AppState, shared_id: &str, since_ti
         .filter(|m| m.timestamp.timestamp_millis() > since_timestamp)
     {
         let (message_id, did) = (m.id.clone(), disc_id.clone());
-        // KT-2369 — a message a contact delivered goes out under that contact's
-        // code, as when it was relayed live: the receiver names it from there.
+        // KT-2369 — a message a contact delivered goes out marked as relayed,
+        // with that contact's code, as when it was relayed live.
         let (targets, author_code) = state
             .db
             .with_conn(move |conn| {
@@ -515,7 +516,7 @@ pub async fn respond_to_sync_request(state: &AppState, shared_id: &str, since_ti
             message_id: m.id.clone(),
             from_pseudo,
             from_avatar_email,
-            from_invite_code: author_code.unwrap_or_else(|| our_invite_code.clone()),
+            from_invite_code: our_invite_code.clone(),
             content: m.content.clone(),
             timestamp: m.timestamp.timestamp_millis(),
             role: m.role.clone(),
@@ -527,6 +528,7 @@ pub async fn respond_to_sync_request(state: &AppState, shared_id: &str, since_ti
                 .collect(),
             targets,
             reply_to_message_id: m.reply_to_message_id.clone(),
+            relayed_author_code: author_code,
         });
         // Re-announce attachments too, so a catching-up peer also recovers files.
         emit_attachments(state, shared_id, &m.id, &our_invite_code).await;

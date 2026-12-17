@@ -195,6 +195,12 @@ pub enum WsMessage {
         /// compatibility with peers older than migration 095.
         #[serde(default)]
         reply_to_message_id: Option<String>,
+        /// KT-2369 — set by a host on a message it relays for another member:
+        /// that author's code as the host stores it (empty once deleted).
+        /// Absent, the message is the sender's own, whatever code it carries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        relayed_author_code: Option<String>,
     },
     /// Atomic edit/resend event for a shared discussion. This is distinct from
     /// `ChatMessage`: it updates an existing User projection and tombstones
@@ -584,6 +590,7 @@ mod tests {
             target_agents: vec![],
             targets: vec![],
             reply_to_message_id: None,
+            relayed_author_code: None,
         }
     }
 

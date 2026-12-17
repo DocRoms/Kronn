@@ -30,7 +30,7 @@ Each is an `IconButton` named by its label. Under the first breakpoint
 it and focus returns to the trigger, Delete last). The page decides once with
 `useIsMobile(BREAKPOINTS.sm)` and provides `MessageCompactContext`; a message
 does not listen to the viewport itself.
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:324]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:325]`
 `[src: file: frontend/src/components/messageKinds.ts:55]`
 
 ## Fold
@@ -40,7 +40,7 @@ one shared `ResizeObserver`) folds behind a « Show more » button with
 `aria-expanded`. `[src: file: frontend/src/components/messageKinds.ts:46]`
 The unfolded ids live in `MessageFoldContext`, a `Set` the page renews per open
 discussion: kept while the thread stays open, never stored.
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:336]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:337]`
 A streaming reply has no fold; a message being edited, an orchestrator notice
 or one carrying a `kronn-question` / `kronn-plan-action` / `kronn-important`
 fence never folds; a search hit or an anchor jump (`isSearchCurrent`)

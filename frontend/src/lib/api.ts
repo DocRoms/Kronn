@@ -2315,6 +2315,7 @@ export const discussions = {
     | 'message_targets'
     | 'partial_response'
     | 'peer_messages'
+    | 'relayed_by'
     | 'undelivered'
     | 'not_stored'
     | 'unknown_refusal'

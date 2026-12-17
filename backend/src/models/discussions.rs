@@ -152,6 +152,10 @@ pub struct DiscussionDetail {
     /// id, with the author's pseudo: only that author edits them.
     #[serde(default)]
     pub peer_messages: HashMap<String, String>,
+    /// KT-2369 — among `peer_messages`, those the host relayed for another
+    /// member, by id, with the host's name: their author is the host's word.
+    #[serde(default)]
+    pub relayed_by: HashMap<String, String>,
     /// KT-2369 — the members each message did not reach, by message id (an
     /// empty pseudo is a deleted contact).
     #[serde(default)]

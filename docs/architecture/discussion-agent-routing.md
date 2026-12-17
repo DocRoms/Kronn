@@ -14,7 +14,7 @@ responders may all be Codex without being interchangeable:
 `message_targets` preserves those identities in textual order.
 `messages.target_agent` and `target_agents` remain compatibility projections
 for older clients and peers.
-[src: file: backend/src/models/discussions.rs:810-836#MessageTargetKind]
+[src: file: backend/src/models/discussions.rs:814-840#MessageTargetKind]
 [src: file: backend/src/db/sql/099_typed_message_targets.sql:1-37#message_targets]
 
 The composer parses prose once and submits the typed target list. The backend
@@ -123,12 +123,12 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
 [src: file: backend/src/db/discussions.rs:1662-1682#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1225-1399#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:3960-3962#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:3980-3982#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1338-1346#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:4212-4474#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:4232-4494#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
-[src: file: backend/src/api/federation.rs:331-376#federate_message_revision]
-[src: file: backend/src/api/ws.rs:1803-1811#resolved_targets]
+[src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
+[src: file: backend/src/api/ws.rs:1813-1821#resolved_targets]
 [src: file: backend/src/api/ws.rs:1406#target_agent]
 
 New-discussion aliases follow the same independent fan-out contract. Creation
@@ -164,9 +164,9 @@ mention that launched nobody is annotated with its reason (already scheduled
 on the root turn, or no marker), computed from `message_targets`.
 [src: file: frontend/src/lib/agentDelegation.ts:62-149#detectDelegation]
 [src: file: backend/src/db/discussions.rs:2095-2139#native_agents_scheduled_for_root_turn]
-[src: file: backend/src/api/discussions/crud.rs:720-732#initial_participants]
+[src: file: backend/src/api/discussions/crud.rs:722-734#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
-[src: file: backend/src/api/discussions/crud.rs:1247-1251#attach_discussion_participants]
+[src: file: backend/src/api/discussions/crud.rs:1249-1253#attach_discussion_participants]
 [src: file: backend/src/api/discussions/streaming.rs:2920-3032#independent_sibling_notice]
 [src: file: backend/src/api/discussions/streaming.rs:2820-2875#discussion_at_dispatch_trigger]
 [src: file: backend/src/api/discussions/streaming.rs:2878-2913#thread_under_trigger]
@@ -272,7 +272,7 @@ the model its tier maps to.
 - **Where it is stored.** `discussions.model`, nullable. It is set at creation by
   `CreateDiscussionRequest.model`, or inherited from the Quick Prompt that launched
   the discussion, where an explicit request model wins.
-  [src: file: backend/src/models/discussions.rs:241] [src: file: backend/src/api/discussions/crud.rs:446] [src: file: backend/src/api/discussions/crud.rs:468]
+  [src: file: backend/src/models/discussions.rs:245] [src: file: backend/src/api/discussions/crud.rs:448] [src: file: backend/src/api/discussions/crud.rs:470]
 - **Run time.** It wins over the tier. Two cases drop it: a per-message tier override
   drops it for that turn, and a fallback pin replaces it with the link's own model.
   The choice is `turn_exact_model`, called once per turn.
@@ -282,12 +282,12 @@ the model its tier maps to.
 - **Update field, three states** (as `connection_id`): absent keeps the stored model,
   `null` clears it so the tier applies again, a string sets it. The field is applied
   last in the update transaction, so a model sent with an agent change wins over that
-  change's clear. [src: file: backend/src/models/discussions.rs:703] [src: file: backend/src/api/discussions/crud.rs:919] [src: file: backend/src/api/discussions/crud.rs:1069]
+  change's clear. [src: file: backend/src/models/discussions.rs:707] [src: file: backend/src/api/discussions/crud.rs:921] [src: file: backend/src/api/discussions/crud.rs:1071]
 - **Clearing rules**, enforced by the server when no model is sent: a change of agent
   clears it, a change of connection clears it, and a `tier` in the request clears it
   even when the tier is the same one. The first two are SQL `CASE` expressions that
   fire only on a real change.
-  [src: file: backend/src/db/discussions.rs:1209] [src: file: backend/src/db/discussions.rs:1241] [src: file: backend/src/api/discussions/crud.rs:1077]
+  [src: file: backend/src/db/discussions.rs:1209] [src: file: backend/src/db/discussions.rs:1241] [src: file: backend/src/api/discussions/crud.rs:1079]
 - **Validation** (`normalize_exact_model`): trimmed, not empty, one line of at most
   256 characters (`MAX_MODEL_ID_CHARS`), and not starting with `-`, because the CLI
   would read a leading dash as an option. Inner spaces are kept: each id is one argv
@@ -330,7 +330,7 @@ the model its tier maps to.
   New-discussion `@alias` routing is persisted on the initial user message
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
-  [src: file: backend/src/api/discussions/crud.rs:838-885#replace_message_targets]
+  [src: file: backend/src/api/discussions/crud.rs:840-887#replace_message_targets]
   [src: file: backend/src/api/discussions/runtime.rs:1097-1116#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.

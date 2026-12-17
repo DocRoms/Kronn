@@ -10177,6 +10177,7 @@ const zh: TranslationDict = {
   "disc.authorKindHumanTitle": "人类消息，在 Kronn 中输入",
   "disc.routingSharedTitle": "此消息将发送给共享此讨论的联系人",
   "disc.authorKindPeerTitle": "由 {0} 在其 Kronn 上撰写",
+  "disc.authorKindRelayedTitle": "由 {0} 转发：此 Kronn 无法核实作者",
   "disc.authorKindPeer": "联系人",
   "disc.cliSessionTitle": "CLI 进程 {0}-cli{1}",
   "disc.federatedReplyTitle": "来自对等方 {0} 的联合回复",

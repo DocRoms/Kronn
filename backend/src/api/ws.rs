@@ -1700,21 +1700,23 @@ pub(crate) fn sqlite_code(error: &anyhow::Error) -> Option<rusqlite::ErrorCode> 
         .and_then(rusqlite::Error::sqlite_error_code)
 }
 
-/// KT-2369 — the name a message `origin` delivered is shown under. The host of
-/// a copy relays the other members' messages under their own code: one of this
-/// side's contacts is named as stored here, anyone else by the host's word,
-/// marked as relayed. A member of a room hosted here speaks only for itself.
+/// KT-2369 — the name a message `origin` delivered is shown under: its own name
+/// for its own messages. What the host of a copy relays for another member is
+/// always marked as relayed, under this side's name for that author when it is
+/// a contact, else under the host's word. A member of a room hosted here
+/// speaks only for itself.
 fn relayed_author_name(
     conn: &rusqlite::Connection,
     shared_discussion_id: &str,
     origin: &str,
     (origin_code, origin_pseudo): (&str, &str),
-    (claimed_code, claimed_pseudo): (&str, &str),
+    relayed: Option<(&str, &str)>,
     ui_language: &str,
 ) -> anyhow::Result<String> {
-    if claimed_code == origin_code {
+    let Some((claimed_code, claimed_pseudo)) = relayed.filter(|(code, _)| *code != origin_code)
+    else {
         return Ok(origin_pseudo.to_owned());
-    }
+    };
     let host =
         match crate::db::discussions::find_discussion_by_shared_id(conn, shared_discussion_id)? {
             Some(disc) => crate::db::discussions::shared_host(conn, &disc)?,
@@ -1728,7 +1730,7 @@ fn relayed_author_name(
         code => crate::db::contacts::find_contact_by_invite_code(conn, code)?,
     };
     // A request or a refused entry came from someone else's code: not a contact.
-    Ok(match known {
+    let author = match known {
         Some(author)
             if !matches!(
                 author.status.as_str(),
@@ -1737,8 +1739,14 @@ fn relayed_author_name(
         {
             author.pseudo
         }
-        _ => crate::db::discussions::relayed_author(ui_language, claimed_pseudo, origin_pseudo),
-    })
+        _ => claimed_pseudo.to_owned(),
+    };
+    // Codes are public: the host may name any of our contacts, so never unmarked.
+    Ok(crate::db::discussions::relayed_author(
+        ui_language,
+        &author,
+        origin_pseudo,
+    ))
 }
 
 /// KT-2369 — the chat frame re-broadcast for a peer's message, built from the
@@ -1767,6 +1775,7 @@ fn stored_chat_frame(
         target_agents: vec![],
         targets,
         reply_to_message_id: stored.reply_to_message_id,
+        relayed_author_code: Some(from_invite_code.to_owned()),
     }))
 }
 
@@ -1790,7 +1799,6 @@ async fn ingest_authorized(
             message_id,
             from_pseudo,
             from_avatar_email,
-            from_invite_code,
             content,
             timestamp,
             role,
@@ -1799,6 +1807,8 @@ async fn ingest_authorized(
             target_agents,
             targets,
             reply_to_message_id,
+            relayed_author_code,
+            ..
         } => {
             let resolved_targets = if targets.is_empty() {
                 target_agents
@@ -1821,7 +1831,9 @@ async fn ingest_authorized(
                 resolved_targets,
                 reply_to_message_id.clone(),
             );
-            let claimed = (from_invite_code.clone(), from_pseudo.clone());
+            let relayed = relayed_author_code
+                .clone()
+                .map(|code| (code, from_pseudo.clone()));
             let ui_language = state.config.read().await.ui_language.clone();
             let PeerAuth::ContactId(sender) = &peer;
             let sender = sender.clone();
@@ -1850,7 +1862,9 @@ async fn ingest_authorized(
                         &sid,
                         origin,
                         (&code, &pseudo),
-                        (&claimed.0, &claimed.1),
+                        relayed
+                            .as_ref()
+                            .map(|(code, name)| (code.as_str(), name.as_str())),
                         &ui_language,
                     )?;
                     // KT-2409 — only the write is answered as not stored: an
@@ -2332,6 +2346,7 @@ mod handshake_tests {
             target_agents: vec![],
             targets: vec![],
             reply_to_message_id: None,
+            relayed_author_code: None,
         };
         assert_eq!(classify_pre_presence(&m), PrePresenceAction::Drop);
     }
@@ -4011,6 +4026,7 @@ mod origin_and_admission_tests {
             target_agents: vec![],
             targets: vec![],
             reply_to_message_id: None,
+            relayed_author_code: None,
         };
         let busy = hold_db(&state, 600).await;
         let ingest = {

@@ -315,12 +315,15 @@ variant, the contact id, so no public-code path remains.
   room's title show the pseudo stored for the admitted contact, never the one a
   frame carries; a received title is capped and stripped of control
   characters, and a peer cannot pass a message as a system message or as the
-  local agent's. The host of a received room relays the other members'
-  messages under each author's code: an author that is one of this side's
-  contacts shows under the name stored here, anyone else under the host's word
-  marked as relayed (« Alice (via Hugo) »). A member of a room hosted here
-  speaks only for itself. A contact named « Orchestrateur » is never shown as
-  this side's orchestrator.
+  local agent's. The host of a received room marks a message it relays for
+  another member with that author's code (`relayed_author_code`); a message
+  without it is the host's own, under the name stored for the host even after
+  it renamed itself or moved. A relayed message is always marked as relayed,
+  since invite codes are public: « Alice (via Hugo) », under the name stored
+  here when the author is one of this side's contacts, else under the host's
+  word, and its tooltip names the host that relayed it. A member of a room
+  hosted here speaks only for itself. A contact named « Orchestrateur » is
+  never shown as this side's orchestrator.
 
 ### Old contacts, imports
 

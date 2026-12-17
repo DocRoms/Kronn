@@ -78,6 +78,23 @@ describe('a shared discussion (KT-2371)', () => {
     expect(screen.queryByTestId('message-routing-receipt')).toBeNull();
   });
 
+  // Review round 2 (R2-1) — what a host relays is its word: the tooltip says
+  // who relayed it, never « written by » the author it names.
+  it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
+    'says a relayed message is the host\'s word, not its author\'s (%s)',
+    language => {
+      const dict = LOCALES[language] as Record<string, string>;
+      const { container } = render(
+        <I18nProvider>
+          <MessageBubble {...props(language)} msg={message({ author_pseudo: 'Alice (via Hugo)' })} fromPeer="Alice (via Hugo)" relayedBy="Hugo" />
+        </I18nProvider>,
+      );
+      const kind = container.querySelector('.disc-msg-author-kind') as HTMLElement;
+      expect(kind.title).toBe(interpolate(dict['disc.authorKindRelayedTitle'] ?? '', ['Hugo']));
+      expect(kind.title).not.toContain(interpolate(dict['disc.authorKindPeerTitle'], ['Alice (via Hugo)']));
+    },
+  );
+
   it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
     'sends a message naming no agent to the contacts, not to nobody (%s)',
     language => {

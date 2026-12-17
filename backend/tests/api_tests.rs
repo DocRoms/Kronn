@@ -18816,6 +18816,7 @@ fn chat_frame(shared_id: &str, message_id: &str, code: &str) -> WsMessage {
         targets: vec![],
         target_agents: vec![],
         reply_to_message_id: None,
+        relayed_author_code: None,
     }
 }
 
@@ -18890,6 +18891,7 @@ async fn ws_rejects_non_presence_first_message() {
         targets: vec![],
         target_agents: vec![],
         reply_to_message_id: None,
+        relayed_author_code: None,
     };
     sender
         .send(tokio_tungstenite::tungstenite::Message::Text(
@@ -19307,6 +19309,7 @@ async fn ws_chat_message_inserts_into_shared_discussion() {
             kronn::models::AgentType::ClaudeCode,
         ],
         reply_to_message_id: None,
+        relayed_author_code: None,
     };
     sender
         .send(tokio_tungstenite::tungstenite::Message::Text(
@@ -19990,6 +19993,7 @@ async fn ws_chat_message_idempotent() {
         targets: vec![],
         target_agents: vec![],
         reply_to_message_id: None,
+        relayed_author_code: None,
     };
 
     // Send twice

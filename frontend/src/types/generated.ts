@@ -4548,6 +4548,11 @@ default_targets: Array<MessageTarget>,
  */
 peer_messages: { [key in string]: string },
 /**
+ * KT-2369 — among `peer_messages`, those the host relayed for another
+ * member, by id, with the host's name: their author is the host's word.
+ */
+relayed_by: { [key in string]: string },
+/**
  * KT-2369 — the members each message did not reach, by message id (an
  * empty pseudo is a deleted contact).
  */
@@ -16022,7 +16027,13 @@ targets: Array<MessageTarget>,
  * Durable link to the message this one replies to. Optional for wire
  * compatibility with peers older than migration 095.
  */
-reply_to_message_id: string | null, } | { "type": "message_revised", shared_discussion_id: string, event_id: string, target_message_id: string, previous_content_hash: string, expected_revision: string, revision: string, content: string, target_agent: AgentType | null, target_agents: Array<AgentType>, targets: Array<MessageTarget>, idempotency_key: string, from_pseudo: string, from_invite_code: string, } | { "type": "discussion_invite", shared_discussion_id: string, title: string, from_pseudo: string, from_invite_code: string, } | { "type": "disc_sync_request", shared_discussion_id: string,
+reply_to_message_id: string | null,
+/**
+ * KT-2369 — set by a host on a message it relays for another member:
+ * that author's code as the host stores it (empty once deleted).
+ * Absent, the message is the sender's own, whatever code it carries.
+ */
+relayed_author_code?: string, } | { "type": "message_revised", shared_discussion_id: string, event_id: string, target_message_id: string, previous_content_hash: string, expected_revision: string, revision: string, content: string, target_agent: AgentType | null, target_agents: Array<AgentType>, targets: Array<MessageTarget>, idempotency_key: string, from_pseudo: string, from_invite_code: string, } | { "type": "discussion_invite", shared_discussion_id: string, title: string, from_pseudo: string, from_invite_code: string, } | { "type": "disc_sync_request", shared_discussion_id: string,
 /**
  * Unix-millis of the newest message the requester already has for this
  * shared disc (0 if none). The responder sends everything strictly

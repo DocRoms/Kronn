@@ -330,9 +330,9 @@ requested field is written: an explicit clear is refused for Custom.
 Resending the same agent no longer clears an existing connection or invalidates
 the summary cache. A lightweight agent lookup avoids loading the transcript
 merely to compare targets.
-[src: file: backend/src/models/discussions.rs:647-656#connection_id]
-[src: file: backend/src/api/discussions/crud.rs:1144-1174#validate_connection_target]
-[src: file: backend/src/api/discussions/crud.rs:1210-1234#invalidate_summary_cache]
+[src: file: backend/src/models/discussions.rs:651-660#connection_id]
+[src: file: backend/src/api/discussions/crud.rs:1146-1176#validate_connection_target]
+[src: file: backend/src/api/discussions/crud.rs:1212-1236#invalidate_summary_cache]
 [src: file: backend/src/db/discussions.rs:1391-1400#get_discussion_agent]
 
 Seven isolated Router/SQLite regressions cover changed and unchanged targets,

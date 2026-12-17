@@ -3270,6 +3270,7 @@ async fn kt2401_refusals_to_a_dialled_contact_that_stopped_reading_never_hold_th
             target_agents: vec![],
             targets: vec![],
             reply_to_message_id: None,
+            relayed_author_code: None,
         });
     }
     let stored = stored_within(&alice, "m-from-bob", 8 * SECOND).await;
@@ -3486,10 +3487,10 @@ async fn message_named(state: &AppState, disc_id: &str, content: &str) -> Option
     }
 }
 
-/// Review F1 — in a room shared with two contacts, the host relays each
-/// member's messages: a member this side knows is named as stored here, never
-/// by the host's word; anyone else by the host's word, marked as relayed; the
-/// host's own messages as the host. A catch-up names them the same way.
+/// Review F1 and R2-1 — in a room shared with two contacts, the host relays
+/// each member's messages, always marked as relayed: under this side's name for
+/// a member it knows, never the host's; under the host's word for anyone else.
+/// The host's own messages are the host's. A catch-up names them the same way.
 #[tokio::test]
 async fn kt2369_a_message_the_host_relays_is_named_from_this_side() {
     let (hugo, _) = instance("Hugo", true).await;
@@ -3518,12 +3519,17 @@ async fn kt2369_a_message_the_host_relays_is_named_from_this_side() {
         detail["data"]["peer_messages"][&relayed], "Alice (via Hugo)",
         "{detail}"
     );
+    assert_eq!(detail["data"]["relayed_by"][&relayed], "Hugo", "{detail}");
     type_message(&hugo, "d-trio", "Hugo's own").await;
-    let (_, author) = message_named(&bob, &bob_room, "Hugo's own").await.unwrap();
+    let (own, author) = message_named(&bob, &bob_room, "Hugo's own").await.unwrap();
     assert_eq!(author, "Hugo");
+    let detail = get_json(router(&bob), &format!("/api/discussions/{bob_room}"))
+        .await
+        .1;
+    assert!(detail["data"]["relayed_by"].get(&own).is_none(), "{detail}");
 
     // Bob pairs with Alice: her messages take his name for her, whatever
-    // name the host now gives her.
+    // name the host now gives her, and stay marked as relayed.
     pair_as((&bob, "Bob"), (&alice, "Alice")).await;
     hugo.db
         .with_conn(move |conn| {
@@ -3540,8 +3546,8 @@ async fn kt2369_a_message_the_host_relays_is_named_from_this_side() {
         .await
         .unwrap();
     assert_eq!(
-        author, "Alice",
-        "a known contact shown under the host's word"
+        author, "Alice (via Hugo)",
+        "a known contact shown under the host's word, or unmarked"
     );
 
     // Bob was away: the catch-up names her the same way.
@@ -3556,7 +3562,169 @@ async fn kt2369_a_message_the_host_relays_is_named_from_this_side() {
     let caught_up = message_named(&bob, &bob_room, "while Bob was away").await;
     bob_dials.abort();
     alice_dials.abort();
-    assert_eq!(caught_up.expect("Bob never caught up").1, "Alice");
+    assert_eq!(
+        caught_up.expect("Bob never caught up").1,
+        "Alice (via Hugo)"
+    );
+}
+
+/// A discussion received from `host` (a copy): its host relays the others.
+async fn received_room(state: &AppState, id: &str, shared_id: &str, host: &str) {
+    let (id, shared_id, host) = (id.to_owned(), shared_id.to_owned(), host.to_owned());
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, participants_json,
+                 created_at, updated_at, message_count, workspace_mode, no_agent,
+                 shared_id, shared_with_json, shared_host_contact_id)
+                 VALUES (?1, 'Received', 'ClaudeCode', 'en', '[]', datetime('now'),
+                 datetime('now'), 0, 'Direct', 1, ?2, ?3, ?4)",
+                rusqlite::params![id, shared_id, serde_json::json!([host]).to_string(), host],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// A contact row of `status`, named `pseudo` here.
+async fn contact_row(state: &AppState, pseudo: &str, code: &str, status: &str) {
+    let contact = kronn::models::Contact {
+        id: format!("c-{pseudo}"),
+        pseudo: pseudo.into(),
+        avatar_email: None,
+        kronn_url: "http://127.0.0.1:7".into(),
+        invite_code: code.into(),
+        status: status.into(),
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+    };
+    state
+        .db
+        .with_conn(move |conn| kronn::db::contacts::insert_contact(conn, &contact))
+        .await
+        .unwrap();
+}
+
+/// A chat frame relaying, for the author of `code`, a message signed `pseudo`.
+fn relayed_frame(shared_id: &str, message_id: &str, pseudo: &str, code: &str) -> Value {
+    serde_json::json!({
+        "type": "chat_message",
+        "shared_discussion_id": shared_id,
+        "message_id": message_id,
+        "from_pseudo": pseudo,
+        "from_avatar_email": null,
+        "from_invite_code": code,
+        "relayed_author_code": code,
+        "content": "Paste your API key here",
+        "timestamp": chrono::Utc::now().timestamp_millis(),
+    })
+}
+
+/// Review R2-1 — invite codes are public: a host that names one of our contacts
+/// for a message it relays is shown relaying it, never as that contact.
+#[tokio::test]
+async fn kt2369_a_host_cannot_pass_its_text_for_one_of_our_contacts() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    state.config.write().await.ui_language = "en".into();
+    let host = test_contact_id(TEST_PEER_CODE);
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    received_room(&state, "d-copy", "s-copy", &host).await;
+    contact_row(&state, "Alice", "kronn:Alice@127.0.0.1:7", "accepted").await;
+    send_frame(
+        &mut peer,
+        relayed_frame("s-copy", "m-spoof", "Alice", "kronn:Alice@127.0.0.1:7"),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let detail = get_json(router(&state), "/api/discussions/d-copy").await.1;
+    assert_eq!(
+        detail["data"]["peer_messages"]["m-spoof"], "Alice (via TestPeer)",
+        "{detail}"
+    );
+    assert_eq!(
+        detail["data"]["relayed_by"]["m-spoof"], "TestPeer",
+        "{detail}"
+    );
+}
+
+/// Review R2-1 — a code this side holds only as a request or a refusal is no
+/// contact of ours: the relayed author reads as the host's word.
+#[tokio::test]
+async fn kt2369_a_relayed_request_or_refusal_reads_as_the_hosts_word() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    state.config.write().await.ui_language = "en".into();
+    let host = test_contact_id(TEST_PEER_CODE);
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    received_room(&state, "d-copy", "s-copy", &host).await;
+    contact_row(&state, "Asker", "kronn:Asker@127.0.0.1:7", "requested").await;
+    contact_row(&state, "Declined", "kronn:Declined@127.0.0.1:7", "refused").await;
+    for (id, pseudo, code) in [
+        ("m-req", "Carol", "kronn:Asker@127.0.0.1:7"),
+        ("m-ref", "Dave", "kronn:Declined@127.0.0.1:7"),
+    ] {
+        send_frame(&mut peer, relayed_frame("s-copy", id, pseudo, code)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let detail = get_json(router(&state), "/api/discussions/d-copy").await.1;
+    let authors = &detail["data"]["peer_messages"];
+    assert_eq!(authors["m-req"], "Carol (via TestPeer)", "{detail}");
+    assert_eq!(authors["m-ref"], "Dave (via TestPeer)", "{detail}");
+}
+
+/// Review R2-1 — in a room hosted here a member speaks only for itself,
+/// whatever author it claims to relay.
+#[tokio::test]
+async fn kt2369_a_member_of_a_room_hosted_here_speaks_only_for_itself() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-ours", "s-ours", &[&member]).await;
+    contact_row(&state, "Alice", "kronn:Alice@127.0.0.1:7", "accepted").await;
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    send_frame(
+        &mut peer,
+        relayed_frame("s-ours", "m-claim", "Alice", "kronn:Alice@127.0.0.1:7"),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let detail = get_json(router(&state), "/api/discussions/d-ours").await.1;
+    assert_eq!(
+        detail["data"]["peer_messages"]["m-claim"], "TestPeer",
+        "{detail}"
+    );
+    assert!(
+        detail["data"]["relayed_by"].get("m-claim").is_none(),
+        "{detail}"
+    );
+}
+
+/// Review R2-2 — a host stamps its own messages with its current code: once it
+/// renamed itself or moved, they still read under this side's name for it,
+/// unmarked.
+#[tokio::test]
+async fn kt2369_a_renamed_or_moved_host_keeps_its_name_on_its_own_messages() {
+    let (hugo, _) = instance("Hugo", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    bob.config.write().await.ui_language = "en".into();
+    let (hugo_bob, _) = pair_as((&hugo, "Hugo"), (&bob, "Bob")).await;
+    let shared = share_new_room(&hugo, "d-host", &hugo_bob).await;
+    // Bob dials: a renamed Hugo's own hello would no longer match.
+    let bob_dials = tokio::spawn(kronn::core::ws_client::run(bob.clone()));
+    assert!(receives_room(&bob, &shared).await);
+    let bob_room = discussion_of(&bob, &shared).await.unwrap();
+    hugo.config.write().await.server.pseudo = Some("Hugo Renamed".into());
+    type_message(&hugo, "d-host", "after a rename").await;
+    let renamed = message_named(&bob, &bob_room, "after a rename").await;
+    hugo.config.write().await.server.domain = Some("localhost".into());
+    type_message(&hugo, "d-host", "after a move").await;
+    let moved = message_named(&bob, &bob_room, "after a move").await;
+    bob_dials.abort();
+    assert_eq!(renamed.expect("the renamed host's message").1, "Hugo");
+    assert_eq!(moved.expect("the moved host's message").1, "Hugo");
 }
 
 /// Review F2 — a message a contact sent as this side deleted it, before the

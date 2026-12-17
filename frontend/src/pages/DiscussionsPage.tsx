@@ -140,6 +140,7 @@ type LoadedDiscussion = Discussion
     | 'partial_response'
     | 'default_targets'
     | 'peer_messages'
+    | 'relayed_by'
     | 'undelivered'
     | 'not_stored'
     | 'unknown_refusal'
@@ -4276,6 +4277,7 @@ export function DiscussionsPage({
                 targets={activeDiscussion.message_targets?.[msg.id] ?? EMPTY_TARGETS}
                 inertMentions={inertMentionsFor(inertMentionsByMessage, msg.id)}
                 fromPeer={activeDiscussion.peer_messages?.[msg.id] ?? null}
+                relayedBy={activeDiscussion.relayed_by?.[msg.id] ?? null}
                 originUnknown={activeDiscussion.unknown_origin?.includes(msg.id) ?? false}
                 undeliveredTo={activeDiscussion.undelivered?.[msg.id] ?? EMPTY_NAMES}
                 notStoredBy={activeDiscussion.not_stored?.[msg.id] ?? EMPTY_NAMES}

@@ -369,9 +369,10 @@ export interface MessageBubbleProps {
   isDeleting?: boolean;
   /** Agents this reply names in prose without launching them, with why. */
   inertMentions?: InertMention[];
-  /** KT-2369 — the contact this message came from, in a shared discussion:
-   *  its author edits it, never this side. Null for a message written here. */
+  /** KT-2369 — the contact this message came from, in a shared discussion (its
+   *  author edits it, never this side), and the host that relayed it, if any. */
   fromPeer?: string | null;
+  relayedBy?: string | null;
   /** KT-2369 — a message of a shared discussion older than 0.15.4: who wrote
    *  it cannot be told, so it is not offered an edit. */
   originUnknown?: boolean;
@@ -408,7 +409,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   const { msg, workflowStep, isLastUser, isLastAgent, isEditing, isCopied, isTtsActive, ttsState: tts, isExpandedSummary,
     prevUserTs, defaultAgent, defaultAgentAlias, targetConnectionAliases = {}, summaryCache, language, sending, editingText, hasFullAccess, fullAccessMigrated = false,
     defaultTargets = [],
-    onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, customApiHelper = false, projectId, quotaResumed = false, noticeSettled = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], fromPeer = null, originUnknown = false, undeliveredTo = [], notStoredBy = [], unknownRefusalBy = [], sharedTo = [], undeliveredHint = null, t } = props;
+    onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, customApiHelper = false, projectId, quotaResumed = false, noticeSettled = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], fromPeer = null, relayedBy = null, originUnknown = false, undeliveredTo = [], notStoredBy = [], unknownRefusalBy = [], sharedTo = [], undeliveredHint = null, t } = props;
   // KT-2369 — another Kronn's message shows its fences as text and is never this
   // side's orchestrator, whatever it calls itself: no card acts on its behalf.
   const cardsDiscussionId = fromPeer || originUnknown ? undefined : discussionId;
@@ -823,7 +824,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                   </span>
                 ) : fromPeer ? (
                   // KT-2371 — written on the contact's Kronn, not here.
-                  <span className="disc-msg-author-kind" data-kind="peer" title={t('disc.authorKindPeerTitle', fromPeer)}>
+                  <span className="disc-msg-author-kind" data-kind="peer" title={relayedBy ? t('disc.authorKindRelayedTitle', relayedBy) : t('disc.authorKindPeerTitle', fromPeer)}>
                     · {t('disc.authorKindPeer')}
                   </span>
                 ) : (

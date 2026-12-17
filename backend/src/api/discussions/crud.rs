@@ -128,6 +128,7 @@ fn load_detail(
         vec![target]
     };
     let peer_messages = crate::db::discussions::list_peer_message_authors(conn, &id)?;
+    let relayed_by = crate::db::discussions::list_relayed_messages(conn, &id)?;
     let undelivered = crate::db::discussions::list_undelivered(conn, &id)?;
     let refused = |reason| crate::db::discussions::list_refused_for(conn, &id, reason);
     let not_stored = refused(crate::models::DeliveryRefusal::NotStored)?;
@@ -145,6 +146,7 @@ fn load_detail(
         partial_response,
         default_targets,
         peer_messages,
+        relayed_by,
         undelivered,
         not_stored,
         unknown_refusal,

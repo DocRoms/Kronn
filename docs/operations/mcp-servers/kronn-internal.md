@@ -1029,7 +1029,7 @@ catalogue does not pay for a long manual.
 `[src: file: backend/scripts/disc-introspection-mcp.py:4499-4515#MAX_DISC_APPEND_ATTACHMENTS] [src: file: backend/scripts/disc-introspection-mcp.py:53#MAX_DISC_APPEND_ATTACHMENTS]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4597-4663#_attach_files_to_appended_message]`
 `[src: file: frontend/src/components/MessageAttachments.tsx:114-299#AttachmentThumb]`
-`[src: file: frontend/src/components/DiscussionAssetsPanel.tsx:138-149#filteredFiles] [src: file: frontend/src/components/DiscussionAssetsPanel.tsx:259-275#disc-assets-filters] [src: file: frontend/src/pages/DiscussionsPage.tsx:5707-5719#assets]`
+`[src: file: frontend/src/components/DiscussionAssetsPanel.tsx:138-149#filteredFiles] [src: file: frontend/src/components/DiscussionAssetsPanel.tsx:259-275#disc-assets-filters] [src: file: frontend/src/pages/DiscussionsPage.tsx:5709-5721#assets]`
 
 Agent-library catalogs deliberately stay compact:
 `skills_list` / `profiles_list` / `directives_list` omit their potentially long
@@ -1281,7 +1281,7 @@ summaries, and `workflow_run_get` truncates step outputs. `task_list`,
 
 Every discussion message exposes the same `#xxxxxxxx` header pill as discussions
 and workflows; clicking it copies the full stable message UUID.
-[src: file: frontend/src/components/MessageBubble.tsx:589-598#copyMessageId] [src: file: frontend/src/components/MessageBubble.tsx:229-240#messageShortLabel]
+[src: file: frontend/src/components/MessageBubble.tsx:590-599#copyMessageId] [src: file: frontend/src/components/MessageBubble.tsx:229-240#messageShortLabel]
 `disc_get_message` accepts that UUID, the compact `MSG-xxxxxxxx` reference
 returned by the API, or the existing positive/negative `idx`. Pass `before`
 and/or `after` (0–10) to retrieve only the nearby messages needed for context:
@@ -1301,7 +1301,7 @@ pre-receipt failure. Calls that use only `idx` remain backward compatible.
 [src: file: backend/src/api/disc_introspection.rs:470-586#disc_get_message]
 [src: file: backend/src/api/disc_prompts.rs:357-385#reply_context]
 [src: file: backend/src/api/disc_portability.rs:618-627#reply_to_message_id]
-[src: file: backend/src/api/federation.rs:97-114#reply_to_message_id]
+[src: file: backend/src/api/federation.rs:97-115#reply_to_message_id]
 [src: file: frontend/src/lib/chat-reply-drafts.ts:14-79#saveReplyDraft]
 [src: file: backend/scripts/disc-introspection-mcp.py:4780-4797#call_disc_get_message]
 
@@ -1348,8 +1348,8 @@ Discussion creation currently persists an initial `User`/`main` message even
 when `initial_prompt` is empty and `no_agent` is true. An empty opening bubble
 therefore does not prove that a later workflow Agent step received an empty
 prompt; inspect the workflow input separately.
-[src: file: backend/src/api/discussions/crud.rs:688-711#initial_message]
-[src: file: backend/src/api/discussions/crud.rs:630-647]
+[src: file: backend/src/api/discussions/crud.rs:690-713#initial_message]
+[src: file: backend/src/api/discussions/crud.rs:632-649]
 
 ## Multi-agent collab — required protocol
 

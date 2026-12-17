@@ -253,7 +253,7 @@ The current spawn audit found these distinct Kronn-owned paths:
 | Debate pre-summary | Compresses the shared context before debate. [src: file: backend/src/api/discussions/orchestration.rs:629-725#ToolFreeSummary] |
 | Debate participants | Starts every participant/round independently. [src: file: backend/src/api/discussions/orchestration.rs:803-1020#start_agent_with_config] |
 | Debate final synthesis | Starts the primary synthesis agent. [src: file: backend/src/api/discussions/orchestration.rs:966-1123#synthesis_external_http] |
-| Automatic discussion summary | None any more: removed in 0.13.0, a summary only exists on demand. [src: file: backend/src/models/discussions.rs:547-571#SummaryStrategy] |
+| Automatic discussion summary | None any more: removed in 0.13.0, a summary only exists on demand. [src: file: backend/src/models/discussions.rs:551-575#SummaryStrategy] |
 | Explicit discussion summary | User-triggered summary path. [src: file: backend/src/api/disc_introspection.rs:732-931#generate_summary_on_demand] |
 | Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:465-749#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2212-2455#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4314-4406#execute_step] |
 | Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:327-380#audit_tier] [src: file: backend/src/api/audit/full.rs:1931-1945#start] |
@@ -280,7 +280,7 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 
 `DiscussionMessage` already persists the actual `agent_type`, `model_tier`, and
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
-Run Detail renders them. [src: file: backend/src/models/discussions.rs:356-404#DiscussionMessage]
+Run Detail renders them. [src: file: backend/src/models/discussions.rs:360-408#DiscussionMessage]
 [src: file: backend/src/models/workflows.rs:2688-2701#step_agent]
 [src: file: frontend/src/components/workflows/RunDetail.tsx:1225-1232#StepModelBadge]
 
