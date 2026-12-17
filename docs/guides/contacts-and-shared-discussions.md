@@ -312,8 +312,15 @@ side lost the pairing. Either side can fix it:
      Kronn asks for it.
   2. Give the code shown to that contact only.
   3. The contact pastes it in Contacts › **+**.
-- **From the other side:** generate a pairing code, in Settings or with your
-  own Re-pair. The side with the « re-pair » badge pastes it in Contacts › +.
+- **From the other side:** the side with the « re-pair » badge pastes your
+  code in Contacts › +. Which code depends on your own list:
+  - if it still lists that contact, even as a « request » left by its last
+    connection, click **Re-pair** (↻) on that entry and give that code. A
+    pairing code from Settings is refused while the entry exists: it pairs a
+    new contact only;
+  - if it does not list it, generate a pairing code in Settings › You ›
+    Identity. You can also remove the « request » with **×** first, then use
+    a Settings code.
 
 Both entries keep their place and their shared discussions. A re-pair closes
 at once the connections opened with the old pairing.
@@ -390,7 +397,7 @@ When adding a contact:
 | « This Kronn has no address to give: network exposure is blocked, or the declared TLS proxy has no public address. … » | Declare the proxy's public `https://` address, or turn the exposure off. |
 | « … is a plain kronn: address on the network: its messages could be read and forged there. … » | Between machines a `kronns:` code is needed: the other side declares a TLS proxy and gives you its new pairing code. To accept the risk on a LAN you trust, start Kronn with `KRONN_ALLOW_PLAIN_CONTACTS=1`. |
 | « No Kronn answers at … » | The other Kronn is stopped, its P2P connections are off, or it is on another machine without a declared proxy. The code stays valid for 7 days: retry once it answers. |
-| « The other Kronn refused the pairing: the code is expired or already used, or that Kronn already knows you. … » | Ask for a new code: Re-pair on its entry for you if it still lists you, otherwise a new pairing code. |
+| « The other Kronn refused the pairing: the code is expired or already used, or that Kronn already knows you. … » | Ask for a new code: Re-pair on its entry for you if it still lists you, even as a « request », otherwise a new pairing code. |
 | « You refused this contact. Delete it from your contacts, then paste its code again. » | Delete the refused entry, then paste the code again. |
 | « Both Kronn need 0.15.4 or later for contacts: update this Kronn to reconnect » | The other Kronn runs an older version. Update it, then it reconnects by itself. |
 | « The contact changed during the pairing. Ask for a new code and paste it again. » | Ask for a new code. |
