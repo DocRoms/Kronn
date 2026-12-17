@@ -376,6 +376,39 @@ describe('PagesPage', () => {
     expect(pagesApi.exportArtifact).toHaveBeenCalledTimes(2);
   });
 
+  // KT-2329 — a notify URL of the bundle kept from its row: the bundle is
+  // built again keeping it, the summary says so, and that file downloads.
+  it('builds the bundle again keeping a notify URL the user ticks, and downloads it (KT-2329)', async () => {
+    vi.mocked(triggerDownload).mockClear();
+    const place = 'wf-alert.steps.0.notify_config.url';
+    const entry = `${place}#0123456789abcdef`;
+    const masked = { kind: 'kronn.artifact', version: 1, redacted_fields: [
+      { kind: 'workflow_step', resource_id: 'wf-alert', name: 'Alerter › ping', field: 'notify_config.url', keep: entry, place },
+    ] };
+    const kept = { kind: 'kronn.artifact', version: 1, redacted_fields: [] };
+    vi.mocked(workflowsApi.get).mockResolvedValue({ steps: [{ notify_config: { url: 'https://example.test/hooks/ada' } }] } as never);
+    vi.mocked(pagesApi.exportArtifact).mockImplementation(async (_id, _excluded, keep = []) => (keep.length > 0 ? kept : masked) as never);
+    onTestFinished(() => {
+      vi.mocked(pagesApi.exportArtifact).mockReset();
+      vi.mocked(workflowsApi.get).mockImplementation(() => Promise.resolve({ steps: [] }) as never);
+    });
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    fireEvent.click(screen.getByText('pages.export'));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
+    const dialog = await screen.findByTestId('export-cited');
+    expect(dialog).toHaveTextContent('exp.keepUrls.dialogTitle:1');
+    expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
+    const name = 'exp.keepUrls.keepNamed:Alerter › ping';
+    await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name })); });
+    await waitFor(() => expect(pagesApi.exportArtifact).toHaveBeenLastCalledWith(page.id, [], [entry]));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name })).toBeChecked());
+    expect(screen.getByTestId('export-cited')).toHaveTextContent('exp.keepUrls.dialogTitleKept:1');
+    fireEvent.click(screen.getByTestId('export-cited-download'));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(await (vi.mocked(triggerDownload).mock.calls[0][1] as Blob).text()).toBe(JSON.stringify(kept));
+  });
+
   // KT-2329 — the steps changed meanwhile: the bundle stays masked and says so.
   it('keeps the bundle masked and says so when a ticked URL changed meanwhile (KT-2329)', async () => {
     vi.mocked(triggerDownload).mockClear();
