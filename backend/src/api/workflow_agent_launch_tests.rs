@@ -282,3 +282,31 @@ async fn a_quick_prompt_on_a_connection_is_left_to_its_connection() {
     .await;
     assert!(refused.is_none());
 }
+
+// KT-2451 (Claude 6) — a native step agent below the workflow's Accès complet
+// is refused before the run exists, in the interface's language.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_native_step_below_full_access_records_no_run_and_says_why() {
+    let state = state();
+    state.declare_installed(&[AgentType::GeminiCli]);
+    state.config.write().await.ui_language = "fr".into();
+    let _on = crate::core::config::test_native_enabled::set(&AgentType::GeminiCli, true);
+    let project = tempfile::TempDir::new().unwrap();
+    let workflow = saved_workflow(&state, project.path(), "GeminiCli").await;
+    let refused = create_manual_run(
+        &state,
+        &workflow.id,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    )
+    .await
+    .expect_err("refused below Full access");
+    assert!(
+        refused.contains("Gemini CLI") && refused.contains("Accès complet"),
+        "{refused}"
+    );
+    assert!(refused.contains("native_full_level_required"), "{refused}");
+    assert_eq!(count(&state, "workflow_runs").await, 0, "no run row");
+}

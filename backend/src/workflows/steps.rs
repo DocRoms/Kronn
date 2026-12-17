@@ -136,6 +136,19 @@ pub fn native_full_access_refusal_for(agent: &AgentType) -> Option<String> {
     .then(|| runner::native_full_access_refusal(agent))
 }
 
+/// KT-2451 — the refusal of a native step agent at the level `full` gives it,
+/// in the saved UI language; `None` when it may start.
+fn native_step_refusal(agent: &AgentType, full: bool, read_only: bool) -> Option<String> {
+    let access = crate::core::access_launch::native_step_access(agent, full);
+    let code = runner::native_launch_refusal(agent, access.as_ref(), read_only)?;
+    let language = crate::core::config::saved_ui_language();
+    let refusal = runner::native_refusal_in(code, agent, &language);
+    Some(format!(
+        "{}: {refusal}",
+        runner::NATIVE_FULL_ACCESS_REQUIRED
+    ))
+}
+
 /// The step fails once on that refusal (`native_full_access_required: …`, or a
 /// prompt over its model's limit): the same on every attempt, so never retried
 /// and never a quota wait; an ordinary failure otherwise, so `on_failure` still
@@ -363,20 +376,21 @@ pub async fn execute_step(
     {
         return refusal_outcome(step, refusal);
     }
-    // KT-2451 — OpenCode starts only at Accès complet: an author or a reviewer
-    // below it is refused here too, before any turn.
-    let reviewer = step
-        .multi_agent_review
-        .as_ref()
-        .map(|cfg| &cfg.reviewer_agent);
-    for agent in std::iter::once(&step.agent).chain(reviewer) {
-        if runner::runs_only_at_full_access(agent)
-            && !(*agent == step.agent && full_access)
-            && !(*agent != step.agent && reviewer_full_access(catalog_db, run_id, agent).await)
-        {
-            let refusal = runner::native_full_level_refusal_in(agent, "en");
-            let code = runner::NATIVE_FULL_ACCESS_REQUIRED;
-            return refusal_outcome(step, format!("{code}: {refusal}"));
+    // KT-2451 — a native agent starts only at Accès complet, and never with
+    // projects to keep read-only: the author and the reviewer, each at its own
+    // level, are refused here before any turn.
+    let read_only = !step.read_only_repos.is_empty();
+    if let Some(refusal) = native_step_refusal(&step.agent, full_access, read_only) {
+        return refusal_outcome(step, refusal);
+    }
+    if let Some(cfg) = &step.multi_agent_review {
+        let reviewer = &cfg.reviewer_agent;
+        if runner::runs_only_at_full_access(reviewer) {
+            let full =
+                reviewer_launch_full_access(step, reviewer, full_access, catalog_db, run_id).await;
+            if let Some(refusal) = native_step_refusal(reviewer, full, read_only) {
+                return refusal_outcome(step, refusal);
+            }
         }
     }
     // KT-2055 — the dispatch half of the connection/key rule: whatever starts
@@ -2213,6 +2227,23 @@ fn native_tool_calls_from_stderr(lines: &[String]) -> Vec<NativeToolCallLog> {
 
 /// The access of a debate reviewer that is not the step's own agent: the run's
 /// level, read in the catalog; held at Standard with no catalog to read it in.
+/// The access the debate launches `reviewer` with: the step's own when it is
+/// the step's agent, else that agent's own level. One rule for the launch and
+/// for the check before it.
+async fn reviewer_launch_full_access(
+    step: &WorkflowStep,
+    reviewer: &AgentType,
+    full_access: bool,
+    catalog_db: Option<&crate::db::Database>,
+    run_id: Option<&str>,
+) -> bool {
+    if *reviewer == step.agent {
+        full_access
+    } else {
+        reviewer_full_access(catalog_db, run_id, reviewer).await
+    }
+}
+
 async fn reviewer_full_access(
     catalog_db: Option<&crate::db::Database>,
     run_id: Option<&str>,
@@ -2299,11 +2330,9 @@ async fn run_multi_agent_debate(
         .then(|| step_model_override(&reviewer_step, author_connection))
         .flatten();
     // The reviewer runs with its own agent's access, never its author's.
-    let reviewer_full_access = if cfg.reviewer_agent == step.agent {
-        full_access
-    } else {
-        reviewer_full_access(catalog_db, run_id, &cfg.reviewer_agent).await
-    };
+    let reviewer_full_access =
+        reviewer_launch_full_access(step, &cfg.reviewer_agent, full_access, catalog_db, run_id)
+            .await;
 
     for round in 0..max_rounds {
         // ---- reviewer challenges ----

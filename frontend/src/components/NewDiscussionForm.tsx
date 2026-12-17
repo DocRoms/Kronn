@@ -21,7 +21,8 @@ import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { userError } from '../lib/userError';
 import type { ExternalApiConnectionView } from '../lib/api';
 import type { Project, AgentDetection, AgentReadiness, AgentType, AgentsConfig, Skill, AgentProfile, Directive, MessageTarget, ModelTier, ModelTierConfig, TrustLevel } from '../types/generated';
-import { requiresFullAccessToRun } from '../lib/agentFullAccess';
+import { isNativeAgent, requiresFullAccessToRun } from '../lib/agentFullAccess';
+import { restrictedAgentsText } from '../lib/accessRows';
 import { AGENT_LABELS, AGENT_MENTIONS, MODEL_TIER_ICONS, isAgentRestricted as isAgentRestrictedUtil, isUsable, isHiddenPath, RTK_APPLICABLE, isRtkActive } from '../lib/constants';
 import { resolveCatalogTier, matchesCatalogSearch, catalogTargetSearchTerms } from '../lib/modelCatalogSelection';
 import { agentsSettingsLinkLabel, fullAccessRequiredText, serverReasonText } from '../lib/serverReason';
@@ -301,11 +302,13 @@ export function NewDiscussionForm({
       && row.level !== defaultAccess.effective.level) ?? []
     : [];
   const isAgentRestricted = (agentType: AgentType): boolean => {
-    if (accessLevel !== 'inherit' && (agentType === 'ClaudeCode' || agentType === 'Codex')) {
+    // A native agent not yet enabled has its own warning above.
+    if (requiresFullAccessToRun(agentAccess, agentType)) return false;
+    if (accessLevel !== 'inherit'
+      && (agentType === 'ClaudeCode' || agentType === 'Codex' || isNativeAgent(agentType))) {
       return accessLevel !== 'full';
     }
-    return isAgentRestrictedUtil(agentAccess ?? undefined, agentType, defaultAccess)
-      && !requiresFullAccessToRun(agentAccess, agentType);
+    return isAgentRestrictedUtil(agentAccess ?? undefined, agentType, defaultAccess);
   };
 
   // ─── Effects ─────────────────────────────────────────────────────────────
@@ -1426,12 +1429,10 @@ export function NewDiscussionForm({
           <div className="disc-restricted-warn">
             <AlertTriangle size={11} style={{ color: 'var(--kr-warning)', flexShrink: 0 }} />
             <span className="disc-restricted-warn-text">
-              {t(
-                'access.restricted.agent',
-                effectiveLaunchAgents
-                  .filter(agent => isAgentRestricted(agent))
-                  .map(agent => AGENT_LABELS[agent] ?? agent)
-                  .join(', '),
+              {restrictedAgentsText(
+                t,
+                effectiveLaunchAgents.filter(agent => isAgentRestricted(agent)),
+                agent => AGENT_LABELS[agent] ?? agent,
               )}
               {' — '}
               <AppLink

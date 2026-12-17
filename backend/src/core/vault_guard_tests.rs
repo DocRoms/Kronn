@@ -836,15 +836,33 @@ fn the_room_bubblewrap_args_bind_the_roots_close_what_runs_later_and_hide_secret
         bound("--bind", &room.read).is_none(),
         "a read project is never bound writable"
     );
-    let last_bind = args.iter().rposition(|arg| arg == "--bind").unwrap();
+    // A later bind replaces what is below it: each closed name is bound after
+    // every writable bind above it (KT-2451: shallow first).
+    let binds_above = |path: &Path| -> Vec<usize> {
+        args.windows(3)
+            .enumerate()
+            .filter(|(_, w)| {
+                w[0] == "--bind"
+                    && w[1] == w[2]
+                    && path.starts_with(&w[1])
+                    && path != Path::new(&w[1])
+            })
+            .map(|(at, _)| at)
+            .collect()
+    };
     for (root, name) in [
         (&room.work, ".claude"),
         (&room.work, ".envrc"),
         (&room.code, ".git"),
         (&room.code, ".claude"),
     ] {
-        let at = bound("--ro-bind", &root.join(name));
-        assert!(at.is_some_and(|at| at > last_bind), "{name}");
+        let path = root.join(name);
+        let above = binds_above(&path);
+        let at = bound("--ro-bind", &path);
+        assert!(
+            !above.is_empty() && at.is_some_and(|at| above.iter().all(|bind| *bind < at)),
+            "{name}: {args:?}"
+        );
     }
     // R1 — each folder on the way to a nested closed name is a mount point,
     // bound onto itself after the roots and before the closed name.
@@ -861,7 +879,12 @@ fn the_room_bubblewrap_args_bind_the_roots_close_what_runs_later_and_hide_secret
     eprintln!("R1 bwrap args: {}", args.join(" "));
     // `bwrap` cannot reopen a commit: the own `.git` is sealed whole (item 4).
     let sealed = bound("--ro-bind", &room.work.join(".git"));
-    assert!(sealed.is_some_and(|at| at > last_bind), "{args:?}");
+    let above = binds_above(&room.work.join(".git"));
+    assert!(
+        sealed.is_some_and(|at| above.iter().all(|bind| *bind < at)),
+        "{args:?}"
+    );
+    let last_bind = args.iter().rposition(|arg| arg == "--bind").unwrap();
     // A secret is masked by /dev/null, the data dir by a tmpfs, both after every bind.
     let masked = args.windows(3).position(|w| {
         w[0] == "--ro-bind"

@@ -318,8 +318,9 @@ impl AuditAgentLauncher {
         }
     }
 
-    /// KT-2451 — OpenCode starts only at Accès complet: an audit has no level of
-    /// its own, so the instance's decides, read at each step.
+    /// KT-2451 — a native agent starts only at Accès complet: an audit has no
+    /// level of its own (no room, no workflow), so the instance's decides, read
+    /// at each step.
     async fn full_level_access(
         &self,
         agent: &AgentType,

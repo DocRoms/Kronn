@@ -8,7 +8,7 @@ import type {
   TrustScopeView,
 } from '../types/generated';
 import { ACCESS_AGENT_KEYS, isNativeAgent, isNativeEnabled } from './agentFullAccess';
-import { agentLevel } from './accessRows';
+import { agentLevel, fullOnly } from './accessRows';
 
 export const AGENT_COLORS: Record<string, string> = {
   ClaudeCode: '#D4714E',
@@ -227,22 +227,23 @@ export const agentTextColor = (
 
 /**
  * KT-2103 — whether an agent runs held back, as the access line in Settings
- * shows it: a native agent until it is enabled; Claude Code and Codex below
- * Accès complet in the scope that `access` resolves (a room, or the default
- * access). Without that view, nothing is claimed. HTTP agents have no host
- * access to hold back.
+ * shows it: a native agent until it is enabled, and below Accès complet
+ * (KT-2451: refused there); Claude Code and Codex below Accès complet in the
+ * scope that `access` resolves (a room, or the default access). Without that
+ * view, no level is claimed. HTTP agents have no host access to hold back.
  */
 export function isAgentRestricted(
   agentAccess: AgentsConfig | undefined,
   agentType: AgentType,
   access?: TrustScopeView | null,
 ): boolean {
+  const row = agentLevel(access, agentType);
   if (isNativeAgent(agentType)) {
     const key = ACCESS_AGENT_KEYS[agentType];
-    return key && agentAccess?.[key] ? !isNativeEnabled(agentAccess, agentType) : false;
+    const disabled = key && agentAccess?.[key] ? !isNativeEnabled(agentAccess, agentType) : false;
+    return disabled || (row != null && fullOnly(row));
   }
   if (agentType !== 'ClaudeCode' && agentType !== 'Codex') return false;
-  const row = agentLevel(access, agentType);
   return row != null && row.level !== 'full';
 }
 

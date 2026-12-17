@@ -120,3 +120,12 @@ common ways a Kronn deployment ends up exposed.
   KT-1609 (planned for 0.15.4; 0.15.3 ships without it). Any other platform
   that is neither unix nor Windows refuses these writes. Details:
   `docs/operations/fs-guard-rooted-writes.md`.
+- **Without an authenticator, an agent on the same machine can read Kronn's
+  secrets through the local API.** While no authenticator is enrolled (the
+  default), a command an agent runs on the machine can call Kronn's API on
+  the loopback address directly, for example
+  `curl 127.0.0.1:<port>/api/config/export`, and get Kronn's whole export,
+  plugin arguments in clear included. Kronn refuses this read through the
+  agents' MCP `api_call` tool and with a bridge token; a raw loopback request
+  is not refused. Enrolling an authenticator in Settings › Security closes
+  it.

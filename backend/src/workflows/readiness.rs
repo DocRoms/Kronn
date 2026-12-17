@@ -159,9 +159,21 @@ pub fn assess_in_db(
             Ok(rows) => rows.into_iter().map(|c| (c.id.clone(), c)).collect(),
             Err(error) => return collection_failure(root, &format!("Connections: {error}")),
         };
+    // KT-2451 — a native step agent starts only at Accès complet: its level in
+    // a run of this workflow, read as the step reads it.
+    let native_full = |wf: &Workflow, agent: &AgentType| {
+        let origin = crate::db::trust::TrustOrigin {
+            workflow_id: Some(wf.id.clone()),
+            ..crate::db::trust::TrustOrigin::default()
+        };
+        let switch = crate::core::config::saved_full_access(agent);
+        crate::core::access_launch::step_runs_unconfined(conn, &origin, agent, switch)
+            .unwrap_or(false)
+    };
     walk_all(
         root,
         Sources {
+            native_full: Some(&native_full),
             workflows,
             quick_execs: &quick_execs,
             apis: &apis,
@@ -172,8 +184,13 @@ pub fn assess_in_db(
     )
 }
 
+/// KT-2451 — whether `agent` runs at Accès complet in a run of `workflow`.
+pub type NativeLevel<'a> = &'a dyn Fn(&Workflow, &AgentType) -> bool;
+
 /// What a check reads besides the workflow itself.
 struct Sources<'a> {
+    /// The level of a native step agent; `None` = not read, no level check.
+    native_full: Option<NativeLevel<'a>>,
     workflows: &'a HashMap<String, Workflow>,
     quick_execs: &'a HashMap<String, QuickExec>,
     apis: &'a [ConfiguredApi],
@@ -241,6 +258,7 @@ pub fn assess_walk(
     walk_all(
         root,
         Sources {
+            native_full: None,
             workflows,
             quick_execs,
             apis,
@@ -257,6 +275,7 @@ fn walk_all(
     approval: &mut ApprovalCheck<'_>,
 ) -> WorkflowReadiness {
     let mut walk = Walk {
+        native_full: sources.native_full,
         decision_models: sources.decision_models,
         workflows: sources.workflows,
         quick_execs: sources.quick_execs,
@@ -305,6 +324,7 @@ pub fn counts(readiness: &WorkflowReadiness) -> (u32, u32) {
 }
 
 struct Walk<'a, 'b> {
+    native_full: Option<NativeLevel<'a>>,
     workflows: &'a HashMap<String, Workflow>,
     quick_execs: &'a HashMap<String, QuickExec>,
     apis: &'a [ConfiguredApi],
@@ -387,6 +407,7 @@ impl Walk<'_, '_> {
         }
         for agent in agents {
             if !self.refused_for_full_access(agent) {
+                self.level_blocker(wf, step, agent, on_failure);
                 continue;
             }
             let label = crate::agents::runner::agent_settings_label(agent);
@@ -409,6 +430,58 @@ impl Walk<'_, '_> {
                 quick_exec: None,
             });
         }
+    }
+
+    /// KT-2451 — a native agent the step would start below Accès complet, or with
+    /// projects to keep read-only: refused before the run, as the step refuses it.
+    fn level_blocker(
+        &mut self,
+        wf: &Workflow,
+        step: &WorkflowStep,
+        agent: &AgentType,
+        on_failure: bool,
+    ) {
+        let Some(native_full) = self.native_full else {
+            return;
+        };
+        if !crate::agents::runner::runs_only_at_full_access(agent) {
+            return;
+        }
+        let full = native_full(self.root, agent);
+        let access = crate::core::access_launch::native_step_access(agent, full);
+        let read_only = !step.read_only_repos.is_empty();
+        let Some(code) =
+            crate::agents::runner::native_launch_refusal(agent, access.as_ref(), read_only)
+        else {
+            return;
+        };
+        let label = crate::agents::runner::agent_settings_label(agent);
+        let action = if code == crate::agents::runner::NATIVE_READ_ONLY_UNSUPPORTED {
+            format!(
+                "Remove the read-only repositories of this step, or pick another agent than \
+                 {label} for it (workflow_update)."
+            )
+        } else {
+            format!(
+                "Ask the user to set this workflow to Full access (Access › Level), or pick \
+                 another agent than {label} for this step (workflow_update)."
+            )
+        };
+        self.blockers.push(WorkflowBlocker {
+            workflow_id: wf.id.clone(),
+            workflow_name: wf.name.clone(),
+            step: Some(step.name.clone()),
+            on_failure,
+            kind: WorkflowBlockerKind::MisconfiguredStep,
+            phase: None,
+            source_alias: None,
+            reason: Some(code.into()),
+            message: crate::agents::runner::native_refusal_in(code, agent, "en"),
+            action,
+            human_only: false,
+            disabled_sub_workflow: None,
+            quick_exec: None,
+        });
     }
 
     /// A Decide step with no decision model saved: the launch refuses it.

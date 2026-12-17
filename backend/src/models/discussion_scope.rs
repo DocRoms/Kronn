@@ -138,10 +138,9 @@ pub fn edit_access(
 
 /// [`edit_access`] where `codex_confined` says an engine profile carries the
 /// launch (KT-2103): Kronn's workspace-write profile for Codex, which then edits
-/// what Claude Code's sandbox opens, or the permission broker's roots for a
-/// native ACP agent, or Kronn's file tools for an HTTP model. Where it is false,
-/// Codex keeps its default sandbox and a native or HTTP agent holds its own
-/// project only.
+/// what Claude Code's sandbox opens, or Kronn's file tools for an HTTP model.
+/// Where it is false, Codex keeps its default sandbox and an HTTP agent holds its
+/// own project only. A native ACP agent runs at Accès complet only (KT-2451).
 pub fn edit_access_with(
     agent: &AgentType,
     full_access: bool,
@@ -162,15 +161,13 @@ pub fn edit_access_with(
         {
             EditAccess::Unconfined
         }
-        AgentType::OpenCode => EditAccess::Blocked(EditBlock::FullLevelRequired),
-        AgentType::GeminiCli | AgentType::CopilotCli | AgentType::Kiro | AgentType::Vibe
-            if !codex_confined =>
-        {
-            EditAccess::Blocked(EditBlock::NativeBroker)
-        }
-        AgentType::GeminiCli | AgentType::CopilotCli | AgentType::Kiro | AgentType::Vibe => {
-            native_checkout_access(checkout)
-        }
+        // KT-2451 — Kronn never confines a native agent's shell: below Accès
+        // complet it is not launched at all.
+        AgentType::OpenCode
+        | AgentType::GeminiCli
+        | AgentType::CopilotCli
+        | AgentType::Kiro
+        | AgentType::Vibe => EditAccess::Blocked(EditBlock::FullLevelRequired),
         // Kronn's file tools carry the launch: they open what the room grants, and
         // every registered project at full access.
         AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom
@@ -210,7 +207,8 @@ pub fn is_native_agent(agent: &AgentType) -> bool {
     )
 }
 
-/// A native agent under the broker edits what the launch opened for it.
+/// An agent whose roots Kronn rebuilds (an HTTP model's file tools) edits what
+/// the launch opened for it.
 fn native_checkout_access(checkout: CheckoutState) -> EditAccess {
     match checkout {
         CheckoutState::Openable => EditAccess::Opened,

@@ -17,7 +17,7 @@ import { useAccessLevel } from '../../hooks/useAccessLevel';
 import { SafetyWarnings } from './SafetyWarnings';
 import { workflows as workflowsApi, quickPrompts as quickPromptsApi, skills as skillsApi, executionVariables as executionVariablesApi } from '../../lib/api';
 import type { BatchPreview, ExecutionVariableMetadata } from '../../lib/api';
-import { requiresFullAccessToRun } from '../../lib/agentFullAccess';
+import { isNativeAgent, requiresFullAccessToRun } from '../../lib/agentFullAccess';
 import { AGENT_LABELS, isAgentRestricted } from '../../lib/constants';
 import { fullAccessRequiredText } from '../../lib/serverReason';
 import { extractLikelyOutput } from '../../lib/extractLikelyOutput';
@@ -898,9 +898,11 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             {fullAccessRequiredText(t, AGENT_LABELS[step.agent] ?? step.agent)}
           </span>
         ) : isAgentLike && isAgentRestricted(agentAccess ?? undefined, step.agent, workflowAccess) && (
-          <span className="flex-row gap-1 text-xs text-warning">
+          <span className="flex-row gap-1 text-xs text-warning" data-testid="step-restricted">
             <AlertTriangle size={10} />
-            {t('config.restrictedStep')}
+            {isNativeAgent(step.agent)
+              ? t('access.restricted.nativeRefused', AGENT_LABELS[step.agent] ?? step.agent)
+              : t('config.restrictedStep')}
           </span>
         )}
         {/* The Test button is a dry-run mock for Agent / Batch steps —

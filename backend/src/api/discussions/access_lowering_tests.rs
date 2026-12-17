@@ -569,3 +569,57 @@ async fn a_debate_turn_is_confined_like_a_room_turn_and_reads_its_level_each_tim
         assert!(codex.is_some());
     }
 }
+
+// KT-2451 (NEON 3) — a native agent's debate turn carries its decision with or
+// without a project, read with its saved enable: off, it is refused at every
+// level, Accès complet included; on, below Full it is refused, never brokered.
+#[test]
+fn a_native_debate_turn_reads_its_enable_and_level_with_or_without_a_project() {
+    use crate::core::access::Reason;
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    crate::db::migrations::run(&conn).unwrap();
+    let access = |agent: &AgentType, has_project: bool| {
+        super::orchestration::debate_access(&conn, ROOM, agent, has_project, false, true).unwrap()
+    };
+    let room = crate::models::TrustScope::Room;
+    for agent in [
+        AgentType::OpenCode,
+        AgentType::GeminiCli,
+        AgentType::CopilotCli,
+        AgentType::Kiro,
+        AgentType::Vibe,
+    ] {
+        crate::db::trust::set_level(&conn, room, Some(ROOM), TrustLevel::Full, "t").unwrap();
+        for has_project in [true, false] {
+            let on = crate::core::config::test_native_enabled::set(&agent, true);
+            let (full, decided) = access(&agent, has_project);
+            let decided = decided.expect("a native debate turn carries its access");
+            assert!(full, "{agent:?} {has_project}");
+            assert_eq!(decided.launchable, Ok(()), "{agent:?} {has_project}");
+            drop(on);
+            let _off = crate::core::config::test_native_enabled::set(&agent, false);
+            let (full, decided) = access(&agent, has_project);
+            assert!(!full, "{agent:?} {has_project}: launched while not enabled");
+            assert_eq!(
+                decided
+                    .expect("a native debate turn carries its access")
+                    .launchable,
+                Err(Reason::NativeNotEnabled),
+                "{agent:?} {has_project}"
+            );
+        }
+        crate::db::trust::set_level(&conn, room, Some(ROOM), TrustLevel::Standard, "t").unwrap();
+        let _on = crate::core::config::test_native_enabled::set(&agent, true);
+        for has_project in [true, false] {
+            let (full, decided) = access(&agent, has_project);
+            assert!(!full, "{agent:?} {has_project}");
+            assert_eq!(
+                decided
+                    .expect("a native debate turn carries its access")
+                    .launchable,
+                Err(Reason::NativeFullLevelRequired),
+                "{agent:?} {has_project}"
+            );
+        }
+    }
+}

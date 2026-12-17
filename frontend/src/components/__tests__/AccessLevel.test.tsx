@@ -379,21 +379,28 @@ describe('AccessLevelControl', () => {
       expect(within(screen.getByTestId('access-agent-Codex')).getByText('trust.level.trusted')).toBeTruthy();
     });
 
-    // KT-2451 — OpenCode starts only at Accès complet: below it the row says so.
-    it('says OpenCode starts only at Full access below it, and nothing at Full', async () => {
-      const opencode = (level: TrustLevel) => [row({ agent: 'Codex' }), row({ agent: 'OpenCode', level })];
-      trustMock.get.mockResolvedValue(view('standard', 'standard', 'room', opencode('trusted')));
-      const { unmount } = render(<AccessLevelControl target={ROOM} />);
-      const note = await screen.findByTestId('access-agent-full-only-OpenCode');
-      expect(note.textContent).toBe('access.agent.fullOnly:OpenCode');
-      expect(screen.getByTestId('access-agent-OpenCode').lastElementChild).toBe(note);
-      expect(screen.queryByTestId('access-agent-full-only-Codex')).toBeNull();
-      unmount();
-      trustMock.get.mockResolvedValue(view('full', 'full', 'room', opencode('full')));
-      render(<AccessLevelControl target={ROOM} />);
-      await screen.findByTestId('access-agent-OpenCode');
-      expect(screen.queryByTestId('access-agent-full-only-OpenCode')).toBeNull();
-    });
+    // KT-2451 — a native agent starts only at Accès complet: below it the row says so.
+    it.each([['OpenCode', 'OpenCode'], ['GeminiCli', 'Gemini CLI']] as const)(
+      'says %s starts only at Full access below it, and nothing at Full',
+      async (agent, label) => {
+        const rows = (level: TrustLevel) => [
+          row({ agent: 'ClaudeCode', level }), row({ agent: 'Codex', level }), row({ agent, level }),
+        ];
+        trustMock.get.mockResolvedValue(view('standard', 'standard', 'room', rows('trusted')));
+        const { unmount } = render(<AccessLevelControl target={ROOM} />);
+        const note = await screen.findByTestId(`access-agent-full-only-${agent}`);
+        expect(note.textContent).toBe(`access.agent.fullOnly:${label}`);
+        expect(screen.getByTestId(`access-agent-${agent}`).lastElementChild).toBe(note);
+        // Claude Code and Codex run confined below it: no such note.
+        expect(screen.queryByTestId('access-agent-full-only-ClaudeCode')).toBeNull();
+        expect(screen.queryByTestId('access-agent-full-only-Codex')).toBeNull();
+        unmount();
+        trustMock.get.mockResolvedValue(view('full', 'full', 'room', rows('full')));
+        render(<AccessLevelControl target={ROOM} />);
+        await screen.findByTestId(`access-agent-${agent}`);
+        expect(screen.queryByTestId(`access-agent-full-only-${agent}`)).toBeNull();
+      },
+    );
 
     it('writes a migrated row as not confined, never as Full access', async () => {
       trustMock.get.mockResolvedValue(view('standard', 'standard', 'room', agents));

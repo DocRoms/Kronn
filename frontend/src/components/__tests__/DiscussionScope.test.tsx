@@ -290,7 +290,7 @@ describe('DiscussionScopeSection', () => {
       code_access: [
         { agent: 'ClaudeCode', edit: 'opened' },
         { agent: 'Codex', edit: 'codex_sandbox' },
-        { agent: 'GeminiCli', edit: 'native_broker' },
+        { agent: 'GeminiCli', edit: 'full_level_required' },
         { agent: 'OpenCode', edit: 'full_level_required' },
       ],
     }));
@@ -305,9 +305,10 @@ describe('DiscussionScopeSection', () => {
     expect(codex.textContent).toContain('access.projects.agents.codex_sandbox');
     const settings = within(codex).getByRole('link', { name: 'access.projects.agents.openSettings:Codex' });
     expect(settings.getAttribute('href')).toContain('settings-agent-config');
-    expect(within(agents).getByTestId('disc-scope-agent-GeminiCli').textContent).toContain('access.projects.agents.native_broker');
-    // KT-2451 — OpenCode below Accès complet is never launched: its line says so.
-    expect(within(agents).getByTestId('disc-scope-agent-OpenCode').textContent).toContain('access.projects.agents.full_level_required');
+    // KT-2451 — a native agent below Accès complet is never launched: its line says so.
+    for (const agent of ['GeminiCli', 'OpenCode']) {
+      expect(within(agents).getByTestId(`disc-scope-agent-${agent}`).textContent).toContain('access.projects.agents.full_level_required');
+    }
     // Every line the server can send is written in every locale.
     const edits: Record<CodeEdit, true> = {
       opened: true, unconfined: true, codex_sandbox: true, native_broker: true, http_tools: true, full_level_required: true,

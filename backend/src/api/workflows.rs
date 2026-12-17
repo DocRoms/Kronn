@@ -7528,10 +7528,72 @@ async fn refuse_unavailable_agents(
             missing
         })
         .collect();
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        Err(run_preflight::agents_unavailable_error(&missing))
+    if !missing.is_empty() {
+        return Err(run_preflight::agents_unavailable_error(&missing));
+    }
+    // KT-2451 — a native step agent below Accès complet, or given projects to
+    // read only, is refused before the run exists, as its step would refuse it.
+    let mut agents: Vec<(AgentType, bool)> = Vec::new();
+    for planned_step in planned.iter().filter(|step| step.unloaded.is_none()) {
+        let step = &planned_step.step;
+        let read_only = !step.read_only_repos.is_empty();
+        let reviewer = step
+            .multi_agent_review
+            .as_ref()
+            .map(|cfg| &cfg.reviewer_agent);
+        for agent in std::iter::once(&step.agent).chain(reviewer) {
+            if crate::agents::runner::runs_only_at_full_access(agent)
+                && !agents.contains(&(agent.clone(), read_only))
+            {
+                agents.push((agent.clone(), read_only));
+            }
+        }
+    }
+    if agents.is_empty() {
+        return Ok(());
+    }
+    let workflow_id = workflow.id.clone();
+    let switches: Vec<bool> = agents
+        .iter()
+        .map(|(agent, _)| crate::core::config::saved_full_access(agent))
+        .collect();
+    let levels = agents
+        .iter()
+        .map(|(agent, _)| agent.clone())
+        .collect::<Vec<_>>();
+    let full = state
+        .db
+        .with_read_conn(move |conn| {
+            let origin = crate::db::trust::TrustOrigin {
+                workflow_id: Some(workflow_id),
+                ..crate::db::trust::TrustOrigin::default()
+            };
+            levels
+                .iter()
+                .zip(switches)
+                .map(|(agent, switch)| {
+                    crate::core::access_launch::step_runs_unconfined(conn, &origin, agent, switch)
+                })
+                .collect::<anyhow::Result<Vec<bool>>>()
+        })
+        .await
+        .map_err(|error| format!("Unable to read the workflow's access level: {error}"))?;
+    let refusal = agents
+        .iter()
+        .zip(full)
+        .find_map(|((agent, read_only), full)| {
+            let access = crate::core::access_launch::native_step_access(agent, full);
+            crate::agents::runner::native_launch_refusal(agent, access.as_ref(), *read_only)
+                .map(|code| (agent.clone(), code))
+        });
+    match refusal {
+        Some((agent, code)) => {
+            let language = state.config.read().await.ui_language.clone();
+            Err(crate::agents::runner::native_refusal_in(
+                code, &agent, &language,
+            ))
+        }
+        None => Ok(()),
     }
 }
 

@@ -45,7 +45,7 @@ an empty directory on Linux) for the data directory.
 | Claude, task worker | **closed** | Claude's own sandbox, told `sandbox.filesystem.denyRead` (its `allowRead` is only additive) plus the same `permissions.deny`; writes stay confined to the lane |
 | Codex, full access and audits (`--sandbox=danger-full-access`) | **closed** | the process is started under the OS sandbox |
 | Codex, default `read-only` sandbox, and the task worker's `workspace-write` | **closed** | Kronn **replaces** Codex's sandbox (a Seatbelt profile cannot be applied inside another: `sandbox_apply: Operation not permitted`): Codex runs `--sandbox=danger-full-access` inside a Kronn-generated profile equivalent to the mode, with the data directory denied on top (see below). The model's commands get the host network, which Codex's own modes withheld |
-| ACP runtimes (OpenCode, Gemini, Copilot, Kiro, Vibe) | **closed** | the process is started under the OS sandbox (OpenCode exists only at Accès complet, KT-2451; the others once enabled) |
+| ACP runtimes (OpenCode, Gemini, Copilot, Kiro, Vibe) | **closed** | the process is started under the OS sandbox; each starts only once enabled and only at Accès complet (KT-2451) |
 | ACP adapters of Claude and Codex | as the CLI above | same detection of the CLI's own sandbox; every Claude launch that is no task worker hands the adapter the CLI's own command line, the vault `--settings` included, even with no other policy (`LaunchPolicy::Vault`, KT-2103; test `both_claude_launch_routes_carry_the_same_policy`) |
 | A plugin's stdio launch that a probe starts (KT-2355) | **closed** | only a launch a human approved starts, under the OS sandbox, as an agent in full access (below) |
 | HTTP / Ollama agents | not applicable | no shell; a room turn is confined by the access level's roots (below), any other caller by `resolve_in_workspace` |
@@ -173,6 +173,12 @@ Residuals, stated:
   every launch as it stands, so nothing that worked before is refused: one an
   older binary wrote or changed, one whose catalogue entry a release moved or
   removed. Enrolling closes it.
+- **The local API without an authenticator.** While no authenticator is
+  enrolled, a command an agent runs on this machine can call Kronn's API on the
+  loopback directly (`curl 127.0.0.1:<port>/api/config/export`) and read Kronn's
+  whole export, plugin arguments in clear included. The agents' MCP `api_call`
+  path and a bridge token are refused that read; a raw loopback request is not.
+  Enrolling an authenticator in Settings › Security closes it.
 - **Grandfathered configs.** A config stored before KT-2355 keeps the launch it
   held approved (migration 321). Both the standalone server and the desktop
   app seal it to that launch's digest before they serve
@@ -247,10 +253,21 @@ A temp directory is writable, so it is no boundary for a project that lies under
 (KT-2451): every project a Codex launch does not own is denied again after the temp
 allows, the launch's own roots inside it allowed back, and the folders above it kept from
 being renamed or cloned (Seatbelt); `bwrap` binds it read-only after the temp binds, its
-folders above pinned first. In a room these are the projects opened for reading, the
-closed ones and the registered ones not opened; outside a room (a task worker, a
-workflow step, a Quick Prompt) the registered projects and the ones it reads, and in
-`read-only` mode its work directory too. A real `sandbox-exec` test writes nothing in a
+folders above pinned first. `bwrap` binds every folder once, shallow first, since a
+bind replaces what was mounted below it: where two rules meet, the deepest decides and
+read-only wins a tie, so a project read inside one opened for editing, or a folder
+pinned on the way to a closed name, is never bound writable again. In a room these are
+the projects opened for reading, the closed ones and the registered ones not opened (one
+inside the room's own work directory belongs to it); outside a room (a task worker, a
+workflow step, a Quick Prompt) the registered projects and the ones it reads, a read one
+inside the work directory included, and in `read-only` mode its work directory too. A
+work directory that is a temp root itself (a project-less step, a Quick Prompt, a judge)
+is no project: it stays writable and owns none of the projects under it. A registered
+project missing from the disk is denied by its path on macOS; `bwrap` binds only what
+exists, so on Linux a missing one under a folder the launch writes refuses it: "refused:
+`<path>` is registered in Kronn but missing from the disk, under a folder this launch may
+write, so the sandbox cannot keep it closed. Restore it, or remove the project from
+Kronn, and try again". A real `sandbox-exec` test writes nothing in a
 read project under `$TMPDIR` or `/private/tmp`
 (`a_shell_under_the_codex_room_profile_never_writes_a_project_under_a_temp_root`).
 
@@ -447,19 +464,23 @@ can be planted either. A nested `.git` that does not exist at the launch cannot 
 itself (`read_only_repos::write_is_closed`), with the branch read at the launch. Without
 Kronn's sandbox on the host the turn keeps Codex's read-only default.
 
-OpenCode starts only at Accès complet (KT-2451, owner decision 2026-12-17): its own
-configuration allows every tool, so it never asks the broker, and no system sandbox holds
-it. Below Full, the runner refuses it before any spawn on every route (a room, a
-project-less room, a debate, a workflow step, a Quick Prompt, an audit at the instance's
-level), whatever `OPENCODE_CONFIG_CONTENT` the operator sets; its access reads
-`launchable: native_full_level_required`, and the access panel and the room's project list
-say it. The other native ACP agents (Gemini CLI, Copilot, Kiro, Vibe) are enabled once in
-the config (an agent whose old full-access switch is on stays enabled) and then run at
-every level, never confined by the system: Kronn's permission broker answers what the
-runtime asks, not what its shell does. At Standard and Confiance the broker allows every
-kind in the room's own repository and the projects opened for modification, safe kinds in
-the projects opened for reading, and refuses every other location. At Accès complet it no
-longer limits locations. At every level it refuses Kronn's data and backups, secret
+A native ACP agent (OpenCode, Gemini CLI, Copilot, Kiro, Vibe) starts only at Accès
+complet (KT-2451, owner decisions 2026-12-17): Kronn cannot confine its shell. No system
+sandbox holds it, and Kronn's permission broker answers what the runtime asks, not what
+its shell does (OpenCode's own configuration allows every tool, so it never asks). It is
+enabled once in the config (an agent whose old full-access switch is on stays enabled).
+Below Full, the runner refuses it before any spawn on every route (a room, a project-less
+room, a debate, an on-demand summary, a workflow step and its debate reviewer, a Quick
+Prompt, an audit at the instance's level), whatever `OPENCODE_CONFIG_CONTENT` the operator
+sets: its access reads `launchable: native_full_level_required`. Given projects to keep
+read-only it is refused at Full too (`native_read_only_unsupported`): nothing would hold
+them. A workflow run is refused before its row exists, the readiness check lists the step
+as a blocker, and every refusal reaches the user in their language; the access panel, the
+agent card and the room's project list say it. Model discovery and the readiness probe
+start a native runtime in a fresh empty folder under Kronn's cache, removed after, never in
+a project; OpenCode lists the models a project's own configuration adds only while the
+instance is at Accès complet. At Accès complet the broker no longer limits locations; it
+still refuses Kronn's data and backups, secret
 files (reads and writes), and writes to Git hooks and config, the own `.git` outside a
 commit on its branch, hook managers, `.envrc`,
 `.vscode`, agent settings and MCP configs (`read_only_repos::write_is_closed`, the same
@@ -544,8 +565,8 @@ In plain words: one level decides how an agent is held in, whoever starts it.
   Turning it on writes the rows first: a failure leaves it off. A debate participant and an
   agent fallback follow the same level as a room turn, never the switch alone. A native agent with no access decision (an audit, a
   project-less room, a level that could not be read) gets the Standard reach, never the
-  shared credential stores; OpenCode with none is refused, and a project-less room, a
-  debate and an audit read one for it (KT-2451).
+  shared credential stores; a native agent with none is refused, and a project-less room,
+  a debate, an on-demand summary and an audit read one for it (KT-2451).
 
 macOS is allow-by-default with a broad `file-write*` deny, the allowed roots, the
 `.git` deny, and the data-directory deny last (the last matching rule wins). Linux

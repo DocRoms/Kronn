@@ -41,7 +41,7 @@ import { ChatInput } from '../components/ChatInput';
 import { discussions as discussionsApi, discussionActions as discussionActionsApi, projects as projectsApi, skills as skillsApi, profiles as profilesApi, directives as directivesApi, contacts as contactsApi, workflows as workflowsApi, quickPrompts as quickPromptsApi, planning as planningApi, orchestration as orchestrationApi, externalApi as externalApiConnections, comfyui as comfyuiApi, runsApi, publicationCredentials } from '../lib/api';
 import type { ExternalApiConnectionView } from '../lib/api';
 import { agentLevel, someAgentFull } from '../lib/accessRows';
-import { supportsAccessLevel } from '../lib/agentFullAccess';
+import { requiresFullAccessToRun, supportsAccessLevel } from '../lib/agentFullAccess';
 import { useRoomAccess } from '../hooks/useRoomAccess';
 import { GitPanel } from '../components/GitPanel';
 import { TerminalPanel } from '../components/TerminalPanel';
@@ -1617,6 +1617,8 @@ export function DiscussionsPage({
   // KT-2103 — held back at this room's level, as the access line reads it.
   const isAgentRestricted = useCallback((agentType: AgentType): boolean =>
     isAgentRestrictedUtil(agentAccess ?? undefined, agentType, roomAccess), [agentAccess, roomAccess]);
+  const requiresEnable = useCallback((agentType: AgentType): boolean =>
+    requiresFullAccessToRun(agentAccess, agentType), [agentAccess]);
 
   const roomAgentAccess = useCallback((agentType: AgentType) =>
     (supportsAccessLevel(agentType) ? agentLevel(roomAccess, agentType) : null), [roomAccess]);
@@ -5527,6 +5529,7 @@ export function DiscussionsPage({
               onWorktreeErrorDismiss={() => setWorktreeError(null)}
               onWorktreeRetry={handleWorktreeRetry}
               isAgentRestricted={isAgentRestricted}
+              requiresEnable={requiresEnable}
               contextFiles={pendingContextFiles}
               onUploadFiles={handleUploadFiles}
               onDeleteContextFile={handleDeleteContextFile}

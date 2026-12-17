@@ -1589,6 +1589,26 @@ describe('NewDiscussionForm — native agents need to be enabled', () => {
     expect(document.querySelector('.disc-create-btn')).not.toBeDisabled();
   });
 
+  // KT-2451 — enabled, a native agent below Accès complet is refused, never run confined.
+  it('says Kronn does not launch an enabled native agent below Full access, not that it runs confined', async () => {
+    render(
+      <NewDiscussionForm
+        projects={[]}
+        agents={[{ ...AGENT, name: 'Gemini CLI', agent_type: 'GeminiCli', path: '/usr/bin/gemini' }]}
+        configLanguage="fr"
+        agentAccess={{ gemini_cli: { full_access: false, native_enabled: true } } as unknown as AgentsConfig}
+        onSubmit={vi.fn()}
+        onClose={vi.fn()}
+        onNavigate={vi.fn()}
+        t={(key: string, ...args: unknown[]) => (args.length ? `${key}:${args.join('|')}` : key)}
+      />,
+    );
+    const link = await screen.findByText('access.restricted.link');
+    expect(link.parentElement?.textContent).toContain('access.restricted.nativeRefused:Gemini CLI');
+    expect(link.parentElement?.textContent).not.toContain('access.restricted.agent');
+    expect(screen.queryByTestId('full-access-required')).toBeNull();
+  });
+
   it('launches OpenCode once the old switch is on (it counts as an enable)', () => {
     renderWith(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'disc.prompt' }), {

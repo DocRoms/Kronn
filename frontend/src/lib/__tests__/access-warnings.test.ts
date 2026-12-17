@@ -5,7 +5,9 @@ import { t } from '../i18n';
 
 const ACCESS_KEYS = [
   'access.restricted.agent',
+  'access.restricted.nativeRefused',
   'access.restricted.link',
+  'access.default.localApiSecrets',
   'access.restricted.debate',
   'config.restrictedAgentLink',
   'config.restrictedStep',
@@ -34,6 +36,7 @@ describe('access warning i18n keys', () => {
     for (const locale of locales) {
       const val = t(locale, 'access.restricted.agent', 'Codex');
       expect(val).toContain('Codex');
+      expect(t(locale, 'access.restricted.nativeRefused', 'Gemini CLI')).toContain('Gemini CLI');
     }
   });
 

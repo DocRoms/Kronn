@@ -965,6 +965,7 @@ pub async fn orchestrate(
                     }
                     Err(e) => {
                         tracing::error!("Orchestration: agent {} failed: {}", agent_name, e);
+                        let e = native_start_error(e, agent_type, &disc_language);
                         let err_text = format!("[Erreur: {}]", e);
                         this_round.push((agent_name.clone(), err_text));
 
@@ -1148,6 +1149,7 @@ pub async fn orchestrate(
                 }
                 Err(e) => {
                     tracing::error!("Synthesis failed: {}", e);
+                    let e = native_start_error(e, &primary_agent_type, &disc_language);
                     emit!(AgentStreamEvent::Error {
                         data: serde_json::json!({ "error": format!("Synthesis failed: {}", e) })
                     });
@@ -1562,7 +1564,7 @@ mod orchestrate_validation_tests {
     use crate::models::{
         AgentDetection, AgentType, Discussion, DiscussionMessage, ExternalApiConnection,
         ExternalApiConnectionPreset, MessageChannel, MessageRole, MessageTarget, ModelTier,
-        OrchestrationParticipant, SummaryStrategy, TokensConfig,
+        OrchestrationParticipant, SummaryStrategy, TokensConfig, TrustLevel,
     };
     use axum::response::IntoResponse;
     use http_body_util::BodyExt;
@@ -2096,6 +2098,52 @@ mod orchestrate_validation_tests {
             "External API connection connection-b does not match the selected agent"
         );
         assert!(provider.received_requests().await.unwrap().is_empty());
+    }
+
+    // KT-2451 (Claude 4) — an on-demand summary of a native agent's discussion
+    // reads the room's level like a turn: refused below Full, in the
+    // discussion's language, and started at Full.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_on_demand_summary_of_a_native_discussion_starts_only_at_full_access() {
+        let state = state_with_connections(Vec::new()).await;
+        let mut disc = discussion("unused");
+        disc.agent = AgentType::OpenCode;
+        disc.connection_id = None;
+        disc.language = "fr".into();
+        disc.participants = vec![AgentType::OpenCode];
+        let _enabled = crate::core::config::test_native_enabled::set(&AgentType::OpenCode, true);
+        for (level, spawned) in [(TrustLevel::Standard, false), (TrustLevel::Full, true)] {
+            let id = disc.id.clone();
+            state
+                .db
+                .with_conn(move |conn| {
+                    crate::db::trust::set_level(
+                        conn,
+                        crate::models::TrustScope::Room,
+                        Some(&id),
+                        level,
+                        "t",
+                    )
+                })
+                .await
+                .unwrap();
+            let capture = crate::acp::test_native_spawn::capture();
+            let error = generate_summary_on_demand(&state, &disc, 0, 1, &no_tokens(), false)
+                .await
+                .unwrap_err();
+            let spawns = crate::acp::test_native_spawn::spawns();
+            drop(capture);
+            assert_eq!(spawns.len(), usize::from(spawned), "{level:?}: {error}");
+            if spawned {
+                assert!(spawns[0].full_access, "{spawns:?}");
+            } else {
+                assert!(
+                    error.contains("Accès complet") && error.contains("OpenCode"),
+                    "{error}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -2910,11 +2958,11 @@ pub(crate) fn debate_access(
             &[own],
         );
         let full = access.confinement == crate::core::access::Confinement::None;
-        // KT-2451 — OpenCode's launch reads its decision: it starts only at Full.
-        if runner::runs_only_at_full_access(agent) {
+        // KT-2451 — a native launch reads its decision: it starts only at Full.
+        if native {
             return Ok((full, Some(access)));
         }
-        if native || full {
+        if full {
             return Ok((full, None));
         }
         if matches!(
@@ -2935,19 +2983,27 @@ pub(crate) fn debate_access(
         }
         return Ok((false, Some(access)));
     }
-    if runner::runs_only_at_full_access(agent) {
+    if native {
         let level = crate::core::access_launch::room_level(conn, discussion_id, agent, false)?;
-        let access = crate::core::access_launch::discussion_access(agent, level, true, &[]);
+        let enabled = crate::core::config::saved_native_enabled(agent);
+        let access = crate::core::access_launch::discussion_access(agent, level, enabled, &[]);
         return Ok((
             access.confinement == crate::core::access::Confinement::None,
             Some(access),
         ));
     }
-    if native {
-        return Ok((false, None));
-    }
     let level = crate::core::access_launch::room_level(conn, discussion_id, agent, switch_on)?;
     Ok((level.0 == TrustLevel::Full, None))
+}
+
+/// KT-2451 — a native launch refused by the runner, in the discussion's
+/// language; any other start error unchanged.
+fn native_start_error(error: String, agent: &AgentType, language: &str) -> String {
+    if error.starts_with(runner::NATIVE_FULL_ACCESS_REQUIRED) {
+        runner::native_refusal_in(&error, agent, language)
+    } else {
+        error
+    }
 }
 
 /// The debate's stop, under a key of its own: the bare discussion id belongs to

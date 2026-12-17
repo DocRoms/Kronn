@@ -220,17 +220,6 @@ impl LaunchRoots {
             .ok()
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".codex")));
-        let mut temp: Vec<PathBuf> = ["/tmp", "/var/tmp", "/private/tmp", "/dev/shm"]
-            .into_iter()
-            .map(PathBuf::from)
-            .collect();
-        if cfg!(target_os = "macos") {
-            // `TMPDIR` and the per-user cache live under here.
-            temp.push(PathBuf::from("/private/var/folders"));
-        }
-        if let Some(dir) = crate::core::child_env::var_os("TMPDIR") {
-            temp.push(PathBuf::from(dir));
-        }
         Self {
             work_dir: work_dir.to_path_buf(),
             codex_home,
@@ -239,7 +228,7 @@ impl LaunchRoots {
             } else {
                 None
             },
-            temp,
+            temp: temp_roots(),
             artifacts: None,
             room: None,
             registered_hidden: Vec::new(),
@@ -259,6 +248,43 @@ impl LaunchRoots {
         }
         self
     }
+}
+
+/// The temporary directories, which both Codex modes write.
+fn temp_roots() -> Vec<PathBuf> {
+    let mut temp: Vec<PathBuf> = ["/tmp", "/var/tmp", "/private/tmp", "/dev/shm"]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    if cfg!(target_os = "macos") {
+        // `TMPDIR` and the per-user cache live under here.
+        temp.push(PathBuf::from("/private/var/folders"));
+    }
+    if let Some(dir) = crate::core::child_env::var_os("TMPDIR") {
+        temp.push(PathBuf::from(dir));
+    }
+    temp
+}
+
+/// KT-2451 — a work directory that is a temp root itself (a project-less step,
+/// a Quick Prompt, a judge) is scratch: no project under it is part of the launch.
+pub fn is_scratch_dir(dir: &Path) -> bool {
+    let real = real_path(dir);
+    temp_roots()
+        .iter()
+        .chain([&std::env::temp_dir()])
+        .any(|root| real_path(root) == real)
+}
+
+/// KT-2451 — a closed path missing from the disk under a writable folder: `bwrap`
+/// binds only what exists, so the launch could create it there.
+pub fn missing_closed_refusal(path: &Path) -> String {
+    format!(
+        "refused: {} is registered in Kronn but missing from the disk, under a folder this \
+         launch may write, so the sandbox cannot keep it closed. Restore it, or remove the \
+         project from Kronn, and try again",
+        path.display()
+    )
 }
 
 /// Whether `args` of a launch of `binary` (or its `npx` package) make the CLI
@@ -364,27 +390,34 @@ pub fn codex_writable(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
     with_real_paths(dirs)
 }
 
-/// KT-2451 — what lies inside a writable root (a temp directory) and the launch
-/// never writes: a project it does not own, its work directory when read-only.
-/// As given and as resolved, shallow first.
+/// KT-2451 — what a writable root (a temp directory) holds, or is, that the
+/// launch never writes: a project it does not own, its work directory when
+/// read-only (scratch excepted). As given and as resolved, shallow first, once.
 fn codex_write_closed(mode: CodexMode, roots: &LaunchRoots, writable: &[PathBuf]) -> Vec<PathBuf> {
     let mut closed = roots.write_closed.clone();
     if let Some(room) = &roots.room {
         closed.extend(room.write_closed.iter().cloned());
     }
-    if mode == CodexMode::ReadOnly {
+    if mode == CodexMode::ReadOnly && !is_scratch_dir(&roots.work_dir) {
         closed.push(roots.work_dir.clone());
     }
     let mut closed: Vec<PathBuf> = with_real_paths(closed)
         .into_iter()
-        .filter(|path| {
-            writable
-                .iter()
-                .any(|dir| path.starts_with(dir) && path != dir)
-        })
+        .filter(|path| writable.iter().any(|dir| path.starts_with(dir)))
         .collect();
-    closed.sort_by_key(|path| path.components().count());
+    closed.sort_by_key(|path| (path.components().count(), path.clone()));
+    closed.dedup();
     closed
+}
+
+/// The writable roots strictly inside `path`: allowed again after it is closed.
+fn writable_inside<'a>(
+    writable: &'a [PathBuf],
+    path: &'a Path,
+) -> impl Iterator<Item = &'a PathBuf> {
+    writable
+        .iter()
+        .filter(move |dir| dir.starts_with(path) && dir.as_path() != path)
 }
 
 /// What the room profile hides on top of the protected directories.
@@ -463,7 +496,7 @@ pub fn codex_seatbelt_profile(
             "(deny file-write* (subpath {}))\n",
             seatbelt_literal(path)?
         ));
-        for dir in writable.iter().filter(|dir| dir.starts_with(path)) {
+        for dir in writable_inside(&writable, path) {
             profile.push_str(&format!(
                 "(allow file-write* (subpath {}))\n",
                 seatbelt_literal(dir)?
@@ -567,49 +600,60 @@ pub fn codex_bubblewrap_args(
         .into_iter()
         .filter(|dir| dir.exists() && !outside.contains(dir))
         .collect();
-    for dir in &writable {
-        let text = sandbox_text(dir)?.to_string();
-        args.extend(["--bind".to_string(), text.clone(), text]);
-    }
-    // KT-2451 — as the Seatbelt profile: a closed path read-only again after the
-    // temp roots, its folders above pinned first, the own roots inside rebound.
-    let closed: Vec<PathBuf> = codex_write_closed(mode, roots, &writable)
-        .into_iter()
-        .filter(|path| path.exists())
-        .collect();
-    for dir in pinned_ancestors(&closed, &writable) {
-        let text = sandbox_text(&dir)?.to_string();
-        args.extend(["--bind".to_string(), text.clone(), text]);
-    }
-    for path in &closed {
-        let text = sandbox_text(path)?.to_string();
-        args.extend(["--ro-bind".to_string(), text.clone(), text]);
-        for dir in writable.iter().filter(|dir| dir.starts_with(path)) {
-            let text = sandbox_text(dir)?.to_string();
-            args.extend(["--bind".to_string(), text.clone(), text]);
-        }
-    }
+    // KT-2451 — a closed path read-only again under the temp roots, the own roots
+    // inside it writable again.
+    let (closed, missing): (Vec<PathBuf>, Vec<PathBuf>) =
+        codex_write_closed(mode, roots, &writable)
+            .into_iter()
+            .partition(|path| path.exists());
     let read_only: Vec<PathBuf> = codex_read_only_inside(mode, roots)
         .into_iter()
         .filter(|dir| dir.exists() && !sealed.iter().any(|git| dir.starts_with(git)))
         .collect();
-    // KT-2103 (R1) — a folder that holds a closed name but is no mount point can
-    // be renamed with the mount inside it, and the name created again: each
-    // folder between a writable root and a closed name is bound onto itself
-    // first, so it is a mount point the kernel refuses to rename (EBUSY).
-    for dir in pinned_ancestors(&read_only, &writable) {
-        let text = sandbox_text(&dir)?.to_string();
-        args.extend(["--bind".to_string(), text.clone(), text]);
-    }
     // The own `.git` read-only whole: a mount point, so it cannot be renamed or
     // replaced, and no name in it is created. Commits are made outside the turn.
-    for dir in sealed.iter().filter(|dir| dir.exists()) {
-        let text = sandbox_text(dir)?.to_string();
-        args.extend(["--ro-bind".to_string(), text.clone(), text]);
+    let mut rules: Vec<(PathBuf, bool)> = writable.iter().map(|dir| (dir.clone(), true)).collect();
+    rules.extend(
+        closed
+            .iter()
+            .chain(sealed.iter().filter(|dir| dir.exists()))
+            .chain(&read_only)
+            .map(|path| (path.clone(), false)),
+    );
+    // `bwrap` binds only what exists: a missing closed path the launch could
+    // create (its nearest folder writable) refuses the launch.
+    if let Some(missing) = missing.iter().find(|path| {
+        path.ancestors()
+            .skip(1)
+            .find(|dir| dir.exists())
+            .is_some_and(|dir| writes_at(&rules, dir))
+    }) {
+        return Err(missing_closed_refusal(missing));
     }
-    for dir in &read_only {
-        let text = sandbox_text(dir)?.to_string();
-        args.extend(["--ro-bind".to_string(), text.clone(), text]);
+    // KT-2103 (R1) — a folder that holds a closed name but is no mount point can
+    // be renamed with the mount inside it, and the name created again: each
+    // folder between a writable root and a closed name is bound onto itself,
+    // so it is a mount point the kernel refuses to rename (EBUSY), as the rules
+    // above it leave it.
+    let guarded: Vec<PathBuf> = closed.iter().chain(&read_only).cloned().collect();
+    let pins: Vec<(PathBuf, bool)> = pinned_ancestors(&guarded, &writable)
+        .into_iter()
+        .map(|dir| {
+            let writes = writes_at(&rules, &dir);
+            (dir, writes)
+        })
+        .collect();
+    rules.extend(pins);
+    // KT-2451 — a bind replaces whatever was mounted below it: shallow first, so
+    // each folder ends as its deepest rule says, read-only where two disagree.
+    rules.sort_by(|a, b| {
+        (a.0.components().count(), &a.0, a.1).cmp(&(b.0.components().count(), &b.0, b.1))
+    });
+    rules.dedup_by(|later, first| later.0 == first.0);
+    for (path, writes) in &rules {
+        let text = sandbox_text(path)?.to_string();
+        let flag = if *writes { "--bind" } else { "--ro-bind" };
+        args.extend([flag.to_string(), text.clone(), text]);
     }
     args.extend(trust_sandbox::bubblewrap_hide_args(&codex_hidden(
         roots, protected, &writable,
@@ -633,6 +677,22 @@ pub(crate) fn unspelled(path: &Path) -> Option<PathBuf> {
     }
     let real = real_path(path);
     real.to_str().is_none().then_some(real)
+}
+
+/// Whether `dir` is writable under `rules`: its deepest rule decides, read-only
+/// where two at that depth disagree, read-only under none (`/` is).
+fn writes_at(rules: &[(PathBuf, bool)], dir: &Path) -> bool {
+    let deepest = rules
+        .iter()
+        .filter(|(path, _)| dir.starts_with(path))
+        .map(|(path, _)| path.components().count())
+        .max();
+    deepest.is_some_and(|depth| {
+        rules
+            .iter()
+            .filter(|(path, _)| dir.starts_with(path) && path.components().count() == depth)
+            .all(|(_, writes)| *writes)
+    })
 }
 
 /// The folders strictly between a writable root and each closed path, shallow

@@ -695,6 +695,15 @@ where
     F: Fn(std::path::PathBuf) -> Fut,
     Fut: std::future::Future<Output = DiscoveryOutcome>,
 {
+    // KT-2451 — a session in a project directory loads that project's plugins:
+    // only where OpenCode runs at Accès complet, as a launch there would.
+    let full = db
+        .with_conn(|conn| {
+            let origin = crate::db::trust::TrustOrigin::default();
+            crate::core::access_launch::level_for(conn, &origin, &AgentType::OpenCode, false)
+        })
+        .await
+        .is_ok_and(|level| level.0 == crate::models::TrustLevel::Full);
     let (scopes, complete) = db
         .with_conn(crate::db::projects::list_projects)
         .await
@@ -712,6 +721,12 @@ where
             tracing::warn!(%error, "could not list projects for OpenCode discovery; only the user-level catalogue is read");
             (Vec::new(), false)
         });
+    let (scopes, complete) = if full || scopes.is_empty() {
+        (scopes, complete)
+    } else {
+        tracing::info!("OpenCode is below Full access: its project scopes are not discovered");
+        (Vec::new(), false)
+    };
     let discover_scope = &discover_scope;
     let scoped = futures::future::join_all(
         scopes
@@ -3495,6 +3510,14 @@ mod tests {
             .with_conn(move |conn| {
                 crate::db::projects::insert_project(conn, &bench_project)?;
                 crate::db::projects::insert_project(conn, &plain_project)?;
+                // KT-2451 — OpenCode runs in a project only at Accès complet.
+                crate::db::trust::set_level(
+                    conn,
+                    crate::models::TrustScope::Instance,
+                    None,
+                    crate::models::TrustLevel::Full,
+                    "t",
+                )?;
                 Ok(())
             })
             .await
@@ -3560,6 +3583,44 @@ mod tests {
             .iter()
             .all(|model| model.availability == ModelAvailability::Available
                 && model.provenance == ModelProvenance::Live));
+    }
+
+    /// KT-2451 (Claude 7) — below Accès complet OpenCode is never started in a
+    /// project's directory to list models (it loads the project's plugins at
+    /// once): only the neutral discovery runs, and the snapshot says it is partial.
+    #[tokio::test]
+    async fn opencode_discovery_below_full_access_never_starts_in_a_project() {
+        let root = tempfile::TempDir::new().unwrap();
+        let bench = root.path().join("bench");
+        std::fs::create_dir_all(&bench).unwrap();
+        std::fs::write(bench.join("opencode.json"), "{}").unwrap();
+        let database = test_db();
+        let bench_project = project_at("p-bench", "bench", &bench);
+        database
+            .with_conn(move |conn| crate::db::projects::insert_project(conn, &bench_project))
+            .await
+            .unwrap();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let outcome = TEST_DISCOVERY
+            .scope(
+                DiscoveryOutcome::Live(vec![offered("opencode/big-pickle")]),
+                discover_opencode_with(&database, |dir| {
+                    asked.lock().unwrap().push(dir.clone());
+                    async move { DiscoveryOutcome::Live(vec![offered("ollama/qwen3.8:27b")]) }
+                }),
+            )
+            .await;
+        assert!(
+            asked.lock().unwrap().is_empty(),
+            "{:?}",
+            asked.lock().unwrap()
+        );
+        let DiscoveryOutcome::Listing { models, served } = outcome else {
+            panic!("a snapshot without the project scopes is partial: {outcome:?}");
+        };
+        assert_eq!(served, ServedListing::Partial);
+        let ids: Vec<&str> = models.iter().map(|m| m.model_id.as_str()).collect();
+        assert_eq!(ids, vec!["opencode/big-pickle"]);
     }
 
     fn listed(model_id: &str) -> DiscoveredModel {

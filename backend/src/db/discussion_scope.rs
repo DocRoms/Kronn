@@ -458,7 +458,7 @@ fn cannot_edit_because(agent: &AgentType, edit: CodeEdit) -> Option<String> {
             Some("it reaches this room's own project only".to_string())
         }
         CodeEdit::FullLevelRequired => {
-            Some("it starts only with Full access; raise the room's level".to_string())
+            Some("Kronn cannot confine its shell, so it starts only with Full access; raise the room's level".to_string())
         }
     }
 }

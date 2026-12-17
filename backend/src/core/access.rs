@@ -83,7 +83,8 @@ pub enum Reason {
     HostSandboxUnavailable,
     NativeNotConfinedBySystem,
     NativeNotEnabled,
-    /// KT-2451 — OpenCode below Accès complet: never launched.
+    /// KT-2451 — a native ACP agent below Accès complet: never launched, since
+    /// Kronn cannot confine its shell.
     NativeFullLevelRequired,
     ReadPolicy,
     TaskWorkerPolicy,
@@ -810,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn a_native_agent_runs_at_every_level_limited_by_the_broker() {
+    fn a_native_agent_runs_only_at_full_access() {
         let projects = [
             project("own", ProjectKind::Own, CheckoutState::Openable),
             project(
@@ -824,17 +825,14 @@ mod tests {
             for level in [TrustLevel::Standard, TrustLevel::Trusted] {
                 for host in [SANDBOX, DOCKER, BARE] {
                     let access = effective_access(&input(agent, level, host, &projects));
-                    if *agent == AgentType::OpenCode {
-                        // KT-2451 — OpenCode starts only at Accès complet.
-                        assert_eq!(access.launchable, Err(Reason::NativeFullLevelRequired));
-                        assert!(access.roots.is_empty() && access.bridge_all.is_none());
-                        continue;
-                    }
-                    assert_eq!(access.launchable, Ok(()));
-                    assert_eq!(access.confinement, Confinement::Broker);
-                    assert!(access.reasons.contains(&Reason::NativeNotConfinedBySystem));
-                    assert_eq!(mode_of(&access, "cd"), Some(RootMode::Write));
-                    assert_eq!(mode_of(&access, "no"), None);
+                    // KT-2451 — Kronn cannot confine its shell: only at Accès complet.
+                    assert_eq!(
+                        access.launchable,
+                        Err(Reason::NativeFullLevelRequired),
+                        "{agent:?}"
+                    );
+                    assert!(access.roots.is_empty() && access.bridge_all.is_none());
+                    assert_ne!(access.confinement, Confinement::None);
                 }
             }
             let full = effective_access(&input(agent, TrustLevel::Full, SANDBOX, &projects));
@@ -924,7 +922,7 @@ mod tests {
                     request.launch = launch;
                     let access = effective_access(&request);
                     if access.launchable == Err(Reason::NativeFullLevelRequired) {
-                        continue; // KT-2451 — OpenCode below Full: never launched.
+                        continue; // KT-2451 — a native agent below Full: never launched.
                     }
                     assert_eq!(access.confinement, confinement);
                     assert!(access.reasons.contains(&reason));

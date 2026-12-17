@@ -246,7 +246,9 @@ request) and builds a plan (`agents/room_reach.rs`):
 - **Who edits a `code` grant** (KT-2102): the room's scope carries
   `code_access`, the answer of `edit_access_with` for each agent of the room
   (its agent, then its participants) as its next launch would run. Each answer
-  is `opened`, `unconfined`, `codex_sandbox`, `native_broker` or `http_tools`;
+  is `opened`, `unconfined`, `codex_sandbox`, `full_level_required` (a native
+  ACP agent below Accès complet, KT-2451), `native_broker` (kept for older
+  answers; a launch no longer yields it) or `http_tools`;
   checkout states are found by a launch only and are not part of it. The
   « Accès » panel shows it under each Modification line as « N agents sur M
   peuvent le modifier » (red when none can). The detail lists each agent with

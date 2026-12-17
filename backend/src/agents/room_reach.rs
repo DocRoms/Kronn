@@ -170,9 +170,9 @@ pub fn plan_with(
         .into_iter()
         .map(|project| {
             // Codex at its default sandbox opens nothing and edits nothing; nor
-            // does a native agent no broker roots were built for.
-            let codex = (matches!(agent, AgentType::Codex) || is_native(agent) || is_http(agent))
-                && !codex_confined;
+            // does a native agent, launched only at Accès complet (KT-2451).
+            let codex = ((matches!(agent, AgentType::Codex) || is_http(agent)) && !codex_confined)
+                || is_native(agent);
             let checkout = if full_access || codex {
                 None
             } else {
@@ -488,8 +488,8 @@ impl PlannedProject {
                  with full access). {NO_COPY})"
             ),
             Blocked(EditBlock::FullLevelRequired) => format!(
-                "files: {path} (not editable in this run: OpenCode starts only with Full \
-                 access. {NO_COPY})"
+                "files: {path} (not editable in this run: a native agent starts only with \
+                 Full access. {NO_COPY})"
             ),
             Blocked(EditBlock::HttpTools) => format!(
                 "files: {path} (not opened for you in this run: your file tools reach this \
@@ -1561,11 +1561,11 @@ mod tests {
                     }
                     let block = match agent {
                         AgentType::Codex => EditBlock::CodexSandbox,
-                        AgentType::OpenCode => EditBlock::FullLevelRequired,
-                        AgentType::GeminiCli
+                        AgentType::OpenCode
+                        | AgentType::GeminiCli
                         | AgentType::CopilotCli
                         | AgentType::Kiro
-                        | AgentType::Vibe => EditBlock::NativeBroker,
+                        | AgentType::Vibe => EditBlock::FullLevelRequired,
                         AgentType::Ollama
                         | AgentType::LiteLlm
                         | AgentType::Nvidia
@@ -1635,79 +1635,47 @@ mod tests {
         }
     }
 
-    // KT-2103 — a native agent held to the broker's roots edits the projects
-    // opened for it, says it is not confined by the system, and says "never
-    // edit" exactly where the broker will refuse; at full access nothing is opened.
+    // KT-2451 — Kronn cannot confine a native agent's shell: below Accès complet
+    // it is never launched, so no root is opened for it; at full access nothing
+    // is opened either, the broker no longer limits locations.
     #[cfg(unix)] // VerifiedCheckout::verify refuses Windows
     #[test]
-    fn a_native_agent_under_the_broker_edits_an_opened_code_project_and_the_block_says_so() {
+    fn a_native_agent_edits_an_opened_project_only_at_full_access() {
         let temp = tempfile::tempdir().unwrap();
         let work = temp.path().join("work");
         std::fs::create_dir(&work).unwrap();
         let work = work.canonicalize().unwrap();
         let repo = checkout(temp.path(), "repo");
-        // KT-2451 — OpenCode below Accès complet is never launched: its line says so.
-        let opencode = plan_with(
-            &AgentType::OpenCode,
-            Some(&work),
-            false,
-            true,
-            RoomReach {
-                granted: vec![reached("p1", "repo", &repo, ScopeAccess::Code)],
-                requestable: vec![],
-            },
-        );
-        assert_eq!(
-            opencode.granted[0].edit,
-            EditAccess::Blocked(EditBlock::FullLevelRequired)
-        );
-        assert!(opencode
-            .prompt()
-            .contains("OpenCode starts only with Full access"));
-        for agent in [AgentType::GeminiCli, AgentType::Vibe, AgentType::Kiro] {
+        // KT-2451 — a native agent below Accès complet is never launched: its
+        // line says so and no broker root is built for it.
+        for agent in [
+            AgentType::OpenCode,
+            AgentType::GeminiCli,
+            AgentType::CopilotCli,
+            AgentType::Kiro,
+            AgentType::Vibe,
+        ] {
             for access in [ScopeAccess::Read, ScopeAccess::Plan, ScopeAccess::Code] {
                 let reach = || RoomReach {
                     granted: vec![reached("p1", "repo", &repo, access)],
                     requestable: vec![],
                 };
                 let code = access == ScopeAccess::Code;
-                let confined = plan_with(&agent, Some(&work), false, true, reach());
-                let line = confined
-                    .prompt()
-                    .lines()
-                    .find(|line| line.starts_with("- repo"))
-                    .map(str::to_owned)
-                    .unwrap();
-                let entry = &confined.granted[0];
-                assert_eq!(entry.edit.allowed(), code, "{agent:?} {access:?}: {line}");
-                assert_eq!(confined.checkouts().len(), 1, "the broker gets its root");
-                assert_eq!(
-                    line.contains("edit it like your own project"),
-                    code,
-                    "{line}"
-                );
-                assert_eq!(line.contains("never edit"), !code, "{line}");
-                assert!(!line.contains(NO_COPY), "{line}");
-                let prompt = confined.prompt();
-                assert!(
-                    prompt.contains("not confined by the system")
-                        && prompt
-                            .contains("answers what your runtime asks, not what its shell does"),
-                    "{prompt}"
-                );
-                assert_eq!(
-                    entry.edit,
-                    edit_access_with(&agent, false, true, access, checkout_state(entry.files))
-                );
-                // No broker roots built for the launch: its own project only.
-                let bare = plan_with(&agent, Some(&work), false, false, reach());
-                assert!(bare.checkouts().is_empty());
-                if code {
-                    assert_eq!(
-                        bare.granted[0].edit,
-                        EditAccess::Blocked(EditBlock::NativeBroker)
-                    );
-                    assert!(bare.prompt().contains(NO_COPY));
+                for codex_confined in [true, false] {
+                    let below = plan_with(&agent, Some(&work), false, codex_confined, reach());
+                    assert!(below.checkouts().is_empty(), "{agent:?} {access:?}");
+                    if code {
+                        assert_eq!(
+                            below.granted[0].edit,
+                            EditAccess::Blocked(EditBlock::FullLevelRequired),
+                            "{agent:?}"
+                        );
+                        assert!(below
+                            .prompt()
+                            .contains("a native agent starts only with Full access"));
+                    } else {
+                        assert!(!below.granted[0].edit.allowed(), "{agent:?} {access:?}");
+                    }
                 }
                 // Full access: nothing opened, the broker no longer limits locations.
                 let full = plan_with(&agent, Some(&work), true, true, reach());

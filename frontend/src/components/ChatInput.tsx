@@ -91,6 +91,23 @@ import { ContextPicker } from './ContextPicker';
 /** Recommended for a debate, offered first and ticked when it opens. */
 const DEBATE_SKILL_IDS = ['token-saver', 'devils-advocate'];
 
+/** KT-2451 — a native agent is never run confined: not enabled, it says where to
+ *  enable it; enabled below Accès complet, it is refused. */
+function debateRestrictedText(
+  t: ChatInputProps['t'],
+  held: readonly AgentType[],
+  requiresEnable?: (type: AgentType) => boolean,
+): string {
+  const names = (agents: readonly AgentType[]) => agents.map(agent => AGENT_LABELS[agent] ?? agent).join(', ');
+  const disabled = held.filter(agent => isNativeAgent(agent) && requiresEnable?.(agent));
+  const refused = held.filter(agent => isNativeAgent(agent) && !disabled.includes(agent));
+  return [
+    disabled.length > 0 ? fullAccessRequiredText(t, names(disabled)) : '',
+    refused.length > 0 ? t('access.restricted.nativeRefused', names(refused)) : '',
+    held.some(agent => !isNativeAgent(agent)) ? t('access.restricted.debate') : '',
+  ].filter(Boolean).join(' ');
+}
+
 let sttWorker: Worker | null = null;
 function getSttWorker(): Worker {
   if (!sttWorker) {
@@ -149,6 +166,8 @@ export interface ChatInputProps {
   onWorktreeErrorDismiss: () => void;
   onWorktreeRetry: () => void;
   isAgentRestricted: (type: AgentType) => boolean;
+  /** A native agent that runs only once enabled (KT-2103). */
+  requiresEnable?: (type: AgentType) => boolean;
   contextFiles?: ContextFile[];
   onUploadFiles?: (files: File[]) => void;
   onDeleteContextFile?: (fileId: string) => void;
@@ -205,6 +224,7 @@ export function ChatInput({
   onWorktreeErrorDismiss,
   onWorktreeRetry,
   isAgentRestricted,
+  requiresEnable,
   contextFiles = [],
   onUploadFiles,
   onDeleteContextFile,
@@ -2400,12 +2420,7 @@ export function ChatInput({
                 <div className="disc-restricted-warn" style={{ marginTop: 8, marginBottom: 0 }}>
                   <AlertTriangle size={10} className="text-warning flex-shrink-0" />
                   <span className="disc-restricted-warn-text">
-                    {debateAgents.some(a => isAgentRestricted(a) && isNativeAgent(a))
-                      ? fullAccessRequiredText(t, debateAgents
-                        .filter(a => isAgentRestricted(a) && isNativeAgent(a))
-                        .map(a => AGENT_LABELS[a] ?? a)
-                        .join(', '))
-                      : t('access.restricted.debate')}
+                    {debateRestrictedText(t, debateAgents.filter(a => isAgentRestricted(a)), requiresEnable)}
                   </span>
                 </div>
               )}

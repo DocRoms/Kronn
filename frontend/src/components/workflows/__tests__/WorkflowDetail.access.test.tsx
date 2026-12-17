@@ -127,6 +127,14 @@ describe('WorkflowDetail — a Claude Code step below Accès complet', () => {
     expect(trustApi.get).toHaveBeenCalledWith('workflow', 'wf-1');
   });
 
+  // KT-2451 — a native agent below Accès complet is refused, never run confined.
+  it('says Kronn does not launch a Gemini CLI step below Accès complet', async () => {
+    vi.mocked(trustApi.get).mockResolvedValue(accessWith('trusted'));
+    renderDetail({ ...workflow, steps: [{ ...claudeStep, agent: 'GeminiCli' }] } as Workflow);
+    expect((await screen.findByTestId('step-restricted')).textContent).toContain('access.restricted.nativeRefused');
+    expect(screen.queryByText('config.restrictedStep')).toBeNull();
+  });
+
   it('says nothing once Claude Code is at Accès complet in this workflow', async () => {
     vi.mocked(trustApi.get).mockResolvedValue(accessWith('full'));
     renderWithStep();

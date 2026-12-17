@@ -415,6 +415,80 @@ fn a_native_agent_that_is_not_enabled_blocks_the_run() {
     assert!(readiness.ready, "{:?}", readiness.blockers);
 }
 
+/// KT-2451 (Claude 6) — an enabled native agent below the workflow's Accès
+/// complet is a blocker before the run, as is one given repositories to keep
+/// read-only; the workflow at Full lifts the first. A debate reviewer counts.
+#[test]
+fn a_native_step_below_full_access_or_reading_only_blocks_the_run() {
+    use crate::models::{AgentType, MultiAgentReviewConfig, TrustLevel, TrustScope};
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    crate::db::migrations::run(&conn).unwrap();
+    let _on = crate::core::config::test_native_enabled::set(&AgentType::GeminiCli, true);
+    let agent_step = |name: &str, agent: AgentType| WorkflowStep {
+        name: name.into(),
+        step_type: StepType::Agent,
+        agent,
+        prompt_template: "Review the change.".into(),
+        ..Default::default()
+    };
+    let mut debated = agent_step("debated", AgentType::ClaudeCode);
+    debated.multi_agent_review = Some(MultiAgentReviewConfig {
+        reviewer_agent: AgentType::GeminiCli,
+        reviewer_tier: None,
+        debate_prompt: "Challenge it".into(),
+        max_rounds: Some(1),
+    });
+    let wf = workflow(
+        "native-level",
+        vec![agent_step("review", AgentType::GeminiCli), debated],
+        vec![],
+    );
+    let located = |readiness: &WorkflowReadiness, reason: &str| -> Vec<String> {
+        readiness
+            .blockers
+            .iter()
+            .filter(|b| b.reason.as_deref() == Some(reason))
+            .map(|b| b.step.clone().unwrap())
+            .collect()
+    };
+    let readiness = assess_in_db(&conn, &wf, &HashMap::new());
+    assert!(!readiness.ready);
+    assert_eq!(
+        located(&readiness, "native_full_level_required"),
+        vec!["review", "debated"]
+    );
+    let blocker = readiness
+        .blockers
+        .iter()
+        .find(|b| b.reason.as_deref() == Some("native_full_level_required"))
+        .unwrap();
+    assert!(
+        blocker
+            .message
+            .contains("Gemini CLI starts only with Full access"),
+        "{}",
+        blocker.message
+    );
+    assert!(blocker.action.contains("Full access"), "{}", blocker.action);
+    crate::db::trust::set_level(
+        &conn,
+        TrustScope::Workflow,
+        Some("native-level"),
+        TrustLevel::Full,
+        "t",
+    )
+    .unwrap();
+    let readiness = assess_in_db(&conn, &wf, &HashMap::new());
+    assert!(located(&readiness, "native_full_level_required").is_empty());
+    let mut reading = wf.clone();
+    reading.steps[0].read_only_repos = vec!["/elsewhere".into()];
+    let readiness = assess_in_db(&conn, &reading, &HashMap::new());
+    assert_eq!(
+        located(&readiness, "native_read_only_unsupported"),
+        vec!["review"]
+    );
+}
+
 /// KT-1398 — a CollectApiData source that runs a saved Quick Exec by id is
 /// read from the Quick Exec itself: awaiting a human's approval, it is a
 /// blocker that names the Quick Exec, so the page can approve it in place.

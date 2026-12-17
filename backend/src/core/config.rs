@@ -365,6 +365,24 @@ pub fn saved_max_prompt_bytes() -> Option<usize> {
     }
 }
 
+/// KT-2451 — the UI language saved in config.toml, for a refusal a route with no
+/// `AppState` shows (a workflow step). A test reads English, never the file.
+pub fn saved_ui_language() -> String {
+    if crate::core::test_mode::on() {
+        return "en".into();
+    }
+    config_path()
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|content| saved_ui_language_in(&content))
+        .unwrap_or_else(crate::models::setup::default_ui_language)
+}
+
+pub fn saved_ui_language_in(content: &str) -> Option<String> {
+    let table = content.parse::<toml::Table>().ok()?;
+    Some(table.get("ui_language")?.as_str()?.to_string())
+}
+
 #[cfg_attr(any(test, feature = "test-support"), allow(dead_code))]
 pub fn saved_max_prompt_bytes_in(content: &str) -> Option<usize> {
     let bytes = content

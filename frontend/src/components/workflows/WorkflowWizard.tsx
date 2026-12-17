@@ -29,7 +29,7 @@ import { modeOfTier } from '../../lib/fallbackChain';
 import { MarkdownEditor } from '../MarkdownComposerTools';
 import { buildQuickStartCatalogue, type UnifiedQuickStart } from '../../lib/workflow-quick-start';
 import { parseRepoUrl, buildOldestIssueRequest, inferTrackerSlugFromRepoUrl } from '../../lib/constants';
-import { requiresFullAccessToRun } from '../../lib/agentFullAccess';
+import { isNativeAgent, requiresFullAccessToRun } from '../../lib/agentFullAccess';
 import { AGENT_LABELS, ALL_AGENT_TYPES, agentTextColor, isAgentRestricted } from '../../lib/constants';
 import { fullAccessRequiredText } from '../../lib/serverReason';
 import type {
@@ -2676,7 +2676,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     <AlertTriangle size={12} />
                     <span>{requiresFullAccessToRun(agentAccess, step.agent)
                       ? fullAccessRequiredText(t, AGENT_LABELS[step.agent] ?? step.agent)
-                      : t('config.restrictedStep')}</span>
+                      : isNativeAgent(step.agent)
+                        ? t('access.restricted.nativeRefused', AGENT_LABELS[step.agent] ?? step.agent)
+                        : t('config.restrictedStep')}</span>
                     <AppLink className="kr-inline-link" style={{ marginLeft: 4 }} to={PAGE_PATHS.settings}
                       onNavigate={onNavigateSettings ? () => onNavigateSettings() : undefined}
                     >{t('config.restrictedAgentLink')}</AppLink>

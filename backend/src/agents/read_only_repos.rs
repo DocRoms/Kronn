@@ -1735,6 +1735,8 @@ fn hidden_roots<'a>(
     opened: impl Iterator<Item = &'a PathBuf>,
 ) -> Result<Vec<PathBuf>, String> {
     let opened: Vec<&PathBuf> = opened.collect();
+    // KT-2451 — a temp root as work directory is scratch: nothing under it is walked with it.
+    let scratch = crate::core::vault_guard::is_scratch_dir(work_dir);
     let mut roots = Vec::new();
     for path in registered {
         if !path.canonicalize().is_ok_and(|real| real.is_dir()) {
@@ -1742,7 +1744,8 @@ fn hidden_roots<'a>(
         }
         let root = literal_directory(path)?;
         // One inside an opened root is walked with it.
-        if root.starts_with(work_dir)
+        if root == work_dir
+            || (root.starts_with(work_dir) && !scratch)
             || opened.iter().any(|open| root.starts_with(open))
             || overlaps_protected_dir(&root)
             || is_shared_directory(&root)
@@ -1752,6 +1755,27 @@ fn hidden_roots<'a>(
         push_unique(&mut roots, root);
     }
     Ok(roots)
+}
+
+/// KT-2451 — the registered projects gone from the disk that a launch in
+/// `work_dir` does not own: closed to writes, so none is made again where one was.
+pub(crate) fn missing_registered(
+    registered: &[PathBuf],
+    work_dir: &Path,
+    opened: &[&PathBuf],
+) -> Vec<PathBuf> {
+    let scratch = crate::core::vault_guard::is_scratch_dir(work_dir);
+    let own = crate::core::task_worker_sandbox::real_path(work_dir);
+    registered
+        .iter()
+        .filter(|path| !path.exists())
+        .map(|path| crate::core::task_worker_sandbox::real_path(path))
+        .filter(|root| {
+            *root != own
+                && (scratch || !root.starts_with(&own))
+                && !opened.iter().any(|open| root.starts_with(open))
+        })
+        .collect()
 }
 
 /// Where no name pattern holds (`linux`: `bwrap`), a registered project the
@@ -1970,6 +1994,7 @@ fn codex_room_launch_on(
             skipped.extend(found.skipped);
         }
     }
+    write_closed.extend(missing_registered(registered, &work_dir, &opened));
     if let Some((root, cut)) = truncated {
         return Err(walk_cut_refusal(linux, &root, &cut));
     }

@@ -209,6 +209,8 @@ async fn a_native_agent_that_is_not_enabled_is_not_ready_and_never_spawned() {
 
 /// A probe carries no access decision: it never gets more reach than a launch
 /// with none, whatever the legacy switch says once the agent is enabled.
+/// KT-2451 (Claude 7) — nor does it start in the project, whose plugins and
+/// config a native runtime loads at once: a fresh empty folder, removed after.
 #[tokio::test]
 async fn the_readiness_probe_starts_a_native_runtime_without_full_reach() {
     let project = Project::new();
@@ -239,6 +241,15 @@ async fn the_readiness_probe_starts_a_native_runtime_without_full_reach() {
             !spawns[0].full_access,
             "{agent:?}: a readiness probe was started with full reach"
         );
+        let cwd = std::path::Path::new(&spawns[0].cwd);
+        let project_dir = std::path::Path::new(&project.path())
+            .canonicalize()
+            .unwrap();
+        assert!(
+            !cwd.starts_with(&project_dir) && !cwd.starts_with(project.path()),
+            "{agent:?}: started in the project {cwd:?}"
+        );
+        assert!(!cwd.exists(), "{agent:?}: {cwd:?} left behind");
     }
 }
 

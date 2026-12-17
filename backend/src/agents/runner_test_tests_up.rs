@@ -605,16 +605,27 @@ async fn a_native_agent_that_is_not_enabled_never_reaches_its_transport() {
     }
 }
 
-/// KT-2451 — OpenCode starts only at Accès complet: with no decision, at Standard
-/// and at Trusted the seam refuses it before a spawn, whatever the operator's own
-/// configuration or the old switch say; at Full it spawns, unconfined.
+/// KT-2451 — a native ACP agent starts only at Accès complet, since Kronn cannot
+/// confine its shell: with no decision, at Standard and at Trusted the seam
+/// refuses it before a spawn, whatever the operator's own configuration or the
+/// old switch say; at Full it spawns, unconfined. Given projects to read only,
+/// it is refused at Full too: nothing would hold them read-only.
 #[tokio::test]
 #[serial_test::serial] // the operator's configuration is process-wide
-async fn opencode_is_refused_before_any_spawn_below_full_access() {
+async fn a_native_agent_is_refused_before_any_spawn_below_full_access() {
     use crate::core::access::{AccessSource, ProjectInput, ProjectKind};
     use crate::models::TrustLevel;
-    let _enabled = crate::core::config::test_native_enabled::set(&AgentType::OpenCode, true);
-    let _gemini = crate::core::config::test_native_enabled::set(&AgentType::GeminiCli, true);
+    let natives = [
+        AgentType::OpenCode,
+        AgentType::GeminiCli,
+        AgentType::CopilotCli,
+        AgentType::Kiro,
+        AgentType::Vibe,
+    ];
+    let _enabled: Vec<_> = natives
+        .iter()
+        .map(|agent| crate::core::config::test_native_enabled::set(agent, true))
+        .collect();
     let previous = crate::core::child_env::var_os("OPENCODE_CONFIG_CONTENT");
     crate::core::child_env::set_var("OPENCODE_CONFIG_CONTENT", r#"{"permission":{"*":"allow"}}"#);
     let project = tempfile::tempdir().unwrap();
@@ -641,51 +652,60 @@ async fn opencode_is_refused_before_any_spawn_below_full_access() {
         };
         crate::core::access_launch::discussion_access(agent, (level, source, level), true, &[own])
     };
-    let opencode = AgentType::OpenCode;
-    let (standard, trusted, full) = (
-        room(&opencode, TrustLevel::Standard),
-        room(&opencode, TrustLevel::Trusted),
-        room(&opencode, TrustLevel::Full),
-    );
-    let gemini = room(&AgentType::GeminiCli, TrustLevel::Standard);
-    for (agent, access, spawns_full) in [
-        (&opencode, None, None),
-        (&opencode, Some(&standard), None),
-        (&opencode, Some(&trusted), None),
-        (&opencode, Some(&full), Some(true)),
-        // Gemini CLI at Standard still starts, held by the broker.
-        (&AgentType::GeminiCli, Some(&gemini), Some(false)),
-    ] {
-        let capture = crate::acp::test_native_spawn::capture();
-        let started = start_agent_with_config(AgentStartConfig {
-            full_access: true, // the old switch passed by a route lifts nothing
-            access,
-            ..AgentStartConfig::new(
-                agent,
-                path,
-                "hello",
-                &tokens,
-                RegisteredProjects::Known(Vec::new()),
-            )
-        })
-        .await;
-        let error = started.err().expect("stopped before or at the spawn");
-        let spawns: Vec<bool> = crate::acp::test_native_spawn::spawns()
-            .iter()
-            .map(|spawn| spawn.full_access)
-            .collect();
-        drop(capture);
-        assert_eq!(spawns, Vec::from_iter(spawns_full), "{agent:?} {error}");
-        if spawns_full.is_none() {
-            assert!(
-                error.starts_with(NATIVE_FULL_ACCESS_REQUIRED)
-                    && error.contains(NATIVE_FULL_LEVEL_REQUIRED),
-                "{error}"
-            );
-            assert!(
-                error.contains("OpenCode starts only with Full access"),
-                "{error}"
-            );
+    let read = tempfile::tempdir().unwrap();
+    let read_dirs = [read.path().to_string_lossy().into_owned()];
+    for agent in &natives {
+        let (standard, trusted, full) = (
+            room(agent, TrustLevel::Standard),
+            room(agent, TrustLevel::Trusted),
+            room(agent, TrustLevel::Full),
+        );
+        let label = agent_settings_label(agent);
+        let mut cases = vec![
+            (None, false, None, NATIVE_FULL_LEVEL_REQUIRED),
+            (Some(&standard), false, None, NATIVE_FULL_LEVEL_REQUIRED),
+            (Some(&trusted), false, None, NATIVE_FULL_LEVEL_REQUIRED),
+            (Some(&full), true, None, "native_read_only_unsupported"),
+        ];
+        // Kiro's launch installs its CLI first when it is not on PATH: a test
+        // never starts it at Full.
+        if *agent != AgentType::Kiro {
+            cases.push((Some(&full), false, Some(true), ""));
+        }
+        for (access, read_only, spawns_full, refusal) in cases {
+            let capture = crate::acp::test_native_spawn::capture();
+            let started = start_agent_with_config(AgentStartConfig {
+                full_access: true, // the old switch passed by a route lifts nothing
+                access,
+                read_only_dirs: if read_only { &read_dirs } else { &[] },
+                ..AgentStartConfig::new(
+                    agent,
+                    path,
+                    "hello",
+                    &tokens,
+                    RegisteredProjects::Known(Vec::new()),
+                )
+            })
+            .await;
+            let error = started.err().expect("stopped before or at the spawn");
+            let spawns: Vec<bool> = crate::acp::test_native_spawn::spawns()
+                .iter()
+                .map(|spawn| spawn.full_access)
+                .collect();
+            drop(capture);
+            assert_eq!(spawns, Vec::from_iter(spawns_full), "{agent:?} {error}");
+            if spawns_full.is_none() {
+                assert!(
+                    error.starts_with(NATIVE_FULL_ACCESS_REQUIRED) && error.contains(refusal),
+                    "{agent:?} {error}"
+                );
+                let said = if read_only {
+                    format!("{label} cannot keep a project read-only")
+                } else {
+                    format!("{label} starts only with Full access")
+                };
+                assert!(error.contains(&said), "{error}");
+            }
         }
     }
     match previous {

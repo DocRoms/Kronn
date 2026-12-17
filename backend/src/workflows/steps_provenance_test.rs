@@ -663,6 +663,63 @@ async fn a_native_reviewer_never_inherits_its_author_s_full_access() {
     }
 }
 
+/// KT-2451 (Claude 6) — a native author given repositories to keep read-only is
+/// refused at Accès complet too, before any turn, with that reason rather than
+/// a level it already has.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_native_step_reading_only_is_refused_at_full_access_with_its_reason() {
+    let _on = crate::core::config::test_native_enabled::set(&AgentType::GeminiCli, true);
+    let dir = tempfile::tempdir().unwrap();
+    let read = tempfile::tempdir().unwrap();
+    let project = dir.path().to_string_lossy().into_owned();
+    let mut step = step();
+    step.agent = AgentType::GeminiCli;
+    step.agent_settings = None;
+    step.read_only_repos = vec![read.path().to_string_lossy().into_owned()];
+    let tokens = TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: vec![],
+        disabled_overrides: vec![],
+    };
+    let capture = crate::acp::test_native_spawn::capture();
+    let result = execute_step(
+        &step,
+        &project,
+        None,
+        &project,
+        &tokens,
+        true,
+        &TemplateContext::new(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some("test-run"),
+    )
+    .await
+    .result;
+    let spawns = crate::acp::test_native_spawn::spawns();
+    drop(capture);
+    assert_eq!(result.status, RunStatus::Failed);
+    assert!(
+        result.output.starts_with("native_full_access_required:")
+            && result.output.contains("native_read_only_unsupported")
+            && result
+                .output
+                .contains("Gemini CLI cannot keep a project read-only"),
+        "{}",
+        result.output
+    );
+    assert!(spawns.is_empty(), "never started: {spawns:?}");
+}
+
 /// KT-2289 — a reply stopped at its output budget keeps what it generated and
 /// what it spent, and is not retried: the same budget would cut it again.
 #[tokio::test]

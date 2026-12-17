@@ -67,12 +67,16 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
         <p className="set-meta">{t('trust.section.hint')}</p>
         <VaultStatus sandbox={sandbox} />
         {enrolled === false && (
-          <p className="set-meta" data-testid="trust-need-proof">
-            {t('access.default.noAuthenticator')}{' '}
-            <TrustSectionLink section={TRUST_PROOF_SECTION} data-testid="trust-need-proof-link">
-              {t('trust.panel.proofEnrolLink')}
-            </TrustSectionLink>
-          </p>
+          <>
+            <p className="set-meta" data-testid="trust-need-proof">
+              {t('access.default.noAuthenticator')}{' '}
+              <TrustSectionLink section={TRUST_PROOF_SECTION} data-testid="trust-need-proof-link">
+                {t('trust.panel.proofEnrolLink')}
+              </TrustSectionLink>
+            </p>
+            {/* KT-2451 — without an authenticator, a raw loopback request still serves the export. */}
+            <p className="access-secrets-warning" data-testid="trust-local-api-secrets">{t('access.default.localApiSecrets')}</p>
+          </>
         )}
         <AccessMigrationCard view={view} onError={onError} />
         <div className="access-default-control">

@@ -23,6 +23,8 @@ const BLOCKER_REASON_KEY: Record<string, string> = {
   level_never_approves: 'wf.blockerReason.level_never_approves',
   repository_approval_required: 'wf.blockerReason.repository_approval_required',
   native_full_access_required: 'wf.blockerReason.native_full_access_required',
+  native_full_level_required: 'wf.blockerReason.native_full_level_required',
+  native_read_only_unsupported: 'wf.blockerReason.native_read_only_unsupported',
   decision_connection_unavailable: 'wf.blockerReason.decision_connection_unavailable',
   decision_model_not_installed: 'wf.blockerReason.decision_model_not_installed',
   decision_model_missing: 'wf.blockerReason.decision_model_missing',

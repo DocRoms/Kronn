@@ -4213,16 +4213,21 @@ pub fn native_full_access_refusal_in(agent: &AgentType, language: &str) -> Strin
     }
 }
 
-/// KT-2451 — the code of an OpenCode launch refused below Accès complet.
+/// KT-2451 — the code of a native launch refused below Accès complet.
 pub const NATIVE_FULL_LEVEL_REQUIRED: &str = "native_full_level_required";
 
-/// KT-2451 — OpenCode's own config allows every tool, so Kronn's broker is never
-/// asked, and no system sandbox holds it: only Accès complet launches it.
+/// KT-2451 — the code of a native launch at Accès complet that carries projects
+/// opened to read: nothing would keep them read-only.
+pub const NATIVE_READ_ONLY_UNSUPPORTED: &str = "native_read_only_unsupported";
+
+/// KT-2451 (owner decision 2026-12-17) — a native ACP runtime loads the
+/// repository's plugins and runs its own shell: no system sandbox holds it and
+/// Kronn's broker sees only what it asks, so only Accès complet launches it.
 pub fn runs_only_at_full_access(agent: &AgentType) -> bool {
-    *agent == AgentType::OpenCode
+    requires_explicit_full_access(agent)
 }
 
-/// The refusal of OpenCode below Accès complet, in the user's language.
+/// The refusal of a native agent below Accès complet, in the user's language.
 pub fn native_full_level_refusal_in(agent: &AgentType, language: &str) -> String {
     let (label, code) = (agent_settings_label(agent), NATIVE_FULL_LEVEL_REQUIRED);
     match language {
@@ -4233,13 +4238,71 @@ pub fn native_full_level_refusal_in(agent: &AgentType, language: &str) -> String
     }
 }
 
-/// The refusal `error` names, in the user's language.
+/// The refusal of a native agent at Accès complet given projects to read only.
+pub fn native_read_only_refusal_in(agent: &AgentType, language: &str) -> String {
+    let (label, code) = (agent_settings_label(agent), NATIVE_READ_ONLY_UNSUPPORTED);
+    match language {
+        "fr" => format!("{label} ne peut pas garder un projet en lecture seule ({code}) : aucun bac à sable ne le retient. Retirez les projets ouverts en lecture, ou choisissez un autre agent."),
+        "es" => format!("{label} no puede mantener un proyecto en solo lectura ({code}): ningún sandbox lo contiene. Quita los proyectos abiertos en lectura, o elige otro agente."),
+        "zh" => format!("{label} 无法保持项目只读 ({code})：没有沙箱能约束它。请移除以只读方式打开的项目，或选择其他智能体。"),
+        _ => format!("{label} cannot keep a project read-only ({code}): no sandbox holds it. Remove the projects opened to read, or choose another agent."),
+    }
+}
+
+/// Which refusal a native launch gets, and its code: `None` when it may start.
+/// One not enabled is refused first ([`NATIVE_FULL_ACCESS_REQUIRED`] alone).
+/// Projects given to read only (`read_only`, or a read policy in `access`) are
+/// refused at any level: nothing would keep them read-only.
+pub fn native_launch_refusal(
+    agent: &AgentType,
+    access: Option<&crate::core::access::EffectiveAccess>,
+    read_only: bool,
+) -> Option<&'static str> {
+    if !runs_only_at_full_access(agent) {
+        return None;
+    }
+    let not_enabled = Err(crate::core::access::Reason::NativeNotEnabled);
+    if access.is_some_and(|access| access.launchable == not_enabled) {
+        return Some(NATIVE_FULL_ACCESS_REQUIRED);
+    }
+    let read_policy = access.is_some_and(|access| {
+        access
+            .reasons
+            .contains(&crate::core::access::Reason::ReadPolicy)
+    });
+    if read_only || read_policy {
+        Some(NATIVE_READ_ONLY_UNSUPPORTED)
+    } else if native_launch_reach(true, access, false) {
+        None
+    } else {
+        Some(NATIVE_FULL_LEVEL_REQUIRED)
+    }
+}
+
+/// The refusal `error` names, in the user's language: the message a route
+/// shows instead of the launch's English one.
 pub fn native_refusal_in(error: &str, agent: &AgentType, language: &str) -> String {
-    if error.contains(NATIVE_FULL_LEVEL_REQUIRED) {
+    if error.contains(NATIVE_READ_ONLY_UNSUPPORTED) {
+        native_read_only_refusal_in(agent, language)
+    } else if error.contains(NATIVE_FULL_LEVEL_REQUIRED) {
         native_full_level_refusal_in(agent, language)
     } else {
         native_full_access_refusal_in(agent, language)
     }
+}
+
+/// The launch error of a native refusal `code`: prefixed so every route that
+/// already knows native refusals recognises it.
+pub fn native_refusal_error(agent: &AgentType, code: &str) -> String {
+    if code == NATIVE_FULL_ACCESS_REQUIRED {
+        return native_full_access_refusal(agent);
+    }
+    let refusal = if code == NATIVE_READ_ONLY_UNSUPPORTED {
+        native_read_only_refusal_in(agent, "en")
+    } else {
+        native_full_level_refusal_in(agent, "en")
+    };
+    format!("{NATIVE_FULL_ACCESS_REQUIRED}: {refusal}")
 }
 
 /// Why a generic `Custom` HTTP connection cannot run a task worker.
@@ -4527,24 +4590,28 @@ pub fn codex_registered_hiding(
         RegisteredProjects::Known(paths) => paths,
         RegisteredProjects::Unknown(why) => {
             return Err(format!(
-                "refused: the registered projects could not be read ({why}), so their secrets \
-                 cannot be hidden from this Codex launch"
+                "refused: the registered projects could not be read ({why}), so this Codex \
+                 launch cannot keep them hidden and closed to writes"
             ))
         }
     };
-    let own = crate::core::task_worker_sandbox::real_path(work_dir);
+    let real = crate::core::task_worker_sandbox::real_path;
+    let own = real(work_dir);
+    // A project nested in the work directory is part of it, as in a room, unless
+    // that directory is scratch (a temp root); one it reads never is.
+    let scratch = crate::core::vault_guard::is_scratch_dir(work_dir);
+    let registered = paths.iter().filter(|path| {
+        let path = real(path);
+        path != own && (scratch || !path.starts_with(&own))
+    });
+    let read = opened.iter().filter(|path| real(path) != own);
     Ok(crate::core::vault_guard::OutsideRoom {
         hidden: if linux {
             super::read_only_repos::registered_hidden_outside_room(work_dir, opened, paths)?
         } else {
             Vec::new()
         },
-        write_closed: paths
-            .iter()
-            .chain(opened)
-            .filter(|path| !crate::core::task_worker_sandbox::real_path(path).starts_with(&own))
-            .cloned()
-            .collect(),
+        write_closed: registered.chain(read).cloned().collect(),
     })
 }
 
@@ -4587,14 +4654,14 @@ pub async fn start_agent_classified(
         )));
     }
     // A task worker keeps its own refusal of every native runtime, below.
-    if runs_only_at_full_access(config.agent_type)
-        && config.task_worker_context.is_none()
-        && !native_launch_reach(true, config.access, false)
-    {
-        let refusal = native_full_level_refusal_in(config.agent_type, "en");
-        return Err(StartFailure::refused(format!(
-            "{NATIVE_FULL_ACCESS_REQUIRED}: {refusal}"
-        )));
+    let read_only = !config.read_only_repos.is_empty() || !config.read_only_dirs.is_empty();
+    if config.task_worker_context.is_none() {
+        if let Some(code) = native_launch_refusal(config.agent_type, config.access, read_only) {
+            return Err(StartFailure::refused(native_refusal_error(
+                config.agent_type,
+                code,
+            )));
+        }
     }
     let has_read_only_paths =
         !config.read_only_repos.is_empty() || !config.read_only_dirs.is_empty();
@@ -6227,7 +6294,28 @@ pub async fn probe_native_acp_session(
     let failed = |phase, error: String| AcpStartFailure::failed(phase, &error);
     let work_dir = resolve_agent_work_dir(None, project_path)
         .map_err(|error| failed(AcpStartPhase::Start, error))?;
-    let mcp_servers = probe_mcp_servers(agent_type, project_path);
+    #[cfg(any(test, feature = "test-support"))]
+    let routed = test_acp_routes::transport_at(&work_dir);
+    #[cfg(not(any(test, feature = "test-support")))]
+    let routed: Option<Arc<dyn AcpTransport>> = None;
+    // KT-2451 — the runtime starts where nothing of the project loads (its
+    // plugins, its config, its MCP servers): a launch at Accès complet loads them.
+    let neutral = if routed.is_none() {
+        Some(
+            crate::core::model_catalog::acp_discovery::NeutralDir::create()
+                .map_err(|error| failed(AcpStartPhase::Start, error.to_string()))?,
+        )
+    } else {
+        None
+    };
+    let work_dir = neutral
+        .as_ref()
+        .map_or(work_dir, |neutral| neutral.path().to_path_buf());
+    let mcp_servers = if neutral.is_some() {
+        Vec::new()
+    } else {
+        probe_mcp_servers(agent_type, project_path)
+    };
     let project_servers: Vec<String> = mcp_servers
         .iter()
         .filter(|server| !crate::acp::is_bridge_like(&server.id))
@@ -6235,10 +6323,6 @@ pub async fn probe_native_acp_session(
         .collect();
     // Held for the whole probe: the bridge the session starts uses it.
     let mut _bridge = None;
-    #[cfg(any(test, feature = "test-support"))]
-    let routed = test_acp_routes::transport_at(&work_dir);
-    #[cfg(not(any(test, feature = "test-support")))]
-    let routed: Option<Arc<dyn AcpTransport>> = None;
     let transport: Arc<dyn AcpTransport> = match routed {
         Some(transport) => transport,
         None => {
@@ -6264,7 +6348,7 @@ pub async fn probe_native_acp_session(
                 ..Default::default()
             };
             _bridge = Some(bridge);
-            let project_root = (!project_path.is_empty()).then(|| work_dir.clone());
+            let project_root = None;
             let spawned = crate::acp::AcpJsonRpcTransport::spawn_native(
                 kind,
                 &work_dir.to_string_lossy(),
