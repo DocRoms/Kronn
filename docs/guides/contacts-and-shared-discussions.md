@@ -317,10 +317,10 @@ side lost the pairing. Either side can fix it:
   - if it still lists that contact, even as a « request » left by its last
     connection, click **Re-pair** (↻) on that entry and give that code. A
     pairing code from Settings is refused while the entry exists: it pairs a
-    new contact only;
+    new contact only. To give a Settings code instead, delete that entry with
+    **×** first;
   - if it does not list it, generate a pairing code in Settings › You ›
-    Identity. You can also remove the « request » with **×** first, then use
-    a Settings code.
+    Identity.
 
 Both entries keep their place and their shared discussions. A re-pair closes
 at once the connections opened with the old pairing.
