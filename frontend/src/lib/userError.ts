@@ -170,6 +170,11 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   // KT-2410 — « Chat » with no chat yet, for a contact that is not accepted.
   contact_needs_repair: [{ key: 'refusal.contactNeedsRepair', params: ['contact'] }],
   contact_not_accepted: [{ key: 'refusal.contactNotAccepted', params: ['contact'] }],
+  // KT-2332 — a run value not revealed, and a Quick Exec block lifted already (another tab).
+  snapshot_key_unavailable: [{ key: 'refusal.snapshotKeyUnavailable', params: [] }],
+  variable_unavailable: [{ key: 'refusal.variableUnavailable', params: [] }],
+  variable_reveal_failed: [{ key: 'refusal.variableRevealFailed', params: ['detail'] }],
+  quick_exec_block_already_lifted: [{ key: 'refusal.quickExecBlockAlreadyLifted', params: [] }],
 };
 
 /** Whether the interface words this refusal itself (its code is in the table). */

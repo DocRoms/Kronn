@@ -2506,7 +2506,7 @@ pub async fn lift_quick_exec_block(
         Ok(true) => (StatusCode::OK, Json(ApiResponse::ok(true))),
         Ok(false) => refused(
             StatusCode::NOT_FOUND,
-            ApiErrorCode::NotFound,
+            ApiErrorCode::QuickExecBlockAlreadyLifted,
             "No such block: it was lifted already",
         ),
         Err(error) => internal(error),

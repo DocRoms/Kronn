@@ -8242,6 +8242,38 @@ async fn a_lift_without_a_code_asks_for_it_and_counts_no_failure() {
     );
 }
 
+/// KT-2332 — a block lifted already, from another tab, is refused with its own
+/// code, which the interface words: never the generic `not_found`.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_block_lifted_twice_is_refused_with_its_own_code() {
+    use crate::models::LiftQuickExecBinaryBlockRequest;
+    let (state, _dir) = unenrolled();
+    two_projects(&state).await;
+    let refused = agent_create(&state, agent_line("pa", "curl", &["https://a.test"]), "ra").await;
+    refuse(&state, &refused).await;
+    let lift = || {
+        crate::api::trust::lift_quick_exec_block(
+            axum::extract::State(state.clone()),
+            Confirm::on(Channel::Ui),
+            Json(LiftQuickExecBinaryBlockRequest {
+                project_id: "pa".into(),
+                binary: "curl".into(),
+                confirmed: true,
+                proof: None,
+            }),
+        )
+    };
+    let (status, Json(first)) = lift().await;
+    assert_eq!(status, StatusCode::OK, "{:?}", first.error);
+    let (status, Json(again)) = lift().await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{:?}", again.error);
+    assert_eq!(
+        again.error_code.as_deref(),
+        Some("quick_exec_block_already_lifted")
+    );
+}
+
 // ─── KT-2212 round 13 ───────────────────────────────────────────────────────
 
 /// Round 13 (item 1) — a container or VM runtime client's daemon runs outside

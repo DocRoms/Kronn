@@ -477,6 +477,12 @@ describe('WorkflowDetail — runs list', () => {
       const { ApiRequestError } = await import('../../../lib/apiRequestError');
       return new ApiRequestError('needs a local caller or the operator token', 'local_or_token_required');
     }, () => 'refusal.localOrTokenRequired', /operator token/],
+    ['the value gone', async () => {
+      const { ApiRequestError } = await import('../../../lib/apiRequestError');
+      return new ApiRequestError('Variable unavailable or expired', 'variable_unavailable', {
+        success: false, error: 'Variable unavailable or expired', error_code: 'variable_unavailable',
+      });
+    }, () => 'refusal.variableUnavailable', /unavailable or expired/],
   ])('says why a variable was not revealed, in the interface words, after %s', async (_, failure, said, english) => {
     const { executionVariables } = await import('../../../lib/api');
     vi.mocked(executionVariables.metadata).mockResolvedValue({

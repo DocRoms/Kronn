@@ -12989,6 +12989,33 @@ async fn execution_context_http_routes_keep_values_masked_reveal_on_demand_and_a
     assert_eq!(reveal_audits, 1);
     assert_eq!(retention_audits, 1);
 
+    // KT-2332 — a value not revealed says why with a code the interface words.
+    let reveal = |variable: &'static str| {
+        let app = build_router_with_auth(state.clone(), false);
+        let uri = format!("{route}/reveal");
+        async move { post_json(app, &uri, serde_json::json!({ "variable": variable })).await }
+    };
+    let (_, gone) = reveal("no_such_variable").await;
+    assert_eq!(gone["error_code"], "variable_unavailable", "{gone}");
+    state.config.write().await.encryption_secret = Some(kronn::core::crypto::generate_secret());
+    let (_, unreadable) = reveal("token").await;
+    assert_eq!(
+        unreadable["error_code"], "variable_reveal_failed",
+        "{unreadable}"
+    );
+    assert!(
+        unreadable["error_params"]["detail"]
+            .as_str()
+            .is_some_and(|detail| !detail.is_empty()),
+        "{unreadable}"
+    );
+    state.config.write().await.encryption_secret = None;
+    let (_, keyless) = reveal("token").await;
+    assert_eq!(
+        keyless["error_code"], "snapshot_key_unavailable",
+        "{keyless}"
+    );
+
     let (_, missing) = get_json(
         build_router_with_auth(state, false),
         "/api/execution-context/quick_exec/unknown-run",

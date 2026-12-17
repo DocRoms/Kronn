@@ -969,7 +969,8 @@ fn api_error_code_strings_are_stable_snake_case() {
 /// (`CODED_REFUSALS`): the code union is not exported to TypeScript. So do the
 /// install, enrolment and local-or-token refusals of KT-2332/2334, and the commit
 /// identity and AI doc folder refusals of KT-2335, and the project create
-/// refusals of KT-2340 and the contact add refusals of KT-2370.
+/// refusals of KT-2340 and the contact add refusals of KT-2370, and a run value
+/// not revealed and a block lifted already.
 #[test]
 fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
     // The table alone: a code named only in a comment has no sentence.
@@ -997,6 +998,10 @@ fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
                     "sub_workflow_foreach_needs_worktree",
                     "sub_workflow_foreach_needs_project",
                     "sub_workflow_child_disabled",
+                    "snapshot_key_unavailable",
+                    "variable_unavailable",
+                    "variable_reveal_failed",
+                    "quick_exec_block_already_lifted",
                 ]
                 .contains(code)
         })

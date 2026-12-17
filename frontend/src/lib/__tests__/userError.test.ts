@@ -266,6 +266,11 @@ describe('localizedRefusal (KT-2270)', () => {
     ['bootstrap_agent_no_api_key', 'Codex has no API key.', { agent: 'Codex' }, 'Codex'],
     ['bootstrap_agent_not_signed_in', 'Codex is not signed in.', { agent: 'Codex' }, 'Codex'],
     ['sub_workflow_foreach_needs_worktree', 'Step SubWorkflow « review_each » runs a foreach', { step: 'review_each' }, 'review_each'],
+    // KT-2332 — a run value not revealed, and a Quick Exec block lifted already.
+    ['snapshot_key_unavailable', 'Snapshot key unavailable', {}, null],
+    ['variable_unavailable', 'Variable unavailable or expired', {}, null],
+    ['variable_reveal_failed', 'Reveal failed: aead::Error', { detail: 'aead::Error' }, 'aead::Error'],
+    ['quick_exec_block_already_lifted', 'No such block: it was lifted already', {}, null],
   ];
 
   it.each(createRefusals)('words %s in every language, with its value', (code, english, params, shows) => {

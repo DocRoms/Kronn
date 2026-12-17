@@ -342,6 +342,14 @@ pub enum ApiErrorCode {
     /// request, a pairing not confirmed, a refused contact);
     /// `error_params.contact` names it.
     ContactNotAccepted,
+    /// KT-2332 — a stored run value not revealed: this Kronn's key is missing,
+    /// the value is gone (expired, or its run deleted), or reading it failed
+    /// (`error_params.detail`).
+    SnapshotKeyUnavailable,
+    VariableUnavailable,
+    VariableRevealFailed,
+    /// KT-2332 — a Quick Exec block lifted already (from another tab).
+    QuickExecBlockAlreadyLifted,
 }
 
 impl ApiErrorCode {
@@ -426,6 +434,10 @@ impl ApiErrorCode {
             ApiErrorCode::GiveBackNothing => "give_back_nothing",
             ApiErrorCode::ContactNeedsRepair => "contact_needs_repair",
             ApiErrorCode::ContactNotAccepted => "contact_not_accepted",
+            ApiErrorCode::SnapshotKeyUnavailable => "snapshot_key_unavailable",
+            ApiErrorCode::VariableUnavailable => "variable_unavailable",
+            ApiErrorCode::VariableRevealFailed => "variable_reveal_failed",
+            ApiErrorCode::QuickExecBlockAlreadyLifted => "quick_exec_block_already_lifted",
         }
     }
 }
