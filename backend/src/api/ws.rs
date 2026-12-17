@@ -1079,6 +1079,21 @@ impl LiveLink {
         pseudo: &str,
         invite_code: &str,
     ) -> Self {
+        Self::up_announcing(state, contact_id, side, pseudo, invite_code, false)
+    }
+
+    /// As [`LiveLink::up`], and announced online even when another socket
+    /// already shows the contact online, when `announce` says the link brought
+    /// news: KT-2370, a dialled handshake that newly proved the pairing opens
+    /// the give-back offer the screen reads on that event.
+    pub fn up_announcing(
+        state: &AppState,
+        contact_id: &str,
+        side: Side,
+        pseudo: &str,
+        invite_code: &str,
+        announce: bool,
+    ) -> Self {
         let link = Self {
             state: state.clone(),
             contact_id: contact_id.to_owned(),
@@ -1086,7 +1101,7 @@ impl LiveLink {
             pseudo: pseudo.to_owned(),
             invite_code: invite_code.to_owned(),
         };
-        if state.peer_links.up(contact_id, side) {
+        if state.peer_links.up(contact_id, side) || announce {
             link.announce(true);
         }
         link
@@ -3643,6 +3658,36 @@ mod origin_and_admission_tests {
         }
         assert!(restored, "the interface is told");
         rate_limit::reset(ip);
+    }
+
+    /// How many « online » presences the bus carried since the last read.
+    fn online_presences(bus: &mut tokio::sync::broadcast::Receiver<WsMessage>) -> usize {
+        let mut count = 0;
+        while let Ok(event) = bus.try_recv() {
+            count += usize::from(matches!(event, WsMessage::Presence { online: true, .. }));
+        }
+        count
+    }
+
+    /// KT-2370 — the contact's own socket shows it online first; the handshake
+    /// this side dials then proves the new pairing, which opens the give-back
+    /// offer: that proof is announced too, so the screen reads the offer live.
+    #[tokio::test]
+    async fn a_new_outbound_proof_is_announced_while_the_contact_is_already_online() {
+        let state = state();
+        let mut bus = state.ws_broadcast.subscribe();
+        let (code, pseudo) = ("kronn:Grace@10.0.0.51:3456", "Grace");
+        let inbound = LiveLink::up(&state, "grace", Side::Inbound, pseudo, code);
+        assert_eq!(online_presences(&mut bus), 1, "the contact came online");
+        let known = LiveLink::up_announcing(&state, "grace", Side::Outbound, pseudo, code, false);
+        assert_eq!(
+            online_presences(&mut bus),
+            0,
+            "a proof already known is no news"
+        );
+        let proven = LiveLink::up_announcing(&state, "grace", Side::Outbound, pseudo, code, true);
+        assert_eq!(online_presences(&mut bus), 1, "a new proof is announced");
+        drop((inbound, known, proven));
     }
 
     /// KT-1650 — the public invite code names a contact, it never admits it: no

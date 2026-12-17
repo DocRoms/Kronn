@@ -3170,6 +3170,53 @@ describe('DiscussionsPage', () => {
     vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
   });
 
+  it('shows the give-back offer live when the dialled link proves the pairing after the contact came online', async () => {
+    // KT-2370 — the contact's own socket shows it online first, before this
+    // side's dialled handshake proves the new pairing; the server announces
+    // that proof as one more « online » presence, and the offer appears then.
+    seedContactsExpanded();
+    vi.mocked(discussionsApi.get).mockResolvedValue(makeListDiscussion('d1', 1));
+    vi.mocked(contactsApi.list).mockResolvedValue([
+      { id: 'c1', pseudo: 'Grace', avatar_email: null, kronn_url: 'http://127.0.0.1:3496', invite_code: 'kronn:Grace@127.0.0.1:3496', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
+    ]);
+    vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
+    const { useWebSocket } = await import('../../hooks/useWebSocket');
+    let fire: Parameters<typeof useWebSocket>[0] | undefined;
+    vi.mocked(useWebSocket).mockImplementation((onMessage) => {
+      fire = onMessage;
+      return { connected: true, connectionState: 'connected' };
+    });
+    const presence = { type: 'presence', from_pseudo: 'Grace', from_invite_code: 'kronn:Grace@127.0.0.1:3496', online: true } as const;
+
+    await wrap(
+      <DiscussionsPage
+        projects={[]}
+        agents={[]}
+        allDiscussions={[makeListDiscussion('d1', 1)]}
+        configLanguage="fr"
+        agentAccess={null}
+        refetchDiscussions={noop}
+        refetchProjects={noop}
+        onNavigate={noop}
+        toast={toastFn}
+        initialActiveDiscussionId="d1"
+        {...liftedProps()}
+      />
+    );
+    await act(async () => { fire?.(presence as unknown as WsMessage); });
+    expect(screen.queryByTestId('contact-giveback-c1')).toBeNull();
+
+    vi.mocked(contactsApi.formerRooms).mockResolvedValue([
+      { contact_id: 'c1', rooms: [{ discussion_id: 'd1', title: 'Revue de version' }] },
+    ]);
+    await act(async () => { fire?.(presence as unknown as WsMessage); });
+
+    expect(await screen.findByTestId('contact-giveback-c1')).toBeInTheDocument();
+    vi.mocked(useWebSocket).mockImplementation(() => ({ connected: false, connectionState: 'connecting' }));
+    vi.mocked(contactsApi.list).mockResolvedValue([]);
+    vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
+  });
+
   it('marks a child queued on batch_run_child_queued WITHOUT refetching the list', async () => {
     // These frames arrive N-at-once for a big batch; a refetch per frame
     // would burst N requests. The handler must only flip queuedMap.

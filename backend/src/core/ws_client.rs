@@ -609,16 +609,19 @@ async fn handle_peer_connection(
     };
     // KT-2370 — the pairing holds at the contact's own address: what a
     // give-back is anchored on.
-    state.peer_links.prove_outbound(contact_id, &pin);
+    let newly_proven = state.peer_links.prove_outbound(contact_id, &pin);
     let mut broadcast_rx = state.ws_broadcast.subscribe();
     let peer = crate::api::ws::PeerAuth::ContactId(contact_id.to_owned());
-    // The contact is online while this proven socket lives.
-    let _live_link = crate::api::ws::LiveLink::up(
+    // The contact is online while this proven socket lives. A new proof is
+    // announced even when the contact's own socket came first: the screen
+    // reads the give-back offer on that event, without a reload.
+    let _live_link = crate::api::ws::LiveLink::up_announcing(
         state,
         contact_id,
         crate::core::peer_links::Side::Outbound,
         &contact.pseudo,
         &contact.invite_code,
+        newly_proven,
     );
     // Each catch-up request is authorized right before it is sent.
     let catch_up = request_catch_up(&mut ws_sender, state, &peer, contact_id);

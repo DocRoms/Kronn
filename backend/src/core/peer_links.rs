@@ -71,12 +71,14 @@ impl PeerLinks {
     }
 
     /// KT-2370 — a handshake this side dialled proved `inbound_hash` at the
-    /// contact's address.
-    pub fn prove_outbound(&self, contact_id: &str, inbound_hash: &str) {
+    /// contact's address. True when that pairing was not proven yet: a
+    /// give-back may be offered from now on.
+    pub fn prove_outbound(&self, contact_id: &str, inbound_hash: &str) -> bool {
         self.proven_outbound
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(contact_id.to_owned(), inbound_hash.to_owned());
+            .insert(contact_id.to_owned(), inbound_hash.to_owned())
+            .is_none_or(|before| before != inbound_hash)
     }
 
     /// Whether the current pairing (`inbound_hash`) was proven by a handshake
@@ -425,6 +427,18 @@ mod tests {
         assert!(links.down("c", Side::Outbound));
         assert!(!links.is_online("c"));
         assert!(!links.down("c", Side::Outbound));
+    }
+
+    #[test]
+    fn a_new_outbound_proof_is_told_apart_from_a_repeated_one() {
+        let links = PeerLinks::default();
+        assert!(!links.outbound_proven("c", Some("h1")));
+        assert!(links.prove_outbound("c", "h1"), "the first proof");
+        assert!(links.outbound_proven("c", Some("h1")));
+        assert!(!links.prove_outbound("c", "h1"), "the same pairing again");
+        assert!(links.prove_outbound("c", "h2"), "a pairing made again");
+        assert!(!links.outbound_proven("c", Some("h1")));
+        assert!(links.outbound_proven("c", Some("h2")));
     }
 
     #[test]
