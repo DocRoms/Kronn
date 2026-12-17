@@ -17,6 +17,7 @@ import {
   type InstructionKind,
 } from '../lib/agentInstructions';
 import { AGENT_LABELS, ALL_AGENT_TYPES } from '../lib/constants';
+import type { AgentLaunchState } from '../lib/agentLaunch';
 import { directiveNameOf, directiveText, profileText } from '../lib/builtinInstructions';
 import type {
   AgentProfile,
@@ -150,12 +151,14 @@ interface ProfileSheetProps {
   /** Makes this profile the default of a project, or lifts it (`null`). */
   onSetDefault: (projectId: string, profileId: string | null) => Promise<void>;
   onError?: (message: string) => void;
-  /** The agents this machine can run: a default agent outside them reads « not installed ». */
+  /** The agents this machine can run: a default agent outside them says why it cannot. */
   installedAgents?: readonly AgentType[];
+  /** Where each agent stands: missing, turned off, or waiting for its sign-in. */
+  agentStates?: readonly AgentLaunchState[];
 }
 
 /** A profile, read in place, with « Profil par défaut de ces projets ». */
-export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit, onDelete, onSetDefault, onError, installedAgents }: ProfileSheetProps) {
+export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit, onDelete, onSetDefault, onError, installedAgents, agentStates }: ProfileSheetProps) {
   const { t, tp } = useT();
   // The page's project list is not re-read here: what was just set is kept
   // until the next one comes.
@@ -167,7 +170,7 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
   const defaults = new Set(projectsDefaultingToProfile(profile.id, withOverrides).map(project => project.id));
   const origin = profileOrigin(profile);
   const shown = profileText(profile, t);
-  const engine = profile.default_engine ? savedEngine(profile.default_engine, installedAgents ?? [], t) : null;
+  const engine = profile.default_engine ? savedEngine(profile.default_engine, installedAgents ?? [], agentStates, t) : null;
 
   const toggleDefault = async (project: Project) => {
     const next = defaults.has(project.id) ? null : profile.id;
@@ -190,7 +193,7 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
         </span>
         <span className="skill-sheet-badge">{t(`profiles.${profile.category.toLowerCase()}`)}</span>
         <span className="skill-sheet-badge" data-origin={origin}>{t(ORIGIN_LABEL[origin])}</span>
-        {engine && <span className="skill-sheet-badge" data-testid="profile-default-engine">{installedAgents && !engine.installed ? engine.notInstalled : engine.label}</span>}
+        {engine && <span className="skill-sheet-badge" data-testid="profile-default-engine">{installedAgents && !engine.installed ? engine.unusable : engine.label}</span>}
         {profile.token_estimate > 0 && (
           <span className="skill-sheet-badge" title={t('config.tokenCostHint')}>~{profile.token_estimate} tok</span>
         )}
@@ -363,6 +366,8 @@ interface ProfileFormProps {
   editProfile?: AgentProfile;
   /** The agents this machine can run: the default agent is picked among them. */
   installedAgents?: readonly AgentType[];
+  /** Where each agent stands, to say why a saved default cannot run. */
+  agentStates?: readonly AgentLaunchState[];
   onSave: (request: CreateProfileRequest) => Promise<void> | void;
   /** A built-in profile keeps its persona: only its first name changes. */
   onSavePersonaName?: (personaName: string) => Promise<void> | void;
@@ -375,15 +380,21 @@ function engineAgent(value: string): AgentType | undefined {
   return ALL_AGENT_TYPES.find(agent => agent.toLowerCase() === bare);
 }
 
-/** A saved default agent as people read it (KT-2326): its label, never the stored spelling. */
-function savedEngine(value: string, installedAgents: readonly AgentType[], t: ReturnType<typeof useT>['t']) {
+/** A saved default agent as people read it (KT-2326): its label, never the stored spelling,
+ *  and, when this machine cannot run it, why: missing, turned off, or not signed in. */
+function savedEngine(value: string, installedAgents: readonly AgentType[], agentStates: readonly AgentLaunchState[] | undefined, t: ReturnType<typeof useT>['t']) {
   const agent = engineAgent(value);
   const label = agent ? AGENT_LABELS[agent] ?? agent : value;
-  return { agent, label, installed: agent !== undefined && installedAgents.includes(agent), notInstalled: t('profiles.engineNotInstalled', label) };
+  const state = agent === undefined ? undefined : agentStates?.find(candidate => candidate.agent_type === agent);
+  const why = !state ? 'profiles.engineUnavailable'
+    : !state.installed && !state.runtime_available ? 'profiles.engineNotInstalled'
+      : !state.enabled ? 'profiles.engineNotEnabled'
+        : 'profiles.engineNotSignedIn';
+  return { agent, label, installed: agent !== undefined && installedAgents.includes(agent), unusable: t(why, label) };
 }
 
 /** One form to create a profile or edit it, every field of it. */
-export function ProfileForm({ editProfile, installedAgents = [], onSave, onSavePersonaName, onCancel }: ProfileFormProps) {
+export function ProfileForm({ editProfile, installedAgents = [], agentStates, onSave, onSavePersonaName, onCancel }: ProfileFormProps) {
   const { t } = useT();
   const builtin = Boolean(editProfile?.is_builtin);
   // A built-in's name and role are read-only: shown in the UI language (KT-2328), never sent back.
@@ -399,9 +410,9 @@ export function ProfileForm({ editProfile, installedAgents = [], onSave, onSaveP
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canSave = builtin ? true : Boolean(name.trim() && persona.trim());
-  // The saved value keeps its spelling; one naming an agent this machine no
-  // longer runs stays shown, marked as not installed.
-  const saved = savedEngine(defaultEngine, installedAgents, t);
+  // The saved value keeps its spelling; one naming an agent this machine
+  // cannot run stays shown, with why.
+  const saved = savedEngine(defaultEngine, installedAgents, agentStates, t);
   const savedAgent = defaultEngine ? saved.agent : undefined;
   const engineId = useId();
 
@@ -484,7 +495,7 @@ export function ProfileForm({ editProfile, installedAgents = [], onSave, onSaveP
         >
           <option value="">{t('profiles.noDefaultEngine')}</option>
           {defaultEngine && !saved.installed && (
-            <option value={defaultEngine}>{saved.notInstalled}</option>
+            <option value={defaultEngine}>{saved.unusable}</option>
           )}
           {installedAgents.map(agent => (
             <option key={agent} value={agent === savedAgent ? defaultEngine : agent}>{AGENT_LABELS[agent] ?? agent}</option>

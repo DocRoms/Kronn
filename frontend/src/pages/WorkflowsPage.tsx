@@ -5292,6 +5292,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
               key={editingProfile?.id ?? 'new'}
               editProfile={editingProfile ?? undefined}
               installedAgents={installedAgentTypes ?? []}
+              agentStates={agentStates}
               onSave={handleSaveProfile}
               onSavePersonaName={handleSaveProfilePersonaName}
               onCancel={() => { setShowCreateProfile(false); setEditingProfile(null); }}
@@ -5307,6 +5308,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
               onSetDefault={setProjectDefaultProfile}
               onError={message => toastProp?.(message, 'error')}
               installedAgents={installedAgentTypes}
+              agentStates={agentStates}
               onDelete={selectedProfile.is_builtin ? undefined : async () => {
                 await profilesApi.delete(selectedProfile.id);
                 setSelectedProfileId(null);

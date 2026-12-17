@@ -469,6 +469,26 @@ describe('the quick action sections', () => {
       }
     }
   });
+
+  // KT-2326 (review) — the rest of these screens says it the same way: title, form, delete, sort, import.
+  it('use the glossary term on the rest of the quick action screens', () => {
+    const SCREENS = [
+      ['API', ['automation.sort.qaLabel', 'automation.filter.qaApiLabel', 'qa.deleteConfirm', 'qa.runNoVars', 'qa.aiArchitectTitle', 'qa.importHint']],
+      ['CLI', ['qe.newTitle', 'qe.editTitle', 'qe.formTitle', 'qe.deleteConfirm', 'qe.aiArchitectTitle', 'qe.importHint',
+        'qe.pendingHint', 'qeActivation.missing', 'qeActivateAll.title', 'qeActivateAll.confirm', 'wf.qeApproveMissing']],
+    ] as const;
+    for (const locale of terms.LOCALES) {
+      const dict = (dictionaries as Dicts)[locale];
+      for (const [type, keys] of SCREENS) {
+        for (const key of keys) {
+          const label = dict[key];
+          expect(violations(locale, label), `${locale} ${key}: ${label}`).toEqual([]);
+          expect(label, `${locale} ${key}`).toMatch(TERM[locale]);
+          expect(label, `${locale} ${key}`).toContain(type);
+        }
+      }
+    }
+  });
 });
 
 // KT-2328 — the Automation labels the French pass found in English: no glossary

@@ -68,8 +68,26 @@ describe('ProfileSheet', () => {
     expect(screen.getByTestId('profile-default-engine')).toHaveTextContent(/^Claude Code$/);
     unmount();
     renderSheet({ profile: profile({ default_engine: 'claude-code' }), installedAgents: ['Codex'] });
-    expect(screen.getByTestId('profile-default-engine')).toHaveTextContent('profiles.engineNotInstalled:Claude Code');
+    expect(screen.getByTestId('profile-default-engine')).toHaveTextContent('profiles.engineUnavailable:Claude Code');
     expect(screen.queryByText('claude-code')).not.toBeInTheDocument();
+  });
+
+  // An agent left out of the usable ones is not always missing: it can be turned
+  // off, or waiting for its sign-in (the usable list asks all three).
+  it('says why its default agent cannot run: missing, turned off, or not signed in', () => {
+    const state = (installed: boolean, enabled: boolean) => [
+      { agent_type: 'ClaudeCode', installed, runtime_available: false, enabled },
+    ];
+    for (const [states, why] of [
+      [state(false, true), 'profiles.engineNotInstalled'],
+      [state(true, false), 'profiles.engineNotEnabled'],
+      [state(true, true), 'profiles.engineNotSignedIn'],
+      [[], 'profiles.engineUnavailable'],
+    ] as const) {
+      const { unmount } = renderSheet({ profile: profile({ default_engine: 'claude-code' }), installedAgents: ['Codex'], agentStates: states });
+      expect(screen.getByTestId('profile-default-engine')).toHaveTextContent(`${why}:Claude Code`);
+      unmount();
+    }
   });
 
   it('makes it the default profile of a project, or lifts it, from its own sheet', async () => {
@@ -208,17 +226,18 @@ describe('ProfileForm', () => {
     const form = screen.getByRole('region', { name: 'instructions.profile.editTitle' });
     engine = engineOf(form);
     expect(engine).toHaveValue('Vibe');
-    expect(optionsOf(engine)).toEqual([['', 'profiles.noDefaultEngine'], ['Vibe', 'profiles.engineNotInstalled:Vibe'], ['ClaudeCode', 'Claude Code']]);
+    expect(optionsOf(engine)).toEqual([['', 'profiles.noDefaultEngine'], ['Vibe', 'profiles.engineUnavailable:Vibe'], ['ClaudeCode', 'Claude Code']]);
     // Saved untouched, it is not dropped.
     await act(async () => { fireEvent.click(within(form).getByRole('button', { name: /skills.saveChanges/ })); });
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ default_engine: 'Vibe' }));
   });
 
   it('says that no agent is installed when there is none to choose', () => {
-    render(<ProfileForm editProfile={profile({ default_engine: 'Codex' })} installedAgents={[]} onSave={vi.fn()} onCancel={noop} />);
+    const agentStates = [{ agent_type: 'Codex', installed: true, runtime_available: false, enabled: false }];
+    render(<ProfileForm editProfile={profile({ default_engine: 'Codex' })} installedAgents={[]} agentStates={agentStates} onSave={vi.fn()} onCancel={noop} />);
     const form = screen.getByRole('region', { name: 'instructions.profile.editTitle' });
     const engine = engineOf(form);
-    expect(optionsOf(engine)).toEqual([['', 'profiles.noDefaultEngine'], ['Codex', 'profiles.engineNotInstalled:Codex']]);
+    expect(optionsOf(engine)).toEqual([['', 'profiles.noDefaultEngine'], ['Codex', 'profiles.engineNotEnabled:Codex']]);
     const hint = screen.getByTestId('profile-no-installed-agent');
     expect(hint).toHaveTextContent('profiles.noInstalledAgent');
     expect(engine).toHaveAccessibleDescription('profiles.noInstalledAgent');

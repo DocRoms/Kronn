@@ -1268,7 +1268,7 @@ describe('WorkflowsPage', () => {
     // KT-1898 — its run is the header's one primary action.
     expect(within(card as HTMLElement).getByRole('button', { name: 'Tester' }))
       .toHaveAttribute('data-variant', 'primary');
-    expect(screen.getByRole('region', { name: 'Éditeur Quick Exec' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Éditeur d’action rapide CLI' })).toBeInTheDocument();
     expect(screen.getByDisplayValue('CloudWatch errors')).toBeInTheDocument();
   });
 
@@ -3445,7 +3445,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
 
     await waitFor(() => expect(discussionsApi.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: 'Architecte de Quick API',
+        title: 'Architecte d’action rapide API',
         initial_prompt: expect.stringContaining('qa_create_draft'),
         skill_ids: [],
         tier: 'reasoning',
@@ -4125,7 +4125,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />
     );
     await chooseAutomationType(/Actions rapides API \(3\)/);
-    fireEvent.change(screen.getByLabelText('Trier les Quick APIs'), {
+    fireEvent.change(screen.getByLabelText('Trier les actions rapides API'), {
       target: { value: 'endpoint' },
     });
 
@@ -4153,7 +4153,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(screen.getByRole('button', { name: 'Rétablir l’ordre par défaut' }))
       .toHaveAttribute('aria-pressed', 'true');
 
-    fireEvent.change(screen.getByLabelText('Filtrer les Quick APIs par API'), {
+    fireEvent.change(screen.getByLabelText('Filtrer les actions rapides API par API'), {
       target: { value: 'jira' },
     });
     expect(rowOrder()).toEqual([
