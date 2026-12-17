@@ -580,6 +580,8 @@ pub const WS_OUTDATED_REASON: &str =
 pub(crate) const REFUSAL_GRACE: Duration = Duration::from_secs(3);
 /// How long a socket we closed waits for the peer's own close.
 const CLOSE_LINGER: Duration = Duration::from_secs(2);
+/// What it reads meanwhile at most: far above a burst in flight.
+const CLOSE_LINGER_BYTES: usize = 16 * 1024 * 1024;
 /// A client must present itself within this window.
 const PRESENCE_DEADLINE: Duration = Duration::from_secs(10);
 /// How often a quiet peer's authorization is read again.
@@ -1027,7 +1029,10 @@ async fn handle_socket(
         _ = recheck => {}
         _ = p2p_off => {}
     }
-    if wrote_close {
+    // KT-2369 — only an admitted peer can have frames in flight: a refused
+    // handshake is closed at once, as its connection slot is already freed.
+    let admitted = matches!(*admission_rx.borrow(), Some(Admission::Peer(_)));
+    if wrote_close && admitted {
         linger_after_close(&mut ws_receiver).await;
     }
 }
@@ -1350,14 +1355,50 @@ pub(crate) fn close_queued<T>(sent: Result<(), tokio::sync::mpsc::error::TrySend
 }
 
 /// KT-2369 — after our close frame, what the peer still sends is read until
-/// its own close, this long at most: a socket dropped with frames unread is
-/// reset, and the reset can erase our close before the peer reads it.
+/// its own close, this long and this much at most: a socket dropped with
+/// frames unread is reset, and the reset can erase our close before the peer
+/// reads it.
 pub(crate) async fn linger_after_close<S, T, E>(receiver: &mut S)
 where
     S: futures::Stream<Item = Result<T, E>> + Unpin,
+    T: LingerFrame,
 {
-    let drain = async { while let Some(Ok(_)) = receiver.next().await {} };
+    let drain = async {
+        let mut read = 0usize;
+        while let Some(Ok(frame)) = receiver.next().await {
+            let Some(size) = frame.lingering_size() else {
+                break;
+            };
+            read = read.saturating_add(size);
+            if read > CLOSE_LINGER_BYTES {
+                break;
+            }
+        }
+    };
     let _ = tokio::time::timeout(CLOSE_LINGER, drain).await;
+}
+
+/// KT-2369 — a frame read while lingering: its size, None for the peer's close.
+pub(crate) trait LingerFrame {
+    fn lingering_size(&self) -> Option<usize>;
+}
+
+impl LingerFrame for Message {
+    fn lingering_size(&self) -> Option<usize> {
+        match self {
+            Message::Close(_) => None,
+            Message::Text(text) => Some(text.as_str().len()),
+            Message::Binary(bytes) | Message::Ping(bytes) | Message::Pong(bytes) => {
+                Some(bytes.len())
+            }
+        }
+    }
+}
+
+impl LingerFrame for tokio_tungstenite::tungstenite::Message {
+    fn lingering_size(&self) -> Option<usize> {
+        (!self.is_close()).then_some(self.len())
+    }
 }
 
 /// KT-2369 — the answers queued for a socket go out before its close frame.
@@ -4176,5 +4217,34 @@ mod origin_and_admission_tests {
             pending::acquire(ip).is_some(),
             "released slots are reusable"
         );
+    }
+
+    /// KT-2369 — a socket we closed stops reading at the peer's own close.
+    #[tokio::test]
+    async fn a_lingering_socket_stops_at_the_peers_close() {
+        let read = std::sync::atomic::AtomicUsize::new(0);
+        let frames = [
+            Message::Text("still writing".into()),
+            Message::Close(None),
+            Message::Text("after its close".into()),
+        ];
+        let mut stream = futures::stream::iter(frames.map(Ok::<_, ()>)).inspect(|_| {
+            read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        linger_after_close(&mut stream).await;
+        assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    /// KT-2369 — and a peer flooding it is dropped past 16 MB.
+    #[tokio::test]
+    async fn a_flood_past_the_cap_ends_the_linger() {
+        let read = std::sync::atomic::AtomicUsize::new(0);
+        let megabyte = axum::body::Bytes::from(vec![0u8; 1 << 20]);
+        let flood = (0..64).map(move |_| Ok::<_, ()>(Message::Binary(megabyte.clone())));
+        let mut stream = futures::stream::iter(flood).inspect(|_| {
+            read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        linger_after_close(&mut stream).await;
+        assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 17);
     }
 }

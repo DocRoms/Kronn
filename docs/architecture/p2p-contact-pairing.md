@@ -265,7 +265,8 @@ variant, the contact id, so no public-code path remains.
   or a listener whose proof fails) turn the contact to `needs_repair`, and the
   interface says what to do. A socket whose handshake completed and that the
   peer then closes with 4401 turns it at once, unless the contact was paired
-  again since that socket opened: only a deletion closes one so.
+  again since that socket opened: only a deletion closes one so. Such a close
+  on an older pairing counts as no refusal at all.
 - **A refusal proves nothing, a proof does.** A peer that deleted us and
   something else answering at its address refuse the same way. So a contact to
   re-pair that still holds both secrets is still dialled: after five minutes,
@@ -299,9 +300,10 @@ variant, the contact id, so no public-code path remains.
   (twice the mirror checks a link sends), and past that it is dropped. No
   answer repeats an id longer than 128 characters. Deleting a contact closes
   its sockets at once (`ContactChange::Deleted`) with 4401, after the answers
-  queued for it, then reads what the peer still sends until its own close, 2 s
-  at most: a socket dropped with frames unread is reset, and the reset can
-  erase the close before the peer reads it. A chat message read before the
+  queued for it, then reads what the peer still sends until its own close, for
+  2 s and 16 MB at most: a socket dropped with frames unread is reset, and the
+  reset can erase the close before the peer reads it. A refused handshake has
+  nothing in flight and is closed at once. A chat message read before the
   close is written is refused as `not_member`; one that crosses the close is
   lost unmarked. The peer turns the contact to re-pair before its link reads
   offline, so what it writes next is marked not delivered. A contact turned

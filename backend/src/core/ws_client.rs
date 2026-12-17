@@ -825,14 +825,14 @@ async fn handle_peer_connection(
     if wrote_close {
         crate::api::ws::linger_after_close(&mut ws_receiver).await;
     }
-    let refused = refused.load(std::sync::atomic::Ordering::Relaxed);
     // KT-2369 — the peer proved the pairing, then refused this socket: it
-    // deleted us, unless this side paired it again since. To re-pair before
-    // the link reads offline, so what is sent next is marked not delivered.
-    if refused && crate::api::ws::pin_holds(state, contact_id, Some(&pin)).await {
-        demote_to_repair(state, contact_id).await;
-    }
+    // deleted us. A refusal on a pairing this side has since replaced counts
+    // for nothing. To re-pair before the link reads offline, so what is sent
+    // next is marked not delivered.
+    let refused = refused.load(std::sync::atomic::Ordering::Relaxed)
+        && crate::api::ws::pin_holds(state, contact_id, Some(&pin)).await;
     if refused {
+        demote_to_repair(state, contact_id).await;
         PeerEnd::Refused
     } else {
         PeerEnd::Other

@@ -4027,10 +4027,66 @@ async fn kt2369_a_sync_request_from_a_contact_to_re_pair_withdraws_nothing() {
     let (frames, end) = read_until_end(&mut rx, 2 * SECOND).await;
     let withdrawn = frames.iter().find(|f| f["type"] == "share_withdrawn");
     assert!(withdrawn.is_none(), "{withdrawn:?}");
+    assert_ne!(
+        end,
+        SocketEnd::Open,
+        "a contact to re-pair keeps its socket"
+    );
     // KT-2369 — nor is it told it was deleted: the peer would demote us.
     assert_ne!(
         end,
         SocketEnd::Closed(Some(kronn::api::ws::WS_REFUSED_CLOSE_CODE))
+    );
+}
+
+/// Fourth reading (NEON SF1) — a refused handshake is closed at once: it has
+/// no message in flight to wait for, and its connection slot is already freed.
+#[tokio::test]
+async fn kt2369_a_refused_handshake_is_closed_at_once() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    enable_p2p(&state).await;
+    insert_test_contact(&state, TEST_PEER_CODE, "accepted").await;
+    let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
+        .await
+        .unwrap();
+    let (mut sender, mut receiver) = StreamExt::split(ws);
+    let nonce = kronn::core::peer_links::new_nonce();
+    let hello = WsMessage::PeerHello {
+        from_invite_code: TEST_PEER_CODE.into(),
+        nonce: nonce.clone(),
+        protocol: kronn::core::peer_links::PROTOCOL,
+        recheck: false,
+    };
+    send_ws(&mut sender, &hello).await;
+    let Some(WsMessage::PeerChallenge { nonce: theirs, .. }) =
+        next_ws_matching(&mut receiver, 3 * SECOND, |m| {
+            matches!(m, WsMessage::PeerChallenge { .. })
+        })
+        .await
+    else {
+        panic!("a challenge answers the hello");
+    };
+    let wrong = kronn::db::contacts::hash_secret(&"cd34".repeat(16));
+    let proof = kronn::core::peer_links::dialer_proof(&wrong, TEST_PEER_CODE, &nonce, &theirs);
+    send_ws(&mut sender, &WsMessage::PeerProof { proof }).await;
+    // The peer neither reads the close nor answers it, and keeps writing:
+    // a lingering socket would read on for 2 s.
+    let refused_at = tokio::time::Instant::now();
+    let dropped = tokio::time::timeout(SECOND, async {
+        loop {
+            let ping = tokio_tungstenite::tungstenite::Message::Ping(Vec::<u8>::new().into());
+            if sender.send(ping).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(SECOND / 50).await;
+        }
+    })
+    .await;
+    assert!(
+        dropped.is_ok(),
+        "the refused socket was still read {:?} later",
+        refused_at.elapsed()
     );
 }
 
@@ -4171,13 +4227,35 @@ async fn kt2369_a_refusal_close_from_an_older_pairing_demotes_nothing() {
     );
 }
 
-/// The same on the socket this side dialled.
+/// The same on the socket this side dialled, one refused dial already
+/// counted: that close counts for nothing, so it never makes the second.
 #[tokio::test]
 async fn kt2369_a_refusal_close_our_dialler_reads_after_a_re_pair_demotes_nothing() {
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (alice_bob, bob_alice) = pair(&alice, &bob).await;
+    // Bob refuses Alice's first dial, then holds her pairing again.
+    let id = bob_alice.clone();
+    let held = bob
+        .db
+        .with_conn(move |conn| kronn::db::contacts::inbound_secret_hash(conn, &id))
+        .await
+        .unwrap()
+        .expect("Bob holds Alice's pairing");
+    re_pair_quietly(&bob, &bob_alice).await;
     let dials = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    tokio::time::sleep(SECOND / 2).await;
+    let id = bob_alice.clone();
+    bob.db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE contacts SET inbound_secret_hash = ?1 WHERE id = ?2",
+                rusqlite::params![held, id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let deadline = tokio::time::Instant::now() + 5 * SECOND;
     while !alice.peer_links.is_online(&alice_bob) && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(SECOND / 20).await;
@@ -4186,11 +4264,13 @@ async fn kt2369_a_refusal_close_our_dialler_reads_after_a_re_pair_demotes_nothin
     re_pair_quietly(&alice, &alice_bob).await;
     let (_, deleted) = delete_json(router(&bob), &format!("/api/contacts/{bob_alice}")).await;
     assert_eq!(deleted["success"], true, "{deleted}");
-    // The link reads offline once the socket's end is handled.
+    // The link reads offline once the socket's end is handled; the dialler
+    // counts that end right after, and dials again 2 s later at the soonest.
     let deadline = tokio::time::Instant::now() + 3 * SECOND;
     while alice.peer_links.is_online(&alice_bob) && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(SECOND / 50).await;
     }
+    tokio::time::sleep(SECOND / 2).await;
     let status = contact_status(&alice, &alice_bob).await;
     dials.abort();
     assert_eq!(status.as_deref(), Some("accepted"));
