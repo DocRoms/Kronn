@@ -326,4 +326,5 @@ async fn an_http_task_worker_launch_is_recorded_with_no_agent_group() {
         launch.agent_pgid, None,
         "an HTTP worker runs no agent process"
     );
+    assert_eq!(launch.agent_type.as_deref(), Some("LiteLlm"));
 }

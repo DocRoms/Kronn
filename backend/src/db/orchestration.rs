@@ -3172,6 +3172,11 @@ pub const WORKER_INACTIVE_REASON: &str = "worker_inactive_without_delivery";
 /// KT-2118 — recovery reason of a worker whose dead dispatch the watchdog escalated.
 pub const WORKER_STALLED_REASON: &str = "worker_stalled_without_delivery";
 
+/// KT-2118 — the same, escalated with processes Kronn could not stop: they hold
+/// any relaunch until they are gone.
+pub const WORKER_STALLED_PROCESSES_LEFT_REASON: &str =
+    "worker_stalled_without_delivery: processes left";
+
 /// KT-1777 — recovery reason of a worker whose provider was unreachable. The
 /// execution is parked on it and resumes without a reassign reason, once the
 /// provider answers again.

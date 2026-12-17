@@ -40621,6 +40621,7 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
                 rusqlite::params![dispatch, child, format!("m-{dispatch}")],
             )?;
             crate::db::orchestration::attach_execution_dispatch(conn, &exec, &dispatch)?;
+            crate::db::discussions::set_awaiting_agent(conn, &child, true)?;
             Ok(())
         })
         .await
@@ -40723,11 +40724,25 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
             Some("dispatch_stalled")
         )
     );
-    // The room is told what is left: the survivor of the last stop.
-    let messages = db
-        .with_conn(move |conn| crate::db::discussions::list_messages(conn, &child))
+    // The room is told what is left, the survivor of the last stop, and no
+    // longer waits on the dispatch.
+    let (messages, awaiting) = {
+        let child = child.clone();
+        db.with_conn(move |conn| {
+            let awaiting: bool = conn.query_row(
+                "SELECT awaiting_agent FROM discussions WHERE id = ?1",
+                [&child],
+                |row| row.get(0),
+            )?;
+            Ok((
+                crate::db::discussions::list_messages(conn, &child)?,
+                awaiting,
+            ))
+        })
         .await
-        .unwrap();
+        .unwrap()
+    };
+    assert!(!awaiting);
     let notice = messages
         .iter()
         .find(|message| message.content.contains(&format!("`{dispatch}`")))
@@ -40740,7 +40755,7 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
     );
     let transitions = ghost_events(&db, &exec_id, "transition").await;
     assert!(transitions.iter().any(|changes| changes["reason"]
-        == crate::db::orchestration::WORKER_STALLED_REASON
+        == crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON
         && changes["dispatch_job_id"] == dispatch.as_str()));
     let id = format!("orch-worker-stalled:{exec_id}:{dispatch}");
     let (content, targets) = db
@@ -40761,7 +40776,22 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
         content.contains("`4242`") && content.contains("`Interrupted`"),
         "{content}"
     );
+    assert!(
+        content.contains("Arrêtez d'abord les processus ci-dessus")
+            || content.contains("Stop the processes above first"),
+        "{content}"
+    );
     assert_eq!(targets.len(), 1);
+    // Its next action says to stop them before the resume they would hold.
+    let next = {
+        let exec_id = exec_id.clone();
+        db.with_conn(move |conn| Ok(compact_next_action(&execution_detail(conn, &exec_id)?)))
+            .await
+            .unwrap()
+            .expect("a next action")
+    };
+    assert_eq!(next.tool, Some("task_exec_resume"), "{}", next.reason);
+    assert!(next.reason.contains("stop them first"), "{}", next.reason);
     let Json(resumed) = resume_execution(State(state.clone()), Path(exec_id.clone())).await;
     assert!(resumed.success, "resume refused: {:?}", resumed.error);
 }
@@ -40781,6 +40811,269 @@ async fn a_failed_watchdog_scan_keeps_the_stops_counted() {
     let mut passes = std::collections::HashMap::from([("d-counted".to_string(), 7)]);
     requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
     assert_eq!(passes.get("d-counted"), Some(&7));
+}
+
+/// KT-2118 — a batch child the watchdog escalates is counted failed: its batch
+/// ends as the normal settlement ends it, and its room stops waiting on it and
+/// drops its retention-0 snapshot. A room with another turn still waits.
+#[tokio::test]
+async fn a_batch_child_the_watchdog_escalates_is_settled_like_a_failed_one() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let now = chrono::Utc::now();
+    let qp = crate::models::QuickPrompt {
+        id: "qp-kt2118".into(),
+        pinned: false,
+        name: "Stalled batch".into(),
+        icon: "q".into(),
+        prompt_template: "Read {{ticket}}".into(),
+        variables: vec![],
+        agent: AgentType::ClaudeCode,
+        connection_id: None,
+        project_id: None,
+        skill_ids: vec![],
+        profile_ids: vec![],
+        directive_ids: vec![],
+        tier: crate::models::ModelTier::Default,
+        agent_settings: None,
+        description: String::new(),
+        created_at: now,
+        updated_at: now,
+    };
+    let (run_id, delivered, stalled) = db
+        .with_conn(move |conn| {
+            crate::db::quick_prompts::insert_quick_prompt(conn, &qp)?;
+            let item = |title: &str| crate::db::workflows::BatchItemInput {
+                title: title.into(),
+                prompt: format!("Read {title}"),
+                agent_override: None,
+            };
+            let batch = crate::db::workflows::create_batch_run(
+                conn,
+                crate::db::workflows::CreateBatchRunInput {
+                    quick_prompt: &qp,
+                    items: vec![item("a"), item("b"), item("c")],
+                    batch_name: Some("stalled".into()),
+                    project_id: None,
+                    parent_run_id: None,
+                    author_pseudo: None,
+                    author_avatar_email: None,
+                    language: "en".into(),
+                    workspace_mode: "Direct".into(),
+                    chain_prompt_ids: Vec::new(),
+                    base_branch: None,
+                    chain_batch_items: Vec::new(),
+                    group_concurrency_limit: None,
+                },
+            )?;
+            let [a, b, c] = <[String; 3]>::try_from(batch.discussion_ids).unwrap();
+            // Two children delivered; the third ran, was requeued once and died again.
+            for room in [&a, &b] {
+                conn.execute(
+                    "UPDATE agent_dispatch_jobs SET status = 'Completed' WHERE discussion_id = ?1",
+                    [room],
+                )?;
+                crate::db::workflows::increment_batch_progress_with_outcome(
+                    conn,
+                    &batch.run_id,
+                    crate::db::workflows::BatchChildOutcome::Success,
+                )?;
+            }
+            let stalled = "UPDATE agent_dispatch_jobs SET status = 'Running', \
+                 watchdog_redispatches = 1, agent_started_at = '2026-11-26T00:00:00Z' \
+                 WHERE id = ?1";
+            conn.execute(
+                stalled,
+                [
+                    crate::db::agent_dispatch::find_active_for_discussion(conn, &c)?
+                        .unwrap()
+                        .id,
+                ],
+            )?;
+            // A later turn of room b also stalled, while another one waits.
+            let trigger: String = conn.query_row(
+                "SELECT trigger_message_id FROM agent_dispatch_jobs WHERE discussion_id = ?1",
+                [&b],
+                |row| row.get(0),
+            )?;
+            for (id, status) in [
+                ("d-kt2118-b-stalled", "Running"),
+                ("d-kt2118-b-next", "Pending"),
+            ] {
+                conn.execute(
+                    "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                         trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                         available_at, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, 0, ?1, '[]', ?4, '2026-11-26T00:00:00Z', \
+                         '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+                    rusqlite::params![id, b, trigger, status],
+                )?;
+            }
+            conn.execute(stalled, ["d-kt2118-b-stalled"])?;
+            crate::db::discussions::set_awaiting_agent(conn, &b, true)?;
+            let values = std::collections::HashMap::from([("token".to_string(), "s".to_string())]);
+            for room in [&b, &c] {
+                crate::db::execution_variable_snapshots::insert(
+                    conn,
+                    crate::db::execution_variable_snapshots::NewSnapshot {
+                        run_kind: "quick_prompt_batch_item",
+                        run_id: room,
+                        project_id: None,
+                        environment_ref: "default",
+                        resolved_at: chrono::Utc::now(),
+                        retention_days: 0,
+                        expires_at: None,
+                        values: &values,
+                        provenance: &[],
+                    },
+                    &[7; 32],
+                )?;
+            }
+            Ok((batch.run_id, b, c))
+        })
+        .await
+        .unwrap();
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let mut events = state.ws_broadcast.subscribe();
+
+    let mut passes = std::collections::HashMap::new();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+
+    // What a `BatchQuickPrompt` step waits on.
+    let mut finished = None;
+    while let Ok(event) = events.try_recv() {
+        if let crate::models::WsMessage::BatchRunFinished {
+            run_id: finished_run,
+            batch_total,
+            batch_completed,
+            batch_failed,
+            ..
+        } = event
+        {
+            if finished_run == run_id {
+                finished = Some((batch_total, batch_completed, batch_failed));
+            }
+        }
+    }
+    let settled = db
+        .with_conn(move |conn| {
+            let run = crate::db::workflows::get_run(conn, &run_id)?.unwrap();
+            let awaiting = |room: &str| -> anyhow::Result<bool> {
+                Ok(conn.query_row(
+                    "SELECT awaiting_agent FROM discussions WHERE id = ?1",
+                    [room],
+                    |row| row.get(0),
+                )?)
+            };
+            let purged = |room: &str| -> anyhow::Result<bool> {
+                Ok(crate::db::execution_variable_snapshots::metadata(
+                    conn,
+                    "quick_prompt_batch_item",
+                    room,
+                )?
+                .unwrap()
+                .purged)
+            };
+            Ok((
+                (run.status, run.batch_completed, run.batch_failed),
+                (awaiting(&stalled)?, purged(&stalled)?),
+                (awaiting(&delivered)?, purged(&delivered)?),
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (settled, finished),
+        (
+            (
+                (crate::models::RunStatus::Partial, 2, 1),
+                (false, true),
+                (true, false),
+            ),
+            Some((3, 2, 1)),
+        )
+    );
+}
+
+/// KT-2118 — an escalation whose notices cannot be posted is still settled:
+/// a notice is never the reason the watchdog retries forever.
+#[tokio::test]
+async fn an_escalation_whose_notices_cannot_be_posted_is_still_settled() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (_task, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let dispatch = ghost_dispatch("mute");
+    ghost_launch(
+        &db,
+        &dispatch,
+        &exec_id,
+        crate::core::dispatch_reaper::instance_id(),
+        None,
+    )
+    .await;
+    {
+        let (dispatch, exec) = (dispatch.clone(), exec_id.clone());
+        db.with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
+                 VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9000)",
+                rusqlite::params![format!("m-{dispatch}"), child],
+            )?;
+            conn.execute(
+                "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                     trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                     watchdog_redispatches, available_at, agent_started_at, created_at, \
+                     updated_at) \
+                 VALUES (?1, ?2, ?3, 9000, ?1, '[]', 'Running', 1, '2026-11-26T00:00:00Z', \
+                     '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+                rusqlite::params![dispatch, child, format!("m-{dispatch}")],
+            )?;
+            crate::db::orchestration::attach_execution_dispatch(conn, &exec, &dispatch)?;
+            conn.execute_batch(
+                "CREATE TRIGGER mute_notices BEFORE INSERT ON messages \
+                 WHEN NEW.id LIKE 'agent-dispatch-watchdog:%' OR NEW.id LIKE 'orch-worker-stalled:%' \
+                 BEGIN SELECT RAISE(ABORT, 'injected'); END",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let mut passes = std::collections::HashMap::new();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+
+    let escalated = dispatch_of(&db, dispatch.clone()).await;
+    let notices: i64 = db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM messages \
+                 WHERE id LIKE 'agent-dispatch-watchdog:%' OR id LIKE 'orch-worker-stalled:%'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            escalated.status,
+            exec_of(&db, &exec_id).await.status,
+            notices
+        ),
+        (
+            crate::db::agent_dispatch::DispatchStatus::Failed,
+            TaskExecutionStatus::Interrupted,
+            0
+        )
+    );
 }
 
 /// KT-2021 — the agent a previous backend left for a dispatch is killed by the

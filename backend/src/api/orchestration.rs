@@ -2000,7 +2000,11 @@ pub async fn requeue_dead_dispatches_with<K, R>(
                 continue;
             }
         }
-        let (job_id, room) = (job.id.clone(), job.discussion_id.clone());
+        let (job_id, room, group) = (
+            job.id.clone(),
+            job.discussion_id.clone(),
+            job.group_id.clone(),
+        );
         let survivors = processes_left.then(|| stop.survivors().to_vec());
         let transition = state
             .db
@@ -2011,6 +2015,7 @@ pub async fn requeue_dead_dispatches_with<K, R>(
                 } else {
                     crate::db::agent_dispatch::apply_watchdog_stall(&transaction, &job_id)?
                 };
+                let mut batch_run = None;
                 if transition == crate::db::agent_dispatch::WatchdogTransition::Escalated {
                     crate::db::agent_jobs::mark_completion_dispatch_failure(
                         &transaction,
@@ -2023,25 +2028,38 @@ pub async fn requeue_dead_dispatches_with<K, R>(
                             "completion dispatch stalled after one watchdog redispatch"
                         },
                     )?;
-                    settle_watchdog_escalation(&transaction, &job_id, &room, survivors.as_deref())?;
+                    batch_run = settle_watchdog_escalation(
+                        &transaction,
+                        &job_id,
+                        &room,
+                        group.as_deref(),
+                        survivors.as_deref(),
+                    )?;
                 }
                 transaction.commit()?;
-                Ok(transition)
+                Ok((transition, batch_run))
             })
             .await;
         match transition {
-            Ok(crate::db::agent_dispatch::WatchdogTransition::Redispatched) => {
+            Ok((crate::db::agent_dispatch::WatchdogTransition::Redispatched, _)) => {
                 stop_passes.remove(&job.id);
                 tracing::warn!(dispatch_job_id = %job.id, "dead agent dispatch requeued once by watchdog");
                 state.agent_dispatch_notify.notify_one();
             }
-            Ok(crate::db::agent_dispatch::WatchdogTransition::Escalated) => {
+            Ok((crate::db::agent_dispatch::WatchdogTransition::Escalated, batch_run)) => {
                 stop_passes.remove(&job.id);
                 tracing::error!(dispatch_job_id = %job.id, "agent dispatch stalled again; human intervention required");
+                if let Some(run) = batch_run {
+                    crate::workflows::batch_step::broadcast_batch_progress(
+                        state,
+                        &job.discussion_id,
+                        &run,
+                    );
+                }
             }
             // KT-2118 — nothing changed: the stops stay counted, so the next pass
             // escalates again instead of counting from zero.
-            Ok(crate::db::agent_dispatch::WatchdogTransition::Unchanged) => {}
+            Ok((crate::db::agent_dispatch::WatchdogTransition::Unchanged, _)) => {}
             Err(error) => {
                 tracing::warn!(dispatch_job_id = %job.id, "dispatch watchdog transition failed: {error}")
             }
@@ -2049,29 +2067,38 @@ pub async fn requeue_dead_dispatches_with<K, R>(
     }
 }
 
-/// KT-2118 — an escalated dispatch is settled like any failed one: its room is
-/// told, and the `Working` execution of a task worker is parked `Interrupted`
-/// for one resume, its principal told, instead of staying `Working` on a dead
-/// dispatch. `survivors`: the processes its last stop left, when it left some.
+/// KT-2118 — an escalated dispatch is settled like a failed one, in the
+/// watchdog's transaction: its room stops waiting on it and drops a retention-0
+/// Quick Prompt snapshot once nothing else runs there, its batch counts it
+/// failed, and a task worker's `Working` execution is parked `Interrupted` for
+/// one resume. Returns the batch run to broadcast once committed.
 fn settle_watchdog_escalation(
     conn: &rusqlite::Connection,
     job_id: &str,
     room: &str,
+    group_id: Option<&str>,
     survivors: Option<&[u32]>,
-) -> anyhow::Result<()> {
-    let (fr, en) = match survivors {
-        Some(survivors) => watchdog_stall_notice(job_id, survivors, watchdog_stall_lane(conn, room)?),
-        None => (
-            format!("**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider, puis relancez ou réaffectez explicitement."),
-            format!("**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider, then explicitly retry or reassign."),
-        ),
+) -> anyhow::Result<Option<crate::models::WorkflowRun>> {
+    let still_awaiting = crate::db::agent_dispatch::has_active_for_discussion(conn, room)?;
+    crate::db::discussions::set_awaiting_agent(conn, room, still_awaiting)?;
+    if !still_awaiting {
+        for run_kind in ["quick_prompt", "quick_prompt_batch_item"] {
+            crate::db::execution_variable_snapshots::purge_run_lifetime_snapshot(
+                conn,
+                run_kind,
+                room,
+                chrono::Utc::now(),
+            )?;
+        }
+    }
+    let batch_run = match group_id {
+        Some(run_id) => crate::db::workflows::increment_batch_progress_with_outcome(
+            conn,
+            run_id,
+            crate::db::workflows::BatchChildOutcome::Failed,
+        )?,
+        None => None,
     };
-    let lang = crate::db::discussions::room_lang(conn, room);
-    let notice = orchestrator_message(
-        format!("agent-dispatch-watchdog:{job_id}"),
-        lang.pick(&fr, &en).to_string(),
-    );
-    crate::db::discussions::insert_message(conn, room, &notice)?;
     let actor = crate::models::PlanningActor {
         kind: crate::models::PlanningActorKind::System,
         id: Some("orchestration-watchdog".into()),
@@ -2079,41 +2106,93 @@ fn settle_watchdog_escalation(
         source_message_id: None,
         token_declared: false,
     };
-    let Some(parked) = crate::db::orchestration::interrupt_undelivered_execution_for_dispatch(
+    let parked = crate::db::orchestration::interrupt_undelivered_execution_for_dispatch(
         conn,
         job_id,
-        crate::db::orchestration::WORKER_STALLED_REASON,
+        match survivors {
+            Some(_) => crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON,
+            None => crate::db::orchestration::WORKER_STALLED_REASON,
+        },
         &actor,
-    )?
-    else {
-        return Ok(());
-    };
-    let parent = crate::db::discussions::get_discussion(conn, &parked.parent_discussion_id)?
-        .context("parent discussion vanished before the stall notice")?;
-    let target = crate::db::orchestration::principal_notice_target(
-        conn,
-        &parked.execution_id,
-        parent.agent,
     )?;
-    let (execution, task) = (&parked.execution_id, &parked.task_id);
-    let lang = RoomLang::from_code(&parent.language);
-    let parked_line = match lang {
-        RoomLang::Fr => format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`. Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."),
-        RoomLang::En => format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`. Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`)."),
+    let (fr, en) = match survivors {
+        Some(survivors) => {
+            let lane = watchdog_stall_lane(conn, room).unwrap_or_else(|error| {
+                tracing::warn!(dispatch_job_id = %job_id, "stalled worker's lane not read: {error:#}");
+                None
+            });
+            watchdog_stall_notice(job_id, survivors, lane)
+        }
+        None => (
+            format!("**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider, puis relancez ou réaffectez explicitement."),
+            format!("**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider, then explicitly retry or reassign."),
+        ),
     };
-    let message = orchestrator_message(
-        format!("orch-worker-stalled:{execution}:{job_id}"),
-        format!("{}\n\n{parked_line}", lang.pick(&fr, &en)),
-    );
-    crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
-        conn,
-        &parked.parent_discussion_id,
-        &message,
-        &[target],
-        &[],
-        None,
-    )?;
-    Ok(())
+    post_watchdog_notice(conn, job_id, |conn| {
+        let lang = crate::db::discussions::room_lang(conn, room);
+        let notice = orchestrator_message(
+            format!("agent-dispatch-watchdog:{job_id}"),
+            lang.pick(&fr, &en).to_string(),
+        );
+        crate::db::discussions::insert_message(conn, room, &notice)?;
+        Ok(())
+    });
+    let Some(parked) = parked else {
+        return Ok(batch_run);
+    };
+    post_watchdog_notice(conn, job_id, |conn| {
+        let parent = crate::db::discussions::get_discussion(conn, &parked.parent_discussion_id)?
+            .context("parent discussion vanished before the stall notice")?;
+        let target = crate::db::orchestration::principal_notice_target(
+            conn,
+            &parked.execution_id,
+            parent.agent,
+        )?;
+        let (execution, task) = (&parked.execution_id, &parked.task_id);
+        let lang = RoomLang::from_code(&parent.language);
+        let parked_line = match (lang, survivors.is_some()) {
+            (RoomLang::Fr, false) => format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`. Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."),
+            (RoomLang::Fr, true) => format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`. Arrêtez d'abord les processus ci-dessus : tant qu'ils vivent, Kronn retient toute relance. Puis reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."),
+            (RoomLang::En, false) => format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`. Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`)."),
+            (RoomLang::En, true) => format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`. Stop the processes above first: while they live, Kronn holds any relaunch. Then resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`)."),
+        };
+        let message = orchestrator_message(
+            format!("orch-worker-stalled:{execution}:{job_id}"),
+            format!("{}\n\n{parked_line}", lang.pick(&fr, &en)),
+        );
+        crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
+            conn,
+            &parked.parent_discussion_id,
+            &message,
+            &[target],
+            &[],
+            None,
+        )?;
+        Ok(())
+    });
+    Ok(batch_run)
+}
+
+/// KT-2118 — a notice is best effort: one that cannot be posted is rolled back
+/// alone, never the settlement it reports (that would be retried at every pass).
+fn post_watchdog_notice(
+    conn: &rusqlite::Connection,
+    job_id: &str,
+    post: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<()>,
+) {
+    let posted = conn
+        .execute_batch("SAVEPOINT watchdog_notice")
+        .map_err(anyhow::Error::from)
+        .and_then(|()| match post(conn) {
+            Ok(()) => Ok(conn.execute_batch("RELEASE watchdog_notice")?),
+            Err(error) => {
+                let _ = conn.execute_batch("ROLLBACK TO watchdog_notice; RELEASE watchdog_notice");
+                Err(error)
+            }
+        });
+    if let Err(error) = posted {
+        tracing::warn!(dispatch_job_id = %job_id, "watchdog stall notice not posted: {error:#}");
+    }
 }
 
 /// KT-2118 — the worktree and branch of a worker room's checkout, if it has one.
@@ -23393,17 +23472,31 @@ pub fn compact_next_action(
                 && crate::db::orchestration::is_undelivered_worker_reason(&recovery.recovery_reason)
         })
     {
+        // KT-2118 — what its stalled dispatch left holds any relaunch until stopped.
+        let processes_left = detail.recovery.as_ref().is_some_and(|recovery| {
+            recovery
+                .recovery_reason
+                .starts_with(crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON)
+        });
         // KT-2115 item 29 — the same bound as the room notice: a worker that
         // ended twice in a row without delivering is not resumed again.
         if detail.undelivered_ends_in_a_row >= 2 {
             return Some(CompactNextAction {
                 tool: Some("task_exec_reassign"),
-                reason: "the worker ended without delivering twice in a row since its last delivery or reassignment: do not resume it again; reassign with a reason saying what blocked it, or cancel",
+                reason: if processes_left {
+                    "its stalled dispatch left processes Kronn could not stop (listed in the room notice): stop them first, as they hold any relaunch; the worker ended without delivering twice in a row, so do not resume it again: reassign with a reason saying what blocked it, or cancel"
+                } else {
+                    "the worker ended without delivering twice in a row since its last delivery or reassignment: do not resume it again; reassign with a reason saying what blocked it, or cancel"
+                },
             });
         }
         return Some(CompactNextAction {
             tool: Some("task_exec_resume"),
-            reason: "the worker ended without delivering: resume it once (its worktree is kept), or reassign / cancel",
+            reason: if processes_left {
+                "its stalled dispatch left processes Kronn could not stop (listed in the room notice): stop them first, as they hold any relaunch; then resume it once (its worktree is kept), or reassign / cancel"
+            } else {
+                "the worker ended without delivering: resume it once (its worktree is kept), or reassign / cancel"
+            },
         });
     }
     let applying_hold = execution.blocked_from_status == Some(Applying);

@@ -461,6 +461,9 @@ fn a_timed_out_worker_reason_is_an_undelivered_worker_reason() {
     assert!(!is_undelivered_worker_reason("worker_timed_out"));
     // KT-2118 — so is a worker whose dead dispatch the watchdog escalated.
     assert!(is_undelivered_worker_reason(WORKER_STALLED_REASON));
+    assert!(is_undelivered_worker_reason(
+        WORKER_STALLED_PROCESSES_LEFT_REASON
+    ));
 
     let conn = setup();
     let exec_id = launch_and_drive(

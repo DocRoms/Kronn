@@ -84,9 +84,17 @@ What is taken, and what is not:
   that may still run. After 20 stops that leave something, the watchdog
   escalates the dispatch (`dispatch_stalled`) instead of requeueing it, and
   tells its room what is left: the pids that survived, the worktree and branch,
-  and the `KRONN_TASK_DISPATCH_ID` tag the processes carry. An escalated task
-  worker's execution is parked `Interrupted` (`worker_stalled_without_delivery`)
-  and its principal told. A scan or an escalation that fails keeps the stops
+  and the `KRONN_TASK_DISPATCH_ID` tag the processes carry. Any escalated
+  dispatch (also one that stalled again after its single requeue) is settled
+  like a failed one in the same transaction: its room stops waiting on it
+  (unless another turn is active there) and drops its retention-0 Quick Prompt
+  snapshot, its batch counts it failed and is broadcast, so a batch step ends
+  instead of waiting out its budget. An escalated task worker's execution is
+  parked `Interrupted` (`worker_stalled_without_delivery`, with `: processes
+  left` when its stop left some) and its principal told; with processes left,
+  its next action says to stop them first, since they hold any relaunch. The
+  notices are best effort: one that cannot be posted never rolls the
+  settlement back. A scan or an escalation that fails keeps the stops
   counted. A launch given up beside a previous session fails
   with the kind `previous_worker_session_alive`, which its notice reads
   (KT-2118).
@@ -97,7 +105,8 @@ What is taken, and what is not:
 - A checkout is not removed while a recorded session of its worker may still
   run: the release is kept with the reason (`worktree_release_kept`) and the
   next sweep retries (KT-1986).
-- An HTTP task worker's launch is recorded too, with no agent group (KT-2118).
+- An HTTP task worker's launch is recorded too, with no agent group and its
+  agent type (KT-2118).
 - A daemon that also calls `setsid` *and* clears its environment cannot be told
   from a foreign one; it is left running. So is a daemon whose environment the
   kernel hides once it left the run's tree for init or a subreaper (KT-2118):
