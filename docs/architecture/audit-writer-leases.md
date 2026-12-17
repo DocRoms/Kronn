@@ -54,9 +54,9 @@ skip accepted commits pending integration.
 [src: file: backend/src/api/audit/full.rs:310-312#audit_launch_refusal]
 [src: file: backend/src/api/audit/full.rs:468-489#audit_launch_refusal]
 [src: file: backend/src/api/audit/drift.rs:295-297#audit_launch_refusal]
-[src: file: backend/src/api/audit/drift.rs:546-572#audit_launch_refusal]
-[src: file: backend/src/api/audit/revalidate.rs:721-723#audit_launch_refusal]
-[src: file: backend/src/api/audit/revalidate.rs:798-811#audit_launch_refusal]
+[src: file: backend/src/api/audit/drift.rs:548-574#audit_launch_refusal]
+[src: file: backend/src/api/audit/revalidate.rs:732-734#audit_launch_refusal]
+[src: file: backend/src/api/audit/revalidate.rs:809-822#audit_launch_refusal]
 [src: file: frontend/src/hooks/useTemplateMergeOffer.ts:28-93#useTemplateMergeOffer]
 
 The regression suite exercises real HTTP refusals, cancellation before mutation,
