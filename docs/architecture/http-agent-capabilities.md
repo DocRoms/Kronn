@@ -51,7 +51,7 @@ capability they appear to have is a **tool Kronn executes server-side on their b
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
 any MCP environment is built [src: file: backend/src/agents/runner.rs:10583-10604#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15002-15019#insert_claude_mcp_config].
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:15053-15070#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -331,7 +331,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:12268-12376#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:12319-12427#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs:117-205#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -355,7 +355,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:11000#apply_http]
+[src: file: backend/src/agents/runner.rs:11051#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -368,8 +368,8 @@ validation to explicit workflow Agent-step controls. Legacy batch/compare target
 overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:591-644#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
-[src: file: backend/src/workflows/steps.rs:1729-1733#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:14402-14406#validate]
+[src: file: backend/src/workflows/steps.rs:1745-1749#reasoning_effort_override]
+[src: file: backend/src/agents/runner.rs:14453-14457#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests
@@ -401,8 +401,8 @@ Tiering reduces the initial declaration text, not the context capacity required
 to reach every family. Window reservation counts the whole reachable catalogue,
 including JSON separators, before loading a family. A regression test checks
 exact byte counts and an unchanged window through every family load.
-[src: file: backend/src/agents/runner.rs:8125-8166#reachable_tools_bytes]
-[src: file: backend/src/agents/runner_test_tests_up.rs:1906-1944#the_window_does_not_move_when_a_run_loads_a_tool_family]
+[src: file: backend/src/agents/runner.rs:8176-8217#reachable_tools_bytes]
+[src: file: backend/src/agents/runner_test_tests_up.rs:2012-2050#the_window_does_not_move_when_a_run_loads_a_tool_family]
 
 ## Audits (KT-924)
 
@@ -426,7 +426,7 @@ A hosted HTTP agent (NVIDIA, a Custom endpoint) receives the repository content 
 audit reads, so choosing one is choosing what leaves the machine.
 
 **How an audit step reaches the project.** Both pipelines start the step's agent
-through one launcher [src: file: backend/src/api/audit/agent_launch.rs:310-366#start]. A CLI
+through one launcher [src: file: backend/src/api/audit/agent_launch.rs:343-399#start]. A CLI
 agent is spawned exactly as before. An HTTP agent gets a
 `KronnToolExecutor::audit_arc_for_step`, scoped to the project directory the pipeline
 already resolved (`resolve_host_path`, so it is right inside a container) rather
@@ -527,8 +527,8 @@ shipping it. Three things changed:
   on a later turn keeps it. A result that was already an extract gets no paths,
   which would not apply to the response the next `extract` runs on, and is told to
   select less. Other tools are shortened exactly as before
-  [src: file: backend/src/agents/runner.rs:8417-8445#shape_of]
-  [src: file: backend/src/agents/runner.rs:8447-8487#working_extract_examples].
+  [src: file: backend/src/agents/runner.rs:8468-8496#shape_of]
+  [src: file: backend/src/agents/runner.rs:8498-8538#working_extract_examples].
 - **A call that differs only by its `extract` or its query is not a repeat.** The
   duplicate guard compares the tool name and every argument, sorted by key, so an
   identical call is still replayed once and then refused, and a call with another
@@ -540,8 +540,8 @@ each, with their metrics nested, the full native catalogue (51,990 B) and a
 shape is 1,071 B; the model reads the shape, sends one call with
 `$.data[*].metrics['lcp','fcp','inp','ttfb']`, and gets the 400 values in 2,127 B,
 unshortened; the conversation then stands at 21,421 estimated tokens of 36,043
-[src: file: backend/src/agents/runner_test_tests_up.rs:3296-3301#a_200_kb_response_yields_the_web_vitals_in_one_targeted_call_within_a_32k_window]
-[src: file: backend/src/agents/runner_test_tests_up.rs:3302-3305#a_200_kb_response_yields_the_web_vitals].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3402-3407#a_200_kb_response_yields_the_web_vitals_in_one_targeted_call_within_a_32k_window]
+[src: file: backend/src/agents/runner_test_tests_up.rs:3408-3411#a_200_kb_response_yields_the_web_vitals].
 
 **The window follows the catalogue (KT-1527).** The three shortening tests
 (`a_shortened_api_response_announces_its_shape_and_how_to_ask_for_a_part`, the one
@@ -556,14 +556,14 @@ They now size their window from the catalogue they carry
 messages get the same room whatever the catalogue weighs. With today's catalogue
 that is a ~36K window, not exactly 32K. A test inflates the catalogue by 1.5 KB and
 then 20 KB and replays all three scenarios
-[src: file: backend/src/agents/runner_test_tests_up.rs:3582-3587#a_catalogue_change_does_not_flip_the_shortening_fixtures].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3688-3693#a_catalogue_change_does_not_flip_the_shortening_fixtures].
 
 That decoupling drops the signal the old tests gave, badly, when the catalogue
 outgrew the real 32K budget. A guard test keeps it, on its own: a 32K window must
 leave at least 5,000 B for the messages beside the declared catalogue (9,450 B
 today). When it fails, the catalogue outgrew the 32K budget and has to be trimmed,
 or the default Ollama window raised
-[src: file: backend/src/agents/runner_test_tests_up.rs:3605-3611#the_declared_catalogue_leaves_a_32k_window_enough_message_room].
+[src: file: backend/src/agents/runner_test_tests_up.rs:3711-3717#the_declared_catalogue_leaves_a_32k_window_enough_message_room].
 
 **When the plain cut does happen, the result stays a valid envelope.** A JSON
 result that nothing smarter could shorten used to be cut as text, handing the model
@@ -573,8 +573,8 @@ response>, "excerpt": "<start of the original>", "note": "…"}`, with the large
 excerpt that keeps the envelope inside the budget once embedded in `messages`. An
 envelope shortened again keeps the original size it reports. Content that is not
 JSON keeps the plain cut and its note
-[src: file: backend/src/agents/runner.rs:8878-8885#truncated_json_envelope]
-[src: file: backend/src/agents/runner_test_tests_up.rs:3631-3634#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
+[src: file: backend/src/agents/runner.rs:8929-8936#truncated_json_envelope]
+[src: file: backend/src/agents/runner_test_tests_up.rs:3737-3740#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
 
 What this does not show: how often a model writes the extract it is shown, or
 writes a good one unprompted. The "model" in that test reads the shape and follows
@@ -620,8 +620,8 @@ undergo the existing clamping. This protects a protocol contract;
 it does not establish model authoring quality. The measured attempts and their
 execution checks are recorded in
 [`native-workflow-2026-09-22.md`](../research/native-workflow-2026-09-22.md).
-[src: file: backend/src/agents/runner.rs:8849-8866#workflow_step_schema]
-[src: file: backend/src/agents/runner_test_tests_up.rs:2683-2750#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
+[src: file: backend/src/agents/runner.rs:8900-8917#workflow_step_schema]
+[src: file: backend/src/agents/runner_test_tests_up.rs:2789-2856#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 ### Further capabilities
 

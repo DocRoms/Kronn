@@ -56,8 +56,8 @@ How the choice is made, in one place: every native agent process goes through
 own OS sandbox. A Claude launch whose `--settings` enable it keeps it (and tells
 it the data directory); a Codex launch that did not turn its sandbox off has it
 replaced; everything else is wrapped as it is.
-[src: file: backend/src/core/vault_guard.rs:248-258#launch_sandbox]
-[src: file: backend/src/core/vault_guard.rs:596-615#wrap_launch]
+[src: file: backend/src/core/vault_guard.rs:263-273#launch_sandbox]
+[src: file: backend/src/core/vault_guard.rs:668-687#wrap_launch]
 
 - macOS wraps with `sandbox-exec` (allow by default, one deny on the data
   directory). Linux wraps with `bwrap`: the data directory is replaced by an empty
@@ -70,7 +70,7 @@ replaced; everything else is wrapped as it is.
 - Claude's rules name the directory as `Read(//abs/path/**)` (two slashes: a path
   from the filesystem root), for `Read`, `Edit` and `Write`. A deny rule is checked
   before the permission mode, so the bypass flag does not lift it.
-  [src: file: backend/src/core/vault_guard.rs:725-734#claude_vault_permission_deny]
+  [src: file: backend/src/core/vault_guard.rs:797-806#claude_vault_permission_deny]
   `sandbox.filesystem.denyRead` is a documented field of Claude Code's sandbox
   settings ("paths to deny reading within the sandbox, merged with paths from
   `Read(...)` deny permission rules", read from the installed 2.1.285 binary's
@@ -254,7 +254,7 @@ workflow step, a Quick Prompt) the registered projects and the ones it reads, an
 read project under `$TMPDIR` or `/private/tmp`
 (`a_shell_under_the_codex_room_profile_never_writes_a_project_under_a_temp_root`).
 
-[src: file: backend/src/core/vault_guard.rs:402-480#codex_seatbelt_profile]
+[src: file: backend/src/core/vault_guard.rs:440-534#codex_seatbelt_profile]
 
 A discussion turn at Standard or Confiance (KT-2103) runs the `workspace-write` row
 with a typed room policy (never read back from the arguments, so a resumed turn
@@ -428,7 +428,7 @@ longer hidden because of the link:
 [src: file: backend/src/agents/read_only_repos.rs:1027-1047#skipped_whole]
 [src: file: backend/src/agents/read_only_repos.rs:1128-1146#walk_cut_refusal]
 [src: file: backend/src/agents/read_only_repos.rs:1887-1893#codex_room_launch_on]
-[src: file: backend/src/core/vault_guard.rs:604-659#wrap_launch]
+[src: file: backend/src/core/vault_guard.rs:676-731#wrap_launch]
 Reading the rest of the disk is confined to the opened projects in a later version. On Linux `bwrap` closes only names that exist: the scope block lists the closed
 names of the own repository that do not exist yet (`.claude`, `.envrc`, `.vscode`...), which the
 agent could still create, and tells it not to (residual risk; a mount point would be created in
@@ -611,7 +611,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   `runner::reach_is_full_access(launch_full_access, has_read_only_grants)`. No
   native agent can hold such grants today (`read_only_repos` is refused for any
   agent but Claude Code and Codex), so on that route it is defense in depth.
-  [src: file: backend/src/core/vault_guard.rs:989-996#launch_reach]
+  [src: file: backend/src/core/vault_guard.rs:1061-1068#launch_reach]
 - Owner decision (2026-11-10): the owner's rule above holds for an agent in full
   access: `~/.ssh`, `~/.aws`, `gh` stay reachable, as in the owner's terminal.
   Only the restricted launches lose them. The validations keep the shared files
@@ -620,7 +620,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   `trust_sandbox::credential_confinement` still builds a confinement, which hides
   the stores and no Kronn data; it is `None` only when the host has no sandbox, or
   when the setting is off and there is no store to hide.
-  [src: file: backend/src/core/vault_guard.rs:1005-1020#launch_confinement_for]
+  [src: file: backend/src/core/vault_guard.rs:1077-1092#launch_confinement_for]
 - A path that does not exist is not listed (bubblewrap cannot mount over it);
   a store created after the launch is not covered until the next one. A `HOME`
   other than the user's is not followed.

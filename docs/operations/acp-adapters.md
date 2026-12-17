@@ -47,10 +47,10 @@ with a resume hint, and `full_access` cannot override their worker policy.
 The common process launcher supplies delivery context and worktree-local
 temporary files. It removes inherited worker context from ordinary turns and
 the permissive container marker from workers.
-[src: file: backend/src/agents/runner.rs:5927-5955#adapter_task_worker_args]
-[src: file: backend/src/agents/runner.rs:4225-4243#task_worker_route_policy]
-[src: file: backend/src/agents/runner.rs:5282#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:16393-16403#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:5978-6006#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:4254-4272#task_worker_route_policy]
+[src: file: backend/src/agents/runner.rs:5333#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:16445-16455#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:13999-14002#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:14050-14053#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:5887]
 [src: file: backend/src/agents/runner.rs:5991]
 [src: file: backend/src/api/discussions/streaming.rs:4862]
@@ -92,7 +92,7 @@ The desktop resolves it through Tauri's resource directory and sets
 configured but missing executable fails closed instead of using a developer's
 source checkout. Docker and source development keep the existing script route.
 [src: file: desktop/src-tauri/src/main.rs:1207-1225#KRONN_INTERNAL_MCP_EXECUTABLE]
-[src: file: backend/src/agents/runner.rs:7333-7352#resolve_internal_mcp_command]
+[src: file: backend/src/agents/runner.rs:7384-7403#resolve_internal_mcp_command]
 
 The embedded backend exports its actual loopback port as `KRONN_BACKEND_URL`
 before starting agent dispatch and MCP configuration sync. Generated desktop
@@ -106,7 +106,7 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:14623-14674#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:14674-14725#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
@@ -155,7 +155,7 @@ wrapper option value such as `xargs -I curl`). Input masking covers sensitive JS
 and the shared credential patterns before truncation; it is heuristic, not a
 guarantee that arbitrary user content is secret-free.
 [src: file: backend/src/agents/tool_trace.rs:10-24#MARKER]
-[src: file: backend/src/agents/runner.rs:6393-6409#acp_call_marker]
+[src: file: backend/src/agents/runner.rs:6444-6460#acp_call_marker]
 [src: file: backend/src/agents/tool_trace.rs:41-64#ToolCallTimer]
 [src: file: backend/src/agents/tool_trace.rs:82-139#safe_excerpt]
 [src: file: backend/src/agents/tool_trace.rs:194-227#from_acp]
@@ -189,8 +189,8 @@ When the adapter route is taken, the backend logs an `info`-level line
 (`"Starting shared ACP adapter session…"`) naming the agent and worker mode;
 the direct compatibility override is also logged. The actual route is visible
 in the logs without inspecting code.
-[src: file: backend/src/agents/runner.rs:5263-5267#acp_route]
-[src: file: backend/src/agents/runner.rs:5349-5356#AdaptedAcp]
+[src: file: backend/src/agents/runner.rs:5314-5318#acp_route]
+[src: file: backend/src/agents/runner.rs:5400-5407#AdaptedAcp]
 
 Every permission decision — live, for a native ACP agent's
 `session/request_permission`, or the adapters' static pre-session policy — is
@@ -355,7 +355,7 @@ project path never reuses that identifier.
   injection without putting values in adapter argv/payloads yet, so they omit
   such an entry. A credential in any entry's arguments omits that entry. The
   omission is per entry: every other authorized entry of the project stays.
-  [src: file: backend/src/agents/runner.rs:7062-7135#acp_project_mcp_servers]
+  [src: file: backend/src/agents/runner.rs:7113-7186#acp_project_mcp_servers]
   [src: file: backend/src/acp/claude_adapter.rs:182-307#initialize]
   [src: file: backend/src/acp/codex_adapter.rs:211-352#codex_project_mcp_override]
 - **Kronn's normalized ACP usage event retains token counts, not cost.** This
@@ -389,7 +389,7 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   [src: file: backend/src/acp/codex_adapter.rs:211-241#codex_project_mcp_override]
   [src: file: backend/src/models/workflows.rs:2047-2068#validate]
 - Native ACP agents: `session/new` offers only the narrowed bridge, or no
-  server. [src: file: backend/src/agents/runner.rs:7039-7060#declared_mcp_servers]
+  server. [src: file: backend/src/agents/runner.rs:7090-7111#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
   [src: file: backend/scripts/disc-introspection-mcp.py:6004-6019#_declared_step_tools]

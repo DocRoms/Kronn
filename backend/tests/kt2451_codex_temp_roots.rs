@@ -99,7 +99,7 @@ fn the_codex_room_profile_denies_writes_to_projects_under_a_temp_root_after_allo
         CodexMode::ReadOnly,
         &work,
         std::slice::from_ref(&read),
-        &[other.clone()],
+        std::slice::from_ref(&other),
     );
     let profile = codex_seatbelt_profile(CodexMode::ReadOnly, &outside, &[]).unwrap();
     for closed in [&read, &other, &work] {
@@ -129,7 +129,12 @@ fn a_closed_project_around_the_work_dir_reopens_the_work_dir_last() {
     let base = temp.path().canonicalize().unwrap();
     let main = repo(&base, "main");
     let work = repo(&main, "lane");
-    let outside = outside_roots(CodexMode::WorkspaceWrite, &work, &[], &[main.clone()]);
+    let outside = outside_roots(
+        CodexMode::WorkspaceWrite,
+        &work,
+        &[],
+        std::slice::from_ref(&main),
+    );
     let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &outside, &[]).unwrap();
     let deny = profile
         .find(&format!("(deny file-write* {})", quoted(&main)))
@@ -247,7 +252,7 @@ fn a_shell_under_the_codex_room_profile_never_writes_a_project_under_a_temp_root
         CodexMode::ReadOnly,
         &work,
         std::slice::from_ref(&read_tmp),
-        &[other.clone()],
+        std::slice::from_ref(&other),
     );
     let profile = codex_seatbelt_profile(CodexMode::ReadOnly, &outside, &[]).unwrap();
     let out = seatbelt_writes(
