@@ -19,15 +19,18 @@ const METHOD = '"(GET|POST|PUT|PATCH|DELETE)"';
 function routesIn(source: string, name: string): [string, string][] {
   const start = source.indexOf(`pub const ${name}:`);
   if (start < 0) throw new Error(`no ${name}`);
-  const line = source.slice(start, source.indexOf('\n', start));
-  // A list ends at its closing `];` line, whatever its comments hold; one tuple ends its line.
-  const value = line.trimEnd().endsWith('&[') ? source.slice(start, source.indexOf('\n];', start)) : line;
+  const list = /^pub const \w+:\s*&\[/.test(source.slice(start));
+  // A list ends at its closing `];` line, whatever its comments hold; one tuple at its `;`,
+  // on its line or on the next one when rustfmt wraps it after `=`.
+  const value = source.slice(start, list ? source.indexOf('\n];', start) : source.indexOf(';', start));
   const pairs = [...value.matchAll(new RegExp(`\\(\\s*${METHOD}\\s*,\\s*"([^"]+)"\\s*,?\\s*\\)`, 'g'))]
     .map(m => [m[1], m[2]] as [string, string]);
   // A method the pattern did not pair is a tuple it missed: fail rather than skip it.
   const methods = [...value.matchAll(new RegExp(METHOD, 'g'))].length;
   if (methods !== pairs.length) throw new Error(`${name}: ${methods} methods, ${pairs.length} routes read`);
-  return methods > 0 ? pairs : [...value.matchAll(/"(\/api\/[^"]+)"/g)].map(m => ['DELETE', m[1]] as [string, string]);
+  const routes = methods > 0 ? pairs : [...value.matchAll(/"(\/api\/[^"]+)"/g)].map(m => ['DELETE', m[1]] as [string, string]);
+  if (routes.length === 0) throw new Error(`${name}: no route read`);
+  return routes;
 }
 
 describe('the server lists are read whole', () => {
@@ -42,6 +45,8 @@ describe('the server lists are read whole', () => {
       '    ),',
       '];',
       'pub const ONE: (&str, &str) = ("PUT", "/api/one");',
+      'pub const WRAPPED_ONE: (&str, &str) =',
+      '    ("PUT", "/api/projects/{id}/a-single-route-long-enough-for-rustfmt-to-wrap-after-the-sign");',
       'pub const PATHS: &[&str] = &[',
       '    "/api/projects/{id}",',
       '];',
@@ -51,12 +56,19 @@ describe('the server lists are read whole', () => {
       ['PUT', '/api/projects/{id}/a-route-long-enough-for-rustfmt-to-wrap'],
     ]);
     expect(routesIn(wrapped, 'ONE')).toEqual([['PUT', '/api/one']]);
+    expect(routesIn(wrapped, 'WRAPPED_ONE')).toEqual([['PUT', '/api/projects/{id}/a-single-route-long-enough-for-rustfmt-to-wrap-after-the-sign']]);
     expect(routesIn(wrapped, 'PATHS')).toEqual([['DELETE', '/api/projects/{id}']]);
   });
 
   it('fails on a tuple it cannot read instead of skipping it', () => {
     const odd = 'pub const LIST: &[(&str, &str)] = &[\n    ("POST", ROUTE),\n];\n';
     expect(() => routesIn(odd, 'LIST')).toThrow('1 methods, 0 routes read');
+  });
+
+  it('fails on a name that yields no route', () => {
+    const none = 'pub const ONE: (&str, &str) = LANE_ROUTE;\npub const LIST: &[&str] = &[\n];\n';
+    expect(() => routesIn(none, 'ONE')).toThrow('ONE: no route read');
+    expect(() => routesIn(none, 'LIST')).toThrow('LIST: no route read');
   });
 });
 
