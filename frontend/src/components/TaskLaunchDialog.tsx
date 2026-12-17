@@ -17,6 +17,7 @@ import { AgentSwitchPicker } from './AgentSwitchPicker';
 import { ModelCatalogPicker } from './ModelCatalogPicker';
 import { AlertTriangle } from 'lucide-react';
 import { isFullSuiteValidation } from '../lib/fullSuiteValidation';
+import { profileText } from '../lib/builtinInstructions';
 import {
   DEFAULT_REVIEW_ROUNDS,
   MAX_REVIEW_ROUNDS,
@@ -363,7 +364,7 @@ function TaskLaunchDialogContent({
               <span>{t('orch.config.profile')}</span>
               <select value={profileId} onChange={event => setProfileId(event.target.value)}>
                 <option value="">{t('orch.config.noProfile')}</option>
-                {profilesForAgent.map(profile => <option value={profile.id} key={profile.id}>{profile.name}</option>)}
+                {profilesForAgent.map(profile => <option value={profile.id} key={profile.id}>{profileText(profile, t).name}</option>)}
               </select>
             </label>
           </>}

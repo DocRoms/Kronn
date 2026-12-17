@@ -619,6 +619,19 @@ describe('TaskLaunchDialog', () => {
     expect(screen.queryByText('Ollama')).not.toBeInTheDocument();
   });
 
+  // A built-in profile reads in the UI language, as everywhere else (KT-2328).
+  it('names a built-in profile in the UI language, a custom one as written', async () => {
+    mocks.profiles.mockResolvedValue([
+      { id: 'qa-engineer', name: 'QA Engineer', role: 'Tests', is_builtin: true },
+      { id: 'custom-1', name: 'Relecteur maison', role: '', is_builtin: false },
+    ]);
+    renderDialog();
+    const select = await screen.findByRole('combobox', { name: 'orch.config.profile' });
+    await waitFor(() => expect(select.querySelectorAll('option')).toHaveLength(3));
+    expect([...select.querySelectorAll('option')].map(option => option.textContent))
+      .toEqual(['orch.config.noProfile', 'builtin.profile.qa-engineer.name', 'Relecteur maison']);
+  });
+
   it('maps runtime failures to an actionable recovery instead of raw prose', () => {
     expect(orchestrationResolution('integration_target_owner_checkout: main at /tmp/test-project')).toBe('integration_branch');
     expect(orchestrationResolution('Fast-forward conflict')).toBe('resolve_git');

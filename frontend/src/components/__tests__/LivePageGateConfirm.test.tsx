@@ -26,7 +26,7 @@ describe('LivePageGateConfirm', () => {
     expect(screen.getByRole('alertdialog')).toHaveTextContent('deploy');
     expect(screen.getByRole('alertdialog')).toHaveTextContent('not yet');
     // KT-2328 — in French, the step type is « validation humaine » and the page an Artifact.
-    expect(screen.getByRole('alertdialog')).toHaveAccessibleName('Décider la validation humaine « deploy » de to-test ?');
+    expect(screen.getByRole('alertdialog')).toHaveAccessibleName('Statuer sur la validation humaine « deploy » de to-test ?');
     expect(screen.getByRole('alertdialog')).toHaveTextContent('Cet Artifact demande à Kronn de décider cette validation humaine.');
     expect(screen.getByRole('alertdialog').textContent).not.toMatch(/\bGate\b|\bPage\b/);
     const button = screen.getByRole('button', { name: 'Rejeter' });
