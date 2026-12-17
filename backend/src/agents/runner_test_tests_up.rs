@@ -667,11 +667,7 @@ async fn a_native_agent_is_refused_before_any_spawn_below_full_access() {
             (Some(&trusted), false, None, NATIVE_FULL_LEVEL_REQUIRED),
             (Some(&full), true, None, "native_read_only_unsupported"),
         ];
-        // Kiro's launch installs its CLI first when it is not on PATH: a test
-        // never starts it at Full.
-        if *agent != AgentType::Kiro {
-            cases.push((Some(&full), false, Some(true), ""));
-        }
+        cases.push((Some(&full), false, Some(true), ""));
         for (access, read_only, spawns_full, refusal) in cases {
             let capture = crate::acp::test_native_spawn::capture();
             let started = start_agent_with_config(AgentStartConfig {
@@ -693,6 +689,15 @@ async fn a_native_agent_is_refused_before_any_spawn_below_full_access() {
                 .map(|spawn| spawn.full_access)
                 .collect();
             drop(capture);
+            // Kiro installs its CLI first when it is not on PATH, which a test
+            // refuses: at Full that refusal is the only other way to stop.
+            if *agent == AgentType::Kiro
+                && spawns_full.is_some()
+                && error.contains("kiro-cli is not on PATH")
+            {
+                assert!(spawns.is_empty(), "{error}");
+                continue;
+            }
             assert_eq!(spawns, Vec::from_iter(spawns_full), "{agent:?} {error}");
             if spawns_full.is_none() {
                 assert!(

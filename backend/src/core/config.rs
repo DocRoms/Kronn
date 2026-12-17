@@ -278,6 +278,33 @@ pub mod test_native_enabled {
     }
 }
 
+/// The saved UI language a test states, per thread (English otherwise).
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_ui_language {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static SAVED: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// Restores the previous value when dropped.
+    pub struct SavedLanguage(Option<String>);
+
+    impl Drop for SavedLanguage {
+        fn drop(&mut self) {
+            SAVED.with(|saved| *saved.borrow_mut() = self.0.take());
+        }
+    }
+
+    pub fn set(language: &str) -> SavedLanguage {
+        SavedLanguage(SAVED.with(|saved| saved.borrow_mut().replace(language.into())))
+    }
+
+    pub fn get() -> Option<String> {
+        SAVED.with(|saved| saved.borrow().clone())
+    }
+}
+
 /// Points `KRONN_DATA_DIR` at a fresh directory for one test, restoring the
 /// previous value when dropped. Process-wide: the test must be `#[serial]`.
 #[cfg(any(test, feature = "test-support"))]
@@ -369,6 +396,10 @@ pub fn saved_max_prompt_bytes() -> Option<usize> {
 /// `AppState` shows (a workflow step). A test reads English, never the file.
 pub fn saved_ui_language() -> String {
     if crate::core::test_mode::on() {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(language) = test_ui_language::get() {
+            return language;
+        }
         return "en".into();
     }
     config_path()

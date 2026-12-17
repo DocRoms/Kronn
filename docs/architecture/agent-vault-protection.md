@@ -256,7 +256,12 @@ being renamed or cloned (Seatbelt); `bwrap` binds it read-only after the temp bi
 folders above pinned first. `bwrap` binds every folder once, shallow first, since a
 bind replaces what was mounted below it: where two rules meet, the deepest decides and
 read-only wins a tie, so a project read inside one opened for editing, or a folder
-pinned on the way to a closed name, is never bound writable again. In a room these are
+pinned on the way to a closed name, is never bound writable again. Every path `bwrap`
+binds is the one it resolves to, once: `bwrap` cannot mount on a link (a `$TMPDIR` or a
+work directory reached through one would stop the launch), and the depth that orders the
+mounts is that of the folder each one lands on. Seatbelt matches the resolved
+path: a writable root is allowed back inside a closed project only as it resolves, never
+by a link's own name there, which the agent could replace with a folder. In a room these are
 the projects opened for reading, the closed ones and the registered ones not opened (one
 inside the room's own work directory belongs to it); outside a room (a task worker, a
 workflow step, a Quick Prompt) the registered projects and the ones it reads, a read one
@@ -264,12 +269,18 @@ inside the work directory included, and in `read-only` mode its work directory t
 work directory that is a temp root itself (a project-less step, a Quick Prompt, a judge)
 is no project: it stays writable and owns none of the projects under it. A registered
 project missing from the disk is denied by its path on macOS; `bwrap` binds only what
-exists, so on Linux a missing one under a folder the launch writes refuses it: "refused:
-`<path>` is registered in Kronn but missing from the disk, under a folder this launch may
-write, so the sandbox cannot keep it closed. Restore it, or remove the project from
-Kronn, and try again". A real `sandbox-exec` test writes nothing in a
+exists, so on Linux a missing one under a folder the launch writes refuses it, in the
+interface's language and by its folder name alone (the launch may not have been granted
+its path): "refused: the project « `<name>` » is registered in Kronn but missing from the
+disk, under a folder this launch may write, so the sandbox cannot keep it closed. Restore
+it, or remove it from Kronn, and try again". The launch is refused rather than started
+without that path closed: the agent could create it and plant files there (a `.git` that
+Kronn would later trust), or the project could be restored mid-run with nothing mounted
+over it. A real `sandbox-exec` test writes nothing in a
 read project under `$TMPDIR` or `/private/tmp`
-(`a_shell_under_the_codex_room_profile_never_writes_a_project_under_a_temp_root`).
+(`a_shell_under_the_codex_room_profile_never_writes_a_project_under_a_temp_root`), and
+real `sandbox-exec` and `bwrap` tests write nothing in a closed folder through a link
+(`a_shell_under_the_codex_profile_never_writes_a_closed_folder_through_a_link`).
 
 [src: file: backend/src/core/vault_guard.rs:473-567#codex_seatbelt_profile]
 

@@ -228,7 +228,7 @@ async fn the_readiness_probe_starts_a_native_runtime_without_full_reach() {
         let probed = runner::probe_native_acp_session(
             &agent,
             &project.path(),
-            None,
+            Some("proj-probe"),
             &crate::core::config::default_config().tokens,
             SHORT,
         )
@@ -241,6 +241,8 @@ async fn the_readiness_probe_starts_a_native_runtime_without_full_reach() {
             !spawns[0].full_access,
             "{agent:?}: a readiness probe was started with full reach"
         );
+        // KT-2451 — no prompt, so no bridge token and no GitHub credentials.
+        assert!(!spawns[0].credentials, "{agent:?}: {spawns:?}");
         let cwd = std::path::Path::new(&spawns[0].cwd);
         let project_dir = std::path::Path::new(&project.path())
             .canonicalize()

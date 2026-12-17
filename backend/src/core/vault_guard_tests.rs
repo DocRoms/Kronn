@@ -215,14 +215,19 @@ fn the_bubblewrap_replacement_binds_the_disk_read_only_and_hides_the_data_dir_la
             w[0] == "--bind" && w[1] == dir.to_string_lossy() && w[2] == dir.to_string_lossy()
         })
     };
-    assert!(binds(&read_only, home.path()));
+    // Bound as they resolve (`$TMPDIR` is a link on macOS).
+    let (work_dir, home_dir) = (
+        work.path().canonicalize().unwrap(),
+        home.path().canonicalize().unwrap(),
+    );
+    assert!(binds(&read_only, &home_dir));
     assert!(
-        !binds(&read_only, work.path()),
+        !binds(&read_only, &work_dir),
         "read-only writes no worktree"
     );
     let writing = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &protected).unwrap();
-    assert!(binds(&writing, work.path()));
-    let git = work.path().join(".git");
+    assert!(binds(&writing, &work_dir));
+    let git = work_dir.join(".git");
     assert!(writing.windows(3).any(|w| {
         w[0] == "--ro-bind" && w[1] == git.to_string_lossy() && w[2] == git.to_string_lossy()
     }));
@@ -2339,4 +2344,17 @@ fn a_home_whose_name_is_not_utf8_closes_its_own_virtualbox_folder() {
     });
     let vbox = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/.vbox-cach\xe9-ipc"));
     assert!(channels.dirs.contains(&vbox), "{channels:?}");
+}
+
+// KT-2451 (Claude r2 NIT1) — the refusal of a missing closed project is in the
+// saved language and names the folder, never the path.
+#[test]
+fn a_missing_closed_project_is_refused_in_the_saved_language_by_its_name() {
+    let _french = crate::core::config::test_ui_language::set("fr");
+    let refused = missing_closed_refusal(Path::new("/srv/projects/gone"));
+    assert!(
+        refused.contains("« gone »") && refused.contains("absent du disque"),
+        "{refused}"
+    );
+    assert!(!refused.contains("/srv/projects"), "{refused}");
 }

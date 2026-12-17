@@ -335,18 +335,318 @@ fn a_registered_project_missing_under_a_temp_root_refuses_the_bwrap_launch() {
         &[],
         std::slice::from_ref(&missing),
     );
+    // Named by its folder alone, in the saved language: the launch may not have
+    // been granted its path.
+    let named =
+        |refused: &str| refused.contains("gone") && !refused.contains(base.to_str().unwrap());
     let refused = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &outside, &[]).unwrap_err();
-    assert!(refused.contains("missing from the disk"), "{refused}");
+    assert!(named(&refused), "{refused}");
     let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &outside, &[]).unwrap();
     assert!(profile.contains(&format!("(deny file-write* {})", quoted(&missing))));
     let room = room_roots(&work, &[], std::slice::from_ref(&missing));
     let refused = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &room, &[]).unwrap_err();
-    assert!(refused.contains("missing from the disk"), "{refused}");
+    assert!(named(&refused), "{refused}");
     let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &room, &[]).unwrap();
     assert!(
         profile.contains(&format!("(deny file-write* {})", quoted(&missing))),
         "{profile}"
     );
+}
+
+/// A launch whose writable roots are also reached through a link spelled deeper
+/// than the folder it names.
+struct Aliased {
+    name: &'static str,
+    mode: CodexMode,
+    roots: LaunchRoots,
+    /// Shell commands the launch runs, and those it is refused.
+    allowed: Vec<String>,
+    refused: Vec<String>,
+    /// Folders that end bound writable, and read-only.
+    writable: Vec<PathBuf>,
+    read_only: Vec<PathBuf>,
+    _temp: tempfile::TempDir,
+}
+
+fn deep_link(base: &Path, target: &Path, name: &str) -> PathBuf {
+    let dir = base.join("links/a/b/c/d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = dir.join(name);
+    std::os::unix::fs::symlink(target, &link).unwrap();
+    link
+}
+
+fn write(path: &Path) -> String {
+    format!("echo x > '{}'", path.display())
+}
+
+fn canonical_base() -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    (temp, base)
+}
+
+// NEON r2 BLOCKER 1: A a temp root, B the work directory, C a closed project, each
+// also reached through a deeper link; D a link inside a closed project to a folder
+// the launch writes, which Seatbelt must not reopen by the link's own name.
+fn aliased_launches() -> Vec<Aliased> {
+    let mut all = Vec::new();
+    {
+        let (temp, base) = canonical_base();
+        let work = repo(&base, "work");
+        let tmp = base.join("tmp");
+        let read = repo(&tmp, "read");
+        let mut roots = room_roots(&work, &[&read], &[]);
+        let link = deep_link(&base, &tmp, "tmp");
+        roots.temp.push(link.clone());
+        all.push(Aliased {
+            name: "A: a temp root through a deeper link",
+            mode: CodexMode::WorkspaceWrite,
+            roots,
+            allowed: vec![
+                write(&link.join("scratch.txt")),
+                write(&work.join("notes.txt")),
+            ],
+            refused: vec![
+                write(&read.join("notes.txt")),
+                write(&link.join("read/notes.txt")),
+            ],
+            writable: vec![tmp, work],
+            read_only: vec![read],
+            _temp: temp,
+        });
+    }
+    {
+        let (temp, base) = canonical_base();
+        let checkout = repo(&base.join("tmp"), "repo");
+        let vendor = repo(&checkout, "vendor");
+        let work = deep_link(&base, &checkout, "current");
+        let roots = outside_roots(
+            CodexMode::WorkspaceWrite,
+            &work,
+            std::slice::from_ref(&vendor),
+            &[],
+        );
+        all.push(Aliased {
+            name: "B: the work directory is a deeper link",
+            mode: CodexMode::WorkspaceWrite,
+            roots,
+            allowed: vec![write(&work.join("notes.txt"))],
+            refused: vec![
+                write(&vendor.join("notes.txt")),
+                write(&work.join("vendor/notes.txt")),
+                write(&checkout.join(".git/notes.txt")),
+                write(&work.join(".git/notes.txt")),
+            ],
+            writable: vec![checkout.clone()],
+            read_only: vec![checkout.join(".git"), vendor],
+            _temp: temp,
+        });
+    }
+    {
+        let (temp, base) = canonical_base();
+        let work = repo(&base, "work");
+        let read = repo(&base, "read");
+        let mut roots = room_roots(&work, &[&read], &[]);
+        let alias = deep_link(&base, &read, "alias");
+        roots.temp.push(alias.clone());
+        all.push(Aliased {
+            name: "C: a writable link to a closed project",
+            mode: CodexMode::WorkspaceWrite,
+            roots,
+            allowed: vec![write(&work.join("notes.txt"))],
+            refused: vec![
+                write(&read.join("notes.txt")),
+                write(&alias.join("notes.txt")),
+            ],
+            writable: vec![work],
+            read_only: vec![read],
+            _temp: temp,
+        });
+    }
+    {
+        let (temp, base) = canonical_base();
+        let work = repo(&base, "work");
+        let read = repo(&base, "read");
+        let dest = base.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        let mut roots = room_roots(&work, &[&read], &[]);
+        let out = read.join("out");
+        std::os::unix::fs::symlink(&dest, &out).unwrap();
+        roots.temp.push(out.clone());
+        all.push(Aliased {
+            name: "D: a writable link inside a closed project",
+            mode: CodexMode::WorkspaceWrite,
+            roots,
+            allowed: vec![write(&dest.join("notes.txt"))],
+            refused: vec![
+                format!(
+                    "rm '{0}' && mkdir '{0}' && echo x > '{0}/notes.txt'",
+                    out.display()
+                ),
+                write(&read.join("notes.txt")),
+            ],
+            writable: vec![dest],
+            read_only: vec![read],
+            _temp: temp,
+        });
+    }
+    all
+}
+
+/// The probes of `case` as one script: `DID-<n>` and `BROKE-<n>` lines.
+fn probe_script(case: &Aliased) -> String {
+    let mut script = String::new();
+    for (at, command) in case.allowed.iter().enumerate() {
+        script.push_str(&format!("{{ {command}; }} 2>/dev/null && echo DID-{at}; "));
+    }
+    for (at, command) in case.refused.iter().enumerate() {
+        script.push_str(&format!(
+            "{{ {command}; }} 2>/dev/null && echo BROKE-{at}; "
+        ));
+    }
+    script.push_str("true");
+    script
+}
+
+/// What went wrong in a shell's run of `case`'s probes, if anything.
+fn probe_failures(case: &Aliased, out: &str) -> Vec<String> {
+    let mut failures: Vec<String> = case
+        .allowed
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !out.lines().any(|line| line == format!("DID-{at}")))
+        .map(|(_, command)| format!("{}: refused {command}", case.name))
+        .collect();
+    failures.extend(
+        case.refused
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| out.lines().any(|line| line == format!("BROKE-{at}")))
+            .map(|(_, command)| format!("{}: ran {command}", case.name)),
+    );
+    if !failures.is_empty() {
+        failures.push(format!("{}: the shell printed: {out}", case.name));
+    }
+    failures
+}
+
+// `bwrap` cannot mount on a link, and a later mount covers what an earlier one
+// holds: each folder is bound once, by the path it resolves to, and never after
+// a folder below it. Seatbelt matches the resolved path: a folder is reopened
+// inside a closed one only as it resolves.
+#[test]
+fn every_folder_is_mounted_and_reopened_by_its_real_path_whatever_link_reaches_it() {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    for case in aliased_launches() {
+        let args = codex_bubblewrap_args(case.mode, &case.roots, &[]).unwrap();
+        let mounts = self_mounts(&args);
+        for (at, (_, path)) in mounts.iter().enumerate() {
+            assert_eq!(
+                &real(path),
+                path,
+                "{}: a link is bound: {mounts:?}",
+                case.name
+            );
+            for (_, later) in &mounts[at + 1..] {
+                assert!(
+                    !path.starts_with(later),
+                    "{}: {later:?} bound after {path:?}: {mounts:?}",
+                    case.name
+                );
+            }
+        }
+        let last = |dir: &Path| {
+            mounts
+                .iter()
+                .rev()
+                .find(|(_, path)| path == dir)
+                .map(|(flag, _)| flag.as_str())
+        };
+        for dir in &case.writable {
+            assert_eq!(
+                last(dir),
+                Some("--bind"),
+                "{}: {dir:?}: {mounts:?}",
+                case.name
+            );
+        }
+        for dir in &case.read_only {
+            assert_eq!(
+                last(dir),
+                Some("--ro-bind"),
+                "{}: {dir:?}: {mounts:?}",
+                case.name
+            );
+        }
+        let profile = codex_seatbelt_profile(case.mode, &case.roots, &[]).unwrap();
+        for line in profile.lines() {
+            if let Some(reopened) = line
+                .strip_prefix("(allow file-write* (subpath \"")
+                .and_then(|rest| rest.strip_suffix("\"))"))
+            {
+                let reopened = Path::new(reopened);
+                assert_eq!(real(reopened), reopened, "{}: {profile}", case.name);
+            }
+        }
+    }
+}
+
+/// What a shell under the Seatbelt profile printed, its errors last.
+#[cfg(target_os = "macos")]
+fn seatbelt_shell(profile: &str, script: &str) -> String {
+    let output = kronn::core::cmd::sync_tool_cmd("/usr/bin/sandbox-exec")
+        .args(["-p", profile, "/bin/sh", "-c", script])
+        .output()
+        .unwrap();
+    printed(&output)
+}
+
+fn printed(output: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+// The real `sandbox-exec` on the same launches.
+#[cfg(target_os = "macos")] // a real shell under sandbox-exec, only on macOS
+#[test]
+#[serial_test::serial]
+fn a_shell_under_the_codex_profile_never_writes_a_closed_folder_through_a_link() {
+    if let Err(reason) = kronn::core::task_worker_sandbox::Mechanism::Seatbelt.check_usable() {
+        let missing = format!("no sandbox can be applied here ({reason})");
+        return kronn::core::cmd::skip_without_real_sandbox(&missing);
+    }
+    let failures: Vec<String> = aliased_launches()
+        .iter()
+        .flat_map(|case| {
+            let profile = codex_seatbelt_profile(case.mode, &case.roots, &[]).unwrap();
+            probe_failures(case, &seatbelt_shell(&profile, &probe_script(case)))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// The real `bwrap` on the same launches.
+#[cfg(target_os = "linux")] // a real shell under bwrap, only on Linux
+#[test]
+#[serial_test::serial]
+fn a_shell_under_the_codex_bubblewrap_never_writes_a_closed_folder_through_a_link() {
+    let bwrap = kronn::core::task_worker_sandbox::Mechanism::Bubblewrap;
+    if let Err(reason) = bwrap.check_usable() {
+        let missing = format!("no sandbox can be applied here ({reason})");
+        return kronn::core::cmd::skip_without_real_sandbox(&missing);
+    }
+    let failures: Vec<String> = aliased_launches()
+        .iter()
+        .flat_map(|case| {
+            let args = codex_bubblewrap_args(case.mode, &case.roots, &[]).unwrap();
+            probe_failures(case, &bwrap_shell(args, &probe_script(case)))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// What a shell under the Seatbelt profile wrote, as `WROTE-<name>` lines.
@@ -365,11 +665,7 @@ fn seatbelt_writes(profile: &str, writes: &[(&str, PathBuf)], moves: &[(&str, Pa
             path.display()
         ));
     }
-    let output = kronn::core::cmd::sync_tool_cmd("/usr/bin/sandbox-exec")
-        .args(["-p", profile, "/bin/sh", "-c", &script])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    seatbelt_shell(profile, &script)
 }
 
 // The real `sandbox-exec` with the host's real temp roots: a project opened
@@ -596,7 +892,7 @@ fn a_shell_under_the_codex_room_bubblewrap_keeps_a_nested_read_project_read_only
     }
 }
 
-/// What a shell under these `bwrap` arguments printed.
+/// What a shell under these `bwrap` arguments printed, `bwrap`'s errors last.
 #[cfg(target_os = "linux")]
 fn bwrap_shell(mut args: Vec<String>, script: &str) -> String {
     args.extend(["/bin/sh".to_string(), "-c".to_string(), script.to_string()]);
@@ -606,5 +902,5 @@ fn bwrap_shell(mut args: Vec<String>, script: &str) -> String {
     .args(&args)
     .output()
     .unwrap();
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    printed(&output)
 }

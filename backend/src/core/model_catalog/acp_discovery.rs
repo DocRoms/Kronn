@@ -36,14 +36,21 @@ impl NeutralDir {
                 .ok_or_else(|| std::io::Error::other("no cache directory on this host"))?
         };
         std::fs::create_dir_all(&base)?;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or_default();
-        let dir = base.join(format!("neutral-{}-{stamp}", std::process::id()));
-        // `create_dir`, never `_all`: a folder already there is someone else's.
-        std::fs::create_dir(&dir)?;
-        Ok(Self(dir))
+        // One name per probe, even concurrent ones; a folder already there (left
+        // by an earlier process of the same id) is someone else's: the next name.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        loop {
+            let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = base.join(format!("neutral-{}-{seq}", std::process::id()));
+            match builder.create(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -238,6 +245,35 @@ fn classify_acp_error(error: AcpError) -> DiscoveryOutcome {
 mod tests {
     use super::*;
     use crate::acp::AcpConfigValue;
+
+    /// KT-2451 — probes started together each get their own folder, private to
+    /// the user.
+    #[test]
+    fn neutral_dirs_created_at_once_are_distinct_and_private() {
+        let start = Arc::new(std::sync::Barrier::new(16));
+        let dirs: Vec<NeutralDir> = (0..16)
+            .map(|_| {
+                let start = start.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    NeutralDir::create()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|probe| probe.join().unwrap().unwrap())
+            .collect();
+        let mut paths: Vec<&Path> = dirs.iter().map(NeutralDir::path).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), 16);
+        #[cfg(unix)]
+        for dir in &paths {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
+        }
+    }
 
     fn value(id: &str, name: &str) -> AcpConfigValue {
         AcpConfigValue {

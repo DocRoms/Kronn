@@ -441,18 +441,20 @@ impl Walk<'_, '_> {
         agent: &AgentType,
         on_failure: bool,
     ) {
-        let Some(native_full) = self.native_full else {
-            return;
-        };
         if !crate::agents::runner::runs_only_at_full_access(agent) {
             return;
         }
-        let full = native_full(self.root, agent);
-        let access = crate::core::access_launch::native_step_access(agent, full);
         let read_only = !step.read_only_repos.is_empty();
-        let Some(code) =
-            crate::agents::runner::native_launch_refusal(agent, access.as_ref(), read_only)
-        else {
+        let code = match self.native_full {
+            Some(native_full) => {
+                let full = native_full(self.root, agent);
+                let access = crate::core::access_launch::native_step_access(agent, full);
+                crate::agents::runner::native_launch_refusal(agent, access.as_ref(), read_only)
+            }
+            // Without the level, what no level lifts: projects to keep read-only.
+            None => read_only.then_some(crate::agents::runner::NATIVE_READ_ONLY_UNSUPPORTED),
+        };
+        let Some(code) = code else {
             return;
         };
         let label = crate::agents::runner::agent_settings_label(agent);

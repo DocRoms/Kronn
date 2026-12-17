@@ -310,3 +310,141 @@ async fn a_native_step_below_full_access_records_no_run_and_says_why() {
     assert!(refused.contains("native_full_level_required"), "{refused}");
     assert_eq!(count(&state, "workflow_runs").await, 0, "no run row");
 }
+
+/// Everything « Test » on `step` streams, once its run ends.
+async fn step_test_events(state: &AppState, step: WorkflowStep) -> String {
+    use axum::response::IntoResponse;
+    let request = TestStepRequest {
+        step,
+        project_id: None,
+        mock_previous_output: None,
+        mock_variables: None,
+        variables: vec![],
+        dry_run: true,
+    };
+    let response = test_step(State(state.clone()), Json(request)).await;
+    let bytes = axum::body::to_bytes(response.into_response().into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn agent_step(agent: AgentType) -> WorkflowStep {
+    WorkflowStep {
+        name: "tested".into(),
+        step_type: StepType::Agent,
+        agent,
+        prompt_template: "Say hello".into(),
+        ..WorkflowStep::default()
+    }
+}
+
+// KT-2451 — « Test » launches at the level, never at the saved switch (which
+// enabling a native agent sets): an enabled native agent at Standard is refused,
+// and nothing starts.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_step_test_of_a_native_agent_below_full_access_starts_nothing() {
+    let state = state();
+    state.declare_installed(&[AgentType::GeminiCli]);
+    state.config.write().await.agents.gemini_cli.full_access = true;
+    let _on = crate::core::config::test_native_enabled::set(&AgentType::GeminiCli, true);
+    let capture = crate::acp::test_native_spawn::capture();
+    let events = step_test_events(&state, agent_step(AgentType::GeminiCli)).await;
+    let spawns = crate::acp::test_native_spawn::spawns();
+    drop(capture);
+    assert!(spawns.is_empty(), "started: {spawns:?}");
+    assert!(events.contains("native_full_level_required"), "{events}");
+}
+
+// KT-2451 — the same for Claude Code: a level lowered after its switch was saved
+// (the Access page never rewrites config.toml) launches it confined.
+#[cfg(unix)] // the stand-in claude is a /bin/sh script made executable
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, kronn_templates_env)]
+async fn a_step_test_of_claude_below_full_access_launches_it_confined() {
+    if crate::core::env::is_docker() {
+        return;
+    }
+    struct Restore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for (name, value) in &self.0 {
+                match value {
+                    Some(value) => crate::core::child_env::set_var(name, value),
+                    None => crate::core::child_env::remove_var(name),
+                }
+            }
+        }
+    }
+    let state = state();
+    state.declare_installed(&[AgentType::ClaudeCode]);
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::migrate_agent_switches(conn, &[("ClaudeCode".into(), false)])
+        })
+        .await
+        .unwrap();
+    state.config.write().await.agents.claude_code.full_access = true;
+    let bin = tempfile::tempdir().unwrap();
+    let log = bin.path().join("argv.log");
+    let script = bin.path().join("claude");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat >/dev/null\nprintf '%s\\n' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"usage\":{{\"input_tokens\":1,\"output_tokens\":1}}}}'\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let _restore = Restore(
+        ["PATH", "KRONN_ACP_ADAPTER_CLAUDE", "KRONN_TEMPLATES_DIR"]
+            .into_iter()
+            .map(|name| (name, crate::core::child_env::var_os(name)))
+            .collect(),
+    );
+    let search_path = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
+        std::env::split_paths(&crate::core::child_env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    crate::core::child_env::set_var("PATH", search_path);
+    crate::core::child_env::remove_var("KRONN_ACP_ADAPTER_CLAUDE");
+    crate::core::child_env::set_var(
+        "KRONN_TEMPLATES_DIR",
+        std::path::Path::new(crate::BACKEND_DIR).join("../templates"),
+    );
+    for (level, unconfined) in [(None, false), (Some(crate::models::TrustLevel::Full), true)] {
+        if let Some(level) = level {
+            state
+                .db
+                .with_conn(move |conn| {
+                    crate::db::trust::set_level(
+                        conn,
+                        crate::models::TrustScope::Instance,
+                        None,
+                        level,
+                        "t",
+                    )
+                })
+                .await
+                .unwrap();
+        }
+        let _ = std::fs::remove_file(&log);
+        let events = step_test_events(&state, agent_step(AgentType::ClaudeCode)).await;
+        let started = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            !started.trim().is_empty(),
+            "{level:?}: never started: {events}"
+        );
+        assert_eq!(
+            started.contains("--dangerously-skip-permissions"),
+            unconfined,
+            "{level:?}: {started}"
+        );
+    }
+}

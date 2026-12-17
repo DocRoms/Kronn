@@ -855,6 +855,8 @@ pub mod test_native_spawn {
         pub agent: super::AcpAgent,
         pub cwd: String,
         pub full_access: bool,
+        /// Whether a bridge token or GitHub credentials were handed over.
+        pub credentials: bool,
     }
 
     thread_local! {
@@ -890,6 +892,7 @@ pub mod test_native_spawn {
                     agent,
                     cwd: cwd.to_owned(),
                     full_access: launch.full_access,
+                    credentials: launch.bridge_token.is_some() || !launch.github_env.is_empty(),
                 });
                 super::AcpError::Transport("native spawn stopped by a test capture".into())
             })

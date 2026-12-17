@@ -8247,20 +8247,16 @@ pub async fn test_step(
         set_mock_variables(&mut ctx, &req.variables, vars);
     }
 
-    // Determine full_access from agent config
-    let full_access = match req.step.agent {
-        AgentType::ClaudeCode => agents.claude_code.full_access,
-        AgentType::Codex => agents.codex.full_access,
-        AgentType::OpenCode => agents.open_code.full_access,
-        AgentType::GeminiCli => agents.gemini_cli.full_access,
-        AgentType::Kiro => agents.kiro.full_access,
-        AgentType::Vibe => agents.vibe.full_access,
-        AgentType::CopilotCli => agents.copilot_cli.full_access,
-        AgentType::Ollama => agents.ollama.full_access,
-        AgentType::LiteLlm => agents.lite_llm.full_access,
-        AgentType::Nvidia => agents.nvidia.full_access,
-        AgentType::Custom => false,
-    };
+    // KT-2451 — a test launches as a run's step does: at the level (the
+    // instance's, the request naming no workflow), never at the saved switch.
+    let full_access = crate::core::access_launch::step_full_access(
+        Some(&state.db),
+        None,
+        None,
+        &req.step.agent,
+        agents.full_access_for(&req.step.agent),
+    )
+    .await;
     // Owned clone for the spawned task — the Test button must resolve model
     // tiers exactly like a real run (run-9 finding: overrides were dropped).
     let model_tiers = agents.model_tiers.clone();

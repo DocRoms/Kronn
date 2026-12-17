@@ -6280,11 +6280,12 @@ pub fn probe_mcp_servers(agent: &AgentType, project_path: &str) -> Vec<crate::ac
 
 /// Start `agent`'s native ACP runtime the way a launch does, run `initialize`
 /// and `session/new` without any prompt, then stop it (KT-1107). It takes no
-/// prompt at all, so it cannot reach the model.
+/// prompt at all, so it cannot reach the model. It needs nothing of the project
+/// (`_project_id`): no bridge token, no GitHub credentials.
 pub async fn probe_native_acp_session(
     agent_type: &AgentType,
     project_path: &str,
-    project_id: Option<&str>,
+    _project_id: Option<&str>,
     tokens: &TokensConfig,
     bounds: AcpProbeBounds,
 ) -> Result<(), super::acp_start::AcpStartFailure> {
@@ -6321,8 +6322,6 @@ pub async fn probe_native_acp_session(
         .filter(|server| !crate::acp::is_bridge_like(&server.id))
         .map(|server| server.id.clone())
         .collect();
-    // Held for the whole probe: the bridge the session starts uses it.
-    let mut _bridge = None;
     let transport: Arc<dyn AcpTransport> = match routed {
         Some(transport) => transport,
         None => {
@@ -6332,22 +6331,11 @@ pub async fn probe_native_acp_session(
                     format!("{agent_type:?} is not an ACP agent"),
                 )
             })?;
-            let bridge = crate::core::bridge_token::mint(crate::core::bridge_token::BridgeScope {
-                project_id: project_id.map(str::to_owned),
-                agent: Some(crate::core::api_access::AgentIdentity {
-                    agent_type: agent_type.clone(),
-                    model: None,
-                }),
-                ..Default::default()
-            })
-            .map_err(|error| failed(AcpStartPhase::Start, error))?;
+            // KT-2451 — the provider key alone: the probe sends no prompt.
             let native_env = crate::acp::NativeLaunchEnv {
                 api_key: configured_api_key(agent_type, tokens),
-                bridge_token: Some(bridge.value().to_owned()),
-                github_env: crate::core::github_connection::env_for_launch(project_id).await,
                 ..Default::default()
             };
-            _bridge = Some(bridge);
             let project_root = None;
             let spawned = crate::acp::AcpJsonRpcTransport::spawn_native(
                 kind,

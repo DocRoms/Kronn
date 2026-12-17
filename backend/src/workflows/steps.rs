@@ -133,20 +133,23 @@ pub type ProgressSender = tokio::sync::mpsc::Sender<String>;
 pub fn native_full_access_refusal_for(agent: &AgentType) -> Option<String> {
     (runner::requires_explicit_full_access(agent)
         && !crate::core::config::saved_native_enabled(agent))
-    .then(|| runner::native_full_access_refusal(agent))
+    .then(|| native_step_refusal_text(agent, runner::NATIVE_FULL_ACCESS_REQUIRED))
 }
 
-/// KT-2451 — the refusal of a native step agent at the level `full` gives it,
-/// in the saved UI language; `None` when it may start.
+/// KT-2451 — the refusal of a native step agent at the level `full` gives it;
+/// `None` when it may start.
 fn native_step_refusal(agent: &AgentType, full: bool, read_only: bool) -> Option<String> {
     let access = crate::core::access_launch::native_step_access(agent, full);
     let code = runner::native_launch_refusal(agent, access.as_ref(), read_only)?;
+    Some(native_step_refusal_text(agent, code))
+}
+
+/// A native refusal `code` as a step's output: the prefix every route matches,
+/// then the refusal in the saved UI language, whichever the reason.
+fn native_step_refusal_text(agent: &AgentType, code: &str) -> String {
     let language = crate::core::config::saved_ui_language();
     let refusal = runner::native_refusal_in(code, agent, &language);
-    Some(format!(
-        "{}: {refusal}",
-        runner::NATIVE_FULL_ACCESS_REQUIRED
-    ))
+    format!("{}: {refusal}", runner::NATIVE_FULL_ACCESS_REQUIRED)
 }
 
 /// The step fails once on that refusal (`native_full_access_required: …`, or a
@@ -2606,6 +2609,28 @@ fn condition_description(keyword: &str) -> &str {
 mod tests {
     use super::*;
     use crate::models::{ConditionAction, StepConditionRule};
+
+    /// KT-2451 — a native step refusal reads in the saved UI language whatever
+    /// its reason (not enabled, below Accès complet), behind the same prefix.
+    #[test]
+    fn a_native_step_refusal_is_in_the_saved_language_whatever_its_reason() {
+        let gemini = AgentType::GeminiCli;
+        let _fr = crate::core::config::test_ui_language::set("fr");
+        let off = {
+            let _off = crate::core::config::test_native_enabled::set(&gemini, false);
+            native_full_access_refusal_for(&gemini).unwrap()
+        };
+        let _on = crate::core::config::test_native_enabled::set(&gemini, true);
+        let below = native_step_refusal(&gemini, false, false).unwrap();
+        for refusal in [&off, &below] {
+            assert!(
+                refusal.starts_with("native_full_access_required: "),
+                "{refusal}"
+            );
+        }
+        assert!(off.contains("ne fonctionne qu'une fois activé"), "{off}");
+        assert!(below.contains("ne se lance qu'en Accès complet"), "{below}");
+    }
 
     #[tokio::test]
     async fn a_debate_reviewer_with_no_catalog_is_held_at_standard() {

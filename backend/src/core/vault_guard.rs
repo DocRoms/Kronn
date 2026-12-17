@@ -278,13 +278,23 @@ pub fn is_scratch_dir(dir: &Path) -> bool {
 
 /// KT-2451 — a closed path missing from the disk under a writable folder: `bwrap`
 /// binds only what exists, so the launch could create it there.
+/// Named by its folder, never its path (the room may not have been granted it),
+/// in the saved UI language.
 pub fn missing_closed_refusal(path: &Path) -> String {
-    format!(
-        "refused: {} is registered in Kronn but missing from the disk, under a folder this \
-         launch may write, so the sandbox cannot keep it closed. Restore it, or remove the \
-         project from Kronn, and try again",
-        path.display()
-    )
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    missing_closed_refusal_in(&name, &crate::core::config::saved_ui_language())
+}
+
+pub fn missing_closed_refusal_in(name: &str, language: &str) -> String {
+    match language {
+        "fr" => format!("refusé : le projet « {name} » est enregistré dans Kronn mais absent du disque, sous un dossier que ce lancement peut écrire, et le bac à sable ne peut pas le garder fermé. Restaurez-le, ou retirez-le de Kronn, puis réessayez"),
+        "es" => format!("rechazado: el proyecto «{name}» está registrado en Kronn pero falta en el disco, bajo una carpeta que este lanzamiento puede escribir, y el sandbox no puede mantenerlo cerrado. Restáuralo, o quítalo de Kronn, y vuelve a intentarlo"),
+        "zh" => format!("已拒绝：项目「{name}」已在 Kronn 中注册，但磁盘上不存在，且位于此次启动可写入的文件夹下，沙箱无法保持其关闭。请恢复它，或将其从 Kronn 中移除，然后重试"),
+        _ => format!("refused: the project « {name} » is registered in Kronn but missing from the disk, under a folder this launch may write, so the sandbox cannot keep it closed. Restore it, or remove it from Kronn, and try again"),
+    }
 }
 
 /// Whether `args` of a launch of `binary` (or its `npx` package) make the CLI
@@ -376,6 +386,15 @@ fn with_real_paths(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     all
 }
 
+/// Each path once, as resolved: `bwrap` cannot mount on a link, and the depth
+/// that orders the mounts must be that of the folder each one lands on.
+fn real_paths(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = dirs.iter().map(|dir| real_path(dir)).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
 /// What a Codex launch in `mode` may write, as given and as resolved.
 pub fn codex_writable(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = roots.temp.clone();
@@ -410,22 +429,30 @@ fn codex_write_closed(mode: CodexMode, roots: &LaunchRoots, writable: &[PathBuf]
     closed
 }
 
-/// The writable roots strictly inside `path`: allowed again after it is closed.
+/// The writable roots strictly inside `path`, spelled as they resolve: allowed
+/// again after it is closed. Seatbelt matches the resolved path, so another
+/// spelling would only reopen the link's own name inside `path`.
 fn writable_inside<'a>(
     writable: &'a [PathBuf],
     path: &'a Path,
 ) -> impl Iterator<Item = &'a PathBuf> {
-    writable
-        .iter()
-        .filter(move |dir| dir.starts_with(path) && dir.as_path() != path)
+    writable.iter().filter(move |dir| {
+        dir.starts_with(path) && dir.as_path() != path && real_path(dir) == **dir
+    })
 }
 
-/// What the room profile hides on top of the protected directories.
-fn codex_hidden(roots: &LaunchRoots, protected: &[PathBuf], writable: &[PathBuf]) -> Vec<PathBuf> {
+/// What the room profile hides on top of the protected directories, each path
+/// spelled by `spell`.
+fn codex_hidden(
+    roots: &LaunchRoots,
+    protected: &[PathBuf],
+    writable: &[PathBuf],
+    spell: fn(Vec<PathBuf>) -> Vec<PathBuf>,
+) -> Vec<PathBuf> {
     let mut hidden = protected.to_vec();
     let extra = match &roots.room {
-        Some(room) => with_real_paths(room.extra_hidden.clone()),
-        None => with_real_paths(roots.registered_hidden.clone()),
+        Some(room) => spell(room.extra_hidden.clone()),
+        None => spell(roots.registered_hidden.clone()),
     };
     // C-Y7 — a writable root of the launch (a shared build directory in the
     // registered main checkout) is hidden around, never under a mount.
@@ -554,7 +581,10 @@ pub fn codex_seatbelt_profile(
     // the room's secrets.
     profile.push_str(&crate::agents::read_only_repos::disk_secret_seatbelt_rules());
     profile.push_str(&trust_sandbox::seatbelt_hide_rules(&codex_hidden(
-        roots, protected, &writable,
+        roots,
+        protected,
+        &writable,
+        with_real_paths,
     ))?);
     if let Some(artifacts) = &roots.artifacts {
         profile.push_str(&artifacts.seatbelt_rules()?);
@@ -589,24 +619,27 @@ pub fn codex_bubblewrap_args(
     .collect();
     // A linked worktree's Git paths outside its tree stay read-only here: a name
     // Git would obey there (`config.worktree`) cannot be closed before it exists.
+    // KT-2451 — every path below as it resolves, once: the depth that orders the
+    // mounts is the depth `bwrap` mounts at.
     let (outside, sealed) = match (&roots.room, mode) {
         (Some(room), CodexMode::WorkspaceWrite) => (
-            with_real_paths(room.git_outside.clone()),
-            with_real_paths(room.git_sealed.clone()),
+            real_paths(room.git_outside.clone()),
+            real_paths(room.git_sealed.clone()),
         ),
         _ => (Vec::new(), Vec::new()),
     };
-    let writable: Vec<PathBuf> = codex_writable(mode, roots)
+    let writable: Vec<PathBuf> = real_paths(codex_writable(mode, roots))
         .into_iter()
         .filter(|dir| dir.exists() && !outside.contains(dir))
         .collect();
     // KT-2451 — a closed path read-only again under the temp roots, the own roots
     // inside it writable again.
     let (closed, missing): (Vec<PathBuf>, Vec<PathBuf>) =
-        codex_write_closed(mode, roots, &writable)
+        real_paths(codex_write_closed(mode, roots, &writable))
             .into_iter()
+            .filter(|path| writable.iter().any(|dir| path.starts_with(dir)))
             .partition(|path| path.exists());
-    let read_only: Vec<PathBuf> = codex_read_only_inside(mode, roots)
+    let read_only: Vec<PathBuf> = real_paths(codex_read_only_inside(mode, roots))
         .into_iter()
         .filter(|dir| dir.exists() && !sealed.iter().any(|git| dir.starts_with(git)))
         .collect();
@@ -656,7 +689,7 @@ pub fn codex_bubblewrap_args(
         args.extend([flag.to_string(), text.clone(), text]);
     }
     args.extend(trust_sandbox::bubblewrap_hide_args(&codex_hidden(
-        roots, protected, &writable,
+        roots, protected, &writable, real_paths,
     ))?);
     if let Some(artifacts) = &roots.artifacts {
         args.extend(artifacts.bubblewrap_mounts()?);

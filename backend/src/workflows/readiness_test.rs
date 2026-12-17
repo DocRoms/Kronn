@@ -487,6 +487,14 @@ fn a_native_step_below_full_access_or_reading_only_blocks_the_run() {
         located(&readiness, "native_read_only_unsupported"),
         vec!["review"]
     );
+    // Without the level (the editor's walk), the read-only projects still block:
+    // no level lifts them; the level itself is not judged there.
+    let readiness = assess(&reading, &HashMap::new());
+    assert_eq!(
+        located(&readiness, "native_read_only_unsupported"),
+        vec!["review"]
+    );
+    assert!(located(&readiness, "native_full_level_required").is_empty());
 }
 
 /// KT-1398 — a CollectApiData source that runs a saved Quick Exec by id is

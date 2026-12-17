@@ -877,6 +877,18 @@ pub async fn generate_summary_on_demand(
     };
     let full_access = match &access {
         Some(access) => access.confinement == crate::core::access::Confinement::None,
+        // Claude Code and Codex: unconfined only at the room's Accès complet, as
+        // a project-less room turn reads it, never at a switch left on.
+        None if matches!(disc.agent, AgentType::ClaudeCode | AgentType::Codex) => {
+            let (did, agent) = (disc.id.clone(), disc.agent.clone());
+            state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::core::access_launch::room_level(conn, &did, &agent, full_access)
+                })
+                .await
+                .is_ok_and(|level| level.0 == crate::models::TrustLevel::Full)
+        }
         None => full_access,
     };
     let mut process = runner::start_agent_with_config(runner::AgentStartConfig {
