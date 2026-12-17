@@ -480,6 +480,8 @@ export function PagesPage({
       if (target) {
         await loadDetail(target, incremental);
       } else {
+        // A phone with no Page to show shows the list, not an empty pane.
+        if (isMobileRef.current) setSidebarOpen(true);
         detailReads.leave();
         pageLoads.leave();
         closeEditors();
@@ -501,7 +503,7 @@ export function PagesPage({
     } finally {
       setLoading(false);
     }
-  }, [choosePage, closeEditors, detailReads, loadDetail, pageLoads, putDetail, reloadPageActions]);
+  }, [choosePage, closeEditors, detailReads, loadDetail, pageLoads, putDetail, reloadPageActions, setSidebarOpen]);
 
   // The mount effect and the timer call `refresh` through a ref: depending
   // on it directly would run them again each time it is rebuilt.

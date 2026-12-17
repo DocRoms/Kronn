@@ -1535,6 +1535,22 @@ describe('PagesPage', () => {
     expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');
   });
 
+  it('shows the list on a phone once the Page shown is deleted (KT-2320)', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const secondPage = { ...page, id: 'page-2', title: 'Audience', slug: 'audience' };
+    vi.mocked(pagesApi.list).mockResolvedValue([page, secondPage]);
+    vi.mocked(pagesApi.get).mockImplementation(async id => id === secondPage.id ? { ...detail, ...secondPage } : detail);
+    render(<PagesPage selectedPageId={secondPage.id} />);
+    await screen.findByTestId('live-page-frame');
+    vi.mocked(pagesApi.list).mockResolvedValue([page]);
+    headerAction('pages.delete');
+    const dialog = await screen.findByRole('alertdialog', { name: 'pages.bulk.deleteTitle:1' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'pages.bulk.deleteAction:1' }));
+    await waitFor(() => expect(pagesApi.delete).toHaveBeenCalledWith(secondPage.id));
+    await waitFor(() => expect(screen.getByRole('complementary', { name: 'pages.title' })).toBeInTheDocument());
+    expect(screen.queryByTestId('live-page-frame')).toBeNull();
+  });
+
   it('opens selected Pages in one external mosaic tab with count-specific presets', async () => {
     const page2: LivePage = { ...page, id: 'page-2', title: 'Audience', slug: 'audience' };
     const page3: LivePage = { ...page, id: 'page-3', title: 'Acquisition', slug: 'acquisition' };
