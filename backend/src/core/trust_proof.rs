@@ -186,11 +186,16 @@ pub enum ProofError {
     Storage(String),
 }
 
+/// Where the owner enrols an authenticator, in the words of the interface
+/// (checked against them by a test).
+pub const AUTHENTICATOR_SETTINGS_PATH: &str = "Settings › Security › Authenticator";
+
 impl std::fmt::Display for ProofError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotEnrolled => f.write_str(
-                "no strong confirmation is enrolled: enrol an authenticator in Settings › Trust levels first",
+            Self::NotEnrolled => write!(
+                f,
+                "no strong confirmation is enrolled: enrol an authenticator in {AUTHENTICATOR_SETTINGS_PATH} first",
             ),
             Self::Invalid => f.write_str(
                 "the confirmation code is missing, wrong or already used: enter the current code of your authenticator, or a recovery code",

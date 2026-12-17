@@ -784,25 +784,11 @@ mod tests {
     /// shows, and that section is where the proxy and the exposure are set.
     #[test]
     fn the_proxy_settings_path_is_the_one_the_interface_shows() {
-        let en = include_str!("../../../frontend/src/lib/i18n/locales/en.ts");
-        // A key and its label, either quote style: `'key': 'label'` or `"key": "label"`.
-        let label = |key: &str| {
-            let at = ["'", "\""]
-                .iter()
-                .find_map(|q| en.find(&format!("{q}{key}{q}: ")))
-                .expect(key)
-                + key.len()
-                + 4;
-            let quote = &en[at..=at];
-            en[at + 1..].split(quote).next().expect(key).to_owned()
-        };
-        let path = format!(
-            "{} › {} › {}",
-            label("nav.config"),
-            label("settings.pages.you.title"),
-            label("settings.identity")
+        // The labels, and the page the section table puts Identity on.
+        assert_eq!(
+            PROXY_SETTINGS_PATH,
+            crate::core::settings_paths::section_path("settings.identity")
         );
-        assert_eq!(PROXY_SETTINGS_PATH, path);
         let section = include_str!("../../../frontend/src/components/settings/IdentitySection.tsx");
         for field in ["expose-proxy-origin", "settings.exposeNetwork"] {
             assert!(section.contains(field), "{field} is set in that section");

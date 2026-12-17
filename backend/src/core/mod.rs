@@ -108,6 +108,8 @@ pub mod scanner;
 pub mod secret_scrub;
 pub mod seed_prune;
 pub mod session_budget;
+#[cfg(any(test, feature = "test-support"))]
+pub mod settings_paths;
 pub mod sse_limits;
 pub mod stored_redaction;
 pub mod strong_confirm;
