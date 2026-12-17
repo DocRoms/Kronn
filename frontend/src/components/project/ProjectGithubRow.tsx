@@ -45,8 +45,8 @@ export function GithubConnectDialog({
   useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
 
   // Busy disables the controls, and a browser drops the focus of a disabled one to
-  // the body: once busy ends, the focus returns to the last control used, or the
-  // first. A focused control inside the dialog is never moved.
+  // the body: the dialog holds it while busy, then gives it back to the last control
+  // used, or the first. A focused control inside the dialog is never moved.
   useEffect(() => {
     const root = dialogRef.current;
     if (!root) return;
@@ -54,10 +54,11 @@ export function GithubConnectDialog({
       !!el && el !== root && root.contains(el) && !el.matches(':disabled');
     if (usable(document.activeElement)) return;
     if (busy) {
-      if (!root.contains(document.activeElement)) root.focus();
+      if (document.activeElement !== root) root.focus();
       return;
     }
-    ([lastControl.current, firstRef.current].find(usable) ?? root).focus();
+    const firstEnabled = root.querySelector('button:not(:disabled), input:not(:disabled):not([hidden])');
+    ([lastControl.current, firstRef.current, firstEnabled].find(usable) ?? root).focus();
   }, [busy]);
 
   useEffect(() => {

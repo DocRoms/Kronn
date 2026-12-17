@@ -87,6 +87,17 @@ describe('ArtifactImportDialog', () => {
     expect(screen.getByRole('dialog')).toContainElement(focused);
   });
 
+  it('wraps Tab and Shift+Tab between its first and last enabled controls', () => {
+    render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+    const first = screen.getByRole('button', { name: 'common.close' });
+    const last = screen.getByRole('button', { name: 'common.cancel' });
+    act(() => last.focus());
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+  });
+
   // KT-2452 — the callers pass their callbacks inline and re-render while it is open.
   it('keeps the focus where it is when the parent re-renders, and closes with the latest callback', () => {
     const first = vi.fn();

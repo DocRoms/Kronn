@@ -17,7 +17,7 @@ vi.mock('../../../lib/api', () => buildApiMock({
   },
 }));
 
-import { GithubConnectionChip, ProjectGithubRow } from '../ProjectGithubRow';
+import { GithubConnectDialog, GithubConnectionChip, ProjectGithubRow } from '../ProjectGithubRow';
 import { GITHUB_NOTICE_DISMISSED_KEY, githubScopeSummary } from '../githubConnection';
 
 const scope = (over: Partial<GithubScope> = {}): GithubScope => ({
@@ -175,6 +175,23 @@ describe('ProjectGithubRow', () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it('holds the focus on the dialog while a connect disables the clicked control', async () => {
+    getMock.mockResolvedValueOnce(connection());
+    refreshMock.mockResolvedValueOnce(connection());
+    let refuse: (error: Error) => void = () => {};
+    setMock.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    const useGh = await screen.findByRole('button', { name: 'github.dialog.useGh' });
+    await waitFor(() => expect(document.activeElement).toBe(useGh));
+    fireEvent.click(useGh);
+    expect(useGh).toBeDisabled();
+    expect(document.activeElement).toBe(screen.getByRole('dialog'));
+
+    await act(async () => refuse(new Error('gh token refused')));
+    expect(document.activeElement).toBe(useGh);
+  });
+
   it('brings the focus back into the dialog after a refused connect', async () => {
     getMock.mockResolvedValueOnce(connection());
     refreshMock.mockResolvedValueOnce(connection());
@@ -206,6 +223,19 @@ describe('ProjectGithubRow', () => {
     expect(document.activeElement).toBe(cancel);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});
+
+describe('GithubConnectDialog', () => {
+  it('closes with the latest onCancel after a re-render', () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const props = { connection: connection(), busy: false, error: null, onConnectGhLogin: vi.fn(), onConnectToken: vi.fn() };
+    const view = render(<GithubConnectDialog {...props} onCancel={first} />);
+    view.rerender(<GithubConnectDialog {...props} onCancel={latest} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
   });
 });
 
