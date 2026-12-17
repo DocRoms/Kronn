@@ -10472,6 +10472,7 @@ const zh: TranslationDict = {
   "imp.importNameQp": "导入后的快速提示名称",
   "imp.importNameQa": "导入后的 API 快捷操作名称",
   "imp.importNameQe": "导入后的 CLI 快捷操作名称",
+  "imp.importNameStillTaken": "该名称也已被占用：请另选一个。",
   "imp.redactedField.notifyUrl": "通知 URL",
   "imp.redactedField.notifyHeader": "通知请求头 {0}",
   "imp.redactedField.notifyBody": "通知正文",

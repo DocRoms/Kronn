@@ -1395,11 +1395,14 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     && importTakenNames.includes(importing.preview.name);
   const suggestedImportName = importNameTaken
     ? distinctName(importing.preview.name, importTakenNames) : '';
+  // The name typed in its place is checked too: one already taken would import a duplicate.
+  const typedImportName = importNameTaken ? (importing?.importName?.trim() || suggestedImportName) : '';
+  const typedImportNameTaken = importNameTaken && importTakenNames.includes(typedImportName);
   // The ref guard stops two synchronous clicks from importing twice;
   // `disabled={importingSubmit}` alone reads a stale render.
   const confirmImport = useAsyncGuard(async () => {
     const current = importing;
-    if (!current?.kind) return;
+    if (!current?.kind || typedImportNameTaken) return;
     setImportingSubmit(true);
     try {
       const projectId = current.targetProjectId || null;
@@ -5623,7 +5626,14 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                         value={importing.importName ?? suggestedImportName}
                         onChange={event => setImporting({ ...importing, importName: event.target.value })}
                         disabled={importingSubmit}
+                        aria-invalid={typedImportNameTaken || undefined}
+                        aria-describedby={typedImportNameTaken ? 'wf-import-name-error' : undefined}
                       />
+                      {typedImportNameTaken && (
+                        <p id="wf-import-name-error" className="text-sm wf-import-name-error" role="alert" data-testid="import-name-still-taken">
+                          {t('imp.importNameStillTaken')}
+                        </p>
+                      )}
                     </div>
                   )}
                   {importing.kind === 'workflow' && (
@@ -5750,7 +5760,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   </button>
                   <button
                     className="wf-small-btn wf-small-btn-accent"
-                    disabled={importingSubmit}
+                    disabled={importingSubmit || typedImportNameTaken}
                     onClick={() => { void confirmImport(); }}
                   >
                     {importingSubmit ? <Loader2 size={10} className="spin" /> : <Upload size={10} />}

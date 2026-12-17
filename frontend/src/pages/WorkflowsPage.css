@@ -3371,6 +3371,11 @@
   border: 1px solid rgba(var(--kr-warning-rgb), 0.35);
 }
 
+.wf-import-name-error {
+  margin: 0;
+  color: var(--kr-error);
+}
+
 /* B4 (0.7.0 UX pass) — Bandeau "Démarrer depuis un pattern" en haut
    du wizard Steps. 3 cartes de présets non-triviaux. Auto-disparaît
    dès que l'user customise. */

@@ -246,6 +246,18 @@ describe('WorkflowsPage — collection consistency (KT-2329)', () => {
       await waitFor(() => expect(mockWorkflowsApi.update).toHaveBeenCalledWith('wf-imported', { name: 'Alpha (2)' }));
     });
 
+    // KT-2329 (review) — the name typed in its place is checked too: a taken one imports nothing.
+    it('refuses a typed name that is taken too', async () => {
+      const dialog = await openDrawer();
+      const name = within(within(dialog).getByTestId('import-name-taken')).getByRole('textbox', { name: 'Nom du workflow importé' });
+      fireEvent.change(name, { target: { value: 'Alpha' } });
+      expect(within(dialog).getByTestId('import-name-still-taken')).toHaveTextContent('Ce nom est pris aussi : choisissez-en un autre.');
+      const confirm = within(dialog).getByRole('button', { name: 'Importer' });
+      expect(confirm).toBeDisabled();
+      await act(async () => { fireEvent.click(confirm); });
+      expect(mockWorkflowsApi.importWorkflow).not.toHaveBeenCalled();
+    });
+
     it('updating its own copy in place is not a name clash and renames nothing (KT-2202)', async () => {
       const { projects } = await import('../../lib/api');
       vi.mocked(projects.repositoryBundleContent).mockResolvedValueOnce({ path: origin.path, content } as never);

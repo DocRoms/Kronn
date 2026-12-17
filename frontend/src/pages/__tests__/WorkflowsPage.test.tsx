@@ -3584,6 +3584,66 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     });
   });
 
+  // KT-2329 (review) — the name typed in place of a taken one is checked too, for each kind,
+  // and an action rapide API or CLI is imported under the free name the user chose.
+  const stamp = { created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' };
+  it.each([
+    {
+      kind: 'Quick Prompt', title: 'Importer un Quick Prompt', field: 'quick_prompt', label: 'Nom du Quick Prompt importé',
+      seed: () => vi.mocked(quickPromptsApi.list).mockResolvedValueOnce(['Digest', 'Digest — équipe'].map((name, i) => ({
+        id: `qp-${i}`, name, icon: '🧪', description: '', pinned: false, prompt_template: 'x', variables: [], agent: 'ClaudeCode',
+        project_id: null, skill_ids: [], profile_ids: [], directive_ids: [], tier: 'default', agent_settings: null, ...stamp,
+      }) as QuickPrompt)),
+      importer: () => vi.mocked(quickPromptsApi.importQp),
+    },
+    {
+      kind: 'action rapide API', title: 'Importer une action rapide API', field: 'quick_api', label: 'Nom de l’action rapide API importée',
+      seed: () => vi.mocked(quickApisApi.list).mockResolvedValueOnce(['Digest', 'Digest — équipe'].map((name, i) => ({
+        id: `qa-${i}`, name, icon: '🔌', description: '', project_id: null, api_plugin_slug: 'demo', api_config_id: 'cfg',
+        api_endpoint_path: '/items', variables: [], profile_ids: [], directive_ids: [], pinned: false, ...stamp,
+      }) as QuickApi)),
+      importer: () => vi.mocked(quickApisApi.importQa),
+    },
+    {
+      kind: 'action rapide CLI', title: 'Importer une action rapide CLI', field: 'quick_exec', label: 'Nom de l’action rapide CLI importée',
+      seed: () => vi.mocked(quickExecsApi.list).mockResolvedValueOnce(['Digest', 'Digest — équipe'].map((name, i) => ({
+        id: `qe-${i}`, name, icon: '⌘', description: '', pinned: false, project_id: null, command: 'aws', args: [],
+        timeout_secs: 30, output_format: 'json', variables: [], ...stamp,
+      }) as QuickExec)),
+      importer: () => vi.mocked(quickExecsApi.import),
+    },
+  ])('refuses a typed $kind name that is taken too, then imports under a free one', async ({ title, field, label, seed, importer }) => {
+    seed();
+    importer().mockResolvedValueOnce({ id: 'imported' } as never);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />);
+    chooseAutomationAction('Importer');
+    const content = JSON.stringify({ kind: `kronn.${field}`, version: 1, [field]: { name: 'Digest', variables: [] } });
+    const file = new File([content], 'digest.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+    await act(async () => {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [file] } });
+    });
+    const modal = screen.getByRole('heading', { name: title }).closest('[role="dialog"]') as HTMLElement;
+    const note = within(modal).getByTestId('import-name-taken');
+    const name = within(note).getByRole('textbox', { name: label });
+    expect(name).toHaveValue('Digest (2)');
+    expect(within(note).queryByTestId('import-name-still-taken')).toBeNull();
+    for (const taken of ['Digest', ' Digest — équipe ']) {
+      fireEvent.change(name, { target: { value: taken } });
+      expect(within(note).getByTestId('import-name-still-taken')).toHaveTextContent('Ce nom est pris aussi : choisissez-en un autre.');
+      expect(name).toHaveAttribute('aria-invalid', 'true');
+      const confirm = within(modal).getByRole('button', { name: 'Importer' });
+      expect(confirm).toBeDisabled();
+      await act(async () => { fireEvent.click(confirm); });
+      expect(importer()).not.toHaveBeenCalled();
+    }
+    fireEvent.change(name, { target: { value: 'Digest — nuit' } });
+    expect(within(note).queryByTestId('import-name-still-taken')).toBeNull();
+    await act(async () => { fireEvent.click(within(modal).getByRole('button', { name: 'Importer' })); });
+    await waitFor(() => expect(importer()).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(importer().mock.calls[0][0].content)[field]).toEqual({ name: 'Digest — nuit', variables: [] });
+  });
+
   it('shows explicit errors for invalid and ambiguous Automation exports', async () => {
     await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
