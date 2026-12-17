@@ -24,9 +24,19 @@ pub fn label(key: &str) -> String {
 /// « Settings › <page> › <section> » for the section titled `title_key`, on the
 /// page `SETTINGS_SECTIONS` puts it.
 pub fn section_path(title_key: &str) -> String {
-    let table = &ROUTES[ROUTES
+    section_path_in(ROUTES, title_key)
+}
+
+fn section_path_in(routes: &str, title_key: &str) -> String {
+    // The table alone, up to its closing `];`: a later array of the file is not a section.
+    let start = routes
         .find("export const SETTINGS_SECTIONS")
-        .expect("the section table")..];
+        .expect("the section table");
+    let end = start
+        + routes[start..]
+            .find("\n];")
+            .expect("the end of the section table");
+    let table = &routes[start..end];
     let at = table
         .find(&format!("title: '{title_key}'"))
         .unwrap_or_else(|| panic!("no section titled {title_key}"));
@@ -42,4 +52,17 @@ pub fn section_path(title_key: &str) -> String {
         label(&format!("settings.pages.{page}.title")),
         label(title_key)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "no section titled later.title")]
+    fn a_title_after_the_section_table_is_not_a_section() {
+        let routes = "export const SETTINGS_SECTIONS = [\n  { id: 'a', page: 'you', title: 'a.title' },\n];\n\
+                      export const LATER = [\n  { id: 'b', page: 'you', title: 'later.title' },\n];\n";
+        section_path_in(routes, "later.title");
+    }
 }
