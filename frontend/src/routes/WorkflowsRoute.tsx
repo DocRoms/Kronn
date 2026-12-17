@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useLayoutEffect, useRef } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { useKronnNavigate } from '../hooks/useKronnNavigate';
+import { useIsMobile } from '../hooks/useMediaQuery';
 import { readAutomationLastVisit } from '../lib/automationNavigation';
 import { isUsable } from '../lib/constants';
 import { useDashboardContext } from '../lib/dashboardContext';
@@ -38,9 +39,11 @@ export function WorkflowsRoute() {
   const bare = tab === 'workflows' && !resourceId && !editor;
   // An arrival intent (a preset, a bundle to import) is taken on the list.
   const arriving = Boolean(intent?.preset || intent?.importBundle);
+  // KT-2320 — on a phone an address that names no workflow opens the list.
+  const isMobile = useIsMobile();
   const restored = useMemo(
-    () => (bare && !arriving ? readAutomationLastVisit() : null),
-    [bare, arriving],
+    () => (bare && !arriving && !isMobile ? readAutomationLastVisit() : null),
+    [bare, arriving, isMobile],
   );
   const selection = useMemo<AutomationSelection>(() => {
     if (restored) return { tab: restored.tab, resourceId: restored.resourceId, runId: null };

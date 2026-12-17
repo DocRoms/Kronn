@@ -243,9 +243,13 @@ export function PagesPage({
   const [pages, setPages] = useState<LivePage[]>([]);
   // KT-1990 — the Artifacts made from the executions of a run's steps, one folder per run.
   const [runFolders, setRunFolders] = useState<StepArtifactFolder[]>([]);
+  // KT-2320 — on a phone an address that names no Page opens the list: neither
+  // the last Page seen nor the first one is opened in its place.
   const [selectedId, setSelectedId] = useState<string | null>(
-    selectedPageId ?? initialSelectedPageId ?? initialPageNavigation.resourceId,
+    selectedPageId ?? initialSelectedPageId ?? (isMobile ? null : initialPageNavigation.resourceId),
   );
+  const isMobileRef = useRef(isMobile);
+  useEffect(() => { isMobileRef.current = isMobile; }, [isMobile]);
   const [detail, setDetail] = useState<LivePageDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:pages:sidebarCollapsed', isMobile, selectedId);
@@ -466,10 +470,10 @@ export function PagesPage({
       // The user may have opened another Page while the library was read.
       const moved = selectedIdRef.current !== selectedAtStart;
       const candidate = selectedOverride === undefined || moved ? selectedIdRef.current : selectedOverride;
+      const fallback = isMobileRef.current ? null : list.find(page => !page.archived)?.id ?? list[0]?.id;
       const target = requested
         ?? (candidate && list.some(page => page.id === candidate) ? candidate : null)
-        ?? list.find(page => !page.archived)?.id
-        ?? list[0]?.id
+        ?? fallback
         ?? null;
       choosePage(target);
       if (target) {

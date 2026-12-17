@@ -1494,10 +1494,12 @@ describe('PagesPage', () => {
     vi.mocked(pagesApi.list).mockResolvedValue([page, secondPage]);
     vi.mocked(pagesApi.get).mockImplementation(async id => id === secondPage.id ? { ...detail, ...secondPage } : detail);
     render(<PagesPage />);
-    await screen.findByTestId('live-page-frame');
-    // KT-2320 — the bare address opens a Page on its own: a phone shows it, the list behind its opener.
-    expect(screen.queryByRole('complementary', { name: 'pages.title' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
+    await screen.findAllByText('Audience');
+    await act(async () => {});
+    // KT-2320 — on a phone an address that names no Page opens the list: no Page is opened in its place.
+    expect(screen.getByRole('complementary', { name: 'pages.title' })).toBeInTheDocument();
+    expect(screen.queryByTestId('live-page-frame')).toBeNull();
+    expect(pagesApi.get).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
     expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');
     fireEvent.click(screen.getByRole('button', { name: 'collection.openCollection' }));
@@ -1507,6 +1509,19 @@ describe('PagesPage', () => {
     expect(screen.getByRole('checkbox', { name: 'Adobe Signals collection.selectItem' })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'pages.mosaic.open:2' }));
     expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+
+  it('opens the list on a phone for a bare address, not the last Page seen (KT-2320)', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const secondPage = { ...page, id: 'page-2', title: 'Audience', slug: 'audience' };
+    localStorage.setItem('kronn:pageNavigation', JSON.stringify({ resourceId: secondPage.id }));
+    vi.mocked(pagesApi.list).mockResolvedValue([page, secondPage]);
+    render(<PagesPage />);
+    await screen.findAllByText('Audience');
+    await act(async () => {});
+    expect(screen.getByRole('complementary', { name: 'pages.title' })).toBeInTheDocument();
+    expect(screen.queryByTestId('live-page-frame')).toBeNull();
+    expect(pagesApi.get).not.toHaveBeenCalled();
   });
 
   it('opens a link to a Page on a phone on that Page, the list closed behind its opener (KT-2320)', async () => {
