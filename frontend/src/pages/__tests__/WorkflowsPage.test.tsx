@@ -3454,7 +3454,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(onNavigateDiscussion).toHaveBeenCalledWith('disc-qa-architect');
 
     chooseAutomationAction('Importer');
-    const globalModalTitle = screen.getByRole('heading', { name: 'Importer dans Automation' });
+    const globalModalTitle = screen.getByRole('heading', { name: 'Importer dans Automatisation' });
     const modal = globalModalTitle.closest('[role="dialog"]');
     expect(modal).not.toBeNull();
     expect(globalModalTitle).toBeInTheDocument();
@@ -4228,7 +4228,7 @@ describe('Quick item details share the detail header (KT-1898)', () => {
 
     const items = await menuOf(card);
     expect(items.map(item => item.textContent)).toEqual([
-      'Lancer en batch', 'Améliorer ce QP avec l\'IA', 'Dupliquer', 'Exporter ce Quick Prompt', 'Supprimer…',
+      'Lancer en lot', 'Améliorer ce QP avec l\'IA', 'Dupliquer', 'Exporter ce Quick Prompt', 'Supprimer…',
     ]);
     expect(items[items.length - 1]).toHaveAttribute('data-destructive', 'true');
     await act(async () => { fireEvent.click(items[items.length - 1]); });

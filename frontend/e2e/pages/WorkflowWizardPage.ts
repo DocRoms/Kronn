@@ -77,7 +77,7 @@ export class WorkflowWizardPage {
   // prefix from the preset's `icon` field. See
   // `frontend/src/lib/workflow-templates/v07-presets.ts::TICKET_TO_PR.icon`.
   get presetTicketToPr(): Locator { return this.quickStartRow(/🎫\s*Ticket Autopilot/i); }
-  get presetFeasibilityAutopilot(): Locator { return this.quickStartRow(/🎯\s*Big-ticket AutoPilot/i); }
+  get presetFeasibilityAutopilot(): Locator { return this.quickStartRow(/🎯\s*(?:AutoPilot gros ticket|Big-ticket AutoPilot)/i); }
   get presetDailyHostAudit(): Locator { return this.quickStartRow(/Audit quotidien|Daily audit/i); }
 
   // ─── Step type buttons (in-step editor) ─────────────────────────────

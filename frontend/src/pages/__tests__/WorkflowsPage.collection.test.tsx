@@ -162,10 +162,10 @@ describe('WorkflowsPage — Quick Prompt launch form (KT-2326)', () => {
     expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(input).toHaveAccessibleDescription('Valeur obligatoire');
     expectOnePrimary('Lancer');
-    fireEvent.click(within(card).getByRole('button', { name: 'Lancer en batch Head prompt' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Lancer en lot Head prompt' }));
     expect(within(card).queryByRole('textbox', { name: 'Ticket' })).toBeNull();
     expect(card.querySelectorAll('.qp-launch-form')).toHaveLength(1);
-    expectOnePrimary(/Lancer en batch/);
+    expectOnePrimary(/Lancer en lot/);
   });
 });
 

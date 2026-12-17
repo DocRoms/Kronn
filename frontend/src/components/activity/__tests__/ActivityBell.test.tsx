@@ -178,7 +178,7 @@ describe('ActivityBell', () => {
     await act(async () => { fireEvent.click(bell); });
     const entry = screen.getByRole('dialog');
     expect(screen.getByTestId('activity-waiting')).toHaveTextContent('Vous attend');
-    expect(entry).toHaveTextContent('Gate');
+    expect(entry).toHaveTextContent('Validation humaine');
     expect(screen.queryByTestId('activity-row-state')).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ouvrir to-test-cross-repo' })); });
     expect(onOpenLink).toHaveBeenCalledWith({ target: 'workflow', id: 'wf-1', run_id: 'run-1' });

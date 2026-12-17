@@ -169,7 +169,7 @@ async function editorRefusal(page: Page, workflowId: string, tab: RegExp, change
 
 const EDITOR_CHANGES: Record<EditorCase, [RegExp, (page: Page) => Promise<void>]> = {
   'allowlist-nice': [/Config/, async page => {
-    await page.getByLabel(/Allowlist Exec/).fill('date, nice');
+    await page.getByLabel(/Binaires autorisés pour Exec|Exec allowlist/).fill('date, nice');
   }],
   'exec-timeout': [/Steps|Étapes/, async page => {
     await page.getByRole('textbox', { name: /^(Binaire|Binary)$/ }).first().fill('timeout');

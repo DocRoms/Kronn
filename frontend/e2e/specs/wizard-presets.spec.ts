@@ -36,7 +36,7 @@ test.describe('Workflow wizard — preset cards', () => {
 
     // The other 3 presets — match by their canonical FR title via
     // `page.getByText` (the title sits in a `<span>`, not a button).
-    await expect(page.getByText(/Pipeline PR avec Gate humain|Pipeline PR with human Gate/i)).toBeVisible();
+    await expect(page.getByText(/Pipeline de PR avec validation humaine|PR pipeline with human Gate/i)).toBeVisible();
     await expect(page.getByText(/Déploiement avec rollback|Deployment with rollback/i)).toBeVisible();
     await expect(page.getByText(/Feature \/ Epic Planner/i)).toBeVisible();
   });

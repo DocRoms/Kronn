@@ -132,7 +132,8 @@ describe('DirectiveSheet', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Terse' })).toBeInTheDocument();
     expect(screen.getByText('Short answers')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'wf.unpin · Terse' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(screen.getByTestId('directive-conflicts')).getByText('verbose')).toBeInTheDocument();
+    // KT-2328 — a conflict reads as the directive's name, never its id.
+    expect(within(screen.getByTestId('directive-conflicts')).getByText('builtin.directive.verbose.name')).toBeInTheDocument();
     expect(within(screen.getByTestId('instruction-content')).getByText('three').tagName).toBe('STRONG');
     fireEvent.click(screen.getByRole('button', { name: /skills.edit/ }));
     expect(onEdit).toHaveBeenCalledTimes(1);

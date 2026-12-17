@@ -43,7 +43,7 @@
         "rooms?": 9
       },
       "gate-step": {
-        "gates?": 10
+        "gates?": 2
       },
       "item": {
         "items?": 7
@@ -84,9 +84,6 @@
       "token": {
         "jetons?": 61
       },
-      "trigger": {
-        "triggers?": 1
-      },
       "workflow": {
         "automatisations?": 13
       },
@@ -101,7 +98,7 @@
         "salas?": 11
       },
       "gate-step": {
-        "gates?": 12
+        "gates?": 2
       },
       "item": {
         "items?": 6,
@@ -133,9 +130,6 @@
       },
       "task": {
         "planificaci(?:ón|ones)": 15
-      },
-      "trigger": {
-        "triggers?": 1
       },
       "workflow": {
         "automatizaci(?:ón|ones)": 14,
@@ -171,10 +165,10 @@
         "沙盒": 3
       },
       "settings": {
-        "配置": 176
+        "配置": 175
       },
       "task": {
-        "规划": 18
+        "规划": 17
       },
       "worktree": {
         "worktrees?": 38,
@@ -558,7 +552,6 @@
       "wiz.worktreeIconTooltip": ["ba56343b","term:repository:repos?"]
     },
     "fr": {
-      "activity.type.workflow_gate": ["968d3732","term:gate-step:gates?"],
       "agentRuntimeWarning.vibe.project_config_untrusted": ["513c7353","term:settings:configs?"],
       "agentRuntimeWarning.vibe.sdk_fallback": ["8c2b065b","term:plugin:MCPs?"],
       "agents.toolsHint": ["2e0f545f","term:discussion:conversations?","term:workflow:automatisations?"],
@@ -701,10 +694,6 @@
       "imp.redactedHint": ["d9b72f7c","term:workflow:automatisations?"],
       "imp.redactedKind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
       "imp.redactedKind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
-      "livePage.gate.approve": ["699e0359","term:gate-step:gates?"],
-      "livePage.gate.message": ["445a3880","term:gate-step:gates?"],
-      "livePage.gate.reject": ["e2bfdc6a","term:gate-step:gates?"],
-      "livePage.gate.title": ["cca81db0","term:gate-step:gates?"],
       "mcp.access.hybridNote": ["49bfae43","term:plugin:MCPs?"],
       "mcp.addMerged": ["1c2306ed","term:settings:configurations?"],
       "mcp.authFailure.short": ["7e59e56f","term:token:jetons?"],
@@ -1002,13 +991,11 @@
       "wiz.collectSourceQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
       "wiz.concurrencyKeyHint": ["75f7251b","term:run:lancements?"],
       "wiz.createSubtitle": ["89b587a2","term:workflow:automatisations?"],
-      "wiz.decideSignalsHint": ["6920d65a","term:gate-step:gates?"],
       "wiz.editSubtitle": ["d2f79894","term:workflow:automatisations?"],
       "wiz.hookAfterRun": ["abf82791","term:run:exécutions?"],
       "wiz.hookBeforeRun": ["623ad691","term:run:exécutions?"],
       "wiz.httpAgentNoFilesNote": ["f93e093d","term:plugin:MCPs?"],
       "wiz.missingQuickApiReference": ["371a49b1","term:quick-action:Quick APIs?"],
-      "wiz.pageWrite.triggerSource": ["75413203","term:trigger:triggers?"],
       "wiz.preset.dailyHostAudit.auditEachDesc": ["e0bf1106","term:run:exécutions?"],
       "wiz.preset.feasibilityAutopilot.fixTestsPrompt": ["152791b2","term:step:steps?","term:item:items?"],
       "wiz.preset.feasibilityAutopilot.gateMessage": ["916b835d","term:step:steps?"],
@@ -1024,8 +1011,6 @@
       "wiz.preset.featurePlanner.desc": ["a8b6b774","term:plugin:MCPs?"],
       "wiz.preset.featurePlanner.gateMessage": ["ea8b1f87","term:task:planification"],
       "wiz.preset.featurePlanner.setLinksPrompt": ["5dda40d4","term:plugin:MCPs?","term:item:items?"],
-      "wiz.preset.prGate.rollbackBody": ["6daf67f5","term:gate-step:gates?"],
-      "wiz.preset.prGate.title": ["09d10701","term:gate-step:gates?"],
       "wiz.preset.ticketToPr.analyzePrompt": ["3dff555b","term:repository:repos?"],
       "wiz.preset.ticketToPr.createPrPrompt": ["1cac35a3","term:step:steps?"],
       "wiz.preset.ticketToPr.implementPrompt": ["d083f4ee","term:repository:repos?"],
@@ -1051,7 +1036,6 @@
     },
     "es": {
       "activity.filter.automations": ["c1ff0da7","term:workflow:automatizaci(?:ón|ones)"],
-      "activity.type.workflow_gate": ["968d3732","term:gate-step:gates?"],
       "agentRuntimeWarning.vibe.project_config_untrusted": ["e7c37d08","term:settings:configuraci(?:ón|ones)"],
       "agentRuntimeWarning.vibe.sdk_fallback": ["f630d64f","term:plugin:MCPs?"],
       "agents.toolsHint": ["76ae57ac","term:discussion:conversaci(?:ón|ones)","term:workflow:automatizaci(?:ón|ones)"],
@@ -1214,10 +1198,6 @@
       "linkedRepos.maxReached": ["bbab6460","term:repository:repos?"],
       "linkedRepos.saveError": ["3eafe899","term:repository:repos?"],
       "linkedRepos.title": ["110eb972","term:repository:repos?"],
-      "livePage.gate.approve": ["d1f7c564","term:gate-step:gates?"],
-      "livePage.gate.message": ["038bac9c","term:gate-step:gates?"],
-      "livePage.gate.reject": ["63308d7b","term:gate-step:gates?"],
-      "livePage.gate.title": ["ae43f11f","term:gate-step:gates?"],
       "mcp.access.hybridNote": ["9dec82f8","term:plugin:MCPs?"],
       "mcp.addMerged": ["76359f87","term:settings:configuraci(?:ón|ones)"],
       "mcp.builtin.tooltip": ["00e5131b","term:plugin:MCPs?"],
@@ -1484,7 +1464,6 @@
       "wiz.concurrencyKeyHint": ["8276731d","term:run:lanzamientos?"],
       "wiz.condActionStop": ["73d1b66f","term:run:runs?"],
       "wiz.createSubtitle": ["60fee950","term:workflow:automatizaci(?:ón|ones)"],
-      "wiz.decideSignalsHint": ["0c1434da","term:gate-step:gates?"],
       "wiz.delegateTargetBranchDefault": ["61b4c1d1","term:run:runs?"],
       "wiz.editSubtitle": ["6421dc9d","term:settings:configuraci(?:ón|ones)","term:workflow:automatizaci(?:ón|ones)"],
       "wiz.errorCollectApiConfig": ["dc5b194a","term:quick-action:Quick APIs?"],
@@ -1497,8 +1476,6 @@
       "wiz.mainTreeReadOnlyHint": ["ad6c6777","term:run:runs?"],
       "wiz.missingQuickApiReference": ["ec01d249","term:quick-action:Quick APIs?"],
       "wiz.ollamaNoFilesNote": ["692bb6e8","term:plugin:MCPs?"],
-      "wiz.pageWrite.triggerSource": ["75413203","term:trigger:triggers?"],
-      "wiz.preset.feasibilityAutopilot.desc": ["5f5a1ac8","term:gate-step:gates?"],
       "wiz.preset.feasibilityAutopilot.fixTestsPrompt": ["152791b2","term:run:runs?","term:step:steps?","term:item:items?"],
       "wiz.preset.feasibilityAutopilot.implStepDesc": ["68fecb8f","term:run:runs?"],
       "wiz.preset.feasibilityAutopilot.implementPrompt": ["807b0136","term:run:runs?","term:repository:repos?","term:step:steps?"],
@@ -1512,8 +1489,6 @@
       "wiz.preset.featurePlanner.desc": ["4c5c1fce","term:plugin:MCPs?"],
       "wiz.preset.featurePlanner.gateMessage": ["f0341c32","term:task:planificaci(?:ón|ones)"],
       "wiz.preset.featurePlanner.setLinksPrompt": ["0efa2bd2","term:plugin:MCPs?","term:item:ítems?"],
-      "wiz.preset.prGate.rollbackBody": ["60e28ffc","term:gate-step:gates?"],
-      "wiz.preset.prGate.title": ["a94f09e0","term:gate-step:gates?"],
       "wiz.preset.ticketToPr.analyzePrompt": ["f001e3a2","term:repository:repos?"],
       "wiz.preset.ticketToPr.implementPrompt": ["3958fb8e","term:repository:repos?"],
       "wiz.projectScope.hintGlobal": ["8d6a85bc","term:run:lanzamientos?"],
@@ -1531,7 +1506,6 @@
       "wiz.stepTypeCollectApiDataHint": ["4a9a6cf3","term:quick-action:Quick APIs?"],
       "wiz.stepTypeGateHint": ["154965be","term:run:runs?"],
       "wiz.stepTypeSubWorkflowHint": ["52b671a6","term:run:runs?"],
-      "wiz.subWorkflowConstraints": ["5a16164f","term:gate-step:gates?"],
       "wiz.subWorkflowHint": ["4524ce70","term:run:runs?"],
       "wiz.subWorkflowSelected.one": ["f4d6c6af","term:run:runs?"],
       "wiz.subWorkflowSelected.other": ["2a5cbb36","term:run:runs?"],
@@ -2100,7 +2074,6 @@
       "wiz.collectSourceQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
       "wiz.config": ["f99bd8c2","term:settings:配置"],
       "wiz.errorCollectApiConfig": ["f14d34af","term:quick-action:Quick APIs?"],
-      "wiz.execAllowlistConfigureNow": ["e2614942","term:settings:配置"],
       "wiz.execHint": ["c3f619dc","term:worktree:工作区"],
       "wiz.hooks": ["7c655d48","term:worktree:工作区"],
       "wiz.httpAgentNoFilesNote": ["447fa999","term:agent:智能体","term:settings:配置","term:plugin:MCPs?","term:worktree:工作区"],
@@ -2113,7 +2086,6 @@
       "wiz.preset.featurePlanner.desc": ["fc334a10","term:plugin:MCPs?"],
       "wiz.preset.featurePlanner.gateMessage": ["26027ef6","term:task:规划"],
       "wiz.preset.featurePlanner.notifyBody": ["58ab25ed","term:task:规划"],
-      "wiz.preset.featurePlanner.title": ["818e7436","term:task:规划"],
       "wiz.preset.prGate.fetchIssueDesc": ["b37a01da","term:settings:配置"],
       "wiz.preset.ticketToPr.desc": ["4981353f","term:task:规划"],
       "wiz.preset.ticketToPr.fetchIssueDesc": ["f9a8aa43","term:settings:配置"],

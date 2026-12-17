@@ -13,6 +13,7 @@ import { AppLink } from './AppLink';
 import { LoadingState } from './ui/LoadingState';
 import './ProjectInstructionsPanel.css';
 import { skillIcon } from '../lib/skillIcon';
+import { directiveText, profileText } from '../lib/builtinInstructions';
 
 interface Props {
   project: Pick<Project, 'id' | 'name' | 'default_skill_ids' | 'default_profile_id'>;
@@ -103,7 +104,7 @@ export function ProjectInstructionsPanel({ project, onManage }: Props) {
             {loaded.profile ? (
               <ul>
                 <li data-origin="default">
-                  <span className="project-instructions-name">{loaded.profile.avatar} {loaded.profile.persona_name || loaded.profile.name}</span>
+                  <span className="project-instructions-name">{loaded.profile.avatar} {loaded.profile.persona_name || profileText(loaded.profile, t).name}</span>
                   <span className="project-instructions-origin">{t('projects.instructions.originDefault')}</span>
                 </li>
               </ul>
@@ -119,7 +120,7 @@ export function ProjectInstructionsPanel({ project, onManage }: Props) {
               <ul>
                 {loaded.directives.map(directive => (
                   <li key={directive.id}>
-                    <span className="project-instructions-name">{directive.icon} {directive.name}</span>
+                    <span className="project-instructions-name">{directive.icon} {directiveText(directive, t).name}</span>
                   </li>
                 ))}
               </ul>

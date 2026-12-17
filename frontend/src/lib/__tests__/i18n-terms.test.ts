@@ -470,3 +470,28 @@ describe('the quick action sections', () => {
     }
   });
 });
+
+// KT-2328 — the Automation labels the French pass found in English: no glossary
+// synonym, no English word, no raw type id, in any locale but English.
+describe('the Automation labels of KT-2328', () => {
+  const KEYS = [
+    'qp.batch.short', 'qp.batch.launch', 'wiz.preset.prGate.title', 'livePage.gate.title', 'livePage.gate.message',
+    'livePage.gate.approve', 'livePage.gate.reject', 'activity.type.workflow_gate', 'wiz.execAllowlistTitle',
+    'wiz.execAllowlistConfigureNow', 'wiz.stepTypeJsonDataHint', 'wiz.jsonDataHint', 'wiz.pageWrite.triggerSource',
+    'wiz.decideSignalsHint', 'imp.qaTitle', 'imp.qeTitle', 'imp.qaDone', 'imp.qeDone', 'imp.globalTitle',
+    'wiz.preset.dailyHostAudit.desc', 'wiz.preset.dailyHostAudit.hostListDesc', 'wiz.preset.featurePlanner.title',
+    'wiz.preset.feasibilityAutopilot.title',
+  ];
+  const ENGLISH = /\b(?:Gate|Batch|batch|Allowlist|allowlist|trigger|hosts|BatchQuickPrompt|Page|Quick API|Quick Exec|Automation|Planner|Big-ticket|feasibility-gated)\b/;
+
+  it('read in the glossary terms, without an English word, in French, Spanish and Chinese', () => {
+    for (const locale of ['fr', 'es', 'zh']) {
+      const dict = (dictionaries as Dicts)[locale];
+      for (const key of KEYS) {
+        const label = dict[key].replace(/`[^`]*`/g, '');
+        expect(violations(locale, label), `${locale} ${key}: ${label}`).toEqual([]);
+        expect(label, `${locale} ${key}`).not.toMatch(ENGLISH);
+      }
+    }
+  });
+});

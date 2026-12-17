@@ -80,6 +80,7 @@ import { ImportDropzone } from '../components/workflows/ImportDropzone';
 import { triggerDownload } from '../lib/downloadBlob';
 import { mergeDeclaredAndDetected } from '../lib/workflowVariables';
 import { detectAutomationImport, type AutomationImportKind } from '../lib/automationImport';
+import { directiveText, profileText } from '../lib/builtinInstructions';
 import { describeRedacted, exportRedactionNotice, redactedFieldsIn } from '../lib/redactedFields';
 import { citedIn } from '../lib/exportReport';
 import { ExportCitedDialog } from '../components/ExportCitedDialog';
@@ -1194,24 +1195,30 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       })),
       // KT-1924 — profiles and directives have no project scope: a profile is
       // listed under the projects it is the default of.
-      ...(profilesCatalog ?? []).map(profile => ({
-        id: `profiles:${profile.id}`, resourceId: profile.id, kind: 'profiles' as const,
-        name: profile.persona_name ? `${profile.persona_name} · ${profile.name}` : profile.name,
-        projectId: null,
-        projectIds: liveProjects.filter(project => project.default_profile_id === profile.id).map(project => project.id),
-        pinned: instructionFavorites.profiles.has(profile.id),
-        searchText: `${profile.name} ${profile.persona_name} ${profile.role}`,
-        meta: `${t(`profiles.${profile.category.toLowerCase()}`)} · ${t(profile.is_builtin ? 'profiles.builtin' : 'profiles.custom')}`,
-        icon: profile.avatar || '👤', updatedAt: SKILL_UPDATED_AT, profile,
-      })),
-      ...(directivesCatalog ?? []).map(directive => ({
-        id: `directives:${directive.id}`, resourceId: directive.id, kind: 'directives' as const, name: directive.name,
-        projectId: null,
-        pinned: instructionFavorites.directives.has(directive.id),
-        searchText: `${directive.name} ${directive.description}`,
-        meta: `${t(`directives.${directive.category.toLowerCase()}`)} · ${t(directiveOrigin(directive) === 'personal' ? 'directives.custom' : 'directives.builtin')}`,
-        icon: directive.icon || '📋', updatedAt: SKILL_UPDATED_AT, directive,
-      })),
+      ...(profilesCatalog ?? []).map(profile => {
+        const shown = profileText(profile, t);
+        return {
+          id: `profiles:${profile.id}`, resourceId: profile.id, kind: 'profiles' as const,
+          name: profile.persona_name ? `${profile.persona_name} · ${shown.name}` : shown.name,
+          projectId: null,
+          projectIds: liveProjects.filter(project => project.default_profile_id === profile.id).map(project => project.id),
+          pinned: instructionFavorites.profiles.has(profile.id),
+          searchText: `${shown.name} ${shown.role} ${profile.name} ${profile.persona_name} ${profile.role}`,
+          meta: `${t(`profiles.${profile.category.toLowerCase()}`)} · ${t(profile.is_builtin ? 'profiles.builtin' : 'profiles.custom')}`,
+          icon: profile.avatar || '👤', updatedAt: SKILL_UPDATED_AT, profile,
+        };
+      }),
+      ...(directivesCatalog ?? []).map(directive => {
+        const shown = directiveText(directive, t);
+        return {
+          id: `directives:${directive.id}`, resourceId: directive.id, kind: 'directives' as const, name: shown.name,
+          projectId: null,
+          pinned: instructionFavorites.directives.has(directive.id),
+          searchText: `${shown.name} ${shown.description} ${directive.name} ${directive.description}`,
+          meta: `${t(`directives.${directive.category.toLowerCase()}`)} · ${t(directiveOrigin(directive) === 'personal' ? 'directives.custom' : 'directives.builtin')}`,
+          icon: directive.icon || '📋', updatedAt: SKILL_UPDATED_AT, directive,
+        };
+      }),
     ].map(resource => ({ ...resource, lastOpenedAt: automationLastOpened[resource.id] ?? null }));
     // The Recent chip is a history: newest opening first, favorites not pulled up.
     return sortAutomationResources(
@@ -5303,6 +5310,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
             <DirectiveSheet
               key={selectedDirective.id}
               directive={selectedDirective}
+              catalog={directivesCatalog ?? []}
               pinned={instructionFavorites.directives.has(selectedDirective.id)}
               onTogglePinned={() => toggleInstructionFavorite('directives', selectedDirective.id)}
               onEdit={selectedDirective.is_builtin ? undefined : () => setEditingDirective(selectedDirective)}

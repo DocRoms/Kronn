@@ -786,8 +786,8 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     await waitFor(() => {
       expect(screen.getAllByText('Analyse ticket')).toHaveLength(2);
     });
-    // Find the batch icon button — it has title `qp.batch.launch` ("Batch").
-    const batchBtn = document.querySelector('button[title*="Batch"], button[title*="atch"]');
+    // Find the batch button — its title is `qp.batch.launch` (« Lancer en lot »).
+    const batchBtn = document.querySelector('button[title="Lancer en lot"]');
     expect(batchBtn).not.toBeNull();
     await act(async () => { fireEvent.click(batchBtn!); });
 
