@@ -155,6 +155,19 @@ function TaskLaunchDialogContent({
     return () => { active = false; };
   }, [branchFromProject, projectId]);
 
+  // KT-2452 — the worker brief names the cargo gate only for a project with a
+  // Cargo root (`detect_toolchains`, whose Cargo roots are these); null until known.
+  const [cargoProject, setCargoProject] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!projectId) return undefined;
+    let active = true;
+    projectsApi.laneWarmRustRoots(projectId)
+      .then(roots => { if (active) setCargoProject(roots.length > 0); })
+      // Unknown: the wording that names no stack stays.
+      .catch(() => {});
+    return () => { active = false; };
+  }, [projectId]);
+
   useEffect(() => {
     if (campaign) return undefined;
     let active = true;
@@ -174,12 +187,19 @@ function TaskLaunchDialogContent({
     return () => { active = false; };
   }, [campaign]);
 
+  // KT-2452 — callers pass `onClose` inline: the focus is set once on open, or
+  // every parent render would move it back to the first button.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
     dialogRef.current?.querySelector<HTMLElement>('select, input, button, textarea')?.focus();
     const close = (event: KeyboardEvent) => {
       const targetIsAgentPicker = document.querySelector('.kr-agent-switch-popover')?.contains(event.target as Node);
-      if (event.key === 'Escape' && !event.defaultPrevented && !targetIsAgentPicker && !inFlight.current) onClose();
+      if (event.key === 'Escape' && !event.defaultPrevented && !targetIsAgentPicker && !inFlight.current) onCloseRef.current();
       if (event.key !== 'Tab' || !dialogRef.current) return;
       const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(
         'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
@@ -200,7 +220,7 @@ function TaskLaunchDialogContent({
       window.removeEventListener('keydown', close);
       previousFocus?.focus();
     };
-  }, [onClose]);
+  }, []);
 
   // Profiles are provider-agnostic persona overlays. The backend deliberately
   // exposes no compatibility matrix, so hiding one here would invent policy.
@@ -414,11 +434,11 @@ function TaskLaunchDialogContent({
               value={validations}
               disabled={policyLocked}
               onChange={event => setValidations(event.target.value)}
-              placeholder={t('orch.config.validationsHint')}
+              placeholder={cargoProject ? t('orch.config.validationsHint') : undefined}
             />
           </label>
           <p className="set-hint orch-launch-validations-hint" data-testid="launch-validations-default">
-            {t('orch.config.validationsDefault')}
+            {t(cargoProject ? 'orch.config.validationsDefaultCargo' : 'orch.config.validationsDefaultGeneric')}
           </p>
           {validations.split('\n').some(isFullSuiteValidation) && (
             <div className="set-expose-warn orch-launch-validations-hint" role="status" data-testid="launch-full-suite-warning">

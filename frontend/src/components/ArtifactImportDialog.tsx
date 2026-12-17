@@ -75,11 +75,16 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     return () => { active = false; };
   }, []);
 
+  // KT-2452 — callers pass their callbacks inline: the focus is set once on
+  // open, or every parent render would move it back to the first field.
+  const dismissRef = useRef(dismiss);
+  useEffect(() => { dismissRef.current = dismiss; }, [dismiss]);
+
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialog.current?.querySelector<HTMLElement>('input')?.focus();
     const keydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !inFlight.current) { event.preventDefault(); dismiss(); }
+      if (event.key === 'Escape' && !inFlight.current) { event.preventDefault(); dismissRef.current(); }
       if (event.key !== 'Tab') return;
       const items = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)') ?? []);
       const first = items[0]; const last = items.at(-1);
@@ -88,7 +93,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     };
     window.addEventListener('keydown', keydown);
     return () => { window.removeEventListener('keydown', keydown); previous?.focus(); };
-  }, [dismiss]);
+  }, []);
 
   const readFile = async (file?: File) => {
     if (!file || inFlight.current) return;

@@ -1,6 +1,6 @@
 import { codex, ollama, openCode, workerRow } from './taskWorkerFixtures';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import { buildApiMock } from '../../test/apiMock';
 
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   catalog: vi.fn(),
   workers: vi.fn(),
   gitBranches: vi.fn(),
+  rustRoots: vi.fn(),
 }));
 
 vi.mock('../../lib/api', () => buildApiMock({
@@ -25,7 +26,7 @@ vi.mock('../../lib/api', () => buildApiMock({
   },
   modelCatalogApi: { list: mocks.catalog as never },
   config: { getWorkers: mocks.workers as never },
-  projects: { gitBranches: mocks.gitBranches as never },
+  projects: { gitBranches: mocks.gitBranches as never, laneWarmRustRoots: mocks.rustRoots as never },
 }));
 
 vi.mock('../../lib/I18nContext', () => ({
@@ -56,6 +57,7 @@ describe('TaskLaunchDialog', () => {
     mocks.launch.mockResolvedValue({ execution: { id: 'exec-1' } });
     mocks.catalog.mockResolvedValue({ targets: [] });
     mocks.workers.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false });
+    mocks.rustRoots.mockResolvedValue([]);
   });
 
   const renderDialog = (overrides: Partial<React.ComponentProps<typeof TaskLaunchDialog>> = {}) => {
@@ -73,7 +75,12 @@ describe('TaskLaunchDialog', () => {
       ...overrides,
     };
     const { rerender } = render(<TaskLaunchDialog {...props} />);
-    return { ...props, refreshCampaign: (updated: CampaignView) => rerender(<TaskLaunchDialog {...props} campaign={updated} />) };
+    return {
+      ...props,
+      refreshCampaign: (updated: CampaignView) => rerender(<TaskLaunchDialog {...props} campaign={updated} />),
+      /** The parent's next render: callers pass their callbacks inline. */
+      rerenderParent: (onClose: () => void) => rerender(<TaskLaunchDialog {...props} onClose={onClose} />),
+    };
   };
 
   it('says so, and guesses no branch, when another project\'s default branch cannot be read (KT-2354)', async () => {
@@ -320,15 +327,40 @@ describe('TaskLaunchDialog', () => {
   });
 
   // KT-1636 — fmt + clippy + targeted lib tests by default; the full suite is the PR's CI's.
-  it('names the default gates and flags a full-suite validation as CI-owned', () => {
+  it('names the default gates and flags a full-suite validation as CI-owned', async () => {
+    mocks.rustRoots.mockResolvedValue(['.']);
     renderDialog();
-    expect(screen.getByTestId('launch-validations-default')).toHaveTextContent('orch.config.validationsDefault');
+    await waitFor(() => expect(screen.getByTestId('launch-validations-default')).toHaveTextContent(/^orch\.config\.validationsDefaultCargo$/));
     expect(screen.queryByTestId('launch-full-suite-warning')).not.toBeInTheDocument();
     const field = screen.getByPlaceholderText('orch.config.validationsHint');
     fireEvent.change(field, { target: { value: 'cargo fmt --check\ncargo test --lib orchestration' } });
     expect(screen.queryByTestId('launch-full-suite-warning')).not.toBeInTheDocument();
     fireEvent.change(field, { target: { value: 'cargo fmt --check\ncargo test' } });
     expect(screen.getByTestId('launch-full-suite-warning')).toHaveTextContent('orch.config.validationsFullSuite');
+  });
+
+  // KT-2452 — the brief names the cargo gate only for a Cargo project.
+  it('names no stack in the default validations of a project without Rust', async () => {
+    renderDialog({ projectId: 'node-app' });
+    await waitFor(() => expect(mocks.rustRoots).toHaveBeenCalledWith('node-app'));
+    const hint = screen.getByTestId('launch-validations-default');
+    await waitFor(() => expect(hint).toHaveTextContent(/^orch\.config\.validationsDefaultGeneric$/));
+    expect(screen.getByRole('textbox', { name: 'orch.config.validations' })).not.toHaveAttribute('placeholder');
+  });
+
+  it('names the cargo gate and example for a project with a Cargo root', async () => {
+    mocks.rustRoots.mockResolvedValue(['backend']);
+    renderDialog();
+    const hint = screen.getByTestId('launch-validations-default');
+    await waitFor(() => expect(hint).toHaveTextContent(/^orch\.config\.validationsDefaultCargo$/));
+    expect(screen.getByRole('textbox', { name: 'orch.config.validations' })).toHaveAttribute('placeholder', 'orch.config.validationsHint');
+  });
+
+  it('names no stack while the project cannot be read', async () => {
+    mocks.rustRoots.mockRejectedValue(new Error('Project not found'));
+    renderDialog();
+    await waitFor(() => expect(mocks.rustRoots).toHaveBeenCalled());
+    expect(screen.getByTestId('launch-validations-default')).toHaveTextContent(/^orch\.config\.validationsDefaultGeneric$/);
   });
 
   it('sends the per-run override instead of the default', async () => {
@@ -402,6 +434,23 @@ describe('TaskLaunchDialog', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(props.onClose).toHaveBeenCalledTimes(1);
     expect(mocks.launch).not.toHaveBeenCalled();
+  });
+
+  // KT-2452 — the plan panel passes `onClose` inline and re-renders while the form is open.
+  it('keeps the focus and the open model list when the parent re-renders', async () => {
+    const props = renderDialog();
+    const model = screen.getByRole('combobox', { name: 'wiz.model' });
+    act(() => model.focus());
+    expect(model).toHaveAttribute('aria-expanded', 'true');
+
+    const latestClose = vi.fn();
+    props.rerenderParent(latestClose);
+    expect(document.activeElement).toBe(model);
+    expect(model).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(latestClose).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
   });
 
   it('keeps the dialog open when Escape closes the model picker, then closes and restores focus outside a picker', async () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 import type { GithubScope, ProjectGithubConnection } from '../../../types/generated';
 
@@ -130,6 +130,37 @@ describe('ProjectGithubRow', () => {
     await screen.findByRole('dialog');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // KT-2452 — the row passes `onCancel` inline: its renders must not move the focus.
+  it('keeps the focus in the connect dialog while the row re-renders', async () => {
+    getMock.mockResolvedValueOnce(connection());
+    refreshMock.mockResolvedValueOnce(connection());
+    const view = render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    await act(async () => {});
+    const input = screen.getByLabelText('github.dialog.tokenLabel');
+    act(() => input.focus());
+
+    view.rerender(<ProjectGithubRow projectId="p1" enabled />);
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the focus in the turn-off dialog while the row re-renders', async () => {
+    getMock.mockResolvedValueOnce(connected());
+    const view = render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.turnOff' }));
+    const cancel = screen.getByRole('button', { name: 'github.dialog.cancel' });
+    act(() => cancel.focus());
+
+    view.rerender(<ProjectGithubRow projectId="p1" enabled />);
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });
 

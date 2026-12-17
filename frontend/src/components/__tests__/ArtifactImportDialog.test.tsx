@@ -78,6 +78,22 @@ describe('ArtifactImportDialog', () => {
     });
   });
 
+  // KT-2452 — the callers pass their callbacks inline and re-render while it is open.
+  it('keeps the focus where it is when the parent re-renders, and closes with the latest callback', () => {
+    const first = vi.fn();
+    const view = render(<ArtifactImportDialog onClose={first} onImported={vi.fn()} />);
+    const project = screen.getByLabelText('pages.import.project');
+    act(() => project.focus());
+
+    const latest = vi.fn();
+    view.rerender(<ArtifactImportDialog onClose={latest} onImported={vi.fn()} />);
+    expect(document.activeElement).toBe(project);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+  });
+
   describe('external content', () => {
     const withSites: ArtifactImportPreview = {
       ...preview,

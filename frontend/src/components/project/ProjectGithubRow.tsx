@@ -37,14 +37,19 @@ export function GithubConnectDialog({
   const scope = connection.scope;
   const broad = !!scope?.verified && scope.broad;
 
+  // KT-2452 — the row passes `onCancel` inline: the focus is set once on open,
+  // or every row render (busy, error) would move it back to the first control.
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
+
   useEffect(() => {
     firstRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancel();
+      if (event.key === 'Escape') onCancelRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  }, []);
 
   return (
     <div className="gh-dialog-backdrop" onClick={onCancel}>
@@ -138,14 +143,16 @@ function TurnOffDialog({
   const { t } = useT();
   const titleId = useId();
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
   useEffect(() => {
     confirmRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancel();
+      if (event.key === 'Escape') onCancelRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  }, []);
   return (
     <div className="gh-dialog-backdrop" onClick={onCancel}>
       <div
