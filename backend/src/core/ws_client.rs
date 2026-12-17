@@ -587,6 +587,26 @@ where
         .is_ok()
 }
 
+/// KT-2370 — the handshake this side dialled holds the pairing at the
+/// contact's own address, what a give-back is anchored on. The contact is
+/// online while the returned link lives; a new proof is announced even when the
+/// contact's own socket came first, so the screen reads the offer without a reload.
+fn dialled_link_up(
+    state: &AppState,
+    contact: &crate::models::Contact,
+    pin: &str,
+) -> crate::api::ws::LiveLink {
+    let newly_proven = state.peer_links.prove_outbound(&contact.id, pin);
+    crate::api::ws::LiveLink::up_announcing(
+        state,
+        &contact.id,
+        crate::core::peer_links::Side::Outbound,
+        &contact.pseudo,
+        &contact.invite_code,
+        newly_proven,
+    )
+}
+
 /// Handle messages on an established peer WS connection. Both halves and
 /// the authorization re-check are futures of the caller's task, so aborting
 /// that task, or revoking the contact, ends the whole connection.
@@ -607,22 +627,9 @@ async fn handle_peer_connection(
         Some(Err(end)) => return end,
         None => return PeerEnd::Other,
     };
-    // KT-2370 — the pairing holds at the contact's own address: what a
-    // give-back is anchored on.
-    let newly_proven = state.peer_links.prove_outbound(contact_id, &pin);
     let mut broadcast_rx = state.ws_broadcast.subscribe();
     let peer = crate::api::ws::PeerAuth::ContactId(contact_id.to_owned());
-    // The contact is online while this proven socket lives. A new proof is
-    // announced even when the contact's own socket came first: the screen
-    // reads the give-back offer on that event, without a reload.
-    let _live_link = crate::api::ws::LiveLink::up_announcing(
-        state,
-        contact_id,
-        crate::core::peer_links::Side::Outbound,
-        &contact.pseudo,
-        &contact.invite_code,
-        newly_proven,
-    );
+    let _live_link = dialled_link_up(state, contact, &pin);
     // Each catch-up request is authorized right before it is sent.
     let catch_up = request_catch_up(&mut ws_sender, state, &peer, contact_id);
     if crate::api::federation::unless_p2p_off(state, catch_up).await != Some(true) {
@@ -997,6 +1004,37 @@ mod tests {
             .await
             .unwrap();
         contact
+    }
+
+    /// KT-2370 — the contact's own socket shows it online first; the dialled
+    /// handshake then proves a new pairing, which is announced once, so the
+    /// screen reads the give-back offer live. The same pairing again is no news.
+    #[tokio::test]
+    async fn a_dialled_handshake_announces_a_new_pairing_once() {
+        let state = test_state();
+        let contact = insert(&state, "http://10.0.0.52:3456").await;
+        let mut bus = state.ws_broadcast.subscribe();
+        let mut online = || {
+            let mut count = 0;
+            while let Ok(event) = bus.try_recv() {
+                count += usize::from(matches!(event, WsMessage::Presence { online: true, .. }));
+            }
+            count
+        };
+        let inbound = crate::api::ws::LiveLink::up(
+            &state,
+            &contact.id,
+            crate::core::peer_links::Side::Inbound,
+            &contact.pseudo,
+            &contact.invite_code,
+        );
+        assert_eq!(online(), 1, "the contact came online");
+        let first = dialled_link_up(&state, &contact, "pin-1");
+        assert_eq!(online(), 1, "the new pairing is announced");
+        drop(first);
+        let again = dialled_link_up(&state, &contact, "pin-1");
+        assert_eq!(online(), 0, "the same pairing again is no news");
+        drop((inbound, again));
     }
 
     /// KT-2409 (review round 8) — the catch-up a dialler writes pays what a
