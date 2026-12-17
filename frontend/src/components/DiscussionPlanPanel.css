@@ -898,7 +898,8 @@
  * acceptance testing. Scoped rather than per-element classes: a field added
  * later inherits the app's look instead of silently regressing to defaults. */
 .orch-launch-dialog input:not([type="checkbox"]),
-.orch-launch-dialog select {
+.orch-launch-dialog select,
+.orch-launch-dialog textarea {
   width: 100%;
   padding: var(--kr-sp-5) var(--kr-sp-7);
   font-size: var(--kr-fs-sm);
@@ -911,10 +912,13 @@
   transition: border-color 0.15s;
 }
 .orch-launch-dialog input:not([type="checkbox"]):focus,
-.orch-launch-dialog select:focus { border-color: var(--kr-accent-border-light); }
-.orch-launch-dialog input::placeholder { color: var(--kr-text-dim); }
+.orch-launch-dialog select:focus,
+.orch-launch-dialog textarea:focus { border-color: var(--kr-accent-border-light); }
+.orch-launch-dialog input::placeholder,
+.orch-launch-dialog textarea::placeholder { color: var(--kr-text-dim); }
 .orch-launch-dialog input:disabled,
-.orch-launch-dialog select:disabled { opacity: 0.55; cursor: not-allowed; }
+.orch-launch-dialog select:disabled,
+.orch-launch-dialog textarea:disabled { opacity: 0.55; cursor: not-allowed; }
 /* Native dropdown panels default to black-on-white, illegible on the dark
  * theme — same fix the shared `.input` already carries. */
 .orch-launch-dialog select option {
