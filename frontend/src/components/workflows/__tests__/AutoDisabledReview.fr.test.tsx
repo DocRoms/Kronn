@@ -222,6 +222,28 @@ describe('a schedule paused for a configuration cause', () => {
     vi.unstubAllGlobals();
   });
 
+  // KT-2324 (review) — « Tout réactiver » says, in French, the lines it approves and the one schedule it resumes.
+  it('says in French what « Tout réactiver » approves, and speaks of one schedule in the singular', async () => {
+    const onApprove = vi.fn().mockResolvedValue(undefined);
+    const lines: PendingApprovalLine[] = ['h-a', 'h-b'].map(hash => ({
+      workflow_id: 'nightly', workflow_name: 'Nightly', sub_workflow: false, step: 'write_ctx', on_failure: false,
+      phase: 'main', line: `python3 ${hash}.py`, approval_hash: hash,
+    }));
+    const nightly = { ...paused('paused after 3 scheduled runs failed: sub_workflow_foreach_needs_worktree'), pending_lines: lines };
+    await act(async () => {
+      render(<I18nProvider><AutoDisabledReview items={[nightly]} onReenable={vi.fn()} onApprove={onApprove} onEdit={vi.fn()} onOpen={vi.fn()} /></I18nProvider>);
+    });
+    fireEvent.click(screen.getByText('Détails'));
+    await act(async () => { fireEvent.click(screen.getByText('Tout réactiver')); });
+    await act(async () => { fireEvent.click(screen.getByText('Approuver ces 2 lignes et tout réactiver')); });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Réactiver le workflow ?');
+    expect(dialog).toHaveTextContent('Les 2 lignes en attente d’approbation sont aussi approuvées. Ce workflow se déclenche tout seul : le réactiver relance ses runs automatiques.');
+    expect(dialog).not.toHaveTextContent('d’entre eux');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Approuver ces 2 lignes et tout réactiver' })); });
+    expect(onApprove).toHaveBeenCalledWith(lines, ['nightly']);
+  });
+
   // Round 4 (NIT) — approving its lines enables the disabled sub-workflow too: alone it would pause again.
   it('approves the lines of a paused schedule and enables its disabled sub-workflow with it, once confirmed', async () => {
     const onApprove = vi.fn().mockResolvedValue(undefined);

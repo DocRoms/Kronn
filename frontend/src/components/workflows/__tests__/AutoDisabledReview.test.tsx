@@ -132,6 +132,19 @@ describe('AutoDisabledReview', () => {
     await waitFor(() => expect(onReenable).toHaveBeenCalledWith(['wf-manual', 'wf-cron']));
   });
 
+  it('names the one workflow it re-enables when only one is scheduled', async () => {
+    const onReenable = vi.fn().mockResolvedValue(undefined);
+    render(<AutoDisabledReview items={[cron]} onReenable={onReenable} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
+    fireEvent.click(screen.getByText('wf.autoDisabled.details'));
+    fireEvent.click(screen.getByText('wf.autoDisabled.reenableAll'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('wf.autoDisabled.confirmScheduled');
+    expect(dialog).not.toHaveTextContent('wf.autoDisabled.confirmAllScheduled');
+    expect(dialog).not.toHaveTextContent('wf.autoDisabled.confirmAllApproves');
+    await answer('wf.autoDisabled.confirmAll|1', true);
+    await waitFor(() => expect(onReenable).toHaveBeenCalledWith(['wf-cron']));
+  });
+
   it('re-enables nothing when « Tout réactiver » is cancelled in the dialog', async () => {
     const onReenable = vi.fn().mockResolvedValue(undefined);
     render(<AutoDisabledReview items={[manual]} onReenable={onReenable} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
@@ -230,6 +243,10 @@ describe('AutoDisabledReview', () => {
       expect(screen.getByTestId('review-all-hint')).toBeInTheDocument();
 
       fireEvent.click(screen.getByText('wf.autoDisabled.approveAll|4'));
+      // The dialog says the click approves the lines too, and its action says so.
+      const dialog = await screen.findByRole('alertdialog');
+      expect(dialog).toHaveTextContent('wf.autoDisabled.confirmAllApproves|4');
+      expect(within(dialog).getByRole('button', { name: 'wf.autoDisabled.approveAll|4' })).toBeInTheDocument();
       await answer('wf.autoDisabled.confirmAll|2', true);
       await waitFor(() => expect(onApprove).toHaveBeenCalledTimes(1));
       expect(onApprove.mock.calls[0][0].map((l: PendingApprovalLine) => l.approval_hash).sort())

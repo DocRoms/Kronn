@@ -6920,6 +6920,8 @@ const zh: TranslationDict = {
   "wf.autoDisabled.confirmAll.other": "重新启用这 {0} 个工作流？",
   "wf.autoDisabled.confirmAllScheduled.one": "其中 {0} 个会自动运行，并将恢复其自动运行。",
   "wf.autoDisabled.confirmAllScheduled.other": "其中 {0} 个会自动运行，并将恢复其自动运行。",
+  "wf.autoDisabled.confirmAllApproves.one": "同时会批准这 1 行待审批内容。",
+  "wf.autoDisabled.confirmAllApproves.other": "同时会批准这 {0} 行待审批内容。",
   "wf.autoDisabled.reason.agent_edit": "被代理修改",
   "wf.autoDisabled.reason.dependency_edited_by_agent": "依赖项被代理修改",
   "wf.autoDisabled.reason.created_by_agent": "由代理创建",

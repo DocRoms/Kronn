@@ -6971,6 +6971,8 @@ const es: TranslationDict = {
   'wf.autoDisabled.confirmAll.other': '¿Reactivar los {0} workflows?',
   'wf.autoDisabled.confirmAllScheduled.one': '{0} de ellos se inicia solo y reanudará sus ejecuciones automáticas.',
   'wf.autoDisabled.confirmAllScheduled.other': '{0} de ellos se inician solos y reanudarán sus ejecuciones automáticas.',
+  'wf.autoDisabled.confirmAllApproves.one': 'También aprueba la línea pendiente de aprobación.',
+  'wf.autoDisabled.confirmAllApproves.other': 'También aprueba las {0} líneas pendientes de aprobación.',
   'wf.autoDisabled.reason.agent_edit': 'Modificado por un agente',
   'wf.autoDisabled.reason.dependency_edited_by_agent': 'Dependencia modificada por un agente',
   'wf.autoDisabled.reason.created_by_agent': 'Creado por un agente',

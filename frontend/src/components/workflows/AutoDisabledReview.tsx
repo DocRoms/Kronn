@@ -149,10 +149,18 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
     const children = disabled.map(childToEnable).filter((child): child is DisabledSubWorkflow => child !== null);
     const ids = [...new Set([...children.map(child => child.id), ...disabled.map(item => item.id)])];
     const scheduled = disabled.filter(isScheduled).length;
+    // The dialog says all the click does: the lines it approves too, and which
+    // workflows will start on their own (« this one » when it is the only one).
+    const said = [
+      allLines.length > 0 ? tp('wf.autoDisabled.confirmAllApproves', allLines.length) : null,
+      scheduled === 0 ? null
+        : ids.length === 1 ? t('wf.autoDisabled.confirmScheduled')
+          : tp('wf.autoDisabled.confirmAllScheduled', scheduled),
+    ].filter((text): text is string => text !== null);
     const confirmed = await confirm({
       title: tp('wf.autoDisabled.confirmAll', ids.length),
-      message: scheduled > 0 ? tp('wf.autoDisabled.confirmAllScheduled', scheduled) : undefined,
-      confirmLabel: t('wf.autoDisabled.reenableAll'),
+      message: said.length > 0 ? said.join(' ') : undefined,
+      confirmLabel: allLines.length > 0 ? tp('wf.autoDisabled.approveAll', allLines.length) : t('wf.autoDisabled.reenableAll'),
       tone: 'primary',
     });
     if (!confirmed) return;
