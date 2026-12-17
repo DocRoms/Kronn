@@ -137,8 +137,6 @@ mod uptests {
     #[cfg(test)]
     mod core__checksums__tests;
     #[cfg(all(test, feature = "full-tests"))]
-    mod core__child_env__child_env_test;
-    #[cfg(all(test, feature = "full-tests"))]
     mod db__resource_changes__tests;
 }
 

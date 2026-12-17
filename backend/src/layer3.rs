@@ -71,6 +71,8 @@ mod uptests {
     #[cfg(all(test, feature = "full-tests"))]
     mod agents__runner__acp_resume_tests;
     #[cfg(all(test, feature = "full-tests"))]
+    mod core__child_env__child_env_test;
+    #[cfg(all(test, feature = "full-tests"))]
     mod core__kronn_state__tests;
     #[cfg(test)]
     mod core__lane_git__lane_git_test;
