@@ -1,12 +1,22 @@
 // KT-2335 — a refusal that sends the user to Settings names the real path:
 // the Settings page, then a section of that page, in the UI's own words.
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { dictionaries } from '../i18n/testing';
-import { SETTINGS_SECTIONS, SETTINGS_SUB_PAGES } from '../routes';
+import { SETTINGS_SECTIONS, SETTINGS_SUB_PAGES, type SettingsFieldDef } from '../routes';
 
 const SEP = ' › ';
 
-interface Place { settings: string; pages: { title: string; sections: string[] }[]; labels: string[]; zh: boolean }
+/** Controls a refusal names as a last step that the search does not index (a
+ *  button), with the file of the section that draws each. */
+const DRAWN_CONTROLS: Readonly<Record<string, { file: string; keys: readonly string[] }>> = {
+  'settings-identity': { file: 'components/settings/IdentitySection.tsx', keys: ['contacts.pairingGenerate'] },
+};
+
+interface Section { title: string; controls: string[] }
+interface Place { settings: string; pages: { title: string; sections: Section[] }[]; zh: boolean }
 
 const longestFirst = (labels: string[]) => [...labels].sort((a, b) => b.length - a.length);
 // A label stops where the text does, at the next step, or at a space or punctuation:
@@ -36,14 +46,14 @@ function readPaths(text: string, place: Place): { wrong: string[]; depths: numbe
     after = after.slice(page.title.length);
     if (!after.startsWith(SEP)) { depths.push(1); continue; }
     after = after.slice(SEP.length);
-    const section = take(after, page.sections);
+    const section = page.sections.find(q => q.title === take(after, page.sections.map(r => r.title)));
     if (!section) { wrong.push(`no such section on « ${page.title} »: ${shown}`); continue; }
-    after = after.slice(section.length);
+    after = after.slice(section.title.length);
     if (!after.startsWith(SEP)) { depths.push(2); continue; }
     // A last step names a control of that section by its own label.
     after = after.slice(SEP.length);
-    const control = take(after, place.labels);
-    if (!control) { wrong.push(`no such control: ${shown}`); continue; }
+    const control = take(after, section.controls);
+    if (!control) { wrong.push(`no such control in « ${section.title} »: ${shown}`); continue; }
     if (after.slice(control.length).startsWith(SEP)) wrong.push(`too deep: ${shown}`);
     else depths.push(3);
   }
@@ -52,14 +62,23 @@ function readPaths(text: string, place: Place): { wrong: string[]; depths: numbe
 
 const wrongPaths = (text: string, place: Place) => readPaths(text, place).wrong;
 
+const fieldKeys = (fields: readonly SettingsFieldDef[]) =>
+  fields.flatMap(field => (typeof field === 'string' ? [field] : [field.label, ...field.also]));
+
 function placeOf(code: string, dict: Record<string, string>): Place {
   return {
     settings: dict['nav.config'],
     pages: SETTINGS_SUB_PAGES.map(page => ({
       title: dict[`settings.pages.${page}.title`],
-      sections: SETTINGS_SECTIONS.filter(s => s.page === page).map(s => dict[s.title]),
+      sections: SETTINGS_SECTIONS.filter(s => s.page === page).map(s => ({
+        title: dict[s.title],
+        // The names the section draws, as the search indexes them, and the controls declared above.
+        controls: [
+          ...fieldKeys([...s.fields, ...(s.folds ?? []).flatMap(fold => fold.fields)]),
+          ...(DRAWN_CONTROLS[s.id]?.keys ?? []),
+        ].map(key => dict[key]).filter(label => !!label && !label.includes(SEP)),
+      })),
     })),
-    labels: Object.values(dict).filter(label => label.length > 0 && !label.includes(SEP)),
     zh: code === 'zh',
   };
 }
@@ -72,7 +91,7 @@ describe('refusal texts name a real Settings path', () => {
       expect(place.settings).toBeTruthy();
       for (const page of place.pages) {
         expect(page.title).toBeTruthy();
-        for (const section of page.sections) expect(section).toBeTruthy();
+        for (const section of page.sections) expect(section.title).toBeTruthy();
       }
       const refusals = Object.entries(dict).filter(([key]) => key.startsWith('refusal.'));
       const wrong = refusals.flatMap(([key, text]) => wrongPaths(text, place).map(problem => `${key}: ${problem}`));
@@ -117,6 +136,7 @@ describe('the path check itself', () => {
     ['a section of another page', 'Install it in Settings › You › Agents.'],
     ['a label that runs on', 'Fix it in Settings › You › Identityx.'],
     ['a control no screen names', 'Fix it in Settings › You › Identity › Bogus button.'],
+    ['a control of another section', 'Fix it in Settings › You › Identity › Agents.'],
     ['a fifth step', 'Fix it in Settings › You › Identity › Generate a pairing code › More.'],
     ['Settings with no path', 'Turn it on in Settings, then try again.'],
   ])('refuses %s', (_, text) => {
@@ -125,12 +145,22 @@ describe('the path check itself', () => {
   it('reads the longest page title first', () => {
     const nested: Place = {
       settings: 'Settings',
-      pages: [{ title: 'Agents', sections: ['Keys'] }, { title: 'Agents and models', sections: ['Agents'] }],
-      labels: [],
+      pages: [
+        { title: 'Agents', sections: [{ title: 'Keys', controls: [] }] },
+        { title: 'Agents and models', sections: [{ title: 'Agents', controls: [] }] },
+      ],
       zh: false,
     };
     expect(wrongPaths('in Settings › Agents and models › Agents.', nested)).toEqual([]);
     expect(wrongPaths('in Settings › Agents › Agents.', nested)).toHaveLength(1);
+  });
+  it('declares only controls their section draws', () => {
+    const src = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    for (const [id, { file, keys }] of Object.entries(DRAWN_CONTROLS)) {
+      expect(SETTINGS_SECTIONS.some(section => section.id === id), id).toBe(true);
+      const source = readFileSync(join(src, file), 'utf8');
+      for (const key of keys) expect(source, `${file} draws ${key}`).toContain(`'${key}'`);
+    }
   });
   it('lets the Chinese verb 设置 be, but not a quoted 设置 with no path', () => {
     const zh = placeOf('zh', dictionaries.zh as Record<string, string>);
