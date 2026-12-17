@@ -114,9 +114,9 @@ card is rendered beside the folded report, visible without opening its details.
 Only a matching row with `source_kind: orchestration` enables that path; an
 orchestrator display label or ordinary notification alone renders no card and
 no false refusal notice.
-[src: file: frontend/src/components/MessageBubble.tsx:2318-2325#ImportantMessageCard]
+[src: file: frontend/src/components/MessageBubble.tsx:2320-2327#ImportantMessageCard]
 [src: file: frontend/src/components/ImportantMessageCard.tsx:36-130#ImportantMessageCard]
-[src: file: frontend/src/components/MessageBubble.tsx:1250-1260#serverEventOnly]
+[src: file: frontend/src/components/MessageBubble.tsx:1255-1265#serverEventOnly]
 
 The bar re-fetches when the transcript's newest durable message id changes
 (`messageRevision`, the same idiom the pending-question notice of

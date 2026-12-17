@@ -20,7 +20,7 @@ import type { Discussion, Project, Contact, BatchRunSummary, ExecutionDiscussion
 import type { MessageSearchHit } from '../types/generated';
 import { assistantConversations as assistantConversationsApi, projects as projectsApi } from '../lib/api';
 import { getProjectGroup, isBootstrapDisc, isBriefingDisc, isHiddenPath, isValidationDisc, SMART_SECTIONS_MIN_ITEMS } from '../lib/constants';
-import { gravatarUrl } from '../lib/gravatar';
+import { GravatarAvatar } from './GravatarAvatar';
 import type { ListedContact } from '../lib/contactTransport';
 import { isLocalizedRefusal, localizedRefusal, refusalMessage } from '../lib/userError';
 import { discussionMosaicUrl, MAX_MOSAIC_DISCUSSIONS } from '../lib/discussion-mosaic-navigation';
@@ -1115,13 +1115,12 @@ export function DiscussionSidebar({
         <>
           {/* KT-2369 — only an accepted contact with a live, authenticated link is green. */}
           <span className="disc-contact-dot" data-online={c.status === 'accepted' && (contactsOnline[c.id] ?? false)} />
-          {c.avatar_email ? (
-            <img src={gravatarUrl(c.avatar_email, 20)} alt="" className="disc-contact-avatar" />
-          ) : (
-            <span className="disc-contact-initials">
-              {c.pseudo.slice(0, 2).toUpperCase()}
-            </span>
-          )}
+          <GravatarAvatar
+            email={c.avatar_email}
+            size={20}
+            className="disc-contact-avatar"
+            fallback={<span className="disc-contact-initials">{c.pseudo.slice(0, 2).toUpperCase()}</span>}
+          />
           <span className="disc-contact-name">{c.pseudo}</span>
           {c.status === 'pending' && !contactsOnline[c.id] && (
             <span className="disc-contact-pending" title={tUi('contacts.unreachableHint')}>{t('contacts.pending')}</span>

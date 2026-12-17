@@ -1,36 +1,72 @@
-import { describe, it, expect } from 'vitest';
-import { gravatarUrl, initialsFromPseudo } from '../gravatar';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-describe('gravatarUrl', () => {
-  it('produces stable SHA-256 URLs (Gravatar API contract)', () => {
-    // Reference value from https://docs.gravatar.com/api/avatars/hash/
-    // SHA-256 of the lowercased+trimmed email.
-    const url = gravatarUrl('hello@example.com');
-    // 64-hex SHA-256 digest in the URL path.
-    expect(url).toMatch(/^https:\/\/www\.gravatar\.com\/avatar\/[0-9a-f]{64}\?/);
+const { contacts } = vi.hoisted(() => ({ contacts: { gravatar: vi.fn() } }));
+vi.mock('../api', () => ({ contacts }));
+
+import { gravatarHash, initialsFromPseudo, knownGravatar, loadGravatar } from '../gravatar';
+
+describe('gravatarHash', () => {
+  it('is the SHA-256 of the address (Gravatar API contract)', () => {
+    // `printf %s hello@example.com | shasum -a 256`; https://docs.gravatar.com/api/avatars/hash/
+    expect(gravatarHash('hello@example.com')).toBe(
+      '1753bdb368271a785887ddbfb926164f2f7c6a88f609c07ff0401c5572955206',
+    );
   });
 
   it('lowercases + trims the email before hashing', () => {
-    // Per Gravatar spec, the email hash is the SHA-256 of the lowercase,
-    // trimmed email. Equivalence here is the contract — two casings of
-    // the same address must hit the same gravatar.
-    expect(gravatarUrl('  Hello@Example.COM  ')).toBe(gravatarUrl('hello@example.com'));
-  });
-
-  it('includes the size query param (default 32, override respected)', () => {
-    expect(gravatarUrl('a@b.c')).toContain('s=32');
-    expect(gravatarUrl('a@b.c', 80)).toContain('s=80');
-  });
-
-  it('uses the "retro" fallback for unregistered emails', () => {
-    // `d=retro` is the geometric-pattern default. Tests pin this in case
-    // someone tries to swap to `d=mp` (the silhouette default) which made
-    // the team look identical in early multi-user testing.
-    expect(gravatarUrl('a@b.c')).toContain('d=retro');
+    // Two casings of the same address must hit the same gravatar.
+    expect(gravatarHash('  Hello@Example.COM  ')).toBe(gravatarHash('hello@example.com'));
   });
 
   it('produces different hashes for different emails', () => {
-    expect(gravatarUrl('alice@example.com')).not.toBe(gravatarUrl('bob@example.com'));
+    expect(gravatarHash('alice@example.com')).not.toBe(gravatarHash('bob@example.com'));
+  });
+});
+
+// KT-2448 — the browser asks the backend, never gravatar.com.
+describe('loadGravatar', () => {
+  beforeEach(() => {
+    contacts.gravatar.mockReset();
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:avatar');
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('asks the backend once per address and size, and caches the object URL', async () => {
+    contacts.gravatar.mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
+    expect(knownGravatar('once@example.test', 20)).toBeUndefined();
+    const [first, second] = await Promise.all([
+      loadGravatar('once@example.test', 20),
+      loadGravatar(' Once@Example.test ', 20),
+    ]);
+    expect(first).toBe('blob:avatar');
+    expect(second).toBe('blob:avatar');
+    expect(contacts.gravatar).toHaveBeenCalledTimes(1);
+    expect(contacts.gravatar).toHaveBeenCalledWith(gravatarHash('once@example.test'), 20);
+    expect(knownGravatar('once@example.test', 20)).toBe('blob:avatar');
+    // Another size is another image.
+    await loadGravatar('once@example.test', 96);
+    expect(contacts.gravatar).toHaveBeenLastCalledWith(gravatarHash('once@example.test'), 96);
+  });
+
+  it('resolves null, for the initials, when Gravatar is unreachable or the call fails', async () => {
+    contacts.gravatar.mockResolvedValueOnce(null);
+    expect(await loadGravatar('offline@example.test', 20)).toBeNull();
+    contacts.gravatar.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    expect(await loadGravatar('broken@example.test', 20)).toBeNull();
+    expect(knownGravatar('offline@example.test', 20)).toBeNull();
+  });
+
+  it('asks again for a missing avatar after a while, not on every render', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    contacts.gravatar.mockResolvedValueOnce(null);
+    expect(await loadGravatar('later@example.test', 20)).toBeNull();
+    expect(await loadGravatar('later@example.test', 20)).toBeNull();
+    expect(contacts.gravatar).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 6 * 60 * 1000);
+    expect(knownGravatar('later@example.test', 20)).toBeUndefined();
+    contacts.gravatar.mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
+    expect(await loadGravatar('later@example.test', 20)).toBe('blob:avatar');
+    expect(contacts.gravatar).toHaveBeenCalledTimes(2);
   });
 });
 

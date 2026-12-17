@@ -3491,6 +3491,8 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route("/api/contacts/{id}", delete(api::contacts::delete))
         .route("/api/contacts/{id}/ping", get(api::contacts::ping))
+        // KT-2448 — avatars of the user and the contacts, fetched here.
+        .route("/api/gravatar/{hash}", get(api::gravatar::get))
         .route(
             "/api/contacts/former-rooms",
             get(api::contacts::former_rooms),

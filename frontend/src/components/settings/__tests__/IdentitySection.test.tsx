@@ -9,7 +9,8 @@
  *  - mount loads the existing config + global context + mode
  *  - typing in pseudo / email / bio fires `configApi.setServerConfig`
  *    with the right partial payload
- *  - gravatar preview appears once the email looks like an email
+ *  - gravatar preview appears once the email looks like an email, loaded
+ *    through the backend, and the initials stay when it cannot load (KT-2448)
  *  - global-context save is deferred to `onBlur` and only fires when
  *    the field is dirty
  *  - global-context mode change persists immediately via `saveGlobalContextMode`
@@ -33,6 +34,7 @@ const { config, contacts, setAuthToken } = vi.hoisted(() => ({
     networkInfo: vi.fn(),
     inviteCode: vi.fn(),
     pairingCode: vi.fn(),
+    gravatar: vi.fn(),
   },
   setAuthToken: vi.fn(),
 }));
@@ -66,6 +68,7 @@ beforeEach(() => {
   contacts.networkInfo.mockResolvedValue({
     tailscale_ip: null, advertised_host: null, detected_ips: [],
   });
+  contacts.gravatar.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -238,15 +241,33 @@ describe('IdentitySection — gravatar preview', () => {
     expect(document.querySelector('img.set-gravatar-img')).toBeNull();
   });
 
-  it('renders the gravatar img once the email looks like an email', async () => {
+  // Each test its own address: loaded avatars are cached for the page.
+  it('renders the avatar loaded through the backend once the email looks like an email', async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:avatar-me');
+    contacts.gravatar.mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
     config.getServerConfig.mockResolvedValue({
       domain: null, port: 3140, max_concurrent_agents: 5, auth_enabled: true,
-      pseudo: '', avatar_email: 'me@example.com', bio: '',
+      pseudo: '', avatar_email: 'preview@example.test', bio: '',
     });
     await mountIdentity();
-    const img = document.querySelector('img.set-gravatar-img') as HTMLImageElement | null;
-    expect(img).not.toBeNull();
-    expect(img!.src).toMatch(/gravatar\.com/);
+    await waitFor(() => expect(document.querySelector('img.set-gravatar-img')).not.toBeNull());
+    const img = document.querySelector('img.set-gravatar-img') as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('blob:avatar-me');
+    expect(img.getAttribute('alt')).toBe('settings.identityAvatarAlt');
+    // The browser only ever asks the backend, by SHA-256 hash and size.
+    expect(contacts.gravatar).toHaveBeenCalledWith(expect.stringMatching(/^[0-9a-f]{64}$/), 96);
+  });
+
+  it('keeps the initials, with no img, when Gravatar cannot be reached', async () => {
+    config.getServerConfig.mockResolvedValue({
+      domain: null, port: 3140, max_concurrent_agents: 5, auth_enabled: true,
+      pseudo: 'Ada Lovelace', avatar_email: 'ada@example.test', bio: '',
+    });
+    await mountIdentity();
+    await waitFor(() => expect(contacts.gravatar).toHaveBeenCalled());
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(document.querySelector('img.set-gravatar-img')).toBeNull();
+    expect(document.querySelector('.set-avatar-circle[data-variant="accent"]')?.textContent).toBe('AD');
   });
 });
 

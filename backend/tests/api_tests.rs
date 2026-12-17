@@ -37688,3 +37688,7 @@ mod kt2206_pasted_ids {
         }
     }
 }
+
+// KT-2448 — kept last so no line above it moves (docs cite this file by line).
+#[path = "support/gravatar_proxy.rs"]
+mod gravatar_proxy;

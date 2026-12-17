@@ -4,7 +4,7 @@ import { AgentIdentity } from './ui/AgentIdentity';
 import type { AgentIdentityModel } from './ui/agentIdentityKinds';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { sourceAgentShortLabel, unseenBasis } from '../lib/discussionUiUtils';
-import { gravatarUrl } from '../lib/gravatar';
+import { GravatarAvatar } from './GravatarAvatar';
 import { useT } from '../lib/I18nContext';
 
 export interface DiscussionRowMetaProps {
@@ -65,9 +65,7 @@ export function DiscussionRowMeta({
             title={importedBy.pseudo ? t('disc.import.byHint', importedBy.pseudo) : t('disc.import.anonymousHint')}
             aria-label={importedBy.pseudo ? t('disc.import.byBadge', importedBy.pseudo) : t('disc.import.anonymousBadge')}
           >
-            {importedBy.avatarEmail
-              ? <img src={gravatarUrl(importedBy.avatarEmail, 16)} alt="" width={10} height={10} />
-              : <Download size={8} />}
+            <GravatarAvatar email={importedBy.avatarEmail} size={16} width={10} height={10} fallback={<Download size={8} />} />
             <span aria-hidden="true">IM</span>
           </span>
         )}

@@ -55,7 +55,7 @@ import { AGENT_LABELS, AGENT_MENTIONS, MODEL_TIER_ICONS, USER_MENTION_TRIGGER, a
 import { AgentIdentity } from './ui/AgentIdentity';
 import { agentIdentityText, agentModel, type AgentIdentityRole } from './ui/agentIdentityKinds';
 import { externalAgentColor } from '../lib/externalAgentIdentity';
-import { gravatarUrl } from '../lib/gravatar';
+import { GravatarAvatar } from './GravatarAvatar';
 import {
   splitInjectedContext,
   splitMessageSeed,
@@ -802,12 +802,17 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                   <span className="disc-msg-author-initials" data-kind="orchestrator">
                     <Workflow size={10} aria-hidden="true" />
                   </span>
-                ) : msg.author_avatar_email ? (
-                  <img src={gravatarUrl(msg.author_avatar_email, 20)} alt="" className="disc-msg-author-avatar" />
                 ) : (
-                  <span className="disc-msg-author-initials">
-                    {(msg.author_pseudo || t('disc.authorAnonymous')).slice(0, 2).toUpperCase()}
-                  </span>
+                  <GravatarAvatar
+                    email={msg.author_avatar_email}
+                    size={20}
+                    className="disc-msg-author-avatar"
+                    fallback={(
+                      <span className="disc-msg-author-initials">
+                        {(msg.author_pseudo || t('disc.authorAnonymous')).slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                  />
                 )}
                 <span className="disc-msg-author-name">
                   {isOrchestrator ? t('disc.orchestrator') : msg.author_pseudo || t('disc.authorAnonymous')}
@@ -1946,15 +1951,12 @@ function UserMentionChip() {
       data-mention="user"
       title={pseudo ?? undefined}
     >
-      {avatarEmail ? (
-        <img
-          src={gravatarUrl(avatarEmail, 20)}
-          alt=""
-          className="disc-user-mention-avatar"
-        />
-      ) : (
-        <User size={10} aria-hidden="true" />
-      )}
+      <GravatarAvatar
+        email={avatarEmail}
+        size={20}
+        className="disc-user-mention-avatar"
+        fallback={<User size={10} aria-hidden="true" />}
+      />
       {pseudo ? `@${pseudo}` : USER_MENTION_TRIGGER}
     </span>
   );

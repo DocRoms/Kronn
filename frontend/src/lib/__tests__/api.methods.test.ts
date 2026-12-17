@@ -17,7 +17,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   config, projects, mcps, discussions, workflows, quickPrompts, quickApis,
   profiles, stats, apiCallLogs, userContext, setApiBase, setAuthToken, health,
-  ollama, skills,
+  ollama, skills, contacts,
 } from '../api';
 
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -588,6 +588,24 @@ describe('api small namespaces (rest)', () => {
     const [url, opts] = fetchMock.mock.calls[0];
     expect(url).toMatch(/\/api\/user-context\/a%20b\.md$/);
     expect((opts as { method: string }).method).toBe('DELETE');
+  });
+});
+
+// KT-2448 — a 204 is Gravatar unreachable: no image, and no failed load logged.
+describe('contacts.gravatar (raw image)', () => {
+  const hash = 'a'.repeat(64);
+  it('GETs the backend route with the bearer and returns the image', async () => {
+    setAuthToken('tok');
+    const blob = new Blob(['png'], { type: 'image/png' });
+    fetchMock.mockResolvedValue({ ok: true, status: 200, blob: async () => blob });
+    expect(await contacts.gravatar(hash, 20)).toBe(blob);
+    const [url, opts] = fetchMock.mock.calls[0];
+    expect(url).toBe(`/api/gravatar/${hash}?s=20`);
+    expect((opts as { headers: Record<string, string> }).headers.Authorization).toBe('Bearer tok');
+  });
+  it('returns null on 204 (Gravatar unreachable)', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 204, blob: async () => new Blob([]) });
+    expect(await contacts.gravatar(hash, 20)).toBeNull();
   });
 });
 

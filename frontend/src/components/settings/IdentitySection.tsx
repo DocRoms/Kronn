@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AtSign, ChevronDown, Copy, FileText, Network, ShieldCheck, UserCircle } from 'lucide-react';
 import { config as configApi, contacts as contactsApi, setAuthToken, type NetworkExposure } from '../../lib/api';
-import { gravatarUrl } from '../../lib/gravatar';
 import { userError } from '../../lib/userError';
 import { isStrongDeclined } from '../../lib/strongConfirm';
 import { invokeTauri, isTauriRuntime } from '../../lib/tauri';
@@ -9,6 +8,7 @@ import { flushUiPreferences } from '../../lib/uiPreferences';
 import type { NetworkInfo } from '../../types/generated';
 import type { ToastFn } from '../../hooks/useToast';
 import { ContextHelp } from '../ContextHelp';
+import { GravatarAvatar } from '../GravatarAvatar';
 import { DesktopPortField } from './DesktopPortField';
 import { Dropdown } from '../Dropdown';
 import { Button } from '../ui/Button';
@@ -25,11 +25,6 @@ function GuideLink({ t }: { t: (key: string) => string }) {
       {t('contacts.guideLink')}
     </a>
   );
-}
-
-function GravatarPreview({ email, alt }: { email: string; alt: string }) {
-  if (!email || !email.includes('@')) return null;
-  return <img src={gravatarUrl(email, 96)} alt={alt} className="set-gravatar-img" />;
 }
 
 /** The profile fields saved to the server config, by their config name. */
@@ -223,15 +218,19 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
 
             <div className="set-identity-profile-grid">
               <aside className="set-identity-preview" aria-label={t('settings.identityPreview')}>
-                {avatarEmail.includes('@') ? (
-                  <GravatarPreview email={avatarEmail} alt={t('settings.identityAvatarAlt')} />
-                ) : pseudo ? (
-                  <div className="set-avatar-circle" data-variant="accent">
-                    {pseudo.slice(0, 2).toUpperCase()}
-                  </div>
-                ) : (
-                  <div className="set-avatar-circle" data-variant="empty">?</div>
-                )}
+                <GravatarAvatar
+                  email={avatarEmail.includes('@') ? avatarEmail : null}
+                  size={96}
+                  alt={t('settings.identityAvatarAlt')}
+                  className="set-gravatar-img"
+                  fallback={pseudo ? (
+                    <div className="set-avatar-circle" data-variant="accent">
+                      {pseudo.slice(0, 2).toUpperCase()}
+                    </div>
+                  ) : (
+                    <div className="set-avatar-circle" data-variant="empty">?</div>
+                  )}
+                />
                 <div className="set-identity-preview-copy">
                   <strong>{pseudo || t('settings.identityAnonymous')}</strong>
                   <p>{bio || t('settings.identityBioFallback')}</p>

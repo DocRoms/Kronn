@@ -37,6 +37,8 @@ vi.mock('../../lib/api', async () => {
       getServerConfig: vi.fn().mockResolvedValue({ pseudo: null, avatar_email: null }),
       getAgentAccess: vi.fn().mockResolvedValue(null),
     },
+    // KT-2448 — avatars come from the backend; `null` = Gravatar unreachable.
+    contacts: { ...(real as { contacts: object }).contacts, gravatar: vi.fn().mockResolvedValue(null) },
   };
 });
 
@@ -48,7 +50,7 @@ import {
 import { parseModelErrorEvent } from '../../lib/modelErrorEvent';
 import { MODEL_TIER_ICONS } from '../../lib/constants';
 import { DELETED_MESSAGE_MARKER } from '../../lib/messageContent';
-import { config as configApi } from '../../lib/api';
+import { config as configApi, contacts as contactsApi } from '../../lib/api';
 import type { DiscussionMessage, MessageRole } from '../../types/generated';
 
 function makeMessage(overrides: Partial<DiscussionMessage> = {}): DiscussionMessage {
@@ -355,15 +357,27 @@ describe('MessageBubble — author pseudo / avatar (User)', () => {
     expect(container).toHaveTextContent('garde @inconnu et @codex littéraux');
   });
 
-  it('renders gravatar <img> when author_avatar_email is set', () => {
+  it('renders the avatar the backend loaded when author_avatar_email is set', async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:peer-alpha');
+    (contactsApi.gravatar as ReturnType<typeof vi.fn>).mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
     const { container } = renderBubble(
       makeMessage({ role: 'User', content: 'hello', author_pseudo: 'PeerAlpha', author_avatar_email: 'peer@example.com' }),
     );
-    const img = container.querySelector('img.disc-msg-author-avatar') as HTMLImageElement | null;
-    expect(img).not.toBeNull();
-    expect(img?.getAttribute('src')).toContain('gravatar.com');
+    await waitFor(() => expect(container.querySelector('img.disc-msg-author-avatar')).not.toBeNull());
+    expect(container.querySelector('img.disc-msg-author-avatar')?.getAttribute('src')).toBe('blob:peer-alpha');
+    expect(container.querySelector('.disc-msg-author-initials')).toBeNull();
     // Name still rendered alongside the avatar.
     expect(screen.getByText('PeerAlpha')).toBeInTheDocument();
+  });
+
+  it('keeps the initials when the author avatar cannot load', async () => {
+    const { container } = renderBubble(
+      makeMessage({ role: 'User', content: 'hello', author_pseudo: 'PeerCharlie', author_avatar_email: 'charlie@example.test' }),
+    );
+    await waitFor(() => expect(contactsApi.gravatar).toHaveBeenCalledWith(expect.stringMatching(/^[0-9a-f]{64}$/), 20));
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector('img.disc-msg-author-avatar')).toBeNull();
+    expect(container.querySelector('.disc-msg-author-initials')?.textContent).toBe('PE');
   });
 
   it('renders 2-letter uppercased initials when only author_pseudo is set', () => {
@@ -585,13 +599,14 @@ describe('MessageBubble — @user carries the real human identity', () => {
   });
 
   it('shows the Gravatar when an avatar e-mail is configured', async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:mention');
+    (contactsApi.gravatar as ReturnType<typeof vi.fn>).mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
     const { container } = await renderWithIdentity({
       pseudo: 'Romu - mac',
       avatar_email: 'romu@example.com',
     });
-    const img = container.querySelector<HTMLImageElement>('img.disc-user-mention-avatar');
-    expect(img).not.toBeNull();
-    expect(img?.getAttribute('src')).toContain('gravatar.com');
+    await waitFor(() => expect(container.querySelector('img.disc-user-mention-avatar')).not.toBeNull());
+    expect(container.querySelector('img.disc-user-mention-avatar')?.getAttribute('src')).toBe('blob:mention');
   });
 
   it('falls back to the canonical @user when no identity is configured', async () => {

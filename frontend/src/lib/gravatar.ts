@@ -1,6 +1,8 @@
 /**
- * Gravatar URL helper using SHA-256 (Gravatar migrated from MD5 to SHA-256).
+ * Gravatar avatars by SHA-256 (Gravatar migrated from MD5 to SHA-256), loaded
+ * through the backend's `/api/gravatar` route.
  */
+import { contacts } from './api';
 
 function sha256Sync(input: string): string {
   // Use a synchronous SHA-256 implementation for Gravatar hashing.
@@ -62,16 +64,46 @@ function sha256Sync(input: string): string {
   return hex(h0) + hex(h1) + hex(h2) + hex(h3) + hex(h4) + hex(h5) + hex(h6) + hex(h7);
 }
 
-/**
- * Generate a Gravatar URL from an email address.
- * Uses SHA-256 (Gravatar's current API).
- * @param email - The user's email
- * @param size - Image size in pixels (default 32)
- * @returns Gravatar URL with 'retro' fallback for unregistered emails
- */
-export function gravatarUrl(email: string, size = 32): string {
-  const hash = sha256Sync(email.trim().toLowerCase());
-  return `https://www.gravatar.com/avatar/${hash}?s=${size}&d=retro`;
+/** SHA-256 of the trimmed, lowercased address: Gravatar's avatar key. */
+export function gravatarHash(email: string): string {
+  return sha256Sync(email.trim().toLowerCase());
+}
+
+/** A missing avatar is asked again after this, so a machine back online gets it. */
+const MISS_RETRY_MS = 5 * 60 * 1000;
+const settled = new Map<string, { url: string | null; at: number }>();
+const inFlight = new Map<string, Promise<string | null>>();
+
+const cacheKey = (email: string, size: number) => `${gravatarHash(email)}:${size}`;
+
+/** The avatar's object URL, `null` when it cannot load, `undefined` when not known yet. */
+export function knownGravatar(email: string, size: number): string | null | undefined {
+  const hit = settled.get(cacheKey(email, size));
+  if (!hit || (hit.url === null && Date.now() - hit.at > MISS_RETRY_MS)) return undefined;
+  return hit.url;
+}
+
+/** KT-2448 — through the backend: an `<img>` on gravatar.com logs an error whenever the
+ *  browser cannot reach it. Resolves to an object URL, or `null` for the initials. */
+export function loadGravatar(email: string, size: number): Promise<string | null> {
+  const key = cacheKey(email, size);
+  const known = knownGravatar(email, size);
+  if (known !== undefined) return Promise.resolve(known);
+  let pending = inFlight.get(key);
+  if (!pending) {
+    const hash = gravatarHash(email);
+    pending = Promise.resolve()
+      .then(() => contacts.gravatar(hash, size))
+      .then(blob => (blob ? URL.createObjectURL(blob) : null))
+      .catch(() => null)
+      .then(url => {
+        settled.set(key, { url, at: Date.now() });
+        inFlight.delete(key);
+        return url;
+      });
+    inFlight.set(key, pending);
+  }
+  return pending;
 }
 
 /**

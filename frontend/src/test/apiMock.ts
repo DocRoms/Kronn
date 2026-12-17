@@ -228,6 +228,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       delete: resolve(undefined),
       formerRooms: resolve([]),
       giveBack: resolve([]),
+      gravatar: resolve(null),
     },
 
     projects: {
