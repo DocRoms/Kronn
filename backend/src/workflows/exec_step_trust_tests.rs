@@ -235,6 +235,21 @@ async fn a_level_approved_step_cannot_read_the_encryption_key() {
         "control: a human-approved step reads it: {}",
         control.result.output
     );
+    // Control: the sandbox starts the line, which reads a file outside the data dir.
+    let readme = work.path().join("README");
+    std::fs::write(&readme, "kronn-control-read").unwrap();
+    let started = execute_exec_step(
+        &step("cat", &[readme.to_str().unwrap()], true),
+        &allow,
+        work.path().to_str().unwrap(),
+        &TemplateContext::new(),
+    )
+    .await;
+    assert!(
+        started.result.output.contains("kronn-control-read"),
+        "control: a level-approved step runs in its sandbox: {}",
+        started.result.output
+    );
 
     let confined = execute_exec_step(
         &step("cat", &[key], true),

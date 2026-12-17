@@ -103,6 +103,16 @@ impl Lane {
 mod unix {
     use super::*;
 
+    /// Confined, the hook's own `lines` travel. On a host with no usable sandbox
+    /// (or inside another one) the refusal says it was not run: a skip, which
+    /// `KRONN_TEST_REAL_SANDBOX=1` fails (KT-2274).
+    fn assert_ran_confined(output: &str, lines: &[&str]) {
+        if !lines.iter().all(|line| output.contains(line)) {
+            assert!(output.contains("not run:"), "{output}");
+            crate::core::cmd::skip_without_real_sandbox(&format!("the hook was not run: {output}"));
+        }
+    }
+
     #[test]
     fn a_plain_git_commit_would_run_the_worktree_hook() {
         // Control: the fixture is the attack, or the tests below prove nothing.
@@ -191,13 +201,7 @@ mod unix {
 
         assert!(error.starts_with(HOOK_REFUSED_PREFIX), "{error}");
         assert!(error.contains("pre-commit"), "{error}");
-        // Confined, the hook's own output travels; on a host with no usable
-        // sandbox (or inside another one) the refusal says it was not run.
-        assert!(
-            (error.contains("lint: 3 errors") && error.contains("second line"))
-                || error.contains("not run:"),
-            "{error}"
-        );
+        assert_ran_confined(&error, &["lint: 3 errors", "second line"]);
         assert_eq!(git(&lane.worktree, &["rev-parse", "HEAD"]), before);
     }
 
@@ -329,10 +333,7 @@ mod unix {
             panic!("expected HookRefused, got {:?}", build.outcome);
         };
         assert_eq!(hook, "pre-merge-commit");
-        assert!(
-            output.contains("merge gate: tests missing") || output.contains("not run:"),
-            "{output}"
-        );
+        assert_ran_confined(&output, &["merge gate: tests missing"]);
         assert_eq!(git(&lane.worktree, &["rev-parse", "HEAD"]), before);
         assert!(
             !crate::core::docs_citations::merge::merge_in_progress(&lane.worktree),

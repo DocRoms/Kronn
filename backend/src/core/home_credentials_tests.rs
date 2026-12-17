@@ -1,6 +1,5 @@
 use super::*;
-use crate::core::task_worker_env::ProbeCommand;
-use crate::core::task_worker_sandbox::{CommandConfinement, Mechanism};
+use crate::core::task_worker_sandbox::Mechanism;
 use crate::core::trust_sandbox::LevelConfinement;
 use serial_test::serial;
 use std::ffi::OsString;
@@ -188,37 +187,13 @@ fn a_store_that_is_not_there_is_not_listed_and_a_link_is_listed_with_its_target(
     assert!(hidden.contains(&real_path(dotfiles.path())), "{hidden:?}");
 }
 
+/// Whether `cat file` succeeds. A sandbox launcher that never reached `cat`
+/// fails the test with its stderr, never passes for a denial (KT-2274).
 async fn cat(file: &Path, confinement: Option<&LevelConfinement>) -> bool {
-    let cwd = std::env::temp_dir();
-    let probe = ProbeCommand {
-        program: "cat".to_string(),
-        args: vec![file.to_string_lossy().into_owned()],
-        cwd: cwd.clone(),
-        env: Vec::new(),
-        timeout: std::time::Duration::from_secs(20),
-        priority: crate::core::background_priority::Priority::Normal,
-        clean_env: false,
-    };
-    let mut command = match confinement {
-        Some(confinement) => confinement
-            .command(&probe, crate::core::child_env::ChildRoute::QuickExec)
-            .unwrap(),
-        None => {
-            let mut command =
-                crate::core::cmd::async_cmd("cat", crate::core::child_env::ChildRoute::QuickExec);
-            command.args(&probe.args).current_dir(&cwd);
-            command
-        }
-    };
-    command
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .stdin(std::process::Stdio::null());
-    command
-        .status()
+    let file = file.to_string_lossy();
+    crate::core::trust_sandbox::trust_sandbox_tests::run(confinement, "cat", &[&file])
         .await
-        .map(|status| status.success())
-        .unwrap_or(false)
+        .0
 }
 
 /// Applied for real where the host allows it (macOS locally, Linux in CI); a

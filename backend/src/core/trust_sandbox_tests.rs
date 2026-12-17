@@ -377,7 +377,7 @@ const STARTED: &str = "kronn-sandbox-started\n";
 
 /// Whether `program args` succeeded, and its stdout. Under a confinement, a
 /// launcher that never reached the command fails the test with its stderr.
-async fn run(
+pub(crate) async fn run(
     confinement: Option<&LevelConfinement>,
     program: &str,
     args: &[&str],
@@ -1577,10 +1577,32 @@ async fn pings(confinement: Option<&LevelConfinement>, socket: &Path) -> bool {
 /// outside, never under this host's `level_confinement()`, where an unrelated
 /// socket still answers. A stand-in daemon named by `DOCKER_HOST` everywhere,
 /// and the host's live `/var/run/docker.sock` when it answers (GitHub's runners).
+/// In a process of its own whose live `DOCKER_HOST` names the stand-in: the
+/// host's own value would shadow a withheld one.
 #[cfg(unix)] // unix sockets under sandbox-exec or bwrap
-#[tokio::test]
-#[serial]
-async fn a_level_approved_line_cannot_ping_the_docker_daemon() {
+#[test]
+fn a_level_approved_line_cannot_ping_the_docker_daemon() {
+    let base = tempfile::tempdir().unwrap();
+    let host = format!(
+        "unix://{}",
+        real_path(base.path()).join("docker.sock").display()
+    );
+    crate::core::test_mode::in_own_process_with(
+        module_path!(),
+        "a_level_approved_line_cannot_ping_the_docker_daemon",
+        &[("DOCKER_HOST", std::ffi::OsStr::new(&host))],
+        || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("the test's runtime")
+                .block_on(no_level_line_pings_the_docker_daemon())
+        },
+    );
+}
+
+#[cfg(unix)] // unix sockets
+async fn no_level_line_pings_the_docker_daemon() {
     if let Err(reason) = Mechanism::usable_on_host() {
         return skip_without_real_sandbox(&format!("no sandbox can be applied here ({reason})"));
     }
@@ -1589,23 +1611,18 @@ async fn a_level_approved_line_cannot_ping_the_docker_daemon() {
     }
     set_test_unavailable(None);
     set_protect_vault(true);
-    let base = tempfile::tempdir().unwrap();
-    let root = real_path(base.path());
-    let (free, stand_in) = (root.join("free.sock"), root.join("docker.sock"));
+    let host = crate::core::child_env::var("DOCKER_HOST").expect("the stand-in's DOCKER_HOST");
+    let stand_in = PathBuf::from(host.strip_prefix("unix://").expect("a unix socket"));
+    let free = stand_in.with_file_name("free.sock");
     serve_ping(&free);
     serve_ping(&stand_in);
-    let host = format!("unix://{}", stand_in.display());
-    let named = crate::core::child_env::with_withheld_env(
-        &[("DOCKER_HOST", host.as_str())],
-        level_confinement,
-    );
-    let mut daemons = vec![(stand_in, named)];
+    let level = level_confinement().expect("a sandbox on this host");
+    let mut daemons = vec![stand_in];
     let live = PathBuf::from("/var/run/docker.sock");
     if pings(None, &live).await {
-        daemons.push((live, level_confinement()));
+        daemons.push(live);
     }
-    for (socket, level) in daemons {
-        let level = level.expect("a sandbox on this host");
+    for socket in daemons {
         assert!(
             level.runtimes().files.contains(&socket),
             "the level does not close {}: {:?}",

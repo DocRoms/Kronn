@@ -189,11 +189,12 @@ fn a_refused_commit_leaves_a_patch_in_the_evidence() {
 
     assert_eq!(checkpoint.commit, None);
     let error = checkpoint.commit_error.expect("the refusal is reported");
-    assert!(
-        error.contains("HookRefused")
-            && (error.contains("lint failed") || error.contains("not run:")),
-        "{error}"
-    );
+    assert!(error.contains("HookRefused"), "{error}");
+    // Not run where no sandbox applies: a skip, failed under the variable (KT-2274).
+    if !error.contains("lint failed") {
+        assert!(error.contains("not run:"), "{error}");
+        crate::core::cmd::skip_without_real_sandbox(&format!("the hook was not run: {error}"));
+    }
     assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), before);
     let patch = checkpoint
         .patch

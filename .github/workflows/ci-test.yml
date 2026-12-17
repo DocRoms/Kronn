@@ -349,7 +349,7 @@ jobs:
           printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n}\n' \
             | sudo tee /etc/apparmor.d/bwrap > /dev/null
           sudo apparmor_parser -r /etc/apparmor.d/bwrap
-          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid -- true
+          bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --ro-bind /dev/null /etc/hostname --unshare-net --unshare-pid --unshare-ipc --die-with-parent --new-session -- sh -c 'test ! -s /etc/hostname'
 
       # `slice:` deals the tests round-robin, so each third costs about the
       # same. `%8m` pools the profiles per binary: one file per test process

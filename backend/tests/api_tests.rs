@@ -821,10 +821,9 @@ async fn an_approved_quick_exec_runs_and_an_unapproved_one_is_refused() {
 
 /// KT-1492 — a line a trust level approved runs under the level's sandbox
 /// through the real route: it cannot read the installation key, while the same
-/// line approved by a human (the control) can. Self-skips only on a host that
-/// cannot apply a sandbox, or when `KRONN_TEST_REAL_SANDBOX=1` did not opt this
-/// binary in to starting the machine's sandbox (KT-1608). It sets
-/// `KRONN_DATA_DIR` and the vault setting, so it owns its process.
+/// line approved by a human can, and a level-approved one reads a file outside.
+/// Skips without `KRONN_TEST_REAL_SANDBOX=1` (KT-1608), which fails it where no
+/// sandbox applies. It sets `KRONN_DATA_DIR` and the vault setting: own process.
 #[tokio::test]
 #[serial]
 async fn a_level_approved_quick_exec_cannot_read_the_encryption_key_through_the_run_route() {
@@ -847,8 +846,12 @@ async fn a_level_approved_quick_exec_cannot_read_the_encryption_key_through_the_
     kronn::core::child_env::set_var("KRONN_DATA_DIR", data.path());
     kronn::core::trust_sandbox::set_protect_vault(true);
 
+    let outside = tempfile::tempdir().unwrap();
+    let readme = outside.path().join("README");
+    std::fs::write(&readme, "kronn-control-read").unwrap();
     let now = chrono::Utc::now();
-    for (id, by_trust) in [("by-human", false), ("by-level", true)] {
+    let lines = [("by-human", false, &key), ("by-level", true, &key)];
+    for (id, by_trust, file) in lines.into_iter().chain([("control", true, &readme)]) {
         let item = kronn::models::QuickExec {
             id: id.into(),
             name: id.into(),
@@ -856,7 +859,7 @@ async fn a_level_approved_quick_exec_cannot_read_the_encryption_key_through_the_
             description: String::new(),
             project_id: None,
             command: "cat".into(),
-            args: vec![key.to_string_lossy().into_owned()],
+            args: vec![file.to_string_lossy().into_owned()],
             timeout_secs: 10,
             output_format: kronn::models::CollectQuickExecOutputFormat::Text,
             variables: vec![],
@@ -874,20 +877,13 @@ async fn a_level_approved_quick_exec_cannot_read_the_encryption_key_through_the_
             .unwrap();
     }
 
-    let human = post_json(
-        app.clone(),
-        "/api/quick-execs/by-human/run",
-        serde_json::json!({"variables": {}}),
-    )
-    .await
-    .1;
-    let level = post_json(
-        app,
-        "/api/quick-execs/by-level/run",
-        serde_json::json!({"variables": {}}),
-    )
-    .await
-    .1;
+    let mut answers = Vec::new();
+    for id in ["by-human", "by-level", "control"] {
+        let uri = format!("/api/quick-execs/{id}/run");
+        let (_, answer) = post_json(app.clone(), &uri, serde_json::json!({"variables": {}})).await;
+        answers.push(answer);
+    }
+    let [human, level, control] = <[Value; 3]>::try_from(answers).unwrap();
     match previous {
         Some(previous) => kronn::core::child_env::set_var("KRONN_DATA_DIR", previous),
         None => kronn::core::child_env::remove_var("KRONN_DATA_DIR"),
@@ -896,6 +892,10 @@ async fn a_level_approved_quick_exec_cannot_read_the_encryption_key_through_the_
     assert!(
         human.to_string().contains("LEVEL-SECRET-KEY"),
         "control: a human-approved line reads the file: {human}"
+    );
+    assert!(
+        control.to_string().contains("kronn-control-read"),
+        "control: a level-approved line runs in its sandbox: {control}"
     );
     assert_eq!(level["data"]["success"], false, "{level}");
     assert!(

@@ -1196,4 +1196,4 @@ fn test_unavailable() -> Option<String> {
 
 #[cfg(test)]
 #[path = "trust_sandbox_tests.rs"]
-mod trust_sandbox_tests;
+pub(crate) mod trust_sandbox_tests;

@@ -1339,17 +1339,20 @@ mod tests {
         let key = data.path().join("encryption_key");
         std::fs::write(&key, "TOPSECRET").unwrap();
         std::env::set_var("KRONN_DATA_DIR", data.path());
-        let mut source = exec_source("peek", CollectQuickExecOutputFormat::Text);
-        let exec = source.quick_exec.as_mut().unwrap();
-        exec.command = "cat".into();
-        exec.args = vec![key.to_str().unwrap().into()];
+        let outside = tempfile::tempdir().unwrap();
+        let readme = outside.path().join("README");
+        std::fs::write(&readme, "kronn-control-read").unwrap();
 
-        let collect = |by_trust: bool| {
+        let collect = |file: &std::path::Path, by_trust: bool| {
+            let mut source = exec_source("peek", CollectQuickExecOutputFormat::Text);
+            let exec = source.quick_exec.as_mut().unwrap();
+            exec.command = "cat".into();
+            exec.args = vec![file.to_str().unwrap().into()];
             let step = WorkflowStep {
                 name: "collect".into(),
                 step_type: StepType::CollectApiData,
                 collect_api_data: Some(CollectApiDataConfig {
-                    sources: vec![source.clone()],
+                    sources: vec![source],
                     concurrent_limit: None,
                 }),
                 exec_unmodelled_args_approved: Some(true),
@@ -1372,9 +1375,14 @@ mod tests {
                 .output
             }
         };
-        let human = collect(false).await;
+        let human = collect(&key, false).await;
         assert!(human.contains("TOPSECRET"), "control: {human}");
-        let by_level = collect(true).await;
+        let started = collect(&readme, true).await;
+        assert!(
+            started.contains("kronn-control-read"),
+            "control: a level-approved source runs in its sandbox: {started}"
+        );
+        let by_level = collect(&key, true).await;
         assert!(
             !by_level.contains("TOPSECRET"),
             "the sandbox leaked: {by_level}"

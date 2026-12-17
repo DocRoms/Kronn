@@ -1494,8 +1494,7 @@ fn the_os_sandbox_reaches_the_docker_socket_only_when_the_policy_opens_it() {
         return;
     };
     if !Path::new("/usr/bin/python3").exists() {
-        eprintln!("skipped: /usr/bin/python3 is not installed");
-        return;
+        return crate::core::cmd::skip_without_real_sandbox("/usr/bin/python3 is not installed");
     }
     let dir = tempfile::Builder::new()
         .prefix("kt1433")
