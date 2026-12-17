@@ -147,10 +147,10 @@
     },
     "zh": {
       "agent": {
-        "智能体": 157
+        "智能体": 156
       },
       "credentials": {
-        "凭证": 11
+        "凭证": 10
       },
       "discussion": {
         "会话": 30,
@@ -1626,7 +1626,6 @@
       "config.agentHandoffToggle": ["7fd83673","term:agent:智能体"],
       "config.agentHandoffUnlimitedWarning": ["93d1ac0a","term:agent:智能体"],
       "config.agentSkillsGroupHint": ["c607259d","term:agent:智能体","term:settings:配置"],
-      "config.agents": ["a8dba199","term:agent:智能体"],
       "config.agentsAndSkills": ["8e4199f9","term:agent:智能体"],
       "config.agentsHint": ["d2287c02","term:agent:智能体"],
       "config.capabilities": ["55e1ead5","term:agent:智能体"],
@@ -1815,7 +1814,6 @@
       "mcp.custom.orphanEnvCleaned.n1.other": ["df2f50c6","term:settings:配置"],
       "mcp.custom.orphanEnvWarning.one": ["c7c8d01a","term:settings:配置"],
       "mcp.custom.orphanEnvWarning.other": ["c7c8d01a","term:settings:配置"],
-      "mcp.custom.specSavedEnvFailed": ["762fbbe7","term:credentials:凭证"],
       "mcp.deleteConfig": ["5a5d0e08","term:settings:配置"],
       "mcp.deleteConfigConfirm": ["874f336e","term:settings:配置"],
       "mcp.deleteConfigSuccess": ["47f20487","term:settings:配置"],
