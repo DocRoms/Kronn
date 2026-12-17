@@ -70,6 +70,51 @@ describe('loadGravatar', () => {
   });
 });
 
+// KT-2448 — a fresh module each: the queue and the cache are module state.
+describe('loadGravatar limits', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    contacts.gravatar.mockReset();
+    let n = 0;
+    globalThis.URL.createObjectURL = vi.fn(() => `blob:avatar-${++n}`);
+    globalThis.URL.revokeObjectURL = vi.fn();
+  });
+
+  it('asks the backend for two avatars at a time at most', async () => {
+    const { loadGravatar: load } = await import('../gravatar');
+    const answers: Array<(blob: Blob | null) => void> = [];
+    contacts.gravatar.mockImplementation(
+      () => new Promise<Blob | null>(resolve => answers.push(resolve)),
+    );
+    const all = Promise.all(['a', 'b', 'c', 'd', 'e'].map(name => load(`${name}@example.test`, 20)));
+    await vi.waitFor(() => expect(contacts.gravatar).toHaveBeenCalledTimes(2));
+    answers[0](null);
+    await vi.waitFor(() => expect(contacts.gravatar).toHaveBeenCalledTimes(3));
+    answers[1](null);
+    answers[2](null);
+    await vi.waitFor(() => expect(contacts.gravatar).toHaveBeenCalledTimes(5));
+    answers[3](null);
+    answers[4](null);
+    expect(await all).toEqual([null, null, null, null, null]);
+  });
+
+  it('keeps the avatars read last and revokes the URL of the one it drops', async () => {
+    const { knownGravatar: known, loadGravatar: load } = await import('../gravatar');
+    contacts.gravatar.mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
+    expect(await load('first@example.test', 20)).toBe('blob:avatar-1');
+    expect(await load('second@example.test', 20)).toBe('blob:avatar-2');
+    for (let i = 0; i < 126; i++) await load(`fill-${i}@example.test`, 20);
+    // On screen again: read last, so the second is now the oldest.
+    expect(known('first@example.test', 20)).toBe('blob:avatar-1');
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await load('one-more@example.test', 20);
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:avatar-2');
+    expect(known('second@example.test', 20)).toBeUndefined();
+    expect(known('first@example.test', 20)).toBe('blob:avatar-1');
+  });
+});
+
 describe('initialsFromPseudo', () => {
   it('returns first letter of each part for two-word pseudos', () => {
     expect(initialsFromPseudo('Jane Doe')).toBe('JD');

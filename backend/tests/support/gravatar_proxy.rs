@@ -20,7 +20,7 @@ async fn get_raw(uri: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
 #[serial(gravatar_base)]
 async fn the_route_refuses_a_bad_hash_or_size() {
     // Unreachable on purpose: a refusal must not depend on a request.
-    kronn::core::child_env::set_var("KRONN_GRAVATAR_BASE", "http://127.0.0.1:9");
+    kronn::core::child_env::set_overlay_var("KRONN_GRAVATAR_BASE", "http://127.0.0.1:9");
     let upper = HASH.to_uppercase();
     for uri in [
         "/api/gravatar/not-a-hash?s=20".to_string(),
@@ -39,7 +39,7 @@ async fn the_route_refuses_a_bad_hash_or_size() {
 #[tokio::test]
 #[serial(gravatar_base)]
 async fn an_offline_instance_answers_no_content_and_a_reachable_one_the_image() {
-    kronn::core::child_env::set_var("KRONN_GRAVATAR_BASE", "http://gravatar.invalid");
+    kronn::core::child_env::set_overlay_var("KRONN_GRAVATAR_BASE", "http://gravatar.invalid");
     let (status, headers, body) = get_raw(&format!("/api/gravatar/{HASH}?s=20")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(headers["cache-control"], "no-store");
@@ -51,7 +51,7 @@ async fn an_offline_instance_answers_no_content_and_a_reachable_one_the_image() 
         .respond_with(ResponseTemplate::new(200).set_body_raw(png.clone(), "image/png"))
         .mount(&server)
         .await;
-    kronn::core::child_env::set_var("KRONN_GRAVATAR_BASE", server.uri());
+    kronn::core::child_env::set_overlay_var("KRONN_GRAVATAR_BASE", server.uri());
     let (status, headers, body) = get_raw(&format!("/api/gravatar/{HASH}?s=20")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["content-type"], "image/png");

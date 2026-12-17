@@ -71,15 +71,56 @@ export function gravatarHash(email: string): string {
 
 /** A missing avatar is asked again after this, so a machine back online gets it. */
 const MISS_RETRY_MS = 5 * 60 * 1000;
+/** Avatars kept, least recently read first out (its object URL revoked). */
+const MAX_SETTLED = 128;
+/** Avatar requests at once: a slow network must leave the browser's few
+ *  connections to Kronn free for the rest of the UI. */
+const MAX_IN_FLIGHT = 2;
 const settled = new Map<string, { url: string | null; at: number }>();
 const inFlight = new Map<string, Promise<string | null>>();
+const waiting: Array<() => void> = [];
+let running = 0;
 
 const cacheKey = (email: string, size: number) => `${gravatarHash(email)}:${size}`;
 
+function remember(key: string, url: string | null) {
+  const previous = settled.get(key);
+  if (previous?.url && previous.url !== url) URL.revokeObjectURL(previous.url);
+  settled.delete(key);
+  settled.set(key, { url, at: Date.now() });
+  for (const [oldest, entry] of settled) {
+    if (settled.size <= MAX_SETTLED) break;
+    settled.delete(oldest);
+    if (entry.url) URL.revokeObjectURL(entry.url);
+  }
+}
+
+function queued<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<void>(start => {
+    if (running < MAX_IN_FLIGHT) {
+      running += 1;
+      start();
+    } else {
+      waiting.push(start);
+    }
+  })
+    .then(task)
+    .finally(() => {
+      // The slot passes to the next request, or frees up.
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    });
+}
+
 /** The avatar's object URL, `null` when it cannot load, `undefined` when not known yet. */
 export function knownGravatar(email: string, size: number): string | null | undefined {
-  const hit = settled.get(cacheKey(email, size));
+  const key = cacheKey(email, size);
+  const hit = settled.get(key);
   if (!hit || (hit.url === null && Date.now() - hit.at > MISS_RETRY_MS)) return undefined;
+  // Read last, evicted last: the avatars on screen keep their URL.
+  settled.delete(key);
+  settled.set(key, hit);
   return hit.url;
 }
 
@@ -92,12 +133,11 @@ export function loadGravatar(email: string, size: number): Promise<string | null
   let pending = inFlight.get(key);
   if (!pending) {
     const hash = gravatarHash(email);
-    pending = Promise.resolve()
-      .then(() => contacts.gravatar(hash, size))
+    pending = queued(() => contacts.gravatar(hash, size))
       .then(blob => (blob ? URL.createObjectURL(blob) : null))
       .catch(() => null)
       .then(url => {
-        settled.set(key, { url, at: Date.now() });
+        remember(key, url);
         inFlight.delete(key);
         return url;
       });

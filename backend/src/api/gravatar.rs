@@ -44,7 +44,16 @@ struct Entry {
     image: Option<GravatarImage>,
 }
 
-/// `KRONN_GRAVATAR_BASE` lets tests point at a stub; Gravatar otherwise.
+#[derive(Debug, PartialEq)]
+enum Fetched {
+    Image(GravatarImage),
+    /// Gravatar answered, without a usable image.
+    NoImage,
+    /// No answer (connection, DNS or timeout): every avatar waits [`MISS_TTL`].
+    Unreachable,
+}
+
+/// `KRONN_GRAVATAR_BASE` replaces Gravatar (an operator's mirror, a test stub).
 pub fn base_url() -> String {
     crate::core::child_env::var("KRONN_GRAVATAR_BASE")
         .ok()
@@ -59,15 +68,20 @@ pub fn valid_hash(hash: &str) -> bool {
 }
 
 pub async fn get(Path(hash): Path<String>, Query(query): Query<GravatarQuery>) -> Response {
-    respond(&base_url(), &hash, query.s).await
+    respond(client(), &base_url(), &hash, query.s).await
 }
 
-pub async fn respond(base: &str, hash: &str, size: Option<u16>) -> Response {
+async fn respond(
+    client: Option<&reqwest::Client>,
+    base: &str,
+    hash: &str,
+    size: Option<u16>,
+) -> Response {
     let size = size.unwrap_or(DEFAULT_SIZE);
     if !valid_hash(hash) || !(1..=MAX_SIZE).contains(&size) {
         return (StatusCode::BAD_REQUEST, "invalid avatar hash or size").into_response();
     }
-    match cached_or_fetch(base, hash, size).await {
+    match cached_or_fetch(client, base, hash, size).await {
         Some(image) => (
             [
                 (header::CONTENT_TYPE, image.content_type),
@@ -91,6 +105,13 @@ fn cache() -> &'static Mutex<HashMap<Key, Entry>> {
     CACHE.get_or_init(Default::default)
 }
 
+/// Per base, until when no request is sent: on a network that drops packets,
+/// each avatar would otherwise hold a browser connection to Kronn for seconds.
+fn unreachable_until() -> &'static Mutex<HashMap<String, Instant>> {
+    static UNTIL: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    UNTIL.get_or_init(Default::default)
+}
+
 fn fresh(entry: &Entry) -> bool {
     let ttl = if entry.image.is_some() {
         IMAGE_TTL
@@ -100,7 +121,12 @@ fn fresh(entry: &Entry) -> bool {
     entry.at.elapsed() < ttl
 }
 
-async fn cached_or_fetch(base: &str, hash: &str, size: u16) -> Option<GravatarImage> {
+async fn cached_or_fetch(
+    client: Option<&reqwest::Client>,
+    base: &str,
+    hash: &str,
+    size: u16,
+) -> Option<GravatarImage> {
     let key = (base.to_string(), hash.to_string(), size);
     {
         let cache = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -108,8 +134,26 @@ async fn cached_or_fetch(base: &str, hash: &str, size: u16) -> Option<GravatarIm
             return entry.image.clone();
         }
     }
-    let image = match client() {
-        Some(client) => fetch(client, base, hash, size).await,
+    {
+        let until = unreachable_until()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if until.get(base).is_some_and(|until| Instant::now() < *until) {
+            return None;
+        }
+    }
+    let image = match client {
+        Some(client) => match fetch(client, base, hash, size).await {
+            Fetched::Image(image) => Some(image),
+            Fetched::NoImage => None,
+            Fetched::Unreachable => {
+                unreachable_until()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(base.to_string(), Instant::now() + MISS_TTL);
+                None
+            }
+        },
         None => None,
     };
     let mut cache = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -135,84 +179,117 @@ async fn cached_or_fetch(base: &str, hash: &str, size: u16) -> Option<GravatarIm
     image
 }
 
-/// Short timeouts and the system proxy, like the other fixed public hosts; a
-/// redirect is followed only on the origin it came from.
+/// Short timeouts; a redirect is followed only on the origin it came from.
 fn client() -> Option<&'static reqwest::Client> {
     static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
     CLIENT
-        .get_or_init(|| {
-            let redirect = reqwest::redirect::Policy::custom(|attempt| {
-                let stays = attempt
-                    .previous()
-                    .last()
-                    .is_some_and(|from| crate::core::safe_http::same_origin(from, attempt.url()));
-                if stays && attempt.previous().len() <= 3 {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            });
-            reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(2))
-                .timeout(Duration::from_secs(4))
-                .redirect(redirect)
-                .user_agent(concat!("Kronn/", env!("CARGO_PKG_VERSION")))
-                .build()
-                .ok()
-        })
+        .get_or_init(|| build_client(Duration::from_secs(2), Duration::from_secs(4)))
         .as_ref()
 }
 
-/// The image, or `None` for anything else: unreachable, not a 200, not a
-/// raster image, or larger than [`MAX_BYTES`].
-pub async fn fetch(
-    client: &reqwest::Client,
-    base: &str,
-    hash: &str,
-    size: u16,
-) -> Option<GravatarImage> {
+fn build_client(connect: Duration, total: Duration) -> Option<reqwest::Client> {
+    let redirect = reqwest::redirect::Policy::custom(|attempt| {
+        let stays = attempt
+            .previous()
+            .last()
+            .is_some_and(|from| crate::core::safe_http::same_origin(from, attempt.url()));
+        if stays && attempt.previous().len() <= 3 {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
+    reqwest::Client::builder()
+        .connect_timeout(connect)
+        .timeout(total)
+        .redirect(redirect)
+        .user_agent(concat!("Kronn/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .ok()
+}
+
+/// Private: reached only through [`respond`], which validates the hash and size.
+async fn fetch(client: &reqwest::Client, base: &str, hash: &str, size: u16) -> Fetched {
     let url = format!("{base}/avatar/{hash}?s={size}&d=retro");
-    let mut response = client.get(url).send().await.ok()?;
+    let mut response = match client.get(url).send().await {
+        Ok(response) => response,
+        Err(error) if error.is_connect() || error.is_timeout() => return Fetched::Unreachable,
+        Err(_) => return Fetched::NoImage,
+    };
     if response.status().as_u16() != 200 {
-        return None;
+        return Fetched::NoImage;
     }
-    let declared = response
-        .headers()
-        .get(header::CONTENT_TYPE)?
-        .to_str()
-        .ok()?;
-    let essence = declared.split(';').next()?.trim().to_ascii_lowercase();
-    let content_type = IMAGE_TYPES.into_iter().find(|t| *t == essence)?;
+    let Some(content_type) = image_type(response.headers()) else {
+        return Fetched::NoImage;
+    };
     if response
         .content_length()
         .is_some_and(|n| n > MAX_BYTES as u64)
     {
-        return None;
+        return Fetched::NoImage;
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if body.len() + chunk.len() > MAX_BYTES {
-            return None;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) if body.len() + chunk.len() > MAX_BYTES => return Fetched::NoImage,
+            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+            Ok(None) => break,
+            Err(error) if error.is_timeout() => return Fetched::Unreachable,
+            Err(_) => return Fetched::NoImage,
         }
-        body.extend_from_slice(&chunk);
     }
-    Some(GravatarImage {
+    Fetched::Image(GravatarImage {
         content_type,
         bytes: body.into(),
     })
 }
 
+fn image_type(headers: &reqwest::header::HeaderMap) -> Option<&'static str> {
+    let declared = headers.get(header::CONTENT_TYPE)?.to_str().ok()?;
+    let essence = declared.split(';').next()?.trim().to_ascii_lowercase();
+    IMAGE_TYPES.into_iter().find(|t| *t == essence)
+}
+
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const HASH: &str = "3eb9ff6aeba9ec10cc46c0407437003906364055739acd8a290d9f3d4f6af0e3";
+    const OTHER: &str = "1753bdb368271a785887ddbfb926164f2f7c6a88f609c07ff0401c5572955206";
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfictional";
 
     fn client() -> &'static reqwest::Client {
         super::client().expect("client")
+    }
+
+    fn gated(base: &str) -> bool {
+        let until = unreachable_until().lock().unwrap();
+        until.get(base).is_some_and(|until| Instant::now() < *until)
+    }
+
+    /// A body sent chunked, with no Content-Length (wiremock always sets one).
+    async fn chunked_stub(chunks: usize, chunk_len: usize) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0u8; 4096]).await;
+            let head =
+                "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ntransfer-encoding: chunked\r\n\r\n";
+            let _ = socket.write_all(head.as_bytes()).await;
+            let chunk = vec![7u8; chunk_len];
+            for _ in 0..chunks {
+                let size = format!("{chunk_len:x}\r\n");
+                let _ = socket.write_all(size.as_bytes()).await;
+                let _ = socket.write_all(&chunk).await;
+                let _ = socket.write_all(b"\r\n").await;
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+        base
     }
 
     #[test]
@@ -238,7 +315,7 @@ mod tests {
             (HASH, Some(0)),
             (HASH, Some(MAX_SIZE + 1)),
         ] {
-            let response = respond(&server.uri(), hash, size).await;
+            let response = respond(Some(client()), &server.uri(), hash, size).await;
             assert_eq!(
                 response.status(),
                 StatusCode::BAD_REQUEST,
@@ -260,7 +337,7 @@ mod tests {
             .mount(&server)
             .await;
         for _ in 0..2 {
-            let response = respond(&server.uri(), HASH, Some(96)).await;
+            let response = respond(Some(client()), &server.uri(), HASH, Some(96)).await;
             assert_eq!(response.status(), StatusCode::OK);
             let headers = response.headers();
             assert_eq!(headers[header::CONTENT_TYPE], "image/png");
@@ -274,13 +351,56 @@ mod tests {
 
     #[tokio::test]
     async fn an_unreachable_gravatar_answers_no_content() {
-        // Port 9 (discard) refuses the connection on a machine with no listener.
-        let response = respond("http://127.0.0.1:9", HASH, Some(20)).await;
+        // Port 9 (discard) refuses the connection on a machine with no listener;
+        // a `.invalid` name never resolves, as on a machine with no DNS.
+        for base in ["http://127.0.0.1:9", "http://gravatar.invalid"] {
+            let response = respond(Some(client()), base, HASH, Some(20)).await;
+            assert_eq!(response.status(), StatusCode::NO_CONTENT, "{base}");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            assert!(gated(base), "{base}");
+        }
+    }
+
+    #[tokio::test]
+    async fn after_a_timeout_no_avatar_is_asked_for_a_while() {
+        let server = MockServer::start().await;
+        Mock::given(path(format!("/avatar/{HASH}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(PNG, "image/png")
+                    .set_delay(Duration::from_secs(3)),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path(format!("/avatar/{OTHER}")))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(PNG, "image/png"))
+            .mount(&server)
+            .await;
+        let fast = build_client(Duration::from_millis(200), Duration::from_millis(300)).unwrap();
+        let response = respond(Some(&fast), &server.uri(), HASH, Some(20)).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-        // A name that never resolves, as on a machine with no DNS.
-        let response = respond("http://gravatar.invalid", HASH, Some(20)).await;
+        // Another avatar, which the server would serve at once: not even asked.
+        let response = respond(Some(&fast), &server.uri(), OTHER, Some(40)).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refused_avatar_does_not_stop_the_others() {
+        let server = MockServer::start().await;
+        Mock::given(path(format!("/avatar/{HASH}")))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        Mock::given(path(format!("/avatar/{OTHER}")))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(PNG, "image/png"))
+            .mount(&server)
+            .await;
+        let response = respond(Some(client()), &server.uri(), HASH, Some(20)).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert!(!gated(&server.uri()));
+        let response = respond(Some(client()), &server.uri(), OTHER, Some(20)).await;
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[tokio::test]
@@ -313,7 +433,7 @@ mod tests {
         for name in ["a", "b", "c", "d"] {
             assert_eq!(
                 fetch(client(), &server.uri(), name, 20).await,
-                None,
+                Fetched::NoImage,
                 "{name}"
             );
         }
@@ -321,8 +441,21 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_raw(PNG, "image/png; charset=binary"))
             .mount(&server)
             .await;
-        let image = fetch(client(), &server.uri(), "e", 20).await.unwrap();
+        let Fetched::Image(image) = fetch(client(), &server.uri(), "e", 20).await else {
+            panic!("no image");
+        };
         assert_eq!(image.content_type, "image/png");
+    }
+
+    #[tokio::test]
+    async fn a_chunked_body_is_capped_without_a_content_length() {
+        let small = chunked_stub(3, 1024).await;
+        let Fetched::Image(image) = fetch(client(), &small, HASH, 20).await else {
+            panic!("the stub's small body is an image");
+        };
+        assert_eq!(image.bytes.len(), 3 * 1024);
+        let large = chunked_stub(5, 64 * 1024).await;
+        assert_eq!(fetch(client(), &large, HASH, 20).await, Fetched::NoImage);
     }
 
     #[tokio::test]
@@ -348,8 +481,14 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_raw(PNG, "image/png"))
             .mount(&server)
             .await;
-        assert_eq!(fetch(client(), &server.uri(), "away", 20).await, None);
+        assert_eq!(
+            fetch(client(), &server.uri(), "away", 20).await,
+            Fetched::NoImage
+        );
         assert!(elsewhere.received_requests().await.unwrap().is_empty());
-        assert!(fetch(client(), &server.uri(), "home", 20).await.is_some());
+        assert!(matches!(
+            fetch(client(), &server.uri(), "home", 20).await,
+            Fetched::Image(_)
+        ));
     }
 }
