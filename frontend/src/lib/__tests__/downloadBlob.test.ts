@@ -112,6 +112,12 @@ describe('plainFilename', () => {
     expect(plainFilename('...', 'export')).toBe('export');
   });
 
+  it('reads its fallback the same way', () => {
+    expect(plainFilename('..', '../evil.json')).toBe('-evil.json');
+    expect(dispositionFilename('attachment; filename=".."', '../.ssh/config')).toBe('-.ssh-config');
+    expect(plainFilename('...', '..')).toBe('download');
+  });
+
   it('names the downloaded file plainly whatever its caller gives', () => {
     const anchors: HTMLAnchorElement[] = [];
     const spy = vi.spyOn(document, 'createElement').mockImplementation(tag => {

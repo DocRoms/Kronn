@@ -404,7 +404,8 @@ describe('api.discussions (rest)', () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/discussions/disc%2Fa/export');
     expect(options).toMatchObject({ credentials: 'same-origin' });
-    expect(out.filename).toBe('discussion-disc/a.kronn-discussion.json');
+    // The fallback name is read as plainly as a sent one: no folder in it.
+    expect(out.filename).toBe('discussion-disc-a.kronn-discussion.json');
     expect(out.blob).toBeInstanceOf(Blob);
   });
   it('importDiscussion posts the selected bundle', async () => {

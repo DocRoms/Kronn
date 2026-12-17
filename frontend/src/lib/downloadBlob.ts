@@ -27,7 +27,7 @@ export function dispositionFilename(disposition: string | null | undefined, fall
   const extended = header.match(/filename\*\s*=\s*UTF-8''([^;\s]+)/i);
   if (extended) {
     try {
-      const name = plainFilename(decodeURIComponent(extended[1]), '');
+      const name = plainName(decodeURIComponent(extended[1]));
       if (name) return name;
     } catch {
       // A malformed escape: the plain name below.
@@ -39,12 +39,15 @@ export function dispositionFilename(disposition: string | null | undefined, fall
 /** KT-2329 — `name` as one file of the download folder, as the server writes it
  *  (api/attachment.rs): a separator becomes `-`, a control character goes, a
  *  run of dots is one dot (`..` names the parent), leading or trailing dots
- *  and spaces go (a hidden file). Nothing left: `fallback`. */
+ *  and spaces go (a hidden file). Nothing left: `fallback`, read the same way. */
 export function plainFilename(name: string, fallback: string): string {
-  const plain = name
+  return plainName(name) || plainName(fallback) || 'download';
+}
+
+function plainName(name: string): string {
+  return name
     .replace(/\p{Cc}/gu, '')
     .replace(/[/\\]/g, '-')
     .replace(/\.{2,}/g, '.')
     .replace(/^[\s.]+|[\s.]+$/g, '');
-  return plain || fallback;
 }
