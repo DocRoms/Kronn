@@ -203,6 +203,10 @@ pub fn insecure_lan_boot_error(
     )
 }
 
+/// KT-2335 — where the owner declares the TLS proxy and turns the exposure on
+/// or off, as the English interface names it.
+pub const PROXY_SETTINGS_PATH: &str = "Settings › You › Identity";
+
 /// Env var an operator sets to declare that the plain-HTTP listener is NOT the
 /// transport peers see: a TLS-terminating reverse proxy on this machine carries
 /// their traffic (nginx, Caddy, `tailscale serve`). The same declaration lives in
@@ -537,8 +541,8 @@ impl BootBind {
             BindReason::PlainHttpFellBackToLoopback => Some(format!(
                 "Network exposure was requested but nothing carries TLS: starting on \
                  127.0.0.1 instead of serving the token and P2P invites in clear. Declare a \
-                 TLS proxy and its public https:// address in Settings › Server & network \
-                 access (or set {TLS_TERMINATED_ENV}=1), or turn the exposure off."
+                 TLS proxy and its public https:// address in {PROXY_SETTINGS_PATH} (or set \
+                 {TLS_TERMINATED_ENV}=1), or turn the exposure off."
             )),
         }
     }
@@ -774,6 +778,38 @@ mod tests {
             let notice = bind.notice().expect("the owner is told why");
             assert!(notice.contains(TLS_TERMINATED_ENV), "{notice}");
         }
+    }
+
+    /// KT-2335 — the path a refusal names is the one the English interface
+    /// shows, and that section is where the proxy and the exposure are set.
+    #[test]
+    fn the_proxy_settings_path_is_the_one_the_interface_shows() {
+        let en = include_str!("../../../frontend/src/lib/i18n/locales/en.ts");
+        // A key and its label, either quote style: `'key': 'label'` or `"key": "label"`.
+        let label = |key: &str| {
+            let at = ["'", "\""]
+                .iter()
+                .find_map(|q| en.find(&format!("{q}{key}{q}: ")))
+                .expect(key)
+                + key.len()
+                + 4;
+            let quote = &en[at..=at];
+            en[at + 1..].split(quote).next().expect(key).to_owned()
+        };
+        let path = format!(
+            "{} › {} › {}",
+            label("nav.config"),
+            label("settings.pages.you.title"),
+            label("settings.identity")
+        );
+        assert_eq!(PROXY_SETTINGS_PATH, path);
+        let section = include_str!("../../../frontend/src/components/settings/IdentitySection.tsx");
+        for field in ["expose-proxy-origin", "settings.exposeNetwork"] {
+            assert!(section.contains(field), "{field} is set in that section");
+        }
+        let bind = boot_bind("0.0.0.0", false, None, false, false);
+        let notice = bind.notice().expect("the owner is told why");
+        assert!(notice.contains(PROXY_SETTINGS_PATH), "{notice}");
     }
 
     #[test]

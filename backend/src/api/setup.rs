@@ -3562,11 +3562,13 @@ pub async fn import_data(
 /// `KRONN_TLS_TERMINATED_BY_PROXY` env flag, which a reset would not clear.
 fn reset_refusal(proxy_declared: bool) -> Option<String> {
     proxy_declared.then(|| {
-        "Reset refused: a TLS proxy is declared for this instance, and a reset would forget \
-         that at the next start, letting everyone behind the proxy in as the local owner. \
-         Clear the proxy declaration first (Settings › Server & network access, and \
-         KRONN_TLS_TERMINATED_BY_PROXY if it is set in the environment)."
-            .to_string()
+        format!(
+            "Reset refused: a TLS proxy is declared for this instance, and a reset would forget \
+             that at the next start, letting everyone behind the proxy in as the local owner. \
+             Clear the proxy declaration first ({}, and KRONN_TLS_TERMINATED_BY_PROXY if it is \
+             set in the environment).",
+            crate::core::net_expose::PROXY_SETTINGS_PATH
+        )
     })
 }
 
@@ -7480,7 +7482,9 @@ mod network_exposure_tests {
         // KT-1596: the reset rewrites config.toml key-only; the declaration would
         // be forgotten while the proxy keeps forwarding from loopback.
         let refusal = reset_refusal(true).expect("must refuse");
-        assert!(refusal.contains("Settings"), "{refusal}");
+        // KT-2335 — it names where the proxy is declared.
+        let path = crate::core::net_expose::PROXY_SETTINGS_PATH;
+        assert!(refusal.contains(path), "{refusal}");
         assert!(reset_refusal(false).is_none());
     }
 
