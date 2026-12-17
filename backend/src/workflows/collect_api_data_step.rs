@@ -411,7 +411,7 @@ fn refuse_agent_line_changed_during_run(
     }
     if started.is_some_and(|started| exec.updated_at > started) {
         anyhow::bail!(
-            "Quick Exec « {} » modifiée par un agent après le début de ce run : elle ne tourne pas \
+            "Action rapide CLI « {} » modifiée par un agent après le début de ce run : elle ne tourne pas \
              dans ce run. Un humain relit la ligne et réactive le workflow ; le prochain run la lit.",
             exec.name
         );

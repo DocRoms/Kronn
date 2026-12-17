@@ -165,6 +165,14 @@ describe('TrustSection — the access journal, in French', () => {
     expect(text).toBe('Collect AWS — accordé par le niveau Confiance (accès par défaut)');
   });
 
+  it('names a CLI quick action grant by its current term', async () => {
+    const text = await lineText({
+      event: 'grant', level: 'trusted', subject: 'Quick Exec « Collect AWS »',
+      object_kind: 'quick_exec', object_id: 'qe1', detail: 'granted by trust level trusted (instance)',
+    });
+    expect(text).toBe('Action rapide CLI « Collect AWS » — accordé par le niveau Confiance (accès par défaut)');
+  });
+
   // KT-2335 — the marker is written on every install: a fresh one opens on an empty journal.
   it('never lists the marker of the switch migration', async () => {
     trustMock.audit.mockResolvedValue([entry({

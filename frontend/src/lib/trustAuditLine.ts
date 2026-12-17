@@ -66,6 +66,12 @@ function proofLine(entry: TrustAuditEntry, t: Translate): AuditLine | null {
   return { lead, rest: parts.map(part => ` · ${part}`).join('') };
 }
 
+/** A CLI quick action's grant stores `Quick Exec « name »`: shown in the current term. */
+function grantSubject(subject: string, t: Translate): string {
+  const line = /^Quick Exec « (.+) »$/.exec(subject);
+  return line ? t('trust.audit.quickExecLine', line[1]) : subject;
+}
+
 export function auditLine(entry: TrustAuditEntry, t: Translate): AuditLine | null {
   switch (entry.event) {
     case 'setting':
@@ -76,7 +82,7 @@ export function auditLine(entry: TrustAuditEntry, t: Translate): AuditLine | nul
     case 'grant':
       // Every grant line stores its level and scope: none needs its English detail.
       return {
-        lead: entry.subject,
+        lead: grantSubject(entry.subject, t),
         rest: ` — ${t('trust.audit.grantedBy', t(`trust.level.${entry.level}`), t(`access.source.${entry.source}`))}`,
       };
     default:

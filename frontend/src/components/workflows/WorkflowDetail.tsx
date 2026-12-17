@@ -1975,7 +1975,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
       case 'Cron': return `Cron: ${workflow.trigger.schedule} (${workflow.trigger.timezone ?? t('wiz.timezoneKronn')})`;
       case 'Watch': {
         const w = workflow.trigger;
-        const source = w.quick_api_id ? `Quick API ${w.quick_api_id.slice(0, 8)}` : `${w.api_plugin_slug ?? '?'} ${w.api_endpoint_path ?? ''}`;
+        const source = w.quick_api_id ? t('wf.triggerWatchQuickApi', w.quick_api_id.slice(0, 8)) : `${w.api_plugin_slug ?? '?'} ${w.api_endpoint_path ?? ''}`;
         return `Watch: ${source} · ${w.interval} (${w.timezone ?? t('wiz.timezoneKronn')})`;
       }
       case 'Tracker': {

@@ -1158,7 +1158,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             };
             if config.sources.is_empty() {
                 return Err(format!(
-                    "Step CollectApiData « {} » : configurez au moins une source Quick API ou Quick Exec.",
+                    "Step CollectApiData « {} » : configurez au moins une source action rapide API ou CLI.",
                     s.name
                 ));
             }
@@ -1202,20 +1202,20 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     != 1
                 {
                     return Err(format!(
-                        "Step CollectApiData « {} » : chaque source requiert exactement une Quick API ou un Quick Exec.",
+                        "Step CollectApiData « {} » : chaque source requiert exactement une action rapide API ou CLI.",
                         s.name
                     ));
                 }
                 if let Some(exec) = &source.quick_exec {
                     if exec.command.trim().is_empty() {
                         return Err(format!(
-                            "Step CollectApiData « {} » : la source `{alias}` requiert une commande Quick Exec.",
+                            "Step CollectApiData « {} » : la source `{alias}` requiert la commande de son action rapide CLI.",
                             s.name
                         ));
                     }
                     if exec.args.len() > 64 || matches!(exec.timeout_secs, Some(0 | 1801..)) {
                         return Err(format!(
-                            "Step CollectApiData « {} » : configuration Quick Exec invalide pour `{alias}`.",
+                            "Step CollectApiData « {} » : configuration d'action rapide CLI invalide pour `{alias}`.",
                             s.name
                         ));
                     }
@@ -1429,7 +1429,7 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .unwrap_or(false);
         if !has_plugin {
             return Err(format!(
-                "Step {} « {} » : il faut soit `api_plugin_slug` (registry MCP) soit `quick_api_id` (Quick API saved).",
+                "Step {} « {} » : il faut soit `api_plugin_slug` (registry MCP) soit `quick_api_id` (action rapide API enregistrée).",
                 kind, s.name
             ));
         }
@@ -2158,11 +2158,11 @@ async fn validate_saved_quick_exec_refs(
                 .collect::<anyhow::Result<Vec<_>>>()
         })
         .await
-        .map_err(|error| format!("Impossible de valider les Quick Execs : {error}"))?;
+        .map_err(|error| format!("Impossible de valider les actions rapides CLI : {error}"))?;
     for (step_name, alias, id, item) in resolved {
         let Some(item) = item else {
             return Err(format!(
-                "Step CollectApiData « {step_name} », source « {alias} » : Quick Exec `{id}` introuvable."
+                "Step CollectApiData « {step_name} », source « {alias} » : action rapide CLI `{id}` introuvable."
             ));
         };
         if item
@@ -2171,12 +2171,12 @@ async fn validate_saved_quick_exec_refs(
             .is_some_and(|quick_exec_project| Some(quick_exec_project) != workflow_project_id)
         {
             return Err(format!(
-                "Step CollectApiData « {step_name} », source « {alias} » : le Quick Exec `{id}` appartient à un autre projet."
+                "Step CollectApiData « {step_name} », source « {alias} » : l'action rapide CLI `{id}` appartient à un autre projet."
             ));
         }
         if !allowlist.iter().any(|allowed| allowed == &item.command) {
             return Err(format!(
-                "Step CollectApiData « {step_name} », source « {alias} » : binaire `{}` du Quick Exec `{id}` absent de l'allowlist du workflow.",
+                "Step CollectApiData « {step_name} », source « {alias} » : binaire `{}` de l'action rapide CLI `{id}` absent de l'allowlist du workflow.",
                 item.command
             ));
         }
@@ -5971,7 +5971,7 @@ pub fn remap_workflow_step_dependencies(
             Ok(())
         } else if require_complete_bundle {
             Err(format!(
-                "Step `{step_name}` référence {kind} `{id}` absent du bundle. Ré-exportez le workflow source avec Kronn 0.10.0 ou plus récent."
+                "Step `{step_name}` référence {kind} `{id}`, qui manque au bundle. Ré-exportez le workflow source avec Kronn 0.10.0 ou plus récent."
             ))
         } else {
             Ok(())
@@ -5991,13 +5991,13 @@ pub fn remap_workflow_step_dependencies(
         remap_required("le Quick Prompt", &step.name, id, quick_prompts)?;
     }
     if let Some(id) = &mut step.quick_api_id {
-        remap_required("la Quick API", &step.name, id, quick_apis)?;
+        remap_required("l'action rapide API", &step.name, id, quick_apis)?;
     }
     if let Some(config) = &mut step.collect_api_data {
         for source in &mut config.sources {
             if !source.quick_api_id.trim().is_empty() {
                 remap_required(
-                    "la Quick API",
+                    "l'action rapide API",
                     &step.name,
                     &mut source.quick_api_id,
                     quick_apis,
@@ -6005,7 +6005,7 @@ pub fn remap_workflow_step_dependencies(
             }
             if !source.quick_exec_id.trim().is_empty() {
                 remap_required(
-                    "le Quick Exec",
+                    "l'action rapide CLI",
                     &step.name,
                     &mut source.quick_exec_id,
                     quick_execs,

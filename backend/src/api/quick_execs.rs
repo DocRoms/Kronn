@@ -418,7 +418,7 @@ pub async fn store_quick_exec(
 }
 
 /// Why an update was refused: the row changed between its read and its write.
-pub const CHANGED_MEANWHILE: &str = "La Quick Exec a changé pendant l'enregistrement (une \
+pub const CHANGED_MEANWHILE: &str = "L'action rapide CLI a changé pendant l'enregistrement (une \
      activation, un retrait ou une autre modification) : rien n'a été enregistré. Relisez-la et \
      enregistrez de nouveau.";
 
@@ -843,7 +843,8 @@ pub const NO_PROOF_CHANNEL: &str = "Approving a Quick Exec is a human's act: thi
 
 /// Why a human's approving save of a line an agent wrote, or a level approved,
 /// was refused: it did not say which version of the row it read (KT-2212).
-pub const READ_UNKNOWN: &str = "Cette Quick Exec a été écrite par un agent ou approuvée par un \
+pub const READ_UNKNOWN: &str =
+    "Cette action rapide CLI a été écrite par un agent ou approuvée par un \
      niveau de confiance : l'enregistrement doit dire quelle version vous avez lue. Rechargez-la \
      et enregistrez de nouveau.";
 
@@ -1771,10 +1772,10 @@ pub fn needs_agent_approval(command: &str, args: &[String]) -> bool {
 fn awaiting_approval_notice(item: &QuickExec) -> Option<String> {
     (item.agent_written == Some(true) && item.unmodelled_args_approved != Some(true)).then(|| {
         format!(
-            "Quick Exec « {} » enregistrée, inactive : une ligne écrite par un agent ne tourne \
+            "Action rapide CLI « {} » enregistrée, inactive : une ligne écrite par un agent ne tourne \
              pas tant qu'un humain ne l'a pas activée, quels que soient ses arguments \
              (bouton « Activer » de sa carte d'activation dans la room de l'agent, panneau \
-             « En attente d'activation », ou Automatisations → Quick Execs). Continuez votre \
+             « En attente d'activation », ou Automatisation → Actions rapides CLI). Continuez votre \
              travail (Artifact, workflow) : référencez-la normalement et dites à l'utilisateur \
              qu'elle attend son activation. Ne lui demandez pas de la réécrire à la main. Un agent \
              ne peut pas l'activer.",
@@ -1988,13 +1989,13 @@ fn check_waiting_line(
     );
     if read != execution_digest(existing) {
         return Err(
-            "La ligne de cette Quick Exec a changé depuis que vous l'avez lue (programme, arguments \
+            "La ligne de cette action rapide CLI a changé depuis que vous l'avez lue (programme, arguments \
              ou variables) : relisez-la avant de l'activer."
                 .into(),
         );
     }
     if !waits_without_approval(&existing.command, &existing.args, existing.agent_written) {
-        return Err("Cette Quick Exec n'attend aucune activation de ce type".into());
+        return Err("Cette action rapide CLI n'attend aucune activation de ce type".into());
     }
     Ok(())
 }
@@ -2118,7 +2119,7 @@ pub async fn activate_batch(
                     Some(request) => check_waiting_line(existing, request)
                         .map_err(|why| format!("Rien n'a été activé : {why}")),
                     None => Err(
-                        "Rien n'a été activé : cette Quick Exec ne fait pas partie des lignes lues."
+                        "Rien n'a été activé : cette action rapide CLI ne fait pas partie des lignes lues."
                             .into(),
                     ),
                 }
@@ -2139,7 +2140,7 @@ pub async fn activate_batch(
                 }
                 WaitingLineOutcome::Refused(why) => format!("Rien n'a été activé : {why}"),
                 WaitingLineOutcome::Gone => {
-                    "Rien n'a été activé : cette Quick Exec n'existe plus.".into()
+                    "Rien n'a été activé : cette action rapide CLI n'existe plus.".into()
                 }
                 WaitingLineOutcome::Settled(_) => String::new(),
             };
@@ -2387,7 +2388,10 @@ mod tests {
         let mut unsafe_request = request("python3");
         unsafe_request.args = vec!["-c".into(), "print('{{ticket}}')".into()];
         let error = inline_code_error(&unsafe_request, None).unwrap();
-        assert!(error.contains("Quick Exec « Collect AWS »"), "{error}");
+        assert!(
+            error.contains("Action rapide CLI « Collect AWS »"),
+            "{error}"
+        );
         assert!(
             error.contains("{{ticket}}") && error.contains("sys.argv"),
             "{error}"

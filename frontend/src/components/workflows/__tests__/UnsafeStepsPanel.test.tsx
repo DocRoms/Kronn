@@ -270,7 +270,7 @@ describe('UnsafeStepsPanel', () => {
     const blocker: WorkflowBlocker = {
       workflow_id: 'wf-1', workflow_name: 'PR review', step: 'cw-start', on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: 'Quick Exec « CloudWatch » : `{{from}}` est passé à `aws`…',
+      message: 'Action rapide CLI « CloudWatch » : `{{from}}` est passé à `aws`…',
       action: 'Ask a human to approve this saved Quick Exec', human_only: true,
       quick_exec: { id: 'qe-cw', name: 'CloudWatch', source_alias: 'q', program: 'aws' },
     };
@@ -305,7 +305,7 @@ describe('UnsafeStepsPanel', () => {
     const blocker: WorkflowBlocker = {
       workflow_id: 'wf-1', workflow_name: 'PR review', step: 'cw-start', on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: 'Quick Exec « CloudWatch »', action: '', human_only: true,
+      message: 'Action rapide CLI « CloudWatch »', action: '', human_only: true,
       quick_exec: { id: 'qe-cw', name: 'CloudWatch', source_alias: 'q', program: 'aws' },
     };
     const blocked = { workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false, blockers: [blocker], human_approval_count: 1, checked_workflow_ids: ['wf-1'], summary: '' } as WorkflowReadiness;
@@ -349,7 +349,7 @@ describe('UnsafeStepsPanel', () => {
     const waiting: WorkflowBlocker = {
       workflow_id: 'wf-1', workflow_name: 'PR review', step: 'cw-start', on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: 'Quick Exec « CloudWatch »', action: '', human_only: true,
+      message: 'Action rapide CLI « CloudWatch »', action: '', human_only: true,
       quick_exec: { id: 'qe-cw', name: 'CloudWatch', source_alias: 'q', program: 'aws' },
     };
     const second: WorkflowBlocker = {
@@ -477,7 +477,7 @@ describe('UnsafeStepsPanel', () => {
     const blockerFor = (step: string, id: string, name: string): WorkflowBlocker => ({
       workflow_id: 'wf-1', workflow_name: 'PR review', step, on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: `Quick Exec « ${name} »`, action: '', human_only: true,
+      message: `Action rapide CLI « ${name} »`, action: '', human_only: true,
       quick_exec: { id, name, source_alias: 'q', program: 'aws' },
     });
     const saved = (id: string, name: string, args: string[]) => ({
@@ -588,7 +588,7 @@ describe('UnsafeStepsPanel', () => {
     const qeBlocker = (over: Partial<WorkflowBlocker> = {}): WorkflowBlocker => ({
       workflow_id: 'wf-1', workflow_name: 'PR review', step: 'collect', on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: 'Quick Exec « Compter » en attente d’activation', action: '', human_only: true,
+      message: 'Action rapide CLI « Compter » en attente d’activation', action: '', human_only: true,
       quick_exec: { id: 'qe-count', name: 'Compter', source_alias: 'a', program: 'wc' },
       ...over,
     });
@@ -668,7 +668,7 @@ describe('UnsafeStepsPanel', () => {
       try {
         unsafeSteps.mockResolvedValue([]);
         readiness.mockResolvedValue(waiting([qeBlocker({
-          message: 'Quick Exec « Compter » en attente d’activation : ligne écrite par un agent, elle lance `wc`. '
+          message: 'Action rapide CLI « Compter » en attente d’activation : ligne écrite par un agent, elle lance `wc`. '
             + 'Rien ne tourne avant qu’un humain l’active : panneau « En attente d’activation » de la page du workflow.',
         })]));
         listQuickExecs.mockResolvedValue([exec('qe-count', 'Compter')]);

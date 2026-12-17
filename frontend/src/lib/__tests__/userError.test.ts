@@ -9,11 +9,13 @@ import zh from '../i18n/locales/zh';
 describe('userError', () => {
   describe('passes backend ApiResponse strings through', () => {
     it('keeps a long inline-code refusal whole, fix included', () => {
-      const refusal = 'Quick Exec « Ticket » : le script inline de `python3` interpole `{{ticket}}` — '
+      const refusal = 'Action rapide CLI « Ticket » : le script inline de `python3` interpole `{{ticket}}` — '
         + 'dans du code, une valeur peut toujours être exécutée (heredoc, eval, guillemets), même filtrée par `|sh`. '
         + 'passe la valeur en argument séparé après le script… Arguments proposés : ["-c","import sys\\nprint(sys.argv[1])","{{ticket}}"]';
       expect(userError(new Error(refusal))).toBe(refusal);
-      expect(userError(refusal.replace('Quick Exec', 'Step Exec'))).toBe(refusal.replace('Quick Exec', 'Step Exec'));
+      expect(userError(refusal.replace('Action rapide CLI', 'Step Exec'))).toBe(refusal.replace('Action rapide CLI', 'Step Exec'));
+      // A server from before the rename still names it « Quick Exec ».
+      expect(userError(refusal.replace('Action rapide CLI', 'Quick Exec'))).toBe(refusal.replace('Action rapide CLI', 'Quick Exec'));
     });
 
     it('keeps "Project path" prefix verbatim', () => {

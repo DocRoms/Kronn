@@ -3711,7 +3711,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const blocker = {
       workflow_id: 'wf-qe', workflow_name: 'Collecte agent', step: 'collect', on_failure: false,
       kind: 'human_approval' as const, phase: 'source', source_alias: 'a', reason: 'unmodelled_program',
-      message: 'Quick Exec « Compter » en attente d’activation', action: '', human_only: true,
+      message: 'Action rapide CLI « Compter » en attente d’activation', action: '', human_only: true,
       quick_exec: { id: 'qe-count', name: 'Compter', source_alias: 'a', program: 'wc' },
     };
     // What waits is read from the server: it changes only once the activation is sent.

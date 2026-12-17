@@ -443,7 +443,7 @@ fn quick_exec_job_refusal(quick: &crate::models::QuickExec, argv: &[String]) -> 
     // the background runner does not apply: it runs in the foreground only.
     if quick.approved_by_trust == Some(true) {
         return Some(format!(
-            "Quick Exec « {} » : approuvée par un niveau de confiance, elle tourne sous le \
+            "Action rapide CLI « {} » : approuvée par un niveau de confiance, elle tourne sous le \
              sandbox du coffre, au premier plan seulement (`qe_run`), pas en tâche de fond. \
              Une activation humaine la rend utilisable en tâche de fond.",
             quick.name

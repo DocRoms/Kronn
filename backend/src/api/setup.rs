@@ -3003,7 +3003,10 @@ pub async fn do_import_db(
             &qe.args,
             crate::api::quick_execs::quick_exec_trust(qe),
         ) {
-            warnings.push(format!("Quick Exec « {} » non importé : {reason}", qe.name));
+            warnings.push(format!(
+                "Action rapide CLI « {} » non importée : {reason}",
+                qe.name
+            ));
             continue;
         }
         quick_execs.push(qe.clone());

@@ -273,7 +273,12 @@ pub fn quick_exec_validation_error(
     args: &[String],
     trust: impl Into<Trust>,
 ) -> Option<String> {
-    let message = refusal(&format!("Quick Exec « {name} »"), cmd, args, &trust.into())?;
+    let message = refusal(
+        &format!("Action rapide CLI « {name} »"),
+        cmd,
+        args,
+        &trust.into(),
+    )?;
     Some(match suggest_args(cmd, args) {
         Ok(fixed) => format!(
             "{message} Arguments proposés : {}",
@@ -355,22 +360,22 @@ pub fn quick_exec_approval_needed(
     if agent_written && !approved && finding.is_none() {
         let program = command.trim().to_string();
         let message = format!(
-            "Quick Exec « {name} » en attente d'activation : ligne écrite par un agent, elle lance \
+            "Action rapide CLI « {name} » en attente d'activation : ligne écrite par un agent, elle lance \
              `{program}` avec des arguments qu'aucun humain n'a relus. Rien ne tourne avant qu'un \
              humain l'active : bouton « Activer » de la carte dans la room où elle a été créée, \
-             panneau « En attente d'activation » de la page du workflow, ou Automatisations → \
-             Quick Execs → « {name} » (case d'activation). Un agent ne peut pas l'activer."
+             panneau « En attente d'activation » de la page du workflow, ou Automatisation → \
+             Actions rapides CLI → « {name} » (case d'activation). Un agent ne peut pas l'activer."
         );
         return Some((program, message));
     }
     match finding? {
         InlineFinding::UnmodelledProgram(program, path) => {
             let message = format!(
-                "Quick Exec « {name} » en attente d'activation : `{{{{{path}}}}}` est passé à \
+                "Action rapide CLI « {name} » en attente d'activation : `{{{{{path}}}}}` est passé à \
                  `{program}`, que Kronn ne vérifie pas seul{}. Rien ne tourne avant qu'un humain \
                  l'active : bouton « Activer » de la carte dans la room où elle a été créée, \
                  panneau « En attente d'activation » de la page du workflow, ou \
-                 Automatisations → Quick Execs → « {name} » (case « {program} reçoit des valeurs \
+                 Automatisation → Actions rapides CLI → « {name} » (case « {program} reçoit des valeurs \
                  du run ; je confirme qu'il traite ses arguments comme de simples données »).",
                 if agent_written {
                     " (ligne écrite par un agent)"
@@ -428,12 +433,12 @@ pub fn saved_quick_exec_waiting(item: &crate::models::QuickExec) -> Option<(Stri
         return Some((
             program.clone(),
             format!(
-                "Quick Exec « {name} » en attente d'activation : un niveau de confiance l'a \
+                "Action rapide CLI « {name} » en attente d'activation : un niveau de confiance l'a \
                  approuvée avant la règle, mais un niveau ne l'approuve pas ({reason}). Ligne \
                  écrite par un agent, elle lance `{program}` : rien ne tourne avant qu'un humain \
                  l'active (bouton « Activer » de la carte dans la room où elle a été créée, \
                  panneau « En attente d'activation » de la page du workflow, ou \
-                 Automatisations → Quick Execs → « {name} »). Un agent ne peut pas l'activer."
+                 Automatisation → Actions rapides CLI → « {name} »). Un agent ne peut pas l'activer."
             ),
         ));
     }
@@ -446,11 +451,11 @@ pub fn saved_quick_exec_waiting(item: &crate::models::QuickExec) -> Option<(Stri
     Some((
         program.clone(),
         format!(
-            "Quick Exec « {name} » en attente d'activation : un niveau de confiance l'a approuvée \
+            "Action rapide CLI « {name} » en attente d'activation : un niveau de confiance l'a approuvée \
              pour qu'elle tourne sous le sandbox du coffre, et aucun n'est actif ({missing}). \
              Ligne écrite par un agent, elle lance `{program}` : rien ne tourne avant qu'un humain \
              l'active (bouton « Activer » de la carte dans la room où elle a été créée, panneau \
-             « En attente d'activation » de la page du workflow, ou Automatisations → Quick Execs \
+             « En attente d'activation » de la page du workflow, ou Automatisation → Actions rapides CLI \
              → « {name} »). Un agent ne peut pas l'activer."
         ),
     ))
@@ -3364,5 +3369,23 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].phase, "stdin");
         assert!(runtime_refusal(&step).unwrap().contains("(stdin)"));
+    }
+
+    /// A waiting line is named by the current term, and so is the section
+    /// where a human activates it.
+    #[test]
+    fn a_waiting_cli_quick_action_is_named_by_its_current_term() {
+        let (_, message) =
+            quick_exec_approval_needed("Compter", "wc", &args(&["-l", "/etc/hosts"]), false, true)
+                .expect("an agent's line waits for a human");
+        assert!(
+            message.starts_with("Action rapide CLI « Compter » en attente d'activation"),
+            "{message}"
+        );
+        assert!(
+            message.contains("Automatisation → Actions rapides CLI → « Compter »"),
+            "{message}"
+        );
+        assert!(!message.contains("Quick Exec"), "{message}");
     }
 }

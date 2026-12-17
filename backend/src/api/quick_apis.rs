@@ -381,7 +381,7 @@ pub async fn import_qa(
 
     if envelope.kind != QA_EXPORT_KIND {
         return Json(ApiResponse::err(format!(
-            "Type incorrect : attendu `{}`, reçu `{}`. Vérifiez que vous importez bien un Quick API exporté depuis Kronn.",
+            "Type incorrect : attendu `{}`, reçu `{}`. Vérifiez que vous importez bien une action rapide API exportée depuis Kronn.",
             QA_EXPORT_KIND, envelope.kind
         )));
     }
@@ -395,12 +395,12 @@ pub async fn import_qa(
     let mut qa = envelope.quick_api;
     if qa.name.trim().is_empty() {
         return Json(ApiResponse::err(
-            "Le Quick API importé n'a pas de nom — fichier corrompu ?",
+            "L'action rapide API importée n'a pas de nom — fichier corrompu ?",
         ));
     }
     if qa.api_endpoint_path.trim().is_empty() {
         return Json(ApiResponse::err(
-            "Le Quick API importé n'a pas d'endpoint — fichier corrompu ?",
+            "L'action rapide API importée n'a pas d'endpoint — fichier corrompu ?",
         ));
     }
 
