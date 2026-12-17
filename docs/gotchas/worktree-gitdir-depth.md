@@ -8,32 +8,49 @@ a git worktree to **relative** paths, the only form portable between the contain
 ## Git before 2.48 reads only the forward reference relative (KT-2449)
 
 Git reads a relative back-reference (`<repo>/.git/worktrees/<name>/gitdir`) from 2.48
-on. An older git (Debian 13 and Kronn's Docker image: 2.47; Ubuntu 24.04: 2.43) takes it
-for a missing checkout: `git worktree list` shows a garbage path (`prunable` once
-unlocked), and `git worktree lock`, `unlock` and `remove` find no worktree at its path.
-The relative forward `.git` file is read by every git.
+on. An older git (Debian 13's own: 2.47; Ubuntu 24.04: 2.43) takes it for a missing
+checkout: `git worktree list` shows a garbage path (`prunable` once unlocked), and
+`git worktree lock`, `unlock` and `remove` find no worktree at its path. The relative
+forward `.git` file is read by every git.
 
 So the back-reference is written relative only when the git Kronn runs is 2.48 or later
-(`crate::core::cmd::reads_relative_worktree_links`, asked once per process); otherwise
-git's own absolute path stays. The forward reference is always relative. Kronn does not
-use `git worktree add --relative-paths`: it sets `extensions.relativeWorktrees` in the
-user's repository, and every git before 2.48 then refuses the whole repository.
+(`crate::core::cmd::reads_relative_worktree_links`); otherwise, or when `git --version`
+gives no release, git's own absolute path stays. The forward reference is always
+relative. Kronn does not use `git worktree add --relative-paths`: it sets
+`extensions.relativeWorktrees` in the user's repository, and every git before 2.48 then
+refuses the whole repository.
 
 The boot sweep (`sweep_kronn_registrations`) makes the relative back-reference an
-earlier Kronn wrote absolute again for such a git, through
-`lane_git::make_back_reference_absolute`, before it locks or unlocks anything. It writes
-the file itself, rooted and never through a link: `git worktree repair` would also
-rewrite the `.git` file of every other worktree, a file an agent may have turned into a
-link.
+earlier Kronn wrote absolute again for a git known to be older, through
+`lane_git::make_back_reference_absolute`, before it locks or unlocks anything; a
+registration it cannot rewrite is reported and left alone. The rewrite only spells the
+same path absolute: the relative text must name the checkout it is given, that checkout
+is reached through no link, the file is read and written below the repository's git
+directory through no link, and only if it still holds what was read (a host
+`git worktree move` or `remove` meanwhile wins). `git worktree repair` is not used: it
+would also rewrite the `.git` file of every other worktree, a file an agent may have
+turned into a link.
+
+### Which git gets which form
+
+- **Docker image**: git comes from trixie-backports (2.53; trixie itself ships 2.47), so
+  the container keeps the relative back-reference. A worktree made in the container is
+  listed, unlocked and removed by the host's git at its host path, and the container's
+  git reads one the host made.
+- **Native install with git 2.48 or later**: relative, as in Docker.
+- **Native install with an older git** (Ubuntu 24.04: 2.43): git's absolute path. It
+  works for that machine; the boot sweep turns any relative one an earlier Kronn wrote
+  absolute.
 
 Limits:
 
-- In Docker with git 2.47 the back-reference names the container path, so the host's
-  `git worktree list` shows that path (Kronn's lock keeps it from being pruned) and the
-  host cannot `git worktree remove` it by its own path. Git inside the worktree works
-  from both views.
-- A back-reference written absolute by an older git stays absolute after a git upgrade:
-  it still works in the view that wrote it.
+- A host git older than 2.48 next to the Docker backend cannot read the relative
+  back-reference the container writes: its `git worktree list` shows the worktree
+  `prunable`, and only Kronn's lock keeps its own `git worktree prune` from dropping it.
+  Upgrade the host's git, or let Kronn remove its worktrees.
+- An absolute back-reference stays absolute after a git upgrade: it still works in the
+  view that wrote it. One a native Kronn with an old git wrote is not read from a
+  container that sees the repository at another path.
 
 ## The two defects KT-331 fixed
 
