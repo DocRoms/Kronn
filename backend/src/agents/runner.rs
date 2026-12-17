@@ -7275,6 +7275,10 @@ pub async fn ensure_kiro_cli_available() -> Result<(), String> {
     if super::find_binary("kiro-cli").is_some() {
         return Ok(());
     }
+    // A test never runs the network installer on the developer's machine.
+    if crate::core::cmd::real_agents_forbidden() {
+        return Err("kiro-cli is not on PATH, and a test never runs its installer".into());
+    }
 
     tracing::info!("kiro-cli not found, installing Linux kiro-cli...");
     let output = crate::core::cmd::tool_cmd("sh")
