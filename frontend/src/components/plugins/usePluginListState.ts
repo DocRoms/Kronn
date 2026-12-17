@@ -296,6 +296,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
         await mcpsApi.updateConfig(configId, { preferred_interface: preferredInterface });
         await refetchMcps();
       } catch (e) {
+        if (isStrongDeclined(e)) return;
         console.warn('Failed to set preferred plugin interface:', e);
         toast(t('common.actionFailed', userError(e)), 'error');
       }
@@ -309,6 +310,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       setEditingLabelId(null);
       refetchMcps();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       console.warn('Failed to save label:', e);
       toast(t('common.actionFailed', userError(e)), 'error');
     }
@@ -325,22 +327,27 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       toast(t('mcp.deleteConfigSuccess', label), 'success');
       return true;
     } catch (e) {
+      // KT-2332: a declined code deletes nothing and reports nothing; the sheet stays open.
+      if (isStrongDeclined(e)) return false;
       console.warn('Failed to delete MCP config:', e);
       toast(t('mcp.deleteConfigError', userError(e)), 'error');
       return false;
     }
   };
 
+  // Each deletion asks its own code: one declined keeps that plugin, the others still count.
   const handleDeleteSelectedMcpConfigs = async (selected: McpConfigDisplay[]) => {
-    try {
-      await Promise.all(selected.map(config => mcpsApi.deleteConfig(config.id)));
-      if (selectedConfigId && selected.some(config => config.id === selectedConfigId)) setSelectedConfigId(null);
+    const results = await Promise.allSettled(selected.map(config => mcpsApi.deleteConfig(config.id)));
+    const deleted = selected.filter((_, index) => results[index].status === 'fulfilled');
+    if (deleted.length > 0) {
+      if (selectedConfigId && deleted.some(config => config.id === selectedConfigId)) setSelectedConfigId(null);
       refetchMcps();
-      toast(tp('collection.deleteSuccess', selected.length), 'success');
-    } catch (cause) {
-      toast(t('collection.deleteError', userError(cause)), 'error');
-      throw cause;
+      toast(tp('collection.deleteSuccess', deleted.length), 'success');
     }
+    const refusals = results.flatMap(result => (result.status === 'rejected' ? [result.reason as unknown] : []));
+    const failure = refusals.find(reason => !isStrongDeclined(reason));
+    if (failure !== undefined) toast(t('collection.deleteError', userError(failure)), 'error');
+    if (refusals.length > 0) throw failure ?? refusals[0];
   };
 
   const handleToggleConfigGlobal = async (config: McpConfigDisplay) => {
@@ -442,6 +449,8 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       setEditingEnvId(configId);
       return true;
     } catch (e) {
+      // A declined code opens nothing: the values were not unreadable, only not asked for.
+      if (isStrongDeclined(e)) return false;
       console.warn('Failed to load secrets:', e);
       // Enter edit mode with empty values so the user can re-enter tokens
       const cfg = mcpOverview.configs.find(c => c.id === configId);
@@ -479,6 +488,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       setEditingEnvId(null);
       refetchMcps();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       console.warn('Failed to save secrets:', e);
       toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
     } finally {

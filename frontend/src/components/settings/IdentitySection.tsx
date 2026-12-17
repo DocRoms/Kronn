@@ -153,7 +153,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
           : { tls_terminated_by_proxy: false },
       ));
     } catch (error) {
-      setExposeRefusal(refusalMessage(error));
+      if (!isStrongDeclined(error)) setExposeRefusal(refusalMessage(error));
     } finally {
       setProxyBusy(false);
     }
@@ -167,7 +167,9 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
     } catch { /* Web mode or restart unavailable. */ }
   };
 
+  // A declined code is a choice, not a failure: nothing to report (KT-2332).
   const reportSaveError = (error: unknown) => {
+    if (isStrongDeclined(error)) return;
     toast(t('common.actionFailed', userError(error)), 'error');
   };
 
@@ -400,7 +402,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                   } catch (error) {
                     // The backend says what is needed (TLS or a declared proxy): show it
                     // where the toggle is, not in a toast that vanishes.
-                    setExposeRefusal(refusalMessage(error));
+                    if (!isStrongDeclined(error)) setExposeRefusal(refusalMessage(error));
                   }
                 }}
               >
@@ -621,9 +623,15 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                       return (
                         <button
                           key={index}
-                          onClick={() => {
+                          onClick={async () => {
                             if (isActive) return;
-                            configApi.setServerConfig({ domain: detected.ip }).catch(reportSaveError);
+                            // Chosen once saved: a declined code or a refusal keeps the address.
+                            try {
+                              await configApi.setServerConfig({ domain: detected.ip });
+                            } catch (error) {
+                              reportSaveError(error);
+                              return;
+                            }
                             setServerDomain(detected.ip);
                             contactsApi.networkInfo().then(setNetworkInfo).catch(() => {});
                             toast(t('contacts.ipSelected'), 'success');

@@ -545,9 +545,9 @@ export function AgentsSection({
     try {
       await configApi.setServerConfig({ default_model_tier: tier });
       toast(t('config.saved'), 'success');
-    } catch {
+    } catch (error) {
       setDefaultTier(previous);
-      toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
     }
   };
 
@@ -557,9 +557,9 @@ export function AgentsSection({
     try {
       await configApi.setServerConfig({ default_summary_strategy: strategy });
       toast(t('config.saved'), 'success');
-    } catch {
+    } catch (error) {
       setDefaultSummaryStrategy(previous);
-      toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
     }
   };
 
@@ -569,9 +569,9 @@ export function AgentsSection({
     try {
       await configApi.setServerConfig({ agent_handoffs_enabled: enabled });
       toast(t('config.saved'), 'success');
-    } catch {
+    } catch (error) {
       setAgentHandoffsEnabled(previous);
-      toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
     }
   };
 
@@ -587,10 +587,10 @@ export function AgentsSection({
         ...(!unlimited ? { agent_handoff_paid_limit: value } : {}),
       });
       toast(t('config.saved'), 'success');
-    } catch {
+    } catch (error) {
       setAgentHandoffPaidLimit(previousLimit);
       setAgentHandoffPaidUnlimited(previousUnlimited);
-      toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
     }
   };
 
@@ -603,9 +603,9 @@ export function AgentsSection({
     try {
       await configApi.setServerConfig({ agent_handoff_blocked_agents: next });
       toast(t('config.saved'), 'success');
-    } catch {
+    } catch (error) {
       setAgentHandoffBlockedAgents(previous);
-      toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
     }
   };
 
@@ -1350,8 +1350,8 @@ export function AgentsSection({
                         if (still?.installed && still?.enabled) {
                           toast(t('config.uninstallFailed'), 'error');
                         }
-                      } catch {
-                        toast(t('config.uninstallFailed'), 'error');
+                      } catch (error) {
+                        if (!isStrongDeclined(error)) toast(t('config.uninstallFailed'), 'error');
                       } finally {
                         refetchAgents();
                         setInstalling(null);
@@ -1556,7 +1556,7 @@ export function AgentsSection({
                     <IconButton size="sm" variant="danger" label={t('config.deleteKey')}
                       onClick={async () => {
                         if (await confirm({ title: t('config.deleteKeyConfirm').replace('{0}', k.name), confirmLabel: t('config.deleteKey') })) {
-                          try { await configApi.deleteApiKey(k.id); } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); }
+                          try { await configApi.deleteApiKey(k.id); } catch (err) { if (!isStrongDeclined(err)) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); } }
                           refetchTokens();
                         }
                       }}
@@ -1613,7 +1613,7 @@ export function AgentsSection({
                                 toast(t('config.syncTokensNone'), 'info');
                               }
                             }
-                          } catch (e) { toast(String(e) || t('config.saveError'), 'error'); }
+                          } catch (e) { if (!isStrongDeclined(e)) toast(String(e) || t('config.saveError'), 'error'); }
                         }} />
                     )}
                     <IconButton size="sm" variant="neutral" onClick={() => setAddingKeyFor(null)} label={t('common.cancel')} icon={<X size={10} />} />

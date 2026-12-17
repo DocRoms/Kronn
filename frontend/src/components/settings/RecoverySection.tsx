@@ -21,6 +21,7 @@ import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 import { usePlural } from './usePlural';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface RecoverySectionProps {
   toast: ToastFn;
@@ -81,6 +82,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
       dropNotice('key:beside-data');
       toast(t('settings.recovery.saved'), 'success');
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       // The answer can be lost after the backend stored the phrase: say what
       // is true now, not only that the call failed.
       const now = await configApi.getRecoveryStatus().catch(() => null);
@@ -125,6 +127,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
       setCurrent('');
       toast(t('settings.recovery.saved'), 'success');
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       toast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
       setSaving(false);
@@ -142,6 +145,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
       toast(t('settings.recovery.setAsideDeleted', name), 'success');
       setStatus(await configApi.getRecoveryStatus());
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       toast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
       setDeleting(null);

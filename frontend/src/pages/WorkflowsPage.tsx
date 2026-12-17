@@ -151,6 +151,7 @@ import './WorkflowsPage.css';
 import { LoadingState } from '../components/LoadingState';
 import { safeSetItem } from '../lib/safeStorage';
 import { DEFAULT_SKILL_ICON, skillIcon } from '../lib/skillIcon';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 function externalConnectionSwitchTarget(
   connection: ExternalApiConnectionView,
@@ -461,7 +462,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       }
       toastProp?.(tp('wf.autoDisabled.approvedToast', lines.length), 'success');
     } catch (e) {
-      toastProp?.(userError(e), 'error');
+      if (!isStrongDeclined(e)) toastProp?.(userError(e), 'error');
     }
     refetch();
   };
@@ -1382,7 +1383,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
             await workflowsApi.update(imported.id, { name: wanted });
             name = wanted;
           } catch (e) {
-            if (toastProp) toastProp(userError(e), 'error');
+            if (toastProp && !isStrongDeclined(e)) toastProp(userError(e), 'error');
           }
         }
         if (toastProp) toastProp(t(updated ? 'imp.workflowUpdated' : 'imp.workflowDone').replace('{name}', name), 'success');
@@ -1418,7 +1419,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       }
       setImporting(null);
     } catch (e) {
-      if (toastProp) toastProp(userError(e), 'error');
+      if (toastProp && !isStrongDeclined(e)) toastProp(userError(e), 'error');
     } finally {
       setImportingSubmit(false);
     }
@@ -1503,7 +1504,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       void refetch();
       toastProp?.(t('wf.unsafeApplied', issue.step_name), 'success');
     } catch (error) {
-      toastProp?.(userError(error), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(userError(error), 'error');
     }
   };
 
@@ -1533,7 +1534,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       void refetch();
       toastProp?.(t('wf.unsafeApproved', issue.step_name), 'success');
     } catch (error) {
-      toastProp?.(userError(error), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(userError(error), 'error');
     }
   };
 
@@ -1566,7 +1567,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         'success',
       );
     } catch (error) {
-      toastProp?.(userError(error), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(userError(error), 'error');
       throw error;
     }
   };
@@ -1586,7 +1587,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       void refetch();
       toastProp?.(t('decisionPicker.changed', step.name, choice.model ?? t('decisionPicker.defaultShort')), 'success');
     } catch (error) {
-      toastProp?.(userError(error), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(userError(error), 'error');
       throw error;
     }
   };
@@ -1613,7 +1614,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       void refetch();
     } catch (error) {
       setDetailWorkflow(withStep(step));
-      toastProp?.(t('wf.shadow.rows.saveFailed', userError(error)), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(t('wf.shadow.rows.saveFailed', userError(error)), 'error');
     }
   };
 
@@ -3530,7 +3531,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
               await requireIsolationAndEnable(id);
               if (toastProp) toastProp(tp('wf.autoDisabled.reenabled', 1), 'success');
             } catch (e) {
-              if (toastProp) toastProp(localizedRefusal(e, t, tp, locale), 'error');
+              if (toastProp && !isStrongDeclined(e)) toastProp(localizedRefusal(e, t, tp, locale), 'error');
             }
             refetch();
           }}
@@ -3837,7 +3838,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                     openDetail(detailWorkflow.id);
                     refetch();
                   } catch (e) {
-                    if (toastProp) toastProp(String(e), 'error');
+                    if (toastProp && !isStrongDeclined(e)) toastProp(String(e), 'error');
                   }
                 }}
                 onGateDecided={() => { setLiveRun(null); refetchWorkflowList(); }}

@@ -14,6 +14,7 @@ import type {
   PromptVariable,
   QuickExec,
 } from '../../types/generated';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface QuickExecFormProps {
   editExec?: QuickExec;
@@ -179,6 +180,7 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
         } : undefined,
       });
     } catch (error) {
+      if (isStrongDeclined(error)) return;
       setSaveError(userError(error));
       // The server's code for a save computed from a stale read: reload.
       if (error instanceof ApiRequestError && error.code === QE_CHANGED_MEANWHILE_CODE) onStale?.();

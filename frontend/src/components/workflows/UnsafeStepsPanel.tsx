@@ -18,6 +18,7 @@ import { localizedRefusal } from '../../lib/userError';
 import { useConfirm } from '../ui/useConfirm';
 import '../QuickExecActivation.css';
 import type { DisabledSubWorkflow, QuickExec, UnsafeExecStep, Workflow, WorkflowBlocker, WorkflowReadiness } from '../../types/generated';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface UnsafeStepsPanelProps {
   workflow: Workflow;
@@ -132,7 +133,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
       setReload(value => value + 1);
       onActivated?.();
     } catch (error) {
-      setApproveError(error instanceof Error ? error.message : String(error));
+      if (!isStrongDeclined(error)) setApproveError(error instanceof Error ? error.message : String(error));
       setReload(value => value + 1);
     } finally {
       setApplying(null);
@@ -150,7 +151,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
       });
       onActivated?.();
     } catch (error) {
-      setApproveError(localizedRefusal(error, t, tp, locale));
+      if (!isStrongDeclined(error)) setApproveError(localizedRefusal(error, t, tp, locale));
     } finally {
       setApplying(null);
       setReload(value => value + 1);
@@ -172,7 +173,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
       await workflowsApi.reenable([child.id]);
       onActivated?.();
     } catch (error) {
-      setApproveError(localizedRefusal(error, t, tp, locale));
+      if (!isStrongDeclined(error)) setApproveError(localizedRefusal(error, t, tp, locale));
     } finally {
       setApplying(null);
       setReload(value => value + 1);

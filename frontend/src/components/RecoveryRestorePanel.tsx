@@ -10,6 +10,7 @@ import type { ToastFn } from '../hooks/useToast';
 import { KeyRound } from 'lucide-react';
 import { Button } from './ui/Button';
 import { usePlural } from './settings/usePlural';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 interface RecoveryRestorePanelProps {
   toast: ToastFn;
@@ -71,7 +72,7 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
     } catch (e) {
       // Backend messages are precise here (wrong passphrase / wrong instance /
       // no recovery data) — surface them verbatim.
-      toast(e instanceof Error ? e.message : String(e), 'error');
+      if (!isStrongDeclined(e)) toast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
       setBusy(false);
     }

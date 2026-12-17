@@ -16,6 +16,7 @@ import type { PromptVariable, QuickExec, QuickExecBinaryBlock } from '../types/g
 import { QuickExecBlockNote } from './QuickExecBlockNote';
 import { ThreadCard } from './ui/ThreadCard';
 import './QuickExecActivation.css';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 /** Activates the execution read, then reports it. */
 async function activate(exec: QuickExec): Promise<void> {
@@ -294,6 +295,10 @@ export function ActivateAllQuickExecs({ items: listed, onActivated, onRefresh, d
         items.map(item => ({ id: item.id, execution: activationRequest(item.exec) })),
       );
     } catch (cause) {
+      if (isStrongDeclined(cause)) {
+        setRunning(false);
+        return;
+      }
       // KT-2212 — the line is named as the human saw it: the server gives its
       // id apart (`error_subject`), never its stored name, which an agent may
       // have changed since.
@@ -443,6 +448,7 @@ export function PendingActivationNotice({ items, steps = [], onActivated, onRefr
       await quickExecsApi.activate(item.id, activationRequest(item.exec));
       onActivated?.();
     } catch (cause) {
+      if (isStrongDeclined(cause)) return;
       setError(cause instanceof Error ? cause.message : String(cause));
       onRefresh?.();
     } finally {

@@ -78,6 +78,7 @@ import {
   Reply, Eye, EyeOff, Wrench, Paperclip, FileText, ArrowUpRight, Info, GitBranch, ClipboardList, KeyRound,
 } from 'lucide-react';
 import { ThreadCard } from './ui/ThreadCard';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 // Hoisted regexes (avoid creating new RegExp objects per message per render)
 /** Tooltip for the session-continuity marker: what happened, and why when known. */
@@ -728,7 +729,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       setRevealedExecutionVariables(current => ({ ...current, [name]: value }));
       revealTimers.current[name] = setTimeout(() => remaskExecutionVariable(name), 30_000);
     } catch (error) {
-      setExecutionVariableError(error instanceof Error ? error.message : String(error));
+      if (!isStrongDeclined(error)) setExecutionVariableError(error instanceof Error ? error.message : String(error));
     } finally {
       setRevealingExecutionVariable(null);
     }

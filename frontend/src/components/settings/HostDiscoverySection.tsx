@@ -21,6 +21,7 @@ import { CheckCircle2, Cpu, Eye, RefreshCw, AlertTriangle, FileText, Plus, X } f
 import { mergedScopeSentence } from '../plugins/mcpPageHelpers';
 import { shownEnvKey } from '../plugins/pluginHealth';
 import '../../pages/SettingsPage.css';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -146,7 +147,7 @@ export function HostDiscoverySection({ t }: HostDiscoverySectionProps) {
       setEntries(data);
       setLoadedAt(new Date());
     } catch (e: unknown) {
-      setAdoptError(localizedRefusal(e, t));
+      if (!isStrongDeclined(e)) setAdoptError(localizedRefusal(e, t));
     } finally {
       setAdopting(false);
     }

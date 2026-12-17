@@ -73,6 +73,7 @@ import { useConfirm } from '../ui/useConfirm';
 import { WatchTriggerEditor, TimezoneField } from './WatchTriggerEditor';
 import { watchDraftFrom, buildWatchTrigger, buildCronTrigger } from '../../lib/watchTrigger';
 import '../../pages/WorkflowsPage.css';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 type CronUnit = 'minutes' | 'hours' | 'days' | 'weeks' | 'months';
 // French agrees « tous / toutes les » with the unit: one key per unit.
@@ -1592,6 +1593,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
       }
       onDone(savedId);
     } catch (e) {
+      // A declined code saved nothing: the wizard stays as it is, with no error.
+      if (isStrongDeclined(e)) return;
       console.warn('Workflow action failed:', e);
       // A save refusal is worded for the person: shown whole (a wrapper refusal
       // names « the timeout field », which userError reads as a network timeout).

@@ -11,6 +11,7 @@ import { ConnectionImportFollowUps, ConnectionImportRows } from './ConnectionImp
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
 import type { ArtifactImportChoice, ArtifactImportEntry, ArtifactImportPreview, ArtifactImportRequest, ArtifactImportResult, ConnectionImportNote, LivePage, Project, RepositoryBundleOrigin, SkillImportChoice } from '../types/generated';
 import './ArtifactImportDialog.css';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 const MAX_BYTES = 64 * 1024 * 1024;
 // Version 2 adds bundled custom skills and workflow refs; 1 still imports.
@@ -164,7 +165,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         setFollowUps(left);
         setPartial(result);
       } else onImported(result.artifact);
-    } catch (cause) { setError(userError(cause)); setDirty(true); }
+    } catch (cause) { if (!isStrongDeclined(cause)) { setError(userError(cause)); setDirty(true); } }
     finally { inFlight.current = false; setBusy(false); }
   };
 

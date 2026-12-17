@@ -5,6 +5,7 @@ import { COMMON_TIMEZONES } from '../../lib/watchTrigger';
 import type { ToastFn } from '../../hooks/useToast';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { IconButton } from '../ui/IconButton';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface Props {
   toast: ToastFn;
@@ -45,7 +46,7 @@ export function TimezoneSetting({ toast, t }: Props) {
       setEffective(zone || detected);
       toast(t('config.timezoneSaved'), 'success');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (!isStrongDeclined(e)) setError(e instanceof Error ? e.message : String(e));
     }
   });
 

@@ -5,6 +5,7 @@ import { projects as projectsApi } from '../lib/api';
 import { userError } from '../lib/userError';
 import { useFormatBytes } from '../hooks/useFormatBytes';
 import type { LaneSeedCandidate, LaneSeedSecretFinding, ProjectLaneSeeds } from '../types/generated';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 interface Props {
   projectId: string;
@@ -54,7 +55,7 @@ export function ProjectLaneSeedsSetting({ projectId, t }: Props) {
         setDraft('');
       }
     } catch (e) {
-      setError(userError(e));
+      if (!isStrongDeclined(e)) setError(userError(e));
     } finally {
       setSaving(false);
     }

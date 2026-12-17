@@ -2145,6 +2145,69 @@ describe('McpPage', () => {
     expect(mcpsApi.deleteConfig).toHaveBeenCalledWith('c1');
   });
 
+  // KT-2332 — closing the code dialog of a Delete is a choice, not a failure.
+  it('a declined code on Delete deletes nothing and shows no error', async () => {
+    const servers = [makeServer('mcp-redis', 'Redis')];
+    const configs = [makeConfig('c1', 'mcp-redis', 'Redis')];
+    const overview: McpOverview = { servers, configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] };
+    vi.mocked(mcpsApi.deleteConfig).mockRejectedValueOnce(declined());
+
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    openPlugin('Redis');
+    fireEvent.click(screen.getByTestId('mcp-detail-menu'));
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Supprimer cette config' })); });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Supprimer définitivement' }));
+      await Promise.resolve();
+    });
+
+    expect(mcpsApi.deleteConfig).toHaveBeenCalledWith('c1');
+    expect(screen.queryByText(/Suppression échouée/)).toBeNull();
+    expect(screen.queryByText(/strong confirmation|X-Kronn-Confirm/)).toBeNull();
+    expect(screen.getByTestId('mcp-plugin-detail')).toBeInTheDocument();
+  });
+
+  it('a declined code in a bulk delete keeps that plugin and reports only the deleted one', async () => {
+    const configs = [
+      makeConfig('c1', 'github', 'GitHub', { label: 'GitHub Main' }),
+      makeConfig('c2', 'slack', 'Slack', { label: 'Slack Main' }),
+    ];
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub'), makeServer('slack', 'Slack')],
+      configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+    };
+    const refetch = vi.fn();
+    vi.mocked(mcpsApi.deleteConfig).mockReset();
+    vi.mocked(mcpsApi.deleteConfig).mockImplementation(id => (id === 'c1' ? Promise.resolve() : Promise.reject(declined())));
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={refetch} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer la sélection' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Supprimer 2 plugins ?' });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer 2 plugins' })); });
+
+    expect(mcpsApi.deleteConfig).toHaveBeenCalledTimes(2);
+    expect(refetch).toHaveBeenCalled();
+    expect(screen.queryByText(/Action impossible/)).toBeNull();
+    expect(screen.queryByText(/strong confirmation|X-Kronn-Confirm/)).toBeNull();
+    vi.mocked(mcpsApi.deleteConfig).mockReset();
+  });
+
+  it('a declined code on « Modifier les clés » opens nothing and claims no unreadable value', async () => {
+    vi.mocked(mcpsApi.revealSecrets).mockRejectedValueOnce(declined());
+    const configs = [makeConfig('c1', 'gitlab', 'GitLab', { env_keys: ['GITLAB_TOKEN'] })];
+    const overview: McpOverview = { servers: [makeServer('gitlab', 'GitLab')], configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] };
+    const { container } = wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    openPlugin('GitLab');
+    await act(async () => { fireEvent.click(container.querySelector('button[aria-label="Modifier les clés"]') as HTMLElement); });
+
+    expect(screen.queryByText(/n’ont pas pu être déchiffrées/)).toBeNull();
+    expect(container.querySelector('button[aria-label="Modifier les clés"]')).not.toBeNull();
+  });
+
   it('opens a plugin as a centre detail: h1, Test in the header, no cross, Escape back to the overview', () => {
     const servers = [makeServer('mcp-redis', 'Redis')];
     const configs = [makeConfig('c1', 'mcp-redis', 'Redis')];

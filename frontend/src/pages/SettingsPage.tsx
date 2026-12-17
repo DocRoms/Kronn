@@ -238,6 +238,8 @@ export function SettingsPage({
   // console.warn-only, so a failed save/delete looked like a success (the
   // silent-error UX audit, 2026-07). Log for diagnostics + visible toast.
   const toastActionFailed = useCallback((err: unknown) => {
+    // A declined code is a choice, not a failure (KT-2332).
+    if (isStrongDeclined(err)) return;
     console.warn('Settings action failed:', err);
     toast(t('common.actionFailed', userError(err)), 'error');
   }, [toast, t]);
@@ -1306,7 +1308,7 @@ export function SettingsPage({
                 try {
                   await configApi.setServerConfig({ domain: serverDomain });
                   toast(t('config.domainSaved'), 'success');
-                } catch { toast(t('config.domainError'), 'error'); }
+                } catch (error) { if (!isStrongDeclined(error)) toast(t('config.domainError'), 'error'); }
               }} />
             </div>
             <div className="set-hint-xs">

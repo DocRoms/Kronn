@@ -74,6 +74,7 @@ import { DocStateSummary } from './DocStateSummary';
 import { docStateNeedsAttention, type DocStateCounts } from './docState';
 import { PAGE_PATHS, PROJECT_VIEWS, discussionPath, pluginsPath, projectPath, type ProjectLocation, type ProjectView } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 type ProjectDetailView = ProjectView;
 
@@ -791,7 +792,13 @@ export function ProjectCard({
   const closeDeleteDialog = () => { setDeleteConfirmId(null); setDeleteConfirmInput(''); };
 
   const handleDeleteProject = async (id: string, hard: boolean) => {
-    await projectsApi.delete(id, hard);
+    try {
+      await projectsApi.delete(id, hard);
+    } catch (e) {
+      // A declined code deletes nothing: the dialog stays open, with no error.
+      if (!isStrongDeclined(e)) toast(t('collection.deleteError', userError(e)), 'error');
+      return;
+    }
     setDeleteConfirmId(null);
     setDeleteConfirmInput('');
     onRefetch();

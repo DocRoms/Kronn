@@ -5644,7 +5644,7 @@ export function DiscussionsPage({
                           reloadDiscussion(activeDiscussion.id);
                           refetchDiscussions();
                         } catch (error) {
-                          toast(t('disc.shareFailed', userError(error)), 'error');
+                          if (!isStrongDeclined(error)) toast(t('disc.shareFailed', userError(error)), 'error');
                         }
                       }}
                       // KT-2371 — only a room's host takes a member's access back.
@@ -5659,7 +5659,7 @@ export function DiscussionsPage({
                           reloadDiscussion(activeDiscussion.id);
                           refetchDiscussions();
                         } catch (error) {
-                          toast(t('disc.shareFailed', userError(error)), 'error');
+                          if (!isStrongDeclined(error)) toast(t('disc.shareFailed', userError(error)), 'error');
                         }
                       }}
                       toast={toast}

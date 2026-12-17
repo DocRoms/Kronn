@@ -5,6 +5,7 @@
 // then repeats the very same request with the grant in `X-Kronn-Grant`. A
 // second protected action asks again.
 import { ApiRequestError } from './apiRequestError';
+import { getUILocale, t } from './i18n';
 import { describeStrongAction, type StrongAction } from './strongActions';
 
 export const STRONG_CONFIRMATION_REQUIRED = 'strong_confirmation_required';
@@ -28,10 +29,11 @@ export interface StrongPrompt {
 }
 
 /** The owner closed the dialog: the action is simply not done, nothing to report
- *  (KT-2332). Keeps the refusal's code, so older checks still see it. */
+ *  (KT-2332). Keeps the refusal's code, so older checks still see it; its message
+ *  is in the interface's language, so a screen that shows it anyway shows no server English. */
 export class StrongConfirmDeclined extends ApiRequestError {
   constructor(refused: ApiRequestError) {
-    super(refused.message, refused.code, refused.body);
+    super(t(getUILocale(), 'strongConfirm.declined'), refused.code, refused.body);
     this.name = 'StrongConfirmDeclined';
   }
 }

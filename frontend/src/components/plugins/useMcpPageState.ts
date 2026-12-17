@@ -264,6 +264,12 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
               try {
                 await mcpsApi.updateConfig(editingCustomConfigId, { env: newEnv });
               } catch (envErr) {
+                // A declined code keeps the stored values; the spec is saved and the form stays open.
+                if (isStrongDeclined(envErr)) {
+                  toast(t('mcp.custom.valuesKept', savedName), 'info');
+                  refetchMcps();
+                  return;
+                }
                 console.warn('Spec saved but env PATCH failed:', envErr);
                 toast(t('mcp.custom.specSavedEnvFailed', userError(envErr)), 'error');
                 resetAddMcp();
@@ -391,6 +397,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
           display.merged_into_existing ? 'warning' : 'success',
         );
       } catch (e) {
+        if (isStrongDeclined(e)) return;
         console.warn('Failed to add Custom API:', e);
         toast(t('mcp.custom.error', userError(e)), 'error');
       }
@@ -425,6 +432,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
       // request (freshly created, or the pre-existing one it merged
       // into) instead of leaving the operator back at an empty grid.
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       console.warn('Failed to add MCP config:', e);
       toast(t('mcp.custom.error', localizedRefusal(e, t)), 'error');
     }

@@ -17,6 +17,7 @@ import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface DiskSectionProps {
   toast: ToastFn;
@@ -134,6 +135,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
       toast(t('settings.disk.policySaved'), 'success');
       await load();
     } catch (cause) {
+      if (isStrongDeclined(cause)) return;
       toast(cause instanceof Error ? cause.message : String(cause), 'error');
     }
   };

@@ -57,6 +57,7 @@ import { StatusBadge } from '../ui/StatusBadge';
 import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 import { useT } from '../../lib/I18nContext';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface ExternalApiSectionProps {
   revealConnection?: { id: string } | null;
@@ -912,6 +913,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
       cancel();
       await load();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       toast(t('common.actionFailed', userError(e)), 'error');
     } finally {
       setSubmitting(false);
@@ -925,6 +927,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
       await externalApi.remove(c.id);
       await load();
     } catch (e) {
+      if (isStrongDeclined(e)) return;
       toast(t('common.actionFailed', userError(e)), 'error');
     }
   };
@@ -949,7 +952,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
       onModelTiersChanged?.();
       window.dispatchEvent(new Event('kronn:connections-changed'));
     } catch (error) {
-      toast(t('common.actionFailed', userError(error)), 'error');
+      if (!isStrongDeclined(error)) toast(t('common.actionFailed', userError(error)), 'error');
     } finally {
       savingModelRef.current = false;
       setSavingModel(null);

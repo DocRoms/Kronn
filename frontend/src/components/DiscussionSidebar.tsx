@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { ASSISTANT_CONVERSATIONS_CHANGED } from './assistantConversation';
 import type { AgentIdentityModel } from './ui/agentIdentityKinds';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 export interface DiscussionSidebarProps {
   discussions: Discussion[];
@@ -437,6 +438,8 @@ export function DiscussionSidebar({
       setAddContactCode('');
       setShowAddContact(false);
     } catch (error) {
+      // A declined code added nothing: the typed code stays, nothing to report (KT-2332).
+      if (isStrongDeclined(error)) return;
       // KT-2370 — a known refusal is worded here, with what to do; any other
       // keeps the backend's words after a localized lead.
       toast(isLocalizedRefusal(error)
@@ -454,6 +457,7 @@ export function DiscussionSidebar({
       const code = await onContactRepair(contactId);
       setRepairCodes(prev => ({ ...prev, [contactId]: code }));
     } catch (error) {
+      if (isStrongDeclined(error)) return;
       const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
       toast(`${t('contacts.repairError')}${reason}`, 'error');
     }

@@ -6,6 +6,8 @@ import { waitFor } from '@testing-library/react';
 import { config, discussions } from '../api';
 import { exportAndDownload } from '../exportDownload';
 import { currentStrongPrompt, isStrongDeclined, StrongConfirmDeclined } from '../strongConfirm';
+import { getUILocale, loadLocale, setUILocale } from '../i18n';
+import { localizedRefusal, userError } from '../userError';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -71,5 +73,29 @@ describe('a download whose code dialog is closed', () => {
     currentStrongPrompt()!.answer(null);
     await done;
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+// KT-2332 — a screen that shows a declined call anyway shows no server English.
+describe('a declined call worded anyway', () => {
+  it('reads in the interface language, never the refusal the server sent', async () => {
+    const before = getUILocale();
+    await loadLocale('en');
+    setUILocale('en');
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => asked()));
+      const pending = config.setRecovery('a passphrase long enough');
+      await waitFor(() => expect(currentStrongPrompt()).not.toBeNull());
+      currentStrongPrompt()!.answer(null);
+      const declined = await pending.catch((error: unknown) => error);
+
+      expect(isStrongDeclined(declined)).toBe(true);
+      expect((declined as Error).message).toBe('Cancelled: nothing was changed.');
+      expect(userError(declined)).toBe('Cancelled: nothing was changed.');
+      expect(localizedRefusal(declined, key => key)).toBe('Cancelled: nothing was changed.');
+      expect((declined as StrongConfirmDeclined).code).toBe('strong_confirmation_required');
+    } finally {
+      setUILocale(before);
+    }
   });
 });

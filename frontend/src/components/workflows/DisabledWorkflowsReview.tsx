@@ -8,6 +8,7 @@ import { openInApp } from '../../lib/live-page-navigation';
 import { automationPath, workflowPath } from '../../lib/routes';
 import type { AutoDisabledWorkflow } from '../../types/generated';
 import { AutoDisabledReview } from './AutoDisabledReview';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface Props {
   /** The workflows this place runs; those Kronn disabled on its own are reviewed here. */
@@ -77,7 +78,7 @@ export function DisabledWorkflowsReview({ workflowIds, banner, onEnabled }: Prop
             await requireIsolationAndEnable(id);
             settle(tp('wf.autoDisabled.reenabled', 1));
           } catch (cause) {
-            setStatus(localizedRefusal(cause, t, tp, locale));
+            if (!isStrongDeclined(cause)) setStatus(localizedRefusal(cause, t, tp, locale));
             setRound(previous => previous + 1);
           }
         }}
@@ -86,7 +87,7 @@ export function DisabledWorkflowsReview({ workflowIds, banner, onEnabled }: Prop
             const outcome = await approveShownLines(lines, ids);
             settle(outcome === 'changed' ? t('wf.autoDisabled.changed') : tp('wf.autoDisabled.approvedToast', lines.length));
           } catch (cause) {
-            setStatus(localizedRefusal(cause, t, tp, locale));
+            if (!isStrongDeclined(cause)) setStatus(localizedRefusal(cause, t, tp, locale));
           }
         }}
       />
