@@ -466,11 +466,11 @@ describe('WorkflowsPage', () => {
     expect(screen.queryByRole('button', { name: 'Importer' })).toBeNull();
 
     const dialog = openAutomationActions();
-    expect(await within(dialog).findByRole('button', { name: 'Nouveau Quick API' })).toBeInTheDocument();
+    expect(await within(dialog).findByRole('button', { name: 'Nouvelle action rapide API' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: "Créer avec l'IA" })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Nouveau workflow' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Nouveau Quick Prompt' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Nouveau Quick Exec' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Nouvelle action rapide CLI' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Importer' })).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -676,7 +676,7 @@ describe('WorkflowsPage', () => {
       const { sidebar } = await showLibrary();
       expect(checkedAutomationGroupBy()).toEqual(['Type']);
       // KT-2326 — the empty Quick APIs keep their section, with their own empty state.
-      expect(groupHeaders(sidebar)).toEqual(['Workflows 2', 'Quick Prompts 2', 'Quick APIs 0', 'Quick Execs (CLI) 1']);
+      expect(groupHeaders(sidebar)).toEqual(['Workflows 2', 'Quick Prompts 2', 'Actions rapides API 0', 'Actions rapides CLI 1']);
       expect(automationSection('kind:workflows').querySelector('.collection-section-icon svg')).not.toBeNull();
       expect(automationSection('kind:quickPrompts').querySelector('.collection-section-icon svg')).not.toBeNull();
       expect(rows(sidebar)).toEqual([
@@ -788,7 +788,7 @@ describe('WorkflowsPage', () => {
       const { sidebar, typeOptions } = await showLibrary();
       expect(automationTypeSelect()).toHaveValue('');
       expect(typeOptions()).toEqual([
-        'Tout (5)', 'Workflows (2)', 'Quick Prompts (2)', 'Quick APIs (0)', 'Quick Execs (CLI) (1)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
+        'Tout (5)', 'Workflows (2)', 'Quick Prompts (2)', 'Actions rapides API (0)', 'Actions rapides CLI (1)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
       ]);
 
       await chooseAutomationType('Quick Prompts (2)');
@@ -813,7 +813,7 @@ describe('WorkflowsPage', () => {
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Alpha flow', 'Ouvrir Gamma prompt']));
       // The type counts now read within the pinned ones only.
       expect(typeOptions()).toEqual([
-        'Tout (2)', 'Workflows (1)', 'Quick Prompts (1)', 'Quick APIs (0)', 'Quick Execs (CLI) (0)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
+        'Tout (2)', 'Workflows (1)', 'Quick Prompts (1)', 'Actions rapides API (0)', 'Actions rapides CLI (0)', 'Skills (0)', 'Profils (0)', 'Directives (0)',
       ]);
 
       // + type: only the pinned workflow is left.
@@ -851,7 +851,7 @@ describe('WorkflowsPage', () => {
       expect(new Set(rows(sidebar))).toEqual(new Set(['Ouvrir Beta flow', 'Ouvrir Gamma prompt', 'Ouvrir Delta exec']));
 
       // + a type with no automation left in that project: the empty list clears it.
-      await chooseAutomationType('Quick APIs (0)');
+      await chooseAutomationType('Actions rapides API (0)');
       expect(rows(sidebar)).toEqual([]);
       fireEvent.click(within(sidebar.querySelector('.ui-empty-state[data-kind="noResult"]') as HTMLElement).getByRole('button', { name: 'Effacer les filtres' }));
       expect(select('Projet')).toHaveValue('');
@@ -1247,7 +1247,7 @@ describe('WorkflowsPage', () => {
 
     await wrap(<WorkflowsPage projects={[]} />);
     const sidebar = screen.getByRole('complementary', { name: 'Automatisation' });
-    expect(within(automationTypeSelect()).getByRole('option', { name: 'Quick Execs (CLI) (1)' })).toBeInTheDocument();
+    expect(within(automationTypeSelect()).getByRole('option', { name: 'Actions rapides CLI (1)' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     await act(async () => {
       fireEvent.click(within(sidebar).getByRole('button', { name: 'Ouvrir CloudWatch errors' }));
@@ -1299,7 +1299,7 @@ describe('WorkflowsPage', () => {
 
     // The group of the open automation folds like any other (KT-921): the
     // automation itself stays open in the main column.
-    const execsGroup = within(firstSidebar).getByRole('button', { name: 'Quick Execs (CLI) 1' });
+    const execsGroup = within(firstSidebar).getByRole('button', { name: 'Actions rapides CLI 1' });
     fireEvent.click(execsGroup);
     expect(execsGroup).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('heading', { name: 'Shared CLI' })).toBeInTheDocument();
@@ -1323,7 +1323,7 @@ describe('WorkflowsPage', () => {
     const restoredSidebar = screen.getByRole('complementary', { name: 'Automatisation' });
     expect(within(restoredSidebar).getByRole('button', { name: 'Workflows 1' }))
       .toHaveAttribute('aria-expanded', 'false');
-    expect(within(restoredSidebar).getByRole('button', { name: 'Quick Execs (CLI) 1' }))
+    expect(within(restoredSidebar).getByRole('button', { name: 'Actions rapides CLI 1' }))
       .toHaveAttribute('aria-expanded', 'false');
     expect(await screen.findByRole('heading', { name: 'Shared CLI' })).toBeInTheDocument();
   });
@@ -2563,7 +2563,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const tokenA = {};
     const page = await wrap(<WorkflowsPage {...props} selection={{ tab: 'quickPrompts', resourceId: null, runId: null }} addressToken={tokenA} />);
 
-    await chooseAutomationType(/Quick APIs/);
+    await chooseAutomationType(/Actions rapides API/);
     await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith({ tab: 'quickApis', resourceId: null, runId: null }, 'change'));
     expect(automationTypeSelect()).toHaveValue('quickApis');
 
@@ -3432,7 +3432,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
         onNavigateDiscussion={onNavigateDiscussion}
       />
     );
-    await chooseAutomationType(/Quick APIs \(0\)/);
+    await chooseAutomationType(/Actions rapides API \(0\)/);
 
     const actionDialog = openAutomationActions();
     expect(within(actionDialog).getByRole('button', { name: 'Importer' })).toHaveAttribute(
@@ -4086,7 +4086,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const { container } = await wrap(
       <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />
     );
-    await chooseAutomationType(/Quick APIs \(3\)/);
+    await chooseAutomationType(/Actions rapides API \(3\)/);
     fireEvent.change(screen.getByLabelText('Trier les Quick APIs'), {
       target: { value: 'endpoint' },
     });

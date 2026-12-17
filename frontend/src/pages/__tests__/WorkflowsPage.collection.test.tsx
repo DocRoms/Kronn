@@ -125,7 +125,7 @@ describe('WorkflowsPage — empty types (KT-2326)', () => {
     await renderPage({ onNavigateMcp });
     fireEvent.click(within(document.querySelector('.collection-shell-titlebar') as HTMLElement).getByRole('button', { name: 'Créer ou importer' }));
     const dialog = screen.getByRole('dialog', { name: 'Créer ou importer' });
-    fireEvent.click(within(dialog).getByRole('button', { name: /Nouveau Quick API/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /Nouvelle action rapide API/ }));
     const viewer = document.querySelector('.automation-viewer') as HTMLElement;
     fireEvent.click(within(viewer).getByRole('button', { name: 'Configurer un plugin →' }));
     expect(onNavigateMcp).toHaveBeenCalledOnce();

@@ -53,10 +53,10 @@ export class WorkflowsPage {
       name: /Nouveau Quick Prompt|New Quick Prompt|Nuevo Quick Prompt/i,
     });
   }
-  /** "Nouveau Quick API" choice; without an API plugin it leads to the plugin set-up. */
+  /** "Nouvelle action rapide API" choice; without an API plugin it leads to the plugin set-up. */
   get newQuickApiButton(): Locator {
     return this.creationDialog.getByRole('button', {
-      name: /Nouveau Quick API|New Quick API|Nueva acción rápida API/i,
+      name: /Nouvelle action rapide API|New API quick action|Nueva acción rápida API/i,
     });
   }
   /** Import choice, always present in the creation dialog. */

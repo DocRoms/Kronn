@@ -139,7 +139,7 @@ async function quickExecRefusal(page: Page, command: string, args: string[]) {
   await page.goto('/workflows/qe');
   await settle(page);
   await page.getByRole('button', { name: /Créer ou importer|Create or import/ }).first().click();
-  await page.getByRole('button', { name: /Nouveau Quick Exec|New Quick Exec/ }).first().click();
+  await page.getByRole('button', { name: /Nouvelle action rapide CLI|New CLI quick action/ }).first().click();
   const form = page.locator('section.qe-form');
   await expect(form).toBeVisible();
   await form.locator('label.qe-form-wide input').first().fill(`r12 ${command}`);

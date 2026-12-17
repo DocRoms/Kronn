@@ -2,7 +2,7 @@
 // agents »: one detail and one form (create and edit) for each kind, next to
 // the skill's (SkillSheet, SkillForm). Profiles and directives have no project
 // scope in storage: they are available everywhere.
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { ExternalLink, FileText as FileTextIcon, Pencil, Save, Sparkles, Star, UserCircle, X } from 'lucide-react';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useT } from '../lib/I18nContext';
@@ -149,10 +149,12 @@ interface ProfileSheetProps {
   /** Makes this profile the default of a project, or lifts it (`null`). */
   onSetDefault: (projectId: string, profileId: string | null) => Promise<void>;
   onError?: (message: string) => void;
+  /** The agents this machine can run: a default agent outside them reads « not installed ». */
+  installedAgents?: readonly AgentType[];
 }
 
 /** A profile, read in place, with « Profil par défaut de ces projets ». */
-export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit, onDelete, onSetDefault, onError }: ProfileSheetProps) {
+export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit, onDelete, onSetDefault, onError, installedAgents }: ProfileSheetProps) {
   const { t, tp } = useT();
   // The page's project list is not re-read here: what was just set is kept
   // until the next one comes.
@@ -163,6 +165,7 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
   ));
   const defaults = new Set(projectsDefaultingToProfile(profile.id, withOverrides).map(project => project.id));
   const origin = profileOrigin(profile);
+  const engine = profile.default_engine ? savedEngine(profile.default_engine, installedAgents ?? [], t) : null;
 
   const toggleDefault = async (project: Project) => {
     const next = defaults.has(project.id) ? null : profile.id;
@@ -185,7 +188,7 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
         </span>
         <span className="skill-sheet-badge">{t(`profiles.${profile.category.toLowerCase()}`)}</span>
         <span className="skill-sheet-badge" data-origin={origin}>{t(ORIGIN_LABEL[origin])}</span>
-        {profile.default_engine && <span className="skill-sheet-badge">{AGENT_LABELS[profile.default_engine] ?? profile.default_engine}</span>}
+        {engine && <span className="skill-sheet-badge" data-testid="profile-default-engine">{installedAgents && !engine.installed ? engine.notInstalled : engine.label}</span>}
         {profile.token_estimate > 0 && (
           <span className="skill-sheet-badge" title={t('config.tokenCostHint')}>~{profile.token_estimate} tok</span>
         )}
@@ -353,14 +356,29 @@ const DIRECTIVE_CATEGORIES: DirectiveCategory[] = ['Output', 'Language'];
 
 interface ProfileFormProps {
   editProfile?: AgentProfile;
+  /** The agents this machine can run: the default agent is picked among them. */
+  installedAgents?: readonly AgentType[];
   onSave: (request: CreateProfileRequest) => Promise<void> | void;
   /** A built-in profile keeps its persona: only its first name changes. */
   onSavePersonaName?: (personaName: string) => Promise<void> | void;
   onCancel: () => void;
 }
 
+/** The agent a saved default names, whatever its spelling (a built-in's « claude-code »). */
+function engineAgent(value: string): AgentType | undefined {
+  const bare = value.replace(/[-_\s]/g, '').toLowerCase();
+  return ALL_AGENT_TYPES.find(agent => agent.toLowerCase() === bare);
+}
+
+/** A saved default agent as people read it (KT-2326): its label, never the stored spelling. */
+function savedEngine(value: string, installedAgents: readonly AgentType[], t: ReturnType<typeof useT>['t']) {
+  const agent = engineAgent(value);
+  const label = agent ? AGENT_LABELS[agent] ?? agent : value;
+  return { agent, label, installed: agent !== undefined && installedAgents.includes(agent), notInstalled: t('profiles.engineNotInstalled', label) };
+}
+
 /** One form to create a profile or edit it, every field of it. */
-export function ProfileForm({ editProfile, onSave, onSavePersonaName, onCancel }: ProfileFormProps) {
+export function ProfileForm({ editProfile, installedAgents = [], onSave, onSavePersonaName, onCancel }: ProfileFormProps) {
   const { t } = useT();
   const builtin = Boolean(editProfile?.is_builtin);
   const [name, setName] = useState(editProfile?.name ?? '');
@@ -374,6 +392,11 @@ export function ProfileForm({ editProfile, onSave, onSavePersonaName, onCancel }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canSave = builtin ? true : Boolean(name.trim() && persona.trim());
+  // The saved value keeps its spelling; one naming an agent this machine no
+  // longer runs stays shown, marked as not installed.
+  const saved = savedEngine(defaultEngine, installedAgents, t);
+  const savedAgent = defaultEngine ? saved.agent : undefined;
+  const engineId = useId();
 
   const save = useAsyncGuard(async () => {
     if (!canSave) return;
@@ -443,13 +466,26 @@ export function ProfileForm({ editProfile, onSave, onSavePersonaName, onCancel }
         </span>
       </label>
       <label>
-        <span>{t('profiles.defaultEngine')}</span>
-        <select className="wf-select" value={defaultEngine} onChange={event => setDefaultEngine(event.target.value)} disabled={builtin}>
+        <span id={`${engineId}-label`}>{t('profiles.defaultEngine')}</span>
+        <select
+          className="wf-select"
+          value={defaultEngine}
+          onChange={event => setDefaultEngine(event.target.value)}
+          disabled={builtin}
+          aria-labelledby={`${engineId}-label`}
+          aria-describedby={installedAgents.length === 0 && !builtin ? `${engineId}-hint` : undefined}
+        >
           <option value="">{t('profiles.noDefaultEngine')}</option>
-          {/* A value saved before the list (a built-in's « claude-code ») stays choosable. */}
-          {defaultEngine && !ALL_AGENT_TYPES.includes(defaultEngine as AgentType) && <option value={defaultEngine}>{defaultEngine}</option>}
-          {ALL_AGENT_TYPES.map(agent => <option key={agent} value={agent}>{AGENT_LABELS[agent] ?? agent}</option>)}
+          {defaultEngine && !saved.installed && (
+            <option value={defaultEngine}>{saved.notInstalled}</option>
+          )}
+          {installedAgents.map(agent => (
+            <option key={agent} value={agent === savedAgent ? defaultEngine : agent}>{AGENT_LABELS[agent] ?? agent}</option>
+          ))}
         </select>
+        {installedAgents.length === 0 && !builtin && (
+          <small id={`${engineId}-hint`} className="skill-sheet-muted" data-testid="profile-no-installed-agent">{t('profiles.noInstalledAgent')}</small>
+        )}
       </label>
       <label className="qe-form-wide">
         <span>{t('profiles.persona')} *</span>

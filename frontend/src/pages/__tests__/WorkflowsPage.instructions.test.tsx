@@ -209,6 +209,18 @@ describe('Automation › « Consignes des agents » (KT-1924)', () => {
     expect(mockDirectivesApi.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'French', content: 'Réponds en français.' }));
   });
 
+  // KT-2326 — on these tabs « Créer avec l’IA » described a Quick Exec.
+  it('offers to create a workflow with the AI from the profile and directive tabs', async () => {
+    for (const tab of ['profiles', 'directives'] as const) {
+      await wrap(page({ selection: selection(tab), onNavigateDiscussion: vi.fn() }));
+      await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: AUTOMATION_ACTIONS })[0]); });
+      const ai = screen.getByRole('button', { name: /Créer avec l.IA/ });
+      expect(ai, tab).toHaveTextContent('l\'IA vous génère le workflow complet');
+      expect(ai, tab).not.toHaveTextContent(/Quick Exec|action rapide/);
+      cleanup();
+    }
+  });
+
   it('edits a custom directive, and leaves a built-in one read-only', async () => {
     mockDirectivesApi.update.mockResolvedValue(DIRECTIVES[0]);
     await wrap(page({ selection: selection('directives', 'custom-terse') }));

@@ -151,7 +151,7 @@ afterEach(() => { cleanup(); });
 describe('QuickApiForm — initial render (new)', () => {
   it('renders the new-QA heading and the icon default', () => {
     renderForm();
-    expect(screen.getByText(/Nouveau Quick API|New Quick API|Nueva acción rápida API/)).toBeInTheDocument();
+    expect(screen.getByText(/Nouvelle action rapide API|New API quick action|Nueva acción rápida API/)).toBeInTheDocument();
     expect(iconInput().value).toBe('🔌');
   });
 

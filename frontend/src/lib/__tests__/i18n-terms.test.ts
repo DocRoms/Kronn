@@ -441,3 +441,32 @@ describe('the publication card names each thing one way (KT-2353)', () => {
     expect(notice).toContain('所有代理');
   });
 });
+
+// KT-2326 — a quick action section names its type once: the group header,
+// the empty state and the create action use the glossary term, every locale.
+describe('the quick action sections', () => {
+  const TERM: Record<string, RegExp> = {
+    en: /quick actions?/i,
+    fr: /actions? rapides?/i,
+    es: /acci(?:ón|ones) rápidas?/i,
+    zh: /快捷操作/,
+  };
+  const SECTIONS = [
+    ['API', ['wf.tabQuickApis', 'automation.kindEmpty.quickApis', 'qa.new']],
+    ['CLI', ['wf.tabQuickExecs', 'automation.kindEmpty.quickExecs', 'qe.new']],
+  ] as const;
+
+  it('use the glossary term and the type in the header, the empty state and the create action', () => {
+    for (const locale of terms.LOCALES) {
+      const dict = (dictionaries as Dicts)[locale];
+      for (const [type, keys] of SECTIONS) {
+        for (const key of keys) {
+          const label = dict[key];
+          expect(violations(locale, label), `${locale} ${key}: ${label}`).toEqual([]);
+          expect(label, `${locale} ${key}`).toMatch(TERM[locale]);
+          expect(label, `${locale} ${key}`).toContain(type);
+        }
+      }
+    }
+  });
+});

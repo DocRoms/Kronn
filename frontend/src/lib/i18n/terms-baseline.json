@@ -11,8 +11,8 @@
         "MCPs?": 59
       },
       "quick-action": {
-        "Quick APIs?": 48,
-        "Quick Execs?": 41
+        "Quick APIs?": 44,
+        "Quick Execs?": 37
       },
       "repository": {
         "repos?": 30
@@ -55,8 +55,8 @@
         "providers?": 1
       },
       "quick-action": {
-        "Quick APIs?": 44,
-        "Quick Execs?": 41
+        "Quick APIs?": 40,
+        "Quick Execs?": 37
       },
       "repository": {
         "repos?": 10
@@ -96,7 +96,7 @@
     },
     "es": {
       "discussion": {
-        "conversaci(?:ón|ones)": 129,
+        "conversaci(?:ón|ones)": 128,
         "rooms?": 1,
         "salas?": 11
       },
@@ -111,8 +111,8 @@
         "MCPs?": 59
       },
       "quick-action": {
-        "Quick APIs?": 38,
-        "Quick Execs?": 41
+        "Quick APIs?": 35,
+        "Quick Execs?": 37
       },
       "repository": {
         "repos?": 19
@@ -165,7 +165,7 @@
       },
       "quick-action": {
         "Quick APIs?": 24,
-        "Quick Execs?": 32
+        "Quick Execs?": 29
       },
       "sandbox": {
         "沙盒": 3
@@ -221,9 +221,6 @@
       "config.workers.managedRootsHint": ["90763a00","term:worktree:workspaces?"],
       "contextHelp.automation.intro": ["64701d44","term:workflow:automations?"],
       "contextHelp.automation.mcp": ["0d0096c2","term:workflow:automations?"],
-      "contextHelp.automation.qa": ["fecd03f1","term:quick-action:Quick APIs?"],
-      "contextHelp.automation.qe": ["29a0443d","term:quick-action:Quick Execs?"],
-      "contextHelp.automation.title": ["6de317c8","term:quick-action:Quick APIs?"],
       "contextHelp.discussion.intro": ["5076f622","term:discussion:conversations?"],
       "contextHelp.planning.discussions": ["2c81d6ef","term:task:planning"],
       "contextHelp.planning.intro": ["d742210a","term:task:planning"],
@@ -397,17 +394,14 @@
       "qa.deleteConfirm": ["d54f14f2","term:quick-action:Quick APIs?"],
       "qa.fieldConfig": ["157a5b58","term:settings:configs?"],
       "qa.importHint": ["40a977f6","term:quick-action:Quick APIs?"],
-      "qa.new": ["4766d776","term:quick-action:Quick APIs?"],
       "qa.noPluginsWarning": ["8729ce5f","term:plugin:MCPs?"],
       "qa.runNoVars": ["7b8f7914","term:quick-action:Quick APIs?"],
       "qe.aiArchitectPrompt": ["1fae1555","term:quick-action:Quick Execs?"],
       "qe.aiArchitectTitle": ["d48c3d96","term:quick-action:Quick Execs?"],
-      "qe.createWithAIHint": ["bd463bd2","term:quick-action:Quick Execs?"],
       "qe.deleteConfirm": ["18c99d24","term:quick-action:Quick Execs?"],
       "qe.editTitle": ["2d8ddf2f","term:quick-action:Quick Execs?"],
       "qe.formTitle": ["9490279a","term:quick-action:Quick Execs?"],
       "qe.importHint": ["435b93b6","term:quick-action:Quick Execs?"],
-      "qe.new": ["0533ca2f","term:quick-action:Quick Execs?"],
       "qe.newTitle": ["d252ef4e","term:quick-action:Quick Execs?"],
       "qe.pendingHint": ["e97e4342","term:quick-action:Quick Execs?"],
       "qe.runFailed": ["2dbb8b3c","term:run:executions?"],
@@ -511,8 +505,6 @@
       "wf.shadow.merge.tally.alone.other": ["37d05511","term:run:executions?"],
       "wf.shadow.normalLoads": ["0844ecee","term:run:executions?"],
       "wf.shadow.sharedWorkdir": ["b5241893","term:discussion:rooms?"],
-      "wf.tabQuickApis": ["bc20948d","term:quick-action:Quick APIs?"],
-      "wf.tabQuickExecs": ["2eb05adf","term:quick-action:Quick Execs?"],
       "wiz.batchApiHint": ["ae9797c4","term:settings:configs?"],
       "wiz.batchApiMissingConfig": ["c6aa9acd","term:settings:configs?"],
       "wiz.batchApiQaPicker": ["b6a06e38","term:settings:configs?"],
@@ -624,9 +616,6 @@
       "config.workers.maxConcurrentHint": ["fd9dfb80","term:run:lancements?"],
       "contextHelp.automation.intro": ["80640813","term:workflow:automatisations?"],
       "contextHelp.automation.mcp": ["166c48e7","term:workflow:automatisations?"],
-      "contextHelp.automation.qa": ["8c424b72","term:quick-action:Quick APIs?"],
-      "contextHelp.automation.qe": ["55d42282","term:quick-action:Quick Execs?"],
-      "contextHelp.automation.title": ["22f37941","term:quick-action:Quick APIs?"],
       "contextHelp.discussion.intro": ["5faed02c","term:discussion:conversations?"],
       "contextHelp.planning.intro": ["66d9c7ee","term:task:planification"],
       "contextHelp.planning.title": ["70dd3ebe","term:task:planification"],
@@ -852,18 +841,15 @@
       "qa.deleteConfirm": ["51e92a9e","term:quick-action:Quick APIs?"],
       "qa.fieldConfig": ["04061f5a","term:settings:configs?"],
       "qa.importHint": ["dcf940fd","term:quick-action:Quick APIs?"],
-      "qa.new": ["4c228775","term:quick-action:Quick APIs?"],
       "qa.noPluginsWarning": ["3ffd220d","term:plugin:MCPs?"],
       "qa.runFailed": ["089ad2f7","term:run:exécutions?"],
       "qa.runNoVars": ["7b695cbf","term:quick-action:Quick APIs?"],
       "qe.aiArchitectPrompt": ["cc7e9d13","term:quick-action:Quick Execs?"],
       "qe.aiArchitectTitle": ["cf4ca1e2","term:quick-action:Quick Execs?"],
-      "qe.createWithAIHint": ["866f9705","term:quick-action:Quick Execs?"],
       "qe.deleteConfirm": ["e482bf96","term:quick-action:Quick Execs?"],
       "qe.editTitle": ["adb0f209","term:quick-action:Quick Execs?"],
       "qe.formTitle": ["b8360e35","term:quick-action:Quick Execs?"],
       "qe.importHint": ["2d7d46af","term:quick-action:Quick Execs?"],
-      "qe.new": ["f2602012","term:quick-action:Quick Execs?"],
       "qe.newTitle": ["d203f201","term:quick-action:Quick Execs?"],
       "qe.pendingHint": ["4f3a8418","term:quick-action:Quick Execs?"],
       "qe.runFailed": ["6f7faa68","term:run:exécutions?"],
@@ -999,8 +985,6 @@
       "wf.shadow.merge.tally.alone.other": ["ea62972c","term:run:exécutions?"],
       "wf.shadow.normalLoads": ["a4c251e2","term:run:exécutions?"],
       "wf.shadow.sharedWorkdir": ["5948097b","term:discussion:rooms?"],
-      "wf.tabQuickApis": ["bc20948d","term:quick-action:Quick APIs?"],
-      "wf.tabQuickExecs": ["2eb05adf","term:quick-action:Quick Execs?"],
       "wf.triggerFailed": ["b2e38e35","term:run:lancements?"],
       "wf.unsafeBadgeTip": ["a6aa41e9","term:run:exécutions?"],
       "wf.unsafeIntro": ["9d2619f6","term:run:exécutions?"],
@@ -1125,9 +1109,6 @@
       "config.workers.maxConcurrentHint": ["a17382cc","term:run:lanzamientos?"],
       "contextHelp.automation.intro": ["7702add8","term:workflow:automatizaci(?:ón|ones)"],
       "contextHelp.automation.mcp": ["526ba527","term:workflow:automatizaci(?:ón|ones)"],
-      "contextHelp.automation.qa": ["79356c16","term:discussion:conversaci(?:ón|ones)","term:quick-action:Quick APIs?"],
-      "contextHelp.automation.qe": ["c930dfd2","term:quick-action:Quick Execs?"],
-      "contextHelp.automation.title": ["972bbd4f","term:quick-action:Quick APIs?"],
       "contextHelp.discussion.intro": ["04f85635","term:discussion:conversaci(?:ón|ones)"],
       "contextHelp.discussion.mainAgent": ["8b8d5509","term:discussion:conversaci(?:ón|ones)"],
       "contextHelp.discussion.mcp": ["60b8e907","term:discussion:conversaci(?:ón|ones)"],
@@ -1360,12 +1341,10 @@
       "qa.noPluginsWarning": ["15fb2016","term:plugin:MCPs?"],
       "qe.aiArchitectPrompt": ["151d3bc7","term:quick-action:Quick Execs?"],
       "qe.aiArchitectTitle": ["467f4045","term:quick-action:Quick Execs?"],
-      "qe.createWithAIHint": ["5f714bfb","term:quick-action:Quick Execs?"],
       "qe.deleteConfirm": ["0ac16f2d","term:quick-action:Quick Execs?"],
       "qe.editTitle": ["c95fb242","term:quick-action:Quick Execs?"],
       "qe.formTitle": ["6d153bb4","term:quick-action:Quick Execs?"],
       "qe.importHint": ["caa5de43","term:quick-action:Quick Execs?"],
-      "qe.new": ["7b362474","term:quick-action:Quick Execs?"],
       "qe.newTitle": ["86ed1b91","term:quick-action:Quick Execs?"],
       "qe.pendingHint": ["f1ca1f33","term:quick-action:Quick Execs?"],
       "qeActivateAll.confirm": ["c2189a38","term:quick-action:Quick Execs?"],
@@ -1484,8 +1463,6 @@
       "wf.scopeHint": ["fe546302","term:task:planificaci(?:ón|ones)","term:settings:configuraci(?:ón|ones)"],
       "wf.shadow.entryTitleOn": ["aa68dcda","term:settings:configuraci(?:ón|ones)"],
       "wf.shadow.sharedWorkdir": ["20990326","term:discussion:rooms?"],
-      "wf.tabQuickApis": ["bc20948d","term:quick-action:Quick APIs?"],
-      "wf.tabQuickExecs": ["2eb05adf","term:quick-action:Quick Execs?"],
       "wf.tokensTotal": ["8b5cc46d","term:run:runs?"],
       "wf.watch.countersTip": ["f198185f","term:run:runs?"],
       "wf.watch.result.changed": ["d45728f8","term:run:runs?"],
@@ -1955,12 +1932,10 @@
       "qa.noPluginsWarning": ["122be72d","term:settings:配置","term:plugin:MCPs?"],
       "qe.aiArchitectPrompt": ["2dc8332b","term:quick-action:Quick Execs?"],
       "qe.aiArchitectTitle": ["45933417","term:quick-action:Quick Execs?"],
-      "qe.createWithAIHint": ["96cd01d5","term:quick-action:Quick Execs?"],
       "qe.deleteConfirm": ["c35cab5d","term:quick-action:Quick Execs?"],
       "qe.editTitle": ["364a8704","term:quick-action:Quick Execs?"],
       "qe.formTitle": ["6102c3da","term:quick-action:Quick Execs?"],
       "qe.importHint": ["fcafcec7","term:quick-action:Quick Execs?"],
-      "qe.new": ["a01b3b85","term:quick-action:Quick Execs?"],
       "qe.newTitle": ["fc3e0b7c","term:quick-action:Quick Execs?"],
       "qe.pendingHint": ["7cb70725","term:quick-action:Quick Execs?"],
       "qeActivateAll.confirm": ["31a76a3c","term:quick-action:Quick Execs?"],
@@ -2104,7 +2079,6 @@
       "wf.shadow.ownAgent": ["3fed37c7","term:agent:智能体"],
       "wf.shadow.sharedWorkdir": ["b6956883","term:discussion:房间"],
       "wf.stepTokensUnknownHint": ["ade05112","term:agent:智能体"],
-      "wf.tabQuickExecs": ["0673dcc8","term:quick-action:Quick Execs?"],
       "wf.unsafeAgentPromptLabel": ["e0bac555","term:agent:智能体"],
       "wf.unsafeAgentWritten": ["e9b26824","term:agent:智能体"],
       "wiz.agentContextHint": ["7c977bdc","term:settings:配置"],

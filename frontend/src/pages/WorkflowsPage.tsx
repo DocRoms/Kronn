@@ -2697,9 +2697,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     }
   };
 
-  // A skill cannot be created from here: on its tab the dialog offers what the
-  // first entry of the list offers, a workflow.
-  const aiCreation = tab === 'workflows' || tab === 'skills'
+  // A skill, profile or directive cannot be created from here: on their tabs the
+  // dialog offers what the first entry of the list offers, a workflow (KT-2326).
+  const aiCreation = tab !== 'quickPrompts' && tab !== 'quickApis' && tab !== 'quickExecs'
     ? {
         title: t('wf.aiArchitectTitle'),
         prompt: t('wf.aiArchitectPrompt'),
@@ -5262,6 +5262,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
             <ProfileForm
               key={editingProfile?.id ?? 'new'}
               editProfile={editingProfile ?? undefined}
+              installedAgents={installedAgentTypes ?? []}
               onSave={handleSaveProfile}
               onSavePersonaName={handleSaveProfilePersonaName}
               onCancel={() => { setShowCreateProfile(false); setEditingProfile(null); }}
@@ -5276,6 +5277,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
               onEdit={() => setEditingProfile(selectedProfile)}
               onSetDefault={setProjectDefaultProfile}
               onError={message => toastProp?.(message, 'error')}
+              installedAgents={installedAgentTypes}
               onDelete={selectedProfile.is_builtin ? undefined : async () => {
                 await profilesApi.delete(selectedProfile.id);
                 setSelectedProfileId(null);
