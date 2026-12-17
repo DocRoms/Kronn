@@ -1353,7 +1353,7 @@ pub async fn export_plugin_bundle(
                 ),
                 (
                     header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{filename}\""),
+                    crate::api::attachment::attachment(&filename),
                 ),
             ],
             body,

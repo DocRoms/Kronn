@@ -418,7 +418,7 @@ pub async fn export_discussion(State(state): State<AppState>, Path(id): Path<Str
                 (header::CONTENT_TYPE, "application/json".to_string()),
                 (
                     header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{filename}\""),
+                    crate::api::attachment::attachment(&filename),
                 ),
             ],
             body,

@@ -15,6 +15,7 @@ import type {
 } from '../types/generated';
 import type { TemplateReinstallRequest, TemplateReinstallPlan, TemplateReinstallReport, MergeBase, TemplateMergeAccepted, TemplateMergeAcceptRequest, TemplateMergeRequest, TemplateMergeView } from '../types/generated';
 import { readTextAttachmentPreview } from './textAttachmentPreview';
+import { dispositionFilename } from './downloadBlob';
 import { getUILocale, t as translate } from './i18n';
 import type { StrongGrant } from '../types/generated';
 import type {
@@ -2175,10 +2176,8 @@ export const mcps = {
       }
       throw new Error(message);
     }
-    const disposition = response.headers.get('content-disposition') || '';
-    const match = disposition.match(/filename="([^"]+)"/);
     return {
-      filename: match?.[1] || 'plugins.kronn-plugins.json',
+      filename: dispositionFilename(response.headers.get('content-disposition'), 'plugins.kronn-plugins.json'),
       blob: await response.blob(),
     };
   },
@@ -2428,10 +2427,8 @@ export const discussions = {
       headers: authHeaders(),
     });
     if (!response.ok) throw new Error(`Export failed (${response.status})`);
-    const disposition = response.headers.get('content-disposition') || '';
-    const match = disposition.match(/filename="([^"]+)"/);
     return {
-      filename: match?.[1] || `discussion-${id}.kronn-discussion.json`,
+      filename: dispositionFilename(response.headers.get('content-disposition'), `discussion-${id}.kronn-discussion.json`),
       blob: await response.blob(),
     };
   },
@@ -3267,9 +3264,7 @@ export const workflows = {
     const query = exclude.length > 0 ? `?exclude=${encodeURIComponent(exclude.join(','))}` : '';
     const r = await fetch(`/api/workflows/${id}/export${query}`, { credentials: 'same-origin' });
     if (!r.ok) throw new Error(`Export failed (${r.status})`);
-    const cd = r.headers.get('content-disposition') || '';
-    const m = cd.match(/filename="([^"]+)"/);
-    const filename = m?.[1] || `workflow-${id}.kronn-workflow.json`;
+    const filename = dispositionFilename(r.headers.get('content-disposition'), `workflow-${id}.kronn-workflow.json`);
     return { filename, blob: await r.blob() };
   },
   /** 0.7.0 UX pass — import a workflow from a previously-exported JSON. */
@@ -3599,9 +3594,7 @@ export const quickPrompts = {
   exportQp: async (id: string): Promise<{ filename: string; blob: Blob }> => {
     const r = await fetch(`/api/quick-prompts/${id}/export`, { credentials: 'same-origin' });
     if (!r.ok) throw new Error(`Export failed (${r.status})`);
-    const cd = r.headers.get('content-disposition') || '';
-    const m = cd.match(/filename="([^"]+)"/);
-    const filename = m?.[1] || `quick-prompt-${id}.kronn-qp.json`;
+    const filename = dispositionFilename(r.headers.get('content-disposition'), `quick-prompt-${id}.kronn-qp.json`);
     return { filename, blob: await r.blob() };
   },
   importQp: (payload: ImportQuickPromptRequest) =>
@@ -3641,9 +3634,7 @@ export const quickApis = {
   exportQa: async (id: string): Promise<{ filename: string; blob: Blob }> => {
     const r = await fetch(`/api/quick-apis/${id}/export`, { credentials: 'same-origin' });
     if (!r.ok) throw new Error(`Export failed (${r.status})`);
-    const cd = r.headers.get('content-disposition') || '';
-    const m = cd.match(/filename="([^"]+)"/);
-    const filename = m?.[1] || `quick-api-${id}.kronn-qa.json`;
+    const filename = dispositionFilename(r.headers.get('content-disposition'), `quick-api-${id}.kronn-qa.json`);
     return { filename, blob: await r.blob() };
   },
   importQa: (payload: ImportQuickApiRequest) =>
@@ -3677,10 +3668,8 @@ export const quickExecs = {
   export: async (id: string): Promise<{ filename: string; blob: Blob }> => {
     const response = await fetch(`/api/quick-execs/${id}/export`, { credentials: 'same-origin' });
     if (!response.ok) throw new Error(`Export failed (${response.status})`);
-    const disposition = response.headers.get('content-disposition') || '';
-    const match = disposition.match(/filename="([^"]+)"/);
     return {
-      filename: match?.[1] || `quick-exec-${id}.kronn-quick-exec.json`,
+      filename: dispositionFilename(response.headers.get('content-disposition'), `quick-exec-${id}.kronn-quick-exec.json`),
       blob: await response.blob(),
     };
   },

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { triggerDownload } from '../downloadBlob';
+import { dispositionFilename, triggerDownload } from '../downloadBlob';
 
 // Tiny helper — the contract of `triggerDownload` is "render an invisible
 // `<a download>` and click it, then revoke the blob URL on the next tick".
@@ -66,5 +66,20 @@ describe('triggerDownload', () => {
     // accumulating on every export click, which Playwright caught as
     // "expected exactly one button" assertions failing on subsequent runs.
     expect(document.body.children.length).toBe(before);
+  });
+});
+
+// KT-2329 — the name of an export, read from its Content-Disposition.
+describe('dispositionFilename', () => {
+  it('prefers the percent-encoded filename* and keeps its accents and CJK', () => {
+    expect(dispositionFilename("attachment; filename=\"Pr-venir.json\"; filename*=UTF-8''Pr%C3%A9venir.json", 'x.json')).toBe('Prévenir.json');
+    expect(dispositionFilename("attachment; filename*=utf-8''%E6%97%A5%E5%A0%B1.json", 'x.json')).toBe('日報.json');
+  });
+
+  it('falls back on the plain name, then on the given one', () => {
+    expect(dispositionFilename('attachment; filename="custom.json"', 'x.json')).toBe('custom.json');
+    expect(dispositionFilename("attachment; filename=\"plain.json\"; filename*=UTF-8''%E0%A4", 'x.json')).toBe('plain.json');
+    expect(dispositionFilename(null, 'x.json')).toBe('x.json');
+    expect(dispositionFilename('attachment', 'x.json')).toBe('x.json');
   });
 });

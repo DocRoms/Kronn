@@ -5715,7 +5715,7 @@ pub async fn export_workflow_within(
             (header::CONTENT_TYPE, "application/json".to_string()),
             (
                 header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{}\"", filename),
+                crate::api::attachment::attachment(&filename),
             ),
         ],
         body,

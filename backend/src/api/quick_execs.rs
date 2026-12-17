@@ -1577,7 +1577,7 @@ pub async fn export(
             (header::CONTENT_TYPE, "application/json"),
             (
                 header::CONTENT_DISPOSITION,
-                &format!("attachment; filename=\"{safe_name}.kronn-quick-exec.json\""),
+                &crate::api::attachment::attachment(&format!("{safe_name}.kronn-quick-exec.json")),
             ),
         ],
         body,

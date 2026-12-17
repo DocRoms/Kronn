@@ -11,8 +11,8 @@
         "MCPs?": 59
       },
       "quick-action": {
-        "Quick APIs?": 44,
-        "Quick Execs?": 37
+        "Quick APIs?": 39,
+        "Quick Execs?": 32
       },
       "repository": {
         "repos?": 30
@@ -55,8 +55,8 @@
         "providers?": 1
       },
       "quick-action": {
-        "Quick APIs?": 40,
-        "Quick Execs?": 37
+        "Quick APIs?": 35,
+        "Quick Execs?": 32
       },
       "repository": {
         "repos?": 10
@@ -108,8 +108,8 @@
         "MCPs?": 59
       },
       "quick-action": {
-        "Quick APIs?": 35,
-        "Quick Execs?": 37
+        "Quick APIs?": 32,
+        "Quick Execs?": 32
       },
       "repository": {
         "repos?": 19
@@ -158,8 +158,8 @@
         "提供方": 17
       },
       "quick-action": {
-        "Quick APIs?": 24,
-        "Quick Execs?": 29
+        "Quick APIs?": 23,
+        "Quick Execs?": 28
       },
       "sandbox": {
         "沙盒": 3
@@ -260,15 +260,7 @@
       "git.terminalHistorical": ["44aace86","term:worktree:workspaces?"],
       "git.terminalWorkspaceUnavailable": ["6f3e60af","term:worktree:workspaces?"],
       "git.workspaceSelector": ["27419f56","term:worktree:workspaces?"],
-      "imp.errorInvalidExport": ["90726be2","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "imp.globalHint": ["ddb9a3ce","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "imp.qaDone": ["0f7d800d","term:quick-action:Quick APIs?"],
-      "imp.qaTitle": ["a89a0bac","term:quick-action:Quick APIs?"],
-      "imp.qeDone": ["2bae89f8","term:quick-action:Quick Execs?"],
-      "imp.qeTitle": ["a97e9b1d","term:quick-action:Quick Execs?"],
       "imp.redactedHint": ["5ae7d133","term:workflow:automations?"],
-      "imp.redactedKind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "imp.redactedKind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "laneWarm.commandPlaceholder": ["00947122","term:worktree:workspaces?"],
       "laneWarm.rootsHelp": ["21078e5f","term:worktree:workspaces?"],
       "linkedRepos.addLink": ["d13c4ddc","term:repository:repos?"],
@@ -685,15 +677,7 @@
       "github.notice.body": ["f28e34da","term:token:jetons?"],
       "github.state.connected_stored_token": ["68e5558b","term:token:jetons?"],
       "github.turnOffNote": ["0a1b0816","term:run:lancements?","term:token:jetons?"],
-      "imp.errorInvalidExport": ["ff4cbbf0","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "imp.globalHint": ["c4083aba","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "imp.qaDone": ["0fdb5d23","term:quick-action:Quick APIs?"],
-      "imp.qaTitle": ["6446764d","term:quick-action:Quick APIs?"],
-      "imp.qeDone": ["5a72e2a4","term:quick-action:Quick Execs?"],
-      "imp.qeTitle": ["6f46d27a","term:quick-action:Quick Execs?"],
       "imp.redactedHint": ["d9b72f7c","term:workflow:automatisations?"],
-      "imp.redactedKind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "imp.redactedKind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "mcp.access.hybridNote": ["49bfae43","term:plugin:MCPs?"],
       "mcp.addMerged": ["1c2306ed","term:settings:configurations?"],
       "mcp.authFailure.short": ["7e59e56f","term:token:jetons?"],
@@ -1183,13 +1167,7 @@
       "git.terminalWorkspaceUnavailable": ["73724b82","term:worktree:espacios? de trabajo"],
       "git.workspaceSelector": ["230b7775","term:worktree:espacios? de trabajo"],
       "github.turnOffNote": ["da4ceccd","term:run:lanzamientos?"],
-      "imp.errorInvalidExport": ["107bdd49","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "imp.globalHint": ["6ca8ca58","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "imp.qeDone": ["794e604f","term:quick-action:Quick Execs?"],
-      "imp.qeTitle": ["351243d6","term:quick-action:Quick Execs?"],
       "imp.redactedHint": ["c54b2d7d","term:workflow:automatizaci(?:ón|ones)"],
-      "imp.redactedKind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "imp.redactedKind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "linkedRepos.addLink": ["49c5449b","term:repository:repos?"],
       "linkedRepos.confirmRemove": ["b19830c9","term:repository:repos?"],
       "linkedRepos.descriptionPlaceholder": ["40aabc48","term:repository:repos?"],
@@ -1722,8 +1700,6 @@
       "github.meaning.not_connected": ["018d9a2c","term:agent:智能体"],
       "github.notice.body": ["30b7d5c0","term:agent:智能体"],
       "github.turnOffNote": ["72b92c40","term:agent:智能体"],
-      "imp.redactedKind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "imp.redactedKind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "laneWarm.commandPlaceholder": ["ae408cbb","term:worktree:工作区"],
       "laneWarm.projectTitle": ["3ba6df65","term:worktree:工作区"],
       "laneWarm.rootsHelp": ["0c7bc1ff","term:worktree:工作区"],

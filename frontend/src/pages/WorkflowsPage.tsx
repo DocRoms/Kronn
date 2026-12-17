@@ -231,6 +231,14 @@ const EMPTY_KIND_TEXT = {
   quickExecs: { title: 'automation.kindEmpty.quickExecs', hint: 'qe.formHint', create: 'qe.new' },
 } as const;
 type EmptyableKind = keyof typeof EMPTY_KIND_TEXT;
+
+// KT-2329 — an imported file named as an existing resource of its kind.
+const IMPORT_NAME_TAKEN = {
+  workflow: 'imp.nameTaken', qp: 'imp.nameTakenQp', qa: 'imp.nameTakenQa', qe: 'imp.nameTakenQe',
+} as const satisfies Record<AutomationImportKind, string>;
+const IMPORT_NAME_LABEL = {
+  workflow: 'imp.importName', qp: 'imp.importNameQp', qa: 'imp.importNameQa', qe: 'imp.importNameQe',
+} as const satisfies Record<AutomationImportKind, string>;
 const isEmptyableKind = (kind: AutomationTab): kind is EmptyableKind => kind in EMPTY_KIND_TEXT;
 
 function readCollapsedAutomationSections(): Set<string> {
@@ -918,7 +926,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     // the import rewrites the copy that bundle was loaded as.
     bundleOrigin?: RepositoryBundleOrigin;
     updateCopy?: BundleCopyUpdate;
-    // KT-2329 — the name typed for a workflow whose name is already taken.
+    // KT-2329 — the name typed for a workflow or a quick resource whose name is already taken.
     importName?: string;
   } | null>(null);
   const [importingSubmit, setImportingSubmit] = useState(false);
@@ -1355,13 +1363,18 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     }
   };
 
-  // KT-2329 — a workflow file named as an existing workflow: the drawer warns and offers a free name.
-  // An update in place of its own tracked copy is not a name clash (KT-2202).
-  const importNameTaken = importing?.kind === 'workflow'
+  // KT-2329 — a file named as an existing workflow, Quick Prompt or quick action of its kind:
+  // the drawer warns and offers a free name. An update in place of its own tracked copy is
+  // not a name clash (KT-2202).
+  const importTakenNames = (importing?.kind === 'workflow' ? workflows
+    : importing?.kind === 'qp' ? quickPromptList
+      : importing?.kind === 'qa' ? quickApiList
+        : importing?.kind === 'qe' ? quickExecList : null)?.map(item => item.name) ?? [];
+  const importNameTaken = !!importing?.kind
     && !(importing.updateCopy && importing.bundleOrigin?.project_id === importing.targetProjectId)
-    && workflows.some(workflow => workflow.name === importing.preview.name);
+    && importTakenNames.includes(importing.preview.name);
   const suggestedImportName = importNameTaken
-    ? distinctName(importing.preview.name, workflows.map(workflow => workflow.name)) : '';
+    ? distinctName(importing.preview.name, importTakenNames) : '';
   // The ref guard stops two synchronous clicks from importing twice;
   // `disabled={importingSubmit}` alone reads a stale render.
   const confirmImport = useAsyncGuard(async () => {
@@ -1371,6 +1384,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     try {
       const projectId = current.targetProjectId || null;
       const tracked = current.bundleOrigin?.project_id === current.targetProjectId;
+      // KT-2329 — a Quick Prompt or quick action whose name is taken: the name the drawer offered
+      // replaces it in the file, so the import creates it under that name in one request.
+      const quickName = importNameTaken ? (current.importName?.trim() || suggestedImportName) : '';
+      const named = (field: 'quick_prompt' | 'quick_api' | 'quick_exec') => {
+        if (!quickName) return current.content;
+        const envelope = JSON.parse(current.content) as Record<string, unknown>;
+        return JSON.stringify({ ...envelope, [field]: { ...(envelope[field] as object), name: quickName } });
+      };
+      const quickDone = quickName || current.preview.name;
       if (current.kind === 'workflow') {
         const { workflow: imported, connection_notes: notes } = await workflowsApi.importWorkflow({
           content: current.content, project_id: projectId, skill_choices: importSkillChoices,
@@ -1406,20 +1428,20 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           return;
         }
       } else if (current.kind === 'qp') {
-        const imported = await quickPromptsApi.importQp({ content: current.content, project_id: projectId });
-        if (toastProp) toastProp(t('imp.qpDone').replace('{name}', current.preview.name), 'success');
+        const imported = await quickPromptsApi.importQp({ content: named('quick_prompt'), project_id: projectId });
+        if (toastProp) toastProp(t('imp.qpDone').replace('{name}', quickDone), 'success');
         refetchQP();
         setTab('quickPrompts');
         setSelectedQuickPromptId(imported.id);
       } else if (current.kind === 'qa') {
-        const imported = await quickApisApi.importQa({ content: current.content, project_id: projectId });
-        if (toastProp) toastProp(t('imp.qaDone').replace('{name}', current.preview.name), 'success');
+        const imported = await quickApisApi.importQa({ content: named('quick_api'), project_id: projectId });
+        if (toastProp) toastProp(t('imp.qaDone').replace('{name}', quickDone), 'success');
         refetchQA();
         setTab('quickApis');
         setSelectedQuickApiId(imported.id);
       } else {
-        const imported = await quickExecsApi.import({ content: current.content, project_id: projectId });
-        if (toastProp) toastProp(t('imp.qeDone').replace('{name}', current.preview.name), 'success');
+        const imported = await quickExecsApi.import({ content: named('quick_exec'), project_id: projectId });
+        if (toastProp) toastProp(t('imp.qeDone').replace('{name}', quickDone), 'success');
         refetchQE();
         setTab('quickExecs');
         setSelectedQuickExecId(imported.id);
@@ -5582,8 +5604,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   </div>
                   {importNameTaken && (
                     <div className="wf-import-name-taken" role="note" data-testid="import-name-taken">
-                      <p className="text-sm"><AlertTriangle size={12} aria-hidden="true" /> {t('imp.nameTaken')}</p>
-                      <label className="wf-label" htmlFor="wf-import-name">{t('imp.importName')}</label>
+                      <p className="text-sm"><AlertTriangle size={12} aria-hidden="true" /> {t(IMPORT_NAME_TAKEN[importing.kind ?? 'workflow'])}</p>
+                      <label className="wf-label" htmlFor="wf-import-name">{t(IMPORT_NAME_LABEL[importing.kind ?? 'workflow'])}</label>
                       <input
                         id="wf-import-name"
                         className="wf-input"

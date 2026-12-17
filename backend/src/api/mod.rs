@@ -20,4 +20,5 @@
 //! each crate is capped (`backend/scripts/ci/crate_size.py`).
 
 pub mod agent_workspace_structure;
+pub mod attachment;
 pub mod gravatar;

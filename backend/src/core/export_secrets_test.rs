@@ -264,6 +264,178 @@ fn masks_notify_and_gate_urls_in_workflows() {
     assert!(fields.contains(&"gate_notify_url".to_string()));
 }
 
+/// A Notify step with `url`, read as an export reads it: the URL as
+/// exported and the fields listed.
+fn exported_notify_url(url: &str) -> (String, Vec<String>) {
+    let mut step = WorkflowStep {
+        name: "notify".into(),
+        notify_config: Some(NotifyConfig {
+            url: url.into(),
+            method: "POST".into(),
+            headers: HashMap::new(),
+            body_template: "done".into(),
+        }),
+        ..WorkflowStep::default()
+    };
+    let mut found = vec![];
+    redact_steps("wf-1", "Nightly", std::iter::once(&mut step), &mut found);
+    let fields = found.into_iter().map(|field| field.field).collect();
+    (step.notify_config.unwrap().url, fields)
+}
+
+/// A webhook URL that cannot carry a credential is exported as typed and
+/// not listed: a plain address, a port, a date, ordinary query values,
+/// references resolved at run time.
+#[test]
+fn a_plain_notify_url_is_exported_as_typed() {
+    for url in [
+        "https://example.test/hooks/ada",
+        "HTTPS://EXAMPLE.TEST/Hooks/Ada",
+        "http://localhost:8080/notify",
+        "http://192.0.2.10:9000/hook",
+        "https://[::1]:8080/hook",
+        "https://example.test:8443/webhook/order-created",
+        "https://ci.example.test/job/deploy/build",
+        "https://example.test/notify/2026-12-17",
+        "https://example.test/status/build-1234/finished",
+        "https://example.test/repos/acme/web/dispatches",
+        "https://example.test/api/v1/events?channel=alerts&format=json",
+        "https://example.test/api/v1/events?id=12345&mode=live",
+        "https://example.test/hooks/ada#",
+        "https://example.test/hooks/{{steps.plan.data}}",
+        "https://example.test/hooks/ada?token={{secrets.hook}}",
+        "https://{{vars.host}}/hooks/ada",
+        "{{vars.base}}/hooks/ada",
+        "{{vars.hook}}",
+        "  https://example.test/hooks/ada  ",
+    ] {
+        let (exported, fields) = exported_notify_url(url);
+        assert_eq!(exported, url, "{url}");
+        assert!(fields.is_empty(), "{url}: {fields:?}");
+    }
+}
+
+/// A webhook URL that can carry a credential, or that this reader cannot
+/// read, is masked whole and listed: userinfo, a credential in the query, a
+/// known webhook host or path, a segment shaped like a token, a fragment,
+/// an escape, no `http(s)` scheme.
+#[test]
+fn a_notify_url_that_can_carry_a_credential_is_masked() {
+    for url in [
+        // Hosts that carry the credential in the URL.
+        concat!("https://hooks.slack.com/services/T00000000/", "B00000000/XXXXXXXXXXXXXXXXXXXXXXXX"),
+        "https://hooks.slack.com/services/{{vars.slack_path}}",
+        "https://discord.com/api/webhooks/123456789012345678/abcDEF-ghiJKL_mnoPQR",
+        "https://ptb.discordapp.com/api/webhooks/1/x",
+        "https://acme.webhook.office.com/webhookb2/1/IncomingWebhook/2/3",
+        "https://prod-12.westeurope.logic.azure.com:443/workflows/abc/triggers/manual/paths/invoke",
+        "https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage",
+        "https://chat.googleapis.com/v1/spaces/AAAA/messages",
+        "https://hooks.zapier.com/hooks/catch/123456/abcdef/",
+        "https://maker.ifttt.com/trigger/deploy/with/key/abc",
+        "https://ntfy.sh/ada-alerts",
+        "https://script.google.com/macros/s/abc/exec",
+        "https://hooks.example.test/deploy",
+        "https://webhooks.example.test/ada",
+        // Path shapes of self-hosted or proxied webhooks.
+        "https://chat.example.test/api/webhooks/123/abc",
+        "https://example.test/services/T1/B2/C3",
+        "https://example.test/webhookb2/a/b",
+        "https://example.test/hooks/catch/1/2",
+        "https://example.test/trigger/deploy/with/key/abc",
+        "https://example.test/macros/s/abc/exec",
+        "https://example.test/bot123456:ABC/sendMessage",
+        // Segments shaped like a token: Mattermost, Rocket.Chat, n8n, a
+        // base64url blob, mixed case, a long number, a vendor token.
+        "https://chat.example.test/hooks/xr3j5x3p4pfqjfd8i3gx4x3o3a",
+        "https://chat.example.test/hooks/5f3c2b1a0d9e8f7a6b5c4d3e/AbCdEfGhIjKlMnOp",
+        "https://n8n.example.test/webhook/3fa85f64-5717-4562-b3fc-2c963f66afa6",
+        "https://example.test/x/YWJjZGVmZ2hpamtsbW5v-cHFyc3R1dnd4eXo0MTIz",
+        "https://example.test/x/AbCdEfGhIjKlMnOp",
+        "https://example.test/x/123456789012345678901234",
+        "https://example.test/x/abcdefghijklmnopqrstuvwxyz",
+        "https://example.test/hooks/ada{{vars.id}}1234567890abcdef",
+        "https://example.test/x/ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "https://a1b2c3d4e5f6g7h8i9j0k1l2.lambda-url.eu-west-1.on.aws/",
+        // A credential in the query.
+        "https://example.test/hooks/ada?token=s3cr3t",
+        "https://example.test/hooks/ada?access_token=abc",
+        "https://example.test/hooks/ada?apiKey=abc",
+        "https://example.test/hooks/ada?key=abc",
+        "https://example.test/hooks/ada?code=abc",
+        "https://example.test/hooks/ada?sig=abc",
+        "https://example.test/hooks/ada?X-Amz-Signature=abc",
+        "https://example.test/hooks/ada?mode=live;password=hunter2",
+        "https://example.test/hooks/ada?k=Zx81Hq72Lm40Pw93Rt",
+        "https://example.test/hooks/ada?Zx81Hq72Lm40Pw93Rt",
+        "https://example.test/hooks/ada?{{vars.name}}=abc",
+        // Userinfo, and what this reader cannot read.
+        "https://user:pass@example.test/hooks/ada",
+        "https://deploy-bot@example.test/hooks/ada",
+        "https://{{vars.user}}:{{vars.pass}}@example.test/hooks/ada",
+        "https://example.test/hooks/ada#access_token=abc",
+        "https://example.test/hooks/ada#v1",
+        "https://example.test/hooks/%61da",
+        "https://example.test/hooks/ada token",
+        "https://example.test/hooks/ada\nother",
+        "https://example.test\\@other.test/",
+        "https://example.test/hooks/<your-token>",
+        "https://example.test/hooks/\"ada\"",
+        "https://example.test/hooks/équipe",
+        "https://example.test/hooks/{{",
+        "https://example.test/hooks/ada\u{E000}",
+        "https://example.test:80a/hook",
+        "https://example.test:/hook",
+        "https:///hooks/ada",
+        "https://exa mple.test/hooks/ada",
+        "https://[zz::1]/hook",
+        "https:/example.test/hooks/ada",
+        "example.test/hooks/ada",
+        "ftp://example.test/hooks/ada",
+        "javascript:alert(1)",
+    ] {
+        let (exported, fields) = exported_notify_url(url);
+        assert_eq!(exported, REDACTED, "{url}");
+        assert_eq!(fields, ["notify_config.url"], "{url}");
+    }
+}
+
+/// A Gate's notify URL stays masked whole, plain or not (an export strips
+/// it anyway), and the baseline reads a Notify step's URL as free text: a
+/// password in it is masked by either reading.
+#[test]
+fn a_gate_url_is_always_masked_and_the_baseline_reads_a_notify_url_as_text() {
+    let mut step = WorkflowStep {
+        name: "gate".into(),
+        gate_notify_url: Some("https://example.test/hooks/ada".into()),
+        ..WorkflowStep::default()
+    };
+    let mut found = vec![];
+    redact_steps("wf-1", "Nightly", std::iter::once(&mut step), &mut found);
+    assert_eq!(step.gate_notify_url.as_deref(), Some(REDACTED));
+
+    for (url, masked) in [
+        ("https://example.test/hooks/ada", false),
+        ("https://user:hunter3pw@example.test/hooks/ada", true),
+    ] {
+        let step = WorkflowStep {
+            name: "notify".into(),
+            notify_config: Some(NotifyConfig {
+                url: url.into(),
+                method: "POST".into(),
+                headers: HashMap::new(),
+                body_template: "done".into(),
+            }),
+            ..WorkflowStep::default()
+        };
+        let mut workflow = workflow_of("wf-1", "Nightly", std::iter::once(&step));
+        let mut found = vec![];
+        crate::core::baseline::export_secrets::redact_workflow(&mut workflow, &mut found).unwrap();
+        let exported = workflow.steps.remove(0).notify_config.unwrap().url;
+        assert_eq!(exported == REDACTED, masked, "{url}: {exported}");
+    }
+}
+
 /// An Exec step is a Quick Exec line by another name: its command,
 /// arguments and stdin, the JSON a step carries and the variables it hands on
 /// are masked like the fields of the other step types.
@@ -307,7 +479,10 @@ fn masks_literal_secrets_in_every_hand_typed_field_of_a_step() {
         "{{steps.plan.output}}"
     );
     assert_eq!(step.sub_workflow_variables["token"], REDACTED);
-    assert_eq!(step.notify_config.unwrap().body_template, REDACTED);
+    let notify = step.notify_config.unwrap();
+    assert_eq!(notify.body_template, REDACTED);
+    // A plain webhook URL can carry no credential: kept.
+    assert_eq!(notify.url, "https://example.test/hook");
     // The commands themselves hold nothing secret here.
     assert_eq!(step.exec_command.as_deref(), Some("deploy"));
     assert_eq!(step.exec_setup_command.as_deref(), Some("login"));
@@ -321,7 +496,6 @@ fn masks_literal_secrets_in_every_hand_typed_field_of_a_step() {
             "exec_stdin",
             "json_data_payload.api_key",
             "notify_config.body_template",
-            "notify_config.url",
             "quick_prompt_variables.password",
             "sub_workflow_variables.token",
         ]
@@ -470,9 +644,9 @@ fn masks_secrets_no_shape_gives_away_and_the_sibling_fields_of_a_step() {
         plain.notify_config.unwrap().body_template,
         r#"{"text": "done", "count": 2}"#
     );
-    // A notify URL is always masked: nothing else of this step is.
-    let fields: Vec<_> = found.iter().map(|field| field.field.as_str()).collect();
-    assert_eq!(fields, ["notify_config.url"]);
+    // A notify URL that is a reference holds nothing literal: nothing of
+    // this step is masked.
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]

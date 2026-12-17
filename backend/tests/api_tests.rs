@@ -2666,6 +2666,58 @@ async fn workflow_export_import_bundles_quick_prompt_quick_api_and_page() {
     );
 }
 
+// KT-2329 — an accented name reached the browser as « PrÃ©venir »: the header
+// carried raw UTF-8 that fetch reads as Latin-1. It now travels as RFC 5987.
+#[tokio::test]
+async fn an_export_names_its_file_with_the_accented_name_in_ascii() {
+    let (state, _) = workflow_portability_fixture().await;
+    state
+        .db
+        .with_conn(|connection| {
+            let mut workflow =
+                kronn::db::workflows::get_workflow(connection, "workflow-portable")?.unwrap();
+            workflow.name = "Prévenir l’équipe".into();
+            kronn::db::workflows::update_workflow(connection, &workflow)?;
+            let mut prompt =
+                kronn::db::quick_prompts::get_quick_prompt(connection, "qp-portable")?.unwrap();
+            prompt.name = "Résumé".into();
+            kronn::db::quick_prompts::update_quick_prompt(connection, &prompt)?;
+            let mut api = kronn::db::quick_apis::get_quick_api(connection, "qa-portable")?.unwrap();
+            api.name = "Météo".into();
+            kronn::db::quick_apis::update_quick_api(connection, &api)?;
+            let mut exec =
+                kronn::db::quick_execs::get_quick_exec(connection, "qe-portable")?.unwrap();
+            exec.name = "Relevé".into();
+            kronn::db::quick_execs::update_quick_exec(connection, &exec)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let app = build_router_with_auth(state, false);
+    for (uri, encoded) in [
+        ("/api/workflows/workflow-portable/export", "Pr%C3%A9venir"),
+        ("/api/quick-prompts/qp-portable/export", "R%C3%A9sum%C3%A9"),
+        ("/api/quick-apis/qa-portable/export", "M%C3%A9t%C3%A9o"),
+        ("/api/quick-execs/qe-portable/export", "Relev%C3%A9"),
+    ] {
+        let mut req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                45678,
+            ))));
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        let disposition = resp.headers()["content-disposition"].as_bytes();
+        assert!(disposition.is_ascii(), "{uri}: {disposition:?}");
+        let disposition = std::str::from_utf8(disposition).unwrap();
+        assert!(
+            disposition.contains("filename*=UTF-8''") && disposition.contains(encoded),
+            "{uri}: {disposition}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn exports_mask_literal_secrets_and_list_the_masked_fields() {
     let (state, _) = workflow_portability_fixture().await;

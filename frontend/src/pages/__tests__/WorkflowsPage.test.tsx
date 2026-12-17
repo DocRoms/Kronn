@@ -3388,7 +3388,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const note = await screen.findByTestId('import-redacted-fields');
     expect(note).toHaveTextContent('Secrets retirés de ce fichier');
     // KT-2329 — a readable name, the raw path kept as a tooltip.
-    expect(note).toHaveTextContent('Quick API « Masked QA » : En-tête Authorization');
+    expect(note).toHaveTextContent('Action rapide API « Masked QA » : En-tête Authorization');
     expect(note).not.toHaveTextContent('api_headers');
     expect(within(note).getByTitle('api_headers.Authorization')).toBeInTheDocument();
     expect(quickApisApi.importQa).not.toHaveBeenCalled();
@@ -3476,7 +3476,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       fireEvent.change(fileInput!, { target: { files: [file] } });
     });
     await waitFor(() => expect(screen.getByText('Imported QA')).toBeInTheDocument());
-    expect(screen.getByRole('heading', { name: 'Importer un Quick API' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Importer une action rapide API' })).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(within(modal as HTMLElement).getByRole('button', { name: 'Importer' }));
@@ -3539,11 +3539,49 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const qeContent = JSON.stringify({
       kind: 'kronn.quick_exec', quick_exec: { name: 'Imported exec', variables: [] },
     });
-    await importFile(qeContent, 'exec.json', 'Importer un Quick Exec');
+    await importFile(qeContent, 'exec.json', 'Importer une action rapide CLI');
     await waitFor(() => expect(quickExecsApi.import).toHaveBeenCalledWith({
       content: qeContent,
       project_id: null,
     }));
+  });
+
+  // KT-2329 — a Quick Prompt file named as an existing one: the drawer warns, as for a workflow,
+  // and the import creates it under the free name it offers, never a silent duplicate.
+  it('warns of a Quick Prompt name already taken and imports under the free name it offers', async () => {
+    const existing: QuickPrompt = {
+      id: 'qp-existing', name: 'Digest', icon: '🧪', description: '', pinned: false,
+      prompt_template: 'Test', variables: [], agent: 'ClaudeCode', project_id: null,
+      skill_ids: [], profile_ids: [], directive_ids: [], tier: 'default', agent_settings: null,
+      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    };
+    // Once: the tests after this one read their own lists.
+    vi.mocked(quickPromptsApi.list).mockResolvedValueOnce([existing]);
+    vi.mocked(quickPromptsApi.importQp).mockResolvedValueOnce({ id: 'qp-imported' } as never);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />);
+    chooseAutomationAction('Importer');
+    const content = JSON.stringify({
+      kind: 'kronn.quick_prompt', version: 1, quick_prompt: { name: 'Digest', prompt_template: 'Résume {{x}}', variables: [] },
+    });
+    const file = new File([content], 'digest.kronn-qp.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+    await act(async () => {
+      fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [file] } });
+    });
+    const modal = screen.getByRole('heading', { name: 'Importer un Quick Prompt' }).closest('[role="dialog"]') as HTMLElement;
+    const note = within(modal).getByTestId('import-name-taken');
+    expect(note).toHaveTextContent('Un Quick Prompt porte déjà ce nom : il sera importé sous le nom ci-dessous.');
+    const name = within(note).getByRole('textbox', { name: 'Nom du Quick Prompt importé' });
+    expect(name).toHaveValue('Digest (2)');
+    fireEvent.change(name, { target: { value: 'Digest — équipe' } });
+    await act(async () => {
+      fireEvent.click(within(modal).getByRole('button', { name: 'Importer' }));
+    });
+    await waitFor(() => expect(quickPromptsApi.importQp).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse(vi.mocked(quickPromptsApi.importQp).mock.calls[0][0].content);
+    expect(sent).toEqual({
+      kind: 'kronn.quick_prompt', version: 1, quick_prompt: { name: 'Digest — équipe', prompt_template: 'Résume {{x}}', variables: [] },
+    });
   });
 
   it('shows explicit errors for invalid and ambiguous Automation exports', async () => {

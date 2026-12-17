@@ -460,6 +460,18 @@ describe('api.workflows (rest)', () => {
     const out = await workflows.exportWorkflow('wf-1');
     expect(out.filename).toBe('custom.json');
   });
+  // KT-2329 — the name travels percent-encoded in `filename*`: « Prévenir », never « PrÃ©venir ».
+  it('exportWorkflow reads an accented name from filename*', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      headers: { get: (n: string) => (n === 'content-disposition'
+        ? "attachment; filename=\"Pr-venir-Grace.kronn-workflow.json\"; filename*=UTF-8''Pr%C3%A9venir-Grace.kronn-workflow.json"
+        : null) },
+      blob: async () => new Blob(['x']),
+    });
+    const out = await workflows.exportWorkflow('wf-1');
+    expect(out.filename).toBe('Prévenir-Grace.kronn-workflow.json');
+  });
   it('exportWorkflow throws on non-ok', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 404 });
     await expect(workflows.exportWorkflow('wf-1')).rejects.toThrow(/Export failed \(404\)/);

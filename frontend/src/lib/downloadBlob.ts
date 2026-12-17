@@ -18,3 +18,20 @@ export function triggerDownload(filename: string, blob: Blob): void {
   // browser still needs the URL alive for the download to start.
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
+
+/** KT-2329 — the file name a `Content-Disposition` gives. `filename*` (RFC 6266)
+ *  carries a non-ASCII name percent-encoded; read raw, the `filename` bytes of
+ *  « Prévenir » came out as « PrÃ©venir ». */
+export function dispositionFilename(disposition: string | null | undefined, fallback: string): string {
+  const header = disposition ?? '';
+  const extended = header.match(/filename\*\s*=\s*UTF-8''([^;\s]+)/i);
+  if (extended) {
+    try {
+      const name = decodeURIComponent(extended[1]);
+      if (name) return name;
+    } catch {
+      // A malformed escape: the plain name below.
+    }
+  }
+  return header.match(/filename="([^"]+)"/)?.[1] || fallback;
+}
