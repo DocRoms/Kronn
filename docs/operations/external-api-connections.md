@@ -46,8 +46,8 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
    endpoint and credential have passed that test. Changing the endpoint, key or
    preset invalidates the prior result; previous mappings stay visible but
    cannot be changed until the new connection state succeeds.
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:266#modelsUnlocked]
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:707-713#changeConnection]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:267#modelsUnlocked]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:708-714#changeConnection]
 
 The model tiers remain optional: leaving one blank stores no per-connection
 override for that tier. The connection card shows the saved endpoint,

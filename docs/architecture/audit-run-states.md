@@ -238,7 +238,7 @@ this degrades and continues.
   run is resumable, it says so and offers "Retry". Every launch button stays
   disabled until it knows. A step retried alone never falls back to a whole
   audit when its run is no longer resumable.
-  [src: file: frontend/src/components/ProjectCard.tsx:560-569#resumableUnknown] [src: file: frontend/src/components/ProjectCard.tsx:932-938#retrySteps] [src: file: frontend/src/components/AuditTimeline.tsx:558-560#launchBlocked]
+  [src: file: frontend/src/components/ProjectCard.tsx:561-570#resumableUnknown] [src: file: frontend/src/components/ProjectCard.tsx:939-945#retrySteps] [src: file: frontend/src/components/AuditTimeline.tsx:558-560#launchBlocked]
 
 ## Every error carries its action (KT-1169)
 
@@ -256,18 +256,18 @@ this degrades and continues.
 | Verify-docs dialog | A stale-sections refresh failed. | The stale section stays in the single doc-state block. “Update affected steps” retries the partial run; “Verified, unchanged” settles it without an agent. Both remain unavailable while a resumable run takes priority. |
 | Toasts during a run | A step failed or warned. | Informational: the run ends with that step's "Retry this step" and "Accept as it stands". |
 
-- Launch error banner. [src: file: frontend/src/components/AuditTimeline.tsx:858-876#launchError] [src: file: frontend/src/components/ProjectCard.tsx:1105-1128#setAuditLaunchError] [src: file: frontend/src/components/ProjectCard.tsx:488#auditLaunchError]
+- Launch error banner. [src: file: frontend/src/components/AuditTimeline.tsx:858-876#launchError] [src: file: frontend/src/components/ProjectCard.tsx:1112-1135#setAuditLaunchError] [src: file: frontend/src/components/ProjectCard.tsx:489#auditLaunchError]
 - Unknown resumable state, unreadable timeline. [src: file: frontend/src/components/AuditTimeline.tsx:891-903#resumableUnknown] [src: file: frontend/src/components/AuditTimeline.tsx:904-914#loadFailed]
 - Refused acceptance. [src: file: frontend/src/components/AuditTimeline.tsx:554-576#setAcceptError] [src: file: frontend/src/components/AuditTimeline.tsx:1007-1010#acceptError]
 - Validation prerequisites and linked actions. [src: file: frontend/src/components/AuditTimeline.tsx:1107-1169#completedLocalRun]
-- Verify-docs actions and resumable priority. [src: file: frontend/src/components/RevalidateAudit.tsx:395-426#onUpdateStale] [src: file: frontend/src/components/ProjectCard.tsx:1562-1574#primaryAuditAction]
+- Verify-docs actions and resumable priority. [src: file: frontend/src/components/RevalidateAudit.tsx:395-426#onUpdateStale] [src: file: frontend/src/components/ProjectCard.tsx:1569-1581#primaryAuditAction]
 - Recap read error. [src: file: frontend/src/components/AuditRecapPanel.tsx:187-195#ErrorBlock]
 
 ## “Verify docs” escalation (KT-1168, KT-1206, KT-1218)
 
 “Verify docs” is the single entry point in the project header, the audit
 timeline and a stale document's viewer. It has no lifecycle of its own.
-[src: file: frontend/src/components/ProjectCard.tsx:1823-1834#project-audit-primary]
+[src: file: frontend/src/components/ProjectCard.tsx:1830-1841#project-audit-primary]
 [src: file: frontend/src/components/AuditTimeline.tsx:618-623#onVerifyDocs]
 [src: file: frontend/src/components/AiDocViewer.tsx:529-538#onOpenDocState]
 
@@ -276,7 +276,7 @@ timeline and a stale document's viewer. It has no lifecycle of its own.
   human-validated docs to reconfirm. Template placeholders keep their separate
   targeted fill action below the block. A missing drift, revalidation-plan or
   provenance response is shown as unknown, never clean or validated.
-  [src: file: frontend/src/components/ProjectCard.tsx:1498-1513#docStateUnknown]
+  [src: file: frontend/src/components/ProjectCard.tsx:1505-1520#docStateUnknown]
   [src: file: frontend/src/components/DocStateSummary.tsx:67-84#doc-state-counts]
 - **Deterministic first.** Opening the entry point computes the citation plan
   without an agent. Re-anchoring moved citations is also deterministic.
@@ -372,8 +372,8 @@ sections.
 The compact header exposes only the honest status, its primary next action and
 the doc-state summary. One “Details” disclosure contains secondary metadata and
 actions. Three pre-audit cases override the legacy `TemplateInstalled` label:
-[src: file: frontend/src/components/ProjectCard.tsx:1522-1555#humanDocsDetected]
-[src: file: frontend/src/components/ProjectCard.tsx:1828-1841#project-audit-details]
+[src: file: frontend/src/components/ProjectCard.tsx:1529-1562#humanDocsDetected]
+[src: file: frontend/src/components/ProjectCard.tsx:1835-1848#project-audit-details]
 
 - a human-owned docs folder asks the user to choose where Kronn writes;
 - a cancelled first run names its cancellation date and offers a relaunch;
@@ -401,7 +401,7 @@ The validation phase never reads "running" while an audit runs. It derives its
 action from the latest local run of any kind and that run's `latest_validation`;
 an older completed Full or Partial run cannot authorize Validate after a newer
 specialized run. Discussion-title guesses never authorize Validate.
-[src: file: frontend/src/components/ProjectCard.tsx:617-623#latest]
+[src: file: frontend/src/components/ProjectCard.tsx:618-624#latest]
 [src: file: frontend/src/components/AuditTimeline.tsx:347-357#latestRun]
 [src: file: frontend/src/components/AuditTimeline.tsx:1160-1222#linkedValidation]
 
@@ -412,7 +412,7 @@ specialized run. Discussion-title guesses never authorize Validate.
 - Validation phase hands over to the run. [src: file: frontend/src/components/AuditTimeline.tsx:1136-1149#runPending]
 - Confirmation before a fresh full audit. [src: file: frontend/src/components/AuditTimeline.tsx:1448-1489#confirmRelaunch]
 - Orphaned lease banner. [src: file: frontend/src/components/AuditTimeline.tsx:780-857#leaseOrphaned]
-- Cancel pending. [src: file: frontend/src/components/AuditTimeline.tsx:744-745#cancelPending] [src: file: frontend/src/components/ProjectCard.tsx:486#cancelPending]
+- Cancel pending. [src: file: frontend/src/components/AuditTimeline.tsx:744-745#cancelPending] [src: file: frontend/src/components/ProjectCard.tsx:487#cancelPending]
 
 ## Validation and document trust (KT-1206)
 

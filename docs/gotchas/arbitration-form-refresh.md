@@ -19,8 +19,8 @@ component, so changing its identity remounted the form instead of updating props
 The form's draft, selection and in-flight guard are local state/refs.
 [src: commit: 6503ecd14af145a5f668e1afd845b6f839abc7ef]
 `[src: file: frontend/src/pages/DiscussionsPage.tsx:982-997#reloadDiscussion]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:952-953#reconcileLoadedDiscussion]`
-`[src: file: frontend/src/components/MessageBubble.tsx:1319-1329#sources]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:954-955#reconcileLoadedDiscussion]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1324-1334#sources]`
 `[src: file: frontend/src/components/DiscussionQuestionCard.tsx:100-114]`
 
 ## Deterministic local evidence
@@ -52,9 +52,9 @@ is unchanged and citation verdicts still update. Question/planning-card keys
 include the discussion, message and fence identity, so changing the question
 does not transfer the previous draft.
 `[src: file: frontend/src/components/MessageBubble.tsx:2237-2253#MarkdownRenderContext]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2258-2330#MarkdownPre]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2263-2335#MarkdownPre]`
 `[src: file: frontend/src/components/MessageBubble.tsx:2351-2356#discussionMdComponents]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2393-2395#renderContext]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2398-2400#renderContext]`
 
 Seven product regressions cover question-store refresh, same-reference and
 repeated equivalent sources, changing citation verdicts in paragraphs/lists,

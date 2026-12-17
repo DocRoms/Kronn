@@ -168,11 +168,11 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability/import.rs:505-508#remap_value_counted]
 [src: file: backend/src/api/artifact_portability/import.rs:1015-1018#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:28-36#ExportCitedDialog]
-[src: file: frontend/src/pages/PagesPage.tsx:312-316#artifactRebuild]
+[src: file: frontend/src/pages/PagesPage.tsx:317-321#artifactRebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py:8818-8833#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:763-765#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1157-1159#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:103#setApprovedExecIds]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -250,7 +250,7 @@ Workflow run when that provenance still exists. A publication that changes no
 dataset at all writes no ledger entry (KT-1819), so the timeline lists data
 updates; the "Synced" time next to it is the Artifact's `last_published_at`, which
 every successful publication moves, changed or not.
-`[src: file: frontend/src/pages/PagesPage.tsx:1155-1156#lastRefreshAt]`
+`[src: file: frontend/src/pages/PagesPage.tsx:1162-1163#lastRefreshAt]`
 Every enabled linked Workflow also exposes a compact run
 action in this control; disabled Workflows remain visible but cannot be launched
 until the operator enables them from the Workflow screen.
@@ -349,7 +349,7 @@ shown, and while the library search holds a query, as the project groups do),
 its « … » menu offers **Open in mosaic** and **Delete the folder**. Its
 count is the rows it lists (search applied, archived Artifacts left out).
 [src: file: frontend/src/lib/stepArtifacts.ts:29-43#visibleRunFolders]
-[src: file: frontend/src/pages/PagesPage.tsx:1074-1100#runSections]
+[src: file: frontend/src/pages/PagesPage.tsx:1081-1107#runSections]
 
 **Lifetime.** Deleting one Artifact drops its link (foreign key `ON DELETE
 CASCADE`), and the run view offers the button again. Deleting a run, all the
@@ -481,7 +481,7 @@ normalization per observation and retain `observed_at` plus
 `workflow_run_id`. `[src: file: frontend/src/lib/live-page-csv.ts:1-106#ExportCell]` The
 export uses a semicolon for French and Spanish UI locales so spreadsheet tools
 configured with those regional separators open columns directly; other locales
-keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:805-829#exportDatasetCsv]`
+keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:812-836#exportDatasetCsv]`
 
 ## Theme and refresh behavior
 
@@ -665,9 +665,9 @@ the HTTP-agent tools, a repository import) is never refused: the last save
 wins, as before.
 `[src: file: backend/src/db/live_pages.rs:569-628#update_live_page_html_from]`
 `[src: file: backend/src/api/live_pages.rs:527-544#update_html_route]`
-`[src: file: frontend/src/pages/PagesPage.tsx:728-738#toggleHtmlEditor]`
-`[src: file: frontend/src/pages/PagesPage.tsx:697-724#persistHtml]`
-`[src: file: frontend/src/pages/PagesPage.tsx:676-693#readConflictingHtml]`
+`[src: file: frontend/src/pages/PagesPage.tsx:735-745#toggleHtmlEditor]`
+`[src: file: frontend/src/pages/PagesPage.tsx:704-731#persistHtml]`
+`[src: file: frontend/src/pages/PagesPage.tsx:683-700#readConflictingHtml]`
 
 ## Dressing the action card (`kronn-action-skin`)
 
@@ -1450,7 +1450,7 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:251#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:252#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
 [src: file: backend/src/api/artifact_portability/import.rs:1767-1772#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
@@ -1513,7 +1513,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:674-695#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs:1145-1188#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1313-1323#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1314-1324#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

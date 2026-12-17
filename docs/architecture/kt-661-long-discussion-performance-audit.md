@@ -36,7 +36,7 @@ alone does not establish a user-visible duration.
    its revision matches the one the client holds; a changed response replaces
    that discussion's cached detail object.
    [src: file: backend/src/api/discussions/crud.rs:214-244#poll]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:952-953#reconcileLoadedDiscussion]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:954-955#reconcileLoadedDiscussion]
 5. The detail response also queries all message targets belonging to the
    discussion and groups them in a map.
    [src: file: backend/src/db/discussions.rs:3494-3538#list_discussion_message_targets]
@@ -52,7 +52,7 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:4046-4066#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4213-4272#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4215-4274#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
@@ -76,13 +76,13 @@ alone does not establish a user-visible duration.
    There is a per-message
    200,000-character fallback that avoids this Markdown path for very large
    individual messages; it does not cap the count of ordinary messages.
-   [src: file: frontend/src/components/MessageBubble.tsx:2186-2193#MAX_MARKDOWN_CHARS]
+   [src: file: frontend/src/components/MessageBubble.tsx:2191-2198#MAX_MARKDOWN_CHARS]
 5. The active-detail change also triggers an effect that filters the complete
    array to mark the discussion seen.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2006-2020#markDiscussionSeen]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2008-2022#markDiscussionSeen]
    The code-count refresh
    effect is similarly keyed to the message-array length.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2157-2184#setPendingFilesCount]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2159-2186#setPendingFilesCount]
 
 ### Scrolling and streaming
 
@@ -93,13 +93,13 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:2159-2173#lastSettledDiscIdRef]
 2. For streaming content while stuck to the bottom, the page calls
    `scrollIntoView` no more often than once per 250 ms.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2049-2064#lastScrollRef]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2051-2066#lastScrollRef]
 3. Incoming stream chunks are buffered and flush at most once per animation
    frame into the discussion streaming map.
    [src: file: frontend/src/hooks/useRafBatchedStream.ts:20-49#useRafBatchedStream]
    The active streaming text is
    deferred before being passed to the streaming reply renderer.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1574-1580#deferredStreamingText]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1576-1582#deferredStreamingText]
    [src: file: frontend/src/pages/DiscussionsPage.tsx:1574-1582#deferredStreamingText]
 
 ## Findings and priorities
