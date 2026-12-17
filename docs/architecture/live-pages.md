@@ -172,7 +172,7 @@ keep calling the originals.
 [src: file: backend/scripts/disc-introspection-mcp.py:8818-8833#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:763-765#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1157-1159#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:96#setApprovedExecIds]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:103#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -1450,7 +1450,7 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:244#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:251#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
 [src: file: backend/src/api/artifact_portability/import.rs:1767-1772#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS]
