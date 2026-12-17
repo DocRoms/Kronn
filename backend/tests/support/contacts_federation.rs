@@ -3837,6 +3837,107 @@ async fn kt2369_deleting_a_contact_closes_its_socket_at_once() {
     );
 }
 
+/// Second reading (NEON #1) — the socket of a contact deleted here closes with
+/// the refusal code: the peer learns it was deleted, not that a link dropped.
+#[tokio::test]
+async fn kt2369_a_contact_deleted_here_is_closed_with_the_refusal_code() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    let (_peer, mut rx) = test_peer_socket(&state, addr).await;
+    let (_, deleted) = delete_json(router(&state), &format!("/api/contacts/{member}")).await;
+    assert_eq!(deleted["success"], true, "{deleted}");
+    let code = tokio::time::timeout(2 * SECOND, async {
+        while let Some(Ok(frame)) = StreamExt::next(&mut rx).await {
+            if let tokio_tungstenite::tungstenite::Message::Close(frame) = frame {
+                return frame.map(|f| u16::from(f.code));
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten();
+    assert_eq!(code, Some(kronn::api::ws::WS_REFUSED_CLOSE_CODE));
+}
+
+/// Second reading (NEON #1) — once a contact deleted us, what we write to it is
+/// marked not delivered as soon as its link reads offline here, whichever side
+/// dialled: before, it read as offline only, and nothing was ever marked.
+async fn deleted_by_the_host_marks_our_next_message(bob_dials: bool) {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (alice_bob, bob_alice) = pair(&alice, &bob).await;
+    let shared = share_new_room(&alice, "d-gone", &alice_bob).await;
+    let dialler = if bob_dials {
+        bob.clone()
+    } else {
+        alice.clone()
+    };
+    let dials = tokio::spawn(kronn::core::ws_client::run(dialler));
+    assert!(receives_room(&bob, &shared).await);
+    let bob_room = discussion_of(&bob, &shared).await.unwrap();
+    let (_, deleted) = delete_json(router(&alice), &format!("/api/contacts/{alice_bob}")).await;
+    assert_eq!(deleted["success"], true, "{deleted}");
+    let deadline = tokio::time::Instant::now() + 3 * SECOND;
+    while bob.peer_links.is_online(&bob_alice) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(SECOND / 20).await;
+    }
+    let sent = type_message(&bob, &bob_room, "as soon as Alice reads offline").await;
+    let deadline = tokio::time::Instant::now() + 3 * SECOND;
+    let marked = loop {
+        let detail = get_json(router(&bob), &format!("/api/discussions/{bob_room}"))
+            .await
+            .1;
+        let marked = detail["data"]["undelivered"][&sent].clone();
+        if !marked.is_null() || tokio::time::Instant::now() >= deadline {
+            break marked;
+        }
+        tokio::time::sleep(SECOND / 5).await;
+    };
+    dials.abort();
+    assert_eq!(marked, serde_json::json!(["Alice"]));
+}
+
+#[tokio::test]
+async fn kt2369_deleted_by_a_contact_that_dialled_us_marks_our_next_message() {
+    deleted_by_the_host_marks_our_next_message(false).await;
+}
+
+#[tokio::test]
+async fn kt2369_deleted_by_a_contact_we_dialled_marks_our_next_message() {
+    deleted_by_the_host_marks_our_next_message(true).await;
+}
+
+/// Second reading (NEON #2) — a sync request from a contact turned to re-pair
+/// is not answered: a withdrawal would drop its copy's membership, and proving
+/// the pairing again restores the contact.
+#[tokio::test]
+async fn kt2369_a_sync_request_from_a_contact_to_re_pair_withdraws_nothing() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-kept", "s-kept", &[&member]).await;
+    let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
+    let id = member.clone();
+    state
+        .db
+        .with_conn(move |conn| kronn::db::contacts::demote_to_repair(conn, &id))
+        .await
+        .unwrap();
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "disc_sync_request",
+            "shared_discussion_id": "s-kept",
+            "since_timestamp": 0,
+        }),
+    )
+    .await;
+    let withdrawn = next_frame_of_type(&mut rx, "share_withdrawn", 2 * SECOND).await;
+    assert!(withdrawn.is_none(), "{withdrawn:?}");
+}
+
 /// D3 backstop — the edit route refuses a message a contact wrote, whatever
 /// the screen offers.
 #[tokio::test]

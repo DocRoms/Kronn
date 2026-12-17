@@ -95,6 +95,25 @@ describe('a shared discussion (KT-2371)', () => {
     },
   );
 
+  // Second reading (NEON #5) — an agent reply the host relays says so too.
+  it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
+    'says a relayed agent reply is the host\'s word (%s)',
+    language => {
+      const dict = LOCALES[language] as Record<string, string>;
+      const { container } = render(
+        <I18nProvider>
+          <MessageBubble
+            {...props(language)}
+            msg={message({ role: 'Agent', agent_type: 'ClaudeCode', author_pseudo: 'Alice (via Hugo)' })}
+            fromPeer="Alice (via Hugo)" relayedBy="Hugo"
+          />
+        </I18nProvider>,
+      );
+      const peer = container.querySelector('.disc-msg-agent-peer') as HTMLElement;
+      expect(peer.title).toBe(interpolate(dict['disc.authorKindRelayedTitle'] ?? '', ['Hugo']));
+    },
+  );
+
   it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
     'sends a message naming no agent to the contacts, not to nobody (%s)',
     language => {

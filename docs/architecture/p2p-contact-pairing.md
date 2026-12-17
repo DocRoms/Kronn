@@ -263,7 +263,8 @@ variant, the contact id, so no public-code path remains.
   `/api/health`, which answers for anyone.
 - **A refused dial is never online.** Two refusals in a row (close code 4401,
   or a listener whose proof fails) turn the contact to `needs_repair`, and the
-  interface says what to do.
+  interface says what to do. A socket whose handshake completed and that the
+  peer then closes with 4401 turns it at once: only a deletion closes one so.
 - **A refusal proves nothing, a proof does.** A peer that deleted us and
   something else answering at its address refuse the same way. So a contact to
   re-pair that still holds both secrets is still dialled: after five minutes,
@@ -296,8 +297,13 @@ variant, the contact id, so no public-code path remains.
   never waits for a peer that stopped reading: up to 200 answers wait for it
   (twice the mirror checks a link sends), and past that it is dropped. No
   answer repeats an id longer than 128 characters. Deleting a contact closes
-  its sockets at once (`ContactChange::Deleted`); a message it sent before the
-  close is refused as `not_member`, not dropped.
+  its sockets at once (`ContactChange::Deleted`) with 4401, after the answers
+  queued for it: a message it sent before the close is refused as
+  `not_member`, not dropped, and the peer turns the contact to re-pair before
+  its link reads offline, so what it writes next is marked not delivered. A
+  contact turned to re-pair is closed with no code, since proving the pairing
+  again restores it. Only a chat message from a revoked contact is answered:
+  an answered sync request would read as a withdrawn share.
 - **Grants ask for the code.** With an authenticator enrolled, generating a
   pairing code, adding a contact, sharing a discussion and giving a deleted
   contact's discussions back ask for it once. Each handler validates the whole

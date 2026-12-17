@@ -982,7 +982,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     <span
                       className="disc-msg-agent-peer"
                       style={{ opacity: 0.6, fontWeight: 400 }}
-                      title={t('disc.federatedReplyTitle', msg.author_pseudo)}
+                      title={relayedBy ? t('disc.authorKindRelayedTitle', relayedBy) : t('disc.federatedReplyTitle', msg.author_pseudo)}
                     >
                       · {msg.author_pseudo}
                     </span>

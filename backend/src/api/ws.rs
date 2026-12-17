@@ -628,6 +628,7 @@ async fn handle_socket(
         let mut welcomed = false;
         // The contact a catch-up is owed to, once its requests are queued.
         let mut owed: Option<String> = None;
+        let mut revoked = false;
         loop {
             if pending.is_empty() {
                 // Every queued request is written: the debt is paid.
@@ -640,7 +641,10 @@ async fn handle_socket(
                     let Some(invite) = pending.pop_front() else { continue };
                     let Some(Admission::Peer(id)) = admission_rx.borrow().clone() else { break };
                     match PeerAuth::ContactId(id).may_receive(&state, &invite).await {
-                        None => break,
+                        None => {
+                            revoked = true;
+                            break;
+                        }
                         Some(false) => continue,
                         Some(true) => invite,
                     }
@@ -653,8 +657,7 @@ async fn handle_socket(
                 }
                 Some(direct) = direct_rx.recv() => direct,
                 Some((code, reason)) = refuse_rx.recv() => {
-                    let frame = CloseFrame { code, reason: reason.into() };
-                    let _ = ws_sender.send(Message::Close(Some(frame))).await;
+                    close_after_answers(&mut ws_sender, &mut direct_rx, code, reason).await;
                     break;
                 }
                 recv = broadcast_rx.recv() => match recv {
@@ -675,7 +678,10 @@ async fn handle_socket(
                                 }
                                 // Only a member of that shared discussion gets it.
                                 match PeerAuth::ContactId(contact_id).may_receive(&state, &msg).await {
-                                    None => break,
+                                    None => {
+                                        revoked = true;
+                                        break;
+                                    }
                                     Some(false) => continue,
                                     Some(true) => {}
                                 }
@@ -721,6 +727,20 @@ async fn handle_socket(
                 }
             }
         }
+        // KT-2369 — a contact deleted here is told so, after its answers.
+        let admitted = admission_rx.borrow().clone();
+        if let (true, Some(Admission::Peer(id))) = (revoked, admitted) {
+            if deleted_here(&state, &id).await {
+                let reason = crate::db::contacts::WS_REFUSED_REASON;
+                close_after_answers(
+                    &mut ws_sender,
+                    &mut direct_rx,
+                    WS_REFUSED_CLOSE_CODE,
+                    reason,
+                )
+                .await;
+            }
+        }
     };
 
     let recv = async {
@@ -750,7 +770,15 @@ async fn handle_socket(
             };
             let text = match frame {
                 Message::Text(text) => text,
-                Message::Close(_) => break,
+                Message::Close(frame) => {
+                    // KT-2369 — a contact that proved the pairing, then closes
+                    // with the refusal code, deleted us: to re-pair at once.
+                    let refused = frame.is_some_and(|f| f.code == WS_REFUSED_CLOSE_CODE);
+                    if let (true, Some(id)) = (refused, peer_contact.as_deref()) {
+                        crate::core::ws_client::demote_to_repair(&state, id).await;
+                    }
+                    break;
+                }
                 _ => continue,
             };
             let Ok(ws_msg) = serde_json::from_str::<WsMessage>(&text) else {
@@ -905,8 +933,16 @@ async fn handle_socket(
                 Ingest::Revoked => {
                     tracing::warn!("WS: peer {peer_ip} is no longer authorized, closing");
                     let peer = PeerAuth::ContactId(contact_id.to_owned());
-                    if let Some(refusal) = revoked_refusal(&state, &ws_msg, &peer).await {
-                        let _ = direct_tx.send(refusal).await;
+                    let refusal = revoked_refusal(&state, &ws_msg, &peer).await;
+                    let answered = refusal.is_some_and(|r| direct_tx.try_send(r).is_ok());
+                    let told = deleted_here(&state, contact_id).await
+                        && refuse_tx
+                            .try_send((
+                                WS_REFUSED_CLOSE_CODE,
+                                crate::db::contacts::WS_REFUSED_REASON,
+                            ))
+                            .is_ok();
+                    if answered || told {
                         tokio::time::sleep(REFUSAL_GRACE).await;
                     }
                     break;
@@ -956,6 +992,13 @@ async fn handle_socket(
                     || !pin_holds(&state, &contact_id, pin.as_deref()).await
                 {
                     tracing::warn!("WS: peer {peer_ip} was revoked or re-paired, closing");
+                    // KT-2369 — the send half tells a deleted contact so.
+                    let reason = crate::db::contacts::WS_REFUSED_REASON;
+                    if deleted_here(&state, &contact_id).await
+                        && refuse_tx.try_send((WS_REFUSED_CLOSE_CODE, reason)).is_ok()
+                    {
+                        tokio::time::sleep(REFUSAL_GRACE).await;
+                    }
                     break;
                 }
             }
@@ -1251,15 +1294,16 @@ pub fn delivery_refusal(
     }
 }
 
-/// KT-2369 — the answer to a message from a contact deleted or turned to
-/// re-pair here, so its author marks it not delivered. None when P2P is off or
-/// the check failed: the next link's catch-up delivers it.
+/// KT-2369 — the answer to a chat message from a contact deleted or turned to
+/// re-pair here, so its author marks it not delivered. Nothing else is
+/// answered: a sync request answered so would read as a withdrawn share. None
+/// when P2P is off or the check failed: the next link's catch-up delivers it.
 pub async fn revoked_refusal(
     state: &AppState,
     msg: &WsMessage,
     peer: &PeerAuth,
 ) -> Option<WsMessage> {
-    if !state.p2p.enabled() {
+    if !matches!(msg, WsMessage::ChatMessage { .. }) || !state.p2p.enabled() {
         return None;
     }
     let check = peer.clone();
@@ -1271,6 +1315,46 @@ pub async fn revoked_refusal(
         Ok(None) => delivery_refusal(msg, crate::models::DeliveryRefusal::NotMember),
         _ => None,
     }
+}
+
+/// KT-2369 — the contact was deleted here (P2P on, the check held): its socket
+/// closes with the refusal code, so the peer turns it to re-pair at once and
+/// marks what it sends next as not delivered. A contact to re-pair is not told
+/// so: proving the pairing again restores it.
+pub async fn deleted_here(state: &AppState, contact_id: &str) -> bool {
+    if !state.p2p.enabled() {
+        return false;
+    }
+    let id = contact_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| Ok(crate::db::contacts::get_contact(conn, &id)?.is_none()))
+        .await
+        .unwrap_or(false)
+}
+
+/// KT-2369 — the answers queued for a socket go out before its close frame.
+async fn close_after_answers<S>(
+    ws_sender: &mut S,
+    direct_rx: &mut tokio::sync::mpsc::Receiver<WsMessage>,
+    code: u16,
+    reason: &'static str,
+) where
+    S: futures::Sink<Message> + Unpin,
+{
+    while let Ok(answer) = direct_rx.try_recv() {
+        let Ok(json) = serde_json::to_string(&answer) else {
+            continue;
+        };
+        if ws_sender.send(Message::Text(json.into())).await.is_err() {
+            return;
+        }
+    }
+    let frame = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    let _ = ws_sender.send(Message::Close(Some(frame))).await;
 }
 
 /// Decide a connection's Presence: only the frontend presents itself this way,

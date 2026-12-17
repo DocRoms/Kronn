@@ -216,7 +216,7 @@ async fn connect_to_peer(state: AppState, contact: crate::models::Contact) {
                 if end == PeerEnd::Refused {
                     refusals += 1;
                     if refusals >= REFUSALS_BEFORE_REPAIR && !to_repair {
-                        demote_to_repair(&state, &contact).await;
+                        demote_to_repair(&state, &contact.id).await;
                         to_repair = true;
                     }
                 } else {
@@ -628,6 +628,8 @@ async fn handle_peer_connection(
     // KT-2369 — answers to the peer (a refused message) go out on the send half.
     let (reply_tx, mut reply_rx) =
         tokio::sync::mpsc::channel::<WsMessage>(crate::api::ws::PEER_ANSWERS_QUEUED);
+    // KT-2369 — a contact deleted here is told so by the send half.
+    let (close_tx, mut close_rx) = tokio::sync::mpsc::channel::<()>(1);
     let refused = std::sync::atomic::AtomicBool::new(false);
 
     // Keys of chat/invite frames received FROM this peer, never echoed back
@@ -641,6 +643,7 @@ async fn handle_peer_connection(
         // killing the socket, and surfaces a dead one as a failed send.
         let mut keepalive = tokio::time::interval(WS_KEEPALIVE_INTERVAL);
         keepalive.tick().await;
+        let mut revoked = false;
         loop {
             tokio::select! {
                 _ = keepalive.tick() => {
@@ -651,6 +654,10 @@ async fn handle_peer_connection(
                     {
                         break;
                     }
+                }
+                Some(()) = close_rx.recv() => {
+                    close_refused(&mut ws_sender, &mut reply_rx).await;
+                    break;
                 }
                 Some(reply) = reply_rx.recv() => {
                     let Ok(json) = serde_json::to_string(&reply) else {
@@ -672,7 +679,10 @@ async fn handle_peer_connection(
                         }
                         // Only a member of that shared discussion gets it.
                         match peer.may_receive(state, &msg).await {
-                            None => break,
+                            None => {
+                                revoked = true;
+                                break;
+                            }
                             Some(false) => continue,
                             Some(true) => {}
                         }
@@ -693,6 +703,9 @@ async fn handle_peer_connection(
                     Err(RecvError::Closed) => break,
                 }
             }
+        }
+        if revoked && crate::api::ws::deleted_here(state, contact_id).await {
+            close_refused(&mut ws_sender, &mut reply_rx).await;
         }
     };
 
@@ -741,9 +754,11 @@ async fn handle_peer_connection(
             }
             match crate::api::ws::ingest_relayable_frame(state, &ws_msg, &peer).await {
                 crate::api::ws::Ingest::Revoked => {
-                    let refusal = crate::api::ws::revoked_refusal(state, &ws_msg, &peer);
-                    if let Some(refusal) = refusal.await {
-                        let _ = reply_tx.send(refusal).await;
+                    let refusal = crate::api::ws::revoked_refusal(state, &ws_msg, &peer).await;
+                    let answered = refusal.is_some_and(|r| reply_tx.try_send(r).is_ok());
+                    let told = crate::api::ws::deleted_here(state, contact_id).await
+                        && close_tx.try_send(()).is_ok();
+                    if answered || told {
                         tokio::time::sleep(crate::api::ws::REFUSAL_GRACE).await;
                     }
                     break;
@@ -787,6 +802,11 @@ async fn handle_peer_connection(
             if !peer.check(state).await
                 || !crate::api::ws::pin_holds(state, contact_id, Some(&pin)).await
             {
+                if crate::api::ws::deleted_here(state, contact_id).await
+                    && close_tx.try_send(()).is_ok()
+                {
+                    tokio::time::sleep(crate::api::ws::REFUSAL_GRACE).await;
+                }
                 break;
             }
         }
@@ -799,32 +819,67 @@ async fn handle_peer_connection(
         _ = crate::api::federation::until_p2p_off(state) => {}
     }
     if refused.load(std::sync::atomic::Ordering::Relaxed) {
+        // KT-2369 — the peer proved the pairing, then refused this socket: it
+        // deleted us. To re-pair before the link reads offline, so what is
+        // sent next is marked not delivered.
+        demote_to_repair(state, contact_id).await;
         PeerEnd::Refused
     } else {
         PeerEnd::Other
     }
 }
 
-/// KT-2369 — the peer refuses our socket again and again: the contact is to
+/// KT-2369 — the peer refuses our socket again and again, or closed a socket it
+/// had proven with the refusal code (it deleted us): the contact is to
 /// re-pair, and the interface says so.
-async fn demote_to_repair(state: &AppState, contact: &crate::models::Contact) {
-    let id = contact.id.clone();
+pub(crate) async fn demote_to_repair(state: &AppState, contact_id: &str) {
+    let id = contact_id.to_owned();
     let demoted = state
         .db
-        .with_conn(move |conn| crate::db::contacts::demote_to_repair(conn, &id))
+        .with_conn(move |conn| {
+            let Some(contact) = crate::db::contacts::get_contact(conn, &id)? else {
+                return Ok(None);
+            };
+            Ok(crate::db::contacts::demote_to_repair(conn, &id)?.then_some(contact.pseudo))
+        })
         .await
-        .unwrap_or(false);
-    if demoted {
-        tracing::warn!(
-            "WS client: {} refuses our connection, the contact is to re-pair",
-            contact.pseudo
-        );
+        .ok()
+        .flatten();
+    if let Some(pseudo) = demoted {
+        tracing::warn!("WS client: {pseudo} refuses our connection, the contact is to re-pair");
         let _ = state.ws_broadcast.send(WsMessage::ContactChanged {
-            contact_id: contact.id.clone(),
-            pseudo: contact.pseudo.clone(),
+            contact_id: contact_id.to_owned(),
+            pseudo,
             change: crate::models::ContactChange::NeedsRepair,
         });
     }
+}
+
+/// KT-2369 — the answers queued for the peer go out before the refusal close
+/// that tells a contact deleted here so.
+async fn close_refused<S>(ws_sender: &mut S, reply_rx: &mut tokio::sync::mpsc::Receiver<WsMessage>)
+where
+    S: futures::Sink<tungstenite::Message> + Unpin,
+{
+    while let Ok(reply) = reply_rx.try_recv() {
+        let Ok(json) = serde_json::to_string(&reply) else {
+            continue;
+        };
+        if ws_sender
+            .send(tungstenite::Message::Text(json.into()))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+    let frame = tungstenite::protocol::CloseFrame {
+        code: crate::api::ws::WS_REFUSED_CLOSE_CODE.into(),
+        reason: crate::db::contacts::WS_REFUSED_REASON.into(),
+    };
+    let _ = ws_sender
+        .send(tungstenite::Message::Close(Some(frame)))
+        .await;
 }
 
 /// Bounded set of relay dedup-keys recently received **from** a peer, so a
