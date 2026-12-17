@@ -53,8 +53,8 @@ container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:6212-6215#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5524-5526#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3737-3747#apply]
-[src: file: backend/src/agents/runner.rs:16269-16278#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16540-16544#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:16257-16266#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16528-16532#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:573-593#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -62,8 +62,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16093-16112#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16282-16294#is_codex]
+[src: file: backend/src/agents/runner.rs:16081-16100#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16270-16282#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -484,7 +484,7 @@ including ordinary non-strict and direct launches. Unit coverage checks host
 aliases, duplicate aliases and path escaping.
 [src: file: backend/tests/adapter_worker_policy.rs:193-223#trust_overrides]
 [src: file: backend/tests/adapter_worker_policy.rs:226-316#config_keys]
-[src: file: backend/src/agents/runner_test_tests_up.rs:13110-13171#codex_project_trust_override_preserves_paths_and_host_alias]
+[src: file: backend/src/agents/runner_test_tests_up.rs:13115-13176#codex_project_trust_override_preserves_paths_and_host_alias]
 [src: file: backend/src/acp/codex_adapter.rs:207-219#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations

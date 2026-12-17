@@ -45,7 +45,7 @@ that remain are anti-hang bounds, never waits — every one of them resolves on 
 socket event.
 [src: file: backend/src/acp.rs:4538-4555#FixtureLink]
 [src: file: backend/src/acp.rs:4575-4610#command]
-[src: file: backend/src/acp.rs:4554-4557#FIXTURE_GUARD]
+[src: file: backend/src/acp.rs:4557-4560#FIXTURE_GUARD]
 
 The in-process tests pin the ownership rules without a subprocess and without
 timing, including that a PANICKING drain is reported as an error rather than
@@ -53,7 +53,7 @@ folded into the non-fatal cancellation policy: the drained task holds a `oneshot
 the event that the task was dropped. The cancellation test polls the `shutdown`
 future once before dropping it — an unpolled `async fn` has not run its body, so
 dropping it would exercise nothing and pass for the wrong reason.
-[src: file: backend/src/acp.rs:4413-4430#dropping_the_dispatcher_owner_cancels_the_drain]
+[src: file: backend/src/acp.rs:4416-4433#dropping_the_dispatcher_owner_cancels_the_drain]
 [src: file: backend/src/acp.rs:4483-4505#a_panicking_drain_is_reported_as_an_error]
 [src: file: backend/src/acp.rs:4507-4536#cancelling_a_shutdown_in_flight_still_cancels_the_drain]
 
@@ -65,10 +65,10 @@ session-creation failures, and no longer discards its own cleanup error. A
 scripted transport counts its shutdowns, so "did this path clean up?" is
 asserted on all three outcomes rather than read off the source — and a failing
 cleanup never replaces the failure that caused it.
-[src: file: backend/src/agents/runner.rs:7142-7151#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:7142-7153#acp_start_failure]
-[src: file: backend/src/agents/runner.rs:7142-7150#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:7130-7139#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:7130-7141#acp_start_failure]
+[src: file: backend/src/agents/runner.rs:7130-7138#acp_start_failure]
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:80-120#discover_with_transport]
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:381-392#ScriptedTransport]
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:476-516#discovery_shuts_the_transport_down_when_initialize_fails]
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:518-544#a_failing_cleanup_never_hides_the_failure_that_caused_it]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs:417-428#ScriptedTransport]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs:512-552#discovery_shuts_the_transport_down_when_initialize_fails]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs:554-580#a_failing_cleanup_never_hides_the_failure_that_caused_it]

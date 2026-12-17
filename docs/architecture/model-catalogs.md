@@ -57,7 +57,7 @@ does not make a hidden hard-coded fallback reappear.
   `/v1/videos/models`); they are merged by exact model id and persisted under
   `http:<connection-id>`. NVIDIA capability metadata is read from its model
   records. A saved media slot never invents a capability.
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:80-109#discover_with_transport]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs:87-116#discover_with_transport]
 [src: file: backend/src/core/model_catalog/codex_discovery.rs:101-127#discover]
 [src: file: backend/src/core/model_catalog/codex_discovery.rs:129-214#run_handshake_and_list]
 [src: file: backend/src/api/external_api_connections.rs:333-500#probe_models]

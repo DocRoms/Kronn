@@ -43,7 +43,7 @@ their actual type to the authored string type.
 Ollama still receives the same envelope through its native `format` field,
 with a non-streaming request. No change to its decoding schema is required.
 [src: file: backend/src/agents/runner.rs:9353-9407#build_ollama_chat_body]
-[src: file: backend/src/workflows/steps.rs:1293-1301#ollama_envelope_format]
+[src: file: backend/src/workflows/steps.rs:1296-1304#ollama_envelope_format]
 
 ## Guarantees and regression coverage
 
@@ -54,7 +54,7 @@ That local validator supports a subset of JSON Schema; it is not a replacement
 for full provider-enforced validation. For example, it does not enforce
 `additionalProperties` or resolve `$ref`.
 [src: file: backend/src/workflows/steps.rs:699-722#validate_envelope_against_schema]
-[src: file: backend/src/workflows/steps.rs:904-922#on_invalid]
+[src: file: backend/src/workflows/steps.rs:907-925#on_invalid]
 [src: file: backend/src/workflows/template.rs:1435-1455#validate_envelope_against_schema]
 
 Body regressions cover explicit `strict: false`, preservation of nested optional
@@ -63,7 +63,7 @@ absence of `response_format` when no schema is supplied. The workflow regression
 passes the actual envelope to both request builders and checks the unchanged
 Ollama `format` and the non-strict OpenAI schema.
 [src: file: backend/src/agents/chat_codec.rs:502-567#build_openai_chat_body]
-[src: file: backend/src/workflows/steps.rs:2758-2796#build_openai_chat_body]
+[src: file: backend/src/workflows/steps.rs:2783-2821#build_openai_chat_body]
 
 Schema errors still do not trigger the KT-709 unsupported-feature fallback;
 the existing refusal regressions exercise that distinction.
