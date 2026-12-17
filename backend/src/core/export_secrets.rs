@@ -36,8 +36,9 @@ pub struct RedactedField {
     pub name: String,
     /// Dotted location, e.g. `api_headers.Authorization` or `args.3`.
     pub field: String,
-    /// A Notify step's URL only: the entry of the export's `keep` list that
-    /// writes it as typed ([`redact_workflow_keeping`]), bound to that URL.
+    /// A Notify step's URL only: the entry offered to keep it, bound to that
+    /// URL. Followed by `#` and the SHA-256 of the value the user was shown,
+    /// it writes it as typed ([`redact_workflow_keeping`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep: Option<String>,
@@ -4130,33 +4131,53 @@ pub fn notify_url_place(workflow_id: &str, steps: &str, index: usize) -> String 
     format!("{workflow_id}.{steps}.{index}.notify_config.url")
 }
 
-/// The entry of an export's `keep` list that keeps `url` at `place`: the
-/// place and a tag of the URL, so an entry offered for one URL never keeps
-/// another the step holds since (steps reordered in another tab, an agent's
-/// update). The tag is keyed by a secret drawn once per process: the file it
-/// is written in cannot confirm a guess of the masked URL.
+/// The entry an export offers to keep `url` at `place`: the place and a tag
+/// of the URL, so an entry offered for one URL never keeps another the step
+/// holds since (steps reordered in another tab, an agent's update). The tag
+/// is keyed by a secret drawn once per process: the file it is written in
+/// cannot confirm a guess of the masked URL.
 fn notify_url_keep(place: &str, url: &str) -> String {
+    let tag = hmac_sha256(keep_key(), &[place.as_bytes(), &[0], url.as_bytes()]);
+    format!("{place}#{}", lower_hex(&tag[..8]))
+}
+
+/// The entry of a `keep` list that keeps `url`: the `offered` entry and the
+/// SHA-256 of the value the user was shown. The URL is kept only when it is
+/// both the one offered and the one shown, which the dialog reads apart.
+fn shown_keep(offered: &str, url: &str) -> String {
     use sha2::{Digest, Sha256};
+    format!("{offered}#{}", lower_hex(&Sha256::digest(url.as_bytes())))
+}
+
+/// The key of the tags of `keep` entries: 32 random bytes, drawn once per process.
+fn keep_key() -> &'static [u8; 64] {
     static KEY: std::sync::OnceLock<[u8; 64]> = std::sync::OnceLock::new();
-    let key = KEY.get_or_init(|| {
+    KEY.get_or_init(|| {
         let mut key = [0u8; 64];
         key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         key[16..32].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         key
-    });
-    // HMAC-SHA256 (RFC 2104) of the place and the URL.
-    let inner = Sha256::new()
-        .chain_update(key.map(|byte| byte ^ 0x36))
-        .chain_update(place.as_bytes())
-        .chain_update([0])
-        .chain_update(url.as_bytes())
-        .finalize();
-    let tag = Sha256::new()
+    })
+}
+
+/// HMAC-SHA256 (RFC 2104) of `parts`, one after the other, under `key`.
+fn hmac_sha256(key: &[u8; 64], parts: &[&[u8]]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut inner = Sha256::new().chain_update(key.map(|byte| byte ^ 0x36));
+    for part in parts {
+        inner.update(part);
+    }
+    let outer = Sha256::new()
         .chain_update(key.map(|byte| byte ^ 0x5c))
-        .chain_update(inner)
+        .chain_update(inner.finalize())
         .finalize();
-    let hex: String = tag[..8].iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{place}#{hex}")
+    let mut tag = [0; 32];
+    tag.copy_from_slice(&outer);
+    tag
+}
+
+fn lower_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Why an export refuses its `keep` list.
@@ -4164,8 +4185,8 @@ fn notify_url_keep(place: &str, url: &str) -> String {
 pub enum KeepRefusal {
     /// An entry names no Notify URL of this export.
     Unknown,
-    /// An entry was offered for a URL its step no longer holds: the steps
-    /// changed since the dialog read them.
+    /// An entry was offered for a URL its step no longer holds, or the user
+    /// was shown another: the steps changed while the dialog read them.
     Changed,
 }
 
@@ -4174,7 +4195,7 @@ impl std::fmt::Display for KeepRefusal {
         f.write_str(match self {
             KeepRefusal::Unknown => "An entry of `keep` names no notify URL of this export",
             KeepRefusal::Changed => {
-                "A notify URL to keep changed since it was offered: read the export again"
+                "A notify URL to keep is no longer the one offered and shown: read the export again"
             }
         })
     }
@@ -4202,9 +4223,13 @@ pub fn keep_refusal<'a>(
     refusal
 }
 
-/// Whether `entry` has the form of a `keep` entry of `workflow_id`.
+/// Whether `entry` has the form of a `keep` entry of `workflow_id`
+/// ([`shown_keep`]). Read from the end: the workflow's id may hold a `#`.
 fn is_notify_url_keep(entry: &str, workflow_id: &str) -> bool {
-    let Some((place, tag)) = entry.split_once('#') else {
+    let Some((offered, shown)) = entry.rsplit_once('#') else {
+        return false;
+    };
+    let Some((place, tag)) = offered.rsplit_once('#') else {
         return false;
     };
     let Some(rest) = place
@@ -4221,17 +4246,21 @@ fn is_notify_url_keep(entry: &str, workflow_id: &str) -> bool {
     };
     matches!(list, "steps" | "on_failure")
         && index.parse::<usize>().is_ok_and(|n| n.to_string() == index)
-        && tag.len() == 16
-        && tag.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        && [(tag, 16), (shown, 64)].into_iter().all(|(hex, len)| {
+            hex.len() == len
+                && hex
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
 }
 
 /// [`redact_workflow`], then the URL of each Notify step `keep` names written
 /// back as typed. A Notify URL is masked by default: it can be the credential
 /// itself, and nothing in an address tells. Its listed field gives the entry
-/// that keeps it, or why it cannot be kept: a URL these readers or the
+/// offered to keep it, or why it cannot be kept: a URL these readers or the
 /// baseline's mask as free text stays masked. Returns the entries of `keep`
-/// that name a Notify URL of this workflow as it is now ([`keep_refusal`]
-/// tells the others).
+/// that name a Notify URL of this workflow as it is now, offered and shown
+/// ([`shown_keep`]; [`keep_refusal`] tells the others).
 pub fn redact_workflow_keeping<W: Resource<kind::Workflow>>(
     workflow: &mut W,
     keep: &std::collections::BTreeSet<String>,
@@ -4287,16 +4316,17 @@ pub fn redact_workflow_keeping<W: Resource<kind::Workflow>>(
         }
         let place = notify_url_place(&id, list, index);
         let entry = notify_url_keep(&place, url);
+        let shown = shown_keep(&entry, url);
         found[at].place = Some(place);
         if free_text_masked(url) {
             found[at].keep_refused = Some("secret".to_owned());
-        } else if keep.contains(&entry) {
+        } else if keep.contains(&shown) {
             kept.push((list, index, url.to_owned(), at));
         } else {
-            found[at].keep = Some(entry.clone());
+            found[at].keep = Some(entry);
         }
-        if keep.contains(&entry) {
-            answered.insert(entry);
+        if keep.contains(&shown) {
+            answered.insert(shown);
         }
     }
     if kept.is_empty() {

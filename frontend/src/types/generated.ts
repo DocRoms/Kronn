@@ -10302,8 +10302,9 @@ kind: string, resource_id: string, name: string,
  */
 field: string,
 /**
- * A Notify step's URL only: the entry of the export's `keep` list that
- * writes it as typed ([`redact_workflow_keeping`]), bound to that URL.
+ * A Notify step's URL only: the entry offered to keep it, bound to that
+ * URL. Followed by `#` and the SHA-256 of the value the user was shown,
+ * it writes it as typed ([`redact_workflow_keeping`]).
  */
 keep?: string,
 /**

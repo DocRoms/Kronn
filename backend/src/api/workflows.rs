@@ -5660,10 +5660,12 @@ pub async fn export_workflow_within(
     // Only the URL of a Notify step of this file, as offered, can be kept:
     // any other entry (a header, a Gate URL, another workflow, a URL its step
     // no longer holds) refuses the export.
-    let workflow_ids = std::iter::once(exported.id.as_str())
-        .chain(referenced_workflows.iter().map(|workflow| workflow.id.as_str()));
-    if let Some(refusal) =
-        crate::core::export_secrets::keep_refusal(&keep, &answered, workflow_ids)
+    let workflow_ids = std::iter::once(exported.id.as_str()).chain(
+        referenced_workflows
+            .iter()
+            .map(|workflow| workflow.id.as_str()),
+    );
+    if let Some(refusal) = crate::core::export_secrets::keep_refusal(&keep, &answered, workflow_ids)
     {
         return keep_refused(refusal);
     }

@@ -484,7 +484,8 @@ pub struct CitedPlace {
 /// objects its steps cite: `exclude` lists their ids, comma-separated.
 /// `follow_cited=false` follows no citation at all (a clone keeps calling
 /// the originals). KT-2329 — `keep` lists, comma-separated, the Notify step
-/// URLs the user chose to write as typed (`RedactedField::keep`).
+/// URLs the user chose to write as typed: each entry offered
+/// (`RedactedField::keep`), then `#` and the SHA-256 of the URL shown.
 #[derive(Debug, Default, Deserialize)]
 pub struct ExportQuery {
     #[serde(default)]

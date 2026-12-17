@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../lib/I18nContext';
 import { workflows as workflowsApi } from '../lib/api';
-import { redactedFieldLabel, type NotifyUrlChoice } from '../lib/redactedFields';
+import { keepShown, offerOf, redactedFieldLabel, type NotifyUrlChoice } from '../lib/redactedFields';
 
 export interface ExportNotifyUrlsProps {
   /** The notify URLs the file masks, as the server listed them. */
   urls: NotifyUrlChoice[];
-  /** The entries the file is built keeping. */
+  /** The entries the file is built keeping (`keepShown`). */
   kept: string[];
   /** Builds the file again keeping these entries. */
   onKeep: (kept: string[]) => void;
@@ -19,11 +19,13 @@ export interface ExportNotifyUrlsProps {
  * KT-2329 — the notify URLs of an export, each masked by default: a URL can
  * itself be the key. A row the user ticks is written as typed; one holding a
  * credential Kronn reads stays masked and says so. A value is read from the
- * saved workflow, never from the file.
+ * saved workflow, never from the file; a ticked row keeps showing the value
+ * it was ticked on, the one its entry binds and the file holds.
  */
 export function ExportNotifyUrls({ urls, kept, onKeep, busy = false, titled = false }: ExportNotifyUrlsProps) {
   const { t } = useT();
   const values = useNotifyUrlValues(urls);
+  const [ticked, setTicked] = useState<ReadonlyMap<string, string>>(() => new Map());
   return (
     <section className="export-cited-urls" data-testid="export-urls">
       {titled && <h4 className="export-cited-missing-title">{t('exp.keepUrls.title')}</h4>}
@@ -32,8 +34,9 @@ export function ExportNotifyUrls({ urls, kept, onKeep, busy = false, titled = fa
         {urls.map((url, row) => {
           const step = url.field.name;
           const keep = url.keep;
-          const value = keep ? values[keep] : undefined;
-          const checked = !!keep && kept.includes(keep);
+          const entry = keep ? kept.find(candidate => offerOf(candidate) === keep) : undefined;
+          const checked = entry !== undefined;
+          const value = !keep ? undefined : (entry !== undefined ? ticked.get(entry) : undefined) ?? values[keep];
           return (
             <li key={url.place ?? keep ?? `row-${row}`} className="export-cited-row" data-testid="export-url-row">
               <div className="export-cited-head">
@@ -53,9 +56,14 @@ export function ExportNotifyUrls({ urls, kept, onKeep, busy = false, titled = fa
                     {/* Kept only once its value is shown; a kept one can always be masked again. */}
                     <input type="checkbox" checked={checked} disabled={busy || (!checked && typeof value !== 'string')}
                       data-testid="export-url-keep" aria-label={t('exp.keepUrls.keepNamed', step)}
-                      onChange={event => onKeep(event.target.checked
-                        ? [...kept, keep]
-                        : kept.filter(entry => entry !== keep))} />
+                      onChange={event => {
+                        const others = kept.filter(candidate => offerOf(candidate) !== keep);
+                        if (!event.target.checked) return onKeep(others);
+                        if (typeof value !== 'string') return;
+                        const shown = keepShown(keep, value);
+                        setTicked(previous => new Map(previous).set(shown, value));
+                        onKeep([...others, shown]);
+                      }} />
                     <span aria-hidden="true">{t('exp.keepUrls.keep')}</span>
                   </label>
                 )}
@@ -75,15 +83,13 @@ export function ExportNotifyUrls({ urls, kept, onKeep, busy = false, titled = fa
 
 /** The value of each URL that can be kept, by its entry: `null` when its
  *  workflow cannot be read; absent while it loads. Read again with each
- *  rebuild of the file (a new `urls`); an entry is bound to its URL, so a
- *  value read for it stays its own. */
+ *  rebuild of the file (a new `urls`); none left once no row can be kept. */
 function useNotifyUrlValues(urls: NotifyUrlChoice[]): Record<string, string | null> {
   const [values, setValues] = useState<Record<string, string | null>>({});
   useEffect(() => {
     const rows = urls.flatMap(url => (url.keep !== null && url.stepIndex !== null
       ? [{ keep: url.keep, workflowId: url.workflowId, steps: url.steps, index: url.stepIndex }]
       : []));
-    if (rows.length === 0) return;
     const ids = [...new Set(rows.map(row => row.workflowId))];
     let live = true;
     void Promise.all(ids.map(id => workflowsApi.get(id).then(workflow => [id, workflow] as const, () => [id, null] as const)))

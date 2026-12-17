@@ -2958,11 +2958,26 @@ async fn a_notify_url_is_masked_unless_the_user_keeps_it_and_nothing_else_can_be
     let ada = offered(&file["redacted_fields"], "Portable workflow › alerter");
     assert!(ada.starts_with(&format!("{}#", entry(3))), "{ada}");
     let tag = ada.split_once('#').unwrap().1.to_string();
+    // What the user keeps: an entry offered and the SHA-256 of the URL shown.
+    let ada_url = "https://example.test/hooks/ada";
+    let digest = |url: &str| -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(url.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let shown = |entry: &str, url: &str| format!("{entry}#{}", digest(url));
+    let seen = digest(ada_url);
 
     // Kept by its entry: that URL only, written as typed and no longer listed.
-    for (route, status, _, text) in exported(ada.clone()).await {
+    for (route, status, _, text) in exported(shown(&ada, ada_url)).await {
         assert_eq!(status, StatusCode::OK, "{route}");
-        assert_eq!(leaks(&text, &["hooks/ada"]), Vec::<String>::new(), "{route}");
+        assert_eq!(
+            leaks(&text, &["hooks/ada"]),
+            Vec::<String>::new(),
+            "{route}"
+        );
         assert!(text.contains("https://example.test/hooks/ada"), "{route}");
         assert!(!text.contains(&ada), "{route}");
     }
@@ -2970,11 +2985,16 @@ async fn a_notify_url_is_masked_unless_the_user_keeps_it_and_nothing_else_can_be
     // An entry that names nothing refuses the export, whatever else it keeps.
     for forged in [
         "workflow-portable.steps.3.notify_config.headers.Authorization".to_string(),
-        format!("workflow-portable.steps.4.gate_notify_url#{tag}"),
+        format!("workflow-portable.steps.4.gate_notify_url#{tag}#{seen}"),
         entry(3),
-        format!("{}#{}", entry(3), &tag[1..]),
-        format!("workflow-other.steps.0.notify_config.url#{tag}"),
-        format!("{ada},workflow-portable.steps.4.gate_notify_url"),
+        ada.clone(),
+        format!("{ada}#{}", &seen[1..]),
+        format!("{}#{}#{seen}", entry(3), &tag[1..]),
+        format!("workflow-other.steps.0.notify_config.url#{tag}#{seen}"),
+        format!(
+            "{},workflow-portable.steps.4.gate_notify_url",
+            shown(&ada, ada_url)
+        ),
     ] {
         for (route, status, code, text) in exported(forged.clone()).await {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{route} {forged}");
@@ -2983,13 +3003,16 @@ async fn a_notify_url_is_masked_unless_the_user_keeps_it_and_nothing_else_can_be
         }
     }
     // A well-formed entry no URL of the file answers: the URL there is not
-    // the one it was offered for (or none is offered there). Nothing is kept.
+    // the one it was offered for (or none is offered there), or the user was
+    // shown another (a URL flipped and back around the dialog's read).
+    // Nothing is kept.
     for stale in [
-        format!("{}#{tag}", entry(4)),
-        format!("{}#{tag}", entry(1)),
-        format!("{}#{tag}", entry(5)),
-        format!("{}#{tag}", entry(7)),
-        format!("{}#{}", entry(3), "0".repeat(16)),
+        format!("{}#{tag}#{seen}", entry(4)),
+        format!("{}#{tag}#{seen}", entry(1)),
+        format!("{}#{tag}#{seen}", entry(5)),
+        format!("{}#{tag}#{seen}", entry(7)),
+        format!("{}#{}#{seen}", entry(3), "0".repeat(16)),
+        shown(&ada, "https://example.test/hooks/eve"),
     ] {
         for (route, status, code, text) in exported(stale.clone()).await {
             assert_eq!(status, StatusCode::CONFLICT, "{route} {stale}");
@@ -3011,7 +3034,7 @@ async fn a_notify_url_is_masked_unless_the_user_keeps_it_and_nothing_else_can_be
         })
         .await
         .unwrap();
-    for (route, status, code, text) in exported(ada.clone()).await {
+    for (route, status, code, text) in exported(shown(&ada, ada_url)).await {
         assert_eq!(status, StatusCode::CONFLICT, "{route}");
         assert_eq!(code, "export_keep_changed", "{route}");
         assert_eq!(leaks(&text, &[]), Vec::<String>::new(), "{route}");
@@ -3021,13 +3044,18 @@ async fn a_notify_url_is_masked_unless_the_user_keeps_it_and_nothing_else_can_be
     let file: Value = serde_json::from_slice(&body).unwrap();
     let moved = offered(&file["redacted_fields"], "Portable workflow › alerter");
     assert!(moved.starts_with(&format!("{}#", entry(6))), "{moved}");
-    for (route, status, _, text) in exported(moved).await {
+    let moved = shown(&moved, ada_url);
+    for (route, status, _, text) in exported(moved.clone()).await {
         assert_eq!(status, StatusCode::OK, "{route}");
-        assert_eq!(leaks(&text, &["hooks/ada"]), Vec::<String>::new(), "{route}");
+        assert_eq!(
+            leaks(&text, &["hooks/ada"]),
+            Vec::<String>::new(),
+            "{route}"
+        );
     }
 
     // Keeping is the user's choice: a bridge caller cannot make it, on either
-    // handler, whatever route reaches it.
+    // handler, whatever route reaches it, even with an entry the user could keep.
     let bridge = || {
         Some(axum::Extension(kronn::core::bridge_token::BridgeCaller {
             token_id: "t".into(),
@@ -3043,7 +3071,7 @@ async fn a_notify_url_is_masked_unless_the_user_keeps_it_and_nothing_else_can_be
     };
     let keeping = || {
         axum::extract::Query(kronn::models::ExportQuery {
-            keep: ada.clone(),
+            keep: moved.clone(),
             ..Default::default()
         })
     };

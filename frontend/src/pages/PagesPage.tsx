@@ -313,6 +313,8 @@ export function PagesPage({
   type ArtifactExportFile = { pageId: string; title: string; filename: string; blob: Blob };
   type PendingArtifactExport = ArtifactExportFile & {
     cited: CitedObject[]; excluded: string[]; urls: NotifyUrlChoice[]; kept: string[];
+    /** The URLs masked that no row offers (a Gate's). */
+    alsoMasked: number;
     /** KT-2329 — a URL to keep changed meanwhile: this bundle masks it. */
     notice: string | null;
   };
@@ -341,10 +343,10 @@ export function PagesPage({
     setPendingArtifactBusy(true);
     setPendingArtifactError(null);
     try {
-      const { file, text, urls, kept, changed } = await buildArtifactExport(pending.pageId, excluded, keep);
+      const { file, text, urls, kept, changed, alsoMasked } = await buildArtifactExport(pending.pageId, excluded, keep);
       if (request !== artifactRebuild.current) return;
       const notice = changed && localizedRefusal(changed, t, tp, locale);
-      setPendingArtifactExport({ ...pending, blob: file.blob, cited: citedIn(text), excluded, urls, kept, notice });
+      setPendingArtifactExport({ ...pending, blob: file.blob, cited: citedIn(text), excluded, urls, kept, alsoMasked, notice });
     } catch (cause) {
       if (request === artifactRebuild.current) setPendingArtifactError(localizedRefusal(cause, t, tp, locale));
     } finally {
@@ -364,14 +366,16 @@ export function PagesPage({
     // Only the latest export's answer opens the summary or downloads.
     const request = ++artifactRebuild.current;
     try {
-      const { file, text, urls } = await buildArtifactExport(detail.id, [], []);
+      const { file, text, urls, alsoMasked } = await buildArtifactExport(detail.id, [], []);
       if (request !== artifactRebuild.current) return;
       const pending = { pageId: detail.id, title: detail.title, filename: `${detail.slug}.kronn-artifact.json`, blob: file.blob };
       setError(null);
       // What the steps cite by id, and the notify URLs the bundle masks, are
       // summed up before the file leaves.
       const cited = citedIn(text);
-      if (cited.length > 0 || urls.length > 0) setPendingArtifactExport({ ...pending, cited, excluded: [], urls, kept: [], notice: null });
+      if (cited.length > 0 || urls.length > 0) {
+        setPendingArtifactExport({ ...pending, cited, excluded: [], urls, kept: [], alsoMasked, notice: null });
+      }
       else await finishArtifactExport(pending);
     } catch (cause) { if (request === artifactRebuild.current) setError(userError(cause)); }
     finally { artifactExportInFlight.current = false; setExportBusy(null); }
@@ -2011,6 +2015,7 @@ export function PagesPage({
           notice={pendingArtifactExport.notice}
           urls={pendingArtifactExport.urls}
           kept={pendingArtifactExport.kept}
+          alsoMasked={pendingArtifactExport.alsoMasked}
           onCancel={closeArtifactSummary}
           onChange={excluded => void rebuildArtifactExport(pendingArtifactExport, excluded, pendingArtifactExport.kept)}
           onKeep={kept => void rebuildArtifactExport(pendingArtifactExport, pendingArtifactExport.excluded, kept)}

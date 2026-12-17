@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ExportCitedDialog } from '../ExportCitedDialog';
 import { notifyUrlChoices } from '../../lib/redactedFields';
 import type { CitedObject, CitedPlace } from '../../types/generated';
@@ -208,18 +208,21 @@ describe('ExportCitedDialog (KT-2206)', () => {
 
 // KT-2329 — every notify URL is masked; the user may keep one, row by row.
 describe('ExportCitedDialog — notify URLs (KT-2329)', () => {
+  const ENTRY = 'wf-1.steps.1.notify_config.url#0123456789abcdef';
+  /** Ticked on Ada's URL: the entry and the SHA-256 of that URL. */
+  const ADA_SHOWN = `${ENTRY}#0c1f2522ca975928064829a8e1ee43a9fb9206660797abf05ef2d68644547ddf`;
   const URLS = notifyUrlChoices([
     { kind: 'workflow_step', resource_id: 'wf-1', name: 'Prévenir Grace › ping', field: 'notify_config.url',
       keep: 'wf-1.steps.1.notify_config.url#0123456789abcdef', place: 'wf-1.steps.1.notify_config.url' },
     { kind: 'workflow_step', resource_id: 'wf-1', name: 'Prévenir Grace › slack', field: 'notify_config.url',
       keep_refused: 'secret', place: 'wf-1.steps.2.notify_config.url' },
   ]);
-  const show = (cited: CitedObject[], kept: string[] = []) => {
+  const show = (cited: CitedObject[], kept: string[] = [], alsoMasked = 0) => {
     const onKeep = vi.fn();
     mockWorkflowsApi.get.mockReset();
     mockWorkflowsApi.get.mockResolvedValue({ steps: [{}, { notify_config: { url: 'https://example.test/hooks/ada' } }] });
     render(<ExportCitedDialog cited={cited} excluded={[]} onChange={vi.fn()} onDownload={vi.fn()}
-      onCancel={vi.fn()} urls={URLS} kept={kept} onKeep={onKeep} />);
+      onCancel={vi.fn()} urls={URLS} kept={kept} alsoMasked={alsoMasked} onKeep={onKeep} />);
     return onKeep;
   };
 
@@ -236,7 +239,7 @@ describe('ExportCitedDialog — notify URLs (KT-2329)', () => {
     const keep = within(rows[0]).getByRole('checkbox', { name: 'exp.keepUrls.keepNamed:Prévenir Grace › ping' });
     expect(keep).not.toBeChecked();
     fireEvent.click(keep);
-    expect(onKeep).toHaveBeenCalledWith(['wf-1.steps.1.notify_config.url#0123456789abcdef']);
+    expect(onKeep).toHaveBeenCalledWith([ADA_SHOWN]);
     // A URL holding a secret Kronn reads: no choice, the reason, no value.
     expect(within(rows[1]).queryByRole('checkbox')).toBeNull();
     expect(within(rows[1]).getByTestId('export-url-refused')).toHaveTextContent('exp.keepUrls.refused');
@@ -245,7 +248,7 @@ describe('ExportCitedDialog — notify URLs (KT-2329)', () => {
   });
 
   it('shows a kept URL ticked and puts it back masked when unticked', () => {
-    const onKeep = show([], ['wf-1.steps.1.notify_config.url#0123456789abcdef']);
+    const onKeep = show([], [ADA_SHOWN]);
     const keep = screen.getByRole('checkbox', { name: 'exp.keepUrls.keepNamed:Prévenir Grace › ping' });
     expect(keep).toBeChecked();
     fireEvent.click(keep);
@@ -306,6 +309,59 @@ describe('ExportCitedDialog — notify URLs (KT-2329)', () => {
     view.rerender(dialog(build()));
     expect(await screen.findByText('https://example.test/hooks/ada-2')).toBeInTheDocument();
     expect(mockWorkflowsApi.get).toHaveBeenCalledTimes(2);
+  });
+
+  // A Gate's URL is masked too, with no row: the title counts it, kept or not.
+  it('counts in its title every URL the file masks, a Gate\'s included', () => {
+    show([], [], 1);
+    expect(screen.getByRole('dialog', { name: 'exp.keepUrls.dialogTitle:3' })).toBeInTheDocument();
+    cleanup();
+    show([], [ADA_SHOWN], 1);
+    expect(screen.getByRole('dialog', { name: 'exp.keepUrls.dialogTitle:2' })).toBeInTheDocument();
+    cleanup();
+    mockWorkflowsApi.get.mockResolvedValue({ steps: [] });
+    render(<ExportCitedDialog cited={[]} excluded={[]} onChange={vi.fn()} onDownload={vi.fn()} onCancel={vi.fn()}
+      urls={URLS.slice(0, 1)} kept={[ADA_SHOWN]} alsoMasked={1} onKeep={vi.fn()} />);
+    expect(screen.getByRole('dialog', { name: 'exp.keepUrls.dialogTitle:1' })).toBeInTheDocument();
+  });
+
+  // The dialog reads a value apart from the file: a later read showing
+  // another URL does not change the one a ticked row keeps, and shows.
+  it('keeps showing the value a row was ticked on, whatever a later read shows', async () => {
+    mockWorkflowsApi.get.mockReset();
+    const answer = (url: string) => ({ steps: [{}, { notify_config: { url } }] });
+    mockWorkflowsApi.get.mockResolvedValueOnce(answer('https://example.test/hooks/ada'));
+    const onKeep = vi.fn();
+    const dialog = (urls: typeof URLS, kept: string[]) => (
+      <ExportCitedDialog cited={[]} excluded={[]} onChange={vi.fn()} onDownload={vi.fn()} onCancel={vi.fn()}
+        urls={urls} kept={kept} onKeep={onKeep} />);
+    const view = render(dialog(URLS, []));
+    const row = screen.getAllByTestId('export-url-row')[0];
+    expect(await within(row).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('checkbox'));
+    expect(onKeep).toHaveBeenLastCalledWith([ADA_SHOWN]);
+    mockWorkflowsApi.get.mockResolvedValueOnce(answer('https://example.test/hooks/eve'));
+    await act(async () => { view.rerender(dialog([...URLS], [ADA_SHOWN])); });
+    expect(mockWorkflowsApi.get).toHaveBeenCalledTimes(2);
+    const after = screen.getAllByTestId('export-url-row')[0];
+    expect(within(after).getByTestId('export-url-value')).toHaveTextContent('https://example.test/hooks/ada');
+    expect(within(after).getByRole('checkbox')).toBeChecked();
+  });
+
+  // No row left to keep: the values read go, and a row offered again waits for its own read.
+  it('drops the values read once no row can be kept', async () => {
+    mockWorkflowsApi.get.mockReset();
+    mockWorkflowsApi.get.mockResolvedValueOnce({ steps: [{}, { notify_config: { url: 'https://example.test/hooks/ada' } }] });
+    const dialog = (urls: typeof URLS) => (
+      <ExportCitedDialog cited={[]} excluded={[]} onChange={vi.fn()} onDownload={vi.fn()} onCancel={vi.fn()}
+        urls={urls} kept={[]} onKeep={vi.fn()} />);
+    const view = render(dialog(URLS));
+    expect(await screen.findByText('https://example.test/hooks/ada')).toBeInTheDocument();
+    await act(async () => { view.rerender(dialog(URLS.slice(1))); });
+    mockWorkflowsApi.get.mockReturnValueOnce(new Promise(() => {}));
+    view.rerender(dialog([...URLS]));
+    expect(screen.getAllByTestId('export-url-value')[0]).toHaveTextContent(/^…$/);
+    expect(screen.getAllByTestId('export-url-keep')[0]).toBeDisabled();
   });
 
   it('shows what the last rebuild could not do apart from a failure', () => {

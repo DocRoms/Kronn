@@ -401,7 +401,9 @@ describe('PagesPage', () => {
     expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
     const name = 'exp.keepUrls.keepNamed:Alerter › ping';
     await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name })); });
-    await waitFor(() => expect(pagesApi.exportArtifact).toHaveBeenLastCalledWith(page.id, [], [entry]));
+    // The entry ticked, then the SHA-256 of the URL shown.
+    const shown = `${entry}#0c1f2522ca975928064829a8e1ee43a9fb9206660797abf05ef2d68644547ddf`;
+    await waitFor(() => expect(pagesApi.exportArtifact).toHaveBeenLastCalledWith(page.id, [], [shown]));
     await waitFor(() => expect(screen.getByRole('checkbox', { name })).toBeChecked());
     expect(screen.getByTestId('export-cited')).toHaveTextContent('exp.keepUrls.dialogTitleKept:1');
     fireEvent.click(screen.getByTestId('export-cited-download'));
@@ -409,13 +411,15 @@ describe('PagesPage', () => {
     expect(await (vi.mocked(triggerDownload).mock.calls[0][1] as Blob).text()).toBe(JSON.stringify(kept));
   });
 
-  // KT-2329 — the steps changed meanwhile: the bundle stays masked and says so.
+  // KT-2329 — the steps changed meanwhile: the bundle stays masked and says
+  // so. A Gate's URL, masked with no row, is counted before and after.
   it('keeps the bundle masked and says so when a ticked URL changed meanwhile (KT-2329)', async () => {
     vi.mocked(triggerDownload).mockClear();
     const place = 'wf-alert.steps.0.notify_config.url';
     const entry = `${place}#0123456789abcdef`;
     const masked = { kind: 'kronn.artifact', version: 1, redacted_fields: [
       { kind: 'workflow_step', resource_id: 'wf-alert', name: 'Alerter › ping', field: 'notify_config.url', keep: entry, place },
+      { kind: 'workflow_step', resource_id: 'wf-alert', name: 'Alerter › valider', field: 'gate_notify_url' },
     ] };
     vi.mocked(workflowsApi.get).mockResolvedValue({ steps: [{ notify_config: { url: 'https://example.test/hooks/ada' } }] } as never);
     vi.mocked(pagesApi.exportArtifact).mockImplementation(async (_id, _excluded, keep = []) => {
@@ -431,11 +435,13 @@ describe('PagesPage', () => {
     fireEvent.click(screen.getByText('pages.export'));
     fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
     const dialog = await screen.findByTestId('export-cited');
+    expect(dialog).toHaveTextContent('exp.keepUrls.dialogTitle:2');
     expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
     const name = 'exp.keepUrls.keepNamed:Alerter › ping';
     await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name })); });
     expect(await screen.findByTestId('export-cited-notice')).toHaveTextContent('refusal.exportKeepChanged');
     expect(screen.getByRole('checkbox', { name })).not.toBeChecked();
+    expect(screen.getByTestId('export-cited')).toHaveTextContent('exp.keepUrls.dialogTitle:2');
     fireEvent.click(screen.getByTestId('export-cited-download'));
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
     expect(await (vi.mocked(triggerDownload).mock.calls[0][1] as Blob).text()).toBe(JSON.stringify(masked));

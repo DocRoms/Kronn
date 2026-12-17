@@ -294,6 +294,17 @@ fn exported_keeping(
     (workflow.steps, found, answered)
 }
 
+/// The entry that keeps `url` once the dialog showed it, from the `offered`
+/// one: its digest computed here, apart from the export's.
+fn shown(offered: &str, url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest: String = Sha256::digest(url.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{offered}#{digest}")
+}
+
 /// KT-2329 — every Notify URL is masked by default, by these readers and by
 /// the baseline's alike, whatever it looks like: an address can be the
 /// credential itself. A Gate URL too. Its listed field offers to keep it.
@@ -378,8 +389,11 @@ fn a_notify_url_is_kept_only_when_its_entry_is_listed() {
         ),
         notify_step("notify", StepType::Notify, "https://example.test/hooks/ada"),
     ];
-    let ada = notify_url_keep(
-        "wf-1.steps.1.notify_config.url",
+    let ada = shown(
+        &notify_url_keep(
+            "wf-1.steps.1.notify_config.url",
+            "https://example.test/hooks/ada",
+        ),
         "https://example.test/hooks/ada",
     );
     let (written, found, answered) = exported_keeping(&steps, &[&ada]);
@@ -432,7 +446,8 @@ fn a_notify_step_after_a_same_name_gate_is_offered_on_its_own_row() {
     );
     let (_, found, _) = exported_keeping(&steps, &[]);
     assert_eq!(rows(&found), [None, Some(ada.clone())]);
-    let (written, found, _) = exported_keeping(&steps, &[&ada]);
+    let keep_ada = shown(&ada, "https://example.test/hooks/ada");
+    let (written, found, _) = exported_keeping(&steps, &[&keep_ada]);
     assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
     assert_eq!(
         written[1].notify_config.as_ref().unwrap().url,
@@ -484,7 +499,8 @@ fn a_rollback_notify_url_is_offered_on_its_own_entry() {
         offered(&found),
         [Some(step_entry.clone()), Some(rollback_entry.clone())]
     );
-    let (workflow, found, answered) = exported(&[&rollback_entry]);
+    let keep_rollback = shown(&rollback_entry, "https://example.test/hooks/rollback");
+    let (workflow, found, answered) = exported(&[&keep_rollback]);
     assert_eq!(
         workflow.steps[0].notify_config.as_ref().unwrap().url,
         REDACTED
@@ -492,7 +508,7 @@ fn a_rollback_notify_url_is_offered_on_its_own_entry() {
     let kept = workflow.on_failure[0].notify_config.as_ref().unwrap();
     assert_eq!(kept.url, "https://example.test/hooks/rollback");
     assert_eq!(kept.headers["Authorization"], REDACTED);
-    assert_eq!(answered, BTreeSet::from([rollback_entry]));
+    assert_eq!(answered, BTreeSet::from([keep_rollback]));
     assert_eq!(offered(&found), [Some(step_entry)]);
 }
 
@@ -511,7 +527,9 @@ fn a_keep_entry_for_anything_but_a_notify_url_keeps_nothing() {
         "https://example.test/hooks/ada",
     );
     let tag = ada.split_once('#').unwrap().1;
-    let forged = [
+    let keep_ada = shown(&ada, "https://example.test/hooks/ada");
+    let digest = &keep_ada[ada.len()..];
+    let offers = [
         "wf-1.steps.0.notify_config.headers.Authorization".to_string(),
         "wf-1.steps.0.gate_notify_url".to_string(),
         "wf-1.steps.0.notify_config.url".to_string(),
@@ -533,6 +551,21 @@ fn a_keep_entry_for_anything_but_a_notify_url_keeps_nothing() {
             "https://example.test/hooks/eve",
         ),
     ];
+    // Each with and without the digest of Ada's URL; Ada's own entry without
+    // a value shown, or with a digest that is not one.
+    let forged: Vec<String> = offers
+        .iter()
+        .flat_map(|offer| [offer.clone(), format!("{offer}{digest}")])
+        .chain([
+            ada.clone(),
+            format!("{ada}#"),
+            format!("{ada}{}", digest.to_uppercase()),
+            format!("{ada}{}", &digest[..64]),
+            format!("{keep_ada}0"),
+            format!("{keep_ada} "),
+            format!("{keep_ada}{digest}"),
+        ])
+        .collect();
     let forged: Vec<&str> = forged.iter().map(String::as_str).collect();
     let (written, found, answered) = exported_keeping(&steps, &forged);
     assert!(answered.is_empty(), "{answered:?}");
@@ -559,9 +592,12 @@ fn a_keep_entry_keeps_only_the_url_it_was_offered_for() {
     let ada = notify_step("ada", StepType::Notify, "https://example.test/hooks/ada");
     let eve = notify_step("eve", StepType::Notify, "https://example.test/hooks/eve");
     let (_, found, _) = exported_keeping(&[ada.clone(), eve.clone()], &[]);
-    let offered: Vec<String> = found.iter().filter_map(|field| field.keep.clone()).collect();
+    let offered: Vec<String> = found
+        .iter()
+        .filter_map(|field| field.keep.clone())
+        .collect();
     assert_eq!(offered.len(), 2);
-    let keep_ada = offered[0].as_str();
+    let keep_ada = &shown(&offered[0], "https://example.test/hooks/ada");
 
     // Eve's step moved first: Ada's entry names its place, Eve's URL is there.
     let (written, found, answered) = exported_keeping(&[eve, ada], &[keep_ada]);
@@ -575,9 +611,73 @@ fn a_keep_entry_keeps_only_the_url_it_was_offered_for() {
         Some(KeepRefusal::Changed)
     );
     // Ada's URL is offered again at its new place, under another entry.
-    let now: Vec<String> = found.iter().filter_map(|field| field.keep.clone()).collect();
-    assert!(!now.contains(&keep_ada.to_string()), "{now:?}");
-    assert!(now[1].starts_with("wf-1.steps.1.notify_config.url#"), "{now:?}");
+    let now: Vec<String> = found
+        .iter()
+        .filter_map(|field| field.keep.clone())
+        .collect();
+    assert!(!now.contains(&offered[0]), "{now:?}");
+    assert!(
+        now[1].starts_with("wf-1.steps.1.notify_config.url#"),
+        "{now:?}"
+    );
+}
+
+/// KT-2329 — the dialog reads a URL apart from the file that offers it: a
+/// step's URL flipped and back around that read (U→V→U) shows the user a
+/// URL the entry does not keep. The entry carries the digest of the value
+/// shown: Ada's URL stays masked when the user was shown Eve's.
+#[test]
+fn a_keep_entry_keeps_only_the_url_the_user_was_shown() {
+    use crate::models::StepType;
+    let (ada_url, eve_url) = (
+        "https://example.test/hooks/ada",
+        "https://example.test/hooks/eve",
+    );
+    let ada = notify_step("ada", StepType::Notify, ada_url);
+    let (_, found, _) = exported_keeping(std::slice::from_ref(&ada), &[]);
+    let offered = found.iter().find_map(|field| field.keep.clone()).unwrap();
+    let refusal = |entry: &str, answered: &BTreeSet<String>| {
+        keep_refusal(&BTreeSet::from([entry.to_string()]), answered, ["wf-1"])
+    };
+
+    let seen_eve = shown(&offered, eve_url);
+    let (written, _, answered) = exported_keeping(std::slice::from_ref(&ada), &[&seen_eve]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
+    assert!(answered.is_empty(), "{answered:?}");
+    assert_eq!(refusal(&seen_eve, &answered), Some(KeepRefusal::Changed));
+
+    // No value shown: the entry names nothing it may keep.
+    let (written, _, answered) = exported_keeping(std::slice::from_ref(&ada), &[&offered]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
+    assert_eq!(refusal(&offered, &answered), Some(KeepRefusal::Unknown));
+
+    let seen_ada = shown(&offered, ada_url);
+    let (written, _, answered) = exported_keeping(std::slice::from_ref(&ada), &[&seen_ada]);
+    assert_eq!(written[0].notify_config.as_ref().unwrap().url, ada_url);
+    assert_eq!(answered, BTreeSet::from([seen_ada.clone()]));
+    assert_eq!(refusal(&seen_ada, &answered), None);
+}
+
+/// KT-2329 — a workflow's id may hold a `#`: its entries are read from the
+/// end, kept when answered and told « changed » when not, like any other.
+#[test]
+fn a_keep_entry_of_a_workflow_whose_id_holds_a_hash_is_read_from_the_end() {
+    use crate::models::StepType;
+    let url = "https://example.test/hooks/ada";
+    let place = notify_url_place("wf#1", "steps", 0);
+    let entry = shown(&notify_url_keep(&place, url), url);
+    let keep = BTreeSet::from([entry.clone()]);
+    assert_eq!(
+        keep_refusal(&keep, &BTreeSet::new(), ["wf#1"]),
+        Some(KeepRefusal::Changed)
+    );
+    let step = notify_step("notify", StepType::Notify, url);
+    let mut workflow = workflow_of("wf#1", "Nightly", std::iter::once(&step));
+    let mut found = vec![];
+    let answered = redact_workflow_keeping(&mut workflow, &keep, &mut found).unwrap();
+    assert_eq!(workflow.steps[0].notify_config.as_ref().unwrap().url, url);
+    assert_eq!(answered, keep);
+    assert_eq!(keep_refusal(&keep, &answered, ["wf#1"]), None);
 }
 
 /// KT-2329 — the refusal of a `keep` list: none once every entry is
@@ -585,9 +685,17 @@ fn a_keep_entry_keeps_only_the_url_it_was_offered_for() {
 /// none answered; « unknown » as soon as one entry names nothing.
 #[test]
 fn keep_refusal_tells_a_changed_url_from_an_entry_that_names_nothing() {
-    let changed = notify_url_keep("wf-1.on_failure.2.notify_config.url", "https://example.test/a");
-    let answered_entry =
-        notify_url_keep("wf-1.steps.0.notify_config.url", "https://example.test/b");
+    let changed = shown(
+        &notify_url_keep(
+            "wf-1.on_failure.2.notify_config.url",
+            "https://example.test/a",
+        ),
+        "https://example.test/a",
+    );
+    let answered_entry = shown(
+        &notify_url_keep("wf-1.steps.0.notify_config.url", "https://example.test/b"),
+        "https://example.test/b",
+    );
     let answered = BTreeSet::from([answered_entry.clone()]);
     let refusal = |entries: &[&str]| {
         let keep = entries.iter().map(|entry| entry.to_string()).collect();
@@ -600,20 +708,35 @@ fn keep_refusal_tells_a_changed_url_from_an_entry_that_names_nothing() {
         refusal(&[&answered_entry, &changed]),
         Some(KeepRefusal::Changed)
     );
-    let tag = changed.split_once('#').unwrap().1;
+    let (offered, digest) = changed.rsplit_once('#').unwrap();
+    let tag = offered.rsplit_once('#').unwrap().1;
     for nothing in [
         "wf-1.steps.0.notify_config.url".to_string(),
-        format!("wf-2.steps.0.notify_config.url#{tag}"),
-        format!("wf-1.steps.0.gate_notify_url#{tag}"),
-        format!("wf-1.steps.01.notify_config.url#{tag}"),
-        format!("wf-1.steps.x.notify_config.url#{tag}"),
-        format!("wf-1.rollback.0.notify_config.url#{tag}"),
-        format!("wf-1.steps.0.notify_config.url#{}", tag.to_uppercase()),
-        format!("wf-1.steps.0.notify_config.url#{}", &tag[1..]),
+        format!("wf-1.steps.0.notify_config.url#{tag}"),
+        format!("wf-2.steps.0.notify_config.url#{tag}#{digest}"),
+        format!("wf-1.steps.0.gate_notify_url#{tag}#{digest}"),
+        format!("wf-1.steps.01.notify_config.url#{tag}#{digest}"),
+        format!("wf-1.steps.x.notify_config.url#{tag}#{digest}"),
+        format!("wf-1.rollback.0.notify_config.url#{tag}#{digest}"),
+        format!(
+            "wf-1.steps.0.notify_config.url#{}#{digest}",
+            tag.to_uppercase()
+        ),
+        format!("wf-1.steps.0.notify_config.url#{}#{digest}", &tag[1..]),
+        format!(
+            "wf-1.steps.0.notify_config.url#{tag}#{}",
+            digest.to_uppercase()
+        ),
+        format!("wf-1.steps.0.notify_config.url#{tag}#{}", &digest[1..]),
         format!("wf-1.steps.0.notify_config.url#{tag}#{tag}"),
-        format!("wf-1x.steps.0.notify_config.url#{tag}"),
+        format!("wf-1.steps.0.notify_config.url#{digest}#{tag}"),
+        format!("wf-1x.steps.0.notify_config.url#{tag}#{digest}"),
     ] {
-        assert_eq!(refusal(&[&nothing]), Some(KeepRefusal::Unknown), "{nothing}");
+        assert_eq!(
+            refusal(&[&nothing]),
+            Some(KeepRefusal::Unknown),
+            "{nothing}"
+        );
         assert_eq!(
             refusal(&[&changed, &nothing]),
             Some(KeepRefusal::Unknown),
@@ -645,10 +768,31 @@ fn the_tag_of_a_keep_entry_cannot_confirm_a_guess() {
             .collect();
         assert!(!digest.contains(tag), "{guess}");
     }
-    assert_ne!(entry, notify_url_keep(place, "https://ntfy.example.test/atelieR"));
+    assert_ne!(
+        entry,
+        notify_url_keep(place, "https://ntfy.example.test/atelieR")
+    );
     assert_ne!(
         entry,
         notify_url_keep("wf-1.steps.1.notify_config.url", url)
+    );
+    // The key is drawn, not a constant anyone could rebuild: not the zero key.
+    assert_ne!(keep_key()[..32], [0; 32]);
+    let zero = hmac_sha256(&[0; 64], &[place.as_bytes(), &[0], url.as_bytes()]);
+    assert_ne!(tag, lower_hex(&zero[..8]));
+}
+
+/// The HMAC of the tags, against RFC 4231's test case 2, its data given in parts.
+#[test]
+fn the_tag_is_an_hmac_sha256() {
+    let mut key = [0; 64];
+    key[..4].copy_from_slice(b"Jefe");
+    assert_eq!(
+        lower_hex(&hmac_sha256(
+            &key,
+            &[&b"what do ya "[..], &b"want for nothing?"[..]]
+        )),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
     );
 }
 
@@ -666,7 +810,7 @@ fn a_kept_notify_url_holding_a_credential_stays_masked() {
     ] {
         let step = notify_step("notify", StepType::Notify, url);
         let place = "wf-1.steps.0.notify_config.url";
-        let entry = notify_url_keep(place, url);
+        let entry = shown(&notify_url_keep(place, url), url);
         let (written, found, answered) = exported_keeping(std::slice::from_ref(&step), &[&entry]);
         assert_eq!(
             written[0].notify_config.as_ref().unwrap().url,

@@ -1,6 +1,7 @@
 import type { RedactedField } from '../types/generated';
 import { ApiRequestError } from './apiRequestError';
 import type { TranslatePlural } from './i18n/plural';
+import { sha256Hex } from './sha256';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -73,8 +74,8 @@ export async function exportRedactionNotice(blob: Blob, t: Translate, tp: Transl
 }
 
 /** KT-2329 — a Notify step URL the export masked: every one is, by default.
- *  `keep` is the entry that writes it as typed, bound to its value; `refused`
- *  why it cannot be. */
+ *  `keep` is the entry offered to keep it, bound to its value; `refused` why
+ *  it cannot be. */
 export interface NotifyUrlChoice {
   field: RedactedField;
   keep: string | null;
@@ -89,8 +90,20 @@ export interface NotifyUrlChoice {
 
 const PLACE = /\.(steps|on_failure)\.(\d+)\.notify_config\.url$/;
 
-/** Where the URL a `keep` entry names sits: the entry without the tag of its value. */
+/** Where the URL an offered entry names sits: the entry without the tag of its value. */
 export function keepPlace(entry: string): string {
+  return entry.replace(/#[^#]*$/, '');
+}
+
+/** The entry that keeps a URL: the one offered and the SHA-256 of the value
+ *  the user was shown. The server keeps the URL only when it is both, so one
+ *  flipped and back around the dialog's read stays masked. */
+export function keepShown(offered: string, value: string): string {
+  return `${offered}#${sha256Hex(value)}`;
+}
+
+/** The offered entry a kept one carries: without the digest of the value shown. */
+export function offerOf(entry: string): string {
   return entry.replace(/#[^#]*$/, '');
 }
 
@@ -115,32 +128,57 @@ export function notifyUrlChoices(fields: RedactedField[]): NotifyUrlChoice[] {
     });
 }
 
+/** The URLs an export masks that no row offers to keep: a Gate's, and the
+ *  notify URL a step other than Notify carries. */
+export function otherMaskedUrls(fields: RedactedField[]): number {
+  const offered = new Set(notifyUrlChoices(fields).map(url => url.field));
+  return fields.filter(field => field.kind === 'workflow_step' && !offered.has(field)
+    && (field.field === 'gate_notify_url' || field.field === 'notify_config.url')).length;
+}
+
 /** KT-2329 — an export built again: once with every Notify URL masked, which
- *  gives the rows the dialog offers, then keeping the entries of `kept` it
- *  still offers. An entry is bound to the URL it was offered for: one whose
- *  step now holds another URL is not kept, and `changed` says so, as the
- *  server does when the URL changes between the two builds (nothing is then
- *  kept). A URL a change of the file left out is no longer kept. */
+ *  gives the rows the dialog offers, then keeping the entries of `kept`
+ *  (`keepShown`) it still offers. An entry is bound to the URL it was
+ *  offered for: one whose step now holds another URL, or one Kronn refuses,
+ *  is not kept, and `changed` says so, as the server does when the URL is no
+ *  longer the one offered and shown (nothing is then kept, and the rows are
+ *  read again). A URL a change of the file left out is no longer kept.
+ *  `alsoMasked` counts the URLs masked that no row offers. */
 export async function exportKeeping<F extends { blob: Blob }>(
   build: (keep: string[]) => Promise<F>,
   kept: string[],
-): Promise<{ file: F; text: string; urls: NotifyUrlChoice[]; kept: string[]; changed: ApiRequestError | null }> {
+): Promise<{
+  file: F; text: string; urls: NotifyUrlChoice[]; kept: string[]; changed: ApiRequestError | null; alsoMasked: number;
+}> {
   const masked = await build([]);
   const text = await masked.blob.text();
-  const urls = notifyUrlChoices(redactedFieldsIn(text));
+  const fields = redactedFieldsIn(text);
+  const urls = notifyUrlChoices(fields);
+  const alsoMasked = otherMaskedUrls(fields);
   const offered = new Set(urls.flatMap(url => (url.keep ? [url.keep] : [])));
-  const places = new Set([...offered].map(keepPlace));
-  const still = kept.filter(entry => offered.has(entry));
-  let changed = kept.some(entry => !offered.has(entry) && places.has(keepPlace(entry)))
+  // Every row says where it sits, offered or refused.
+  const places = new Set(urls.flatMap(url => (url.place ? [url.place] : [])));
+  const still = kept.filter(entry => offered.has(offerOf(entry)));
+  const changed = kept.some(entry => !offered.has(offerOf(entry)) && places.has(keepPlace(offerOf(entry))))
     ? new ApiRequestError('A notify URL changed since it was offered', 'export_keep_changed')
     : null;
-  if (still.length === 0) return { file: masked, text, urls, kept: [], changed };
+  if (still.length === 0) return { file: masked, text, urls, kept: [], changed, alsoMasked };
   try {
     const file = await build(still);
-    return { file, text: await file.blob.text(), urls, kept: still, changed };
+    return { file, text: await file.blob.text(), urls, kept: still, changed, alsoMasked };
   } catch (error) {
     if (!(error instanceof ApiRequestError && error.code === 'export_keep_changed')) throw error;
-    changed = error;
-    return { file: masked, text, urls, kept: [], changed };
+    // The rows are read again: a box never carries the entry of a URL its row no longer shows.
+    try {
+      const again = await build([]);
+      const againText = await again.blob.text();
+      const againFields = redactedFieldsIn(againText);
+      return {
+        file: again, text: againText, urls: notifyUrlChoices(againFields), kept: [], changed: error,
+        alsoMasked: otherMaskedUrls(againFields),
+      };
+    } catch {
+      return { file: masked, text, urls, kept: [], changed: error, alsoMasked };
+    }
   }
 }

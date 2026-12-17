@@ -5,7 +5,7 @@ import { Button } from './ui/Button';
 import { useT } from '../lib/I18nContext';
 import { citationCounts, placeLabel } from '../lib/exportReport';
 import type { CitedObject } from '../types/generated';
-import type { NotifyUrlChoice } from '../lib/redactedFields';
+import { offerOf, type NotifyUrlChoice } from '../lib/redactedFields';
 import { ExportNotifyUrls } from './ExportNotifyUrls';
 import './ExportCitedDialog.css';
 
@@ -30,6 +30,8 @@ export interface ExportCitedDialogProps {
   urls?: NotifyUrlChoice[];
   /** The entries of `urls` the file is built keeping. */
   kept?: string[];
+  /** The URLs the file masks that no row offers (a Gate's): the title counts them too. */
+  alsoMasked?: number;
   /** Builds the file again keeping these entries. */
   onKeep?: (kept: string[]) => void;
 }
@@ -45,7 +47,7 @@ const KINDS = ['skill', 'directive', 'profile', 'page', 'workflow', 'quick_promp
  * cannot be added; what exists but cannot be carried says why. KT-2329 —
  * shown too when the file masks a notify URL, which the user may keep.
  */
-export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCancel, busy = false, error = null, notice = null, urls = [], kept = [], onKeep }: ExportCitedDialogProps) {
+export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCancel, busy = false, error = null, notice = null, urls = [], kept = [], alsoMasked = 0, onKeep }: ExportCitedDialogProps) {
   const { t, tp } = useT();
   const baseId = useId();
   const available = cited.filter(object => !object.missing);
@@ -59,7 +61,8 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
   const onlyWorkflows = available.length > 0 && available.every(object => object.kind === 'workflow');
   const choices = onKeep ? urls : [];
   // The file masks what is not kept: the title counts those, or the kept ones once none is left.
-  const masked = choices.filter(url => !url.keep || !kept.includes(url.keep)).length;
+  const masked = choices.filter(url => !url.keep || !kept.some(entry => offerOf(entry) === url.keep)).length
+    + alsoMasked;
   const title = cited.length === 0
     ? masked > 0 ? tp('exp.keepUrls.dialogTitle', masked) : tp('exp.keepUrls.dialogTitleKept', choices.length)
     : available.length === 0
