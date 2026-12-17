@@ -34,7 +34,8 @@ settings are excluded. Codex receives an invocation-local permissions profile
 extending `:workspace`, with explicit `read` entries and approval policy `never`.
 It keeps the standard broad filesystem read access; the declared directories
 are never added as writable roots, including when they live under a temporary
-directory. `--strict-config` rejects unsupported Codex settings.
+directory; where Kronn's own profile replaces Codex's sandbox, it denies them again
+after the temp allows (KT-2451). `--strict-config` rejects unsupported Codex settings.
 [src: file: backend/src/agents/read_only_repos.rs:4001-4127#args]
 [Claude permission rules](https://code.claude.com/docs/en/permissions)
 [Claude sandbox](https://code.claude.com/docs/en/sandboxing)
@@ -287,8 +288,9 @@ their own, and their context tells them never to open its secrets (KT-2102). The
 others cannot use a `code` grant yet, and their context names what stops them and
 forbids working on a copy: Codex with its full access off edits no project (a
 human enables Config › Agents › Codex › Full access); a native ACP agent (Gemini,
-OpenCode, Kiro…) is held to the room's own project by its permission broker,
-full access or not; an HTTP agent's file tools reach the room's own project only.
+Kiro…) is held to the room's own project by its permission broker, full access or
+not, and OpenCode is not launched below full access (KT-2451); an HTTP agent's file
+tools reach the room's own project only.
 One function decides it for the context block and for the grant's journal line
 (`models::discussion_scope::edit_access`).
 

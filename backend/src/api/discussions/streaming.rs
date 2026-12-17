@@ -4633,9 +4633,10 @@ pub(super) async fn make_agent_stream_inner(
             agent_type,
             crate::models::AgentType::ClaudeCode | crate::models::AgentType::Codex
         ))
-        && !tool_free_judge
         && cli_task_worker_context.is_none()
-        && disc.project_id.is_some()
+        // KT-2451 — OpenCode starts only at Accès complet: every turn reads its level.
+        && (runner::runs_only_at_full_access(&agent_type)
+            || (!tool_free_judge && disc.project_id.is_some()))
     {
         let work_dir = runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path)
             .ok()
@@ -7294,7 +7295,7 @@ pub(super) async fn make_agent_stream_inner(
                 let settled_now =
                     refused_full_access || start_timeout.is_some() || refused_for_good;
                 let e = if refused_full_access {
-                    runner::native_full_access_refusal_in(&agent_type, &disc.language)
+                    runner::native_refusal_in(&e, &agent_type, &disc.language)
                 } else if let Some(timeout) = start_timeout.as_ref() {
                     format!("⚠️ {}", timeout.message(&agent_type, &disc.language))
                 } else {
@@ -10282,6 +10283,9 @@ mod resume_delta_tests {
             discussion_id: Some("chain-disc"),
             test_acp_transport: Some(transport.clone()),
             full_access: true,
+            // KT-2451 — OpenCode is launched at Accès complet only.
+            access: crate::core::access_launch::native_step_access(&AgentType::OpenCode, true)
+                .as_ref(),
             ..runner::AgentStartConfig::new(
                 &AgentType::OpenCode,
                 project_path,
@@ -10393,6 +10397,8 @@ mod resume_delta_tests {
             discussion_id: Some("chain-disc"),
             test_acp_transport: Some(transport.clone()),
             full_access: true,
+            access: crate::core::access_launch::native_step_access(&AgentType::OpenCode, true)
+                .as_ref(),
             ..runner::AgentStartConfig::new(
                 &AgentType::OpenCode,
                 project_path,
@@ -10776,6 +10782,9 @@ for line in sys.stdin:
                  VALUES ('mute', 'mute', 'OpenCode', 'fr', 'proj', datetime('now'), datetime('now'), 1)",
                 [],
             )?;
+            // KT-2451 — OpenCode starts only at Accès complet.
+            let full = crate::models::TrustLevel::Full;
+            crate::db::trust::set_level(conn, crate::models::TrustScope::Room, Some("mute"), full, "t")?;
             let user = crate::models::DiscussionMessage {
                 id: "u1".into(),
                 role: MessageRole::User,

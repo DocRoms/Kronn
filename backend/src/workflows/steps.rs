@@ -363,6 +363,22 @@ pub async fn execute_step(
     {
         return refusal_outcome(step, refusal);
     }
+    // KT-2451 — OpenCode starts only at Accès complet: an author or a reviewer
+    // below it is refused here too, before any turn.
+    let reviewer = step
+        .multi_agent_review
+        .as_ref()
+        .map(|cfg| &cfg.reviewer_agent);
+    for agent in std::iter::once(&step.agent).chain(reviewer) {
+        if runner::runs_only_at_full_access(agent)
+            && !(*agent == step.agent && full_access)
+            && !(*agent != step.agent && reviewer_full_access(catalog_db, run_id, agent).await)
+        {
+            let refusal = runner::native_full_level_refusal_in(agent, "en");
+            let code = runner::NATIVE_FULL_ACCESS_REQUIRED;
+            return refusal_outcome(step, format!("{code}: {refusal}"));
+        }
+    }
     // KT-2055 — the dispatch half of the connection/key rule: whatever starts
     // this step (main run, shadow, merge condenser, fallback link, on_failure,
     // a resumed run), a gone/keyless/endpoint-less connection or a missing

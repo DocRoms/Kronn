@@ -4,6 +4,11 @@ import type { AgentAccessView, AgentMigrationRow, AgentType, TrustScopeView } fr
 
 type View = TrustScopeView | null | undefined;
 
+/** KT-2451 — OpenCode starts only at Accès complet: below it, Kronn refuses it. */
+export function fullOnly(row: AgentAccessView): boolean {
+  return row.agent === 'OpenCode' && row.level !== 'full';
+}
+
 /** The rows the boot migration of the old switch wrote that are still stored,
  *  in every scope: the server lists them, the card removes each on its scope. */
 export function migrationRows(view: View): AgentMigrationRow[] {

@@ -1417,9 +1417,13 @@ fn a_request_granted_at_once_tells_an_asker_that_cannot_edit() {
     use crate::models::AgentType;
     let conn = connection();
     // A native agent is held to the room's roots, not to its own project: it edits.
-    let _native = test_saved_access::set(&AgentType::OpenCode, true);
-    let edits = trust_grant_next(&conn, "room", ScopeAccess::Code, "@OpenCode");
+    let _native = test_saved_access::set(&AgentType::GeminiCli, true);
+    let edits = trust_grant_next(&conn, "room", ScopeAccess::Code, "@GeminiCli");
     assert!(edits.ends_with("continue."), "{edits}");
+    // KT-2451 — OpenCode below Accès complet is not launched at all.
+    let _opencode = test_saved_access::set(&AgentType::OpenCode, true);
+    let blocked = trust_grant_next(&conn, "room", ScopeAccess::Code, "@OpenCode");
+    assert!(blocked.contains("say so and stop"), "{blocked}");
     // An HTTP model edits through Kronn's tools in a project room, never in one without.
     let edits = trust_grant_next(&conn, "room", ScopeAccess::Code, "@Ollama");
     assert!(edits.ends_with("continue."), "{edits}");
@@ -1480,9 +1484,17 @@ fn a_code_grant_says_when_the_agent_that_asked_cannot_edit_yet() {
     assert!(!code_receipt("room", "@ClaudeCode", true).contains(NOTE));
     // A native agent edits what the room opened; an HTTP model edits through Kronn's
     // tools in a project room and stops at its own project in a room with none.
-    let _native = test_saved_access::set(&AgentType::OpenCode, true);
-    assert!(!code_receipt("room", "@OpenCode", false).contains(NOTE));
+    let _native = test_saved_access::set(&AgentType::GeminiCli, true);
+    assert!(!code_receipt("room", "@GeminiCli", false).contains(NOTE));
     assert!(!code_receipt("room", "@Ollama", false).contains(NOTE));
+    // KT-2451 — OpenCode edits only at Accès complet, where it is launched.
+    let _opencode = test_saved_access::set(&AgentType::OpenCode, true);
+    let held = code_receipt("room", "@OpenCode", false);
+    assert!(
+        held.contains("OpenCode cannot edit it yet: it starts only with Full access"),
+        "{held}"
+    );
+    assert!(!code_receipt("room", "@OpenCode", true).contains(NOTE));
     // A room with no project files no `code` request: its receipt note is read directly.
     let note = cannot_edit_yet(&connection(), "general", "@Ollama").unwrap_or_default();
     assert!(

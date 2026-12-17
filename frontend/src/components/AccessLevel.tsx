@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { trust as trustApi, trustAgents, type TrustAgentScope } from '../lib/api';
 import { AGENT_LABELS } from '../lib/constants';
-import { agentOrigin } from '../lib/accessRows';
+import { agentOrigin, fullOnly } from '../lib/accessRows';
 import { useT } from '../lib/I18nContext';
 import { useLockExpiry } from '../hooks/useLockExpiry';
 import {
@@ -125,6 +125,11 @@ function AgentAccess({
           triggerTestId={`access-agent-menu-${row.agent}`}
         />
       </span>
+      {fullOnly(row) && (
+        <span className="access-agent-note" data-testid={`access-agent-full-only-${row.agent}`}>
+          {t('access.agent.fullOnly', agentName(row.agent))}
+        </span>
+      )}
     </li>
   );
 }

@@ -124,6 +124,17 @@ pub struct LaunchRoots {
     /// KT-2103 (F8) — what a Codex launch outside a room hides of the registered
     /// projects (Linux; see [`registered_hidden_for`]). A room launch carries its own.
     pub registered_hidden: Vec<PathBuf>,
+    /// KT-2451 — what a launch outside a room never writes, though a temp root
+    /// holds it: the registered projects and the ones it reads.
+    pub write_closed: Vec<PathBuf>,
+}
+
+/// KT-2103 (F8), KT-2451 — what a Codex launch outside a room keeps from the
+/// registered projects: hidden where no name pattern holds, never written.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutsideRoom {
+    pub hidden: Vec<PathBuf>,
+    pub write_closed: Vec<PathBuf>,
 }
 
 /// KT-2103 (F8) — the registered projects' paths a launch hides: only a Codex
@@ -133,10 +144,10 @@ pub fn registered_hidden_for(
     sandbox: LaunchSandbox,
     room: bool,
     confined: bool,
-    hiding: &Result<Vec<PathBuf>, String>,
-) -> Result<Vec<PathBuf>, String> {
+    hiding: &Result<OutsideRoom, String>,
+) -> Result<OutsideRoom, String> {
     if room || !confined || !matches!(sandbox, LaunchSandbox::Codex(_)) {
-        return Ok(Vec::new());
+        return Ok(OutsideRoom::default());
     }
     hiding.clone()
 }
@@ -161,6 +172,9 @@ pub struct CodexRoomRoots {
     /// directory, the shared objects, its branch's ref). Seatbelt closes the names
     /// Git would create there; `bwrap` cannot, so Linux leaves them read-only.
     pub git_outside: Vec<PathBuf>,
+    /// KT-2451 — never written, though a temp root holds them: the projects
+    /// opened to read, closed or not opened.
+    pub write_closed: Vec<PathBuf>,
 }
 
 /// KT-2103 — a Codex launch Kronn confines to its room: the mode and roots the
@@ -229,6 +243,7 @@ impl LaunchRoots {
             artifacts: None,
             room: None,
             registered_hidden: Vec::new(),
+            write_closed: Vec::new(),
         }
     }
 
@@ -349,6 +364,29 @@ pub fn codex_writable(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
     with_real_paths(dirs)
 }
 
+/// KT-2451 — what lies inside a writable root (a temp directory) and the launch
+/// never writes: a project it does not own, its work directory when read-only.
+/// As given and as resolved, shallow first.
+fn codex_write_closed(mode: CodexMode, roots: &LaunchRoots, writable: &[PathBuf]) -> Vec<PathBuf> {
+    let mut closed = roots.write_closed.clone();
+    if let Some(room) = &roots.room {
+        closed.extend(room.write_closed.iter().cloned());
+    }
+    if mode == CodexMode::ReadOnly {
+        closed.push(roots.work_dir.clone());
+    }
+    let mut closed: Vec<PathBuf> = with_real_paths(closed)
+        .into_iter()
+        .filter(|path| {
+            writable
+                .iter()
+                .any(|dir| path.starts_with(dir) && path != dir)
+        })
+        .collect();
+    closed.sort_by_key(|path| path.components().count());
+    closed
+}
+
 /// What the room profile hides on top of the protected directories.
 fn codex_hidden(roots: &LaunchRoots, protected: &[PathBuf], writable: &[PathBuf]) -> Vec<PathBuf> {
     let mut hidden = protected.to_vec();
@@ -417,6 +455,22 @@ pub fn codex_seatbelt_profile(
         profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)?));
     }
     profile.push_str(")\n");
+    // KT-2451 — the last matching rule wins: each closed path after the temp
+    // roots, then the launch's own roots inside it again, as on the rest of the disk.
+    let closed = codex_write_closed(mode, roots, &writable);
+    for path in &closed {
+        profile.push_str(&format!(
+            "(deny file-write* (subpath {}))\n",
+            seatbelt_literal(path)?
+        ));
+        for dir in writable.iter().filter(|dir| dir.starts_with(path)) {
+            profile.push_str(&format!(
+                "(allow file-write* (subpath {}))\n",
+                seatbelt_literal(dir)?
+            ));
+        }
+    }
+    profile.push_str(&trust_sandbox::seatbelt_ancestor_rules(&closed)?);
     // A `.git` created below a writable root during the turn is a repository the
     // next `git` there obeys: closed at any depth, whatever its case.
     if let (Some(room), CodexMode::WorkspaceWrite) = (&roots.room, mode) {
@@ -516,6 +570,24 @@ pub fn codex_bubblewrap_args(
     for dir in &writable {
         let text = sandbox_text(dir)?.to_string();
         args.extend(["--bind".to_string(), text.clone(), text]);
+    }
+    // KT-2451 — as the Seatbelt profile: a closed path read-only again after the
+    // temp roots, its folders above pinned first, the own roots inside rebound.
+    let closed: Vec<PathBuf> = codex_write_closed(mode, roots, &writable)
+        .into_iter()
+        .filter(|path| path.exists())
+        .collect();
+    for dir in pinned_ancestors(&closed, &writable) {
+        let text = sandbox_text(&dir)?.to_string();
+        args.extend(["--bind".to_string(), text.clone(), text]);
+    }
+    for path in &closed {
+        let text = sandbox_text(path)?.to_string();
+        args.extend(["--ro-bind".to_string(), text.clone(), text]);
+        for dir in writable.iter().filter(|dir| dir.starts_with(path)) {
+            let text = sandbox_text(dir)?.to_string();
+            args.extend(["--bind".to_string(), text.clone(), text]);
+        }
     }
     let read_only: Vec<PathBuf> = codex_read_only_inside(mode, roots)
         .into_iter()

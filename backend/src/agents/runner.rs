@@ -4213,6 +4213,35 @@ pub fn native_full_access_refusal_in(agent: &AgentType, language: &str) -> Strin
     }
 }
 
+/// KT-2451 — the code of an OpenCode launch refused below Accès complet.
+pub const NATIVE_FULL_LEVEL_REQUIRED: &str = "native_full_level_required";
+
+/// KT-2451 — OpenCode's own config allows every tool, so Kronn's broker is never
+/// asked, and no system sandbox holds it: only Accès complet launches it.
+pub fn runs_only_at_full_access(agent: &AgentType) -> bool {
+    *agent == AgentType::OpenCode
+}
+
+/// The refusal of OpenCode below Accès complet, in the user's language.
+pub fn native_full_level_refusal_in(agent: &AgentType, language: &str) -> String {
+    let (label, code) = (agent_settings_label(agent), NATIVE_FULL_LEVEL_REQUIRED);
+    match language {
+        "fr" => format!("{label} ne se lance qu'en Accès complet ({code}) : aucun bac à sable ne le retient en dessous. Passez cette discussion ou ce workflow en Accès complet (Accès › Niveau), ou choisissez un autre agent."),
+        "es" => format!("{label} solo se inicia con Acceso total ({code}): por debajo ningún sandbox lo contiene. Pon esta discusión o este flujo en Acceso total (Acceso › Nivel), o elige otro agente."),
+        "zh" => format!("{label} 只能在完全访问下启动 ({code})：低于该级别时没有沙箱能约束它。请将此讨论或工作流设为完全访问（访问权限 › 级别），或选择其他智能体。"),
+        _ => format!("{label} starts only with Full access ({code}): below it no sandbox holds it. Set this discussion or workflow to Full access (Access › Level), or choose another agent."),
+    }
+}
+
+/// The refusal `error` names, in the user's language.
+pub fn native_refusal_in(error: &str, agent: &AgentType, language: &str) -> String {
+    if error.contains(NATIVE_FULL_LEVEL_REQUIRED) {
+        native_full_level_refusal_in(agent, language)
+    } else {
+        native_full_access_refusal_in(agent, language)
+    }
+}
+
 /// Why a generic `Custom` HTTP connection cannot run a task worker.
 pub const CUSTOM_HTTP_TASK_WORKER_REFUSAL: &str =
     "a generic Custom HTTP connection cannot run a task worker; pick a CLI agent or a \
@@ -4486,34 +4515,46 @@ impl RegisteredProjects {
 
 /// KT-2103 (F8) — what a Codex launch outside a room hides of the registered
 /// projects. Only `linux` needs it: macOS denies the secret names across the
-/// disk. `Err` refuses the launch once it is known to be confined.
+/// disk. KT-2451 — on both, they and the `opened` ones are closed to writes, its
+/// work directory's own aside. `Err` refuses the launch once it is known to be confined.
 pub fn codex_registered_hiding(
     linux: bool,
     work_dir: &Path,
     opened: &[PathBuf],
     registered: &RegisteredProjects,
-) -> Result<Vec<PathBuf>, String> {
-    if !linux {
-        return Ok(Vec::new());
-    }
-    match registered {
-        RegisteredProjects::Known(paths) => {
-            super::read_only_repos::registered_hidden_outside_room(work_dir, opened, paths)
+) -> Result<crate::core::vault_guard::OutsideRoom, String> {
+    let paths = match registered {
+        RegisteredProjects::Known(paths) => paths,
+        RegisteredProjects::Unknown(why) => {
+            return Err(format!(
+                "refused: the registered projects could not be read ({why}), so their secrets \
+                 cannot be hidden from this Codex launch"
+            ))
         }
-        RegisteredProjects::Unknown(why) => Err(format!(
-            "refused: the registered projects could not be read ({why}), so their secrets \
-             cannot be hidden from this Codex launch"
-        )),
-    }
+    };
+    let own = crate::core::task_worker_sandbox::real_path(work_dir);
+    Ok(crate::core::vault_guard::OutsideRoom {
+        hidden: if linux {
+            super::read_only_repos::registered_hidden_outside_room(work_dir, opened, paths)?
+        } else {
+            Vec::new()
+        },
+        write_closed: paths
+            .iter()
+            .chain(opened)
+            .filter(|path| !crate::core::task_worker_sandbox::real_path(path).starts_with(&own))
+            .cloned()
+            .collect(),
+    })
 }
 
 /// KT-2261 — a spawn refused because the registered projects cannot be hidden
 /// from a confined Codex launch: [`vault_guard::registered_hidden_for`] returns
-/// exactly the reason [`codex_registered_hiding`] gave (Linux only).
+/// exactly the reason [`codex_registered_hiding`] gave.
 ///
 /// [`vault_guard::registered_hidden_for`]: crate::core::vault_guard::registered_hidden_for
 pub fn is_codex_registered_refusal(
-    codex_registered: &Result<Vec<PathBuf>, String>,
+    codex_registered: &Result<crate::core::vault_guard::OutsideRoom, String>,
     spawn_error: &str,
 ) -> bool {
     codex_registered
@@ -4543,6 +4584,16 @@ pub async fn start_agent_classified(
     if native && !crate::core::config::saved_native_enabled(config.agent_type) {
         return Err(StartFailure::refused(native_full_access_refusal(
             config.agent_type,
+        )));
+    }
+    // A task worker keeps its own refusal of every native runtime, below.
+    if runs_only_at_full_access(config.agent_type)
+        && config.task_worker_context.is_none()
+        && !native_launch_reach(true, config.access, false)
+    {
+        let refusal = native_full_level_refusal_in(config.agent_type, "en");
+        return Err(StartFailure::refused(format!(
+            "{NATIVE_FULL_ACCESS_REQUIRED}: {refusal}"
         )));
     }
     let has_read_only_paths =
@@ -4620,8 +4671,8 @@ pub async fn start_agent_classified(
     } else {
         None
     };
-    // KT-2103 (F8) — a Codex launch outside a room hides the registered projects
-    // too (Linux); applied at the spawn, once its sandbox is known.
+    // KT-2103 (F8), KT-2451 — a Codex launch outside a room hides the registered
+    // projects too (Linux) and never writes them; applied at the spawn.
     let codex_registered = if *config.agent_type == AgentType::Codex && !confined_codex {
         let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
         let opened: Vec<PathBuf> = config
@@ -4643,7 +4694,7 @@ pub async fn start_agent_classified(
         .await
         .map_err(|error| format!("registered projects resolution failed: {error}"))?
     } else {
-        Ok(Vec::new())
+        Ok(Default::default())
     };
     let read_only_repos = if confined_room {
         if has_read_only_paths {
@@ -5917,7 +5968,7 @@ pub struct AdapterLaunchOptions {
     pub codex_room: Option<crate::core::vault_guard::CodexRoomLaunch>,
     /// KT-2103 (F8) — what the Codex spawn of every turn hides of the registered
     /// projects outside a room, or why they could not be read (refused).
-    pub codex_registered_hidden: Vec<PathBuf>,
+    pub codex_registered_hidden: crate::core::vault_guard::OutsideRoom,
     pub codex_registered_unread: Option<String>,
 }
 
@@ -16036,7 +16087,7 @@ pub fn try_spawn(
         full_access,
         &[],
         None,
-        &Ok(Vec::new()),
+        &Ok(Default::default()),
     )
 }
 
@@ -16105,7 +16156,7 @@ pub fn try_spawn_granted(
     full_access: bool,
     run_artifacts: &[PathBuf],
     codex_room: Option<&crate::core::vault_guard::CodexRoomLaunch>,
-    codex_registered: &Result<Vec<PathBuf>, String>,
+    codex_registered: &Result<crate::core::vault_guard::OutsideRoom, String>,
 ) -> Result<tokio::process::Child, String> {
     #[cfg(any(test, feature = "test-support"))]
     {
@@ -16208,12 +16259,13 @@ pub fn try_spawn_granted(
         } else {
             crate::core::vault_guard::launch_confinement_for(family, sandbox, owner_full_access)
         };
-        roots.registered_hidden = crate::core::vault_guard::registered_hidden_for(
+        let outside = crate::core::vault_guard::registered_hidden_for(
             sandbox,
             codex_room.is_some(),
             confinement.is_some(),
             codex_registered,
         )?;
+        (roots.registered_hidden, roots.write_closed) = (outside.hidden, outside.write_closed);
         // KT-2273 — refused where the sandbox text is written: a path that is
         // not UTF-8 would be confined at another path.
         let (program, wrapped_args, outcome) = crate::core::vault_guard::wrap_launch(

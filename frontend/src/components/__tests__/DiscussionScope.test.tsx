@@ -5,7 +5,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { expectOnePrimary } from '../../test/onePrimary';
-import type { DiscussionScope, DiscussionProjectGrant, DiscussionScopeRequest, Project, TrustLevel } from '../../types/generated';
+import type { CodeEdit, DiscussionScope, DiscussionProjectGrant, DiscussionScopeRequest, Project, TrustLevel } from '../../types/generated';
+import en from '../../lib/i18n/locales/en';
+import es from '../../lib/i18n/locales/es';
+import fr from '../../lib/i18n/locales/fr';
+import zh from '../../lib/i18n/locales/zh';
 
 const api = vi.hoisted(() => ({
   scope: vi.fn(),
@@ -287,12 +291,13 @@ describe('DiscussionScopeSection', () => {
         { agent: 'ClaudeCode', edit: 'opened' },
         { agent: 'Codex', edit: 'codex_sandbox' },
         { agent: 'GeminiCli', edit: 'native_broker' },
+        { agent: 'OpenCode', edit: 'full_level_required' },
       ],
     }));
     renderSection();
     const line = await screen.findByTestId('disc-scope-grant-g-code');
     const agents = within(line).getByTestId('disc-scope-agents') as HTMLDetailsElement;
-    expect(within(agents).getByText('access.projects.agents.some:1|3')).toBeTruthy();
+    expect(within(agents).getByText('access.projects.agents.some:1|4')).toBeTruthy();
     // Someone cannot edit it: the detail is open from the start.
     expect(agents.open).toBe(true);
     expect(within(agents).getByTestId('disc-scope-agent-ClaudeCode').dataset.edit).toBe('opened');
@@ -301,6 +306,15 @@ describe('DiscussionScopeSection', () => {
     const settings = within(codex).getByRole('link', { name: 'access.projects.agents.openSettings:Codex' });
     expect(settings.getAttribute('href')).toContain('settings-agent-config');
     expect(within(agents).getByTestId('disc-scope-agent-GeminiCli').textContent).toContain('access.projects.agents.native_broker');
+    // KT-2451 — OpenCode below Accès complet is never launched: its line says so.
+    expect(within(agents).getByTestId('disc-scope-agent-OpenCode').textContent).toContain('access.projects.agents.full_level_required');
+    // Every line the server can send is written in every locale.
+    const edits: Record<CodeEdit, true> = {
+      opened: true, unconfined: true, codex_sandbox: true, native_broker: true, http_tools: true, full_level_required: true,
+    };
+    for (const locale of [en, es, fr, zh]) {
+      for (const edit of Object.keys(edits)) expect(locale[`access.projects.agents.${edit}`], edit).toBeTruthy();
+    }
     // Only Codex's line points at a setting.
     expect(within(agents).getAllByRole('link')).toHaveLength(1);
     // A read line names nobody: no agent edits it.

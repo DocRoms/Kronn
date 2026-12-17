@@ -261,7 +261,8 @@ pub fn opencode_config_content() -> String {
 }
 
 /// The inline configuration OpenCode starts with, or `None` to leave the
-/// operator's own untouched. OpenCode runs only with full access.
+/// operator's own untouched. OpenCode runs only at Accès complet (KT-2451,
+/// `runner::runs_only_at_full_access`): this policy is no confinement.
 pub fn opencode_full_access_config(operator: Option<&str>) -> Option<String> {
     operator.is_none().then(opencode_config_content)
 }

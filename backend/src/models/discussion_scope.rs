@@ -97,6 +97,8 @@ pub enum EditBlock {
     NativeBroker,
     /// An HTTP model: its file tools reach the room's own project only.
     HttpTools,
+    /// KT-2451 — OpenCode below Accès complet: Kronn never launches it.
+    FullLevelRequired,
     /// [`CheckoutState::HooksAtRoot`].
     HooksAtRoot,
     /// [`CheckoutState::NotOpenable`].
@@ -160,20 +162,15 @@ pub fn edit_access_with(
         {
             EditAccess::Unconfined
         }
-        AgentType::OpenCode
-        | AgentType::GeminiCli
-        | AgentType::CopilotCli
-        | AgentType::Kiro
-        | AgentType::Vibe
+        AgentType::OpenCode => EditAccess::Blocked(EditBlock::FullLevelRequired),
+        AgentType::GeminiCli | AgentType::CopilotCli | AgentType::Kiro | AgentType::Vibe
             if !codex_confined =>
         {
             EditAccess::Blocked(EditBlock::NativeBroker)
         }
-        AgentType::OpenCode
-        | AgentType::GeminiCli
-        | AgentType::CopilotCli
-        | AgentType::Kiro
-        | AgentType::Vibe => native_checkout_access(checkout),
+        AgentType::GeminiCli | AgentType::CopilotCli | AgentType::Kiro | AgentType::Vibe => {
+            native_checkout_access(checkout)
+        }
         // Kronn's file tools carry the launch: they open what the room grants, and
         // every registered project at full access.
         AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom
@@ -368,6 +365,8 @@ pub enum CodeEdit {
     NativeBroker,
     /// An HTTP model in a room whose tools reach its own project only.
     HttpTools,
+    /// KT-2451 — OpenCode below Accès complet: never launched.
+    FullLevelRequired,
 }
 
 impl CodeEdit {
@@ -384,6 +383,7 @@ impl From<EditAccess> for CodeEdit {
             EditAccess::Blocked(EditBlock::CodexSandbox) => Self::CodexSandbox,
             EditAccess::Blocked(EditBlock::NativeBroker) => Self::NativeBroker,
             EditAccess::Blocked(EditBlock::HttpTools) => Self::HttpTools,
+            EditAccess::Blocked(EditBlock::FullLevelRequired) => Self::FullLevelRequired,
             // Checkout states are found by a launch, and a `code` grant is never
             // blocked by its level: asked with an openable checkout, neither occurs.
             EditAccess::Blocked(

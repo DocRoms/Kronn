@@ -119,6 +119,12 @@ mod discussion_target_model;
 mod http_model_resolution;
 #[path = "http_probe_catalog.rs"]
 mod http_probe_catalog;
+#[path = "kt2451_claude_instruction_rules.rs"]
+mod kt2451_claude_instruction_rules;
+#[path = "kt2451_codex_temp_roots.rs"]
+mod kt2451_codex_temp_roots;
+#[path = "kt2451_opencode_full_only.rs"]
+mod kt2451_opencode_full_only;
 #[path = "kt619_authority_review.rs"]
 mod kt619_authority_review;
 #[path = "kt619_credential_routes.rs"]

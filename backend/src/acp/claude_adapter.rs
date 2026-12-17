@@ -464,7 +464,7 @@ impl AcpTransport for ClaudeAcpAdapter {
             &self.launch.run_artifacts,
             None,
             // A Claude launch never runs under Kronn's Codex profile.
-            &Ok(Vec::new()),
+            &Ok(Default::default()),
         )
         .map_err(AcpError::Transport)?;
         let mut stdin = child

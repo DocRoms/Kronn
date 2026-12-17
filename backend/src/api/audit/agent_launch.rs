@@ -209,6 +209,14 @@ impl AuditAgentLauncher {
             let language = state.config.read().await.language.clone();
             return Err(runner::native_full_access_refusal_in(agent, &language));
         }
+        if launcher
+            .full_level_access(agent)
+            .await
+            .is_some_and(|access| access.confinement != crate::core::access::Confinement::None)
+        {
+            let language = state.config.read().await.language.clone();
+            return Err(runner::native_full_level_refusal_in(agent, &language));
+        }
         let Some(id) =
             crate::http_transport::validate_connection_target(state, agent, connection_id).await?
         else {
@@ -310,6 +318,28 @@ impl AuditAgentLauncher {
         }
     }
 
+    /// KT-2451 — OpenCode starts only at Accès complet: an audit has no level of
+    /// its own, so the instance's decides, read at each step.
+    async fn full_level_access(
+        &self,
+        agent: &AgentType,
+    ) -> Option<crate::core::access::EffectiveAccess> {
+        if !runner::runs_only_at_full_access(agent) {
+            return None;
+        }
+        let owned = agent.clone();
+        let full = self
+            .state
+            .db
+            .with_read_conn(move |conn| {
+                let origin = crate::db::trust::TrustOrigin::default();
+                crate::core::access_launch::level_for(conn, &origin, &owned, false)
+            })
+            .await
+            .is_ok_and(|level| level.0 == crate::models::TrustLevel::Full);
+        crate::core::access_launch::native_step_access(agent, full)
+    }
+
     /// Spawn the agent of one step. `project_path` is the directory the pipeline
     /// resolved and validates; an HTTP agent's file tools are scoped to it and
     /// cannot leave it. `cancel` is honoured by an HTTP or ACP agent (see
@@ -329,10 +359,12 @@ impl AuditAgentLauncher {
         activity: Option<crate::agents::activity::AgentActivitySink>,
     ) -> Result<AgentProcess, String> {
         let Some(http) = &self.http else {
+            let access = self.full_level_access(agent_type).await;
             return runner::start_agent_with_config(AgentStartConfig {
                 provenance: Some(self.provenance.clone()),
                 activity,
                 full_access: self.full_access,
+                access: access.as_ref(),
                 tier,
                 // A CLI agent reaches the project through its own filesystem;
                 // native tools stay absent rather than inherited by omission.

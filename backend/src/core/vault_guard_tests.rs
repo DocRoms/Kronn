@@ -142,7 +142,7 @@ fn codex_roots() -> LaunchRoots {
         temp: vec![PathBuf::from("/tmp")],
         artifacts: None,
         room: None,
-        registered_hidden: Vec::new(),
+        ..LaunchRoots::default()
     }
 }
 
@@ -205,7 +205,7 @@ fn the_bubblewrap_replacement_binds_the_disk_read_only_and_hides_the_data_dir_la
         temp: Vec::new(),
         artifacts: None,
         room: None,
-        registered_hidden: Vec::new(),
+        ..LaunchRoots::default()
     };
     let protected = vec![data.path().to_path_buf()];
     let read_only = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &protected).unwrap();
@@ -479,7 +479,7 @@ fn a_shell_under_the_codex_replacement_keeps_the_mode_and_loses_the_data_dir() {
         temp: vec![temp.path().to_path_buf()],
         artifacts: None,
         room: None,
-        registered_hidden: Vec::new(),
+        ..LaunchRoots::default()
     };
     let protected = vec![
         data.path().to_path_buf(),
@@ -549,7 +549,7 @@ fn a_work_dir_next_to_the_data_dir_is_not_closed_by_any_profile() {
         temp: vec![root.clone()],
         artifacts: None,
         room: None,
-        registered_hidden: Vec::new(),
+        ..LaunchRoots::default()
     };
     let profiles = [
         crate::core::trust_sandbox::seatbelt_profile(&protected).unwrap(),
@@ -733,14 +733,11 @@ fn room_fixture() -> RoomFixture {
     };
     let launch =
         codex_room_launch(&work, &[checkout(&code, true), checkout(&read, false)]).unwrap();
+    // KT-2451 — the host's real temp roots: the fixture itself lies under one.
     let roots = LaunchRoots {
-        work_dir: work.clone(),
         codex_home: None,
-        npm_cache: None,
-        temp: Vec::new(),
-        artifacts: None,
         room: Some(launch.roots),
-        registered_hidden: Vec::new(),
+        ..LaunchRoots::discover(&work, false)
     };
     RoomFixture {
         _temp: temp,
@@ -1739,9 +1736,9 @@ fn a_writable_root_inside_a_hidden_project_is_hidden_around() {
         codex_home: None,
         npm_cache: None,
         temp: vec![project.join("target")],
-        artifacts: None,
         room: None,
         registered_hidden: vec![project.clone()],
+        ..LaunchRoots::default()
     };
     let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let masked = |path: &Path| {

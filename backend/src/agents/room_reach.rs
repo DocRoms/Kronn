@@ -487,6 +487,10 @@ impl PlannedProject {
                  `.mcp.json` or MCP configs; another agent can edit it (Claude Code, or Codex \
                  with full access). {NO_COPY})"
             ),
+            Blocked(EditBlock::FullLevelRequired) => format!(
+                "files: {path} (not editable in this run: OpenCode starts only with Full \
+                 access. {NO_COPY})"
+            ),
             Blocked(EditBlock::HttpTools) => format!(
                 "files: {path} (not opened for you in this run: your file tools reach this \
                  room's own project only, whatever the grant; another agent can edit it \
@@ -1557,8 +1561,8 @@ mod tests {
                     }
                     let block = match agent {
                         AgentType::Codex => EditBlock::CodexSandbox,
-                        AgentType::OpenCode
-                        | AgentType::GeminiCli
+                        AgentType::OpenCode => EditBlock::FullLevelRequired,
+                        AgentType::GeminiCli
                         | AgentType::CopilotCli
                         | AgentType::Kiro
                         | AgentType::Vibe => EditBlock::NativeBroker,
@@ -1642,7 +1646,25 @@ mod tests {
         std::fs::create_dir(&work).unwrap();
         let work = work.canonicalize().unwrap();
         let repo = checkout(temp.path(), "repo");
-        for agent in [AgentType::OpenCode, AgentType::Vibe, AgentType::Kiro] {
+        // KT-2451 — OpenCode below Accès complet is never launched: its line says so.
+        let opencode = plan_with(
+            &AgentType::OpenCode,
+            Some(&work),
+            false,
+            true,
+            RoomReach {
+                granted: vec![reached("p1", "repo", &repo, ScopeAccess::Code)],
+                requestable: vec![],
+            },
+        );
+        assert_eq!(
+            opencode.granted[0].edit,
+            EditAccess::Blocked(EditBlock::FullLevelRequired)
+        );
+        assert!(opencode
+            .prompt()
+            .contains("OpenCode starts only with Full access"));
+        for agent in [AgentType::GeminiCli, AgentType::Vibe, AgentType::Kiro] {
             for access in [ScopeAccess::Read, ScopeAccess::Plan, ScopeAccess::Code] {
                 let reach = || RoomReach {
                     granted: vec![reached("p1", "repo", &repo, access)],

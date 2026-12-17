@@ -297,7 +297,10 @@ fn a_native_step_with_its_switch_on_and_no_level_row_is_held_by_the_broker() {
     for agent in [AgentType::OpenCode, AgentType::Kiro, AgentType::Vibe] {
         assert!(!unconfined(&conn, &wf("wf"), &agent, true), "{agent:?}");
         let access = native_step_access(&agent, false).unwrap();
-        assert_eq!(access.confinement, Confinement::Broker, "{agent:?}");
+        // KT-2451 — OpenCode below Accès complet is refused, not brokered.
+        let opencode = agent == AgentType::OpenCode;
+        assert_eq!(opencode, access.launchable.is_err(), "{agent:?}");
+        assert_eq!(!opencode, access.confinement == Confinement::Broker);
         assert!(!access.every_project);
     }
     // Only a human's Accès complet lifts it, as in a room.

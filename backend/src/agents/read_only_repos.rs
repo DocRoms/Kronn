@@ -1950,7 +1950,16 @@ fn codex_room_launch_on(
     // A walk cut short is refused for an opened root only; a project not
     // opened is hidden whole where no name pattern holds (`bwrap`).
     let opened: Vec<&PathBuf> = rules.roots.iter().chain(&rules.code_roots).collect();
+    // KT-2451 — a temp root is writable: the projects the room does not open for
+    // editing are closed to writes there too.
+    let mut write_closed: Vec<PathBuf> = rules
+        .roots
+        .iter()
+        .chain(&rules.closed_roots)
+        .cloned()
+        .collect();
     for root in hidden_roots(registered, &work_dir, opened.iter().copied())? {
+        write_closed.push(root.clone());
         if masked_whole(linux, &root, &work_dir, &opened) {
             hidden.push(root);
         } else if linux {
@@ -2005,6 +2014,7 @@ fn codex_room_launch_on(
             git_sealed,
             git_reopened,
             git_outside,
+            write_closed,
         },
     ))
 }
@@ -3963,7 +3973,8 @@ impl ReadOnlyRepos {
             }
             AgentType::Codex => {
                 // --add-dir is a WRITE grant in Codex. Explicit read entries
-                // also protect repositories located below /tmp or TMPDIR.
+                // also protect repositories located below /tmp or TMPDIR; Kronn's
+                // own profile, where it replaces this one, closes them (KT-2451).
                 let mut args = vec![
                     "--ignore-user-config".into(),
                     "--ignore-rules".into(),

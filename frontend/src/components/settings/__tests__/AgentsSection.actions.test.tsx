@@ -659,6 +659,27 @@ describe('AgentsSection — access (KT-2103)', () => {
     expect(await screen.findByTestId('agent-access-forced-Codex')).toHaveTextContent('config.fullAccessForcedInContainer');
   });
 
+  // KT-2451 — OpenCode's card says it starts only at Accès complet, below it.
+  it('says on the OpenCode card that it starts only at Full access while the level is below', async () => {
+    trustInstanceMock.mockResolvedValue(instanceView());
+    const { unmount } = renderSection({
+      agents: [makeAgent({ name: 'AgentOpenCode', agent_type: 'OpenCode', installed: true, enabled: true })],
+      agentAccess: accessConfig(),
+    });
+    const note = await screen.findByTestId('agent-access-full-only-OpenCode');
+    expect(note).toHaveTextContent('access.agent.fullOnly');
+    unmount();
+    trustInstanceMock.mockResolvedValue(instanceView([
+      { agent: 'OpenCode', level: 'full', source: 'instance', exception: true, migrated: false },
+    ]));
+    renderSection({
+      agents: [makeAgent({ name: 'AgentOpenCode', agent_type: 'OpenCode', installed: true, enabled: true })],
+      agentAccess: accessConfig(),
+    });
+    await screen.findByTestId('agent-access-line-OpenCode');
+    expect(screen.queryByTestId('agent-access-full-only-OpenCode')).toBeNull();
+  });
+
   it('gives every native agent an « Activé » switch, and none to Claude Code or Ollama', async () => {
     trustInstanceMock.mockResolvedValue(instanceView());
     renderSection({

@@ -1013,8 +1013,8 @@ fn native_command(
 
 /// Environment Kronn gives `opencode acp`, on top of the user's own: the read
 /// policy of [`secret_files::opencode_full_access_config`], unless the operator
-/// passes an inline configuration of their own. OpenCode runs only with full
-/// access (`runner::requires_explicit_full_access`).
+/// passes an inline configuration of their own. OpenCode runs only at Accès
+/// complet (`runner::runs_only_at_full_access`): either way, nothing confines it.
 fn apply_opencode_policy(command: &mut tokio::process::Command) {
     const VARIABLE: &str = "OPENCODE_CONFIG_CONTENT";
     let operator = crate::core::child_env::var(VARIABLE).ok();

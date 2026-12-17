@@ -2910,6 +2910,10 @@ pub(crate) fn debate_access(
             &[own],
         );
         let full = access.confinement == crate::core::access::Confinement::None;
+        // KT-2451 — OpenCode's launch reads its decision: it starts only at Full.
+        if runner::runs_only_at_full_access(agent) {
+            return Ok((full, Some(access)));
+        }
         if native || full {
             return Ok((full, None));
         }
@@ -2930,6 +2934,14 @@ pub(crate) fn debate_access(
             }
         }
         return Ok((false, Some(access)));
+    }
+    if runner::runs_only_at_full_access(agent) {
+        let level = crate::core::access_launch::room_level(conn, discussion_id, agent, false)?;
+        let access = crate::core::access_launch::discussion_access(agent, level, true, &[]);
+        return Ok((
+            access.confinement == crate::core::access::Confinement::None,
+            Some(access),
+        ));
     }
     if native {
         return Ok((false, None));

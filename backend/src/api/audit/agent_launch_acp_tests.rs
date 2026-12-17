@@ -230,11 +230,54 @@ fn new_state() -> AppState {
 }
 
 fn state_with(config: crate::models::AppConfig) -> AppState {
+    state_at(config, crate::models::TrustLevel::Full)
+}
+
+/// KT-2451 — an OpenCode audit runs only where the instance is at Accès complet.
+fn state_at(config: crate::models::AppConfig, level: crate::models::TrustLevel) -> AppState {
+    let db = crate::db::Database::open_in_memory().unwrap();
+    let scope = crate::models::TrustScope::Instance;
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            runtime
+                .unwrap()
+                .block_on(db.with_conn(move |conn| {
+                    crate::db::trust::set_level(conn, scope, None, level, "test")
+                }))
+                .unwrap()
+        });
+    });
     AppState::new_defaults(
         Arc::new(tokio::sync::RwLock::new(config)),
-        Arc::new(crate::db::Database::open_in_memory().unwrap()),
+        Arc::new(db),
         crate::DEFAULT_MAX_CONCURRENT_AGENTS,
     )
+}
+
+#[tokio::test]
+async fn an_opencode_audit_below_full_access_is_refused_before_it_starts() {
+    let mut config = crate::core::config::default_config();
+    config.agents.open_code.full_access = true;
+    config.language = "fr".into();
+    let _enabled = crate::core::config::test_native_enabled::set(&AgentType::OpenCode, true);
+    for level in [
+        crate::models::TrustLevel::Standard,
+        crate::models::TrustLevel::Trusted,
+    ] {
+        let state = state_at(config.clone(), level);
+        let refused = AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None).await;
+        let error = refused.err().expect("refused below Accès complet");
+        assert!(error.contains("Accès complet") && error.contains("native_full_level_required"));
+    }
+    let state = state_at(config, crate::models::TrustLevel::Full);
+    assert!(
+        AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None)
+            .await
+            .is_ok()
+    );
 }
 
 /// The project's `docs/` as an earlier audit left it: recorded and marked, so

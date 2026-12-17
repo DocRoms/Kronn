@@ -379,6 +379,22 @@ describe('AccessLevelControl', () => {
       expect(within(screen.getByTestId('access-agent-Codex')).getByText('trust.level.trusted')).toBeTruthy();
     });
 
+    // KT-2451 — OpenCode starts only at Accès complet: below it the row says so.
+    it('says OpenCode starts only at Full access below it, and nothing at Full', async () => {
+      const opencode = (level: TrustLevel) => [row({ agent: 'Codex' }), row({ agent: 'OpenCode', level })];
+      trustMock.get.mockResolvedValue(view('standard', 'standard', 'room', opencode('trusted')));
+      const { unmount } = render(<AccessLevelControl target={ROOM} />);
+      const note = await screen.findByTestId('access-agent-full-only-OpenCode');
+      expect(note.textContent).toBe('access.agent.fullOnly:OpenCode');
+      expect(screen.getByTestId('access-agent-OpenCode').lastElementChild).toBe(note);
+      expect(screen.queryByTestId('access-agent-full-only-Codex')).toBeNull();
+      unmount();
+      trustMock.get.mockResolvedValue(view('full', 'full', 'room', opencode('full')));
+      render(<AccessLevelControl target={ROOM} />);
+      await screen.findByTestId('access-agent-OpenCode');
+      expect(screen.queryByTestId('access-agent-full-only-OpenCode')).toBeNull();
+    });
+
     it('writes a migrated row as not confined, never as Full access', async () => {
       trustMock.get.mockResolvedValue(view('standard', 'standard', 'room', agents));
       render(<AccessLevelControl target={ROOM} />);

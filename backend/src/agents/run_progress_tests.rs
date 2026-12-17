@@ -328,6 +328,8 @@ async fn launch(
         idle_timeout: Some(idle),
         test_acp_transport: Some(Arc::new(ScriptedRuntime(script))),
         full_access: true,
+        // KT-2451 — OpenCode is launched at Accès complet only.
+        access: crate::core::access_launch::native_step_access(&AgentType::OpenCode, true).as_ref(),
         run_progress: Some(progress.clone()),
         ..AgentStartConfig::new(
             &AgentType::OpenCode,

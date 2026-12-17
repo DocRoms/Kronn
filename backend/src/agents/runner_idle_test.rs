@@ -936,6 +936,8 @@ async fn try_start_acp_agent(
         cancel_token: run.cancel.cloned(),
         test_acp_transport: Some(transport),
         full_access: true,
+        // KT-2451 — OpenCode is launched at Accès complet only.
+        access: crate::core::access_launch::native_step_access(&AgentType::OpenCode, true).as_ref(),
         ..AgentStartConfig::new(
             &AgentType::OpenCode,
             project.path().to_str().unwrap(),
@@ -1807,6 +1809,7 @@ async fn start_scripted(
         cancel_token: cancel.cloned(),
         test_acp_transport: Some(agent.clone()),
         full_access: true,
+        access: crate::core::access_launch::native_step_access(&AgentType::OpenCode, true).as_ref(),
         ..AgentStartConfig::new(
             &AgentType::OpenCode,
             project.path().to_str().unwrap(),

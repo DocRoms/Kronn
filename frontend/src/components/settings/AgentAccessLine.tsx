@@ -1,6 +1,6 @@
 // KT-2103 — one agent's access, read-only: the level in force and where it
 // comes from. It is changed in the one control, Settings › Accès par défaut.
-import { agentLevel, agentOrigin } from '../../lib/accessRows';
+import { agentLevel, agentOrigin, fullOnly } from '../../lib/accessRows';
 import { useT } from '../../lib/I18nContext';
 import { accessLevelTone } from '../../hooks/useAccessLevel';
 import type { AgentAccessView, AgentType, TrustScopeView } from '../../types/generated';
@@ -48,6 +48,9 @@ export function AgentAccessLine({
       </TrustSectionLink>
       {forcedInContainer && (
         <p className="agent-access-note" data-testid={`agent-access-forced-${agent}`}>{t('config.fullAccessForcedInContainer')}</p>
+      )}
+      {fullOnly(row) && (
+        <p className="agent-access-note" data-testid={`agent-access-full-only-${agent}`}>{t('access.agent.fullOnly', agentName)}</p>
       )}
     </div>
   );

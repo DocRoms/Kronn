@@ -474,9 +474,12 @@ impl QuotaProbe for AgentQuotaProbe {
         registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool> {
         let attempt = async {
+            // A native runtime is held as its step is (KT-2451: OpenCode only at Full).
+            let access = crate::core::access_launch::native_step_access(agent, full_access);
             let process = crate::agents::runner::start_agent_with_config(
                 crate::agents::runner::AgentStartConfig {
                     full_access,
+                    access: access.as_ref(),
                     model_override: model,
                     ..crate::agents::runner::AgentStartConfig::new(
                         agent,

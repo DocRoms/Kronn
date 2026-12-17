@@ -2808,7 +2808,7 @@ export type CloneProjectResponse = { project_id: string, discussion_id: string |
 /**
  * [`EditAccess`] on the wire, for one agent of the room and a `code` grant.
  */
-export type CodeEdit = "opened" | "unconfined" | "codex_sandbox" | "native_broker" | "http_tools";
+export type CodeEdit = "opened" | "unconfined" | "codex_sandbox" | "native_broker" | "http_tools" | "full_level_required";
 
 export type CollectApiDataConfig = { sources: Array<CollectApiDataSource>,
 /**

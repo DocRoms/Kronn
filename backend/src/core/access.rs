@@ -83,6 +83,8 @@ pub enum Reason {
     HostSandboxUnavailable,
     NativeNotConfinedBySystem,
     NativeNotEnabled,
+    /// KT-2451 — OpenCode below Accès complet: never launched.
+    NativeFullLevelRequired,
     ReadPolicy,
     TaskWorkerPolicy,
     AuditPolicy,
@@ -105,6 +107,7 @@ impl Reason {
             Self::HostSandboxUnavailable => "host_sandbox_unavailable",
             Self::NativeNotConfinedBySystem => "native_not_confined_by_system",
             Self::NativeNotEnabled => "native_not_enabled",
+            Self::NativeFullLevelRequired => "native_full_level_required",
             Self::ReadPolicy => "read_policy",
             Self::TaskWorkerPolicy => "task_worker_policy",
             Self::AuditPolicy => "audit_policy",
@@ -386,6 +389,15 @@ pub fn effective_access(input: &AccessInput<'_>) -> EffectiveAccess {
             out.launchable = Err(Reason::NativeNotEnabled);
             out.reasons.push(Reason::NativeNotEnabled);
             out.confinement = Confinement::Broker;
+            return out;
+        }
+        let full = input.level == TrustLevel::Full && !input.read_policy;
+        if crate::agents::runner::runs_only_at_full_access(input.agent) && !full {
+            out.launchable = Err(Reason::NativeFullLevelRequired);
+            out.reasons = vec![Reason::NativeFullLevelRequired];
+            out.reasons
+                .extend(input.read_policy.then_some(Reason::ReadPolicy));
+            out.confinement = Confinement::Restricted;
             return out;
         }
     }
@@ -812,6 +824,12 @@ mod tests {
             for level in [TrustLevel::Standard, TrustLevel::Trusted] {
                 for host in [SANDBOX, DOCKER, BARE] {
                     let access = effective_access(&input(agent, level, host, &projects));
+                    if *agent == AgentType::OpenCode {
+                        // KT-2451 — OpenCode starts only at Accès complet.
+                        assert_eq!(access.launchable, Err(Reason::NativeFullLevelRequired));
+                        assert!(access.roots.is_empty() && access.bridge_all.is_none());
+                        continue;
+                    }
                     assert_eq!(access.launchable, Ok(()));
                     assert_eq!(access.confinement, Confinement::Broker);
                     assert!(access.reasons.contains(&Reason::NativeNotConfinedBySystem));
@@ -905,6 +923,9 @@ mod tests {
                     let mut request = input(agent, level, SANDBOX, &projects);
                     request.launch = launch;
                     let access = effective_access(&request);
+                    if access.launchable == Err(Reason::NativeFullLevelRequired) {
+                        continue; // KT-2451 — OpenCode below Full: never launched.
+                    }
                     assert_eq!(access.confinement, confinement);
                     assert!(access.reasons.contains(&reason));
                     assert!(!access.every_project);
@@ -1046,10 +1067,10 @@ mod tests {
                 // And the reverse: a lowered agent in a Full room keeps the room's reach.
                 let mut request = input(agent, TrustLevel::Standard, host, &projects);
                 request.reach_level = TrustLevel::Full;
-                assert_eq!(
-                    effective_access(&request).bridge_all,
-                    Some(ScopeAccess::Plan)
-                );
+                let lowered = effective_access(&request);
+                if lowered.launchable.is_ok() {
+                    assert_eq!(lowered.bridge_all, Some(ScopeAccess::Plan));
+                }
             }
         }
     }

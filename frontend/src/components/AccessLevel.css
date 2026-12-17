@@ -107,6 +107,14 @@
   overflow-wrap: break-word;
 }
 
+/* KT-2451 — a line of its own under the row, on every width (last in the row). */
+.access-agent-note {
+  grid-column: 1 / -1;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-warning-ink);
+  overflow-wrap: break-word;
+}
+
 /* Wide control: every row on the same columns (name, level, origin, menu);
    the origin column never narrower than a readable line. */
 @container access-control (width >= 640px) {

@@ -580,7 +580,11 @@ async fn a_native_agent_that_is_not_enabled_never_reaches_its_transport() {
             resumed: std::sync::atomic::AtomicUsize::new(0),
             prompts: Mutex::new(Vec::new()),
         });
+        // KT-2451 — OpenCode is launched at Accès complet only.
+        let full = crate::core::access_launch::native_step_access(&agent, true)
+            .filter(|_| runs_only_at_full_access(&agent));
         let mut process = start_agent_with_config(AgentStartConfig {
+            access: full.as_ref(),
             test_acp_transport: Some(fixture.clone()),
             ..AgentStartConfig::new(
                 &agent,
@@ -598,6 +602,95 @@ async fn a_native_agent_that_is_not_enabled_never_reaches_its_transport() {
             1,
             "{agent:?}"
         );
+    }
+}
+
+/// KT-2451 — OpenCode starts only at Accès complet: with no decision, at Standard
+/// and at Trusted the seam refuses it before a spawn, whatever the operator's own
+/// configuration or the old switch say; at Full it spawns, unconfined.
+#[tokio::test]
+#[serial_test::serial] // the operator's configuration is process-wide
+async fn opencode_is_refused_before_any_spawn_below_full_access() {
+    use crate::core::access::{AccessSource, ProjectInput, ProjectKind};
+    use crate::models::TrustLevel;
+    let _enabled = crate::core::config::test_native_enabled::set(&AgentType::OpenCode, true);
+    let _gemini = crate::core::config::test_native_enabled::set(&AgentType::GeminiCli, true);
+    let previous = crate::core::child_env::var_os("OPENCODE_CONFIG_CONTENT");
+    crate::core::child_env::set_var("OPENCODE_CONFIG_CONTENT", r#"{"permission":{"*":"allow"}}"#);
+    let project = tempfile::tempdir().unwrap();
+    assert!(crate::core::cmd::git_cmd()
+        .args(["init", "-q"])
+        .arg(project.path())
+        .status()
+        .unwrap()
+        .success());
+    let path = project.path().to_str().unwrap();
+    let tokens = crate::core::config::default_config().tokens;
+    let room = |agent: &AgentType, level| {
+        let source = AccessSource {
+            scope: crate::models::TrustScope::Room,
+            id: Some("room".into()),
+            agent_exception: false,
+            migrated: false,
+        };
+        let own = ProjectInput {
+            project_id: Some("own".into()),
+            kind: ProjectKind::Own,
+            checkout: crate::models::discussion_scope::CheckoutState::Openable,
+            overlaps_kronn_data: false,
+        };
+        crate::core::access_launch::discussion_access(agent, (level, source, level), true, &[own])
+    };
+    let opencode = AgentType::OpenCode;
+    let (standard, trusted, full) = (
+        room(&opencode, TrustLevel::Standard),
+        room(&opencode, TrustLevel::Trusted),
+        room(&opencode, TrustLevel::Full),
+    );
+    let gemini = room(&AgentType::GeminiCli, TrustLevel::Standard);
+    for (agent, access, spawns_full) in [
+        (&opencode, None, None),
+        (&opencode, Some(&standard), None),
+        (&opencode, Some(&trusted), None),
+        (&opencode, Some(&full), Some(true)),
+        // Gemini CLI at Standard still starts, held by the broker.
+        (&AgentType::GeminiCli, Some(&gemini), Some(false)),
+    ] {
+        let capture = crate::acp::test_native_spawn::capture();
+        let started = start_agent_with_config(AgentStartConfig {
+            full_access: true, // the old switch passed by a route lifts nothing
+            access,
+            ..AgentStartConfig::new(
+                agent,
+                path,
+                "hello",
+                &tokens,
+                RegisteredProjects::Known(Vec::new()),
+            )
+        })
+        .await;
+        let error = started.err().expect("stopped before or at the spawn");
+        let spawns: Vec<bool> = crate::acp::test_native_spawn::spawns()
+            .iter()
+            .map(|spawn| spawn.full_access)
+            .collect();
+        drop(capture);
+        assert_eq!(spawns, Vec::from_iter(spawns_full), "{agent:?} {error}");
+        if spawns_full.is_none() {
+            assert!(
+                error.starts_with(NATIVE_FULL_ACCESS_REQUIRED)
+                    && error.contains(NATIVE_FULL_LEVEL_REQUIRED),
+                "{error}"
+            );
+            assert!(
+                error.contains("OpenCode starts only with Full access"),
+                "{error}"
+            );
+        }
+    }
+    match previous {
+        Some(value) => crate::core::child_env::set_var("OPENCODE_CONFIG_CONTENT", value),
+        None => crate::core::child_env::remove_var("OPENCODE_CONFIG_CONTENT"),
     }
 }
 
@@ -650,10 +743,13 @@ async fn a_project_skill_launches_only_in_its_own_project() {
     let agent = AgentType::OpenCode;
     let skill_ids = vec![skill_id];
     let _saved = crate::core::config::test_saved_access::set(&AgentType::OpenCode, true);
+    // KT-2451 — OpenCode is launched at Accès complet only.
+    let full = crate::core::access_launch::native_step_access(&agent, true);
     let launch = |project_id: Option<&'static str>| {
         start_agent_with_config(AgentStartConfig {
             test_acp_transport: Some(fixture.clone()),
             full_access: true,
+            access: full.as_ref(),
             skill_ids: &skill_ids,
             project_id,
             ..AgentStartConfig::new(
@@ -706,10 +802,13 @@ async fn start_agent_with_config_native_route_uses_only_the_explicit_resume_delt
         disabled_overrides: Vec::new(),
     };
     let agent = AgentType::OpenCode;
+    // KT-2451 — OpenCode is launched at Accès complet only.
+    let full = crate::core::access_launch::native_step_access(&agent, true);
     let _saved = crate::core::config::test_saved_access::set(&AgentType::OpenCode, true);
     let mut first = start_agent_with_config(AgentStartConfig {
         test_acp_transport: Some(fixture.clone()),
         full_access: true,
+        access: full.as_ref(),
         ..AgentStartConfig::new(
             &agent,
             project.path().to_str().unwrap(),
@@ -730,6 +829,7 @@ async fn start_agent_with_config_native_route_uses_only_the_explicit_resume_delt
         native_acp_full_prompt: Some("full history"),
         test_acp_transport: Some(fixture.clone()),
         full_access: true,
+        access: full.as_ref(),
         ..AgentStartConfig::new(
             &agent,
             project.path().to_str().unwrap(),
@@ -806,12 +906,15 @@ async fn a_repository_skill_reaches_the_agents_prompt() {
         project_id: None,
     };
     let agent = AgentType::OpenCode;
+    // KT-2451 — OpenCode is launched at Accès complet only.
+    let full = crate::core::access_launch::native_step_access(&agent, true);
     let _saved = crate::core::config::test_saved_access::set(&AgentType::OpenCode, true);
     let mut process = start_agent_with_config(AgentStartConfig {
         skill_ids: &["repository:p1:block-migration".to_string()],
         repository_skills: std::slice::from_ref(&skill),
         test_acp_transport: Some(fixture.clone()),
         full_access: true,
+        access: full.as_ref(),
         ..AgentStartConfig::new(
             &agent,
             project.path().to_str().unwrap(),
@@ -858,10 +961,13 @@ async fn a_cli_agents_prompt_carries_the_headless_no_popup_note() {
         disabled_overrides: Vec::new(),
     };
     let agent = AgentType::OpenCode;
+    // KT-2451 — OpenCode is launched at Accès complet only.
+    let full = crate::core::access_launch::native_step_access(&agent, true);
     let _saved = crate::core::config::test_saved_access::set(&AgentType::OpenCode, true);
     let mut process = start_agent_with_config(AgentStartConfig {
         test_acp_transport: Some(fixture.clone()),
         full_access: true,
+        access: full.as_ref(),
         ..AgentStartConfig::new(
             &agent,
             project.path().to_str().unwrap(),
@@ -20705,8 +20811,9 @@ fn a_codex_step_outside_a_room_hides_the_registered_projects_on_linux() {
     }
     std::fs::write(b.join(".env"), "S").unwrap();
     let registered = RegisteredProjects::Known(vec![a.clone(), b.clone(), c.clone()]);
-    let hidden =
+    let outside =
         codex_registered_hiding(true, &work, std::slice::from_ref(&c), &registered).unwrap();
+    let hidden = outside.hidden.clone();
     assert!(hidden.contains(&b), "{hidden:?}");
     assert!(hidden.contains(&a.join("src")), "{hidden:?}");
     for kept in [&a, &c, &work, &a.join(".kronn")] {
@@ -20715,16 +20822,17 @@ fn a_codex_step_outside_a_room_hides_the_registered_projects_on_linux() {
     assert!(
         codex_registered_hiding(false, &work, std::slice::from_ref(&c), &registered)
             .unwrap()
+            .hidden
             .is_empty()
     );
     // Only a Codex launch outside a room whose sandbox Kronn replaces takes them...
     let sandbox = LaunchSandbox::Codex(CodexMode::ReadOnly);
-    let taken = registered_hidden_for(sandbox, false, true, &Ok(hidden.clone())).unwrap();
-    assert_eq!(taken, hidden);
+    let taken = registered_hidden_for(sandbox, false, true, &Ok(outside.clone())).unwrap();
+    assert_eq!(taken, outside);
     // ...and `bwrap` then puts an empty directory over each.
     let roots = LaunchRoots {
         work_dir: work.clone(),
-        registered_hidden: taken,
+        registered_hidden: taken.hidden,
         ..LaunchRoots::default()
     };
     let args = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &[]).unwrap();
@@ -20756,21 +20864,18 @@ fn an_unknown_registered_list_refuses_a_confined_codex_launch_on_linux() {
     // A room launch has its own list, an unconfined or full-access one hides nothing.
     assert_eq!(
         registered_hidden_for(codex, true, true, &hiding),
-        Ok(Vec::new())
+        Ok(Default::default())
     );
     assert_eq!(
         registered_hidden_for(codex, false, false, &hiding),
-        Ok(Vec::new())
+        Ok(Default::default())
     );
     assert_eq!(
         registered_hidden_for(LaunchSandbox::None, false, true, &hiding),
-        Ok(Vec::new())
+        Ok(Default::default())
     );
-    // macOS denies the secret names on the whole disk: nothing to refuse there.
-    assert_eq!(
-        codex_registered_hiding(false, work.path(), &[], &unknown),
-        Ok(Vec::new())
-    );
+    // KT-2451 — macOS closes them to writes: an unknown list is refused there too.
+    assert!(codex_registered_hiding(false, work.path(), &[], &unknown).is_err());
 }
 
 // KT-2261 — the spawn's refusal is the launch site's reason, word for word: the
@@ -20794,7 +20899,10 @@ fn a_registered_list_refusal_at_the_spawn_is_typed_as_a_refusal() {
         &registered,
         "Binary 'codex' not found"
     ));
-    assert!(!is_codex_registered_refusal(&Ok(Vec::new()), &refusal));
+    assert!(!is_codex_registered_refusal(
+        &Ok(Default::default()),
+        &refusal
+    ));
 }
 
 // KT-2103 (F8) — the spawn applies it: a confined Codex launch handed a list
@@ -20907,7 +21015,10 @@ fn the_spawn_refuses_a_confined_codex_launch_hiding_a_path_that_is_not_utf8() {
                 false,
                 &[],
                 None,
-                &Ok(vec![odd]),
+                &Ok(crate::core::vault_guard::OutsideRoom {
+                    hidden: vec![odd],
+                    ..Default::default()
+                }),
             );
             set_test_wrap(false);
             let error = spawned.err().unwrap_or_default();
