@@ -8683,6 +8683,7 @@ const zh: TranslationDict = {
   "collection.archiveSuccess.one": "已归档 {0} 个任务",
   "collection.archiveSuccess.other": "已归档 {0} 个任务",
   "collection.deleteError": "操作失败：{0}",
+  "collection.deleteCodesRanOut": "错误代码过多：其余项目未删除。请等待几分钟，或使用恢复代码，然后重试。",
   "collection.select": "选择",
   "collection.selectedCount.one": "已选 {0} 项",
   "collection.selectedCount.other": "已选 {0} 项",

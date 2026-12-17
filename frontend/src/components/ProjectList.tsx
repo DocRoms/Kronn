@@ -300,13 +300,14 @@ export function ProjectList({
   // Each deletion may ask its own code: a closed code dialog stops the batch,
   // and what is left stays selected (the shell keeps the selection on a throw).
   const deleteSelectedProjects = async (selected: Project[]) => {
-    const { deleted, failure, left } = await deleteEach(selected, project => projectsApi.delete(project.id));
+    const { deleted, failure, codesRanOut, left } = await deleteEach(selected, project => projectsApi.delete(project.id));
     if (deleted.length > 0) {
       if (expandedId && deleted.some(project => project.id === expandedId)) onSetExpandedId(null);
       onRefetch();
       toast(tp('collection.deleteSuccess', deleted.length), 'success');
     }
     if (failure !== undefined) toast(t('collection.deleteError', userError(failure)), 'error');
+    if (codesRanOut) toast(t('collection.deleteCodesRanOut'), 'error');
     if (left !== undefined) throw left;
   };
 

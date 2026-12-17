@@ -2220,17 +2220,17 @@ describe('McpPage', () => {
       }
     });
 
-    it('tries run out on the first plugin: the batch stops there and says why, without the server English', async () => {
+    it('tries run out after one plugin is deleted: says the rest was not deleted, never that nothing changed', async () => {
       const refetch = vi.fn();
-      vi.mocked(mcpsApi.deleteConfig).mockRejectedValue(new StrongConfirmExhausted(
+      vi.mocked(mcpsApi.deleteConfig).mockImplementation(id => (id === 'c1' ? Promise.resolve() : Promise.reject(new StrongConfirmExhausted(
         new ApiRequestError('send the current code in the X-Kronn-Confirm header', 'strong_confirmation_required'),
-      ));
+      ))));
       try {
         await deleteBoth(refetch);
-        expect(vi.mocked(mcpsApi.deleteConfig).mock.calls).toEqual([['c1']]);
-        expect(refetch).not.toHaveBeenCalled();
-        expect(screen.getAllByText(/Trop de codes incorrects/)).toHaveLength(1);
-        expect(screen.queryByText(/X-Kronn/)).toBeNull();
+        expect(vi.mocked(mcpsApi.deleteConfig).mock.calls).toEqual([['c1'], ['c2']]);
+        expect(screen.getByText('1 élément supprimé')).toBeInTheDocument();
+        expect(screen.getAllByText(/Trop de codes incorrects : les éléments restants n'ont pas été supprimés/)).toHaveLength(1);
+        expect(screen.queryByText(/rien n'a été modifié|X-Kronn/)).toBeNull();
         expect(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ })).toBeChecked();
       } finally {
         vi.mocked(mcpsApi.deleteConfig).mockReset();

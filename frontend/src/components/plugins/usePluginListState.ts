@@ -339,13 +339,14 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   // Each deletion may ask its own code: a closed code dialog stops the batch,
   // and what is left stays selected (the shell keeps the selection on a throw).
   const handleDeleteSelectedMcpConfigs = async (selected: McpConfigDisplay[]) => {
-    const { deleted, failure, left } = await deleteEach(selected, config => mcpsApi.deleteConfig(config.id));
+    const { deleted, failure, codesRanOut, left } = await deleteEach(selected, config => mcpsApi.deleteConfig(config.id));
     if (deleted.length > 0) {
       if (selectedConfigId && deleted.some(config => config.id === selectedConfigId)) setSelectedConfigId(null);
       refetchMcps();
       toast(tp('collection.deleteSuccess', deleted.length), 'success');
     }
     if (failure !== undefined) toast(t('collection.deleteError', userError(failure)), 'error');
+    if (codesRanOut) toast(t('collection.deleteCodesRanOut'), 'error');
     if (left !== undefined) throw left;
   };
 

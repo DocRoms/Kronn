@@ -2,9 +2,11 @@ import { isStrongDeclined, isStrongExhausted } from './strongConfirm';
 
 export interface DeleteEachOutcome<T> {
   deleted: T[];
-  /** The first failure that was not a closed code dialog; tries run out, when they did. */
+  /** The first failure that was not about the code. */
   failure?: unknown;
-  /** The reason some items are left: a closed code dialog or the failure. */
+  /** The code tries ran out: the items from that one on were not deleted. */
+  codesRanOut?: boolean;
+  /** The reason some items are left: a closed code dialog, the tries run out or the failure. */
   left?: unknown;
 }
 
@@ -21,8 +23,8 @@ export async function deleteEach<T>(items: readonly T[], remove: (item: T) => Pr
       deleted.push(item);
     } catch (error) {
       if (isStrongDeclined(error)) return { deleted, failure, left: failure ?? error };
-      // No more code may be asked: it is the reason the rest is left, said over any earlier failure.
-      if (isStrongExhausted(error)) return { deleted, failure: error, left: error };
+      // No more code may be asked: the rest is left, and an earlier failure is still said.
+      if (isStrongExhausted(error)) return { deleted, failure, codesRanOut: true, left: failure ?? error };
       failure ??= error;
     }
   }

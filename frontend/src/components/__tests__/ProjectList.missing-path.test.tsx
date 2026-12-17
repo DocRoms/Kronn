@@ -787,16 +787,25 @@ describe('ProjectList — bulk delete with a code per project (KT-2332)', () => 
     expect(screen.getByRole('checkbox', { name: /Beta.*collection\.selectItem/ })).toBeChecked();
   });
 
-  it('tries run out on the first project: the batch stops there and says why, in the interface language', async () => {
-    const exhausted = new StrongConfirmExhausted(new ApiRequestError('send the current code in the X-Kronn-Confirm header', 'strong_confirmation_required'));
-    deleteProject.mockRejectedValue(exhausted);
+  const exhausted = () => new StrongConfirmExhausted(new ApiRequestError('send the current code in the X-Kronn-Confirm header', 'strong_confirmation_required'));
+
+  it('tries run out on the first project: the batch stops there and says the rest was not deleted', async () => {
+    deleteProject.mockRejectedValue(exhausted());
     await deleteBoth();
-    await waitFor(() => expect(toast).toHaveBeenCalledWith(`collection.deleteError ${exhausted.message}`, 'error'));
-    expect(exhausted.message).not.toContain('X-Kronn');
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('collection.deleteCodesRanOut', 'error'));
     expect(deleteProject).toHaveBeenCalledTimes(1);
     expect(onRefetch).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('checkbox', { name: /Beta.*collection\.selectItem/ })).toBeChecked();
+  });
+
+  it('tries that run out after another failure still say that failure', async () => {
+    deleteProject.mockImplementation((id: string) => Promise.reject(id === 'p1' ? new Error('busy') : exhausted()));
+    await deleteBoth();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('collection.deleteCodesRanOut', 'error'));
+    expect(toast).toHaveBeenCalledWith('collection.deleteError busy', 'error');
+    expect(toast).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('checkbox', { name: /Alpha.*collection\.selectItem/ })).toBeChecked();
   });
 
   it('a failure is reported once and the batch goes on', async () => {
