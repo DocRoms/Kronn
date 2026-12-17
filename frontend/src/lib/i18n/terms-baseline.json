@@ -62,7 +62,7 @@
         "repos?": 10
       },
       "run": {
-        "exécutions?": 72,
+        "exécutions?": 69,
         "lancements?": 47
       },
       "run-status": {
@@ -955,9 +955,6 @@
       "wf.apicall.testHint": ["228626a0","term:credentials:credentials?"],
       "wf.authRefused.hint": ["8eef63fb","term:token:jetons?"],
       "wf.authRefused.title": ["9b064366","term:token:jetons?"],
-      "wf.autoDisabled.confirmAllScheduled.n1.one": ["5a4b4890","term:run:exécutions?"],
-      "wf.autoDisabled.confirmAllScheduled.n1.other": ["c12971d9","term:run:exécutions?"],
-      "wf.autoDisabled.confirmScheduled": ["a2b2c73e","term:run:exécutions?"],
       "wf.costTotalPartialHint": ["d7ded567","term:run:exécutions?"],
       "wf.deleteImpact.one": ["0694078c","term:run:exécutions?"],
       "wf.deleteImpact.other": ["c1e6274e","term:run:exécutions?"],

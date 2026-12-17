@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { AutoDisabledWorkflow } from '../../../types/generated';
 
 const api = vi.hoisted(() => ({ autoDisabled: vi.fn(), reenable: vi.fn(), get: vi.fn(), update: vi.fn() }));
@@ -50,6 +50,11 @@ describe('DisabledWorkflowsReview (KT-2324)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
     api.autoDisabled.mockResolvedValue([]);
     fireEvent.click(screen.getByRole('button', { name: 'wf.autoDisabled.reenableAll' }));
+    // KT-2324 — the app's dialog asks first.
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('wf.autoDisabled.confirmAll|2');
+    expect(api.reenable).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'wf.autoDisabled.reenableAll' }));
     await waitFor(() => expect(api.reenable).toHaveBeenCalledWith(['wf-add', 'wf-move']));
     expect(await screen.findByRole('status')).toHaveTextContent('wf.autoDisabled.reenabled|2');
     // The list is read again after the status: the banner goes once it answers.
@@ -71,6 +76,9 @@ describe('DisabledWorkflowsReview (KT-2324)', () => {
     render(<DisabledWorkflowsReview workflowIds={['wf-fan']} banner={count => `banner ${count}`} />);
     fireEvent.click(await screen.findByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
     fireEvent.click(screen.getByTestId('auto-disabled-require-isolation'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('wf.autoDisabled.confirmScheduledTitle|Revue nocturne');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'wf.autoDisabled.reenable' }));
     await waitFor(() => expect(api.reenable).toHaveBeenCalledWith(['wf-fan']));
     expect(api.update).toHaveBeenCalledWith('wf-fan', { workspace_config: { hooks: {}, require_isolation: true } });
     expect(await screen.findByRole('status')).toHaveTextContent('wf.autoDisabled.reenabled|1');

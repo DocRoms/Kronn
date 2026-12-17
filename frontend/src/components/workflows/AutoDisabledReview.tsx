@@ -16,8 +16,6 @@ function isScheduled(item: AutoDisabledWorkflow): boolean {
 const SHORT_LINE_CHARS = 80;
 const isShortLine = (line: PendingApprovalLine) => line.line.length <= SHORT_LINE_CHARS && !line.line.includes('\n');
 
-const confirmScheduled = (item: AutoDisabledWorkflow, message: string) => !isScheduled(item) || window.confirm(message);
-
 /** KT-2339 — the disabled sub-workflow a paused workflow runs: enabled alone, it would pause
  *  again there, whatever cause its summary names first. */
 const childToEnable = (item: AutoDisabledWorkflow) =>
@@ -103,8 +101,15 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
     [...(item.enabled ? [] : [item]), ...coveredBy(item).filter(sub => !sub.enabled)];
   const highlightId = (focusId && rootOf.get(focusId)?.id) || focusId;
 
+  // KT-2324 — a schedule resumes its runs once enabled: asked in the app's dialog.
+  const confirmScheduled = async (item: AutoDisabledWorkflow) => !isScheduled(item) || confirm({
+    title: t('wf.autoDisabled.confirmScheduledTitle', item.name),
+    message: t('wf.autoDisabled.confirmScheduled'),
+    confirmLabel: t('wf.autoDisabled.reenable'),
+    tone: 'primary',
+  });
   const reenableOne = useAsyncGuard(async (item: AutoDisabledWorkflow) => {
-    if (!confirmScheduled(item, t('wf.autoDisabled.confirmScheduled', item.name))) return;
+    if (!(await confirmScheduled(item))) return;
     await onReenable(idsToEnable(item).map(entry => entry.id));
   });
   // KT-2339 — the disabled sub-workflow a paused workflow runs is enabled with it, once confirmed.
@@ -119,7 +124,7 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
     if (await confirmChild(item, child)) await onReenable([child.id, item.id]);
   });
   const requireIsolationOne = useAsyncGuard(async (item: AutoDisabledWorkflow) => {
-    if (!onRequireIsolation || !confirmScheduled(item, t('wf.autoDisabled.confirmScheduled', item.name))) return;
+    if (!onRequireIsolation || !(await confirmScheduled(item))) return;
     const child = childToEnable(item);
     if (child) {
       if (!(await confirmChild(item, child))) return;
@@ -130,7 +135,9 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
   const approveOne = useAsyncGuard(async (item: AutoDisabledWorkflow) => {
     if (item.pending_lines.some(line => !isShown(line))) return;
     const enabling = idsToEnable(item);
-    if (!enabling.every(entry => confirmScheduled(entry, t('wf.autoDisabled.confirmScheduled', entry.name)))) return;
+    for (const entry of enabling) {
+      if (!(await confirmScheduled(entry))) return;
+    }
     const child = childToEnable(item);
     if (child && !(await confirmChild(item, child))) return;
     const ids = [...(child ? [child.id] : []), ...enabling.map(entry => entry.id)];
@@ -142,10 +149,13 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
     const children = disabled.map(childToEnable).filter((child): child is DisabledSubWorkflow => child !== null);
     const ids = [...new Set([...children.map(child => child.id), ...disabled.map(item => item.id)])];
     const scheduled = disabled.filter(isScheduled).length;
-    const message = scheduled > 0
-      ? t('wf.autoDisabled.confirmAllScheduled', tp('wf.autoDisabled.confirmAllScheduled.n0', ids.length), tp('wf.autoDisabled.confirmAllScheduled.n1', scheduled))
-      : tp('wf.autoDisabled.confirmAll', ids.length);
-    if (!window.confirm(message)) return;
+    const confirmed = await confirm({
+      title: tp('wf.autoDisabled.confirmAll', ids.length),
+      message: scheduled > 0 ? tp('wf.autoDisabled.confirmAllScheduled', scheduled) : undefined,
+      confirmLabel: t('wf.autoDisabled.reenableAll'),
+      tone: 'primary',
+    });
+    if (!confirmed) return;
     if (allLines.length === 0) {
       await onReenable(ids);
       return;

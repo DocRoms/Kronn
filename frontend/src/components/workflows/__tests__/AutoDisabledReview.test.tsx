@@ -38,14 +38,27 @@ const cron: AutoDisabledWorkflow = {
   summary: 'imported from the file of « Nightly import »',
 };
 
+/** KT-2324 — the question the app's dialog asks, then the answer: its action or Cancel. */
+async function answer(title: string, accept: boolean) {
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog).toHaveTextContent(title);
+  // The action is the dialog's last button, Cancel the one before it.
+  const buttons = within(dialog).getAllByRole('button');
+  fireEvent.click(accept ? buttons[buttons.length - 1] : within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+}
+
 describe('AutoDisabledReview', () => {
-  const confirmSpy = vi.fn((_message?: string) => true);
+  // The native confirm is never asked: every question goes through the app's dialog.
+  const nativeConfirm = vi.fn(() => true);
   beforeEach(() => {
-    confirmSpy.mockReset();
-    confirmSpy.mockReturnValue(true);
-    vi.stubGlobal('confirm', confirmSpy);
+    nativeConfirm.mockClear();
+    vi.stubGlobal('confirm', nativeConfirm);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
 
   it('keeps a workflow\'s re-enable button on its row, in a readable neutral style (KT-2324)', () => {
     render(<AutoDisabledReview items={[manual]} onReenable={vi.fn()} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
@@ -92,14 +105,17 @@ describe('AutoDisabledReview', () => {
 
     fireEvent.click(buttons[0]);
     await waitFor(() => expect(onReenable).toHaveBeenCalledWith(['wf-manual']));
-    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
 
-    confirmSpy.mockReturnValueOnce(false);
     fireEvent.click(buttons[1]);
-    await waitFor(() => expect(confirmSpy).toHaveBeenCalledWith('wf.autoDisabled.confirmScheduled|Nightly import'));
+    await answer('wf.autoDisabled.confirmScheduledTitle|Nightly import', false);
     expect(onReenable).toHaveBeenCalledTimes(1);
 
     fireEvent.click(buttons[1]);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('wf.autoDisabled.confirmScheduled');
+    expect(within(dialog).getByRole('button', { name: 'wf.autoDisabled.reenable' })).toBeInTheDocument();
+    await answer('wf.autoDisabled.confirmScheduledTitle|Nightly import', true);
     await waitFor(() => expect(onReenable).toHaveBeenLastCalledWith(['wf-cron']));
   });
 
@@ -108,8 +124,24 @@ describe('AutoDisabledReview', () => {
     render(<AutoDisabledReview items={[manual, cron]} onReenable={onReenable} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
     fireEvent.click(screen.getByText('wf.autoDisabled.details'));
     fireEvent.click(screen.getByText('wf.autoDisabled.reenableAll'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('wf.autoDisabled.confirmAll|2');
+    expect(dialog).toHaveTextContent('wf.autoDisabled.confirmAllScheduled|1');
+    expect(onReenable).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'wf.autoDisabled.reenableAll' }));
     await waitFor(() => expect(onReenable).toHaveBeenCalledWith(['wf-manual', 'wf-cron']));
-    expect(confirmSpy).toHaveBeenCalledWith('wf.autoDisabled.confirmAllScheduled|wf.autoDisabled.confirmAllScheduled.n0|2|wf.autoDisabled.confirmAllScheduled.n1|1');
+  });
+
+  it('re-enables nothing when « Tout réactiver » is cancelled in the dialog', async () => {
+    const onReenable = vi.fn().mockResolvedValue(undefined);
+    render(<AutoDisabledReview items={[manual]} onReenable={onReenable} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} />);
+    fireEvent.click(screen.getByText('wf.autoDisabled.details'));
+    fireEvent.click(screen.getByText('wf.autoDisabled.reenableAll'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('wf.autoDisabled.confirmAll|1');
+    expect(dialog).not.toHaveTextContent('wf.autoDisabled.confirmAllScheduled');
+    await answer('wf.autoDisabled.confirmAll|1', false);
+    expect(onReenable).not.toHaveBeenCalled();
   });
   describe('lines awaiting approval (KT-2127)', () => {
     const line = (over: Partial<PendingApprovalLine>): PendingApprovalLine => ({
@@ -183,9 +215,8 @@ describe('AutoDisabledReview', () => {
     it('asks first for a scheduled workflow before approving its lines', async () => {
       const scheduled = { ...reviewed, trigger: { type: 'Cron', schedule: '0 7 * * 1-5' } as AutoDisabledWorkflow['trigger'], pending_lines: [short] };
       const { onApprove } = setup([scheduled]);
-      confirmSpy.mockReturnValueOnce(false);
       fireEvent.click(screen.getByText('wf.autoDisabled.approveAndReenable|1'));
-      await waitFor(() => expect(confirmSpy).toHaveBeenCalledWith('wf.autoDisabled.confirmScheduled|PR Review'));
+      await answer('wf.autoDisabled.confirmScheduledTitle|PR Review', false);
       expect(onApprove).not.toHaveBeenCalled();
     });
 
@@ -199,6 +230,7 @@ describe('AutoDisabledReview', () => {
       expect(screen.getByTestId('review-all-hint')).toBeInTheDocument();
 
       fireEvent.click(screen.getByText('wf.autoDisabled.approveAll|4'));
+      await answer('wf.autoDisabled.confirmAll|2', true);
       await waitFor(() => expect(onApprove).toHaveBeenCalledTimes(1));
       expect(onApprove.mock.calls[0][0].map((l: PendingApprovalLine) => l.approval_hash).sort())
         .toEqual(['h-other', 'h-short', 'h-sub', 'h-validate']);

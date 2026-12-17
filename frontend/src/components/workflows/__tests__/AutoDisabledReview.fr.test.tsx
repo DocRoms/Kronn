@@ -16,6 +16,14 @@ const item = (over: Partial<AutoDisabledWorkflow>): AutoDisabledWorkflow => ({
   enabled: false, pending_lines: [], unlisted_approvals: 0, sub_workflow_ids: [], ...over,
 });
 
+/** KT-2324 — a schedule is re-enabled once the app's dialog is answered, never through the native confirm. */
+async function confirmSchedule(name: string) {
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog).toHaveTextContent(`Réactiver « ${name} » ?`);
+  expect(dialog).toHaveTextContent('Ce workflow se déclenche tout seul : le réactiver relance ses runs automatiques.');
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Réactiver' })); });
+}
+
 async function show(items: AutoDisabledWorkflow[]) {
   await act(async () => {
     render(<I18nProvider><AutoDisabledReview items={items} onReenable={vi.fn()} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} /></I18nProvider>);
@@ -153,15 +161,17 @@ describe('a schedule paused for a configuration cause', () => {
 
   it('requires isolation and enables the schedule in one confirmed click', async () => {
     const onRequireIsolation = vi.fn().mockResolvedValue(undefined);
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal('confirm', confirm);
+    const nativeConfirm = vi.fn(() => true);
+    vi.stubGlobal('confirm', nativeConfirm);
     await act(async () => {
       render(<I18nProvider><AutoDisabledReview items={[paused('paused after 3 scheduled runs failed: sub_workflow_foreach_needs_worktree')]} onReenable={vi.fn()} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} onRequireIsolation={onRequireIsolation} /></I18nProvider>);
     });
     fireEvent.click(screen.getByText('Détails'));
     await act(async () => { fireEvent.click(screen.getByTestId('auto-disabled-require-isolation')); });
-    expect(confirm).toHaveBeenCalled();
+    expect(onRequireIsolation).not.toHaveBeenCalled();
+    await confirmSchedule('Nightly');
     expect(onRequireIsolation).toHaveBeenCalledWith('nightly');
+    expect(nativeConfirm).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 
@@ -193,16 +203,22 @@ describe('a schedule paused for a configuration cause', () => {
   // Round 3 (SHOULD-FIX 3) — « Tout réactiver » enables the sub-workflow a schedule stops on, first.
   it('re-enables the sub-workflow a paused schedule stops on with « Tout réactiver »', async () => {
     const onReenable = vi.fn().mockResolvedValue(undefined);
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal('confirm', confirm);
+    const nativeConfirm = vi.fn(() => true);
+    vi.stubGlobal('confirm', nativeConfirm);
     const stopped = { ...paused('paused before its scheduled run: sub_workflow_child_disabled'), disabled_sub_workflow: { id: 'child', name: 'Revue', step: 'review_each' } };
     await act(async () => {
       render(<I18nProvider><AutoDisabledReview items={[stopped, item({ id: 'edited' })]} onReenable={onReenable} onApprove={vi.fn()} onEdit={vi.fn()} onOpen={vi.fn()} /></I18nProvider>);
     });
     fireEvent.click(screen.getByText('Détails'));
     await act(async () => { fireEvent.click(screen.getByText('Tout réactiver')); });
-    expect(confirm).toHaveBeenCalledTimes(1);
+    // KT-2324 — asked in the app's dialog, in French.
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Réactiver les 3 workflows ?');
+    expect(dialog).toHaveTextContent('1 d’entre eux se déclenche tout seul et relancera ses runs automatiques.');
+    expect(onReenable).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Tout réactiver' })); });
     expect(onReenable).toHaveBeenCalledWith(['child', 'nightly', 'edited']);
+    expect(nativeConfirm).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 
@@ -222,6 +238,7 @@ describe('a schedule paused for a configuration cause', () => {
     await act(async () => {});
     fireEvent.click(screen.getByText('Détails'));
     await act(async () => { fireEvent.click(container.querySelector<HTMLButtonElement>('.wf-pending-approve')!); });
+    await confirmSchedule('Nightly');
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('Réactiver le sous-workflow « Revue », puis « Nightly » ?');
     expect(onApprove).not.toHaveBeenCalled();
@@ -248,6 +265,7 @@ describe('a schedule paused for a configuration cause', () => {
     expect(screen.getByTestId('auto-disabled-reenable-child')).toHaveTextContent('Réactiver « Revue » et ce workflow');
     // Isolation alone would leave it on its disabled sub-workflow: the child is enabled first.
     await act(async () => { fireEvent.click(screen.getByTestId('auto-disabled-require-isolation')); });
+    await confirmSchedule('Nightly');
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('Réactiver le sous-workflow « Revue », puis « Nightly » ?');
     expect(onRequireIsolation).not.toHaveBeenCalled();

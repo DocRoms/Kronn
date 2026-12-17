@@ -389,11 +389,6 @@
       "count": 9
     }
   },
-  "src/components/workflows/AutoDisabledReview.tsx": {
-    "no-restricted-properties": {
-      "count": 2
-    }
-  },
   "src/components/workflows/ExecutionLimitsCard.tsx": {
     "ui-guards/control-has-name": {
       "count": 3

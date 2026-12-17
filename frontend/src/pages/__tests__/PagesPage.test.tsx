@@ -227,6 +227,9 @@ describe('PagesPage', () => {
     fireEvent.click(within(notice).getByRole('button', { name: 'wf.autoDisabled.reviewAndEnable' }));
     vi.mocked(workflowsApi.autoDisabled).mockResolvedValue([]);
     fireEvent.click(within(notice).getByRole('button', { name: 'wf.autoDisabled.reenableAll' }));
+    // Asked in the app's dialog, never the native confirm.
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'wf.autoDisabled.reenableAll' }));
     await waitFor(() => expect(workflowsApi.reenable).toHaveBeenCalledWith(['wf-1', 'wf-add']));
     await waitFor(() => expect(screen.queryByTestId('disabled-workflows-review')).toBeNull());
     expect(await screen.findByRole('status')).toHaveTextContent('wf.autoDisabled.reenabled:2');
