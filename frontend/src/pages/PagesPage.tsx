@@ -480,8 +480,8 @@ export function PagesPage({
       if (target) {
         await loadDetail(target, incremental);
       } else {
-        // A phone with no Page to show shows the list, not an empty pane.
-        if (isMobileRef.current) setSidebarOpen(true);
+        // A phone whose Page is gone shows the list, not an empty pane; a list the person closed stays closed.
+        if (isMobileRef.current && selectedAtStart !== null) setSidebarOpen(true);
         detailReads.leave();
         pageLoads.leave();
         closeEditors();

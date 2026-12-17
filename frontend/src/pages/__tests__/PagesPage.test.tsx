@@ -1551,6 +1551,23 @@ describe('PagesPage', () => {
     expect(screen.queryByTestId('live-page-frame')).toBeNull();
   });
 
+  it('keeps a phone list the person closed closed when the timer reads the library again (KT-2320)', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    vi.useFakeTimers();
+    try {
+      render(<PagesPage />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      fireEvent.click(screen.getByRole('button', { name: 'collection.closeCollection' }));
+      expect(screen.queryByRole('complementary', { name: 'pages.title' })).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(pagesApi.list).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole('complementary', { name: 'pages.title' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'collection.openCollection' })).toHaveClass('collection-shell-open');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('opens selected Pages in one external mosaic tab with count-specific presets', async () => {
     const page2: LivePage = { ...page, id: 'page-2', title: 'Audience', slug: 'audience' };
     const page3: LivePage = { ...page, id: 'page-3', title: 'Acquisition', slug: 'acquisition' };
