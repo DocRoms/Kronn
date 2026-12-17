@@ -910,13 +910,15 @@ export function DiscussionsPage({
   // KT-2370 — a deleted contact's discussions, waiting for this side to give
   // them back to the contact paired again under its invite code.
   const [formerRooms, setFormerRooms] = useState<FormerRooms[]>([]);
-  const refetchFormerRooms = useCallback(
-    () => contactsApi.formerRooms().then(offers => {
-      setFormerRooms(offers);
+  // Back-to-back frames start reads that may answer out of order: the last one started wins.
+  const formerRoomsRead = useRef(0);
+  const refetchFormerRooms = useCallback(() => {
+    const read = ++formerRoomsRead.current;
+    return contactsApi.formerRooms().then(offers => {
+      if (read === formerRoomsRead.current) setFormerRooms(offers);
       return offers;
-    }).catch(() => [] as FormerRooms[]),
-    [],
-  );
+    }).catch(() => [] as FormerRooms[]);
+  }, []);
   const [contactsOnline, setContactsOnline] = useState<Record<string, boolean>>({});
   // message_ids whose federated attachment is announced but not yet
   // fetched/linked (F15+) → render a "downloading…" placeholder on the bubble

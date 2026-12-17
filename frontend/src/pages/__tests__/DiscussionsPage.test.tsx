@@ -3170,51 +3170,80 @@ describe('DiscussionsPage', () => {
     vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
   });
 
-  it('shows the give-back offer live when the dialled link proves the pairing after the contact came online', async () => {
-    // KT-2370 — the contact's own socket shows it online first, before this
-    // side's dialled handshake proves the new pairing; the server announces
-    // that proof as one more « online » presence, and the offer appears then.
-    seedContactsExpanded();
-    vi.mocked(discussionsApi.get).mockResolvedValue(makeListDiscussion('d1', 1));
-    vi.mocked(contactsApi.list).mockResolvedValue([
-      { id: 'c1', pseudo: 'Grace', avatar_email: null, kronn_url: 'http://127.0.0.1:3496', invite_code: 'kronn:Grace@127.0.0.1:3496', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' },
-    ]);
-    vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
-    const { useWebSocket } = await import('../../hooks/useWebSocket');
-    let fire: Parameters<typeof useWebSocket>[0] | undefined;
-    vi.mocked(useWebSocket).mockImplementation((onMessage) => {
-      fire = onMessage;
-      return { connected: true, connectionState: 'connected' };
-    });
+  describe('the give-back offer, live (KT-2370)', () => {
+    const grace = { id: 'c1', pseudo: 'Grace', avatar_email: null, kronn_url: 'http://127.0.0.1:3496', invite_code: 'kronn:Grace@127.0.0.1:3496', status: 'accepted', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', transport: 'protected' } as const;
     const presence = { type: 'presence', from_pseudo: 'Grace', from_invite_code: 'kronn:Grace@127.0.0.1:3496', online: true } as const;
+    const offer = [{ contact_id: 'c1', rooms: [{ discussion_id: 'd1', title: 'Revue de version' }] }];
 
-    await wrap(
-      <DiscussionsPage
-        projects={[]}
-        agents={[]}
-        allDiscussions={[makeListDiscussion('d1', 1)]}
-        configLanguage="fr"
-        agentAccess={null}
-        refetchDiscussions={noop}
-        refetchProjects={noop}
-        onNavigate={noop}
-        toast={toastFn}
-        initialActiveDiscussionId="d1"
-        {...liftedProps()}
-      />
-    );
-    await act(async () => { fire?.(presence as unknown as WsMessage); });
-    expect(screen.queryByTestId('contact-giveback-c1')).toBeNull();
+    const mount = async () => {
+      seedContactsExpanded();
+      vi.mocked(discussionsApi.get).mockResolvedValue(makeListDiscussion('d1', 1));
+      vi.mocked(contactsApi.list).mockResolvedValue([grace]);
+      const { useWebSocket } = await import('../../hooks/useWebSocket');
+      let fire: Parameters<typeof useWebSocket>[0] | undefined;
+      vi.mocked(useWebSocket).mockImplementation((onMessage) => {
+        fire = onMessage;
+        return { connected: true, connectionState: 'connected' };
+      });
+      await wrap(
+        <DiscussionsPage
+          projects={[]}
+          agents={[]}
+          allDiscussions={[makeListDiscussion('d1', 1)]}
+          configLanguage="fr"
+          agentAccess={null}
+          refetchDiscussions={noop}
+          refetchProjects={noop}
+          onNavigate={noop}
+          toast={toastFn}
+          initialActiveDiscussionId="d1"
+          {...liftedProps()}
+        />
+      );
+      return { online: () => act(async () => { fire?.(presence as unknown as WsMessage); }) };
+    };
+    const reset = async () => {
+      const { useWebSocket } = await import('../../hooks/useWebSocket');
+      vi.mocked(useWebSocket).mockImplementation(() => ({ connected: false, connectionState: 'connecting' }));
+      vi.mocked(contactsApi.list).mockResolvedValue([]);
+      vi.mocked(contactsApi.formerRooms).mockReset().mockResolvedValue([]);
+    };
 
-    vi.mocked(contactsApi.formerRooms).mockResolvedValue([
-      { contact_id: 'c1', rooms: [{ discussion_id: 'd1', title: 'Revue de version' }] },
-    ]);
-    await act(async () => { fire?.(presence as unknown as WsMessage); });
+    // A guard: the server's new « online » frame is the fix (backend tests);
+    // this shows the screen reads the offer on any such frame.
+    it('appears when the dialled link proves the pairing after the contact came online', async () => {
+      try {
+        vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
+        const { online } = await mount();
+        await online();
+        expect(screen.queryByTestId('contact-giveback-c1')).toBeNull();
 
-    expect(await screen.findByTestId('contact-giveback-c1')).toBeInTheDocument();
-    vi.mocked(useWebSocket).mockImplementation(() => ({ connected: false, connectionState: 'connecting' }));
-    vi.mocked(contactsApi.list).mockResolvedValue([]);
-    vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
+        vi.mocked(contactsApi.formerRooms).mockResolvedValue(offer);
+        await online();
+        expect(await screen.findByTestId('contact-giveback-c1')).toBeInTheDocument();
+      } finally {
+        await reset();
+      }
+    });
+
+    it('keeps the last read when two frames answer out of order', async () => {
+      try {
+        vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
+        const { online } = await mount();
+        let answerFirst: (rooms: typeof offer | []) => void = () => {};
+        vi.mocked(contactsApi.formerRooms)
+          .mockImplementationOnce(() => new Promise(resolve => { answerFirst = resolve; }))
+          .mockResolvedValueOnce(offer);
+        await online();
+        await online();
+        expect(await screen.findByTestId('contact-giveback-c1')).toBeInTheDocument();
+        // The first read, started earlier, answers last with what was true then.
+        await act(async () => { answerFirst([]); });
+        expect(screen.getByTestId('contact-giveback-c1')).toBeInTheDocument();
+      } finally {
+        await reset();
+      }
+    });
   });
 
   it('marks a child queued on batch_run_child_queued WITHOUT refetching the list', async () => {
