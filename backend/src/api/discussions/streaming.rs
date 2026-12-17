@@ -159,6 +159,17 @@ async fn cli_task_worker_context(
     if runner::is_http_chat_agent(agent_type) {
         return Ok(None);
     }
+    task_worker_context(state, discussion_id, agent_type, dispatch_job_id).await
+}
+
+/// The worker launch a dispatch is, whatever its agent. KT-2118 — an HTTP
+/// worker's is recorded too.
+async fn task_worker_context(
+    state: &AppState,
+    discussion_id: &str,
+    agent_type: &AgentType,
+    dispatch_job_id: Option<&str>,
+) -> anyhow::Result<Option<runner::TaskWorkerBridgeContext>> {
     // Whether THIS dispatch is a worker launch, never whether the room happens
     // to host one. The two were conflated, and the room answered for every turn
     // taken in it: open the child room of a delegated task, ask the worker a
@@ -3829,6 +3840,21 @@ pub(super) async fn make_agent_stream_inner(
             return Sse::new(prepend_initial_event(stream, initial_event.take()));
         }
     };
+    // KT-2118 — release, the launch hold and boot read an HTTP worker's launch
+    // too; a lineage that does not match is no launch to record.
+    let http_task_worker = if runner::is_http_chat_agent(&agent_type) {
+        task_worker_context(
+            &state,
+            &discussion_id,
+            &agent_type,
+            dispatch_job_id.as_deref(),
+        )
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
     let cli_room_agent_context = if cli_task_worker_context.is_some() {
         None
     } else {
@@ -5446,7 +5472,10 @@ pub(super) async fn make_agent_stream_inner(
         }
         // KT-2021 — before the spawn: a backend that dies from here on leaves
         // a row its next boot reads.
-        if let Some(worker) = cli_task_worker_context.as_ref() {
+        if let Some(worker) = cli_task_worker_context
+            .as_ref()
+            .or(http_task_worker.as_ref())
+        {
             record_task_worker_launch(&state, worker).await;
         }
 

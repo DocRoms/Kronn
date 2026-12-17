@@ -40455,7 +40455,7 @@ async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
     use crate::core::dispatch_reaper::ReapReport;
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let (_task, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
     let beside: fn(&str) -> ReapReport = |_| ReapReport {
         unverified: true,
         unverified_beside_run: true,
@@ -40469,10 +40469,33 @@ async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
         ("agent-gone", Some((4242, None)), beside, false),
         ("no-agent-recorded", None, beside, true),
         ("run-unverified", Some((4242, None)), blind, true),
+        ("http-worker", None, beside, false),
     ] {
         let dispatch = ghost_dispatch(label);
         let instance = crate::core::dispatch_reaper::instance_id();
         ghost_launch(&db, &dispatch, &exec_id, instance, agent).await;
+        if label == "http-worker" {
+            // Its dispatch names an HTTP agent: no agent process to be hidden.
+            let (dispatch, child) = (dispatch.clone(), child.clone());
+            db.with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
+                     VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9001)",
+                    rusqlite::params![format!("m-{dispatch}"), child],
+                )?;
+                conn.execute(
+                    "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                         trigger_sort_order, dedupe_key, agent_override_json, \
+                         chain_prompt_ids_json, status, available_at, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, 9001, ?1, '\"LiteLlm\"', '[]', 'Completed', \
+                         '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+                    rusqlite::params![dispatch, child, format!("m-{dispatch}")],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
         let stop =
             stop_worker_dispatch_processes_with(&db, &dispatch, ghost_agent_gone, reap).await;
         assert_eq!(stop.may_still_run(), holds, "{label}: {stop:?}");

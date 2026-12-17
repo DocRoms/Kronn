@@ -1064,10 +1064,14 @@ where
                 None => crate::db::orchestration::get_execution_for_dispatch(conn, &lookup)?
                     .map(|execution| execution.id),
             };
-            Ok((row, execution_id))
+            // An HTTP worker runs no agent process.
+            let agentless = crate::db::agent_dispatch::get(conn, &lookup)?
+                .and_then(|job| job.agent_override)
+                .is_some_and(|agent| crate::agents::runner::is_http_chat_agent(&agent));
+            Ok((row, execution_id, agentless))
         })
         .await;
-    let (row, execution_id) = match recorded {
+    let (row, execution_id, agentless) = match recorded {
         Ok(recorded) => recorded,
         Err(error) => {
             tracing::warn!(dispatch_job_id, "worker launch record unreadable: {error}");
@@ -1129,7 +1133,7 @@ where
     report.unverified |= !kill_completed;
     // KT-2118 — scoped to this worker: a hidden child of the backend is its
     // only if it is its agent, and a recorded agent group killed or gone is not.
-    if report.unverified_beside_run && matches!(agent, "killed" | "gone") {
+    if report.unverified_beside_run && (agentless || matches!(agent, "killed" | "gone")) {
         (report.unverified, report.unverified_beside_run) = (false, false);
     }
     if agent == "killed" || report.signalled > 0 {

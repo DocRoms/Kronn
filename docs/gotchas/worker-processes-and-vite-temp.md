@@ -54,12 +54,13 @@ What is taken, and what is not:
   A zombie is skipped; any other such process makes the reap unverified only
   when it is the backend's child or descends from a run process. For a worker
   stop, a hidden child of the backend outside the run is the worker's only if
-  it is its agent: once the recorded agent group is killed or found gone, it
-  holds no launch, release or relaunch (KT-2118).
+  it is its agent: once the recorded agent group is killed or found gone, or
+  for an HTTP worker, which runs none, it holds no launch, release or
+  relaunch (KT-2118).
   [src: file: backend/src/core/dispatch_reaper.rs:309-338#hidden_kin]
 [src: file: backend/src/core/dispatch_reaper_test.rs:195-199#start_python_under_shell]
 - Boot stops only the worker sessions its own instance recorded (KT-2021).
-  Each CLI worker launch leaves a row in `task_worker_processes`: dispatch,
+  Each worker launch leaves a row in `task_worker_processes`: dispatch,
   execution, instance id, then the agent's process group and start stamp. At
   boot, before the lanes are classified, every unsettled row of this instance
   is stopped: the recorded group is killed only when its start stamp still
@@ -86,7 +87,7 @@ What is taken, and what is not:
 - A checkout is not removed while a recorded session of its worker may still
   run: the release is kept with the reason (`worktree_release_kept`) and the
   next sweep retries (KT-1986).
-- An HTTP task worker has no recorded launch: only the tag reap covers it.
+- An HTTP task worker's launch is recorded too, with no agent group (KT-2118).
 - A daemon that also calls `setsid` *and* clears its environment cannot be told
   from a foreign one; it is left running.
 

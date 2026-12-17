@@ -8,6 +8,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const ROOM: &str = "http-access-room";
+const DISPATCH: &str = "http-worker-dispatch";
 
 /// The room a turn runs in, besides its level.
 #[derive(Default)]
@@ -19,9 +20,11 @@ struct Room {
     tools_enabled: Option<bool>,
     /// The room is a task worker's.
     worker: bool,
+    /// The turn is the claimed dispatch of an HTTP task worker's launch.
+    dispatch: bool,
 }
 
-fn seed_worker_room(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+fn seed_worker_room(conn: &rusqlite::Connection, http_worker: bool) -> anyhow::Result<()> {
     conn.execute(
         "INSERT INTO discussions (id, title, created_at, updated_at)
          VALUES ('d-parent', 'Parent', datetime('now'), datetime('now'))",
@@ -39,15 +42,63 @@ fn seed_worker_room(conn: &rusqlite::Connection) -> anyhow::Result<()> {
         source_message_id: None,
         token_declared: false,
     };
-    let launch = crate::models::LaunchSingleTaskInput::new("t-worker", "d-parent");
+    let mut launch = crate::models::LaunchSingleTaskInput::new("t-worker", "d-parent");
+    if http_worker {
+        launch.worker_target_kind = Some(crate::models::MessageTargetKind::Agent);
+        launch.worker_agent_type = Some("LiteLlm".into());
+    }
     let execution = crate::db::orchestration::launch_single_task(conn, &launch, &actor)?.execution;
     crate::db::orchestration::set_execution_sub_discussion(conn, &execution.id, ROOM)?;
+    Ok(())
+}
+
+/// The claimed dispatch of the worker room's execution, triggered by `u1`.
+fn seed_worker_dispatch(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    let execution = crate::db::orchestration::get_execution_for_sub_discussion(conn, ROOM)?
+        .ok_or_else(|| anyhow::anyhow!("no worker execution"))?;
+    crate::db::agent_dispatch::enqueue(
+        conn,
+        crate::db::agent_dispatch::NewAgentDispatchJob {
+            id: DISPATCH,
+            discussion_id: ROOM,
+            trigger_message_id: "u1",
+            trigger_sort_order: 1,
+            dedupe_key: DISPATCH,
+            agent_override: Some(&crate::models::AgentType::LiteLlm),
+            chain_prompt_ids: &[],
+            batch_item: None,
+            group_id: None,
+            group_concurrency_limit: None,
+        },
+    )?;
+    crate::db::orchestration::attach_execution_dispatch(conn, &execution.id, DISPATCH)?;
+    conn.execute(
+        "UPDATE agent_dispatch_jobs SET status = 'Running', claimed_at = datetime('now') WHERE id = ?1",
+        [DISPATCH],
+    )?;
     Ok(())
 }
 
 /// One LiteLLM turn in `room` at `level`, against a local upstream: the access
 /// stored on its reply.
 async fn recorded_access(level: TrustLevel, room: Room) -> Value {
+    let state = run_turn(level, room).await;
+    let stored: Option<String> = state
+        .db
+        .with_read_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT access FROM messages WHERE discussion_id = ?1 AND role = 'Agent'",
+                [ROOM],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    serde_json::from_str(&stored.expect("the reply records its access")).unwrap()
+}
+
+/// One LiteLLM turn in `room` at `level`, against a local upstream, run to its end.
+async fn run_turn(level: TrustLevel, room: Room) -> crate::AppState {
     let fresh = tempfile::tempdir().unwrap();
     let server = MockServer::start().await;
     let frame = json!({"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]});
@@ -67,7 +118,7 @@ async fn recorded_access(level: TrustLevel, room: Room) -> Value {
     let project_path = room.project.unwrap_or_else(|| fresh.path().to_path_buf());
     let project_path = project_path.canonicalize().unwrap();
     let project_path = project_path.to_string_lossy().into_owned();
-    let (no_project, worker) = (room.no_project, room.worker);
+    let (no_project, worker, dispatch) = (room.no_project, room.worker, room.dispatch);
     db.with_conn(move |conn| {
         conn.execute(
             "INSERT INTO projects (id, name, path, created_at, updated_at)
@@ -80,7 +131,7 @@ async fn recorded_access(level: TrustLevel, room: Room) -> Value {
             rusqlite::params![ROOM, (!no_project).then_some("p-http")],
         )?;
         if worker {
-            seed_worker_room(conn)?;
+            seed_worker_room(conn, dispatch)?;
         }
         crate::db::trust::set_level(conn, TrustScope::Room, Some(ROOM), level, "t")?;
         let user = DiscussionMessage {
@@ -109,6 +160,9 @@ async fn recorded_access(level: TrustLevel, room: Room) -> Value {
             reply_to_message_id: None,
         };
         crate::db::discussions::insert_message(conn, ROOM, &user)?;
+        if dispatch {
+            seed_worker_dispatch(conn)?;
+        }
         Ok(())
     })
     .await
@@ -124,7 +178,7 @@ async fn recorded_access(level: TrustLevel, room: Room) -> Value {
         ROOM.into(),
         None,
         None,
-        None,
+        dispatch.then(|| DISPATCH.to_string()),
         None,
         Some(tx),
     )
@@ -146,18 +200,7 @@ async fn recorded_access(level: TrustLevel, room: Room) -> Value {
         "{}",
         String::from_utf8_lossy(&body)
     );
-    let stored: Option<String> = state
-        .db
-        .with_read_conn(|conn| {
-            Ok(conn.query_row(
-                "SELECT access FROM messages WHERE discussion_id = ?1 AND role = 'Agent'",
-                [ROOM],
-                |row| row.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    serde_json::from_str(&stored.expect("the reply records its access")).unwrap()
+    state
 }
 
 fn reasons(record: &Value) -> Vec<&str> {
@@ -240,4 +283,32 @@ async fn an_http_turn_without_a_project_or_on_a_shared_directory_records_the_roo
     assert_eq!(shared["level"], "full", "{shared}");
     assert_eq!(shared["origin"], format!("room:{ROOM}"), "{shared}");
     assert_eq!(shared["confinement"], "restricted", "{shared}");
+}
+
+/// KT-2118 — an HTTP task worker's launch is recorded like a CLI worker's, with
+/// no agent group: release, the launch hold and boot read it.
+#[tokio::test]
+#[serial_test::serial] // HOME is process-wide: the discussion folder lands in a scratch home
+async fn an_http_task_worker_launch_is_recorded_with_no_agent_group() {
+    let _home = crate::agents::runner::ScratchHome::enter();
+    let room = Room {
+        worker: true,
+        dispatch: true,
+        ..Room::default()
+    };
+    let state = run_turn(TrustLevel::Full, room).await;
+    let launch = state
+        .db
+        .with_read_conn(|conn| crate::db::worker_processes::get(conn, DISPATCH))
+        .await
+        .unwrap()
+        .expect("the HTTP worker's launch is recorded");
+    assert_eq!(
+        launch.instance_id,
+        crate::core::dispatch_reaper::instance_id()
+    );
+    assert_eq!(
+        launch.agent_pgid, None,
+        "an HTTP worker runs no agent process"
+    );
 }
