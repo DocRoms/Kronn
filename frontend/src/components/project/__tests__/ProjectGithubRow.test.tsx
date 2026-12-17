@@ -175,6 +175,26 @@ describe('ProjectGithubRow', () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it('brings the focus back into the dialog after a refused connect', async () => {
+    getMock.mockResolvedValueOnce(connection());
+    refreshMock.mockResolvedValueOnce(connection());
+    let refuse: (error: Error) => void = () => {};
+    setMock.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    const useGh = await screen.findByRole('button', { name: 'github.dialog.useGh' });
+    await waitFor(() => expect(document.activeElement).toBe(useGh));
+    fireEvent.click(useGh);
+    expect(useGh).toBeDisabled();
+    // A browser drops the focus of a control that turns disabled to the body; happy-dom does not.
+    act(() => document.body.focus());
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => refuse(new Error('gh token refused')));
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).toBe(useGh);
+  });
+
   it('keeps the focus in the turn-off dialog while the row re-renders', async () => {
     getMock.mockResolvedValueOnce(connected());
     const view = render(<ProjectGithubRow projectId="p1" enabled />);

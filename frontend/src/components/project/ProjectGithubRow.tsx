@@ -38,25 +38,26 @@ export function GithubConnectDialog({
   const broad = !!scope?.verified && scope.broad;
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const firstFocused = useRef(false);
+  const lastControl = useRef<HTMLElement | null>(null);
   // KT-2452 — the row passes `onCancel` inline: Escape reads the latest one, so
   // a row render (busy, error) never re-runs the open effect and moves the focus.
   const onCancelRef = useRef(onCancel);
   useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
 
-  // The dialog opens while the scope refreshes, its first control disabled: the
-  // focus waits on the dialog, then moves to that control once, unless the user
-  // already moved to another one.
+  // Busy disables the controls, and a browser drops the focus of a disabled one to
+  // the body: once busy ends, the focus returns to the last control used, or the
+  // first. A focused control inside the dialog is never moved.
   useEffect(() => {
-    if (firstFocused.current) return;
     const root = dialogRef.current;
-    const first = firstRef.current;
-    if (first && !first.disabled) {
-      firstFocused.current = true;
-      if (!root?.contains(document.activeElement) || document.activeElement === root) first.focus();
-    } else if (!root?.contains(document.activeElement)) {
-      root?.focus();
+    if (!root) return;
+    const usable = (el: Element | null): el is HTMLElement =>
+      !!el && el !== root && root.contains(el) && !el.matches(':disabled');
+    if (usable(document.activeElement)) return;
+    if (busy) {
+      if (!root.contains(document.activeElement)) root.focus();
+      return;
     }
+    ([lastControl.current, firstRef.current].find(usable) ?? root).focus();
   }, [busy]);
 
   useEffect(() => {
@@ -78,6 +79,7 @@ export function GithubConnectDialog({
         tabIndex={-1}
         data-testid="github-connect-dialog"
         onClick={event => event.stopPropagation()}
+        onFocus={event => { if (event.target !== event.currentTarget) lastControl.current = event.target; }}
       >
         <h3 id={titleId}>{t('github.dialog.title')}</h3>
         <p className="gh-dialog-risk" role="note">
