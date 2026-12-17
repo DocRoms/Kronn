@@ -134,7 +134,7 @@ as a message that says it is not a decision, and the question stays pending.
 card silently (see above).
 In the card, a checked option can be clicked again to take it back.
 Discussion list items expose `pending_question_count`, including pagination.
-`[src: file: backend/src/lib.rs:2936-2951#decline]`
+`[src: file: backend/src/lib.rs:2932-2947#decline]`
 `[src: file: backend/src/db/discussion_questions.rs:961-1076#publish_human_resolution]`
 `[src: file: backend/src/db/discussion_questions.rs:188-215#pending_question_count]`
 `[src: file: backend/src/api/discussions/crud.rs:22-88#with_pending_counts]`
@@ -981,7 +981,7 @@ push option. Project-scoped Workflow Agent steps do not receive it. This keeps a
 local Ollama/LiteLLM/NVIDIA worker capable of producing the clean committed HEAD
 required by `task_exec_deliver` without turning the HTTP tool catalogue into
 arbitrary Git access.
-`[src: file: backend/src/api/agent_workspace_tools.rs:877-884#git_commit_payload] [src: file: backend/src/api/agent_workspace_tools.rs:920-997#git_commit_payload_with_data_dir_lock]`
+`[src: file: backend/src/api/agent_workspace_tools.rs:874-881#git_commit_payload] [src: file: backend/src/api/agent_workspace_tools.rs:920-997#git_commit_payload_with_data_dir_lock]`
 `[src: file: backend/src/api/agent_tools.rs:3968-4063#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1621-1632#DISCUSSION_ONLY]`
 `[src: file: backend/src/db/orchestration.rs:1376-1408#managed_working_execution_for_workspace]`
 

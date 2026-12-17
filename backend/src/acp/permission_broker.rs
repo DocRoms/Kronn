@@ -941,7 +941,7 @@ fn nearest_repository(path: &Path) -> PathBuf {
 /// `base` (a `..` is refused), then the nearest existing ancestor canonicalised, which
 /// catches symlink escapes while still naming a file not created yet below a
 /// real directory. Any ambiguity is `None`, which callers refuse.
-pub(crate) fn resolve_location(base: &Path, candidate: &Path) -> Option<PathBuf> {
+pub fn resolve_location(base: &Path, candidate: &Path) -> Option<PathBuf> {
     fn normalize(path: &Path) -> PathBuf {
         let mut out = PathBuf::new();
         for component in path.components() {

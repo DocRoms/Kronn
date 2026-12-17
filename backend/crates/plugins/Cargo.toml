@@ -29,6 +29,7 @@ axum = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }
 directories = { workspace = true }
+futures = { workspace = true }
 inventory = { workspace = true }
 libc = { workspace = true }
 regex-lite = { workspace = true }

@@ -61,7 +61,7 @@ that may be hosted by a third party.
 
 ## What they have
 
-The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_workspace_tools.rs:1658-1673#TOOL_NAMES]:
+The workspace catalogue, thirteen tools [src: file: backend/src/api/agent_workspace_tools.rs:1655-1670#TOOL_NAMES]:
 
 | Tool | Purpose |
 |---|---|

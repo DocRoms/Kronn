@@ -161,10 +161,10 @@ inner lines may move. The diagnostic starts with `Structure validation refused`
 and, like a Rust parser error, puts the worker into its one strict correction
 of the same frozen range. The prelocalized brief carries no human-arbitration
 or parent-milestone section: a bounded edit has neither.
-`[src: file: backend/src/api/agent_workspace_structure.rs:9-10#STRUCTURE_REFUSAL_PREFIX]`
-`[src: file: backend/src/api/agent_workspace_structure.rs:22-33#language]`
-`[src: file: backend/src/api/agent_workspace_structure.rs:234-252#validate_delimiters]`
-`[src: file: backend/src/api/agent_workspace_structure.rs:270-312#validate_range_indentation]`
+`[src: file: backend/src/api/agent_workspace_structure.rs:16-17#STRUCTURE_REFUSAL_PREFIX]`
+`[src: file: backend/src/api/agent_workspace_structure.rs:29-40#language]`
+`[src: file: backend/src/api/agent_workspace_structure.rs:241-259#validate_delimiters]`
+`[src: file: backend/src/api/agent_workspace_structure.rs:277-319#validate_range_indentation]`
 `[src: file: backend/src/api/agent_workspace_tools.rs:100-120#validate_proposed_source]`
 `[src: file: backend/src/api/agent_workspace_tools.rs:2235-2252#validate_range_indentation]`
 `[src: file: backend/src/agents/runner.rs:1401-1415#structural_refusal]`

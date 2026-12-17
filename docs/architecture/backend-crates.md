@@ -60,13 +60,22 @@ KT-2269 moved two more lane modules from kronn-l2 into kronn-lanes: the lane
 seeds a task worktree copies from the main checkout
 (`core::task_worker_lane_seeds`) and the fetch of what a worker's lock files
 reference (`core::task_worker_dep_fetch`). They use kronn-l1's
-`core::worktree`, `core::task_worker_env` and `api::agent_workspace_tools`,
-and kronn-lanes' `core::integration_seed` and `core::task_worker_lane_warm`;
-`kronn-l2` re-exports them in `core`. The second KT-2269 round moved
-`core::task_worker_warm_skip` (a lane whose validations start no build is not
-warmed) up from kronn-l1: it uses no other module, and kronn-lanes'
-`core::task_worker_lane_warm` and `core::task_worker_warm_plan` and kronn-l2's
-`api::orchestration` use it.
+`core::worktree` and `core::task_worker_env`, and kronn-lanes'
+`api::agent_workspace_tools`, `core::integration_seed` and
+`core::task_worker_lane_warm`; `kronn-l2` re-exports them in `core`. The
+second KT-2269 round moved `core::task_worker_warm_skip` (a lane whose
+validations start no build is not warmed) up from kronn-l1: it uses no other
+module, and kronn-lanes' `core::task_worker_lane_warm` and
+`core::task_worker_warm_plan` and kronn-l2's `api::orchestration` use it.
+
+In 0.15.4 kronn-l1 went over the size limit, and the workspace tools of an
+HTTP worker (`api::agent_workspace_tools`: read, search, edit and commit in
+its worktree, fetch a page) moved up from it into kronn-lanes. They use
+kronn-l0 and kronn-l1; the lane seeds' tests, kronn-l2's `api::orchestration`
+and kronn-l3's agent tools use them, and `kronn-l2` re-exports them in `api`.
+The marker of a Rust syntax refusal, which kronn-l1's `agents::runner` reads,
+moved down to kronn-l0's `api::agent_workspace_structure`, beside the
+structure one; `api::agent_workspace_tools` re-exports it.
 
 `kronn-audit` is the second (KT-2135): the project audit, its detectors and
 the facts it checks (`core::audit_baseline`, `core::audit_detectors`,
@@ -123,7 +132,14 @@ scan into it: the deterministic L0 scan of MCP servers and skills
 configs (`core::host_mcp_discovery`) from kronn-l0, and the check of a
 plugin's CLI access (`core::cli_access_probe`) from kronn-l2. They use kronn-l0
 and kronn-l1's `core::quick_exec`; only `api::mcps` and `api::security_scan`
-use them. kronn-plugins declares its own `db` for `db::mcp_tools_pins`.
+use them. kronn-plugins declares its own `db` for `db::mcp_tools_pins`. In
+0.15.4 the check of whether a plugin save reaches further than the stored row
+(`core::plugin_reach`) moved up from kronn-l1 into it: only `api::mcps` uses
+it. Two modules of the server crate, which neared the limit, moved down into
+it too: the named external API connections (`api::external_api_connections`),
+which use kronn-l0 and kronn-l1 only, and the tests of kronn-l1's MCP scan
+(`core::mcp_scanner_test`), which reach `core::mcp_scanner` through its public
+items.
 
 `kronn-portability` is the fourth (KT-2206), between kronn-l1 and kronn-l2:
 what an export carries (`core::export_report`), the objects its scripts cite

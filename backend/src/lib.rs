@@ -36,7 +36,6 @@ pub mod api {
     pub mod discussion_weight;
     pub mod docs;
     pub mod execution_variables;
-    pub mod external_api_connections;
     pub mod github_connection;
     pub mod health;
     pub mod human_credentials;
@@ -69,9 +68,6 @@ pub mod core {
     pub mod learning_promote;
     pub mod learning_scope;
     pub mod learning_sweep;
-    #[cfg(all(test, feature = "full-tests"))]
-    #[path = "mcp_scanner_test.rs"]
-    pub mod mcp_scanner_test;
     pub mod media_probe;
     pub mod quick_exec_templates;
     #[cfg(all(test, feature = "full-tests"))]

@@ -1405,7 +1405,7 @@ pub fn structural_refusal(outcome: &crate::agents::tools::ToolOutcome) -> Option
         .content
         .get("error")
         .and_then(serde_json::Value::as_str)?;
-    if error.starts_with(crate::api::agent_workspace_tools::RUST_SYNTAX_REFUSAL_PREFIX) {
+    if error.starts_with(crate::api::agent_workspace_structure::RUST_SYNTAX_REFUSAL_PREFIX) {
         Some("Rust syntax")
     } else if error.starts_with(crate::api::agent_workspace_structure::STRUCTURE_REFUSAL_PREFIX) {
         Some("Structure")

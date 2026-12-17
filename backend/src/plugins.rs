@@ -23,6 +23,7 @@ pub use kronn_l2::{
 };
 pub mod api {
     pub use kronn_l2::api::*;
+    pub mod external_api_connections;
     pub mod mcps;
     pub mod plugin_portability;
     pub mod security_scan;
@@ -32,6 +33,10 @@ pub mod core {
     pub mod cli_access_probe;
     pub mod host_mcp_discovery;
     pub mod l0_scan;
+    #[cfg(all(test, feature = "full-tests"))]
+    #[path = "mcp_scanner_test.rs"]
+    pub mod mcp_scanner_test;
+    pub mod plugin_reach;
     pub mod token_checks;
 }
 pub mod db {

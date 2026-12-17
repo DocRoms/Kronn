@@ -27,6 +27,7 @@ pub mod api {
     pub use kronn_audit::api::ai_docs;
     pub use kronn_federation::api::{contacts, federation, ws};
     pub use kronn_l1::api::*;
+    pub use kronn_lanes::api::agent_workspace_tools;
     pub mod activity;
     pub mod agent_api;
     pub mod agent_jobs;

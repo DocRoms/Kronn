@@ -83,10 +83,7 @@ const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// generated files are rewritten by their generator, not patched.
 const MAX_EDIT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Stable structural-refusal marker consumed by the bounded worker loop. It is
-/// not merely prose: seeing it moves a local worker directly into its single
-/// strict correction attempt instead of granting more repository exploration.
-pub const RUST_SYNTAX_REFUSAL_PREFIX: &str = "Rust syntax validation refused";
+pub use super::agent_workspace_structure::RUST_SYNTAX_REFUSAL_PREFIX;
 
 /// Byte-exact optimistic-concurrency receipt shared by read/search/edit tools.
 /// Hashing the bytes already read matters: hashing the path in a second I/O
