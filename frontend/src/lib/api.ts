@@ -1205,12 +1205,15 @@ export const contacts = {
   /** KT-2371 — a chat with this contact, created already shared with it: the new discussion's id. */
   startChat: (id: string) => api<string>('POST', `/contacts/${encodeURIComponent(id)}/chat`),
   /** KT-2448 — a Gravatar image fetched by the backend, `null` when Gravatar
-   *  cannot be reached (204): the browser never requests gravatar.com itself. */
+   *  cannot be reached (204): the browser never requests gravatar.com itself.
+   *  Any other status (401, 5xx) throws: it says nothing about the avatar. */
   gravatar: async (hash: string, size: number): Promise<Blob | null> => {
     const res = await fetch(`${_apiBase}/api/gravatar/${hash}?s=${size}`, {
       headers: { ...authHeaders() },
     });
-    return res.status === 200 ? res.blob() : null;
+    if (res.status === 200) return res.blob();
+    if (res.status === 204) return null;
+    throw new Error(`avatar: HTTP ${res.status}`);
   },
 };
 

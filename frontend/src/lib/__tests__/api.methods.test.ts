@@ -607,6 +607,12 @@ describe('contacts.gravatar (raw image)', () => {
     fetchMock.mockResolvedValue({ ok: true, status: 204, blob: async () => new Blob([]) });
     expect(await contacts.gravatar(hash, 20)).toBeNull();
   });
+  it('rejects any other status: a 401 or a 5xx is not a missing avatar', async () => {
+    for (const status of [401, 429, 502]) {
+      fetchMock.mockResolvedValue({ ok: false, status, blob: async () => new Blob([]) });
+      await expect(contacts.gravatar(hash, 20)).rejects.toThrow(String(status));
+    }
+  });
 });
 
 describe('health.get (raw, unenveloped)', () => {

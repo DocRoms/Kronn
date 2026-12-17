@@ -98,6 +98,41 @@ describe('loadGravatar limits', () => {
     expect(await all).toEqual([null, null, null, null, null]);
   });
 
+  it('drops a queued request once everyone who asked for it has gone', async () => {
+    const { loadGravatar: load } = await import('../gravatar');
+    const answers: Array<(blob: Blob | null) => void> = [];
+    contacts.gravatar.mockImplementation(
+      () => new Promise<Blob | null>(resolve => answers.push(resolve)),
+    );
+    const typed = new AbortController();
+    const kept = new AbortController();
+    const loads = [
+      load('a@example.test', 96),
+      load('b@example.test', 96),
+      load('stale@example.test', 96, typed.signal),
+      load('final@example.test', 96, kept.signal),
+    ];
+    await vi.waitFor(() => expect(contacts.gravatar).toHaveBeenCalledTimes(2));
+    typed.abort();
+    answers[0](null);
+    answers[1](null);
+    await vi.waitFor(() => expect(contacts.gravatar).toHaveBeenCalledTimes(3));
+    answers[2](null);
+    await Promise.all(loads);
+    expect(contacts.gravatar).toHaveBeenCalledTimes(3);
+    expect(contacts.gravatar).toHaveBeenLastCalledWith(gravatarHash('final@example.test'), 96);
+  });
+
+  it('asks again after a failed call instead of keeping the initials for minutes', async () => {
+    const { knownGravatar: known, loadGravatar: load } = await import('../gravatar');
+    contacts.gravatar.mockRejectedValueOnce(new Error('401'));
+    expect(await load('token@example.test', 20)).toBeNull();
+    expect(known('token@example.test', 20)).toBeUndefined();
+    contacts.gravatar.mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
+    expect(await load('token@example.test', 20)).toBe('blob:avatar-1');
+    expect(contacts.gravatar).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the avatars read last and revokes the URL of the one it drops', async () => {
     const { knownGravatar: known, loadGravatar: load } = await import('../gravatar');
     contacts.gravatar.mockResolvedValue(new Blob(['png'], { type: 'image/png' }));

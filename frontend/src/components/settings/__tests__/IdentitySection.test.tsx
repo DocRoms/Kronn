@@ -47,6 +47,7 @@ vi.mock('../../../lib/uiPreferences', () => ({ flushUiPreferences }));
 import { IdentitySection } from '../IdentitySection';
 import { StrongConfirmDeclined } from '../../../lib/strongConfirm';
 import { ApiRequestError } from '../../../lib/apiRequestError';
+import { gravatarHash } from '../../../lib/gravatar';
 
 const t = (key: string, ...args: (string | number)[]) =>
   args.length ? `${key}(${args.join('|')})` : key;
@@ -256,6 +257,19 @@ describe('IdentitySection — gravatar preview', () => {
     expect(img.getAttribute('alt')).toBe('settings.identityAvatarAlt');
     // The browser only ever asks the backend, by SHA-256 hash and size.
     expect(contacts.gravatar).toHaveBeenCalledWith(expect.stringMatching(/^[0-9a-f]{64}$/), 96);
+  });
+
+  it('asks for the typed address once typing pauses, not for every keystroke', async () => {
+    await mountIdentity();
+    const input = screen.getByPlaceholderText('settings.avatarEmailPlaceholder');
+    const typed = 'typed@example.test';
+    for (let end = 1; end <= typed.length; end++) {
+      fireEvent.change(input, { target: { value: typed.slice(0, end) } });
+    }
+    await waitFor(() => expect(contacts.gravatar).toHaveBeenCalled());
+    await act(async () => { await new Promise(r => setTimeout(r, 50)); });
+    expect(contacts.gravatar).toHaveBeenCalledTimes(1);
+    expect(contacts.gravatar).toHaveBeenCalledWith(gravatarHash(typed), 96);
   });
 
   it('keeps the initials, with no img, when Gravatar cannot be reached', async () => {

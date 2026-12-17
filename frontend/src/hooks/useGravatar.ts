@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { knownGravatar, loadGravatar } from '../lib/gravatar';
+import { holdGravatar, knownGravatar, loadGravatar } from '../lib/gravatar';
 
 /** KT-2448 — the avatar's object URL once the backend has it, else `null`: the
  *  caller shows the initials, also while it loads. */
@@ -7,17 +7,17 @@ export function useGravatar(email: string | null | undefined, size: number): str
   const address = email?.trim() ?? '';
   const [, setSettled] = useState(0);
   const known = address ? knownGravatar(address, size) : null;
-  // Unknown again once evicted or once a miss expires: loaded again then.
+  // Unknown again once a miss expires: loaded again then.
   const unknown = known === undefined;
+  useEffect(() => (address ? holdGravatar(address, size) : undefined), [address, size]);
   useEffect(() => {
     if (!unknown) return;
-    let live = true;
-    void loadGravatar(address, size).then(() => {
-      if (live) setSettled(n => n + 1);
+    const asked = new AbortController();
+    void loadGravatar(address, size, asked.signal).then(() => {
+      if (!asked.signal.aborted) setSettled(n => n + 1);
     });
-    return () => {
-      live = false;
-    };
+    // Another address or an unmount: the request is dropped if still queued.
+    return () => asked.abort();
   }, [address, size, unknown]);
   return known ?? null;
 }

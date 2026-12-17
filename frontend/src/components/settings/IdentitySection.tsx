@@ -40,6 +40,8 @@ interface IdentitySectionProps {
 export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionProps) {
   const [pseudo, setPseudo] = useState('');
   const [avatarEmail, setAvatarEmail] = useState('');
+  // The preview follows the address once typing pauses: one avatar request, not one per key.
+  const [previewEmail, setPreviewEmail] = useState('');
   const [bio, setBio] = useState('');
   // KT-2372 — what the server holds, so a field is saved once, when it is left
   // (or on Enter), and never on each keystroke: with an authenticator each save
@@ -74,6 +76,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
       setServerDomain(config.domain ?? '');
       setPseudo(config.pseudo ?? '');
       setAvatarEmail(config.avatar_email ?? '');
+      setPreviewEmail(config.avatar_email ?? '');
       setBio(config.bio ?? '');
       persisted.current = { pseudo: config.pseudo ?? '', avatar_email: config.avatar_email ?? '', bio: config.bio ?? '' };
       setSavedPseudo(config.pseudo ?? '');
@@ -87,6 +90,11 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
       setGlobalContextMode(mode ?? 'always');
     }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPreviewEmail(avatarEmail), 400);
+    return () => window.clearTimeout(timer);
+  }, [avatarEmail]);
 
   useEffect(() => {
     contactsApi.networkInfo().then(setNetworkInfo).catch(() => {});
@@ -219,7 +227,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
             <div className="set-identity-profile-grid">
               <aside className="set-identity-preview" aria-label={t('settings.identityPreview')}>
                 <GravatarAvatar
-                  email={avatarEmail.includes('@') ? avatarEmail : null}
+                  email={previewEmail.includes('@') ? previewEmail : null}
                   size={96}
                   alt={t('settings.identityAvatarAlt')}
                   className="set-gravatar-img"
