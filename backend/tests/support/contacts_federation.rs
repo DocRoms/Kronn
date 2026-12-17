@@ -538,6 +538,7 @@ async fn insert_named_contact(state: &AppState, id: &str, pseudo: &str, code: &s
 }
 
 /// Another contact of this side, which a peer may try to pass for.
+const CAROL_ID: &str = "c-carol";
 const CAROL_CODE: &str = "kronn:Carol@127.0.0.1:9";
 /// A code no contact holds.
 const UNKNOWN_CODE: &str = "kronn:Nobody@127.0.0.1:9";
@@ -600,12 +601,20 @@ where
         side.peer_links.is_online(contact_id),
         "the peer took itself offline"
     );
+    assert!(
+        !side.peer_links.is_online(CAROL_ID),
+        "the peer put Carol online"
+    );
     let mut heard = presences_on(bus);
     assert_eq!(heard, stored_presences(own)[..1], "while the link is up");
     tx.send(Message::Close(None))
         .await
         .expect("the link is still open");
     assert!(read_to_eof(rx, 10 * SECOND).await, "the link never ended");
+    assert!(
+        !side.peer_links.is_online(contact_id),
+        "the contact stays online after its link ended"
+    );
     heard.extend(presences_on(bus));
     heard
 }
@@ -633,7 +642,9 @@ fn presences_on(
 }
 
 /// Whether `receiver` reaches the end of its stream within `wait`, past any
-/// close frame: the other side dropped the socket.
+/// close frame: the other side dropped the socket. This relies on the side
+/// dropping the link, which announces it offline, before the socket: were that
+/// to come later, the offline would be missing and the test would fail, not pass.
 async fn read_to_eof<R>(receiver: &mut R, wait: std::time::Duration) -> bool
 where
     R: futures::Stream<
@@ -664,7 +675,7 @@ async fn kt2369_a_contact_that_dials_us_is_present_under_its_stored_name() {
     enable_p2p(&state).await;
     // The code names it TestPeer.
     insert_named_contact(&state, "c-peer", "Stored name", TEST_PEER_CODE).await;
-    insert_named_contact(&state, "c-carol", "Carol", CAROL_CODE).await;
+    insert_named_contact(&state, CAROL_ID, "Carol", CAROL_CODE).await;
     shared_room(&state, "d-closed", "s-closed", &["someone-else"]).await;
     let mut bus = state.ws_broadcast.subscribe();
     let url = format!("ws://{addr}/api/ws");
@@ -712,7 +723,7 @@ async fn kt2369_a_contact_we_dial_is_present_under_its_stored_name() {
     let port = listener.local_addr().unwrap().port();
     let code = format!("kronn:Bob@127.0.0.1:{port}");
     insert_named_contact(&alice, "c-bob", "Stored name", &code).await;
-    insert_named_contact(&alice, "c-carol", "Carol", CAROL_CODE).await;
+    insert_named_contact(&alice, CAROL_ID, "Carol", CAROL_CODE).await;
     shared_room(&alice, "d-closed", "s-closed", &["someone-else"]).await;
     let mut bus = alice.ws_broadcast.subscribe();
     let bob = {
