@@ -303,9 +303,9 @@ call. Its command-builder branch is a non-inference `echo` sentinel,
 like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3683-3688#is_http_chat_agent]
-[src: file: backend/src/agents/runner.rs:10588-10609#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:15221-15234#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:15556-15561#Ollama]
+[src: file: backend/src/agents/runner.rs:10676-10697#start_ollama_http_with_idle]
+[src: file: backend/src/agents/runner.rs:15309-15322#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:15644-15649#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -314,8 +314,8 @@ another model or a CLI default. Explicit operator settings still take priority;
 failed assignment reads refuse launch. A target with no selected or assigned
 identity keeps the existing no-model preflight behavior; this change does not
 introduce new discovery for unconfigured runtimes.
-[src: file: backend/src/core/model_catalog/mod.rs:1273-1302#requested_model]
-[src: file: backend/src/core/model_catalog/mod.rs:1512-1545#requested_launch_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1288-1317#requested_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1527-1560#requested_launch_model]
 
 The production integration fixture links the library without `cfg(test)` and
 uses isolated SQLite plus explicit loopback endpoints. It actually creates,
@@ -342,7 +342,7 @@ launch (`crud.rs` stamps `discussions.model` from the QP).
 
 ## "Stable output", NOT bit-exact determinism
 
-`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9264-9324#build_ollama_chat_body] sends
+`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9352-9412#build_ollama_chat_body] sends
 `temperature:0, top_k:1, seed:42` as INTERNAL constants (no per-step knob).
 On Apple Metal the float reduction order isn't guaranteed, so two logits within
 epsilon can flip the argmax (more so under Q4 quant) → output is *greedy-stable*,
@@ -385,7 +385,7 @@ do not teach the next turn. No extra inference is needed.
 The answer gets the remaining space, up to 32,768 tokens by default. A step
 or shadow can set its own `max_tokens`. The estimate varies in accuracy by
 model and language. Ollama reports the measured input as `prompt_eval_count`.
-[src: file: backend/src/agents/runner.rs:8140-8185#fit_ollama_num_ctx_for]
+[src: file: backend/src/agents/runner.rs:8228-8273#fit_ollama_num_ctx_for]
 Kronn reuses the parsed model profile and a numerical input-cost ratio in
 `ollama-cache/` under its data directory. The cache file name hashes the
 endpoint, model tag and installed digest. It contains no prompts, responses
@@ -494,7 +494,7 @@ gets depends on who runs the model, not only on the machine:
 
 | Rule | Window | Where |
 |---|---|---|
-| Memory band for 64 GiB, weights and cache cost not known | 65,536 | `ram_derived_ceiling` [src: file: backend/src/agents/runner.rs:7509-7534#ram_derived_ceiling] |
+| Memory band for 64 GiB, weights and cache cost not known | 65,536 | `ram_derived_ceiling` [src: file: backend/src/agents/runner.rs:7597-7622#ram_derived_ceiling] |
 | Trained window (262,144 in the test fixtures), held to the band | 65,536, origin `machine_ceiling` | `resolve_ctx_cap_within` [src: file: backend/src/agents/runner.rs:7742-7782#resolve_ctx_cap_within] |
 | Same window, weights and attention shape known (KT-943) | 262,144, the whole window, origin `model_window` | `ceiling_for_model` [src: file: backend/src/agents/ollama_memory.rs:274-319#ceiling_for_model] |
 | Discussion principal (`ToolRunMode::General`) | the ceiling above — 262,144 once the model's shape is known, else 65,536 — requested up front because tools are declared | `worker_effective_ctx_cap` [src: file: backend/src/agents/runner.rs:237-247#worker_effective_ctx_cap] |
@@ -504,8 +504,8 @@ gets depends on who runs the model, not only on the machine:
 
 These rows are computed by the functions a run calls, and the test pins them, the
 override cases included
-[src: file: backend/src/agents/runner_test_tests_up.rs:3909-3975#the_window_qwen38_mlx_gets_on_a_64_gb_mac_depends_on_who_is_running_it], and the KT-943 row beside
-them [src: file: backend/src/agents/runner_test_tests_up.rs:3852-3907#once_its_cache_cost_is_known_qwen38_mlx_gets_its_whole_window_on_a_64_gb_mac]. They are not an
+[src: file: backend/src/agents/runner_test_tests_up.rs:3929-3995#the_window_qwen38_mlx_gets_on_a_64_gb_mac_depends_on_who_is_running_it], and the KT-943 row beside
+them [src: file: backend/src/agents/runner_test_tests_up.rs:3872-3927#once_its_cache_cost_is_known_qwen38_mlx_gets_its_whole_window_on_a_64_gb_mac]. They are not an
 observation of a running Ollama: the band, the trained window and the 64 GiB are
 inputs, and `GET /api/ollama/models` (`context_ceiling`, `context_origin`) and
 the `kronn::ollama` log line give what a given machine actually resolved. Once
@@ -513,7 +513,7 @@ the model has been loaded at two different windows, the cache cost measured on
 the server replaces the computed one in the formula of KT-943 (and, off Apple
 Silicon, the 70 %-of-memory rule: what is left of 70 % of memory after the
 weights, over that cost)
-[src: file: backend/src/agents/runner.rs:7829-7849#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:7849-7865#RAM_SHARE_FOR_MODEL].
+[src: file: backend/src/agents/runner.rs:7917-7937#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:7937-7953#RAM_SHARE_FOR_MODEL].
 
 So the 32K ceiling is a worker's and not a discussion's, and a discussion on this
 Mac is at the ceiling resolved above — the model's whole 262,144 when its
@@ -685,9 +685,9 @@ policy is unchanged: `Fail` rejects output that remains invalid, while
 `Continue` may keep invalid raw output. Prompt-based output is not a guarantee
 of schema compliance. Repeated launches, including a repair launch, negotiate
 the capability independently; no persistent capability cache is written.
-`[src: file: backend/src/agents/runner.rs:10365-10399#rejects_structured_output]`
-`[src: file: backend/src/agents/runner.rs:11121-11159#format_fallback_notice]`
-`[src: file: backend/src/workflows/steps.rs:1287-1310#ollama_envelope_format]`
+`[src: file: backend/src/agents/runner.rs:10453-10487#rejects_structured_output]`
+`[src: file: backend/src/agents/runner.rs:11209-11247#format_fallback_notice]`
+`[src: file: backend/src/workflows/steps.rs:1301-1324#ollama_envelope_format]`
 
 **Quality escalation** (`steps.rs::escalation_step`): if a LOCAL (Ollama)
 TypedSchema step still fails validation after the repair attempt, it retries
@@ -855,7 +855,7 @@ where Ollama runs. [src: file: backend/src/api/ollama_health.rs:35-57#fetch_serv
    9428 of 9500 prompt tokens on a second turn). Older MLX servers lack
    prompt-prefix reuse (ollama/ollama#17829), which is not what a suggestion
    should steer a user to.
-   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8138-8142#mlx_prefix_cache_reused]
+   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8226-8230#mlx_prefix_cache_reused]
 
 When it is, the `-mlx` builds are listed first with an "Optimized for Mac" mark,
 then the portable list. Everywhere else the list is exactly the portable one.
@@ -880,7 +880,7 @@ without `completion`. [src: url: https://docs.ollama.com/capabilities/decision]
   a model out of the chat pickers.
   [src: url: https://github.com/ollama/ollama/pull/16615]
   [src: file: backend/src/core/model_catalog/ollama_discovery.rs:147-162#catalog_capabilities]
-  [src: file: backend/src/core/model_catalog/mod.rs:828-870#ollama_capabilities]
+  [src: file: backend/src/core/model_catalog/mod.rs:843-885#ollama_capabilities]
 - A catalogue entry without `chat` is refused by the chat preflight, and the
   pickers leave it out; a saved choice stays visible, disabled, saying it is a
   decision model. An entry with no capability list stays usable.
@@ -917,7 +917,7 @@ without `completion`. [src: url: https://docs.ollama.com/capabilities/decision]
   (`decision_connection_unavailable`: gone, not OpenRouter, or its
   `decision_model` changed); the run refuses it the same way. The model is never
   swapped for the configured one.
-  [src: file: backend/src/workflows/readiness.rs:443#decision_connection_unavailable]
+  [src: file: backend/src/workflows/readiness.rs:516#decision_connection_unavailable]
 - **A connection's `decision_model` is wired for OpenRouter only (KT-1697).** The
   owner decided (2026-11-11) to wire connection decision models, not remove them,
   over a contract read from the provider, never assumed. OpenRouter serves its

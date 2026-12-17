@@ -55,7 +55,7 @@ ten-minute retry TTL. HTTP and Ollama are excluded from this automatic CLI
 refresh; their existing explicit boundaries remain unchanged.
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:6-30#refreshTarget]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
-[src: file: backend/src/core/model_catalog/mod.rs:1184-1226#refresh_if_stale]
+[src: file: backend/src/core/model_catalog/mod.rs:1199-1241#refresh_if_stale]
 [src: file: backend/src/core/model_catalog/mod.rs:37-41#LIVE_CATALOG_TTL]
 [src: file: backend/src/db/mod.rs:339-351#lock_catalog_refresh]
 
@@ -73,7 +73,7 @@ selected model is still `Available`. It keeps cached provenance and the error
 visible and leaves authentication to the execution boundary. `AuthRequired`,
 `CliMissing`, absent identities and positively unavailable models remain blocked
 when accompanied by a blocking refresh error. Other runtimes are unchanged.
-[src: file: backend/src/core/model_catalog/mod.rs:1296-1332#retained_claude_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1311-1347#retained_claude_model]
 
 Regression coverage includes the initialization-only protocol, malformed and
 oversized responses, stderr EOF, namespace separation, missing effort levels,
@@ -81,8 +81,8 @@ concurrent refreshes, failure cooldown, disappearance/reappearance, late UI
 results and explicit Fable selection. Tests use isolated database/protocol
 fixtures and mocked UI APIs; they do not assert an authorized billable call.
 [src: file: backend/src/core/model_catalog/claude_discovery.rs:272-427#tests]
-[src: file: backend/src/core/model_catalog/mod.rs:1915-1953#overlapping_forced_refreshes_share_one_attempt_but_an_explicit_later_recheck_runs]
-[src: file: backend/src/core/model_catalog/mod.rs:1955-2085#claude_refresh_preserves_manual_tiers_http_namespace_and_last_good_on_failure]
+[src: file: backend/src/core/model_catalog/mod.rs:1930-1968#overlapping_forced_refreshes_share_one_attempt_but_an_explicit_later_recheck_runs]
+[src: file: backend/src/core/model_catalog/mod.rs:1970-2100#claude_refresh_preserves_manual_tiers_http_namespace_and_last_good_on_failure]
 [src: file: backend/src/db/model_catalog.rs:1329-1355#disappearance_downgrades_to_cached_never_deletes]
 [src: file: backend/src/db/model_catalog.rs:1394-1417#mark_unavailable_then_reappear_reactivates]
 [src: file: frontend/src/hooks/__tests__/useModelCatalogSnapshot.test.tsx:25-107#refreshes]

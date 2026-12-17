@@ -325,9 +325,9 @@ the model its tier maps to.
   providers. Automatic replacements, including resolved aliases and tier
   defaults, must keep the same provider prefix in `provider/model`. If no
   eligible model is available, choose a replacement before retrying.
-  [src: file: backend/src/core/model_catalog/mod.rs:958-971#same_provider]
-  [src: file: backend/src/core/model_catalog/mod.rs:973-991#live_replacement_for_entry]
-  [src: file: backend/src/core/model_catalog/mod.rs:1012-1045#tier_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs:973-986#same_provider]
+  [src: file: backend/src/core/model_catalog/mod.rs:988-1006#live_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs:1027-1060#tier_replacement_for_entry]
   [src: file: backend/src/core/model_catalog/mod.rs:1370-1446#ModelDisappearedNoReplacement]
 
 ## Persistence and interruption

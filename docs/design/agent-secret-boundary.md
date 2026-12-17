@@ -562,7 +562,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     journal row, by the same path as an argument program; a saved line is
     listed as waiting for a human [src: file: backend/src/core/inline_code.rs:425#level_never_approves],
     and readiness flags a step with the `level_never_approves` reason, « a
-    human must activate it » [src: file: backend/src/workflows/readiness.rs:902#step_level_refusal_reason].
+    human must activate it » [src: file: backend/src/workflows/readiness.rs:975#step_level_refusal_reason].
     A human can still activate one: on the workflow page, « Approuver » on
     such a step sends `exec_approved_by_trust: false` with the approval, which
     a read never returns, so the human's approval replaces the level's mark
@@ -760,9 +760,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     Readiness lists each stale command, the main command, the setup and every
     inline source, as a validation error with the `stale_command` reason
     [src: file: backend/src/workflows/exec_step.rs:568-571#stale_phases]
-    [src: file: backend/src/workflows/readiness.rs:835#stale_phases], and
+    [src: file: backend/src/workflows/readiness.rs:908#stale_phases], and
     never also as an approval to give: the approval findings of a stale phase
-    are left out [src: file: backend/src/workflows/readiness.rs:920#stale_phase].
+    are left out [src: file: backend/src/workflows/readiness.rs:993#stale_phase].
     The workflow page shows a stale Quick Exec with « edit the line » and
     leaves it out of « Tout activer ». Round 13: `GET /unsafe-steps` leaves out
     the findings of a stale phase too, so the editor never offers

@@ -23,8 +23,8 @@ includes external Git metadata for linked worktrees. Missing/non-Git paths,
 permission-pattern characters, overlap with the working directory, unsupported
 agents and native Windows launches are rejected before dispatch. The list does
 not accept workflow template expressions.
-[src: file: backend/src/agents/read_only_repos.rs:3090-3330#resolve_with_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:4133-4163#canonical_directory]
+[src: file: backend/src/agents/read_only_repos.rs:3115-3355#resolve_with_dirs]
+[src: file: backend/src/agents/read_only_repos.rs:4158-4188#canonical_directory]
 [src: file: backend/src/api/workflow_step_schema.json:18#read_only_repos]
 
 Claude receives `--add-dir` together with `Edit` deny rules and sandbox
@@ -49,12 +49,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5295-5296#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6145-6148#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5457-5459#launch_policy]
-[src: file: backend/src/agents/read_only_repos.rs:3712-3722#apply]
-[src: file: backend/src/agents/runner.rs:16181-16190#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16452-16456#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:5362-5363#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6212-6215#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5524-5526#launch_policy]
+[src: file: backend/src/agents/read_only_repos.rs:3737-3747#apply]
+[src: file: backend/src/agents/runner.rs:16269-16278#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16540-16544#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:573-593#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -62,8 +62,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16005-16024#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16194-16206#is_codex]
+[src: file: backend/src/agents/runner.rs:16093-16112#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16282-16294#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -82,7 +82,7 @@ Workflow prompts state that repository paths are locations, not permission
 grants, and list the repositories declared by the current step. This corrects
 the runtime guidance even when companion context mentions other checkouts.
 It does not rewrite separately stored autoCode Quick Prompts or workflows.
-[src: file: backend/src/workflows/steps.rs:254-265#read_only_repos]
+[src: file: backend/src/workflows/steps.rs:267-278#read_only_repos]
 
 I recommend replacing the stored autoCode assertion that the main checkout is
 readable with this wording when that template is available:
@@ -105,7 +105,7 @@ two launch routes (the direct CLI and the ACP adapter) build their arguments fro
 the same policy at every launch, so a revoke applies from the next turn; revoking
 a `code` grant (or lowering the trust level that gave it) also stops the room's
 running turn, which still holds the checkout open.
-[src: file: backend/src/agents/read_only_repos.rs:3223-3294#resolve_room]
+[src: file: backend/src/agents/read_only_repos.rs:3248-3319#resolve_room]
 [src: file: backend/src/api/discussions/messaging.rs:1796-1825#stop_running_turn]
 
 A writable root never opens what a later program runs or what is secret, whether
@@ -303,8 +303,8 @@ it as a read-only directory under the policy above, without the Git checkout
 requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
 [src: file: backend/src/workflows/run_artifacts.rs:202-211#ensure]
-[src: file: backend/src/workflows/steps.rs:210-231#artifacts_read_only_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:3090-3121#resolve_with_dirs]
+[src: file: backend/src/workflows/steps.rs:223-244#artifacts_read_only_dirs]
+[src: file: backend/src/agents/read_only_repos.rs:3115-3146#resolve_with_dirs]
 
 ```json
 [
@@ -484,7 +484,7 @@ including ordinary non-strict and direct launches. Unit coverage checks host
 aliases, duplicate aliases and path escaping.
 [src: file: backend/tests/adapter_worker_policy.rs:193-223#trust_overrides]
 [src: file: backend/tests/adapter_worker_policy.rs:226-316#config_keys]
-[src: file: backend/src/agents/runner_test_tests_up.rs:13090-13151#codex_project_trust_override_preserves_paths_and_host_alias]
+[src: file: backend/src/agents/runner_test_tests_up.rs:13110-13171#codex_project_trust_override_preserves_paths_and_host_alias]
 [src: file: backend/src/acp/codex_adapter.rs:207-219#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations
