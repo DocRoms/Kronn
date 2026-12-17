@@ -552,12 +552,20 @@ fn mallory(code: &str, secret: &str, online: bool) -> WsMessage {
     }
 }
 
-/// From an admitted peer whose code is `own`: Presence frames for another
-/// contact, an unknown code and itself, with and without its secret, then a
-/// message for a room it is not in. Its refusal is written only once the frames
-/// before it were handled. The peer then closes and reads to the end: true if
-/// the refusal came and the socket ended.
-async fn pass_for_others<S, R>(tx: &mut S, rx: &mut R, own: &str) -> bool
+/// From an admitted peer whose code is `own`, on its live link to `side`:
+/// Presence frames for another contact, an unknown code and itself, with and
+/// without its secret, then a message for a room it is not in. The refusal is
+/// written only once the frames before it were handled, and the link must still
+/// be up then. The peer then closes and reads to the end of the socket, which
+/// comes after the side's last event. Returns every Presence on `bus` by then,
+/// as (code, name, online).
+async fn pass_for_others<S, R>(
+    tx: &mut S,
+    rx: &mut R,
+    own: &str,
+    (side, contact_id): (&AppState, &str),
+    bus: &mut tokio::sync::broadcast::Receiver<WsMessage>,
+) -> Vec<(String, String, bool)>
 where
     S: futures::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
     S::Error: std::fmt::Debug,
@@ -572,7 +580,8 @@ where
     for code in [CAROL_CODE, UNKNOWN_CODE, own] {
         for secret in ["", TEST_PEER_SECRET] {
             for online in [true, false] {
-                send_ws(tx, &mallory(code, secret, online)).await;
+                let frame = serde_json::to_string(&mallory(code, secret, online)).unwrap();
+                tx.send(Message::Text(frame.into())).await.unwrap();
             }
         }
     }
@@ -585,41 +594,57 @@ where
         15 * SECOND,
         |m| matches!(m, WsMessage::DeliveryRefused { message_id, .. } if message_id == "m-barrier"),
     )
-    .await
-    .is_some();
-    let _ = tx.send(Message::Close(None)).await;
-    let (_, end) = read_until_end(rx, 5 * SECOND).await;
-    refused && end != SocketEnd::Open
+    .await;
+    assert!(refused.is_some(), "the frames were never all handled");
+    assert!(
+        side.peer_links.is_online(contact_id),
+        "the peer took itself offline"
+    );
+    let mut heard = presences_on(bus);
+    assert_eq!(heard, stored_presences(own)[..1], "while the link is up");
+    tx.send(Message::Close(None))
+        .await
+        .expect("the link is still open");
+    assert!(read_to_eof(rx, 10 * SECOND).await, "the link never ended");
+    heard.extend(presences_on(bus));
+    heard
 }
 
-/// Every Presence the interface hears within 15 s, as (code, name, online), up
-/// to the first offline one of `code`. A lagging bus fails: it could hide one.
-async fn presences_until_offline(
+/// The Presence events waiting on `bus`, as (code, name, online). A lagging bus
+/// fails: it could have dropped one.
+fn presences_on(
     bus: &mut tokio::sync::broadcast::Receiver<WsMessage>,
-    code: &str,
 ) -> Vec<(String, String, bool)> {
-    use tokio::sync::broadcast::error::RecvError;
+    use tokio::sync::broadcast::error::TryRecvError;
     let mut heard = Vec::new();
-    let deadline = tokio::time::Instant::now() + 15 * SECOND;
     loop {
-        match tokio::time::timeout_at(deadline, bus.recv()).await {
-            Ok(Ok(WsMessage::Presence {
+        match bus.try_recv() {
+            Ok(WsMessage::Presence {
                 from_pseudo,
                 from_invite_code,
                 online,
                 ..
-            })) => {
-                let done = !online && from_invite_code == code;
-                heard.push((from_invite_code, from_pseudo, online));
-                if done {
-                    return heard;
-                }
-            }
-            Ok(Ok(_)) => {}
-            Ok(Err(RecvError::Lagged(missed))) => panic!("the bus dropped {missed} events"),
-            Ok(Err(RecvError::Closed)) | Err(_) => return heard,
+            }) => heard.push((from_invite_code, from_pseudo, online)),
+            Ok(_) => {}
+            Err(TryRecvError::Lagged(missed)) => panic!("the bus dropped {missed} events"),
+            Err(TryRecvError::Empty | TryRecvError::Closed) => return heard,
         }
     }
+}
+
+/// Whether `receiver` reaches the end of its stream within `wait`, past any
+/// close frame: the other side dropped the socket.
+async fn read_to_eof<R>(receiver: &mut R, wait: std::time::Duration) -> bool
+where
+    R: futures::Stream<
+            Item = Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + Unpin,
+{
+    let end = async { while let Some(Ok(_)) = StreamExt::next(receiver).await {} };
+    tokio::time::timeout(wait, end).await.is_ok()
 }
 
 /// `code` online, then offline, under the name stored here, and nothing else.
@@ -673,11 +698,9 @@ async fn kt2369_a_contact_that_dials_us_is_present_under_its_stored_name() {
         .unwrap();
     let (mut peer, mut rx) = StreamExt::split(ws);
     assert!(ws_peer_handshake(&mut peer, &mut rx, TEST_PEER_CODE, TEST_PEER_SECRET).await);
-    assert!(pass_for_others(&mut peer, &mut rx, TEST_PEER_CODE).await);
-    assert_eq!(
-        presences_until_offline(&mut bus, TEST_PEER_CODE).await,
-        stored_presences(TEST_PEER_CODE)
-    );
+    let side = (&state, "c-peer");
+    let heard = pass_for_others(&mut peer, &mut rx, TEST_PEER_CODE, side, &mut bus).await;
+    assert_eq!(heard, stored_presences(TEST_PEER_CODE));
 }
 
 /// DoD 7 — the same for a contact this side dials, whatever it sends before
@@ -691,16 +714,17 @@ async fn kt2369_a_contact_we_dial_is_present_under_its_stored_name() {
     insert_named_contact(&alice, "c-bob", "Stored name", &code).await;
     insert_named_contact(&alice, "c-carol", "Carol", CAROL_CODE).await;
     shared_room(&alice, "d-closed", "s-closed", &["someone-else"]).await;
+    let mut bus = alice.ws_broadcast.subscribe();
     let bob = {
-        let code = code.clone();
+        let (code, alice) = (code.clone(), alice.clone());
         tokio::spawn(async move {
-            let Ok(Ok((stream, _))) = tokio::time::timeout(15 * SECOND, listener.accept()).await
-            else {
-                return false;
+            let accepted = tokio::time::timeout(15 * SECOND, listener.accept()).await;
+            let Ok(Ok((stream, _))) = accepted else {
+                return None;
             };
             let upgrade = tokio_tungstenite::accept_async(stream);
             let Ok(Ok(ws)) = tokio::time::timeout(5 * SECOND, upgrade).await else {
-                return false;
+                return None;
             };
             let (mut tx, mut rx) = StreamExt::split(ws);
             let Some(WsMessage::PeerHello {
@@ -712,7 +736,7 @@ async fn kt2369_a_contact_we_dial_is_present_under_its_stored_name() {
             })
             .await
             else {
-                return false;
+                return None;
             };
             send_ws(&mut tx, &mallory(&code, TEST_PEER_SECRET, true)).await;
             let ours = kronn::core::peer_links::new_nonce();
@@ -723,27 +747,25 @@ async fn kt2369_a_contact_we_dial_is_present_under_its_stored_name() {
                 &ours,
             );
             send_ws(&mut tx, &WsMessage::PeerChallenge { nonce: ours, proof }).await;
-            if next_ws_matching(&mut rx, 5 * SECOND, |m| {
+            next_ws_matching(&mut rx, 5 * SECOND, |m| {
                 matches!(m, WsMessage::PeerProof { .. })
             })
-            .await
-            .is_none()
-            {
-                return false;
-            }
+            .await?;
             send_ws(&mut tx, &mallory(&code, TEST_PEER_SECRET, true)).await;
             let welcome = WsMessage::PeerWelcome {
                 protocol: kronn::core::peer_links::PROTOCOL,
             };
             send_ws(&mut tx, &welcome).await;
-            pass_for_others(&mut tx, &mut rx, &code).await
+            let side = (&alice, "c-bob");
+            Some(pass_for_others(&mut tx, &mut rx, &code, side, &mut bus).await)
         })
     };
-    let mut bus = alice.ws_broadcast.subscribe();
     let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
-    let heard = presences_until_offline(&mut bus, &code).await;
+    let heard = bob.await.unwrap();
+    // Stops the dials, Carol's included, before the task that started them.
+    alice.p2p.set(false);
     dialer.abort();
-    assert!(bob.await.unwrap(), "the dialer never answered the peer");
+    let heard = heard.expect("the dialer never proved the pairing");
     assert_eq!(heard, stored_presences(&code));
 }
 
