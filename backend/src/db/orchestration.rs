@@ -3080,8 +3080,7 @@ pub fn undelivered_ends_in_a_row(conn: &Connection, exec_id: &str) -> Result<u32
                     LIKE 'worker\\_failed\\_without\\_delivery%' ESCAPE '\\') \
            AND NOT EXISTS (SELECT 1 FROM agent_dispatch_jobs j \
                            WHERE j.id = json_extract(e.changes_json, '$.dispatch_job_id') \
-                             AND (instr(COALESCE(j.last_error, ''), ?2) > 0 \
-                                  OR j.failure_kind IN ('launch_refused', 'launch_unavailable'))) \
+                             AND j.failure_kind IN ('launch_refused', 'launch_unavailable', ?2)) \
            AND e.rowid > COALESCE((SELECT MAX(rowid) FROM task_execution_events \
                                     WHERE task_execution_id = ?1 \
                                       AND (to_status = 'AwaitingReview' \

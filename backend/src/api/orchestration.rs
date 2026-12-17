@@ -1002,7 +1002,39 @@ where
 
 /// [`stop_worker_dispatch_processes_with`] with the platform's ability to look
 /// given, so the path of a platform that cannot is tested on one that can.
+///
+/// KT-2118 — the stop runs detached: a caller dropped mid-stop (a closed
+/// request) leaves it to finish and to record what it found.
 pub async fn stop_worker_dispatch_processes_on<K, R>(
+    db: &Database,
+    dispatch_job_id: &str,
+    kill: K,
+    reap: R,
+    can_look: bool,
+) -> WorkerProcessStop
+where
+    K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Send + 'static,
+    R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Send + 'static,
+{
+    let (db, dispatch) = (db.share_handle(), dispatch_job_id.to_string());
+    tokio::spawn(async move { stop_and_record(&db, &dispatch, kill, reap, can_look).await })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                dispatch_job_id,
+                "the stop of a worker dispatch ended early: {error}"
+            );
+            WorkerProcessStop::Stopped {
+                agent: "none",
+                report: crate::core::dispatch_reaper::ReapReport {
+                    unverified: true,
+                    ..Default::default()
+                },
+            }
+        })
+}
+
+async fn stop_and_record<K, R>(
     db: &Database,
     dispatch_job_id: &str,
     kill: K,
@@ -1095,6 +1127,11 @@ where
         .await
         .unwrap_or_else(|_| unverified());
     report.unverified |= !kill_completed;
+    // KT-2118 — scoped to this worker: a hidden child of the backend is its
+    // only if it is its agent, and a recorded agent group killed or gone is not.
+    if report.unverified_beside_run && matches!(agent, "killed" | "gone") {
+        (report.unverified, report.unverified_beside_run) = (false, false);
+    }
     if agent == "killed" || report.signalled > 0 {
         tracing::info!(
             dispatch_job_id,
@@ -1860,95 +1897,126 @@ pub fn start_resilience_watchdog(state: AppState) {
                 }
             }
 
-            // A disappeared provider process has no activity event to advance
-            // the execution clocks. The dispatch token is the honest liveness
-            // source: after a short grace period, absence means the run died.
-            let candidates = state
-                .db
-                .with_conn(|conn| {
-                    crate::db::agent_dispatch::list_watchdog_candidates(
-                        conn,
-                        chrono::Utc::now() - chrono::Duration::seconds(60),
-                    )
-                })
-                .await
-                .unwrap_or_else(|error| {
-                    tracing::warn!("agent dispatch watchdog scan failed: {error}");
-                    Vec::new()
-                });
-            for job in candidates {
-                let is_live = state
-                    .cancel_registry
-                    .lock()
-                    .ok()
-                    .is_some_and(|registry| registry.contains_key(&job.id));
-                if is_live || job.failure_kind.as_deref() == Some("quota_exhausted") {
-                    continue;
-                }
-                // KT-1266 — the run is gone (a restarted backend, a lost
-                // stream): what the worker started under it is not.
-                stop_worker_dispatch_processes(&state.db, &job.id).await;
-                let job_id = job.id.clone();
-                let transition = state
-                    .db
-                    .with_conn(move |conn| {
-                        let transition =
-                            crate::db::agent_dispatch::apply_watchdog_stall(conn, &job_id)?;
-                        if transition == crate::db::agent_dispatch::WatchdogTransition::Escalated {
-                            crate::db::agent_jobs::mark_completion_dispatch_failure(
-                                conn,
-                                &job_id,
-                                crate::models::AgentResumeJobStatus::Escalated,
-                                crate::models::AgentResumeFailureKind::DispatchStalled,
-                                "completion dispatch stalled after one watchdog redispatch",
-                            )?;
-                        }
-                        Ok(transition)
-                    })
-                    .await;
-                match transition {
-                    Ok(crate::db::agent_dispatch::WatchdogTransition::Redispatched) => {
-                        tracing::warn!(dispatch_job_id = %job.id, "dead agent dispatch requeued once by watchdog");
-                        state.agent_dispatch_notify.notify_one();
-                    }
-                    Ok(crate::db::agent_dispatch::WatchdogTransition::Escalated) => {
-                        tracing::error!(dispatch_job_id = %job.id, "agent dispatch stalled again; human intervention required");
-                        let discussion_id = job.discussion_id.clone();
-                        let job_id = &job.id;
-                        let message = orchestrator_message(
-                            format!("agent-dispatch-watchdog:{}", job.id),
-                            match room_lang(&state.db, &discussion_id).await {
-                                RoomLang::Fr => format!(
-                                    "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider, puis relancez ou réaffectez explicitement."
-                                ),
-                                RoomLang::En => format!(
-                                    "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider, then explicitly retry or reassign."
-                                ),
-                            },
-                        );
-                        if let Err(error) = state
-                            .db
-                            .with_conn(move |conn| {
-                                crate::db::discussions::insert_message(
-                                    conn,
-                                    &discussion_id,
-                                    &message,
-                                )?;
-                                Ok(())
-                            })
-                            .await
-                        {
-                            tracing::warn!("could not post dispatch stall escalation: {error}");
-                        }
-                    }
-                    Ok(crate::db::agent_dispatch::WatchdogTransition::Unchanged) => {}
-                    Err(error) => {
-                        tracing::warn!(dispatch_job_id = %job.id, "dispatch watchdog transition failed: {error}")
-                    }
-                }
-            }
+            requeue_dead_dispatches(&state).await;
         }
     });
+}
+
+/// KT-2118 — the key under which the completion observer of a dispatch is
+/// registered, from its claim until its settlement is written.
+pub fn dispatch_settling_key(dispatch_job_id: &str) -> String {
+    format!("settling:{dispatch_job_id}")
+}
+
+/// A stream or a completion observer of `dispatch` is still registered.
+fn dispatch_is_live(state: &AppState, dispatch: &str) -> bool {
+    state.cancel_registry.lock().ok().is_some_and(|registry| {
+        registry.contains_key(dispatch) || registry.contains_key(&dispatch_settling_key(dispatch))
+    })
+}
+
+async fn requeue_dead_dispatches(state: &AppState) {
+    requeue_dead_dispatches_with(
+        state,
+        kill_recorded_worker_group,
+        crate::core::dispatch_reaper::reap_dispatch,
+    )
+    .await
+}
+
+/// The watchdog's pass over the running dispatches, with the stop injected.
+pub async fn requeue_dead_dispatches_with<K, R>(state: &AppState, kill: K, reap: R)
+where
+    K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Clone + Send + 'static,
+    R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Clone + Send + 'static,
+{
+    // A disappeared provider process has no activity event to advance
+    // the execution clocks. The dispatch token is the honest liveness
+    // source: after a short grace period, absence means the run died.
+    let candidates = state
+        .db
+        .with_conn(|conn| {
+            crate::db::agent_dispatch::list_watchdog_candidates(
+                conn,
+                chrono::Utc::now() - chrono::Duration::seconds(60),
+            )
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!("agent dispatch watchdog scan failed: {error}");
+            Vec::new()
+        });
+    for job in candidates {
+        if dispatch_is_live(state, &job.id)
+            || job.failure_kind.as_deref() == Some("quota_exhausted")
+        {
+            continue;
+        }
+        // KT-1266 — the run is gone (a restarted backend, a lost
+        // stream): what the worker started under it is not.
+        let stop =
+            stop_worker_dispatch_processes_with(&state.db, &job.id, kill.clone(), reap.clone())
+                .await;
+        // KT-2118 — requeued only once proven dead: a completion observer that
+        // registered meanwhile settles it, and a run whose processes may still
+        // run is stopped again at the next pass.
+        if dispatch_is_live(state, &job.id) || stop.may_still_run() {
+            continue;
+        }
+        let job_id = job.id.clone();
+        let transition = state
+            .db
+            .with_conn(move |conn| {
+                let transition = crate::db::agent_dispatch::apply_watchdog_stall(conn, &job_id)?;
+                if transition == crate::db::agent_dispatch::WatchdogTransition::Escalated {
+                    crate::db::agent_jobs::mark_completion_dispatch_failure(
+                        conn,
+                        &job_id,
+                        crate::models::AgentResumeJobStatus::Escalated,
+                        crate::models::AgentResumeFailureKind::DispatchStalled,
+                        "completion dispatch stalled after one watchdog redispatch",
+                    )?;
+                }
+                Ok(transition)
+            })
+            .await;
+        match transition {
+            Ok(crate::db::agent_dispatch::WatchdogTransition::Redispatched) => {
+                tracing::warn!(dispatch_job_id = %job.id, "dead agent dispatch requeued once by watchdog");
+                state.agent_dispatch_notify.notify_one();
+            }
+            Ok(crate::db::agent_dispatch::WatchdogTransition::Escalated) => {
+                tracing::error!(dispatch_job_id = %job.id, "agent dispatch stalled again; human intervention required");
+                let discussion_id = job.discussion_id.clone();
+                let job_id = &job.id;
+                let message = orchestrator_message(
+                    format!("agent-dispatch-watchdog:{}", job.id),
+                    match room_lang(&state.db, &discussion_id).await {
+                        RoomLang::Fr => format!(
+                            "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider, puis relancez ou réaffectez explicitement."
+                        ),
+                        RoomLang::En => format!(
+                            "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider, then explicitly retry or reassign."
+                        ),
+                    },
+                );
+                if let Err(error) = state
+                    .db
+                    .with_conn(move |conn| {
+                        crate::db::discussions::insert_message(conn, &discussion_id, &message)?;
+                        Ok(())
+                    })
+                    .await
+                {
+                    tracing::warn!("could not post dispatch stall escalation: {error}");
+                }
+            }
+            Ok(crate::db::agent_dispatch::WatchdogTransition::Unchanged) => {}
+            Err(error) => {
+                tracing::warn!(dispatch_job_id = %job.id, "dispatch watchdog transition failed: {error}")
+            }
+        }
+    }
 }
 
 /// Recovery decision for an integration-saga origin, read from the real Git
@@ -19176,6 +19244,9 @@ pub fn execution_observability(
     let audit_events = events
         .into_iter()
         .map(|event| crate::models::TaskExecutionAuditEvent {
+            worker_stop: (event.action == WORKER_PROCESSES_STOPPED_ACTION)
+                .then(|| serde_json::from_value(event.changes.clone()).ok())
+                .flatten(),
             id: event.id,
             action: event.action,
             from_status: event.from_status,

@@ -52,7 +52,10 @@ What is taken, and what is not:
 - On Linux the kernel refuses `/proc/<pid>/environ` of a zombie and of a
   process of the same user that is not dumpable (`(sd-pam)`, `ssh-agent`).
   A zombie is skipped; any other such process makes the reap unverified only
-  when it is the backend's child or descends from a run process.
+  when it is the backend's child or descends from a run process. For a worker
+  stop, a hidden child of the backend outside the run is the worker's only if
+  it is its agent: once the recorded agent group is killed or found gone, it
+  holds no launch, release or relaunch (KT-2118).
   [src: file: backend/src/core/dispatch_reaper.rs:309-338#hidden_kin]
 [src: file: backend/src/core/dispatch_reaper_test.rs:195-199#start_python_under_shell]
 - Boot stops only the worker sessions its own instance recorded (KT-2021).
@@ -68,7 +71,14 @@ What is taken, and what is not:
   gone, before a worker is started beside a previous session of its execution
   (the launch is deferred with `previous_worker_session_alive` while one may
   still run), and when a delivery is approved. Each stop is journaled on the
-  execution as `worker_processes_stopped`.
+  execution as `worker_processes_stopped`, which the audit events of the
+  execution carry as a typed `worker_stop`. A stop runs detached: a caller
+  dropped mid-stop does not lose its record (KT-2118).
+- The watchdog requeues a dispatch only once it is proven dead: neither its
+  stream nor its completion observer (registered as `settling:<dispatch>`
+  until its settlement is written) is registered, and its stop leaves nothing
+  that may still run. A launch given up beside a previous session fails with
+  the kind `previous_worker_session_alive`, which its notice reads (KT-2118).
 - Off unix nothing can be looked for (no process group, no dispatch tag): a
   stop kills and reaps nothing, settles the recorded launch so no launch or
   release waits on it, journals `agent: "unsupported"` once per dispatch, and

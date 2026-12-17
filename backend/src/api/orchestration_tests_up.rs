@@ -40171,7 +40171,7 @@ fn ghost_reap_a_survivor(_tag: &str) -> crate::core::dispatch_reaper::ReapReport
     crate::core::dispatch_reaper::ReapReport {
         signalled: 1,
         survivors: vec![4242],
-        unverified: false,
+        ..Default::default()
     }
 }
 
@@ -40403,6 +40403,207 @@ async fn two_overlapping_stops_of_one_dispatch_journal_once() {
     assert!(!a.may_still_run() && !b.may_still_run());
     let events = ghost_events(&db, &exec_id, WORKER_PROCESSES_STOPPED_ACTION).await;
     assert_eq!(events.len(), 1, "{events:?}");
+}
+
+/// KT-2118 — a stop whose caller is dropped mid-reap still settles the launch
+/// and journals what it found.
+#[tokio::test]
+async fn a_stop_whose_caller_is_dropped_still_records_what_it_found() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let dispatch = ghost_dispatch("dropped");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &exec_id, instance, None).await;
+    let (entered, reaping) = tokio::sync::oneshot::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new((Some(entered), released));
+    let reap = move |tag: &str| {
+        let mut gate = gate.lock().unwrap();
+        let _ = gate.0.take().map(|entered| entered.send(()));
+        let _ = gate.1.recv_timeout(Duration::from_secs(10));
+        ghost_reap_one_stopped(tag)
+    };
+    let caller = {
+        let (db, dispatch) = (db.share_handle(), dispatch.clone());
+        tokio::spawn(async move {
+            stop_worker_dispatch_processes_with(&db, &dispatch, ghost_agent_gone, reap).await
+        })
+    };
+    reaping.await.unwrap();
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    release.send(()).unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while ghost_row(&db, &dispatch).await.stopped_at.is_none() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the stop was never recorded"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let events = ghost_events(&db, &exec_id, WORKER_PROCESSES_STOPPED_ACTION).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["signalled"], 1);
+}
+
+/// KT-2118 — a reap left unverified only by hidden children of the backend
+/// outside the run holds a worker only while its own agent may be one of them.
+#[tokio::test]
+async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
+    use crate::core::dispatch_reaper::ReapReport;
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let beside: fn(&str) -> ReapReport = |_| ReapReport {
+        unverified: true,
+        unverified_beside_run: true,
+        ..Default::default()
+    };
+    let blind: fn(&str) -> ReapReport = |_| ReapReport {
+        unverified: true,
+        ..Default::default()
+    };
+    for (label, agent, reap, holds) in [
+        ("agent-gone", Some((4242, None)), beside, false),
+        ("no-agent-recorded", None, beside, true),
+        ("run-unverified", Some((4242, None)), blind, true),
+    ] {
+        let dispatch = ghost_dispatch(label);
+        let instance = crate::core::dispatch_reaper::instance_id();
+        ghost_launch(&db, &dispatch, &exec_id, instance, agent).await;
+        let stop =
+            stop_worker_dispatch_processes_with(&db, &dispatch, ghost_agent_gone, reap).await;
+        assert_eq!(stop.may_still_run(), holds, "{label}: {stop:?}");
+        let row = ghost_row(&db, &dispatch).await;
+        assert_eq!(row.stopped_at.is_none(), holds, "{label}");
+    }
+}
+
+/// KT-2118 — the audit events carry a worker process stop as its typed fields.
+#[tokio::test]
+async fn the_audit_events_carry_a_worker_stop_as_its_typed_fields() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let dispatch = ghost_dispatch("audit");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &exec_id, instance, None).await;
+    stop_worker_dispatch_processes_with(&db, &dispatch, ghost_agent_gone, ghost_reap_a_survivor)
+        .await;
+    let id = exec_id.clone();
+    let observed = db
+        .with_conn(move |conn| execution_observability(conn, &id))
+        .await
+        .unwrap();
+    let events = serde_json::to_value(&observed.audit_events).unwrap();
+    let events = events.as_array().unwrap();
+    let stops: Vec<_> = events
+        .iter()
+        .filter(|event| event["action"] == WORKER_PROCESSES_STOPPED_ACTION)
+        .collect();
+    assert_eq!(stops.len(), 1, "{events:?}");
+    assert_eq!(
+        stops[0]["worker_stop"],
+        serde_json::json!({
+            "dispatch_job_id": dispatch,
+            "agent": "none",
+            "signalled": 1,
+            "survivors": [4242],
+            "unverified": false,
+        })
+    );
+    assert!(events
+        .iter()
+        .filter(|event| event["action"] != WORKER_PROCESSES_STOPPED_ACTION)
+        .all(|event| event["worker_stop"].is_null()));
+}
+
+/// KT-2118 — the watchdog requeues a dispatch only once proven dead: not while
+/// a completion observer settles it, nor while its processes may still run.
+#[tokio::test]
+async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (_task, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let dispatch = ghost_dispatch("watchdog");
+    let instance = crate::core::dispatch_reaper::instance_id();
+    ghost_launch(&db, &dispatch, &exec_id, instance, None).await;
+    {
+        let (dispatch, child) = (dispatch.clone(), child.clone());
+        db.with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
+                 VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9000)",
+                rusqlite::params![format!("m-{dispatch}"), child],
+            )?;
+            conn.execute(
+                "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                     trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                     available_at, agent_started_at, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, 9000, ?1, '[]', 'Running', '2026-11-26T00:00:00Z', \
+                     '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+                rusqlite::params![dispatch, child, format!("m-{dispatch}")],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let status = || async { dispatch_of(&db, dispatch.clone()).await.status };
+    let running = crate::db::agent_dispatch::DispatchStatus::Running;
+    let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = {
+        let looks = looks.clone();
+        move |tag: &str| {
+            looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ghost_reap_nothing(tag)
+        }
+    };
+
+    // Its completion observer is still settling it: not even stopped.
+    let observer =
+        crate::CancelGuard::insert(&state.cancel_registry, dispatch_settling_key(&dispatch));
+    requeue_dead_dispatches_with(&state, ghost_agent_gone, counted.clone()).await;
+    assert_eq!(
+        (
+            status().await,
+            looks.load(std::sync::atomic::Ordering::SeqCst)
+        ),
+        (running, 0)
+    );
+    drop(observer);
+    // An observer that takes it over while the watchdog stops it.
+    let took_over = Arc::new(std::sync::Mutex::new(None));
+    let taking_over = {
+        let (registry, key, took_over) = (
+            state.cancel_registry.clone(),
+            dispatch_settling_key(&dispatch),
+            took_over.clone(),
+        );
+        move |tag: &str| {
+            *took_over.lock().unwrap() = Some(crate::CancelGuard::insert(&registry, key.clone()));
+            ghost_reap_nothing(tag)
+        }
+    };
+    requeue_dead_dispatches_with(&state, ghost_agent_gone, taking_over).await;
+    assert_eq!(status().await, running);
+    took_over.lock().unwrap().take();
+    // A process that survives: stopped again at the next pass, not requeued.
+    requeue_dead_dispatches_with(&state, ghost_agent_gone, ghost_reap_a_survivor).await;
+    assert_eq!(status().await, running);
+    // Nothing is left: requeued once.
+    requeue_dead_dispatches_with(&state, ghost_agent_gone, counted).await;
+    assert_eq!(
+        status().await,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
 }
 
 /// KT-2021 — the agent a previous backend left for a dispatch is killed by the
@@ -41175,7 +41376,10 @@ async fn a_launch_held_beside_a_previous_session_is_not_handed_to_the_next_link(
         "the bound ends the retries: {:?}",
         ended.last_error
     );
-    assert_eq!(ended.failure_kind.as_deref(), Some("launch_unavailable"));
+    assert_eq!(
+        ended.failure_kind.as_deref(),
+        Some(crate::api::discussions::runtime::PREVIOUS_WORKER_SESSION_ALIVE)
+    );
     let after = exec_of(&db, &was.id).await;
     assert_eq!(
         after.worker_agent_type.as_deref(),

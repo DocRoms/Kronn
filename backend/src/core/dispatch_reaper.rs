@@ -90,6 +90,9 @@ pub struct ReapReport {
     pub survivors: Vec<u32>,
     /// The process table could not be read: nothing is known of what runs.
     pub unverified: bool,
+    /// Linux: only hidden children of the backend outside the run left it
+    /// `unverified`. One is the dispatch's only if it is its agent (KT-2118).
+    pub unverified_beside_run: bool,
 }
 
 impl ReapReport {
@@ -106,8 +109,22 @@ impl ReapReport {
                 self.survivors.push(pid);
             }
         }
+        self.unverified_beside_run = (self.unverified_beside_run || !self.unverified)
+            && (other.unverified_beside_run || !other.unverified)
+            && (self.unverified || other.unverified);
         self.unverified |= other.unverified;
         self
+    }
+
+    /// Note `in_run` processes tied to the run and `beside` hidden children of
+    /// the backend outside it that could not be checked.
+    #[cfg(any(unix, any(test, feature = "test-support")))]
+    fn note_unverifiable(&mut self, in_run: usize, beside: usize) {
+        if in_run + beside > 0 {
+            self.unverified_beside_run =
+                (self.unverified_beside_run || !self.unverified) && in_run == 0;
+            self.unverified = true;
+        }
     }
 }
 
@@ -299,42 +316,53 @@ impl ProcessTable {
         }
     }
 
-    /// The processes that may be the run's but could not be checked.
+    /// The processes that may be the run's but could not be checked: those tied
+    /// to the run, then the hidden children of the backend outside it.
     #[cfg(any(unix, any(test, feature = "test-support")))]
-    fn unverifiable(&self, targets: &[Target], own_pid: u32) -> usize {
-        self.unreadable + hidden_kin(&self.rows, targets, own_pid, self.restricted)
+    fn unverifiable(&self, targets: &[Target], own_pid: u32) -> (usize, usize) {
+        let (in_run, beside) = hidden_kin(&self.rows, targets, own_pid, self.restricted);
+        (self.unreadable + in_run, beside)
     }
 }
 
-/// Hidden rows that may be the run's: a child of the backend, or a descendant
-/// of a run process that the session rule did not take (a daemon it started).
-/// Any other hidden process of this user (`(sd-pam)`, an `ssh-agent`) was not
-/// started from the run's tree. Under a restricted `/proc` every hidden row
-/// counts.
+/// Hidden rows that may be the run's: a descendant of a run process that the
+/// session rule did not take (a daemon it started), then a descendant of the
+/// backend outside the run (its agent, if hidden). Any other hidden process of
+/// this user (`(sd-pam)`, an `ssh-agent`) was not started from the run's tree.
+/// Under a restricted `/proc` every hidden row counts as the run's.
 #[cfg(any(unix, any(test, feature = "test-support")))]
-fn hidden_kin(rows: &[ProcessRow], targets: &[Target], own_pid: u32, restricted: bool) -> usize {
+fn hidden_kin(
+    rows: &[ProcessRow],
+    targets: &[Target],
+    own_pid: u32,
+    restricted: bool,
+) -> (usize, usize) {
     let parent_of = |pid: u32| rows.iter().find(|row| row.pid == pid).map(|row| row.ppid);
     let is_run = |pid: u32| targets.iter().any(|target| target.pid == pid);
-    rows.iter()
-        .filter(|row| row.hidden && !is_run(row.pid))
-        .filter(|row| {
-            if restricted {
-                return true;
+    let (mut in_run, mut beside) = (0, 0);
+    for row in rows.iter().filter(|row| row.hidden && !is_run(row.pid)) {
+        if restricted {
+            in_run += 1;
+            continue;
+        }
+        let mut parent = row.ppid;
+        // Bounded: a pid reused mid-scan can make the chain loop.
+        for _ in 0..rows.len() {
+            if is_run(parent) {
+                in_run += 1;
+                break;
             }
-            let mut parent = row.ppid;
-            // Bounded: a pid reused mid-scan can make the chain loop.
-            for _ in 0..rows.len() {
-                if parent == own_pid || is_run(parent) {
-                    return true;
-                }
-                match parent_of(parent) {
-                    Some(next) if parent > 1 => parent = next,
-                    _ => return false,
-                }
+            if parent == own_pid {
+                beside += 1;
+                break;
             }
-            false
-        })
-        .count()
+            match parent_of(parent) {
+                Some(next) if parent > 1 => parent = next,
+                _ => break,
+            }
+        }
+    }
+    (in_run, beside)
 }
 
 /// State and parent from `/proc/<pid>/stat`. The command (field 2) may hold
@@ -661,19 +689,20 @@ pub fn reap_dispatch(dispatch_job_id: &str) -> ReapReport {
                 dispatch_job_id,
                 "cannot read the process table to reap a dispatch"
             );
-            report.unverified = true;
+            report.note_unverifiable(1, 0);
             return report;
         };
         let targets = run_processes(&table.rows, own_pid);
-        let unverifiable = table.unverifiable(&targets, own_pid);
-        if unverifiable > 0 {
+        let (in_run, beside) = table.unverifiable(&targets, own_pid);
+        if in_run + beside > 0 {
             tracing::warn!(
                 dispatch_job_id,
-                unverifiable,
+                in_run,
+                beside,
                 "processes of this user cannot be inspected: the dispatch's run cannot be fully verified"
             );
-            report.unverified = true;
         }
+        report.note_unverifiable(in_run, beside);
         if targets.is_empty() {
             report.survivors.clear();
             return report;

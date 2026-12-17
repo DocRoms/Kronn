@@ -1578,6 +1578,22 @@ pub struct TaskExecutionAuditEvent {
     pub actor_session_id: Option<String>,
     pub source_message_id: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// KT-2118 — a `worker_processes_stopped` event, as its typed fields only.
+    pub worker_stop: Option<WorkerProcessStopSummary>,
+}
+
+/// What a stop of a worker dispatch's processes found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkerProcessStopSummary {
+    pub dispatch_job_id: String,
+    /// `killed`, `gone`, `not_ours`, `none`, or `unsupported` where nothing can be looked for.
+    pub agent: String,
+    pub signalled: u32,
+    /// Processes still alive after SIGKILL.
+    pub survivors: Vec<u32>,
+    /// What runs could not be fully looked for.
+    pub unverified: bool,
 }
 
 /// One-call, secret-free observability surface. `lineage.execution` supplies the

@@ -13045,7 +13045,11 @@ export type TaskExecutionAttemptDetail = { attempt_no: number, delivery: Deliver
  * validation output or reasons in `changes_json`; none of that crosses this
  * observability boundary. Durable correlation and attribution IDs remain.
  */
-export type TaskExecutionAuditEvent = { id: string, action: string, from_status: TaskExecutionStatus | null, to_status: TaskExecutionStatus | null, actor_kind: PlanningActorKind, actor_id: string | null, actor_session_id: string | null, source_message_id: string | null, created_at: string, };
+export type TaskExecutionAuditEvent = { id: string, action: string, from_status: TaskExecutionStatus | null, to_status: TaskExecutionStatus | null, actor_kind: PlanningActorKind, actor_id: string | null, actor_session_id: string | null, source_message_id: string | null, created_at: string,
+/**
+ * KT-2118 — a `worker_processes_stopped` event, as its typed fields only.
+ */
+worker_stop: WorkerProcessStopSummary | null, };
 
 /**
  * One-call projection for the execution detail UI (KT-323). Durable state stays
@@ -14792,6 +14796,23 @@ export type WorkerConnectivityState = "verified" | "unreachable" | "unverified";
  * migration CHECK stay in lockstep.
  */
 export type WorkerOfferStatus = "pending" | "accepting" | "accepted" | "declined" | "expired" | "cancelled";
+
+/**
+ * What a stop of a worker dispatch's processes found.
+ */
+export type WorkerProcessStopSummary = { dispatch_job_id: string,
+/**
+ * `killed`, `gone`, `not_ours`, `none`, or `unsupported` where nothing can be looked for.
+ */
+agent: string, signalled: number,
+/**
+ * Processes still alive after SIGKILL.
+ */
+survivors: Array<number>,
+/**
+ * What runs could not be fully looked for.
+ */
+unverified: boolean, };
 
 /**
  * KT-1345 — Settings > Workers. The review-round limit every launch path
