@@ -24,6 +24,8 @@ describe('the Agent step fields at 400 px', () => {
 
   it('keeps a shadow agent picker within the shadow card', () => {
     expect(ruleOf('.wf-shadow-agent-fields')).toMatch(/max-width:\s*100%;[^}]*min-width:\s*0/);
-    expect(ruleOf('.wf-shadow-agent-fields > .kr-agent-switch')).toMatch(/max-width:\s*100%/);
+    // The picker holds itself to its container (AgentSwitchPicker.css).
+    const picker = readFileSync(join(__dirname, '..', '..', 'components', 'AgentSwitchPicker.css'), 'utf8');
+    expect(picker).toMatch(/\.kr-agent-switch\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%/);
   });
 });

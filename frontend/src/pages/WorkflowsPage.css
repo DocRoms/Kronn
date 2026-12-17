@@ -8609,7 +8609,6 @@
 .wf-shadow-item-remove { margin-left: auto; }
 /* KT-2325 — no wider than the shadow's card: the agent's name is cut, not the card. */
 .wf-shadow-agent-fields { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; min-width: 0; }
-.wf-shadow-agent-fields > .kr-agent-switch { max-width: 100%; }
 .wf-shadow-step-name { min-width: 90px; font-family: var(--kr-font-mono); font-size: var(--kr-fs-xs); }
 .wf-shadow-input { padding: 4px 8px; border-radius: var(--kr-r-sm); border: 1px solid var(--kr-border); background: var(--kr-bg-input); color: var(--kr-text-primary); font: inherit; font-size: var(--kr-fs-sm); min-width: 0; }
 .wf-shadow-input[aria-invalid="true"] { border-color: var(--kr-error); }
