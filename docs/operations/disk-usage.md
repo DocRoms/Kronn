@@ -208,7 +208,7 @@ If the records cannot be read at boot, the sweep changes no lock and reports the
 Where the git Kronn runs predates 2.48, the sweep first turns a relative `gitdir` an earlier Kronn wrote back
 into git's absolute path: such a git finds no worktree at a relative one to unlock or remove (KT-2449, see
 `docs/gotchas/worktree-gitdir-depth.md`).
-[src: file: backend/src/core/worktree.rs:3139#sweep_kronn_registrations]
+[src: file: backend/src/core/worktree.rs:3139-3147#sweep_kronn_registrations]
 [src: file: backend/src/workflows/workspace.rs:1197#recorded_checkouts]
 
 ### Closed tasks (KT-1676)
