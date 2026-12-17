@@ -528,6 +528,10 @@ fn a_hidden_process_blinds_the_reap_only_when_it_may_be_the_runs() {
 
     let strangers = [row(5, 1, 5, false), hidden(6, 5, 5), hidden(7, 1, 7)];
     assert_eq!(hidden_kin(&strangers, &[], backend, false), (0, 0));
+    // KT-2118 — a hidden daemon of the run re-parented to init once its agent
+    // is killed is told from a user's own (7) by nothing: it is not counted.
+    let orphaned = [row(backend, 1, backend, false), hidden(15, 1, backend)];
+    assert_eq!(hidden_kin(&orphaned, &[], backend, false), (0, 0));
     // A restricted `/proc` hides the backend's own environment: none is ruled out.
     assert_eq!(hidden_kin(&strangers, &[], backend, true), (2, 0));
     // A parent chain that loops (pids reused mid-scan) ends.

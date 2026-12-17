@@ -40600,12 +40600,12 @@ async fn the_audit_events_carry_a_worker_stop_as_its_typed_fields() {
 async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
     let repo = init_repo();
     let db = Arc::new(Database::open_in_memory().unwrap());
-    let (_task, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let (_task, parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
     let dispatch = ghost_dispatch("watchdog");
     let instance = crate::core::dispatch_reaper::instance_id();
     ghost_launch(&db, &dispatch, &exec_id, instance, None).await;
     {
-        let (dispatch, child) = (dispatch.clone(), child.clone());
+        let (dispatch, child, exec) = (dispatch.clone(), child.clone(), exec_id.clone());
         db.with_conn(move |conn| {
             conn.execute(
                 "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
@@ -40620,6 +40620,7 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
                      '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
                 rusqlite::params![dispatch, child, format!("m-{dispatch}")],
             )?;
+            crate::db::orchestration::attach_execution_dispatch(conn, &exec, &dispatch)?;
             Ok(())
         })
         .await
@@ -40699,6 +40700,19 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
             .await;
         assert_eq!(status().await, running);
     }
+    // The 20th stop's escalation fails (an injected abort): it is retried at
+    // the next pass, not 20 stops later.
+    let abort = "CREATE TRIGGER fail_escalation BEFORE UPDATE OF status ON agent_dispatch_jobs \
+                 WHEN NEW.status = 'Failed' BEGIN SELECT RAISE(ABORT, 'injected'); END";
+    db.with_conn(move |conn| Ok(conn.execute_batch(abort)?))
+        .await
+        .unwrap();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_a_survivor)
+        .await;
+    assert_eq!(status().await, running);
+    db.with_conn(|conn| Ok(conn.execute_batch("DROP TRIGGER fail_escalation")?))
+        .await
+        .unwrap();
     requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_a_survivor)
         .await;
     let escalated = dispatch_of(&db, dispatch.clone()).await;
@@ -40719,6 +40733,37 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
         .find(|message| message.content.contains(&format!("`{dispatch}`")))
         .expect("the escalation notice");
     assert!(notice.content.contains("`4242`"), "{}", notice.content);
+    // Its execution is parked for one resume, and its principal is told.
+    assert_eq!(
+        exec_of(&db, &exec_id).await.status,
+        TaskExecutionStatus::Interrupted
+    );
+    let transitions = ghost_events(&db, &exec_id, "transition").await;
+    assert!(transitions.iter().any(|changes| changes["reason"]
+        == crate::db::orchestration::WORKER_STALLED_REASON
+        && changes["dispatch_job_id"] == dispatch.as_str()));
+    let id = format!("orch-worker-stalled:{exec_id}:{dispatch}");
+    let (content, targets) = db
+        .with_conn(move |conn| {
+            let content: String = conn.query_row(
+                "SELECT content FROM messages WHERE id = ?1 AND discussion_id = ?2",
+                [&id, &parent],
+                |row| row.get(0),
+            )?;
+            Ok((
+                content,
+                crate::db::discussions::list_message_targets(conn, &id)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(
+        content.contains("`4242`") && content.contains("`Interrupted`"),
+        "{content}"
+    );
+    assert_eq!(targets.len(), 1);
+    let Json(resumed) = resume_execution(State(state.clone()), Path(exec_id.clone())).await;
+    assert!(resumed.success, "resume refused: {:?}", resumed.error);
 }
 
 /// KT-2118 — a watchdog scan that fails keeps the stops counted so far.

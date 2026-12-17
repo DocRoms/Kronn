@@ -84,8 +84,10 @@ What is taken, and what is not:
   that may still run. After 20 stops that leave something, the watchdog
   escalates the dispatch (`dispatch_stalled`) instead of requeueing it, and
   tells its room what is left: the pids that survived, the worktree and branch,
-  and the `KRONN_TASK_DISPATCH_ID` tag the processes carry. A scan that fails
-  keeps the stops counted. A launch given up beside a previous session fails
+  and the `KRONN_TASK_DISPATCH_ID` tag the processes carry. An escalated task
+  worker's execution is parked `Interrupted` (`worker_stalled_without_delivery`)
+  and its principal told. A scan or an escalation that fails keeps the stops
+  counted. A launch given up beside a previous session fails
   with the kind `previous_worker_session_alive`, which its notice reads
   (KT-2118).
 - Off unix nothing can be looked for (no process group, no dispatch tag): a
@@ -97,7 +99,12 @@ What is taken, and what is not:
   next sweep retries (KT-1986).
 - An HTTP task worker's launch is recorded too, with no agent group (KT-2118).
 - A daemon that also calls `setsid` *and* clears its environment cannot be told
-  from a foreign one; it is left running.
+  from a foreign one; it is left running. So is a daemon whose environment the
+  kernel hides once it left the run's tree for init or a subreaper (KT-2118):
+  nothing tells it from a user's own `ssh-agent`.
+- An HTTP worker starts no process that carries its tag (its tools run in the
+  backend, a `qe_run` command is not tagged), so a hidden child of the backend
+  never holds it.
 
 ## Vite's config loader needs a writable `node_modules` (KT-1266)
 

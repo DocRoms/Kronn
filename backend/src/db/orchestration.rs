@@ -3169,6 +3169,9 @@ pub const WORKER_TIMED_OUT_REASON: &str = "worker_timed_out_without_delivery";
 /// KT-2107 — recovery reason of a worker Kronn stopped for lack of output.
 pub const WORKER_INACTIVE_REASON: &str = "worker_inactive_without_delivery";
 
+/// KT-2118 — recovery reason of a worker whose dead dispatch the watchdog escalated.
+pub const WORKER_STALLED_REASON: &str = "worker_stalled_without_delivery";
+
 /// KT-1777 — recovery reason of a worker whose provider was unreachable. The
 /// execution is parked on it and resumes without a reassign reason, once the
 /// provider answers again.
@@ -3183,6 +3186,7 @@ pub fn is_undelivered_worker_reason(reason: &str) -> bool {
         || reason.starts_with("worker_stopped_without_delivery")
         || reason.starts_with(WORKER_TIMED_OUT_REASON)
         || reason.starts_with(WORKER_INACTIVE_REASON)
+        || reason.starts_with(WORKER_STALLED_REASON)
         || reason.starts_with(WORKER_NETWORK_OUTAGE_REASON)
 }
 
