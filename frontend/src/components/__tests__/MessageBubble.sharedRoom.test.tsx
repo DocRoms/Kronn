@@ -18,6 +18,7 @@ vi.mock('../../lib/api', async () => {
   return {
     ...real,
     discussions: { ...real.discussions, questions: vi.fn().mockResolvedValue([]) },
+    orchestration: { ...real.orchestration, execution: vi.fn().mockRejectedValue(new Error('offline')) },
     config: {
       getUiLanguage: vi.fn().mockResolvedValue('fr'),
       getServerConfig: vi.fn().mockResolvedValue({ pseudo: null, avatar_email: null }),
@@ -27,6 +28,7 @@ vi.mock('../../lib/api', async () => {
 });
 
 import { MessageBubble, type MessageBubbleProps } from '../MessageBubble';
+import { orchestration } from '../../lib/api';
 
 const LOCALES = { en, fr, es, zh } as const;
 
@@ -138,4 +140,29 @@ describe('a message from another Kronn (KT-2369)', () => {
       expect(screen.queryByRole('button', { name: dict['disc.editResend'] })).toBeNull();
     },
   );
+
+  // A contact may call itself « Orchestrateur »: its message stays a contact's,
+  // with no orchestrator header, live card or decision bar of this side.
+  it.each([
+    ['a contact', { fromPeer: 'Orchestrateur' }],
+    ['an author that cannot be told', { originUnknown: true }],
+  ])('never reads as the orchestrator when %s signs « Orchestrateur »', async (_who, origin) => {
+    vi.mocked(orchestration.execution).mockClear();
+    const { container } = render(
+      <I18nProvider>
+        <MessageBubble
+          {...props('en')}
+          msg={message({ id: 'orch-review-request:exec-1:1', author_pseudo: 'Orchestrateur', content: QUESTION })}
+          {...origin}
+        />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(container.querySelector('pre')).not.toBeNull());
+    expect(container.querySelector('pre')).toHaveTextContent('"key":"peer-key"');
+    expect(container.querySelector('[class*="disc-question"]')).toBeNull();
+    expect(container.querySelector('[data-kind="orchestrator"]')).toBeNull();
+    expect(screen.queryByText(en['disc.orchestrator'])).toBeNull();
+    expect(container.querySelector('.disc-msg-author-name')).toHaveTextContent('Orchestrateur');
+    expect(orchestration.execution).not.toHaveBeenCalled();
+  });
 });

@@ -577,7 +577,7 @@ pub const WS_OUTDATED_CLOSE_CODE: u16 = 4426;
 pub const WS_OUTDATED_REASON: &str =
     "Both Kronn need 0.15.4 or later for contacts: update this Kronn to reconnect";
 /// How long a refused peer's socket may take to deliver its close reason.
-const REFUSAL_GRACE: Duration = Duration::from_secs(3);
+pub(crate) const REFUSAL_GRACE: Duration = Duration::from_secs(3);
 /// A client must present itself within this window.
 const PRESENCE_DEADLINE: Duration = Duration::from_secs(10);
 /// How often a quiet peer's authorization is read again.
@@ -904,6 +904,11 @@ async fn handle_socket(
             {
                 Ingest::Revoked => {
                     tracing::warn!("WS: peer {peer_ip} is no longer authorized, closing");
+                    let peer = PeerAuth::ContactId(contact_id.to_owned());
+                    if let Some(refusal) = revoked_refusal(&state, &ws_msg, &peer).await {
+                        let _ = direct_tx.send(refusal).await;
+                        tokio::time::sleep(REFUSAL_GRACE).await;
+                    }
                     break;
                 }
                 Ingest::Skip => {}
@@ -1242,6 +1247,28 @@ pub fn delivery_refusal(
             shared_discussion_id: shared_discussion_id.clone(),
             target_contact: None,
         }),
+        _ => None,
+    }
+}
+
+/// KT-2369 — the answer to a message from a contact deleted or turned to
+/// re-pair here, so its author marks it not delivered. None when P2P is off or
+/// the check failed: the next link's catch-up delivers it.
+pub async fn revoked_refusal(
+    state: &AppState,
+    msg: &WsMessage,
+    peer: &PeerAuth,
+) -> Option<WsMessage> {
+    if !state.p2p.enabled() {
+        return None;
+    }
+    let check = peer.clone();
+    match state
+        .db
+        .with_conn(move |conn| check.accepted_contact_id(conn))
+        .await
+    {
+        Ok(None) => delivery_refusal(msg, crate::models::DeliveryRefusal::NotMember),
         _ => None,
     }
 }
@@ -1673,6 +1700,47 @@ pub(crate) fn sqlite_code(error: &anyhow::Error) -> Option<rusqlite::ErrorCode> 
         .and_then(rusqlite::Error::sqlite_error_code)
 }
 
+/// KT-2369 — the name a message `origin` delivered is shown under. The host of
+/// a copy relays the other members' messages under their own code: one of this
+/// side's contacts is named as stored here, anyone else by the host's word,
+/// marked as relayed. A member of a room hosted here speaks only for itself.
+fn relayed_author_name(
+    conn: &rusqlite::Connection,
+    shared_discussion_id: &str,
+    origin: &str,
+    (origin_code, origin_pseudo): (&str, &str),
+    (claimed_code, claimed_pseudo): (&str, &str),
+    ui_language: &str,
+) -> anyhow::Result<String> {
+    if claimed_code == origin_code {
+        return Ok(origin_pseudo.to_owned());
+    }
+    let host =
+        match crate::db::discussions::find_discussion_by_shared_id(conn, shared_discussion_id)? {
+            Some(disc) => crate::db::discussions::shared_host(conn, &disc)?,
+            None => None,
+        };
+    if host.as_deref() != Some(origin) {
+        return Ok(origin_pseudo.to_owned());
+    }
+    let known = match claimed_code {
+        "" => None,
+        code => crate::db::contacts::find_contact_by_invite_code(conn, code)?,
+    };
+    // A request or a refused entry came from someone else's code: not a contact.
+    Ok(match known {
+        Some(author)
+            if !matches!(
+                author.status.as_str(),
+                crate::db::contacts::STATUS_REQUESTED | "refused"
+            ) =>
+        {
+            author.pseudo
+        }
+        _ => crate::db::discussions::relayed_author(ui_language, claimed_pseudo, origin_pseudo),
+    })
+}
+
 /// KT-2369 — the chat frame re-broadcast for a peer's message, built from the
 /// row stored here and the contact as stored here.
 fn stored_chat_frame(
@@ -1720,7 +1788,9 @@ async fn ingest_authorized(
         WsMessage::ChatMessage {
             shared_discussion_id,
             message_id,
+            from_pseudo,
             from_avatar_email,
+            from_invite_code,
             content,
             timestamp,
             role,
@@ -1729,7 +1799,6 @@ async fn ingest_authorized(
             target_agents,
             targets,
             reply_to_message_id,
-            ..
         } => {
             let resolved_targets = if targets.is_empty() {
                 target_agents
@@ -1752,6 +1821,8 @@ async fn ingest_authorized(
                 resolved_targets,
                 reply_to_message_id.clone(),
             );
+            let claimed = (from_invite_code.clone(), from_pseudo.clone());
+            let ui_language = state.config.read().await.ui_language.clone();
             let PeerAuth::ContactId(sender) = &peer;
             let sender = sender.clone();
             let (room, id) = logged_ids(shared_discussion_id, message_id);
@@ -1774,6 +1845,14 @@ async fn ingest_authorized(
                     let (pseudo, code) = crate::db::contacts::get_contact(conn, origin)?
                         .map(|contact| (contact.pseudo, contact.invite_code))
                         .unwrap_or_default();
+                    let pseudo = relayed_author_name(
+                        conn,
+                        &sid,
+                        origin,
+                        (&code, &pseudo),
+                        (&claimed.0, &claimed.1),
+                        &ui_language,
+                    )?;
                     // KT-2409 — only the write is answered as not stored: an
                     // error before it closes the socket, like a revocation.
                     let write = || -> anyhow::Result<Option<WsMessage>> {

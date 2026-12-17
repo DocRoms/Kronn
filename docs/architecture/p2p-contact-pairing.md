@@ -284,8 +284,8 @@ variant, the contact id, so no public-code path remains.
   it could not save the message. A reason only a newer Kronn sends is kept as
   `unknown`, never guessed. Its WARN names the room, the message id and
   the SQLite code, never the text. Only a failed write is `not_stored`: a
-  database error before the sender's membership is known closes the socket,
-  as a revocation does, with a WARN of its own; the next link with that
+  database error before the sender's membership is known closes the socket
+  with no answer and a WARN of its own; the next link with that
   contact, whichever side dials, asks for the messages newer than the newest
   one held. A member whose contact is gone or not
   dialled is recorded too. The sender keeps the mark and its reason in
@@ -295,7 +295,9 @@ variant, the contact id, so no public-code path remains.
   refusal that changes nothing is neither written nor announced. A refusal
   never waits for a peer that stopped reading: up to 200 answers wait for it
   (twice the mirror checks a link sends), and past that it is dropped. No
-  answer repeats an id longer than 128 characters.
+  answer repeats an id longer than 128 characters. Deleting a contact closes
+  its sockets at once (`ContactChange::Deleted`); a message it sent before the
+  close is refused as `not_member`, not dropped.
 - **Grants ask for the code.** With an authenticator enrolled, generating a
   pairing code, adding a contact, sharing a discussion and giving a deleted
   contact's discussions back ask for it once. Each handler validates the whole
@@ -313,7 +315,12 @@ variant, the contact id, so no public-code path remains.
   room's title show the pseudo stored for the admitted contact, never the one a
   frame carries; a received title is capped and stripped of control
   characters, and a peer cannot pass a message as a system message or as the
-  local agent's.
+  local agent's. The host of a received room relays the other members'
+  messages under each author's code: an author that is one of this side's
+  contacts shows under the name stored here, anyone else under the host's word
+  marked as relayed (« Alice (via Hugo) »). A member of a room hosted here
+  speaks only for itself. A contact named « Orchestrateur » is never shown as
+  this side's orchestrator.
 
 ### Old contacts, imports
 

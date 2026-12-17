@@ -64,16 +64,21 @@ async fn contact_named(state: &AppState, pseudo: &str) -> Option<kronn::models::
 
 /// Alice adds Bob's pairing code: (Alice's id for Bob, Bob's id for Alice).
 async fn pair(alice: &AppState, bob: &AppState) -> (String, String) {
-    let code = offer(bob, None).await;
-    let code = code["data"]
-        .as_str()
-        .expect("Bob's pairing code")
-        .to_owned();
-    let added = add_code(alice, &code).await;
+    pair_as((alice, "Alice"), (bob, "Bob")).await
+}
+
+/// `x` adds the pairing code of `y`: (x's id for y, y's id for x).
+async fn pair_as(
+    (x, x_name): (&AppState, &str),
+    (y, y_name): (&AppState, &str),
+) -> (String, String) {
+    let code = offer(y, None).await;
+    let code = code["data"].as_str().expect("a pairing code").to_owned();
+    let added = add_code(x, &code).await;
     assert_eq!(added["success"], true, "{added}");
     (
-        contact_named(alice, "Bob").await.unwrap().id,
-        contact_named(bob, "Alice").await.unwrap().id,
+        contact_named(x, y_name).await.unwrap().id,
+        contact_named(y, x_name).await.unwrap().id,
     )
 }
 
@@ -101,6 +106,11 @@ async fn shared_room(state: &AppState, id: &str, shared_id: &str, members: &[&st
 /// KT-2401 — a discussion created here and shared with `contact_id` through
 /// the route the settings panel uses: its shared id.
 async fn share_new_room(state: &AppState, id: &str, contact_id: &str) -> String {
+    share_new_room_with(state, id, &[contact_id]).await
+}
+
+/// `share_new_room` with several contacts at once.
+async fn share_new_room_with(state: &AppState, id: &str, contact_ids: &[&str]) -> String {
     let disc_id = id.to_owned();
     state
         .db
@@ -120,7 +130,7 @@ async fn share_new_room(state: &AppState, id: &str, contact_id: &str) -> String 
     let (_, shared) = post_json(
         router(state),
         &format!("/api/discussions/{id}/share"),
-        serde_json::json!({ "contact_ids": [contact_id] }),
+        serde_json::json!({ "contact_ids": contact_ids }),
     )
     .await;
     assert_eq!(shared["success"], true, "{shared}");
@@ -3445,5 +3455,268 @@ async fn kt2409_an_owed_catch_up_outlives_a_socket_dropped_before_it_is_written(
     assert!(
         asked.await.is_some(),
         "the owed catch-up was lost with the socket"
+    );
+}
+
+/// The id and the author shown for the message `content` of discussion
+/// `disc_id`, once it arrived (within 15 s).
+async fn message_named(state: &AppState, disc_id: &str, content: &str) -> Option<(String, String)> {
+    use rusqlite::OptionalExtension;
+    let deadline = tokio::time::Instant::now() + 15 * SECOND;
+    loop {
+        let (did, text) = (disc_id.to_owned(), content.to_owned());
+        let found = state
+            .db
+            .with_conn(move |conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT id, COALESCE(author_pseudo, '') FROM messages
+                         WHERE discussion_id = ?1 AND content = ?2",
+                        [&did, &text],
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                    )
+                    .optional()?)
+            })
+            .await
+            .unwrap();
+        if found.is_some() || tokio::time::Instant::now() >= deadline {
+            return found;
+        }
+        tokio::time::sleep(SECOND / 5).await;
+    }
+}
+
+/// Review F1 — in a room shared with two contacts, the host relays each
+/// member's messages: a member this side knows is named as stored here, never
+/// by the host's word; anyone else by the host's word, marked as relayed; the
+/// host's own messages as the host. A catch-up names them the same way.
+#[tokio::test]
+async fn kt2369_a_message_the_host_relays_is_named_from_this_side() {
+    let (hugo, _) = instance("Hugo", true).await;
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    bob.config.write().await.ui_language = "en".into();
+    let (hugo_alice, _) = pair_as((&hugo, "Hugo"), (&alice, "Alice")).await;
+    let (hugo_bob, _) = pair_as((&hugo, "Hugo"), (&bob, "Bob")).await;
+    let shared = share_new_room_with(&hugo, "d-trio", &[&hugo_alice, &hugo_bob]).await;
+    let alice_dials = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    let mut bob_dials = tokio::spawn(kronn::core::ws_client::run(bob.clone()));
+    assert!(receives_room(&alice, &shared).await && receives_room(&bob, &shared).await);
+    let alice_room = discussion_of(&alice, &shared).await.unwrap();
+    let bob_room = discussion_of(&bob, &shared).await.unwrap();
+
+    // Alice is no contact of Bob's: the host's word, marked as relayed.
+    type_message(&alice, &alice_room, "Alice, unknown to Bob").await;
+    let (relayed, author) = message_named(&bob, &bob_room, "Alice, unknown to Bob")
+        .await
+        .expect("Hugo never relayed Alice's message");
+    assert_eq!(author, "Alice (via Hugo)");
+    let detail = get_json(router(&bob), &format!("/api/discussions/{bob_room}"))
+        .await
+        .1;
+    assert_eq!(
+        detail["data"]["peer_messages"][&relayed], "Alice (via Hugo)",
+        "{detail}"
+    );
+    type_message(&hugo, "d-trio", "Hugo's own").await;
+    let (_, author) = message_named(&bob, &bob_room, "Hugo's own").await.unwrap();
+    assert_eq!(author, "Hugo");
+
+    // Bob pairs with Alice: her messages take his name for her, whatever
+    // name the host now gives her.
+    pair_as((&bob, "Bob"), (&alice, "Alice")).await;
+    hugo.db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE contacts SET pseudo = 'Mallory' WHERE id = ?1",
+                [&hugo_alice],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    type_message(&alice, &alice_room, "Alice, Bob's contact").await;
+    let (_, author) = message_named(&bob, &bob_room, "Alice, Bob's contact")
+        .await
+        .unwrap();
+    assert_eq!(
+        author, "Alice",
+        "a known contact shown under the host's word"
+    );
+
+    // Bob was away: the catch-up names her the same way.
+    bob_dials.abort();
+    let _ = (&mut bob_dials).await;
+    tokio::time::sleep(SECOND).await;
+    type_message(&alice, &alice_room, "while Bob was away").await;
+    assert!(message_named(&hugo, "d-trio", "while Bob was away")
+        .await
+        .is_some());
+    let bob_dials = tokio::spawn(kronn::core::ws_client::run(bob.clone()));
+    let caught_up = message_named(&bob, &bob_room, "while Bob was away").await;
+    bob_dials.abort();
+    alice_dials.abort();
+    assert_eq!(caught_up.expect("Bob never caught up").1, "Alice");
+}
+
+/// Review F2 — a message a contact sent as this side deleted it, before the
+/// socket closed, is refused, not dropped: its author marks it not delivered.
+#[tokio::test]
+async fn kt2369_a_message_from_a_contact_deleted_meanwhile_is_refused() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-gone", "s-gone", &[&member]).await;
+    let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
+    // Deleted between two rechecks: the socket is still open.
+    let id = member.clone();
+    state
+        .db
+        .with_conn(move |conn| kronn::db::contacts::delete_contact(conn, &id))
+        .await
+        .unwrap();
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "chat_message",
+            "shared_discussion_id": "s-gone",
+            "message_id": "m-late",
+            "from_pseudo": "TestPeer",
+            "from_avatar_email": null,
+            "from_invite_code": TEST_PEER_CODE,
+            "content": "sent as I was deleted",
+            "timestamp": chrono::Utc::now().timestamp_millis(),
+        }),
+    )
+    .await;
+    let answer = next_frame_of_type(&mut rx, "delivery_refused", 2 * SECOND)
+        .await
+        .expect("a message from a deleted contact is dropped with no refusal");
+    assert_eq!(answer["message_id"], "m-late");
+    assert_eq!(answer["reason"], "not_member");
+}
+
+/// Review F2 — the same on the socket this side dialled: Bob's message to
+/// Alice, who just deleted him, comes back marked not delivered.
+#[tokio::test]
+async fn kt2369_a_message_to_a_contact_that_deleted_us_is_marked_not_delivered() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (alice_bob, _) = pair(&alice, &bob).await;
+    let shared = share_new_room(&alice, "d-left", &alice_bob).await;
+    // Only Alice dials: Bob's message reaches her on her outbound socket.
+    let alice_dials = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    assert!(receives_room(&bob, &shared).await);
+    let bob_room = discussion_of(&bob, &shared).await.unwrap();
+    alice
+        .db
+        .with_conn(move |conn| kronn::db::contacts::delete_contact(conn, &alice_bob))
+        .await
+        .unwrap();
+    let sent = type_message(&bob, &bob_room, "after Alice deleted me").await;
+    let deadline = tokio::time::Instant::now() + 3 * SECOND;
+    let marked = loop {
+        let detail = get_json(router(&bob), &format!("/api/discussions/{bob_room}"))
+            .await
+            .1;
+        let marked = detail["data"]["undelivered"][&sent].clone();
+        if !marked.is_null() || tokio::time::Instant::now() >= deadline {
+            break marked;
+        }
+        tokio::time::sleep(SECOND / 5).await;
+    };
+    alice_dials.abort();
+    assert_eq!(marked, serde_json::json!(["Alice"]));
+}
+
+/// Review F2 — deleting a contact closes its socket at once, not at the next
+/// recheck: what it sends meanwhile is never lost unseen.
+#[tokio::test]
+async fn kt2369_deleting_a_contact_closes_its_socket_at_once() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    let (_peer, mut rx) = test_peer_socket(&state, addr).await;
+    let mut bus = state.ws_broadcast.subscribe();
+    let (_, deleted) = delete_json(router(&state), &format!("/api/contacts/{member}")).await;
+    assert_eq!(deleted["success"], true, "{deleted}");
+    let change = tokio::time::timeout(SECOND, async {
+        loop {
+            if let Ok(WsMessage::ContactChanged {
+                contact_id, change, ..
+            }) = bus.recv().await
+            {
+                if contact_id == member {
+                    return change;
+                }
+            }
+        }
+    })
+    .await
+    .expect("no ContactChanged for a deleted contact");
+    assert_eq!(serde_json::to_value(change).unwrap(), "deleted");
+    let closed = tokio::time::timeout(2 * SECOND, async {
+        while let Some(Ok(frame)) = StreamExt::next(&mut rx).await {
+            if let tokio_tungstenite::tungstenite::Message::Close(_) = frame {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(
+        closed.is_ok(),
+        "the deleted contact's socket waited for the recheck"
+    );
+}
+
+/// D3 backstop — the edit route refuses a message a contact wrote, whatever
+/// the screen offers.
+#[tokio::test]
+async fn kt2369_the_edit_route_refuses_a_contacts_message() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-theirs", "s-theirs", &[&member]).await;
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "chat_message",
+            "shared_discussion_id": "s-theirs",
+            "message_id": "m-theirs",
+            "from_pseudo": "TestPeer",
+            "from_avatar_email": null,
+            "from_invite_code": TEST_PEER_CODE,
+            "content": "written by the contact",
+            "timestamp": chrono::Utc::now().timestamp_millis(),
+        }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let detail = get_json(router(&state), "/api/discussions/d-theirs")
+        .await
+        .1;
+    let message = detail["data"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "m-theirs")
+        .expect("the contact's message")
+        .clone();
+    let (status, revised) = post_json(
+        router(&state),
+        "/api/discussions/d-theirs/messages/revise",
+        serde_json::json!({
+            "message_id": "m-theirs",
+            "content": "edited here",
+            "expected_revision": message["timestamp"],
+            "idempotency_key": uuid::Uuid::new_v4().to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{revised}");
+    assert_eq!(
+        message_content(&state, "m-theirs").await,
+        "written by the contact"
     );
 }

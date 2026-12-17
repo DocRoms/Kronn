@@ -1013,6 +1013,20 @@ pub fn chat_title(ui_language: &str, pseudo: &str) -> String {
     format!("{prefix}{pseudo}")
 }
 
+/// KT-2369 — the author of a message the host of a copy relayed, when this side
+/// does not know it: the host's word, marked as relayed by `host`.
+pub fn relayed_author(ui_language: &str, author: &str, host: &str) -> String {
+    let author = match peer_text(author, crate::db::contacts::MAX_PSEUDO_CHARS) {
+        author if author.is_empty() => "?".to_owned(),
+        author => author,
+    };
+    match ui_language {
+        "es" => format!("{author} (vía {host})"),
+        "zh" => format!("{author}（经 {host} 转发）"),
+        _ => format!("{author} (via {host})"),
+    }
+}
+
 /// KT-2410 — only a chat created by the contact action carries this shared
 /// id on both sides. A room title is editable and is never proof of a chat.
 /// A chat Kronn 0.15.3 made has an ordinary shared id: the upgrade listed it
@@ -3672,10 +3686,10 @@ pub fn list_peer_message_authors(
     conn: &Connection,
     discussion_id: &str,
 ) -> Result<std::collections::HashMap<String, String>> {
-    // KT-2369 — the name this side stored for the contact that delivered it,
-    // never the one the frame claimed.
+    // KT-2369 — the name this side stored when it took the message in (a relayed
+    // author it does not know is marked so), never the one the frame claimed.
     let mut stmt = conn.prepare(
-        "SELECT m.id, COALESCE(c.pseudo, NULLIF(m.author_pseudo, ''), '?') FROM messages m
+        "SELECT m.id, COALESCE(NULLIF(m.author_pseudo, ''), c.pseudo, '?') FROM messages m
          LEFT JOIN contacts c ON c.id = m.origin_contact_id
          WHERE m.discussion_id = ?1 AND m.origin_contact_id IS NOT NULL
            AND m.origin_contact_id != 'unknown-origin'",

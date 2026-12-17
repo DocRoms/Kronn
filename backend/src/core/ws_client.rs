@@ -740,7 +740,14 @@ async fn handle_peer_connection(
                 continue;
             }
             match crate::api::ws::ingest_relayable_frame(state, &ws_msg, &peer).await {
-                crate::api::ws::Ingest::Revoked => break,
+                crate::api::ws::Ingest::Revoked => {
+                    let refusal = crate::api::ws::revoked_refusal(state, &ws_msg, &peer);
+                    if let Some(refusal) = refusal.await {
+                        let _ = reply_tx.send(refusal).await;
+                        tokio::time::sleep(crate::api::ws::REFUSAL_GRACE).await;
+                    }
+                    break;
+                }
                 crate::api::ws::Ingest::Skip => {}
                 crate::api::ws::Ingest::Refused(reason) => {
                     // Dropped only past `PEER_ANSWERS_QUEUED`, when the peer

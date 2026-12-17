@@ -409,8 +409,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     prevUserTs, defaultAgent, defaultAgentAlias, targetConnectionAliases = {}, summaryCache, language, sending, editingText, hasFullAccess, fullAccessMigrated = false,
     defaultTargets = [],
     onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, customApiHelper = false, projectId, quotaResumed = false, noticeSettled = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], fromPeer = null, originUnknown = false, undeliveredTo = [], notStoredBy = [], unknownRefusalBy = [], sharedTo = [], undeliveredHint = null, t } = props;
-  // KT-2369 — another Kronn's message shows its fences as text: no card of
-  // this side (a question, a plan action, a document) acts on its behalf.
+  // KT-2369 — another Kronn's message shows its fences as text and is never this
+  // side's orchestrator, whatever it calls itself: no card acts on its behalf.
   const cardsDiscussionId = fromPeer || originUnknown ? undefined : discussionId;
   const { locale } = useT();
   const tp = usePlural(t);
@@ -442,7 +442,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     }
   }, [editingText, isEditing]);
   const isUser = msg.role === 'User';
-  const isOrchestrator = isUser && msg.author_pseudo === 'Orchestrateur';
+  const isOrchestrator = isUser && msg.author_pseudo === 'Orchestrateur' && !fromPeer && !originUnknown;
   // Named targets win; otherwise the destination the server resolved for an
   // ordinary turn. Both are MessageTarget, so one renderer covers the two and
   // a CLI session reads as a CLI session in either case.
@@ -1254,7 +1254,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
               return (
                 <div className="disc-msg-orchestrator-content">
                   <ImportantMessageCard
-                    discussionId={discussionId}
+                    discussionId={cardsDiscussionId}
                     sourceMessageId={msg.id}
                     serverEventOnly
                   />
@@ -1265,7 +1265,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     <MentionDiscussionAgentContext.Provider value={defaultAgent}>
                       <MentionAwareMessageBody
                         content={cleaned}
-                        discussionId={discussionId}
+                        discussionId={cardsDiscussionId}
                         // A card finds its durable row by this message's id.
                         sourceMessageId={msg.id}
                         sourceMessageKind={msg.kind}
@@ -1274,8 +1274,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     </MentionDiscussionAgentContext.Provider>
                   )}
                   {/* KT-1683 — the execution's controls stay where its review is asked, folded or not. */}
-                  {discussionId && decisionExecution && (
-                    <ExecutionDecisionBar discussionId={discussionId} executionId={decisionExecution} />
+                  {cardsDiscussionId && decisionExecution && (
+                    <ExecutionDecisionBar discussionId={cardsDiscussionId} executionId={decisionExecution} />
                   )}
                 </div>
               );

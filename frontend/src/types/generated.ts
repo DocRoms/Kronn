@@ -3231,7 +3231,7 @@ export type Contact = { id: string, pseudo: string, avatar_email: string | null,
 /**
  * What happened to a contact, for `WsMessage::ContactChanged`.
  */
-export type ContactChange = "paired" | "needs_repair" | "repaired" | "restored";
+export type ContactChange = "paired" | "needs_repair" | "repaired" | "restored" | "deleted";
 
 /**
  * KT-2369 — how a contact's address is reached, for the interface.

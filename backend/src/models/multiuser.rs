@@ -504,6 +504,8 @@ pub enum ContactChange {
     /// The peer proved the pairing again after a refusal turned it to re-pair:
     /// accepted again (KT-2369).
     Restored,
+    /// This side deleted the contact: its sockets close at once (KT-2369).
+    Deleted,
 }
 
 impl WsMessage {

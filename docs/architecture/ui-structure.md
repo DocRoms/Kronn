@@ -290,7 +290,7 @@ channel and reply target. A collision emits `message_id_conflict` without
 accepting the changed submission. Send a new message with its own ID or use
 the revision flow to change an existing turn.
 [src: file: backend/src/api/discussions/crud.rs:733-742]
-[src: file: backend/src/db/discussions.rs:1534-1576#existing_user_turn]
+[src: file: backend/src/db/discussions.rs:1549-1591#existing_user_turn]
 [src: file: backend/src/api/discussions/messaging.rs:516-522#message_id_conflict]
 
 ## Project header
@@ -516,7 +516,7 @@ human user bubbles. Their card spans the full message column like a discussion
 note. The first meaningful line stays visible as a compact summary while the
 full operational payload is collapsed behind “Show details” by default; that
 toggle lives in the fixed card header so expanding it never moves the pointer
-target. `[src: file: backend/src/db/discussions.rs:3974-4050#tombstone_message]`
+target. `[src: file: backend/src/db/discussions.rs:3989-4065#tombstone_message]`
 `[src: file: frontend/src/components/MessageBubble.tsx:570-582#orchestratorPreview]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1073-1085#disc-msg-orchestrator-toggle]`
 

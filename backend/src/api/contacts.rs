@@ -745,13 +745,30 @@ pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<()>> {
+    let contact_id = id.clone();
     match state
         .db
-        .with_conn(move |conn| crate::db::contacts::delete_contact(conn, &id))
+        .with_conn(move |conn| {
+            let pseudo = crate::db::contacts::get_contact(conn, &id)?.map(|c| c.pseudo);
+            Ok(crate::db::contacts::delete_contact(conn, &id)?
+                .then_some(pseudo)
+                .flatten())
+        })
         .await
     {
-        Ok(true) => Json(ApiResponse::ok(())),
-        Ok(false) => Json(ApiResponse::err_coded(
+        Ok(Some(pseudo)) => {
+            // KT-2369 — its sockets close now, not at the next recheck: a
+            // message sent meanwhile would be lost with no refusal.
+            let _ = state
+                .ws_broadcast
+                .send(crate::models::WsMessage::ContactChanged {
+                    contact_id,
+                    pseudo,
+                    change: crate::models::ContactChange::Deleted,
+                });
+            Json(ApiResponse::ok(()))
+        }
+        Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::ContactNotFound,
             "Contact not found",
         )),

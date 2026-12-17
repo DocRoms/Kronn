@@ -38,9 +38,9 @@ response and completed checkpoint are written in the same database transaction;
 an interrupted/failed turn or rolled-back write leaves no completed proof.
 [src: file: backend/src/db/sql/173_acp_completed_turn_checkpoint.sql:1-9]
 [src: file: backend/src/db/acp_runtime_sessions.rs:110-195#begin_turn]
-[src: file: backend/src/db/discussions.rs:2172-2196#insert_native_agent_message_with_checkpoint]
-[src: file: backend/src/db/discussions.rs:2211-2219#checkpoint]
-[src: file: backend/src/db/discussions.rs:2466-2469#complete_turn]
+[src: file: backend/src/db/discussions.rs:2187-2211#insert_native_agent_message_with_checkpoint]
+[src: file: backend/src/db/discussions.rs:2226-2234#checkpoint]
+[src: file: backend/src/db/discussions.rs:2481-2484#complete_turn]
 
 Claude CLI-print retains its separate `claude_cli_print_v1` identity. Its init
 event and final response share the same per-turn store; ACP adapter identities

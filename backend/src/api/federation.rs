@@ -485,10 +485,24 @@ pub async fn respond_to_sync_request(state: &AppState, shared_id: &str, since_ti
         .into_iter()
         .filter(|m| m.timestamp.timestamp_millis() > since_timestamp)
     {
-        let message_id = m.id.clone();
-        let targets = state
+        let (message_id, did) = (m.id.clone(), disc_id.clone());
+        // KT-2369 — a message a contact delivered goes out under that contact's
+        // code, as when it was relayed live: the receiver names it from there.
+        let (targets, author_code) = state
             .db
-            .with_conn(move |conn| crate::db::discussions::list_message_targets(conn, &message_id))
+            .with_conn(move |conn| {
+                let targets = crate::db::discussions::list_message_targets(conn, &message_id)?;
+                let origin = crate::db::discussions::message_origin(conn, &did, &message_id)?;
+                let code = match origin.flatten() {
+                    Some(origin) if origin != crate::db::discussions::UNKNOWN_ORIGIN => Some(
+                        crate::db::contacts::get_contact(conn, &origin)?
+                            .map(|contact| contact.invite_code)
+                            .unwrap_or_default(),
+                    ),
+                    _ => None,
+                };
+                Ok((targets, code))
+            })
             .await
             .unwrap_or_default();
         let from_pseudo = m
@@ -501,7 +515,7 @@ pub async fn respond_to_sync_request(state: &AppState, shared_id: &str, since_ti
             message_id: m.id.clone(),
             from_pseudo,
             from_avatar_email,
-            from_invite_code: our_invite_code.clone(),
+            from_invite_code: author_code.unwrap_or_else(|| our_invite_code.clone()),
             content: m.content.clone(),
             timestamp: m.timestamp.timestamp_millis(),
             role: m.role.clone(),
