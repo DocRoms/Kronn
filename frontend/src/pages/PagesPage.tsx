@@ -249,7 +249,8 @@ export function PagesPage({
     selectedPageId ?? initialSelectedPageId ?? (isMobile ? null : initialPageNavigation.resourceId),
   );
   const isMobileRef = useRef(isMobile);
-  useEffect(() => { isMobileRef.current = isMobile; }, [isMobile]);
+  // Read by the list refresh, which a passive effect starts: set before any of them runs.
+  useLayoutEffect(() => { isMobileRef.current = isMobile; }, [isMobile]);
   const [detail, setDetail] = useState<LivePageDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:pages:sidebarCollapsed', isMobile, selectedId);

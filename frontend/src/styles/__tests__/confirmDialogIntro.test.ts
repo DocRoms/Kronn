@@ -10,15 +10,36 @@ import { cssRules, declarations } from '../themeAudit';
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const css = readFileSync(join(SRC, 'components', 'ui', 'ConfirmDialog.css'), 'utf8');
 
-function rule(selector: string): Map<string, string> | undefined {
-  const found = cssRules(css).find(r => r.selector.split(',').some(s => s.trim() === selector));
+const MESSAGE = '.ui-confirm-dialog > .ui-overlay-description:has(+ .ui-overlay-body:not(:empty))';
+const SHORT = '@media (max-height: 560px)';
+
+function rule(selector: string, source = css): Map<string, string> | undefined {
+  const found = cssRules(source).find(r => r.selector.split(',').some(s => s.trim() === selector));
   return found ? new Map(declarations(found.body)) : undefined;
 }
 
+/** The CSS inside one at-rule block, so its rules are read apart from the top level's. */
+function block(query: string): string {
+  const open = css.indexOf('{', css.indexOf(query));
+  let depth = 1;
+  let end = open + 1;
+  for (; depth > 0 && end < css.length; end += 1) {
+    if (css[end] === '{') depth += 1;
+    else if (css[end] === '}') depth -= 1;
+  }
+  return css.slice(open + 1, end - 1);
+}
+
 describe('ConfirmDialog message above a body', () => {
-  it('does not shrink, so it never scrolls on its own above the body', () => {
-    const message = rule('.ui-confirm-dialog > .ui-overlay-description:has(+ .ui-overlay-body:not(:empty))');
-    expect(message?.get('flex-shrink')).toBe('0');
+  it('does not shrink, so it never scrolls on its own above the body, up to half the screen', () => {
+    const message = rule(MESSAGE);
+    expect(message?.get('flex')).toBe('0 0 auto');
+    expect(message?.get('max-height')).toBe('50dvh');
+  });
+
+  it('takes less of a short window, so the body under it keeps room', () => {
+    expect(css).toContain(SHORT);
+    expect(rule(MESSAGE, block(SHORT))?.get('max-height')).toBe('30dvh');
   });
 
   it('leaves the scrolling to the body, sized from its content', () => {

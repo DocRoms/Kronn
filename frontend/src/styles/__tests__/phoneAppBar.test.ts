@@ -188,10 +188,15 @@ describe('a project on a phone held upright, its list closed', () => {
   // KT-2321 — the card took the whole detail under the opener, so the detail
   // scrolled by the opener's height and the sticky opener covered the header.
   it('stacks the opener above a card that fills the rest, so nothing scrolls under the opener', () => {
-    expect(rule(`${mobile} > .collection-shell-detail`).get('flex-direction')).toBe('column');
-    expect(rule(`${mobile} .collection-shell-open`).get('flex')).toBe('0 0 auto');
-    const card = rule(`${mobile} .collection-shell-open + .project-detail-card`);
+    const detail = `${mobile} > .collection-shell-detail`;
+    expect(rule(detail).get('display')).toBe('flex');
+    expect(rule(detail).get('flex-direction')).toBe('column');
+    const opener = rule(`${detail} > .collection-shell-open`);
+    expect(opener.get('flex')).toBe('0 0 auto');
+    expect(opener.get('align-self')).toBe('flex-start');
+    const card = rule(`${detail} > .collection-shell-open + .project-detail-card`);
     expect(card.get('flex')).toBe('1 1 0');
+    expect(card.get('height')).toBe('auto');
     expect(card.get('min-height')).toBe('0');
   });
 });

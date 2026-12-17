@@ -3675,12 +3675,12 @@ button.dash-badge-tech-debt {
     flex-direction: column;
   }
 
-  .project-shell .collection-shell[data-mobile="true"] .collection-shell-open {
+  .project-shell .collection-shell[data-mobile="true"] > .collection-shell-detail > .collection-shell-open {
     flex: 0 0 auto;
     align-self: flex-start;
   }
 
-  .project-shell .collection-shell[data-mobile="true"] .collection-shell-open + .project-detail-card {
+  .project-shell .collection-shell[data-mobile="true"] > .collection-shell-detail > .collection-shell-open + .project-detail-card {
     flex: 1 1 0;
     height: auto;
     min-height: 0;

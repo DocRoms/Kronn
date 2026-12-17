@@ -15,12 +15,19 @@
    message keeps its height and only the body scrolls: two scrollers stacked
    clipped the message's last line. A message past half the screen scrolls. */
 .ui-confirm-dialog > .ui-overlay-description:has(+ .ui-overlay-body:not(:empty)) {
-  flex-shrink: 0;
+  flex: 0 0 auto;
   max-height: 50dvh;
 }
 
 .ui-confirm-dialog > .ui-overlay-description + .ui-overlay-body:not(:empty) {
   flex: 1 1 auto;
+}
+
+/* A short window (a phone held sideways) keeps room for the body too. */
+@media (max-height: 560px) {
+  .ui-confirm-dialog > .ui-overlay-description:has(+ .ui-overlay-body:not(:empty)) {
+    max-height: 30dvh;
+  }
 }
 
 .ui-confirm-dialog > .ui-overlay-footer {
