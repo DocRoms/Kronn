@@ -270,7 +270,9 @@ interface's language and says what to do: "refused: « `<path>` » lies inside �
 which this launch may write, where a rename would carry it away from its rule. Move
 « `<path>` » out of « `<root>` », or raise this launch to Full access"; a project the launch
 was not given is never named ("a project registered in Kronn that this launch was not given
-lies inside « `<root>` »…"). The consequence: a repository, a lane or a project opened
+lies inside « `<root>` »…"). It settles the turn at once: never deferred, nor retried
+through `npx`, which would meet it again
+(`a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx`). The consequence: a repository, a lane or a project opened
 under `$TMPDIR` (on macOS, inside `/private/var/folders`) or two folders down in `/tmp`
 no longer starts Codex below Accès complet, and a project merely registered there refuses
 every confined Codex launch of the instance until it is moved or removed from Kronn; a demo

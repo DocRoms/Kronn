@@ -670,7 +670,7 @@ impl AcpTransport for CodexAcpAdapter {
                 None => Ok(self.launch.codex_registered_hidden.clone()),
             },
         )
-        .map_err(AcpError::Transport)?;
+        .map_err(|failure| AcpError::Transport(failure.message))?;
         let mut stdin = child
             .stdin
             .take()

@@ -4620,21 +4620,6 @@ pub fn codex_registered_hiding(
     })
 }
 
-/// KT-2261 — a spawn refused because the registered projects cannot be hidden
-/// from a confined Codex launch: [`vault_guard::registered_hidden_for`] returns
-/// exactly the reason [`codex_registered_hiding`] gave.
-///
-/// [`vault_guard::registered_hidden_for`]: crate::core::vault_guard::registered_hidden_for
-pub fn is_codex_registered_refusal(
-    codex_registered: &Result<crate::core::vault_guard::OutsideRoom, String>,
-    spawn_error: &str,
-) -> bool {
-    codex_registered
-        .as_ref()
-        .err()
-        .is_some_and(|refusal| refusal == spawn_error)
-}
-
 /// Start an agent process with full configuration.
 pub async fn start_agent_with_config(config: AgentStartConfig<'_>) -> Result<AgentProcess, String> {
     start_agent_classified(config)
@@ -5720,10 +5705,8 @@ pub async fn start_agent_classified(
     ) {
         Ok(c) => c,
         // KT-2261 — npx and every later try meet the same refusal.
-        Err(e) if is_codex_registered_refusal(&codex_registered, &e) => {
-            return Err(StartFailure::refused(e));
-        }
-        Err(e) => {
+        Err(failure) if failure.kind == StartFailureKind::Refused => return Err(failure),
+        Err(StartFailure { message: e, .. }) => {
             tracing::info!("Direct binary '{}' failed ({}), trying npx...", binary, e);
             if let Some(pkg) = npx_pkg {
                 let runtime = super::probe_npx_runtime(pkg, false, &work_dir).await;
@@ -5760,13 +5743,13 @@ pub async fn start_agent_classified(
                     codex_room.as_ref(),
                     &codex_registered,
                 )
-                .map_err(|error| {
-                    if is_codex_registered_refusal(&codex_registered, &error) {
-                        StartFailure::refused(error)
-                    } else {
-                        format!("Direct CLI launch failed: {e}; npx fallback failed: {error}")
-                            .into()
-                    }
+                .map_err(|error| match error.kind {
+                    StartFailureKind::Refused => error,
+                    StartFailureKind::Unavailable => format!(
+                        "Direct CLI launch failed: {e}; npx fallback failed: {}",
+                        error.message
+                    )
+                    .into(),
                 })?
             } else {
                 return Err(e.into());
@@ -16170,6 +16153,7 @@ pub fn try_spawn(
         None,
         &Ok(Default::default()),
     )
+    .map_err(|failure| failure.message)
 }
 
 /// Tests: the run artifacts grant each spawn was handed, by program.
@@ -16238,7 +16222,7 @@ pub fn try_spawn_granted(
     run_artifacts: &[PathBuf],
     codex_room: Option<&crate::core::vault_guard::CodexRoomLaunch>,
     codex_registered: &Result<crate::core::vault_guard::OutsideRoom, String>,
-) -> Result<tokio::process::Child, String> {
+) -> Result<tokio::process::Child, StartFailure> {
     #[cfg(any(test, feature = "test-support"))]
     {
         spawn_grants::record(binary, run_artifacts);
@@ -16345,21 +16329,24 @@ pub fn try_spawn_granted(
             codex_room.is_some(),
             confinement.is_some(),
             codex_registered,
-        )?;
+        )
+        .map_err(StartFailure::refused)?;
         (
             roots.registered_hidden,
             roots.write_closed,
             roots.shown_closed,
         ) = (outside.hidden, outside.write_closed, outside.shown);
         // KT-2273 — refused where the sandbox text is written: a path that is
-        // not UTF-8 would be confined at another path.
+        // not UTF-8 would be confined at another path. Every sandbox refusal is
+        // settled by the launch's inputs: npx or a later try meets it again.
         let (program, wrapped_args, outcome) = crate::core::vault_guard::wrap_launch(
             confinement.as_ref(),
             sandbox,
             &roots,
             final_cmd,
             final_args,
-        )?;
+        )
+        .map_err(StartFailure::refused)?;
         match outcome {
             crate::core::vault_guard::Confined::Unchanged(why) => {
                 tracing::debug!("Kronn vault not sandboxed for this launch: {why}");
@@ -16623,7 +16610,8 @@ pub fn try_spawn_granted(
             "{cmd_name} cannot start: {offender} contains a NUL byte, which the operating system \
              refuses in a command line. This never resolves on its own — the value must be fixed \
              at its source. No argument or environment content was logged."
-        ));
+        )
+        .into());
     }
 
     let mut child = cmd.spawn().map_err(|error| {

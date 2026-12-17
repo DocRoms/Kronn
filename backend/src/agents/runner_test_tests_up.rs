@@ -20905,31 +20905,82 @@ fn an_unknown_registered_list_refuses_a_confined_codex_launch_on_linux() {
     assert!(codex_registered_hiding(false, work.path(), &[], &unknown).is_err());
 }
 
-// KT-2261 — the spawn's refusal is the launch site's reason, word for word: the
-// direct route knows it as a refusal by it, settles it at once, and does not
-// retry it through npx (on Linux it was retried 10 times, ~16 min).
+// KT-2261, KT-2451 — a sandbox refusal at the spawn is settled at once on the
+// direct route. It used to fall back to npx, meet the same refusal and be
+// deferred and retried ten times, its text doubled. Both cases: a read-only
+// work folder two folders inside the temp dir, and a registered list unread.
+#[cfg(unix)] // sh scripts put on PATH, made runnable with chmod mode bits
 #[test]
-fn a_registered_list_refusal_at_the_spawn_is_typed_as_a_refusal() {
-    use crate::agents::runner::{
-        codex_registered_hiding, is_codex_registered_refusal, RegisteredProjects,
-    };
-    use crate::core::vault_guard::{registered_hidden_for, CodexMode, LaunchSandbox};
-    let work = tempfile::tempdir().unwrap();
-    let unknown = RegisteredProjects::Unknown("database locked".into());
-    let registered = codex_registered_hiding(true, work.path(), &[], &unknown);
-    let codex = LaunchSandbox::Codex(CodexMode::ReadOnly);
-    let refusal = registered_hidden_for(codex, false, true, &registered).unwrap_err();
-
-    assert!(is_codex_registered_refusal(&registered, &refusal));
-    // Any other spawn failure keeps its retryable kind.
-    assert!(!is_codex_registered_refusal(
-        &registered,
-        "Binary 'codex' not found"
-    ));
-    assert!(!is_codex_registered_refusal(
-        &Ok(Default::default()),
-        &refusal
-    ));
+fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx",
+        || async {
+            use crate::agents::runner::RegisteredProjects;
+            use crate::core::vault_guard::{
+                launch_confinement_for, set_test_wrap, CodexMode, LaunchSandbox,
+            };
+            use std::os::unix::fs::PermissionsExt;
+            let root = tempfile::tempdir().unwrap();
+            let (bin, work) = (root.path().join("bin"), root.path().join("work"));
+            for dir in [&bin, &work] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            let calls = root.path().join("npx-calls");
+            let npx = format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\necho 0.1\n",
+                calls.display()
+            );
+            for (name, body) in [("codex", "#!/bin/sh\nexit 1\n".to_string()), ("npx", npx)] {
+                std::fs::write(bin.join(name), body).unwrap();
+                let mode = std::fs::Permissions::from_mode(0o755);
+                std::fs::set_permissions(bin.join(name), mode).unwrap();
+            }
+            // Alone in its process: PATH and the route are process-wide.
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let paths = std::iter::once(bin).chain(std::env::split_paths(&path));
+            std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+            std::env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
+            set_test_wrap(true);
+            let family =
+                crate::core::child_env::AgentFamily::from_launch("codex", None, "OPENAI_API_KEY");
+            let codex = LaunchSandbox::Codex(CodexMode::ReadOnly);
+            if launch_confinement_for(family, codex, false).is_none() {
+                return eprintln!("no sandbox on this host: the refusal is not reached");
+            }
+            let tokens = crate::models::setup::TokensConfig {
+                anthropic: None,
+                openai: None,
+                google: None,
+                keys: Vec::new(),
+                disabled_overrides: Vec::new(),
+            };
+            for registered in [
+                RegisteredProjects::Known(Vec::new()),
+                RegisteredProjects::Unknown("database locked".into()),
+            ] {
+                let work = work.to_str().unwrap();
+                let failure = match start_agent_classified(AgentStartConfig {
+                    mcp_context_override: Some(""),
+                    ..AgentStartConfig::new(&AgentType::Codex, work, "p", &tokens, registered)
+                })
+                .await
+                {
+                    Ok(_) => panic!("a confined Codex launch must not start here"),
+                    Err(failure) => failure,
+                };
+                assert_eq!(
+                    failure.kind,
+                    StartFailureKind::Refused,
+                    "{}",
+                    failure.message
+                );
+                assert!(!failure.message.contains("npx"), "{}", failure.message);
+            }
+            set_test_wrap(false);
+            assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
+        },
+    );
 }
 
 // KT-2103 (F8) — the spawn applies it: a confined Codex launch handed a list
@@ -20979,7 +21030,10 @@ fn the_spawn_refuses_a_confined_codex_launch_whose_registered_list_is_unknown() 
                 &Err("refused: database locked".to_string()),
             );
             set_test_wrap(false);
-            let error = spawned.err().unwrap_or_default();
+            let error = spawned
+                .err()
+                .map(|failure| failure.message)
+                .unwrap_or_default();
             if confined {
                 assert!(error.contains("database locked"), "{error}");
             } else {
@@ -21050,7 +21104,10 @@ fn the_spawn_refuses_a_confined_codex_launch_hiding_a_path_that_is_not_utf8() {
                 }),
             );
             set_test_wrap(false);
-            let error = spawned.err().unwrap_or_default();
+            let error = spawned
+                .err()
+                .map(|failure| failure.message)
+                .unwrap_or_default();
             if confined {
                 assert!(
                     error.contains("Donn\\xe9es has a name that is not UTF-8"),
