@@ -11,6 +11,18 @@
   color: var(--kr-text-primary);
 }
 
+/* KT-2314 — with a body under it (a list of effects, a code field), the
+   message keeps its height and only the body scrolls: two scrollers stacked
+   clipped the message's last line. A message past half the screen scrolls. */
+.ui-confirm-dialog > .ui-overlay-description:has(+ .ui-overlay-body:not(:empty)) {
+  flex-shrink: 0;
+  max-height: 50dvh;
+}
+
+.ui-confirm-dialog > .ui-overlay-description + .ui-overlay-body:not(:empty) {
+  flex: 1 1 auto;
+}
+
 .ui-confirm-dialog > .ui-overlay-footer {
   border-top: 0;
 }
