@@ -130,7 +130,7 @@ that lists no models keeps its own default: there is nothing to match. A
 session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
-[src: file: backend/src/agents/runner.rs:6754-6808#offers_model_catalogue]
+[src: file: backend/src/agents/runner.rs:6737-6791#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2037-2046#offers_model_catalogue]
 [src: file: backend/src/acp.rs:2044-2075#select_model]
 
@@ -221,10 +221,10 @@ is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
 [src: file: backend/src/agents/runner.rs:15303-15343#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:15426-15457#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15409-15440#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:630-675#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:6045-6073#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:6028-6056#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is

@@ -49,12 +49,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5367-5368#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6217-6220#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5529-5531#launch_policy]
+[src: file: backend/src/agents/runner.rs:5352-5353#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6200-6203#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5514-5516#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3757-3767#apply]
-[src: file: backend/src/agents/runner.rs:16257-16266#sandbox_required]
-[src: file: backend/src/agents/runner.rs:16528-16532#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:16241-16250#sandbox_required]
+[src: file: backend/src/agents/runner.rs:16515-16519#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:573-593#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -62,8 +62,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:16081-16100#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:16270-16282#is_codex]
+[src: file: backend/src/agents/runner.rs:16064-16083#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:16254-16266#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
