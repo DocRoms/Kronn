@@ -5,8 +5,10 @@
 //! travels percent-encoded in `filename*` (RFC 6266, RFC 5987), with an ASCII
 //! `filename` for a reader that ignores it.
 
-/// `attachment; filename="<ascii>"; filename*=UTF-8''<percent-encoded>`.
+/// `attachment; filename="<ascii>"; filename*=UTF-8''<percent-encoded>`, of
+/// `filename` as one plain name ([`plain_name`]).
 pub fn attachment(filename: &str) -> String {
+    let filename = plain_name(filename);
     let fallback: String = filename
         .chars()
         .map(|c| {
@@ -18,7 +20,7 @@ pub fn attachment(filename: &str) -> String {
         })
         .collect();
     let mut encoded = String::with_capacity(filename.len());
-    for byte in filename.bytes().filter(|byte| !byte.is_ascii_control()) {
+    for byte in filename.bytes() {
         // attr-char of RFC 5987: kept as is, every other byte percent-encoded.
         if byte.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&byte) {
             encoded.push(byte as char);
@@ -27,6 +29,26 @@ pub fn attachment(filename: &str) -> String {
         }
     }
     format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
+/// `filename` as the name of one file in the download folder: a path
+/// separator becomes `-`, a control character goes, a run of dots is one dot
+/// (`..` names the parent), and leading or trailing dots and spaces go (a
+/// hidden file). Nothing left: `export`.
+fn plain_name(filename: &str) -> String {
+    let mut name = String::with_capacity(filename.len());
+    for c in filename.chars().filter(|c| !c.is_control()) {
+        let c = if matches!(c, '/' | '\\') { '-' } else { c };
+        if !(c == '.' && name.ends_with('.')) {
+            name.push(c);
+        }
+    }
+    let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if name.is_empty() {
+        "export".to_owned()
+    } else {
+        name.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -51,7 +73,7 @@ mod tests {
         let value = attachment("a\"; filename=b\r\n.json");
         assert!(value.is_ascii() && !value.contains('\r') && !value.contains('\n'));
         assert!(
-            value.starts_with("attachment; filename=\"a---filename-b--.json\"; "),
+            value.starts_with("attachment; filename=\"a---filename-b.json\"; "),
             "{value}"
         );
         assert!(
@@ -62,5 +84,47 @@ mod tests {
             attachment("日報.json"),
             "attachment; filename=\"--.json\"; filename*=UTF-8''%E6%97%A5%E5%A0%B1.json"
         );
+    }
+
+    #[test]
+    fn a_name_cannot_climb_out_of_the_download_folder_nor_hide() {
+        for (name, plain) in [
+            ("../../.bashrc", "-.-.bashrc"),
+            ("..\\..\\Startup\\run.json", "-.-Startup-run.json"),
+            ("a/b\\c.json", "a-b-c.json"),
+            ("..json", "json"),
+            ("Notes...kronn-qp.json", "Notes.kronn-qp.json"),
+            (" .hidden.json. ", "hidden.json"),
+            ("...", "export"),
+            ("%2F..%5C.json", "%2F.%5C.json"),
+        ] {
+            let value = attachment(name);
+            let encoded = value.split("filename*=UTF-8''").nth(1).unwrap();
+            let decoded = percent_decoded(encoded);
+            assert_eq!(decoded, plain, "{name}");
+            for read in [decoded.as_str(), value.split('"').nth(1).unwrap()] {
+                assert!(
+                    !read.contains(['/', '\\']) && !read.contains("..") && !read.starts_with('.'),
+                    "{name}: {read}"
+                );
+            }
+        }
+    }
+
+    /// What a browser reads of a `filename*` value.
+    fn percent_decoded(value: &str) -> String {
+        let mut bytes = Vec::new();
+        let mut rest = value.as_bytes();
+        while let Some((&byte, tail)) = rest.split_first() {
+            if byte == b'%' {
+                let hex = std::str::from_utf8(&tail[..2]).unwrap();
+                bytes.push(u8::from_str_radix(hex, 16).unwrap());
+                rest = &tail[2..];
+            } else {
+                bytes.push(byte);
+                rest = tail;
+            }
+        }
+        String::from_utf8(bytes).unwrap()
     }
 }

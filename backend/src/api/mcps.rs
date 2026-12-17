@@ -6270,7 +6270,7 @@ pub async fn export_custom_plugin_file(
             ),
             (
                 header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{}\"", filename),
+                crate::api::attachment::attachment(&filename),
             ),
         ],
         json,

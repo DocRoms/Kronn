@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { dispositionFilename, triggerDownload } from '../downloadBlob';
+import { dispositionFilename, plainFilename, triggerDownload } from '../downloadBlob';
 
 // Tiny helper — the contract of `triggerDownload` is "render an invisible
 // `<a download>` and click it, then revoke the blob URL on the next tick".
@@ -81,5 +81,53 @@ describe('dispositionFilename', () => {
     expect(dispositionFilename("attachment; filename=\"plain.json\"; filename*=UTF-8''%E0%A4", 'x.json')).toBe('plain.json');
     expect(dispositionFilename(null, 'x.json')).toBe('x.json');
     expect(dispositionFilename('attachment', 'x.json')).toBe('x.json');
+  });
+
+  // KT-2329 — a name is one file of the download folder: no separator, no
+  // `..`, no hidden file, however it is encoded.
+  it('cannot climb out of the download folder nor hide the file', () => {
+    expect(dispositionFilename("attachment; filename*=UTF-8''..%2F..%2F.bashrc", 'x.json')).toBe('-.-.bashrc');
+    expect(dispositionFilename("attachment; filename*=UTF-8''..%5C..%5CStartup%5Crun.json", 'x.json')).toBe('-.-Startup-run.json');
+    expect(dispositionFilename("attachment; filename*=UTF-8''%2E%2E%2Fx.json", 'x.json')).toBe('-x.json');
+    expect(dispositionFilename("attachment; filename*=UTF-8''%2E%2E", 'x.json')).toBe('x.json');
+    expect(dispositionFilename('attachment; filename="../../.hidden.json"', 'x.json')).toBe('-.-.hidden.json');
+    expect(dispositionFilename('attachment; filename=".."', 'x.json')).toBe('x.json');
+    expect(dispositionFilename("attachment; filename*=UTF-8''a%0D%0Ab%00.json", 'x.json')).toBe('ab.json');
+  });
+});
+
+describe('plainFilename', () => {
+  it('reads a name as the server writes it (api/attachment.rs)', () => {
+    for (const [name, plain] of [
+      ['../../.bashrc', '-.-.bashrc'],
+      ['..\\..\\Startup\\run.json', '-.-Startup-run.json'],
+      ['a/b\\c.json', 'a-b-c.json'],
+      ['..json', 'json'],
+      ['Notes...kronn-qp.json', 'Notes.kronn-qp.json'],
+      [' .hidden.json. ', 'hidden.json'],
+      ['Prévenir-Grace.kronn-workflow.json', 'Prévenir-Grace.kronn-workflow.json'],
+    ]) {
+      expect(plainFilename(name, 'export')).toBe(plain);
+    }
+    expect(plainFilename('...', 'export')).toBe('export');
+  });
+
+  it('names the downloaded file plainly whatever its caller gives', () => {
+    const anchors: HTMLAnchorElement[] = [];
+    const spy = vi.spyOn(document, 'createElement').mockImplementation(tag => {
+      const el = Document.prototype.createElement.call(document, tag);
+      if (tag === 'a') { (el as HTMLAnchorElement).click = vi.fn(); anchors.push(el as HTMLAnchorElement); }
+      return el;
+    });
+    const create = URL.createObjectURL;
+    URL.createObjectURL = (() => 'blob:fake') as typeof URL.createObjectURL;
+    try {
+      triggerDownload('../.ssh/config', new Blob(['x']));
+      triggerDownload('..', new Blob(['x']));
+    } finally {
+      URL.createObjectURL = create;
+      spy.mockRestore();
+    }
+    expect(anchors.map(anchor => anchor.download)).toEqual(['-.ssh-config', 'download']);
   });
 });

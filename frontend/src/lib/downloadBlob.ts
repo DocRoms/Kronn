@@ -10,7 +10,7 @@ export function triggerDownload(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = plainFilename(filename, 'download');
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -27,11 +27,24 @@ export function dispositionFilename(disposition: string | null | undefined, fall
   const extended = header.match(/filename\*\s*=\s*UTF-8''([^;\s]+)/i);
   if (extended) {
     try {
-      const name = decodeURIComponent(extended[1]);
+      const name = plainFilename(decodeURIComponent(extended[1]), '');
       if (name) return name;
     } catch {
       // A malformed escape: the plain name below.
     }
   }
-  return header.match(/filename="([^"]+)"/)?.[1] || fallback;
+  return plainFilename(header.match(/filename="([^"]+)"/)?.[1] ?? '', fallback);
+}
+
+/** KT-2329 — `name` as one file of the download folder, as the server writes it
+ *  (api/attachment.rs): a separator becomes `-`, a control character goes, a
+ *  run of dots is one dot (`..` names the parent), leading or trailing dots
+ *  and spaces go (a hidden file). Nothing left: `fallback`. */
+export function plainFilename(name: string, fallback: string): string {
+  const plain = name
+    .replace(/\p{Cc}/gu, '')
+    .replace(/[/\\]/g, '-')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[\s.]+|[\s.]+$/g, '');
+  return plain || fallback;
 }

@@ -347,7 +347,7 @@ pub async fn download_file(
             (header::CONTENT_TYPE, mime.to_string()),
             (
                 header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{filename}\""),
+                crate::api::attachment::attachment(&filename),
             ),
         ],
         bytes,
