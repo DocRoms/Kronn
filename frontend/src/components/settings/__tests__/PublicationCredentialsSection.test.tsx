@@ -21,6 +21,8 @@ vi.mock('../../../lib/api', () => ({
 }));
 
 import { PublicationCredentialsSection } from '../PublicationCredentialsSection';
+import { StrongConfirmDeclined } from '../../../lib/strongConfirm';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 
 const ADMIN = 'kr-admin-operator';
 const toast = vi.fn();
@@ -289,6 +291,52 @@ describe('PublicationCredentialsSection', () => {
 
     // A path, and never a secret: the plaintext travels over no wire at all.
     expect(screen.getByText('/data/kronn/human-admin-secret')).toBeInTheDocument();
+  });
+
+  it('closing the code dialog changes nothing and reports nothing, on each protected action (KT-2332)', async () => {
+    const declined = () => new StrongConfirmDeclined(
+      new ApiRequestError('code required', 'strong_confirmation_required'),
+    );
+    const settled = () => waitFor(() => expect(screen.getByLabelText('settings.credentials.rotate|Laptop')).toBeEnabled());
+    const user = userEvent.setup();
+    list.mockResolvedValue([credential({ label: 'Laptop' })]);
+    mount();
+    await unlock(user);
+    await screen.findByRole('table');
+    // A secret on screen, so a declined rotation can be seen to keep it.
+    const secret = 'kr-human-still-current';
+    enrol.mockResolvedValueOnce({ credential: credential({ id: 'c-2', label: 'Phone' }), secret });
+    await user.type(screen.getByLabelText('settings.credentials.newLabel'), 'Phone');
+    await user.click(screen.getByRole('button', { name: 'settings.credentials.enrol' }));
+    expect(await screen.findByText(secret)).toBeInTheDocument();
+    toast.mockReset();
+
+    enrol.mockRejectedValueOnce(declined());
+    await user.type(screen.getByLabelText('settings.credentials.newLabel'), 'Tablet');
+    await user.click(screen.getByRole('button', { name: 'settings.credentials.enrol' }));
+    await waitFor(() => expect(enrol).toHaveBeenCalledTimes(2));
+    await settled();
+
+    rotate.mockRejectedValueOnce(declined());
+    await user.click(screen.getByLabelText('settings.credentials.rotate|Laptop'));
+    await waitFor(() => expect(rotate).toHaveBeenCalledTimes(1));
+    await settled();
+
+    vi.stubGlobal('prompt', vi.fn(() => 'lost'));
+    revoke.mockRejectedValueOnce(declined());
+    await user.click(screen.getByLabelText('settings.credentials.revoke|Laptop'));
+    await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+    await settled();
+
+    rotateAdmin.mockRejectedValueOnce(declined());
+    await user.click(screen.getByRole('button', { name: /settings.credentials.rotateAdmin/ }));
+    await acceptConfirm();
+    await waitFor(() => expect(rotateAdmin).toHaveBeenCalledTimes(1));
+    await settled();
+
+    expect(toast).not.toHaveBeenCalled();
+    expect(screen.getByText(secret)).toBeInTheDocument();
+    expect(screen.getByRole('table')).toBeInTheDocument();
   });
 
   it('leaves the operator where they were when the rotation is refused', async () => {

@@ -125,6 +125,8 @@ export function QuickExecActivationCard({ card }: CardProps) {
       await activate(exec);
       setPhase('activated');
     } catch (cause) {
+      // KT-2332: a closed code dialog activates nothing and reports nothing.
+      if (isStrongDeclined(cause)) return;
       setError(cause instanceof Error ? cause.message : String(cause));
       setVersion(value => value + 1);
     } finally {

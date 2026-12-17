@@ -3,6 +3,7 @@ import { KeyRound, RefreshCw, ShieldAlert } from 'lucide-react';
 import { projects as projectsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 import type { ProjectGithubConnection } from '../../types/generated';
 import {
   dismissGithubNotice,
@@ -219,12 +220,14 @@ export function ProjectGithubRow({ projectId, enabled }: { projectId: string; en
 
   const run = useCallback(async (action: () => Promise<ProjectGithubConnection>) => {
     setBusy(true);
+    // An earlier refusal is not the answer to this try.
+    setError(null);
     try {
       setConnection(await action());
-      setError(null);
       return true;
     } catch (err) {
-      setError(String(err instanceof Error ? err.message : err));
+      // KT-2332: a closed code dialog changes nothing and reports nothing.
+      if (!isStrongDeclined(err)) setError(String(err instanceof Error ? err.message : err));
       return false;
     } finally {
       setBusy(false);

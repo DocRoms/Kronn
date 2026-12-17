@@ -18,6 +18,8 @@ vi.mock('../../../lib/api', () => buildApiMock({
 }));
 
 import { GithubConnectDialog, GithubConnectionChip, ProjectGithubRow } from '../ProjectGithubRow';
+import { StrongConfirmDeclined } from '../../../lib/strongConfirm';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { GITHUB_NOTICE_DISMISSED_KEY, githubScopeSummary } from '../githubConnection';
 
 const scope = (over: Partial<GithubScope> = {}): GithubScope => ({
@@ -107,6 +109,29 @@ describe('ProjectGithubRow', () => {
     fireEvent.click(use);
     expect(await screen.findByRole('alert')).toHaveTextContent('never has');
     expect(setMock).toHaveBeenCalledWith('p1', { mode: 'stored_token', token: 'github_pat_é' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('closing the code dialog connects nothing and shows no error, not even an earlier one (KT-2332)', async () => {
+    getMock.mockResolvedValueOnce(connection({ machine_token_available: false, state: 'not_connected' }));
+    refreshMock.mockResolvedValueOnce(connection({ machine_token_available: false, state: 'not_connected' }));
+    setMock
+      .mockRejectedValueOnce(new Error('The GitHub token contains characters a GitHub token never has'))
+      .mockRejectedValueOnce(new StrongConfirmDeclined(
+        new ApiRequestError('code required', 'strong_confirmation_required'),
+      ));
+    render(<ProjectGithubRow projectId="p1" enabled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'github.connect' }));
+    await screen.findByText('github.dialog.noMachineToken');
+    fireEvent.change(screen.getByLabelText('github.dialog.tokenLabel'), { target: { value: 'github_pat_é' } });
+    fireEvent.click(screen.getByRole('button', { name: 'github.dialog.useToken' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('never has');
+    // The second try is declined: the first refusal does not stay as its answer.
+    fireEvent.change(screen.getByLabelText('github.dialog.tokenLabel'), { target: { value: 'github_pat_x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'github.dialog.useToken' }));
+    await waitFor(() => expect(setMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'github.dialog.useToken' })).toBeEnabled());
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 

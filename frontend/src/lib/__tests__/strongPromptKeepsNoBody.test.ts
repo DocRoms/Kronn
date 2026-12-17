@@ -78,10 +78,15 @@ describe('a download whose code dialog is closed', () => {
 
 // KT-2332 — a screen that shows a declined call anyway shows no server English.
 describe('a declined call worded anyway', () => {
-  it('reads in the interface language, never the refusal the server sent', async () => {
+  it.each([
+    ['en', 'Cancelled: nothing was changed.'],
+    ['fr', "Action annulée : rien n'a été modifié."],
+    ['es', 'Acción cancelada: no se ha cambiado nada.'],
+    ['zh', '已取消：未做任何更改。'],
+  ] as const)('reads in the interface language (%s), never the refusal the server sent', async (locale, text) => {
     const before = getUILocale();
-    await loadLocale('en');
-    setUILocale('en');
+    await loadLocale(locale);
+    setUILocale(locale);
     try {
       vi.stubGlobal('fetch', vi.fn(async () => asked()));
       const pending = config.setRecovery('a passphrase long enough');
@@ -90,9 +95,9 @@ describe('a declined call worded anyway', () => {
       const declined = await pending.catch((error: unknown) => error);
 
       expect(isStrongDeclined(declined)).toBe(true);
-      expect((declined as Error).message).toBe('Cancelled: nothing was changed.');
-      expect(userError(declined)).toBe('Cancelled: nothing was changed.');
-      expect(localizedRefusal(declined, key => key)).toBe('Cancelled: nothing was changed.');
+      expect((declined as Error).message).toBe(text);
+      expect(userError(declined)).toBe(text);
+      expect(localizedRefusal(declined, key => key)).toBe(text);
       expect((declined as StrongConfirmDeclined).code).toBe('strong_confirmation_required');
     } finally {
       setUILocale(before);

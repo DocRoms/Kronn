@@ -240,6 +240,7 @@ import { dictionaries } from '../../lib/i18n/testing';
 import type { AgentsConfig, AgentDetection, RtkVersionInfo } from '../../types/generated';
 import type { ToastFn } from '../../hooks/useToast';
 import { ApiRequestError } from '../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
 
 const noop = () => {};
 const toastFn: ToastFn = vi.fn();
@@ -976,14 +977,27 @@ describe('SettingsPage — security and system', () => {
   it('says nothing when the owner closes the authenticator dialog on the token', async () => {
     exposeWithToken();
     vi.mocked(toastFn).mockClear();
-    vi.mocked(configApi.regenerateAuthToken).mockRejectedValueOnce(
+    vi.mocked(configApi.regenerateAuthToken).mockRejectedValueOnce(new StrongConfirmDeclined(
       new ApiRequestError('needs a code', 'strong_confirmation_required'),
-    );
+    ));
     await wrap(<SettingsPage {...defaultProps} subPage="security" />);
     await act(async () => { fireEvent.click(await screen.findByTestId('settings-auth-replace')); });
     await acceptConfirm();
     await waitFor(() => expect(configApi.regenerateAuthToken).toHaveBeenCalled());
     expect(toastFn).not.toHaveBeenCalledWith(expect.anything(), 'error');
+  });
+
+  it('says the token was not replaced when every code try was refused (KT-2332)', async () => {
+    exposeWithToken();
+    vi.mocked(toastFn).mockClear();
+    // Out of tries, the server's own refusal comes back: it is a failure, not a choice.
+    vi.mocked(configApi.regenerateAuthToken).mockRejectedValueOnce(
+      new ApiRequestError('invalid code', 'strong_confirmation_required'),
+    );
+    await wrap(<SettingsPage {...defaultProps} subPage="security" />);
+    await act(async () => { fireEvent.click(await screen.findByTestId('settings-auth-replace')); });
+    await acceptConfirm();
+    await waitFor(() => expect(toastFn).toHaveBeenCalledWith(expect.any(String), 'error'));
   });
 
   it('replaces a token in force only after the confirmation', async () => {

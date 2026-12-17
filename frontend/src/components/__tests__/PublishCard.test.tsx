@@ -18,6 +18,8 @@ vi.mock('../../lib/I18nContext', () => ({
 }));
 
 import { PublishCard } from '../PublishCard';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
+import { ApiRequestError } from '../../lib/apiRequestError';
 
 const repository = (project_id: string, branch: string, problem: string | null = null) => ({
   project_id,
@@ -129,6 +131,23 @@ describe('PublishCard', () => {
     expect(await screen.findAllByText('publish.superseded')).not.toHaveLength(0);
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByTestId('publish-card-submit')).toBeNull();
+  });
+
+  it('closing the code dialog publishes nothing and shows no error (KT-2332)', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [repository('docs-api', 'docs/doc-42')],
+    });
+    mocks.publish.mockRejectedValue(new StrongConfirmDeclined(
+      new ApiRequestError('code required', 'strong_confirmation_required'),
+    ));
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    fireEvent.click(await screen.findByTestId('publish-card-submit'));
+    await waitFor(() => expect(mocks.publish).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('publish-card-submit')).not.toBeDisabled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getAllByRole('checkbox')[0]).toBeChecked();
   });
 
   it('offers a retry after a refusal and never links a non-https address', async () => {

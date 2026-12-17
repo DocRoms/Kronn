@@ -57,6 +57,7 @@ import { StatusBadge } from '../ui/StatusBadge';
 import '../../pages/WorkflowsPage.css';
 import { usePlural } from '../settings/usePlural';
 import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 
 function ExecutionVariablesInspector({ runId }: { runId: string }) {
@@ -84,7 +85,14 @@ function ExecutionVariablesInspector({ runId }: { runId: string }) {
       setRevealed(current => { const next = { ...current }; delete next[name]; return next; });
       return;
     }
-    const value = await executionVariablesApi.reveal('workflow', runId, name);
+    let value: string;
+    try {
+      value = await executionVariablesApi.reveal('workflow', runId, name);
+    } catch (error) {
+      // A closed code dialog reveals nothing; any other failure leaves it masked.
+      if (!isStrongDeclined(error)) console.warn('Execution variable not revealed:', error);
+      return;
+    }
     setRevealed(current => ({ ...current, [name]: value }));
     remaskTimers.current[name] = window.setTimeout(() => {
       setRevealed(current => { const next = { ...current }; delete next[name]; return next; });

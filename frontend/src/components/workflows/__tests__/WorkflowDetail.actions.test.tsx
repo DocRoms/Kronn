@@ -441,6 +441,34 @@ describe('WorkflowDetail — runs list', () => {
     expect(screen.getByRole('button', { name: 'executionVariables.inspect' })).toBeInTheDocument();
   });
 
+  it('a closed code dialog on a reveal leaves the variable masked, with no unhandled rejection (KT-2332)', async () => {
+    const { executionVariables } = await import('../../../lib/api');
+    const { StrongConfirmDeclined } = await import('../../../lib/strongConfirm');
+    const { ApiRequestError } = await import('../../../lib/apiRequestError');
+    vi.mocked(executionVariables.metadata).mockResolvedValue({
+      id: 'snap-1', resolved_at: '2026-01-01T00:00:00Z', expires_at: null, purged: false,
+      provenance: [{ name: 'token', source: 'user_input', source_ref: null, effective_source_ref: 'input', overridden: false }],
+    });
+    vi.mocked(executionVariables.reveal).mockRejectedValue(new StrongConfirmDeclined(
+      new ApiRequestError('code required', 'strong_confirmation_required'),
+    ));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      renderDetail({ runs: [mkRun({ id: 'r-secret', status: 'Success' })] });
+      fireEvent.click(screen.getByRole('button', { name: /run\.status\.success/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'executionVariables.inspect' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'executionVariables.reveal' }));
+      await waitFor(() => expect(executionVariables.reveal).toHaveBeenCalledWith('workflow', 'r-secret', 'token'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+      expect(screen.getByLabelText('executionVariables.masked')).toHaveValue('••••••');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('collapses the runs list when the chevron toggle is clicked', () => {
     renderDetail({ runs: [mkRun({ id: 'r1', status: 'Success' })] });
     expect(screen.getByText('run.status.success')).toBeInTheDocument();

@@ -3,6 +3,7 @@ import { GitPullRequest, Loader2 } from 'lucide-react';
 import { discussions } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
+import { isStrongDeclined } from '../lib/strongConfirm';
 import type { PublicationRepository, PublishResult, RoomPublication } from '../types/generated';
 import { ThreadCard } from './ui/ThreadCard';
 import './PublishCard.css';
@@ -74,7 +75,8 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
       draft,
     })
       .then(setResults)
-      .catch(cause => setError(userError(cause)))
+      // KT-2332: a closed code dialog publishes nothing and reports nothing.
+      .catch(cause => { if (!isStrongDeclined(cause)) setError(userError(cause)); })
       .finally(() => setBusy(false));
   };
   const retry = () => {

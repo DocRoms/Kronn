@@ -39,12 +39,8 @@ import { useConfirm } from '../components/ui/useConfirm';
 import { STT_MODELS, getSttModelId, setSttModelId } from '../lib/stt-models';
 import { TTS_VOICES, getTtsVoiceId, setTtsVoiceId } from '../lib/tts-models';
 import { setAuthToken, type NetworkExposure } from '../lib/api';
-import { ApiRequestError } from '../lib/apiRequestError';
-import { isStrongDeclined, isStrongRequired } from '../lib/strongConfirm';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
-/** The owner closed the authenticator dialog: nothing failed, so nothing is announced. */
-const cancelledConfirmation = (error: unknown) =>
-  error instanceof ApiRequestError && isStrongRequired(error.code);
 import { useTheme, type ThemeMode } from '../lib/ThemeContext';
 import { useLayoutDensity } from '../lib/layoutDensity';
 import { AgentsSection } from '../components/settings/AgentsSection';
@@ -451,7 +447,7 @@ export function SettingsPage({
     try {
       adoptToken(await configApi.regenerateAuthToken());
       toast(t('config.authRegenerated'), 'success');
-    } catch (error) { if (!cancelledConfirmation(error)) toast(t('config.authRegenError'), 'error'); }
+    } catch (error) { if (!isStrongDeclined(error)) toast(t('config.authRegenError'), 'error'); }
   };
 
   // Internal API calls
@@ -1279,7 +1275,7 @@ export function SettingsPage({
                     setAuthVisible(true);
                     void navigator.clipboard?.writeText(newToken).catch(() => undefined);
                     toast(t('config.authActivated'), 'success');
-                  } catch (error) { if (!cancelledConfirmation(error)) toast(t('config.authRegenError'), 'error'); }
+                  } catch (error) { if (!isStrongDeclined(error)) toast(t('config.authRegenError'), 'error'); }
                 }} data-testid="settings-auth-create">
                   {t('config.authActivate')}
                 </Button>
