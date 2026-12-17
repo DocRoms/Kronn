@@ -798,6 +798,32 @@ pub fn http_room_access(
     }))
 }
 
+/// KT-2447 — the record of an HTTP turn [`http_room_access`] has no plan for:
+/// a worker room runs its lane; any other the room's level, never the old
+/// switch, and only reads a shared directory (`work_dir`, given with a project).
+pub fn http_turn_record(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+    agent: &crate::models::AgentType,
+    work_dir: Option<&std::path::Path>,
+) -> anyhow::Result<crate::core::access::AccessRecord> {
+    if crate::db::orchestration::get_execution_for_sub_discussion(conn, discussion_id)?.is_some() {
+        return Ok(crate::core::access::AccessRecord::without_decision(
+            false, true,
+        ));
+    }
+    let level = crate::core::access_launch::room_level(conn, discussion_id, agent, false)?;
+    let mut record =
+        crate::core::access_launch::discussion_access(agent, level, false, &[]).record();
+    if work_dir
+        .and_then(|dir| dir.canonicalize().ok())
+        .is_some_and(|dir| crate::agents::read_only_repos::is_shared_directory(&dir))
+    {
+        record.confinement = crate::core::access::Confinement::Restricted;
+    }
+    Ok(record)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

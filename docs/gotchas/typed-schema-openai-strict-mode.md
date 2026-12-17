@@ -42,7 +42,7 @@ their actual type to the authored string type.
 
 Ollama still receives the same envelope through its native `format` field,
 with a non-streaming request. No change to its decoding schema is required.
-[src: file: backend/src/agents/runner.rs:9199-9253#build_ollama_chat_body]
+[src: file: backend/src/agents/runner.rs:9214-9268#build_ollama_chat_body]
 [src: file: backend/src/workflows/steps.rs:1263-1271#ollama_envelope_format]
 
 ## Guarantees and regression coverage

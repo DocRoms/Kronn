@@ -3473,6 +3473,28 @@ pub fn gate_http_tools(
     config: &AgentStartConfig<'_>,
 ) -> Option<std::sync::Arc<dyn crate::agents::tools::ToolExecutor>> {
     let executor = config.tools.clone()?;
+    let (verdict, model) = http_tools_verdict_for(config);
+    if verdict == crate::http_transport::HttpToolsVerdict::Attach {
+        return Some(executor);
+    }
+    tracing::info!(
+        agent = ?config.agent_type,
+        model = model.as_deref().unwrap_or(""),
+        ?verdict,
+        "Kronn tool executor not attached to this HTTP run"
+    );
+    None
+}
+
+/// Whether [`gate_http_tools`] attaches the executor to this HTTP run.
+pub fn http_tools_attached(config: &AgentStartConfig<'_>) -> bool {
+    config.tools.is_some()
+        && http_tools_verdict_for(config).0 == crate::http_transport::HttpToolsVerdict::Attach
+}
+
+fn http_tools_verdict_for(
+    config: &AgentStartConfig<'_>,
+) -> (crate::http_transport::HttpToolsVerdict, Option<String>) {
     let model = effective_model_flag(
         config.model_override,
         config.agent_type,
@@ -3490,17 +3512,10 @@ pub fn gate_http_tools(
             .http_endpoints
             .and_then(|endpoints| endpoints.tools_setting_for(config.agent_type)),
     };
-    let verdict = crate::http_transport::http_tools_verdict(config.agent_type, setting, catalogue);
-    if verdict == crate::http_transport::HttpToolsVerdict::Attach {
-        return Some(executor);
-    }
-    tracing::info!(
-        agent = ?config.agent_type,
-        model = model.as_deref().unwrap_or(""),
-        ?verdict,
-        "Kronn tool executor not attached to this HTTP run"
-    );
-    None
+    (
+        crate::http_transport::http_tools_verdict(config.agent_type, setting, catalogue),
+        model,
+    )
 }
 
 /// What an HTTP agent is told about its own capabilities.

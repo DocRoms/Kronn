@@ -4836,14 +4836,28 @@ pub(super) async fn make_agent_stream_inner(
 
     // KT-2103 — what this turn runs with, stored on its reply.
     let turn_access = room_access.as_ref().or(http_access.as_ref());
-    let access_record = serde_json::to_string(&match turn_access {
-        Some(access) => access.record(),
-        None => crate::core::access::AccessRecord::without_decision(
+    let turn_record = match turn_access {
+        Some(access) => Some(access.record()),
+        // KT-2447 — an HTTP launch never reads the old switch: an unread level records none.
+        None if runner::is_http_chat_agent(&agent_type) => {
+            let (did, agent) = (discussion_id.clone(), agent_type.clone());
+            let dir = disc.project_id.as_ref().and_then(|_| {
+                runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path).ok()
+            });
+            state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::agents::room_reach::http_turn_record(conn, &did, &agent, dir.as_deref())
+                })
+                .await
+                .inspect_err(|error| tracing::warn!(discussion_id, "turn access unread: {error}"))
+                .ok()
+        }
+        None => Some(crate::core::access::AccessRecord::without_decision(
             full_access,
             cli_task_worker_context.is_some(),
-        ),
-    })
-    .ok();
+        )),
+    };
 
     // Estimate extra_context size so build_agent_prompt can respect the agent's budget.
     // This mirrors what runner::start_agent_with_config will build.
@@ -5540,7 +5554,7 @@ pub(super) async fn make_agent_stream_inner(
             .as_ref()
             .map(crate::api::delivery_publication::ServedModelRecorder::capture)
             .unwrap_or_default();
-        match runner::start_agent_classified(runner::AgentStartConfig {
+        let start_config = runner::AgentStartConfig {
             provenance: Some(provenance_capture.clone()),
             project_id: disc_project_id.as_deref(),
             work_dir: workspace_path.as_deref(),
@@ -5587,9 +5601,20 @@ pub(super) async fn make_agent_stream_inner(
                 &tokens,
                 runner::RegisteredProjects::read(&state.db).await,
             )
-        })
-        .await
-        {
+        };
+        // KT-2447 — an HTTP turn whose tools are withheld runs none of them.
+        let tools_withheld =
+            runner::is_http_chat_agent(&agent_type) && !runner::http_tools_attached(&start_config);
+        let access_record = turn_record
+            .map(|record| {
+                if tools_withheld {
+                    record.without_http_tools()
+                } else {
+                    record
+                }
+            })
+            .and_then(|record| serde_json::to_string(&record).ok());
+        match runner::start_agent_classified(start_config).await {
             Ok(mut process) => {
                 let _runtime_guard = dispatch_job_id.as_ref().map(|job_id| {
                     crate::AgentRuntimeGuard::insert(&state.agent_runtime_registry, job_id.clone())

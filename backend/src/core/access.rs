@@ -211,6 +211,14 @@ impl AccessRecord {
             reasons: Vec::new(),
         }
     }
+
+    /// An HTTP turn whose tool executor was withheld, as [`effective_access`]
+    /// records tools that are off.
+    pub fn without_http_tools(mut self) -> Self {
+        self.confinement = Confinement::Restricted;
+        self.reasons.push(Reason::HttpToolsOff.code());
+        self
+    }
 }
 
 impl EffectiveAccess {

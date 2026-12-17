@@ -43,7 +43,7 @@ does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/api/model_catalog.rs:242-273#update_manual]
 [src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
-[src: file: backend/src/agents/runner.rs:3766-3785#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:3781-3800#resolve_model_flag]
 
 ## Discovery boundaries
 
@@ -214,7 +214,7 @@ candidate differs from an advertised mode only by case or whitespace, the
 refusal names that mode instead of the generic "catalogue does not list
 that combination" message, which otherwise reads as if the mode is entirely
 absent (KT-656).
-[src: file: backend/src/agents/runner.rs:3895-4070#agent_supports_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:3910-4085#agent_supports_reasoning_effort]
 The direct Codex runner still starts a fresh execution on each turn; its ACP
 adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
@@ -224,7 +224,7 @@ same route as ordinary turns, with their isolated worker arguments.
 [src: file: backend/src/agents/runner.rs:15287-15318#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:630-675#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:5912-5940#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:5927-5955#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is

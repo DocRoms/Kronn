@@ -9,10 +9,46 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const ROOM: &str = "http-access-room";
 
-/// One LiteLLM turn in a project room at `level`, against a local upstream: the
-/// access stored on its reply.
-async fn recorded_access(level: TrustLevel) -> Value {
-    let project = tempfile::tempdir().unwrap();
+/// The room a turn runs in, besides its level.
+#[derive(Default)]
+struct Room {
+    /// The project's directory: a fresh one when `None`.
+    project: Option<std::path::PathBuf>,
+    no_project: bool,
+    /// LiteLLM's tools setting.
+    tools_enabled: Option<bool>,
+    /// The room is a task worker's.
+    worker: bool,
+}
+
+fn seed_worker_room(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    conn.execute(
+        "INSERT INTO discussions (id, title, created_at, updated_at)
+         VALUES ('d-parent', 'Parent', datetime('now'), datetime('now'))",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO planning_tasks (id, task_number, title, created_at, updated_at)
+         VALUES ('t-worker', 1, 'Worker task', datetime('now'), datetime('now'))",
+        [],
+    )?;
+    let actor = crate::models::OrchestrationActor {
+        kind: crate::models::PlanningActorKind::Backend,
+        id: Some("access-record-test".into()),
+        session_id: None,
+        source_message_id: None,
+        token_declared: false,
+    };
+    let launch = crate::models::LaunchSingleTaskInput::new("t-worker", "d-parent");
+    let execution = crate::db::orchestration::launch_single_task(conn, &launch, &actor)?.execution;
+    crate::db::orchestration::set_execution_sub_discussion(conn, &execution.id, ROOM)?;
+    Ok(())
+}
+
+/// One LiteLLM turn in `room` at `level`, against a local upstream: the access
+/// stored on its reply.
+async fn recorded_access(level: TrustLevel, room: Room) -> Value {
+    let fresh = tempfile::tempdir().unwrap();
     let server = MockServer::start().await;
     let frame = json!({"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]});
     Mock::given(method("POST"))
@@ -26,9 +62,12 @@ async fn recorded_access(level: TrustLevel) -> Value {
     let mut config = crate::core::config::default_config();
     config.agents.lite_llm.base_url = Some(server.uri());
     config.agents.model_tiers.lite_llm.default = Some("proxy-model".into());
+    config.agents.lite_llm.tools_enabled = room.tools_enabled;
     let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
-    let project_path = project.path().canonicalize().unwrap();
+    let project_path = room.project.unwrap_or_else(|| fresh.path().to_path_buf());
+    let project_path = project_path.canonicalize().unwrap();
     let project_path = project_path.to_string_lossy().into_owned();
+    let (no_project, worker) = (room.no_project, room.worker);
     db.with_conn(move |conn| {
         conn.execute(
             "INSERT INTO projects (id, name, path, created_at, updated_at)
@@ -37,9 +76,12 @@ async fn recorded_access(level: TrustLevel) -> Value {
         )?;
         conn.execute(
             "INSERT INTO discussions (id, project_id, title, agent, language, created_at, updated_at, awaiting_agent)
-             VALUES (?1, 'p-http', 'Room', 'LiteLlm', 'en', datetime('now'), datetime('now'), 1)",
-            [ROOM],
+             VALUES (?1, ?2, 'Room', 'LiteLlm', 'en', datetime('now'), datetime('now'), 1)",
+            rusqlite::params![ROOM, (!no_project).then_some("p-http")],
         )?;
+        if worker {
+            seed_worker_room(conn)?;
+        }
         crate::db::trust::set_level(conn, TrustScope::Room, Some(ROOM), level, "t")?;
         let user = DiscussionMessage {
             id: "u1".into(),
@@ -95,10 +137,11 @@ async fn recorded_access(level: TrustLevel) -> Value {
     .await
     .expect("bounded turn")
     .expect("SSE body");
+    // A worker's reply that delivers nothing still runs to its end, unsuccessful.
     assert!(
         matches!(
             rx.await.unwrap(),
-            super::AgentExecutionOutcome::Finished { success: true }
+            super::AgentExecutionOutcome::Finished { success } if success != worker
         ),
         "{}",
         String::from_utf8_lossy(&body)
@@ -117,20 +160,84 @@ async fn recorded_access(level: TrustLevel) -> Value {
     serde_json::from_str(&stored.expect("the reply records its access")).unwrap()
 }
 
+fn reasons(record: &Value) -> Vec<&str> {
+    record["reasons"]
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
 #[tokio::test]
 #[serial_test::serial] // HOME is process-wide: the discussion folder lands in a scratch home
 async fn an_http_turn_records_the_room_level_it_ran_with() {
     let _home = crate::agents::runner::ScratchHome::enter();
-    let full = recorded_access(TrustLevel::Full).await;
+    let full = recorded_access(TrustLevel::Full, Room::default()).await;
     assert_eq!(full["level"], "full", "{full}");
     assert_eq!(full["origin"], format!("room:{ROOM}"), "{full}");
     assert_eq!(full["confinement"], "workspace_tools", "{full}");
-    assert!(full["reasons"]
-        .as_array()
-        .is_some_and(|reasons| reasons.contains(&json!("level_full"))));
+    assert!(reasons(&full).contains(&"level_full"), "{full}");
 
-    let standard = recorded_access(TrustLevel::Standard).await;
+    let standard = recorded_access(TrustLevel::Standard, Room::default()).await;
     assert_eq!(standard["level"], "standard", "{standard}");
     assert_eq!(standard["origin"], format!("room:{ROOM}"), "{standard}");
     assert_eq!(standard["confinement"], "workspace_tools", "{standard}");
+}
+
+#[tokio::test]
+#[serial_test::serial] // HOME is process-wide: the discussion folder lands in a scratch home
+async fn an_http_turn_with_its_tools_withheld_records_none() {
+    let _home = crate::agents::runner::ScratchHome::enter();
+    let room = Room {
+        tools_enabled: Some(false),
+        ..Room::default()
+    };
+    let off = recorded_access(TrustLevel::Full, room).await;
+    assert_eq!(off["level"], "full", "{off}");
+    assert_eq!(off["origin"], format!("room:{ROOM}"), "{off}");
+    assert_eq!(off["confinement"], "restricted", "{off}");
+    assert!(reasons(&off).contains(&"http_tools_off"), "{off}");
+}
+
+#[tokio::test]
+#[serial_test::serial] // HOME is process-wide: the discussion folder lands in a scratch home
+async fn an_http_turn_in_a_worker_room_records_the_worker_lane() {
+    let _home = crate::agents::runner::ScratchHome::enter();
+    let room = Room {
+        worker: true,
+        ..Room::default()
+    };
+    let lane = recorded_access(TrustLevel::Full, room).await;
+    assert_eq!(lane["level"], "standard", "{lane}");
+    assert_eq!(lane["origin"], "task_worker", "{lane}");
+    assert_eq!(lane["confinement"], "worker_lane", "{lane}");
+}
+
+#[tokio::test]
+#[serial_test::serial] // HOME is process-wide: the scratch home is the shared directory
+async fn an_http_turn_without_a_project_or_on_a_shared_directory_records_the_room_level() {
+    let home = crate::agents::runner::ScratchHome::enter();
+    let room = Room {
+        no_project: true,
+        ..Room::default()
+    };
+    let projectless = recorded_access(TrustLevel::Full, room).await;
+    assert_eq!(projectless["level"], "full", "{projectless}");
+    assert_eq!(
+        projectless["origin"],
+        format!("room:{ROOM}"),
+        "{projectless}"
+    );
+    assert_eq!(
+        projectless["confinement"], "workspace_tools",
+        "{projectless}"
+    );
+
+    let room = Room {
+        project: Some(home.path().to_path_buf()),
+        ..Room::default()
+    };
+    let shared = recorded_access(TrustLevel::Full, room).await;
+    assert_eq!(shared["level"], "full", "{shared}");
+    assert_eq!(shared["origin"], format!("room:{ROOM}"), "{shared}");
+    assert_eq!(shared["confinement"], "restricted", "{shared}");
 }
