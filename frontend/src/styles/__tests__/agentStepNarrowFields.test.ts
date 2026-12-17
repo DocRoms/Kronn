@@ -1,0 +1,29 @@
+// KT-2325 — at 400 px the Agent step's « Outils » select (sized by its longest
+// option) and a shadow's agent picker (sized by its model's name) spilled out of
+// the step's column. Both are held to the column; their text is cut instead.
+
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const CSS = readFileSync(join(__dirname, '..', '..', 'pages', 'WorkflowsPage.css'), 'utf8');
+
+/** The declarations of the first rule whose selector list is exactly `selector`. */
+const ruleOf = (selector: string): string => {
+  const match = CSS.match(new RegExp(`(?:^|\\})\\s*(?:/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/\\s*)*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'm'));
+  expect(match, `${selector} is styled`).not.toBeNull();
+  return match![1];
+};
+
+describe('the Agent step fields at 400 px', () => {
+  it('keeps a select within its column, its text cut', () => {
+    const select = ruleOf('.wf-select');
+    expect(select).toMatch(/max-width:\s*100%/);
+    expect(select).toMatch(/text-overflow:\s*ellipsis/);
+  });
+
+  it('keeps a shadow agent picker within the shadow card', () => {
+    expect(ruleOf('.wf-shadow-agent-fields')).toMatch(/max-width:\s*100%;[^}]*min-width:\s*0/);
+    expect(ruleOf('.wf-shadow-agent-fields > .kr-agent-switch')).toMatch(/max-width:\s*100%/);
+  });
+});
