@@ -24,7 +24,7 @@
 }
 
 /* A short window (a phone held sideways) keeps room for the body too. */
-@media (max-height: 560px) {
+@media (max-height: 35rem) {
   .ui-confirm-dialog > .ui-overlay-description:has(+ .ui-overlay-body:not(:empty)) {
     max-height: 30dvh;
   }

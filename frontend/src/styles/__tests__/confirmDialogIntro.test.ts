@@ -11,7 +11,7 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const css = readFileSync(join(SRC, 'components', 'ui', 'ConfirmDialog.css'), 'utf8');
 
 const MESSAGE = '.ui-confirm-dialog > .ui-overlay-description:has(+ .ui-overlay-body:not(:empty))';
-const SHORT = '@media (max-height: 560px)';
+const SHORT = '@media (max-height: 35rem)';
 
 function rule(selector: string, source = css): Map<string, string> | undefined {
   const found = cssRules(source).find(r => r.selector.split(',').some(s => s.trim() === selector));
