@@ -959,40 +959,64 @@ pub fn registration_gitdir(root: &Path, admin: &Path) -> Option<String> {
     })
 }
 
-/// KT-2449 — the relative `gitdir` of the registration `admin`, already proven to name the
-/// checkout `checkout`, rewritten as git writes it (absolute, canonical) unless `reads_relative`:
-/// git before 2.48 finds no worktree at a relative one. Written below `admin`'s parent, never
-/// through a link. `Ok(true)`: rewritten.
+/// KT-2449 — the relative `gitdir` of the registration `admin` (`<common>/worktrees/<id>`)
+/// rewritten as git writes it, absolute, unless `reads_relative`: git before 2.48 finds no
+/// worktree at a relative one. Only a `gitdir` spelling `<checkout>/.git` from `admin`, `checkout`
+/// reached through no link, is rewritten, to that same path. It is read and written below
+/// `<common>` through no link, and only if it still holds what was read. `Ok(true)`: rewritten;
+/// `Ok(false)`: nothing to do; `Err`: the `gitdir` is left as it is.
 pub fn make_back_reference_absolute(
     admin: &Path,
     checkout: &Path,
     reads_relative: bool,
 ) -> Result<bool, String> {
-    let registrations = admin
-        .parent()
-        .ok_or_else(|| format!("{} has no parent folder", admin.display()))?;
-    let relative = registration_gitdir(registrations, admin)
-        .is_some_and(|text| !text.is_empty() && Path::new(&text).is_relative());
-    if reads_relative || !relative {
+    if reads_relative {
         return Ok(false);
     }
-    let real = checkout
-        .canonicalize()
-        .map(without_verbatim_prefix)
-        .map_err(|error| format!("{} cannot be resolved: {error}", checkout.display()))?;
-    let dot_git = real.join(".git").to_string_lossy().replace('\\', "/");
-    crate::core::fs_guard::guarded_replace(
-        registrations,
-        &admin.join("gitdir"),
-        format!("{dot_git}\n").as_bytes(),
-    )
-    .map(|()| true)
-    .map_err(|error| {
+    let kept = |why: String| {
         format!(
-            "{} keeps a relative `gitdir`, which git before 2.48 cannot read: {error}",
+            "{} keeps its `gitdir`, which git before 2.48 may not read: {why}",
             admin.display()
         )
-    })
+    };
+    let common = admin
+        .parent()
+        .filter(|parent| parent.file_name() == Some(std::ffi::OsStr::new("worktrees")))
+        .and_then(Path::parent)
+        .filter(|_| admin.file_name().is_some())
+        .ok_or_else(|| kept("not a registration of a git directory".into()))?;
+    let gitdir = admin.join("gitdir");
+    let observed = crate::core::fs_guard::guarded_read_head(common, &gitdir, GITDIR_READ_CAP + 1)
+        .map_err(|error| kept(format!("it cannot be read ({error})")))?
+        .ok_or_else(|| kept("it is missing".into()))?;
+    let text = std::str::from_utf8(&observed).unwrap_or_default();
+    if Path::new(text.strip_suffix('\n').unwrap_or(text)).is_absolute() {
+        return Ok(false);
+    }
+    if observed.len() as u64 > GITDIR_READ_CAP || !gitdir_names(admin, &observed, checkout) {
+        return Err(kept(format!("it does not name {}", path_as_data(checkout))));
+    }
+    let checkout = without_verbatim_prefix(checkout.to_path_buf());
+    if checkout.canonicalize().map(without_verbatim_prefix).ok() != Some(checkout.clone()) {
+        let through = format!("{} is reached through a link", path_as_data(&checkout));
+        return Err(kept(through));
+    }
+    let dot_git = as_git_writes(&checkout.join(".git"))
+        .ok_or_else(|| kept(format!("{} is not UTF-8", path_as_data(&checkout))))?;
+    crate::core::fs_guard::guarded_replace_if_unchanged_keeping_mode(
+        common,
+        &gitdir,
+        &format!("{dot_git}\n"),
+        &observed,
+    )
+    .map(|()| true)
+    .map_err(kept)
+}
+
+/// `path` as git writes it in a `gitdir` file, `/` between names; `None` when it is not UTF-8:
+/// a lossy spelling would name another place (KT-2449).
+fn as_git_writes(path: &Path) -> Option<String> {
+    Some(path.to_str()?.replace('\\', "/"))
 }
 
 /// Whether the `gitdir` file `content` of the registration `admin` names `<work_dir>/.git` as
@@ -3097,6 +3121,18 @@ fn resolve_or_log(work_dir: &Path) -> Option<LaneGit> {
 mod refusal_log_tests {
     use super::*;
     use crate::core::cmd::hostile_git::{git as fixture_git, managed_worktree, repo};
+
+    /// KT-2449 — a back-reference is never spelled lossily: a path that is not UTF-8 is not
+    /// written at all.
+    #[cfg(unix)] // builds a non-UTF-8 name through std::os::unix's OsStrExt
+    #[test]
+    fn a_back_reference_to_a_path_that_is_not_utf8_is_never_spelled() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = Path::new(std::ffi::OsStr::from_bytes(b"/repo/\xff/wt/.git"));
+        assert_eq!(as_git_writes(raw), None);
+        let plain = as_git_writes(Path::new("/repo/wt/.git"));
+        assert_eq!(plain.as_deref(), Some("/repo/wt/.git"));
+    }
 
     /// KT-2278: a scan asks once per file, so a refusal warns once per path and reason;
     /// another reason, or another path, warns at once.

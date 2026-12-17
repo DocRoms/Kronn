@@ -442,25 +442,41 @@ pub fn project_git_cmd() -> std::process::Command {
     cmd
 }
 
-/// The `(major, minor)` of the git [`git_cmd`] runs, asked once (KT-2449). `None`: no answer.
+/// The `(major, minor)` of the git [`git_cmd`] runs (KT-2449). `None`: no answer.
 fn git_release() -> Option<(u32, u32)> {
-    static RELEASE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
-    *RELEASE.get_or_init(|| {
+    static RELEASE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+    kept_release(&RELEASE, || {
         let out = git_cmd().arg("--version").output().ok()?;
-        release_of(&String::from_utf8_lossy(&out.stdout))
+        release_of(out.status.success(), &String::from_utf8_lossy(&out.stdout))
     })
 }
 
-/// `(major, minor)` of a `git --version` line (`git version 2.45.1.windows.1`).
-fn release_of(line: &str) -> Option<(u32, u32)> {
-    let mut parts = line.trim().strip_prefix("git version ")?.split(['.', ' ']);
+/// The release in `kept`, else the one `ask` gives, kept only once known: a `git --version`
+/// that failed (a spawn error) is asked again instead of standing for the process's life.
+fn kept_release(
+    kept: &std::sync::OnceLock<(u32, u32)>,
+    ask: impl FnOnce() -> Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    if let Some(release) = kept.get() {
+        return Some(*release);
+    }
+    let release = ask()?;
+    Some(*kept.get_or_init(|| release))
+}
+
+/// `(major, minor)` of a successful `git --version`, from its first line
+/// (`git version 2.45.1.windows.1`).
+fn release_of(success: bool, output: &str) -> Option<(u32, u32)> {
+    let line = output.lines().next().filter(|_| success)?.trim();
+    let mut parts = line.strip_prefix("git version ")?.split(['.', ' ']);
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
-/// Whether the git Kronn runs reads a worktree registration's relative `gitdir`: 2.48 and later
+/// Whether the git Kronn runs reads a worktree registration's relative `gitdir`: from 2.48 on
 /// (KT-2449). An older one takes it for a missing checkout and cannot lock, unlock or remove it.
-pub fn reads_relative_worktree_links() -> bool {
-    git_release().is_some_and(|release| release >= (2, 48))
+/// `None`: the release is unknown, and Kronn leaves the `gitdir` as it is.
+pub fn reads_relative_worktree_links() -> Option<bool> {
+    git_release().map(|release| release >= (2, 48))
 }
 
 /// [`project_git_cmd`] for a checkout an agent may have reconfigured (an audit
@@ -1083,12 +1099,22 @@ pub mod hostile_git {
     }
 
     /// Whether the git Kronn runs is `release` or later; an older one skips the test that
-    /// needs it, saying why (KT-2449).
+    /// needs it, saying why (KT-2449). A release `git --version` does not give fails the test.
     pub fn at_least(release: (u32, u32), needs: &str) -> bool {
-        let found = super::git_release();
-        let new_enough = found.is_some_and(|found| found >= release);
+        found_at_least(super::git_release(), release, needs)
+    }
+
+    pub(super) fn found_at_least(
+        found: Option<(u32, u32)>,
+        release: (u32, u32),
+        needs: &str,
+    ) -> bool {
+        let (major, minor) = release;
+        let Some(found) = found else {
+            panic!("`git --version` gave no release: {needs} needs git {major}.{minor}");
+        };
+        let new_enough = found >= release;
         if !new_enough {
-            let (major, minor) = release;
             eprintln!("skipped: {needs} needs git {major}.{minor} or later, found {found:?}");
         }
         new_enough
@@ -1110,19 +1136,49 @@ pub mod hostile_git {
 mod tests {
     use super::*;
 
-    /// KT-2449 — the release is read from each form `git --version` takes.
+    /// KT-2449 — the release is read from each form `git --version` takes, its first line only,
+    /// and never from a failed run.
     #[test]
     fn the_git_release_is_read_from_each_version_line() {
         for (line, release) in [
             ("git version 2.47.3\n", Some((2, 47))),
+            ("git version 2.43.0\n", Some((2, 43))),
+            ("git version 2.53.0\n", Some((2, 53))),
+            ("git version 2.48.0.rc0\n", Some((2, 48))),
             ("git version 2.54.0 (Apple Git-157)", Some((2, 54))),
+            ("git version 2.39.5 (Apple Git-154)\n", Some((2, 39))),
             ("git version 2.45.1.windows.1", Some((2, 45))),
+            ("git version 2.48.1.vfs.0.0", Some((2, 48))),
             ("git version 3.0", Some((3, 0))),
+            ("git version 3.0\nextra", Some((3, 0))),
+            ("warning: x\ngit version 2.48.0", None),
             ("version 2.48.0", None),
             ("git version two", None),
+            ("", None),
         ] {
-            assert_eq!(release_of(line), release, "{line}");
+            assert_eq!(release_of(true, line), release, "{line}");
         }
+        assert_eq!(release_of(false, "git version 2.48.0\n"), None);
+    }
+
+    /// KT-2449 — a `git --version` that failed is asked again; a known release is kept.
+    #[test]
+    fn an_unknown_git_release_is_asked_again_and_a_known_one_kept() {
+        let kept = std::sync::OnceLock::new();
+        assert_eq!(kept_release(&kept, || None), None);
+        assert_eq!(kept_release(&kept, || Some((2, 53))), Some((2, 53)));
+        assert_eq!(kept_release(&kept, || unreachable!("kept")), Some((2, 53)));
+    }
+
+    /// KT-2449 — a test gated on a git release fails when `git --version` gives none, instead
+    /// of passing without running; an older git skips it.
+    #[test]
+    fn a_git_release_gate_fails_on_an_unknown_release() {
+        use hostile_git::found_at_least;
+        assert!(found_at_least(Some((2, 53)), (2, 45), "reftable"));
+        assert!(!found_at_least(Some((2, 43)), (2, 45), "reftable"));
+        let unknown = std::panic::catch_unwind(|| found_at_least(None, (2, 45), "reftable"));
+        assert!(unknown.is_err());
     }
 
     /// KT-2378 — a group kill never reaches group 0 (the backend's own group),

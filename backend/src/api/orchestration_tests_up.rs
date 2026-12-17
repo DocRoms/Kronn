@@ -44106,9 +44106,14 @@ async fn kronn_creates_the_integration_branch_only_where_the_room_runs_workers()
             assert!(create(branch, from).await.is_err(), "{branch} from {from}");
         }
     }
-    // The write itself never follows a symbolic ref, nor replaces a dangling one.
-    if crate::core::cmd::hostile_git::at_least((2, 52), "refusing to replace a dangling symref") {
-        assert!(crate::core::worktree::create_integration_branch(repo, "alias", &main).is_err());
+    // The write itself never follows a symbolic ref, nor replaces a dangling one: Kronn
+    // refuses it, also for git before 2.52 (KT-2449).
+    for symbolic in ["alias", "linked"] {
+        let refused = crate::core::worktree::create_integration_branch(repo, symbolic, &main);
+        assert!(
+            refused.unwrap_err().contains("is a symbolic ref"),
+            "{symbolic}"
+        );
     }
     assert_eq!(refs(), before, "a refused name writes no ref");
     assert!(!repo.join(".git/refs/tags/v7").exists());
