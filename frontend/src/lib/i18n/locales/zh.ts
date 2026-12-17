@@ -5248,7 +5248,7 @@ const zh: TranslationDict = {
   "config.scanDepth": "扫描深度",
   "config.scanDepthHint": "搜索 Git 仓库时探索的子目录级别数（2-10）。",
   "config.agents": "代理",
-  "config.agentsHint": "安装智能体、选择其行为并从一处跟踪使用情况。",
+  "config.agentsHint": "安装代理、选择其行为并从一处跟踪使用情况。",
   "config.agentDefaultsTitle": "默认行为",
   "config.agentHandoffTitle": "代理协同工作",
   "config.agentHandoffHint": "智能体可以明确请求讨论中的另一个智能体协助。Kronn 会区分这种明确请求和仅提及其 @alias 的普通文本。已安排回复同一消息的智能体绝不会再次启动。",

@@ -147,7 +147,7 @@
     },
     "zh": {
       "agent": {
-        "智能体": 156
+        "智能体": 155
       },
       "credentials": {
         "凭证": 10
@@ -1627,7 +1627,6 @@
       "config.agentHandoffUnlimitedWarning": ["93d1ac0a","term:agent:智能体"],
       "config.agentSkillsGroupHint": ["c607259d","term:agent:智能体","term:settings:配置"],
       "config.agentsAndSkills": ["8e4199f9","term:agent:智能体"],
-      "config.agentsHint": ["d2287c02","term:agent:智能体"],
       "config.capabilities": ["55e1ead5","term:agent:智能体"],
       "config.capabilitiesHint": ["b60f2eaa","term:agent:智能体"],
       "config.capabilityHelpProfile": ["4d4d4b51","term:agent:智能体","term:settings:配置"],
