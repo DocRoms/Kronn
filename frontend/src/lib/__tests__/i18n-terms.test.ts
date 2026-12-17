@@ -476,6 +476,14 @@ describe('the quick action sections', () => {
       ['API', ['automation.sort.qaLabel', 'automation.filter.qaApiLabel', 'qa.deleteConfirm', 'qa.runNoVars', 'qa.aiArchitectTitle', 'qa.importHint']],
       ['CLI', ['qe.newTitle', 'qe.editTitle', 'qe.formTitle', 'qe.deleteConfirm', 'qe.aiArchitectTitle', 'qe.importHint',
         'qe.pendingHint', 'qeActivation.missing', 'qeActivateAll.title', 'qeActivateAll.confirm', 'wf.qeApproveMissing']],
+      // The workflow wizard (CollectApiData, Watch, API call, named references) and the repository kinds.
+      ['API', ['wiz.collectApiHint', 'wiz.collectApiQuickApi', 'wiz.collectApiQuickApiInfo', 'wiz.collectApiSelect',
+        'wiz.collectSourceQuickApi', 'wiz.stepTypeCollectApiDataHint', 'wiz.watchQuickApi', 'wiz.watchSourceQuickApi',
+        'wiz.missingQuickApiReference', 'wiz.errorCollectApiConfig', 'wiz.batchApiQaPickerHint', 'wiz.refs.kind.quick_api',
+        'wiz.refs.hint', 'wf.apicall.qaDetach', 'wf.apicall.qaInheritedHint', 'wf.apicall.qaPicker',
+        'projects.repositoryResources.kind.quick_api']],
+      ['CLI', ['wiz.collectQuickExecSaved', 'wiz.collectQuickExecSelect', 'wiz.refs.kind.quick_exec', 'wiz.refs.hint',
+        'projects.repositoryResources.kind.quick_exec', 'projects.repositoryResources.share.purpose']],
     ] as const;
     for (const locale of terms.LOCALES) {
       const dict = (dictionaries as Dicts)[locale];

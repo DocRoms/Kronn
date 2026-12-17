@@ -11,8 +11,8 @@
         "MCPs?": 59
       },
       "quick-action": {
-        "Quick APIs?": 33,
-        "Quick Execs?": 20
+        "Quick APIs?": 16,
+        "Quick Execs?": 14
       },
       "repository": {
         "repos?": 30
@@ -21,7 +21,7 @@
         "executions?": 34
       },
       "settings": {
-        "configs?": 53,
+        "configs?": 51,
         "configurations?": 46
       },
       "task": {
@@ -55,8 +55,8 @@
         "providers?": 1
       },
       "quick-action": {
-        "Quick APIs?": 29,
-        "Quick Execs?": 20
+        "Quick APIs?": 15,
+        "Quick Execs?": 14
       },
       "repository": {
         "repos?": 10
@@ -108,8 +108,8 @@
         "MCPs?": 59
       },
       "quick-action": {
-        "Quick APIs?": 29,
-        "Quick Execs?": 20
+        "Quick APIs?": 16,
+        "Quick Execs?": 14
       },
       "repository": {
         "repos?": 19
@@ -158,14 +158,14 @@
         "提供方": 17
       },
       "quick-action": {
-        "Quick APIs?": 23,
-        "Quick Execs?": 17
+        "Quick APIs?": 9,
+        "Quick Execs?": 12
       },
       "sandbox": {
         "沙盒": 3
       },
       "settings": {
-        "配置": 175
+        "配置": 173
       },
       "task": {
         "规划": 17
@@ -366,9 +366,6 @@
       "projects.mcpSync.Unchanged": ["d05e6e86","term:settings:configs?"],
       "projects.mcpSync.Written": ["804ebbba","term:settings:configs?"],
       "projects.repositoryResources.emptyAutomation": ["65b64434","term:workflow:automations?"],
-      "projects.repositoryResources.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "projects.repositoryResources.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
-      "projects.repositoryResources.share.purpose": ["e70c6aa8","term:quick-action:Quick Execs?"],
       "projects.tasks.openPlanning": ["34b0f872","term:task:planning"],
       "projects.tasks.openTask": ["f5241c43","term:task:planning"],
       "qa.aiArchitectPrompt": ["8518aab0","term:settings:configurations?","term:quick-action:Quick APIs?"],
@@ -444,9 +441,6 @@
       "wf.apicall.helper.sys.debug": ["7189508b","term:settings:configs?"],
       "wf.apicall.helper.sys.role": ["ad43d561","term:settings:configurations?"],
       "wf.apicall.helper.trigger": ["39256f35","term:settings:configs?"],
-      "wf.apicall.qaDetach": ["14a14bf6","term:quick-action:Quick APIs?"],
-      "wf.apicall.qaInheritedHint": ["d6ba0a7c","term:settings:configs?","term:quick-action:Quick APIs?"],
-      "wf.apicall.qaPicker": ["f9fd6ade","term:quick-action:Quick APIs?"],
       "wf.apicall.qaPickerInline": ["e00745c4","term:settings:configs?"],
       "wf.apicall.testVarsHint": ["cf43c0b9","term:settings:configs?"],
       "wf.costTotalPartialHint": ["82e9f2ec","term:run:executions?"],
@@ -475,26 +469,16 @@
       "wiz.batchApiHint": ["ae9797c4","term:settings:configs?"],
       "wiz.batchApiMissingConfig": ["c6aa9acd","term:settings:configs?"],
       "wiz.batchApiQaPicker": ["b6a06e38","term:settings:configs?"],
-      "wiz.batchApiQaPickerHint": ["090464c1","term:settings:configs?","term:quick-action:Quick APIs?"],
       "wiz.batchApiQaPickerInline": ["cfaea9c6","term:settings:configs?"],
-      "wiz.collectApiHint": ["99bb3120","term:quick-action:Quick APIs?"],
-      "wiz.collectApiQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.collectApiQuickApiInfo": ["f50c0b4c","term:quick-action:Quick APIs?"],
-      "wiz.collectApiSelect": ["fcc8f550","term:quick-action:Quick APIs?"],
-      "wiz.collectQuickExecSaved": ["c435d0a0","term:quick-action:Quick Execs?"],
-      "wiz.collectQuickExecSelect": ["94c00c99","term:quick-action:Quick Execs?"],
-      "wiz.collectSourceQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
       "wiz.config": ["6a12e0e7","term:settings:configs?"],
       "wiz.createSubtitle": ["28f34e8d","term:workflow:automations?"],
       "wiz.editSubtitle": ["3ce607ef","term:workflow:automations?"],
-      "wiz.errorCollectApiConfig": ["5c1c5c0a","term:quick-action:Quick APIs?"],
       "wiz.execHint": ["ec97d46e","term:worktree:workspaces?"],
       "wiz.execWorktreeHintFirst": ["e2957c1c","term:repository:repos?"],
       "wiz.hookAfterRun": ["6f2a839b","term:run:executions?"],
       "wiz.hookBeforeRun": ["b472db48","term:run:executions?"],
       "wiz.hooks": ["f0a36239","term:worktree:workspaces?"],
       "wiz.httpAgentNoFilesNote": ["759ddcd4","term:plugin:MCPs?","term:worktree:workspaces?"],
-      "wiz.missingQuickApiReference": ["c84a4de0","term:quick-action:Quick APIs?"],
       "wiz.ollamaContextLint": ["63191a9c","term:worktree:workspaces?"],
       "wiz.ollamaNoFilesNote": ["cf0e3d23","term:plugin:MCPs?","term:worktree:workspaces?"],
       "wiz.preset.feasibilityAutopilot.implementPrompt": ["807b0136","term:repository:repos?"],
@@ -506,9 +490,6 @@
       "wiz.preset.ticketToPr.analyzePrompt": ["bbcd60d0","term:repository:repos?"],
       "wiz.preset.ticketToPr.implementPrompt": ["0512309d","term:repository:repos?"],
       "wiz.quickstart.complexityTooltip": ["084ee74e","term:settings:configurations?"],
-      "wiz.refs.hint": ["b92acf7a","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "wiz.refs.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.refs.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "wiz.roomId": ["399fba8e","term:discussion:rooms?"],
       "wiz.roomIdHint": ["dceec724","term:discussion:rooms?"],
       "wiz.saveError": ["7ce9298e","term:settings:configs?"],
@@ -516,12 +497,9 @@
       "wiz.starter.securityScanPrompt": ["238e433e","term:settings:configurations?"],
       "wiz.stepTools.all": ["b7807f29","term:plugin:MCPs?"],
       "wiz.stepTypeAgentHint": ["fa443733","term:plugin:MCPs?"],
-      "wiz.stepTypeCollectApiDataHint": ["b356fdad","term:quick-action:Quick APIs?"],
       "wiz.testBatchInfo": ["bff37519","term:worktree:workspaces?"],
       "wiz.testBatchOk": ["d98c05c7","term:settings:configurations?"],
       "wiz.testBatchWorkspace": ["27419f56","term:worktree:workspaces?"],
-      "wiz.watchQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.watchSourceQuickApi": ["36a17d13","term:quick-action:Quick APIs?"],
       "wiz.worktreeIconTooltip": ["ba56343b","term:repository:repos?"]
     },
     "fr": {
@@ -780,10 +758,7 @@
       "projects.mcpSync.Unchanged": ["b0d53ef1","term:settings:configs?"],
       "projects.mcpSync.Written": ["8cf9665b","term:settings:configs?"],
       "projects.repositoryResources.emptyAutomation": ["85eeb312","term:workflow:automatisations?"],
-      "projects.repositoryResources.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "projects.repositoryResources.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "projects.repositoryResources.share.approval": ["633e80cc","term:run:exécutions?"],
-      "projects.repositoryResources.share.purpose": ["6c2d16bc","term:quick-action:Quick Execs?"],
       "projects.tasks.openPlanning": ["7068dc90","term:task:planification"],
       "projects.tasks.openTask": ["7455ee56","term:task:planification"],
       "qa.aiArchitectPrompt": ["9529b39f","term:settings:configurations?","term:quick-action:Quick APIs?"],
@@ -871,8 +846,6 @@
       "wf.apicall.helper.sys.role": ["a6b9129d","term:settings:configurations?","term:step:steps?"],
       "wf.apicall.helper.trigger": ["a40813f4","term:settings:configs?"],
       "wf.apicall.pathParamsHint": ["80bd982f","term:token:jetons?"],
-      "wf.apicall.qaDetach": ["fdc1f98c","term:quick-action:Quick APIs?"],
-      "wf.apicall.qaPicker": ["fd2d9509","term:quick-action:Quick APIs?"],
       "wf.apicall.qaPickerInline": ["3e948b78","term:settings:configs?"],
       "wf.apicall.testHint": ["228626a0","term:credentials:credentials?"],
       "wf.authRefused.hint": ["8eef63fb","term:token:jetons?"],
@@ -927,21 +900,13 @@
       "wiz.batchApiQaPicker": ["a14609f8","term:settings:configs?"],
       "wiz.batchApiQaPickerInline": ["8de96fb2","term:settings:configs?"],
       "wiz.childVariablesNone": ["6bfddc0a","term:run:lancements?"],
-      "wiz.collectApiHint": ["23ade22e","term:quick-action:Quick APIs?"],
-      "wiz.collectApiQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.collectApiQuickApiInfo": ["51eae389","term:quick-action:Quick APIs?"],
-      "wiz.collectApiSelect": ["56e176e1","term:quick-action:Quick APIs?"],
       "wiz.collectQuickExecArgsHint": ["0104d530","term:run:lancements?"],
-      "wiz.collectQuickExecSaved": ["3192e72f","term:quick-action:Quick Execs?"],
-      "wiz.collectQuickExecSelect": ["5ce1d201","term:quick-action:Quick Execs?"],
-      "wiz.collectSourceQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
       "wiz.concurrencyKeyHint": ["75f7251b","term:run:lancements?"],
       "wiz.createSubtitle": ["89b587a2","term:workflow:automatisations?"],
       "wiz.editSubtitle": ["d2f79894","term:workflow:automatisations?"],
       "wiz.hookAfterRun": ["abf82791","term:run:exécutions?"],
       "wiz.hookBeforeRun": ["623ad691","term:run:exécutions?"],
       "wiz.httpAgentNoFilesNote": ["f93e093d","term:plugin:MCPs?"],
-      "wiz.missingQuickApiReference": ["371a49b1","term:quick-action:Quick APIs?"],
       "wiz.preset.dailyHostAudit.auditEachDesc": ["e0bf1106","term:run:exécutions?"],
       "wiz.preset.feasibilityAutopilot.fixTestsPrompt": ["152791b2","term:step:steps?","term:item:items?"],
       "wiz.preset.feasibilityAutopilot.gateMessage": ["916b835d","term:step:steps?"],
@@ -962,9 +927,6 @@
       "wiz.preset.ticketToPr.implementPrompt": ["d083f4ee","term:repository:repos?"],
       "wiz.projectScope.hintGlobal": ["b95bee75","term:run:lancements?"],
       "wiz.quickstart.complexityTooltip": ["3e3cba81","term:settings:configurations?"],
-      "wiz.refs.hint": ["61717034","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "wiz.refs.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.refs.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "wiz.roomId": ["c5bf509d","term:discussion:rooms?"],
       "wiz.roomIdHint": ["c7835a97","term:discussion:rooms?","term:run:lancements?","term:token:jetons?"],
       "wiz.sandbox": ["ec2e6073","term:sandbox:sandbox(?:es)?"],
@@ -973,11 +935,8 @@
       "wiz.starter.docUpdatePrompt": ["a0892ef0","term:settings:configurations?"],
       "wiz.starter.securityScanPrompt": ["050fff9e","term:settings:configurations?"],
       "wiz.stepTools.all": ["cd9e29de","term:plugin:MCPs?"],
-      "wiz.stepTypeCollectApiDataHint": ["dfc0e9e5","term:quick-action:Quick APIs?"],
       "wiz.testBatchOk": ["196cde06","term:settings:configurations?"],
       "wiz.undeclaredAddVarHint": ["3742ec00","term:run:lancements?"],
-      "wiz.watchQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.watchSourceQuickApi": ["d5c7f136","term:quick-action:Quick APIs?"],
       "wiz.wfVariablesTitle": ["2412449e","term:run:lancements?"]
     },
     "es": {
@@ -1246,9 +1205,6 @@
       "projects.mcpSync.Unchanged": ["f4a9332f","term:settings:configuraci(?:ón|ones)"],
       "projects.mcpSync.Written": ["9afef663","term:settings:configuraci(?:ón|ones)"],
       "projects.repositoryResources.emptyAutomation": ["f585e390","term:workflow:automatizaci(?:ón|ones)"],
-      "projects.repositoryResources.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "projects.repositoryResources.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
-      "projects.repositoryResources.share.purpose": ["2bef11ab","term:quick-action:Quick Execs?"],
       "projects.tasks.openPlanning": ["a56543c5","term:task:planificaci(?:ón|ones)"],
       "projects.tasks.openTask": ["ab4ebdda","term:task:planificaci(?:ón|ones)"],
       "qa.aiArchitectPrompt": ["f6a4a2bc","term:settings:configuraci(?:ón|ones)","term:quick-action:Quick APIs?"],
@@ -1378,19 +1334,11 @@
       "wiz.batchApiQaPicker": ["4c6a0de1","term:settings:configs?"],
       "wiz.batchApiQaPickerInline": ["d83d92cd","term:settings:configs?"],
       "wiz.childVariablesNone": ["4a4c2139","term:run:lanzamientos?"],
-      "wiz.collectApiHint": ["449a541c","term:quick-action:Quick APIs?"],
-      "wiz.collectApiQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.collectApiQuickApiInfo": ["7cb5336f","term:quick-action:Quick APIs?"],
-      "wiz.collectApiSelect": ["5250a6a6","term:quick-action:Quick APIs?"],
-      "wiz.collectQuickExecSaved": ["b14408ea","term:quick-action:Quick Execs?"],
-      "wiz.collectQuickExecSelect": ["381ab996","term:quick-action:Quick Execs?"],
-      "wiz.collectSourceQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
       "wiz.concurrencyKeyHint": ["8276731d","term:run:lanzamientos?"],
       "wiz.condActionStop": ["73d1b66f","term:run:runs?"],
       "wiz.createSubtitle": ["60fee950","term:workflow:automatizaci(?:ón|ones)"],
       "wiz.delegateTargetBranchDefault": ["61b4c1d1","term:run:runs?"],
       "wiz.editSubtitle": ["6421dc9d","term:settings:configuraci(?:ón|ones)","term:workflow:automatizaci(?:ón|ones)"],
-      "wiz.errorCollectApiConfig": ["dc5b194a","term:quick-action:Quick APIs?"],
       "wiz.execScriptsHint": ["686ce7a2","term:run:runs?"],
       "wiz.execWorktreeHintFirst": ["bb2a9235","term:repository:repos?"],
       "wiz.gateHint": ["a4daa9c8","term:run:runs?"],
@@ -1398,7 +1346,6 @@
       "wiz.helpTriggerWatch": ["e719d1b9","term:run:runs?"],
       "wiz.httpAgentNoFilesNote": ["46868f53","term:plugin:MCPs?"],
       "wiz.mainTreeReadOnlyHint": ["ad6c6777","term:run:runs?"],
-      "wiz.missingQuickApiReference": ["ec01d249","term:quick-action:Quick APIs?"],
       "wiz.ollamaNoFilesNote": ["692bb6e8","term:plugin:MCPs?"],
       "wiz.preset.feasibilityAutopilot.fixTestsPrompt": ["152791b2","term:run:runs?","term:step:steps?","term:item:items?"],
       "wiz.preset.feasibilityAutopilot.implStepDesc": ["68fecb8f","term:run:runs?"],
@@ -1417,9 +1364,6 @@
       "wiz.preset.ticketToPr.implementPrompt": ["3958fb8e","term:repository:repos?"],
       "wiz.projectScope.hintGlobal": ["8d6a85bc","term:run:lanzamientos?"],
       "wiz.quickstart.complexityTooltip": ["0921e71d","term:settings:configuraci(?:ón|ones)"],
-      "wiz.refs.hint": ["d79cd209","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "wiz.refs.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.refs.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "wiz.roomId": ["08b614b6","term:discussion:salas?"],
       "wiz.roomIdHint": ["823db607","term:discussion:salas?","term:run:lanzamientos?"],
       "wiz.saveError": ["806785e0","term:settings:configs?"],
@@ -1427,7 +1371,6 @@
       "wiz.starter.securityScanPrompt": ["ee6bb903","term:settings:configuraci(?:ón|ones)"],
       "wiz.stateInstructionBlock": ["ea5b7c87","term:step:steps?"],
       "wiz.stepTools.all": ["573ca86b","term:plugin:MCPs?"],
-      "wiz.stepTypeCollectApiDataHint": ["4a9a6cf3","term:quick-action:Quick APIs?"],
       "wiz.stepTypeGateHint": ["154965be","term:run:runs?"],
       "wiz.stepTypeSubWorkflowHint": ["52b671a6","term:run:runs?"],
       "wiz.subWorkflowHint": ["4524ce70","term:run:runs?"],
@@ -1436,8 +1379,6 @@
       "wiz.testBatchOk": ["eefd83c7","term:settings:configuraci(?:ón|ones)"],
       "wiz.undeclaredAddVarHint": ["cb1ff245","term:run:lanzamientos?"],
       "wiz.watchBaselineNote": ["0d38f34a","term:run:runs?"],
-      "wiz.watchQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.watchSourceQuickApi": ["c6755612","term:quick-action:Quick APIs?"],
       "wiz.wfVariablesTitle": ["c4285377","term:run:lanzamientos?"],
       "wiz.workflowIsolationHint": ["cf6dcb8f","term:run:runs?"],
       "wiz.workflowIsolationNoProject": ["86694351","term:run:runs?"],
@@ -1815,8 +1756,6 @@
       "projects.repositoryResources.effect.copyActivation": ["1d106f3e","term:agent:智能体"],
       "projects.repositoryResources.execution.agent": ["a8dba199","term:agent:智能体"],
       "projects.repositoryResources.execution.folder.worktree": ["c86e7a89","term:worktree:worktrees?"],
-      "projects.repositoryResources.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "projects.repositoryResources.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "projects.repositoryResources.skillMigration.noCommit": ["5f50d89a","term:worktree:工作区"],
       "projects.tasks.openPlanning": ["807ab91c","term:task:规划"],
       "projects.tasks.openTask": ["1a3eca41","term:task:规划"],
@@ -1929,7 +1868,6 @@
       "wf.apicall.helper.sys.role": ["572c1d0c","term:settings:配置"],
       "wf.apicall.helper.sys.style": ["6f60715f","term:settings:配置"],
       "wf.apicall.pluginPickerHint": ["1748e5cf","term:settings:配置"],
-      "wf.apicall.qaInheritedHint": ["438aa18c","term:settings:配置"],
       "wf.apicall.qaPickerInline": ["52787f2d","term:settings:配置"],
       "wf.apicall.testHint": ["bd5c784c","term:settings:配置"],
       "wf.apicall.testVarsHint": ["8cd5bc01","term:settings:配置"],
@@ -1972,23 +1910,13 @@
       "wiz.agentPromptTitle": ["1d8dcaa5","term:agent:智能体"],
       "wiz.agentQpPickerInfo": ["68a336f6","term:settings:配置"],
       "wiz.batchApiMissingConfig": ["ca85a6d5","term:settings:配置"],
-      "wiz.batchApiQaPickerHint": ["98212940","term:settings:配置","term:quick-action:Quick APIs?"],
       "wiz.batchApiQaPickerInline": ["35dcda33","term:settings:配置"],
       "wiz.batchAutoPrevNotice": ["5345cf01","term:settings:配置"],
       "wiz.collectApiAddTransformInfo": ["9b12c6ea","term:agent:智能体"],
-      "wiz.collectApiHint": ["246f88c5","term:quick-action:Quick APIs?"],
-      "wiz.collectApiQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.collectApiQuickApiInfo": ["5e283986","term:quick-action:Quick APIs?"],
-      "wiz.collectApiSelect": ["617f459c","term:quick-action:Quick APIs?"],
-      "wiz.collectQuickExecSaved": ["4bfcaca8","term:quick-action:Quick Execs?"],
-      "wiz.collectQuickExecSelect": ["e7decbad","term:quick-action:Quick Execs?"],
-      "wiz.collectSourceQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
       "wiz.config": ["f99bd8c2","term:settings:配置"],
-      "wiz.errorCollectApiConfig": ["f14d34af","term:quick-action:Quick APIs?"],
       "wiz.execHint": ["c3f619dc","term:worktree:工作区"],
       "wiz.hooks": ["7c655d48","term:worktree:工作区"],
       "wiz.httpAgentNoFilesNote": ["447fa999","term:agent:智能体","term:settings:配置","term:plugin:MCPs?","term:worktree:工作区"],
-      "wiz.missingQuickApiReference": ["db4219a2","term:quick-action:Quick APIs?"],
       "wiz.ollamaContextLint": ["4a8344f8","term:agent:智能体","term:worktree:工作区"],
       "wiz.ollamaNoFilesNote": ["772aa867","term:settings:配置","term:plugin:MCPs?"],
       "wiz.preset.autoDev.fetchIssueDesc": ["0c6c4072","term:settings:配置"],
@@ -2001,9 +1929,6 @@
       "wiz.preset.ticketToPr.desc": ["4981353f","term:task:规划"],
       "wiz.preset.ticketToPr.fetchIssueDesc": ["f9a8aa43","term:settings:配置"],
       "wiz.quickstart.complexityTooltip": ["1921bd06","term:settings:配置"],
-      "wiz.refs.hint": ["8f6510ec","term:quick-action:Quick APIs?","term:quick-action:Quick Execs?"],
-      "wiz.refs.kind.quick_api": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.refs.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "wiz.roomId": ["9f078cf0","term:discussion:房间"],
       "wiz.roomIdHint": ["151fec9a","term:discussion:房间"],
       "wiz.sandbox": ["cb11bbd9","term:sandbox:沙盒"],
@@ -2013,13 +1938,10 @@
       "wiz.starter.securityScanPrompt": ["cb9381db","term:settings:配置"],
       "wiz.stepTools.all": ["573da4f5","term:plugin:MCPs?"],
       "wiz.stepTypeAgentHint": ["8d698d76","term:plugin:MCPs?"],
-      "wiz.stepTypeCollectApiDataHint": ["d0135b1e","term:quick-action:Quick APIs?"],
       "wiz.testBatchInfo": ["5a1a8fe9","term:worktree:工作区"],
       "wiz.testBatchOk": ["8343009b","term:settings:配置"],
       "wiz.testBatchWorkspace": ["48877cca","term:worktree:工作区"],
-      "wiz.watchQuickApi": ["461b652c","term:quick-action:Quick APIs?"],
-      "wiz.watchSourceApi": ["6bff0f03","term:settings:配置"],
-      "wiz.watchSourceQuickApi": ["4f358066","term:quick-action:Quick APIs?"]
+      "wiz.watchSourceApi": ["6bff0f03","term:settings:配置"]
     }
   }
 }
