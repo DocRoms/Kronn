@@ -79,6 +79,8 @@ import {
 } from 'lucide-react';
 import { ThreadCard } from './ui/ThreadCard';
 import { isStrongDeclined } from '../lib/strongConfirm';
+import { localizedRefusal } from '../lib/userError';
+import { Notice } from './ui/Notice';
 
 // Hoisted regexes (avoid creating new RegExp objects per message per render)
 /** Tooltip for the session-continuity marker: what happened, and why when known. */
@@ -704,7 +706,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   const executionContext = msg.role === 'System' ? parseExecutionContext(msg.content) : null;
   const [revealedExecutionVariables, setRevealedExecutionVariables] = useState<Record<string, string>>({});
   const [revealingExecutionVariable, setRevealingExecutionVariable] = useState<string | null>(null);
-  const [executionVariableError, setExecutionVariableError] = useState<string | null>(null);
+  const [executionVariableError, setExecutionVariableError] = useState<{ name: string; reason: string } | null>(null);
   const revealTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   useEffect(() => () => {
     Object.values(revealTimers.current).forEach(clearTimeout);
@@ -729,7 +731,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       setRevealedExecutionVariables(current => ({ ...current, [name]: value }));
       revealTimers.current[name] = setTimeout(() => remaskExecutionVariable(name), 30_000);
     } catch (error) {
-      if (!isStrongDeclined(error)) setExecutionVariableError(error instanceof Error ? error.message : String(error));
+      if (!isStrongDeclined(error)) setExecutionVariableError({ name, reason: localizedRefusal(error, t, tp, locale) });
     } finally {
       setRevealingExecutionVariable(null);
     }
@@ -1221,7 +1223,9 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                 </li>
               ))}
             </ul>
-            {executionVariableError && <div role="alert">{executionVariableError}</div>}
+            {executionVariableError && (
+              <Notice tone="danger" title={t('executionVariables.revealFailed', executionVariableError.name)}>{executionVariableError.reason}</Notice>
+            )}
           </ThreadCard>
         ) : modelError ? (
           <div className="disc-model-error-content" data-testid="disc-model-error-content">

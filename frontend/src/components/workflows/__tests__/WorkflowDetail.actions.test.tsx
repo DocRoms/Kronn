@@ -22,6 +22,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { buildApiMock } from '../../../test/apiMock';
 import { expectOnePrimary } from '../../../test/onePrimary';
 import { workflows as workflowsApi } from '../../../lib/api';
+import { getUILocale, t as translate } from '../../../lib/i18n';
 
 const { cancelRun, resumeRun, decideRun, listBatchRunSummaries, getRun } = vi.hoisted(() => ({
   cancelRun: vi.fn(),
@@ -470,18 +471,28 @@ describe('WorkflowDetail — runs list', () => {
     }
   });
 
-  it('says why a variable was not revealed, as the other reveal screens do', async () => {
+  it.each<[string, () => Promise<Error>, () => string, RegExp]>([
+    ['a network failure', async () => new TypeError('Failed to fetch'), () => translate(getUILocale(), 'userError.network'), /Failed to fetch/],
+    ['a coded refusal', async () => {
+      const { ApiRequestError } = await import('../../../lib/apiRequestError');
+      return new ApiRequestError('needs a local caller or the operator token', 'local_or_token_required');
+    }, () => 'refusal.localOrTokenRequired', /operator token/],
+  ])('says why a variable was not revealed, in the interface words, after %s', async (_, failure, said, english) => {
     const { executionVariables } = await import('../../../lib/api');
     vi.mocked(executionVariables.metadata).mockResolvedValue({
       id: 'snap-1', resolved_at: '2026-01-01T00:00:00Z', expires_at: null, purged: false,
       provenance: [{ name: 'token', source: 'user_input', source_ref: null, effective_source_ref: 'input', overridden: false }],
     });
-    vi.mocked(executionVariables.reveal).mockRejectedValue(new Error('This snapshot was purged'));
+    vi.mocked(executionVariables.reveal).mockRejectedValue(await failure());
     renderDetail({ runs: [mkRun({ id: 'r-secret', status: 'Success' })] });
     fireEvent.click(screen.getByRole('button', { name: /run\.status\.success/ }));
     fireEvent.click(screen.getByRole('button', { name: 'executionVariables.inspect' }));
     fireEvent.click(await screen.findByRole('button', { name: 'executionVariables.reveal' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('This snapshot was purged');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('executionVariables.revealFailed');
+    expect(alert).toHaveTextContent(said());
+    expect(alert.textContent).not.toMatch(english);
+    expect(alert).toHaveAttribute('data-tone', 'danger');
     expect(screen.getByLabelText('executionVariables.masked')).toHaveValue('••••••');
   });
 

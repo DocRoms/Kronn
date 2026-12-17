@@ -8073,6 +8073,7 @@ const zh: TranslationDict = {
   "executionVariables.snapshot": "快照",
   "executionVariables.masked": "{0}，已隐藏值",
   "executionVariables.revealed": "{0}，临时显示值",
+  "executionVariables.revealFailed": "{0} 的值未能显示",
   "executionVariables.reveal": "显示 {0}",
   "config.executionVariableRetention": "执行值保留时间",
   "config.executionVariableRetention.activeRun": "仅在执行期间保留",

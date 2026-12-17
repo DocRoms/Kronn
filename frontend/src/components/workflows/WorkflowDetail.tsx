@@ -58,14 +58,16 @@ import '../../pages/WorkflowsPage.css';
 import { usePlural } from '../settings/usePlural';
 import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
 import { isStrongDeclined } from '../../lib/strongConfirm';
+import { localizedRefusal } from '../../lib/userError';
+import { Notice } from '../ui/Notice';
 
 
 function ExecutionVariablesInspector({ runId }: { runId: string }) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const [metadata, setMetadata] = useState<ExecutionVariableMetadata | null>(null);
   const [open, setOpen] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
-  const [revealError, setRevealError] = useState<string | null>(null);
+  const [revealError, setRevealError] = useState<{ name: string; reason: string } | null>(null);
   const remaskTimers = useRef<Record<string, number>>({});
 
   useEffect(() => () => Object.values(remaskTimers.current).forEach(window.clearTimeout), []);
@@ -92,7 +94,7 @@ function ExecutionVariablesInspector({ runId }: { runId: string }) {
       value = await executionVariablesApi.reveal('workflow', runId, name);
     } catch (error) {
       // A closed code dialog reveals nothing; any other failure is said, the value kept masked.
-      if (!isStrongDeclined(error)) setRevealError(error instanceof Error ? error.message : String(error));
+      if (!isStrongDeclined(error)) setRevealError({ name, reason: localizedRefusal(error, t, tp, locale) });
       return;
     }
     setRevealed(current => ({ ...current, [name]: value }));
@@ -115,7 +117,7 @@ function ExecutionVariablesInspector({ runId }: { runId: string }) {
         </button>
         <p className="text-2xs text-ghost">{item.effective_source_ref}{item.overridden ? ` · ${t('executionVariables.manualOverride')}` : ''}</p>
       </div>)}
-      {revealError && <div role="alert">{revealError}</div>}
+      {revealError && <Notice tone="danger" title={t('executionVariables.revealFailed', revealError.name)}>{revealError.reason}</Notice>}
     </div>}
   </div>;
 }
