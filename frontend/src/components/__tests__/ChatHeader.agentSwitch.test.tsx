@@ -198,6 +198,61 @@ describe('ChatHeader — shared agent switcher', () => {
     expect(trigger).not.toHaveTextContent('Custom');
   });
 
+  // KT-2453 — the discussion's own connection is the one its next turn runs on:
+  // the header names it and its model, like the picker, among two Custom connections.
+  describe('a room switched to another Custom connection', () => {
+    const connection = (id: string, name: string, alias: string, model: string): ExternalApiConnectionView => ({
+      id, display_name: name, mention_alias: alias, endpoint: 'https://example.invalid/v1',
+      credential_slug: alias, origin_preset: 'open_router',
+      economy_model: null, default_model: model, reasoning_model: null,
+      created_at: '', updated_at: '', has_credential: true,
+    });
+    const connections = [
+      connection('conn-openrouter', 'OpenRouter', 'openrouter', 'openrouter/auto'),
+      connection('conn-mistral', 'Mistral', 'mistral', 'mistral/medium'),
+    ];
+    const header = async () => {
+      const trigger = screen.getByRole('button', { name: /^disc\.switchAgentAndTier( — |$)/ });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      return trigger;
+    };
+
+    it('names the connection before any turn ran on it', async () => {
+      renderHeader({
+        discussion: { ...makeDiscussion(), agent: 'Custom', participants: ['Custom'], connection_id: 'conn-openrouter' },
+        externalConnections: connections,
+      });
+      const trigger = await header();
+      expect(trigger).toHaveTextContent('@openrouter');
+      expect(trigger).not.toHaveTextContent('Custom');
+      expect(trigger.querySelector('[data-testid="agent-identity-model"]')).toHaveTextContent('openrouter/auto');
+    });
+
+    it('names the new connection, not the one an earlier turn targeted', async () => {
+      const discussion = makeDiscussion() as Discussion & { message_targets: Record<string, Array<{
+        kind: 'discussion_agent'; agent_type: 'Custom'; connection_id: string;
+      }>> };
+      discussion.agent = 'Custom';
+      discussion.connection_id = 'conn-mistral';
+      discussion.messages = [{
+        id: 'ask-1', role: 'User', channel: 'main', content: '@openrouter hello', agent_type: null,
+        timestamp: '2026-12-17T09:00:00Z', tokens_used: 0, auth_mode: null,
+      }];
+      discussion.message_targets = {
+        'ask-1': [{ kind: 'discussion_agent', agent_type: 'Custom', connection_id: 'conn-openrouter' }],
+      };
+      renderHeader({ discussion, externalConnections: connections });
+      const trigger = await header();
+      expect(trigger).toHaveTextContent('@mistral');
+      expect(trigger).not.toHaveTextContent('@openrouter');
+      expect(trigger.querySelector('[data-testid="agent-identity-model"]')).toHaveTextContent('mistral/medium');
+
+      fireEvent.click(trigger);
+      expect(screen.getByRole('menuitem', { name: 'Mistral · disc.tier.default' })).toBeDisabled();
+      expect(screen.getByRole('menuitem', { name: 'OpenRouter · disc.tier.default' })).toBeEnabled();
+    });
+  });
+
   it('persists an agent and AI mode together from the quick picker', async () => {
     const { onAgentSwitch } = renderHeader();
     const trigger = screen.getByRole('button', { name: /^disc\.switchAgentAndTier( — |$)/ });

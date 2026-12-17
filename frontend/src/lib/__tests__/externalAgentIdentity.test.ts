@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import type { ExternalApiConnectionView } from '../api';
-import { externalAgentColor, externalAgentTargets, unusableExternalAgentTargets } from '../externalAgentIdentity';
+import type { Discussion } from '../../types/generated';
+import {
+  discussionConnectionId,
+  externalAgentColor,
+  externalAgentTargets,
+  unusableExternalAgentTargets,
+  type DiscussionWithMessageTargets,
+} from '../externalAgentIdentity';
 
 describe('externalAgentColor', () => {
   it('gives two connections two different colours', () => {
@@ -67,5 +74,24 @@ describe('external agent targets', () => {
     const native = connection({ id: 'conn-4', origin_preset: 'lite_llm', default_model: null });
     expect(externalAgentTargets([native])).toEqual([]);
     expect(unusableExternalAgentTargets([native])).toEqual([]);
+  });
+});
+
+// KT-2453 — the discussion's own connection is the one its next turn runs on.
+describe('discussionConnectionId', () => {
+  const discussion = (over: Partial<DiscussionWithMessageTargets>): DiscussionWithMessageTargets => ({
+    agent: 'Custom',
+    messages: [{ id: 'ask-1' }],
+    message_targets: {
+      'ask-1': [{ kind: 'discussion_agent', agent_type: 'Custom', connection_id: 'conn-first' }],
+    },
+    ...over,
+  } as unknown as Discussion);
+
+  it('prefers the connection the discussion was switched to over an earlier turn\'s', () => {
+    expect(discussionConnectionId(discussion({ connection_id: 'conn-now' }))).toBe('conn-now');
+    // A discussion saved without one still reads its turns; a native agent has none.
+    expect(discussionConnectionId(discussion({ connection_id: null }))).toBe('conn-first');
+    expect(discussionConnectionId(discussion({ agent: 'LiteLlm', connection_id: 'conn-now' }))).toBeNull();
   });
 });
