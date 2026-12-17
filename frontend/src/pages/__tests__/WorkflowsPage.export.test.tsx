@@ -269,9 +269,38 @@ describe('WorkflowsPage — notify URLs of an export (KT-2329)', () => {
     await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name })); });
     await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [], [ENTRY]));
     await waitFor(() => expect(screen.getByRole('checkbox', { name })).toBeChecked());
+    // The dialog says what the file now holds: the URL is no longer masked.
+    const after = screen.getByTestId('export-cited');
+    expect(after).toHaveTextContent('1 URL de notification est gardée telle quelle dans le fichier');
+    expect(after).not.toHaveTextContent('est masquée');
+    expect(within(after).getByTestId('export-urls-why')).toHaveTextContent(
+      'Masquées par défaut : une URL peut être elle-même la clé. Une URL cochée est écrite telle quelle');
     fireEvent.click(screen.getByTestId('export-cited-download'));
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
     expect(vi.mocked(triggerDownload).mock.calls[0][1]).toBe(kept.blob);
+  });
+
+  it('lets a URL be kept only once its value is shown', async () => {
+    let answer: (workflow: Workflow) => void = () => {};
+    await openAndExport(MASKED, id => (id === 'wf-alert'
+      ? new Promise<Workflow>(resolve => { answer = resolve; })
+      : Promise.resolve(WORKFLOW)));
+    const dialog = await screen.findByTestId('export-cited');
+    expect(within(dialog).getByTestId('export-url-value')).toHaveTextContent('…');
+    expect(within(dialog).getByTestId('export-url-keep')).toBeDisabled();
+    await act(async () => { answer(ALERT); });
+    expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
+    expect(within(dialog).getByTestId('export-url-keep')).toBeEnabled();
+  });
+
+  it('cannot keep a URL whose value cannot be read', async () => {
+    await openAndExport(MASKED, async id => {
+      if (id === 'wf-alert') throw new Error('gone');
+      return WORKFLOW;
+    });
+    const dialog = await screen.findByTestId('export-cited');
+    expect(await within(dialog).findByText('Valeur illisible')).toBeInTheDocument();
+    expect(within(dialog).getByTestId('export-url-keep')).toBeDisabled();
   });
 
   it('downloads the masked file when the user keeps nothing', async () => {

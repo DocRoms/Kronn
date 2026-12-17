@@ -523,3 +523,18 @@ describe('the Automation labels of KT-2328', () => {
     }
   });
 });
+
+// KT-2329 — a rollback step of the export dialog is named as the wizard names
+// rollback steps, quoted as its sibling « Step » row.
+describe('the rollback step of the export dialog', () => {
+  it('uses the wizard term and the quotes of a step row', () => {
+    for (const locale of terms.LOCALES) {
+      const dict = (dictionaries as Dicts)[locale];
+      const term = dict['wiz.rollbackTitle'].replace(/\s*[(（].*$/, '');
+      const label = dict['exp.keepUrls.rollbackStep'];
+      expect(label.toLowerCase(), `${locale}: ${label}`).toContain(term.toLowerCase());
+      const quotes = (text: string) => text.replace(/^.*?(\S?\s?)\{0\}(\s?\S?)$/, '$1|$2');
+      expect(quotes(label), locale).toBe(quotes(dict['exp.keepUrls.step']));
+    }
+  });
+});

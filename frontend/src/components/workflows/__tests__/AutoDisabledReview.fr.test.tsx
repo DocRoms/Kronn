@@ -238,7 +238,7 @@ describe('a schedule paused for a configuration cause', () => {
     await act(async () => { fireEvent.click(screen.getByText('Approuver ces 2 lignes et tout réactiver')); });
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('Réactiver le workflow ?');
-    expect(dialog).toHaveTextContent('Les 2 lignes en attente d’approbation sont aussi approuvées. Ce workflow se déclenche tout seul : le réactiver relance ses runs automatiques.');
+    expect(dialog).toHaveTextContent('Les 2 lignes en attente d’approbation seront aussi approuvées. Ce workflow se déclenche tout seul : le réactiver relance ses runs automatiques.');
     expect(dialog).not.toHaveTextContent('d’entre eux');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Approuver ces 2 lignes et tout réactiver' })); });
     expect(onApprove).toHaveBeenCalledWith(lines, ['nightly']);

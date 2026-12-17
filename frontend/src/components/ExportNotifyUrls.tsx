@@ -33,6 +33,7 @@ export function ExportNotifyUrls({ urls, kept, onKeep, busy = false, titled = fa
           const step = url.field.name;
           const keep = url.keep;
           const value = keep ? values[keep] : undefined;
+          const checked = !!keep && kept.includes(keep);
           return (
             <li key={keep ?? `${url.workflowId}:${step}`} className="export-cited-row" data-testid="export-url-row">
               <div className="export-cited-head">
@@ -49,7 +50,8 @@ export function ExportNotifyUrls({ urls, kept, onKeep, busy = false, titled = fa
                 </span>
                 {keep && (
                   <label className="export-cited-keep">
-                    <input type="checkbox" checked={kept.includes(keep)} disabled={busy}
+                    {/* Kept only once its value is shown; a kept one can always be masked again. */}
+                    <input type="checkbox" checked={checked} disabled={busy || (!checked && typeof value !== 'string')}
                       data-testid="export-url-keep" aria-label={t('exp.keepUrls.keepNamed', step)}
                       onChange={event => onKeep(event.target.checked
                         ? [...kept, keep]
