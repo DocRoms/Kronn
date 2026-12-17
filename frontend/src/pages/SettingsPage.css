@@ -4317,6 +4317,13 @@
   text-decoration: underline;
 }
 
+/* A link to a guide inside a hint: the card's accent, never the browser's blue. */
+.set-guide-link,
+.set-guide-link:visited {
+  color: var(--kr-accent-text);
+  text-decoration: underline;
+}
+
 /* P2 — one-time recovery-code reveal (RecoverySection). Monospace, wraps the
    long "KRECOV1.…" string, selectable in one triple-click. */
 .set-recovery-code {

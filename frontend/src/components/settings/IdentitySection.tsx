@@ -21,7 +21,7 @@ export const CONTACTS_GUIDE_URL =
 
 function GuideLink({ t }: { t: (key: string) => string }) {
   return (
-    <a href={CONTACTS_GUIDE_URL} target="_blank" rel="noopener noreferrer" data-testid="contacts-guide-link">
+    <a href={CONTACTS_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="set-guide-link" data-testid="contacts-guide-link">
       {t('contacts.guideLink')}
     </a>
   );
