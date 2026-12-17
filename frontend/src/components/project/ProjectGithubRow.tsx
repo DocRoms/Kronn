@@ -37,13 +37,29 @@ export function GithubConnectDialog({
   const scope = connection.scope;
   const broad = !!scope?.verified && scope.broad;
 
-  // KT-2452 — the row passes `onCancel` inline: the focus is set once on open,
-  // or every row render (busy, error) would move it back to the first control.
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const firstFocused = useRef(false);
+  // KT-2452 — the row passes `onCancel` inline: Escape reads the latest one, so
+  // a row render (busy, error) never re-runs the open effect and moves the focus.
   const onCancelRef = useRef(onCancel);
   useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
 
+  // The dialog opens while the scope refreshes, its first control disabled: the
+  // focus waits on the dialog, then moves to that control once, unless the user
+  // already moved to another one.
   useEffect(() => {
-    firstRef.current?.focus();
+    if (firstFocused.current) return;
+    const root = dialogRef.current;
+    const first = firstRef.current;
+    if (first && !first.disabled) {
+      firstFocused.current = true;
+      if (!root?.contains(document.activeElement) || document.activeElement === root) first.focus();
+    } else if (!root?.contains(document.activeElement)) {
+      root?.focus();
+    }
+  }, [busy]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onCancelRef.current();
     };
@@ -54,10 +70,12 @@ export function GithubConnectDialog({
   return (
     <div className="gh-dialog-backdrop" onClick={onCancel}>
       <div
+        ref={dialogRef}
         className="gh-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
         data-testid="github-connect-dialog"
         onClick={event => event.stopPropagation()}
       >

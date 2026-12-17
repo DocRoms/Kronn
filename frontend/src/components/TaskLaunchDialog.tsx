@@ -156,15 +156,15 @@ function TaskLaunchDialogContent({
   }, [branchFromProject, projectId]);
 
   // KT-2452 — the worker brief names the cargo gate only for a project with a
-  // Cargo root (`detect_toolchains`, whose Cargo roots are these); null until known.
-  const [cargoProject, setCargoProject] = useState<boolean | null>(null);
+  // Cargo root (`detect_toolchains`, whose Cargo roots are these); null while read.
+  const [cargoProject, setCargoProject] = useState<boolean | null>(projectId ? null : false);
   useEffect(() => {
     if (!projectId) return undefined;
     let active = true;
     projectsApi.laneWarmRustRoots(projectId)
       .then(roots => { if (active) setCargoProject(roots.length > 0); })
-      // Unknown: the wording that names no stack stays.
-      .catch(() => {});
+      // Unknown: the wording that names no stack.
+      .catch(() => { if (active) setCargoProject(false); });
     return () => { active = false; };
   }, [projectId]);
 
@@ -437,9 +437,11 @@ function TaskLaunchDialogContent({
               placeholder={cargoProject ? t('orch.config.validationsHint') : undefined}
             />
           </label>
-          <p className="set-hint orch-launch-validations-hint" data-testid="launch-validations-default">
-            {t(cargoProject ? 'orch.config.validationsDefaultCargo' : 'orch.config.validationsDefaultGeneric')}
-          </p>
+          {cargoProject !== null && (
+            <p className="set-hint orch-launch-validations-hint" data-testid="launch-validations-default">
+              {t(cargoProject ? 'orch.config.validationsDefaultCargo' : 'orch.config.validationsDefaultGeneric')}
+            </p>
+          )}
           {validations.split('\n').some(isFullSuiteValidation) && (
             <div className="set-expose-warn orch-launch-validations-hint" role="status" data-testid="launch-full-suite-warning">
               <AlertTriangle size={13} />

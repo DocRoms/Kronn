@@ -78,6 +78,15 @@ describe('ArtifactImportDialog', () => {
     });
   });
 
+  // KT-2452 (review) — the file input is hidden; the focus opens on a visible control.
+  it('opens with the focus on its visible file button, inside the dialog', () => {
+    render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused).toBe(screen.getByRole('button', { name: 'pages.import.chooseFile' }));
+    expect(focused.hidden).toBe(false);
+    expect(screen.getByRole('dialog')).toContainElement(focused);
+  });
+
   // KT-2452 — the callers pass their callbacks inline and re-render while it is open.
   it('keeps the focus where it is when the parent re-renders, and closes with the latest callback', () => {
     const first = vi.fn();

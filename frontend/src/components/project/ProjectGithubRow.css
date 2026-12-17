@@ -74,6 +74,8 @@
   color: var(--kr-text-primary);
   box-shadow: var(--kr-shadow-modal);
 }
+/* The dialog holds the focus only while its first control is disabled. */
+.gh-dialog:focus { outline: none; }
 .gh-dialog h3 { margin: 0; font-size: var(--kr-fs-lg); }
 .gh-dialog p { margin: 0; font-size: var(--kr-fs-sm); line-height: 1.5; }
 .gh-dialog-risk {

@@ -41,6 +41,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
   // KT-2202 — the repository bundle the content came from, until another file replaces it.
   const [bundleOrigin, setBundleOrigin] = useState<RepositoryBundleOrigin | null>(initialBundle?.origin ?? null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const chooseFile = useRef<HTMLButtonElement>(null);
   const [projectId, setProjectId] = useState(initialProjectId ?? '');
   const [projects, setProjects] = useState<Project[]>([]);
   const [choices, setChoices] = useState<ArtifactImportChoice[]>([]);
@@ -82,7 +83,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.querySelector<HTMLElement>('input')?.focus();
+    // The file input is hidden: its visible button is the dialog's first action.
+    chooseFile.current?.focus();
     const keydown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !inFlight.current) { event.preventDefault(); dismissRef.current(); }
       if (event.key !== 'Tab') return;
@@ -180,7 +182,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
           aria-label={t('pages.import.file')}
           onChange={event => { void readFile(event.target.files?.[0]); event.target.value = ''; }} />
         <div className="artifact-import-file-row">
-          <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
+          <button ref={chooseFile} type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
             <Upload size={14} /> {t('pages.import.chooseFile')}
           </button>
           <small>{filename || t('pages.import.noFile')}</small>

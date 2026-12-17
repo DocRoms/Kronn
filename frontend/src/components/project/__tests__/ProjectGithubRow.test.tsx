@@ -150,6 +150,31 @@ describe('ProjectGithubRow', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  // KT-2452 (review) — the dialog opens while the scope refreshes, « Utiliser gh » disabled.
+  it('holds the focus on the dialog during the scope refresh, then gives it to « Utiliser gh » unless the user moved', async () => {
+    getMock.mockResolvedValueOnce(connection());
+    let release: (value: ProjectGithubConnection) => void = () => {};
+    const held = () => new Promise<ProjectGithubConnection>(resolve => { release = resolve; });
+    refreshMock.mockImplementationOnce(held).mockImplementationOnce(held);
+    render(<ProjectGithubRow projectId="p1" enabled />);
+    const open = await screen.findByRole('button', { name: 'github.connect' });
+    act(() => open.focus());
+    fireEvent.click(open);
+    const dialog = await screen.findByRole('dialog');
+    expect(screen.getByRole('button', { name: 'github.dialog.useGh' })).toBeDisabled();
+    expect(document.activeElement).toBe(dialog);
+    await act(async () => release(connection()));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'github.dialog.useGh' }));
+
+    // Reopened, the user goes to the token field before the refresh ends: it keeps the focus.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'github.connect' }));
+    const input = await screen.findByLabelText('github.dialog.tokenLabel');
+    act(() => input.focus());
+    await act(async () => release(connection()));
+    expect(document.activeElement).toBe(input);
+  });
+
   it('keeps the focus in the turn-off dialog while the row re-renders', async () => {
     getMock.mockResolvedValueOnce(connected());
     const view = render(<ProjectGithubRow projectId="p1" enabled />);

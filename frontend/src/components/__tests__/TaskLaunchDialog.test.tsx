@@ -343,24 +343,27 @@ describe('TaskLaunchDialog', () => {
   it('names no stack in the default validations of a project without Rust', async () => {
     renderDialog({ projectId: 'node-app' });
     await waitFor(() => expect(mocks.rustRoots).toHaveBeenCalledWith('node-app'));
-    const hint = screen.getByTestId('launch-validations-default');
-    await waitFor(() => expect(hint).toHaveTextContent(/^orch\.config\.validationsDefaultGeneric$/));
+    const hint = await screen.findByTestId('launch-validations-default');
+    expect(hint).toHaveTextContent(/^orch\.config\.validationsDefaultGeneric$/);
     expect(screen.getByRole('textbox', { name: 'orch.config.validations' })).not.toHaveAttribute('placeholder');
   });
 
-  it('names the cargo gate and example for a project with a Cargo root', async () => {
-    mocks.rustRoots.mockResolvedValue(['backend']);
+  it('shows no text while the project is read, then the cargo gate and example for a Cargo root', async () => {
+    let answer: (roots: string[]) => void = () => {};
+    mocks.rustRoots.mockReturnValue(new Promise<string[]>(resolve => { answer = resolve; }));
     renderDialog();
-    const hint = screen.getByTestId('launch-validations-default');
-    await waitFor(() => expect(hint).toHaveTextContent(/^orch\.config\.validationsDefaultCargo$/));
+    await waitFor(() => expect(mocks.rustRoots).toHaveBeenCalled());
+    expect(screen.queryByTestId('launch-validations-default')).toBeNull();
+
+    await act(async () => answer(['backend']));
+    expect(screen.getByTestId('launch-validations-default')).toHaveTextContent(/^orch\.config\.validationsDefaultCargo$/);
     expect(screen.getByRole('textbox', { name: 'orch.config.validations' })).toHaveAttribute('placeholder', 'orch.config.validationsHint');
   });
 
-  it('names no stack while the project cannot be read', async () => {
+  it('names no stack when the project cannot be read', async () => {
     mocks.rustRoots.mockRejectedValue(new Error('Project not found'));
     renderDialog();
-    await waitFor(() => expect(mocks.rustRoots).toHaveBeenCalled());
-    expect(screen.getByTestId('launch-validations-default')).toHaveTextContent(/^orch\.config\.validationsDefaultGeneric$/);
+    expect(await screen.findByTestId('launch-validations-default')).toHaveTextContent(/^orch\.config\.validationsDefaultGeneric$/);
   });
 
   it('sends the per-run override instead of the default', async () => {
