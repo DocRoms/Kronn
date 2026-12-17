@@ -59,7 +59,7 @@ under `cfg(test)` keep the plain attribute (`acp::test_support`,
 Every other job keeps the default feature set, so Linux coverage and clippy
 are unchanged. Both portability legs, Windows included, skip the Windows- and
 macOS-only test code outside the four suites: no CI job compiles it any more.
-[src: file: backend/src/core/cmd.rs:870]
+[src: file: backend/src/core/cmd.rs:891]
 [src: file: backend/src/core/power_guard.rs:255]
 [src: file: backend/Cargo.toml:23-31]
 

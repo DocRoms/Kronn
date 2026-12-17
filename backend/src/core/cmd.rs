@@ -442,6 +442,27 @@ pub fn project_git_cmd() -> std::process::Command {
     cmd
 }
 
+/// The `(major, minor)` of the git [`git_cmd`] runs, asked once (KT-2449). `None`: no answer.
+fn git_release() -> Option<(u32, u32)> {
+    static RELEASE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    *RELEASE.get_or_init(|| {
+        let out = git_cmd().arg("--version").output().ok()?;
+        release_of(&String::from_utf8_lossy(&out.stdout))
+    })
+}
+
+/// `(major, minor)` of a `git --version` line (`git version 2.45.1.windows.1`).
+fn release_of(line: &str) -> Option<(u32, u32)> {
+    let mut parts = line.trim().strip_prefix("git version ")?.split(['.', ' ']);
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// Whether the git Kronn runs reads a worktree registration's relative `gitdir`: 2.48 and later
+/// (KT-2449). An older one takes it for a missing checkout and cannot lock, unlock or remove it.
+pub fn reads_relative_worktree_links() -> bool {
+    git_release().is_some_and(|release| release >= (2, 48))
+}
+
 /// [`project_git_cmd`] for a checkout an agent may have reconfigured (an audit
 /// step's project after its agent ran): no program its configuration names runs.
 /// Hooks and fsmonitor are off; every `filter.*`, `diff.*`, `merge.*` and
@@ -1061,6 +1082,18 @@ pub mod hostile_git {
         (program.to_str().unwrap().to_string(), marker)
     }
 
+    /// Whether the git Kronn runs is `release` or later; an older one skips the test that
+    /// needs it, saying why (KT-2449).
+    pub fn at_least(release: (u32, u32), needs: &str) -> bool {
+        let found = super::git_release();
+        let new_enough = found.is_some_and(|found| found >= release);
+        if !new_enough {
+            let (major, minor) = release;
+            eprintln!("skipped: {needs} needs git {major}.{minor} or later, found {found:?}");
+        }
+        new_enough
+    }
+
     /// Appends raw bytes to the repository's own configuration.
     pub fn append_config(dir: &Path, bytes: &[u8]) {
         use std::io::Write;
@@ -1076,6 +1109,21 @@ pub mod hostile_git {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// KT-2449 — the release is read from each form `git --version` takes.
+    #[test]
+    fn the_git_release_is_read_from_each_version_line() {
+        for (line, release) in [
+            ("git version 2.47.3\n", Some((2, 47))),
+            ("git version 2.54.0 (Apple Git-157)", Some((2, 54))),
+            ("git version 2.45.1.windows.1", Some((2, 45))),
+            ("git version 3.0", Some((3, 0))),
+            ("version 2.48.0", None),
+            ("git version two", None),
+        ] {
+            assert_eq!(release_of(line), release, "{line}");
+        }
+    }
 
     /// KT-2378 — a group kill never reaches group 0 (the backend's own group),
     /// group 1 (every process) nor the backend's own group by its number.

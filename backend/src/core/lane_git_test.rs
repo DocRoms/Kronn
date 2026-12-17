@@ -254,7 +254,7 @@ fn a_checkout_that_is_not_a_managed_worktree_is_hardened_but_not_pinned() {
 
 #[test]
 fn a_worktree_kronn_created_with_portable_relative_paths_is_pinned_too() {
-    // KT-331: `.git` and `<admin>/gitdir` are both written relative.
+    // KT-331: `.git` is written relative, `<admin>/gitdir` too where git reads it (KT-2449).
     let world = World::new();
     let base = git(world.main.path(), &["rev-parse", "HEAD"]);
     let info = crate::core::worktree::create_task_worktree(&world.root(), "KT-1745", "rel1", &base)
@@ -275,6 +275,28 @@ fn a_worktree_kronn_created_with_portable_relative_paths_is_pinned_too() {
     )
     .unwrap();
     assert!(is_tamper(&lane.verify().unwrap_err()));
+}
+
+/// KT-2449 — a relative `gitdir` an earlier Kronn wrote is made absolute, as git writes it,
+/// only for a git that cannot read it; then that git lists the worktree at its path.
+#[test]
+fn a_relative_back_reference_is_made_absolute_only_for_a_git_before_2_48() {
+    use crate::core::lane_git::make_back_reference_absolute as make_absolute;
+    let world = World::new();
+    let admin = world.root().join(".git/worktrees/task-kt-1745-poc");
+    let relative = "../../../.kronn/worktrees/task-kt-1745-poc/.git\n";
+    fs::write(admin.join("gitdir"), relative).unwrap();
+    let read = || fs::read_to_string(admin.join("gitdir")).unwrap();
+
+    assert_eq!(make_absolute(&admin, &world.worktree, true), Ok(false));
+    assert_eq!(read(), relative);
+    assert_eq!(make_absolute(&admin, &world.worktree, false), Ok(true));
+    let real = without_verbatim_prefix(world.worktree.canonicalize().unwrap());
+    let real = real.to_string_lossy().replace('\\', "/");
+    assert_eq!(read(), format!("{real}/.git\n"));
+    assert_eq!(make_absolute(&admin, &world.worktree, false), Ok(false));
+    let listed = git(&world.root(), &["worktree", "list", "--porcelain"]);
+    assert!(listed.contains(&format!("worktree {real}\n")), "{listed}");
 }
 
 #[test]

@@ -49,7 +49,7 @@ drives a task execution (0.15.0 adds `DelegateSubtasks`).
   checked out (or by moving the ref when no worktree has it), refusing a dirty
   checkout, and sends a conflict back to the worker.
   `[src: file: backend/src/api/orchestration.rs:5233-5655#run_integration]`
-  `[src: file: backend/src/core/worktree.rs:6391-6413#IntegrationTarget]`
+  `[src: file: backend/src/core/worktree.rs:6400-6422#IntegrationTarget]`
 - **Workflow side.** `on_result` routes on a `[SIGNAL: X]` line among the last
   five of the step output; an Agent step can join a room through `room_id`
   (KT-793); `SubWorkflow` foreach records durable per-item markers.
@@ -72,7 +72,7 @@ branch. Checked against the code:
   `[src: file: backend/src/models/orchestration.rs:726-733#OrchestrationRun]`
 - Integration targets `run.target_branch`: through the unique worktree that has
   it checked out, or by moving the ref when no worktree has it; the run needs a
-  `project_id`. `[src: file: backend/src/core/worktree.rs:6406-6412#integration_target]`
+  `project_id`. `[src: file: backend/src/core/worktree.rs:6415-6421#integration_target]`
 - Every principal `task_exec_*` route requires the caller to be that
   discussion's principal (`principal_is_authorized`): an active CLI session of
   the discussion, or the room's native agent during its own running turn. The

@@ -1,49 +1,68 @@
-# Worktree gitdir : profondeur relative et back-reference (KT-331)
+# Worktree gitdir: relative depth and back-reference (KT-331, KT-2449)
 
-`fix_worktree_paths` (`backend/src/core/worktree.rs`) réécrit les deux références
-croisées d'un worktree git en **relatif**, seule forme portable entre la vue
-conteneur (`/host-home/...`) et la vue hôte. Un worktree Kronn vit à
-`<repo>/.kronn/worktrees/<name>` (3 niveaux sous le dépôt).
+`fix_worktree_paths` (`backend/src/core/worktree.rs`) rewrites the cross-references of
+a git worktree to **relative** paths, the only form portable between the container view
+(`/host-home/...`) and the host view. A Kronn worktree lives at
+`<repo>/.kronn/worktrees/<name>` (3 levels below the repository).
 
-## Les deux défauts corrigés
+## Git before 2.48 reads only the forward reference relative (KT-2449)
 
-1. **Forward `<worktree>/.git`** — écrivait `gitdir: ../../.git/worktrees/<name>`
-   (2 niveaux). `../../` remonte à `<repo>/.kronn`, pas `<repo>` → **toute** commande
-   git lancée *à l'intérieur* du worktree échoue (`not a git repository`). Correct =
-   `../../../.git/worktrees/<name>` (3 niveaux, calculé depuis le chemin réel).
+Git reads a relative back-reference (`<repo>/.git/worktrees/<name>/gitdir`) from 2.48
+on. An older git (Debian 13 and Kronn's Docker image: 2.47; Ubuntu 24.04: 2.43) takes it
+for a missing checkout: `git worktree list` shows a garbage path (`prunable` once
+unlocked), and `git worktree lock`, `unlock` and `remove` find no worktree at its path.
+The relative forward `.git` file is read by every git.
 
-2. **Back-reference `<repo>/.git/worktrees/<name>/gitdir`** — écrivait
-   `.kronn/worktrees/<name>/.git`. Git résout ce fichier **relativement à son propre
-   dossier** (`<repo>/.git/worktrees/<name>/`), donc il pointait vers
-   `<repo>/.git/worktrees/<name>/.kronn/worktrees/<name>` (inexistant) → `git worktree
-   list` marque la worktree **`prunable`**, et `git worktree prune` peut supprimer
-   l'entrée admin. Correct = `../../../.kronn/worktrees/<name>/.git` (remonte 3 niveaux
-   jusqu'à la racine, puis redescend).
+So the back-reference is written relative only when the git Kronn runs is 2.48 or later
+(`crate::core::cmd::reads_relative_worktree_links`, asked once per process); otherwise
+git's own absolute path stays. The forward reference is always relative. Kronn does not
+use `git worktree add --relative-paths`: it sets `extensions.relativeWorktrees` in the
+user's repository, and every git before 2.48 then refuses the whole repository.
 
-## Pourquoi c'était latent
+The boot sweep (`sweep_kronn_registrations`) makes the relative back-reference an
+earlier Kronn wrote absolute again for such a git, through
+`lane_git::make_back_reference_absolute`, before it locks or unlocks anything. It writes
+the file itself, rooted and never through a link: `git worktree repair` would also
+rewrite the `.git` file of every other worktree, a file an agent may have turned into a
+link.
 
-Aucun test n'exécutait de vraie commande git *dans* le worktree : ils vérifiaient
-l'existence du fichier `.git` ou une **sous-chaîne** de son contenu — et
-`../../../.git/worktrees/` contient `../../.git/worktrees/` comme sous-chaîne, donc
-l'assertion passait pour les deux formes. Côté runtime, le backend lance git avec
-`current_dir(repo_path)` (le dépôt principal), jamais depuis l'intérieur du worktree.
-Le bug ne mordait donc que quand un worker exécute git dans le checkout — exactement
-le flux worker CLI de KT-328.
+Limits:
 
-## Impact sur les worktrees de discussion existants
+- In Docker with git 2.47 the back-reference names the container path, so the host's
+  `git worktree list` shows that path (Kronn's lock keeps it from being pruned) and the
+  host cannot `git worktree remove` it by its own path. Git inside the worktree works
+  from both views.
+- A back-reference written absolute by an older git stays absolute after a git upgrade:
+  it still works in the view that wrote it.
 
-`create_discussion_worktree` appelle `fix_worktree_paths` sur le chemin de prod
-(`backend/src/api/discussions/crud.rs`) : les worktrees de discussion créés **avant**
-ce correctif portent l'ancien gitdir (2 niveaux + back-ref prunable). Le correctif ne
-répare que les **nouveaux** worktrees ; le chemin de réutilisation
-(`create_discussion_worktree`, branche déjà checkout) retourne tôt sans re-réécrire.
-La réparation des worktrees existants est **hors périmètre de KT-331** (arbitrage
-Romu) : elle relève d'un balayage au boot (territoire KT-322) ou d'une re-création.
+## The two defects KT-331 fixed
 
-## Adoption par les worktrees de tâche (KT-318)
+1. **Forward `<worktree>/.git`**: it was `gitdir: ../../.git/worktrees/<name>` (2
+   levels). `../../` climbs to `<repo>/.kronn`, not `<repo>`, so **every** git command
+   run inside the worktree failed (`not a git repository`). Correct:
+   `../../../.git/worktrees/<name>` (3 levels, derived from the real path).
+2. **Back-reference `<repo>/.git/worktrees/<name>/gitdir`**: it was
+   `.kronn/worktrees/<name>/.git`. Git resolves this file **relative to its own folder**
+   (`<repo>/.git/worktrees/<name>/`), so it named
+   `<repo>/.git/worktrees/<name>/.kronn/worktrees/<name>`, which does not exist: the
+   worktree was `prunable` and `git worktree prune` could drop its registration.
+   Correct: `../../../.kronn/worktrees/<name>/.git`.
 
-`create_task_worktree` s'appuyait sur le gitdir **absolu natif** (contournement tant
-que `fix_worktree_paths` était buggé) : correct pour un worker qui partage la vue FS
-du créateur, mais inutilisable par un worker CLI hôte quand le backend tourne en
-Docker (chemin conteneur). Depuis KT-331 il appelle `fix_worktree_paths` corrigé
-(forme relative portable) — le prérequis Git du handshake CLI (KT-328).
+Worktrees made before KT-331 keep the 2-level forms: repairing them was left out of
+KT-331 (owner's decision); recreate them.
+
+## Why it stayed latent
+
+No test ran a real git command *inside* the worktree: they checked that `.git` existed,
+or a **substring** of its content, and `../../../.git/worktrees/` contains
+`../../.git/worktrees/`. The backend runs git with `current_dir(repo_path)`, never from
+inside the worktree, so the bug only bit when a worker ran git in the checkout (KT-328).
+Likewise the relative back-reference only fails under a git older than 2.48, which CI
+does not run (KT-2449).
+
+## Task worktrees (KT-318)
+
+`create_task_worktree` kept git's **native absolute** gitdir while `fix_worktree_paths`
+was broken: right for a worker sharing the creator's file system view, unusable by a
+host CLI worker when the backend runs in Docker. Since KT-331 it calls
+`fix_worktree_paths` too (a prerequisite of the CLI handshake, KT-328).

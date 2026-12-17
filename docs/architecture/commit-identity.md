@@ -89,12 +89,12 @@ The list is **Settings › Workers › OS junk files** (`workers.os_junk_pattern
 validated on save (`WorkersConfig::validate`, `os_junk_pattern_problem`) and
 published to the process by `config::save` and at boot
 (`worktree::set_os_junk_patterns`).
-[src: file: backend/src/core/worktree.rs:1870-1871#set_os_junk_patterns]
+[src: file: backend/src/core/worktree.rs:1872-1873#set_os_junk_patterns]
 
 - Each lane Kronn creates excludes the patterns in the repository's local exclude
   (`ensure_os_junk_excluded`), without touching a tracked `.gitignore`.
-  [src: file: backend/src/core/worktree.rs:1922-1924#ensure_os_junk_excluded]
+  [src: file: backend/src/core/worktree.rs:1924-1926#ensure_os_junk_excluded]
 - A checkout that holds only junk is not dirty: delivery and cleanup go through.
   A *tracked* junk file that changed is still work.
-  [src: file: backend/src/core/worktree.rs:8348-8354#worktree_dirty_files]
+  [src: file: backend/src/core/worktree.rs:8357-8363#worktree_dirty_files]
 - A type change (`T`, a file replaced by a symlink) is delivered as *Modified*.

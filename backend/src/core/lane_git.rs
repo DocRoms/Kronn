@@ -959,6 +959,42 @@ pub fn registration_gitdir(root: &Path, admin: &Path) -> Option<String> {
     })
 }
 
+/// KT-2449 — the relative `gitdir` of the registration `admin`, already proven to name the
+/// checkout `checkout`, rewritten as git writes it (absolute, canonical) unless `reads_relative`:
+/// git before 2.48 finds no worktree at a relative one. Written below `admin`'s parent, never
+/// through a link. `Ok(true)`: rewritten.
+pub fn make_back_reference_absolute(
+    admin: &Path,
+    checkout: &Path,
+    reads_relative: bool,
+) -> Result<bool, String> {
+    let registrations = admin
+        .parent()
+        .ok_or_else(|| format!("{} has no parent folder", admin.display()))?;
+    let relative = registration_gitdir(registrations, admin)
+        .is_some_and(|text| !text.is_empty() && Path::new(&text).is_relative());
+    if reads_relative || !relative {
+        return Ok(false);
+    }
+    let real = checkout
+        .canonicalize()
+        .map(without_verbatim_prefix)
+        .map_err(|error| format!("{} cannot be resolved: {error}", checkout.display()))?;
+    let dot_git = real.join(".git").to_string_lossy().replace('\\', "/");
+    crate::core::fs_guard::guarded_replace(
+        registrations,
+        &admin.join("gitdir"),
+        format!("{dot_git}\n").as_bytes(),
+    )
+    .map(|()| true)
+    .map_err(|error| {
+        format!(
+            "{} keeps a relative `gitdir`, which git before 2.48 cannot read: {error}",
+            admin.display()
+        )
+    })
+}
+
 /// Whether the `gitdir` file `content` of the registration `admin` names `<work_dir>/.git` as
 /// git writes it (absolute, `work_dir` canonical) or as `fix_worktree_paths` does (`../`
 /// steps up from `admin`, then plain names), with one final newline at most. Never resolved

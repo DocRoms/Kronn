@@ -3609,7 +3609,10 @@ mod tests {
     /// run checkout runs its steps.
     #[tokio::test]
     async fn an_exec_step_runs_in_a_managed_checkout_of_a_reftable_repository() {
-        use crate::core::cmd::hostile_git::{git, managed_worktree};
+        use crate::core::cmd::hostile_git::{at_least, git, managed_worktree};
+        if !at_least((2, 45), "`git init --ref-format=reftable`") {
+            return;
+        }
         let main = tempfile::tempdir().unwrap();
         git(
             main.path(),

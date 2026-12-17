@@ -1366,6 +1366,8 @@ pub fn ensure_build_disk_headroom(path: &Path) -> Result<(), String> {
 /// When created inside Docker, these contain container paths (`/host-home/...`).
 /// This rewrites them to RELATIVE paths so the same checkout resolves from both the
 /// container and the host — the only form portable across the two filesystem views.
+/// The back-reference only for a git that reads it, 2.48 and later (KT-2449): an older one
+/// keeps its own absolute path, which it needs to list, lock, unlock and remove the worktree.
 ///
 /// The forward reference must climb one `../` per level the worktree is nested under
 /// the repo root. The canonical layout is `<repo>/.kronn/worktrees/<name>` (3 levels),
@@ -1428,7 +1430,7 @@ fn fix_worktree_paths(repo_path: &Path, worktree_path: &Path) {
     //    following a link (KT-1595).
     let git_admin = repo_path.join(".git");
     let gitdir_file = git_admin.join("worktrees").join(&wt_name).join("gitdir");
-    if gitdir_file.exists() {
+    if gitdir_file.exists() && crate::core::cmd::reads_relative_worktree_links() {
         let content = format!("../../../{}/.git\n", rel_from_repo);
         if let Err(e) =
             crate::core::fs_guard::guarded_replace(&git_admin, &gitdir_file, content.as_bytes())
@@ -3187,6 +3189,13 @@ pub fn sweep_kronn_registrations(
                     )
                 ));
                 continue;
+            }
+            // KT-2449 — the relative one an earlier Kronn wrote, read by git 2.48+ only.
+            let reads = crate::core::cmd::reads_relative_worktree_links();
+            if let Err(error) =
+                crate::core::lane_git::make_back_reference_absolute(&admin, &checkout, reads)
+            {
+                sweep.findings.push(error);
             }
             let is_locked = std::fs::symlink_metadata(admin.join("locked")).is_ok();
             if !recorded(&checkout) {
@@ -9565,9 +9574,16 @@ mod tests {
                 .join("gitdir"),
         )
         .unwrap();
+        // Git before 2.48 keeps its own absolute one (KT-2449).
+        let back = match crate::core::cmd::reads_relative_worktree_links() {
+            true => format!("../../../.kronn/worktrees/{}/.git\n", wt_name),
+            false => format!(
+                "{}\n",
+                wt_path.canonicalize().unwrap().join(".git").display()
+            ),
+        };
         assert_eq!(
-            gitdir_content,
-            format!("../../../.kronn/worktrees/{}/.git\n", wt_name),
+            gitdir_content, back,
             "back-reference must climb to the repo root (else git marks it prunable), got: {}",
             gitdir_content
         );
@@ -9615,10 +9631,11 @@ mod tests {
             fs::read_to_string(wt.join(".git")).unwrap(),
             "gitdir: ../../../.git/worktrees/feat"
         );
-        assert_eq!(
-            fs::read_to_string(admin.join("gitdir")).unwrap(),
-            "../../../.kronn/worktrees/feat/.git\n"
-        );
+        let back = match crate::core::cmd::reads_relative_worktree_links() {
+            true => "../../../.kronn/worktrees/feat/.git\n",
+            false => "stale", // git before 2.48 keeps its own (KT-2449)
+        };
+        assert_eq!(fs::read_to_string(admin.join("gitdir")).unwrap(), back);
     }
 
     /// KT-2100 — a checkout whose pointer names another registration than its folder's name
@@ -9694,6 +9711,9 @@ mod tests {
             "back-reference resolved under .git/worktrees instead of the repo root: {}",
             our_line
         );
+        // KT-2449 — the git Kronn runs, 2.48 or older, finds it by its path.
+        git(repo.path(), &["worktree", "unlock", &info.path]);
+        git(repo.path(), &["worktree", "remove", "--force", &info.path]);
     }
 
     #[test]
@@ -10712,8 +10732,9 @@ mod tests {
         let repo = make_test_repo("branch-relative-gitdir");
         let info = create_discussion_worktree(repo.path(), "proj", "relative", "main").unwrap();
         let admin = registered_worktree_git_dir(repo.path(), Path::new(&info.path)).unwrap();
-        let gitdir = fs::read_to_string(admin.join("gitdir")).unwrap();
-        assert!(Path::new(gitdir.trim()).is_relative(), "{gitdir}");
+        // As Kronn writes it for git 2.48+, and an earlier Kronn did for any git (KT-2449).
+        let relative = "../../../.kronn/worktrees/proj--relative/.git\n";
+        fs::write(admin.join("gitdir"), relative).unwrap();
 
         assert_eq!(
             find_branch_for_worktree(repo.path(), &info.path),
@@ -17951,6 +17972,27 @@ mod tests {
             0,
             "idempotent"
         );
+    }
+
+    /// KT-2449 — after the boot sweep, the git Kronn runs (2.48 or older) unlocks and removes a
+    /// worktree an earlier Kronn linked back with a relative `gitdir`.
+    #[test]
+    fn after_the_sweep_git_removes_a_worktree_linked_back_relative() {
+        let repo = make_test_repo("relative-sweep");
+        let lane = create_discussion_worktree(repo.path(), "proj", "rel", "main").unwrap();
+        let admin = admin_of_checkout(&lane.path);
+        fs::write(
+            admin.join("gitdir"),
+            "../../../.kronn/worktrees/proj--rel/.git\n",
+        )
+        .unwrap();
+
+        let sweep = sweep_kronn_registrations(repo.path(), &|_| true).unwrap();
+
+        assert!(sweep.findings.is_empty(), "{sweep:?}");
+        git(repo.path(), &["worktree", "unlock", &lane.path]);
+        git(repo.path(), &["worktree", "remove", "--force", &lane.path]);
+        assert!(!admin.exists());
     }
 
     /// KT-2100 — one registration git cannot lock is a finding: the sweep goes on and locks

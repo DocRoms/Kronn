@@ -663,8 +663,8 @@ pass (a frequent schedule adds no fire during the repeated hour).
   prunable entries under `<repo>/.kronn/`. Boot repeats that prune for every
   project. It never runs a blanket `git worktree prune`: that would also drop
   a user's own worktree on an unmounted drive.
-  [src: file: backend/src/core/worktree.rs:3049-3057#remove_nested_worktrees]
-  [src: file: backend/src/core/worktree.rs:3090-3100#prune_kronn_worktrees]
+  [src: file: backend/src/core/worktree.rs:3051-3059#remove_nested_worktrees]
+  [src: file: backend/src/core/worktree.rs:3092-3102#prune_kronn_worktrees]
   [src: file: backend/src/workflows/workspace.rs:1127-1145#prune_orphan_worktrees]
   Kronn removes the checkout and its registration itself, as above; the run's own
   `kronn/…` branch is deleted only when fully integrated, by compare-and-swap
