@@ -40455,7 +40455,7 @@ async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
     use crate::core::dispatch_reaper::ReapReport;
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (_task, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    let (_task, _parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
     let beside: fn(&str) -> ReapReport = |_| ReapReport {
         unverified: true,
         unverified_beside_run: true,
@@ -40465,39 +40465,61 @@ async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
         unverified: true,
         ..Default::default()
     };
-    for (label, agent, reap, holds) in [
-        ("agent-gone", Some((4242, None)), beside, false),
-        ("no-agent-recorded", None, beside, true),
-        ("run-unverified", Some((4242, None)), blind, true),
-        ("http-worker", None, beside, false),
+    type Kill = fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome;
+    let (gone, kill_fails): (Kill, Kill) = (ghost_agent_gone, |_, _| panic!("the kill fails"));
+    for (label, agent, kill, reap, http, holds) in [
+        ("agent-gone", Some((4242, None)), gone, beside, false, false),
+        ("no-agent-recorded", None, gone, beside, false, true),
+        (
+            "run-unverified",
+            Some((4242, None)),
+            gone,
+            blind,
+            false,
+            true,
+        ),
+        ("http-worker", None, gone, beside, true, false),
+        (
+            "http-kill-failed",
+            Some((4242, None)),
+            kill_fails,
+            beside,
+            true,
+            true,
+        ),
     ] {
         let dispatch = ghost_dispatch(label);
         let instance = crate::core::dispatch_reaper::instance_id();
         ghost_launch(&db, &dispatch, &exec_id, instance, agent).await;
-        if label == "http-worker" {
-            // Its dispatch names an HTTP agent: no agent process to be hidden.
-            let (dispatch, child) = (dispatch.clone(), child.clone());
+        if http {
+            // An HTTP worker's dispatch, as launched: no override, its room's
+            // agent runs it.
+            let dispatch = dispatch.clone();
             db.with_conn(move |conn| {
                 conn.execute(
+                    "INSERT INTO discussions (id, title, agent, created_at, updated_at) \
+                     VALUES (?1, 'HTTP worker', 'LiteLlm', datetime('now'), datetime('now'))",
+                    [format!("d-{dispatch}")],
+                )?;
+                conn.execute(
                     "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
-                     VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9001)",
-                    rusqlite::params![format!("m-{dispatch}"), child],
+                     VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 1)",
+                    rusqlite::params![format!("m-{dispatch}"), format!("d-{dispatch}")],
                 )?;
                 conn.execute(
                     "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
-                         trigger_sort_order, dedupe_key, agent_override_json, \
-                         chain_prompt_ids_json, status, available_at, created_at, updated_at) \
-                     VALUES (?1, ?2, ?3, 9001, ?1, '\"LiteLlm\"', '[]', 'Completed', \
-                         '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
-                    rusqlite::params![dispatch, child, format!("m-{dispatch}")],
+                         trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                         available_at, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, 1, ?1, '[]', 'Completed', '2026-11-26T00:00:00Z', \
+                         '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+                    rusqlite::params![dispatch, format!("d-{dispatch}"), format!("m-{dispatch}")],
                 )?;
                 Ok(())
             })
             .await
             .unwrap();
         }
-        let stop =
-            stop_worker_dispatch_processes_with(&db, &dispatch, ghost_agent_gone, reap).await;
+        let stop = stop_worker_dispatch_processes_with(&db, &dispatch, kill, reap).await;
         assert_eq!(stop.may_still_run(), holds, "{label}: {stop:?}");
         let row = ghost_row(&db, &dispatch).await;
         assert_eq!(row.stopped_at.is_none(), holds, "{label}");
@@ -40590,10 +40612,11 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
         }
     };
 
+    let mut passes = std::collections::HashMap::new();
     // Its completion observer is still settling it: not even stopped.
     let observer =
         crate::CancelGuard::insert(&state.cancel_registry, dispatch_settling_key(&dispatch));
-    requeue_dead_dispatches_with(&state, ghost_agent_gone, counted.clone()).await;
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, counted.clone()).await;
     assert_eq!(
         (
             status().await,
@@ -40615,17 +40638,47 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
             ghost_reap_nothing(tag)
         }
     };
-    requeue_dead_dispatches_with(&state, ghost_agent_gone, taking_over).await;
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, taking_over).await;
     assert_eq!(status().await, running);
     took_over.lock().unwrap().take();
     // A process that survives: stopped again at the next pass, not requeued.
-    requeue_dead_dispatches_with(&state, ghost_agent_gone, ghost_reap_a_survivor).await;
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_a_survivor)
+        .await;
     assert_eq!(status().await, running);
     // Nothing is left: requeued once.
-    requeue_dead_dispatches_with(&state, ghost_agent_gone, counted).await;
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, counted).await;
     assert_eq!(
         status().await,
         crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+    // Run again and dead, a survivor in every stop: escalated after the bound.
+    {
+        let dispatch = dispatch.clone();
+        db.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE agent_dispatch_jobs SET status = 'Running', \
+                     agent_started_at = '2026-11-26T00:00:00Z' WHERE id = ?1",
+                [dispatch],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    for _ in 1..WATCHDOG_STOP_PASSES {
+        requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_a_survivor)
+            .await;
+        assert_eq!(status().await, running);
+    }
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_a_survivor)
+        .await;
+    let escalated = dispatch_of(&db, dispatch.clone()).await;
+    assert_eq!(
+        (escalated.status, escalated.failure_kind.as_deref()),
+        (
+            crate::db::agent_dispatch::DispatchStatus::Failed,
+            Some("dispatch_stalled")
+        )
     );
 }
 

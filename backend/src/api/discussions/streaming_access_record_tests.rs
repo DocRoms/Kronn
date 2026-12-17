@@ -8,7 +8,6 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const ROOM: &str = "http-access-room";
-const DISPATCH: &str = "http-worker-dispatch";
 
 /// The room a turn runs in, besides its level.
 #[derive(Default)]
@@ -24,6 +23,16 @@ struct Room {
     dispatch: bool,
 }
 
+fn actor() -> crate::models::OrchestrationActor {
+    crate::models::OrchestrationActor {
+        kind: crate::models::PlanningActorKind::Backend,
+        id: Some("access-record-test".into()),
+        session_id: None,
+        source_message_id: None,
+        token_declared: false,
+    }
+}
+
 fn seed_worker_room(conn: &rusqlite::Connection, http_worker: bool) -> anyhow::Result<()> {
     conn.execute(
         "INSERT INTO discussions (id, title, created_at, updated_at)
@@ -31,52 +40,51 @@ fn seed_worker_room(conn: &rusqlite::Connection, http_worker: bool) -> anyhow::R
         [],
     )?;
     conn.execute(
-        "INSERT INTO planning_tasks (id, task_number, title, created_at, updated_at)
-         VALUES ('t-worker', 1, 'Worker task', datetime('now'), datetime('now'))",
+        "INSERT INTO planning_tasks (id, task_number, title, status, created_at, updated_at)
+         VALUES ('t-worker', 1, 'Worker task', 'todo', datetime('now'), datetime('now'))",
         [],
     )?;
-    let actor = crate::models::OrchestrationActor {
-        kind: crate::models::PlanningActorKind::Backend,
-        id: Some("access-record-test".into()),
-        session_id: None,
-        source_message_id: None,
-        token_declared: false,
-    };
     let mut launch = crate::models::LaunchSingleTaskInput::new("t-worker", "d-parent");
     if http_worker {
-        launch.worker_target_kind = Some(crate::models::MessageTargetKind::Agent);
+        launch.worker_target_kind = Some(crate::models::MessageTargetKind::DiscussionAgent);
         launch.worker_agent_type = Some("LiteLlm".into());
     }
-    let execution = crate::db::orchestration::launch_single_task(conn, &launch, &actor)?.execution;
+    let execution =
+        crate::db::orchestration::launch_single_task(conn, &launch, &actor())?.execution;
     crate::db::orchestration::set_execution_sub_discussion(conn, &execution.id, ROOM)?;
     Ok(())
 }
 
-/// The claimed dispatch of the worker room's execution, triggered by `u1`.
-fn seed_worker_dispatch(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+/// The worker's launch through the provisioning checkpoint, as an HTTP worker
+/// (`discussion_agent`) is launched, then its dispatch claimed.
+fn seed_worker_dispatch(
+    conn: &rusqlite::Connection,
+    brief: &DiscussionMessage,
+) -> anyhow::Result<String> {
     let execution = crate::db::orchestration::get_execution_for_sub_discussion(conn, ROOM)?
         .ok_or_else(|| anyhow::anyhow!("no worker execution"))?;
-    crate::db::agent_dispatch::enqueue(
+    let execution = crate::api::orchestration::advance_to_provisioning(conn, execution, &actor())?;
+    let target = crate::models::MessageTarget::discussion_agent(crate::models::AgentType::LiteLlm);
+    let outcome = crate::db::orchestration::commit_provisioning_checkpoint(
         conn,
-        crate::db::agent_dispatch::NewAgentDispatchJob {
-            id: DISPATCH,
-            discussion_id: ROOM,
-            trigger_message_id: "u1",
-            trigger_sort_order: 1,
-            dedupe_key: DISPATCH,
-            agent_override: Some(&crate::models::AgentType::LiteLlm),
-            chain_prompt_ids: &[],
-            batch_item: None,
-            group_id: None,
-            group_concurrency_limit: None,
+        &crate::db::orchestration::ProvisioningCheckpoint {
+            exec_id: &execution.id,
+            sub_discussion_id: ROOM,
+            task_reference: "t-worker",
+            attempt_no: 0,
+            brief,
+            target: &target,
+            actor: &actor(),
         },
     )?;
-    crate::db::orchestration::attach_execution_dispatch(conn, &execution.id, DISPATCH)?;
+    let crate::db::orchestration::CheckpointOutcome::Committed { dispatch_job_id } = outcome else {
+        anyhow::bail!("the provisioning checkpoint did not commit");
+    };
     conn.execute(
         "UPDATE agent_dispatch_jobs SET status = 'Running', claimed_at = datetime('now') WHERE id = ?1",
-        [DISPATCH],
+        [&dispatch_job_id],
     )?;
-    Ok(())
+    Ok(dispatch_job_id)
 }
 
 /// One LiteLLM turn in `room` at `level`, against a local upstream: the access
@@ -119,7 +127,7 @@ async fn run_turn(level: TrustLevel, room: Room) -> crate::AppState {
     let project_path = project_path.canonicalize().unwrap();
     let project_path = project_path.to_string_lossy().into_owned();
     let (no_project, worker, dispatch) = (room.no_project, room.worker, room.dispatch);
-    db.with_conn(move |conn| {
+    let dispatch_id = db.with_conn(move |conn| {
         conn.execute(
             "INSERT INTO projects (id, name, path, created_at, updated_at)
              VALUES ('p-http', 'Project', ?1, datetime('now'), datetime('now'))",
@@ -160,10 +168,13 @@ async fn run_turn(level: TrustLevel, room: Room) -> crate::AppState {
             reply_to_message_id: None,
         };
         crate::db::discussions::insert_message(conn, ROOM, &user)?;
-        if dispatch {
-            seed_worker_dispatch(conn)?;
-        }
-        Ok(())
+        let brief = DiscussionMessage {
+            id: "brief".into(),
+            ..user
+        };
+        dispatch
+            .then(|| seed_worker_dispatch(conn, &brief))
+            .transpose()
     })
     .await
     .unwrap();
@@ -178,7 +189,7 @@ async fn run_turn(level: TrustLevel, room: Room) -> crate::AppState {
         ROOM.into(),
         None,
         None,
-        dispatch.then(|| DISPATCH.to_string()),
+        dispatch_id,
         None,
         Some(tx),
     )
@@ -299,7 +310,11 @@ async fn an_http_task_worker_launch_is_recorded_with_no_agent_group() {
     let state = run_turn(TrustLevel::Full, room).await;
     let launch = state
         .db
-        .with_read_conn(|conn| crate::db::worker_processes::get(conn, DISPATCH))
+        .with_read_conn(|conn| {
+            let execution = crate::db::orchestration::get_execution_for_sub_discussion(conn, ROOM)?;
+            let dispatch = execution.and_then(|execution| execution.dispatch_job_id);
+            crate::db::worker_processes::get(conn, dispatch.as_deref().unwrap_or_default())
+        })
         .await
         .unwrap()
         .expect("the HTTP worker's launch is recorded");

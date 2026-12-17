@@ -60,7 +60,8 @@ What is taken, and what is not:
   [src: file: backend/src/core/dispatch_reaper.rs:309-338#hidden_kin]
 [src: file: backend/src/core/dispatch_reaper_test.rs:195-199#start_python_under_shell]
 - Boot stops only the worker sessions its own instance recorded (KT-2021).
-  Each worker launch leaves a row in `task_worker_processes`: dispatch,
+  Each CLI or HTTP worker launch leaves a row in `task_worker_processes` (a
+  joined CLI worker, which Kronn does not start, has none): dispatch,
   execution, instance id, then the agent's process group and start stamp. At
   boot, before the lanes are classified, every unsettled row of this instance
   is stopped: the recorded group is killed only when its start stamp still
@@ -78,7 +79,8 @@ What is taken, and what is not:
 - The watchdog requeues a dispatch only once it is proven dead: neither its
   stream nor its completion observer (registered as `settling:<dispatch>`
   until its settlement is written) is registered, and its stop leaves nothing
-  that may still run. A launch given up beside a previous session fails with
+  that may still run. After 20 stops that leave something, the watchdog
+  escalates the dispatch (`dispatch_stalled`) instead of requeueing it. A launch given up beside a previous session fails with
   the kind `previous_worker_session_alive`, which its notice reads (KT-2118).
 - Off unix nothing can be looked for (no process group, no dispatch tag): a
   stop kills and reaps nothing, settles the recorded launch so no launch or

@@ -206,8 +206,13 @@ async fn task_worker_context(
         return Ok(None);
     };
 
+    // KT-2118 — an HTTP worker is a `discussion_agent`, a CLI one an `agent`.
+    let kind = match runner::is_http_chat_agent(agent_type) {
+        true => MessageTargetKind::DiscussionAgent,
+        false => MessageTargetKind::Agent,
+    };
     anyhow::ensure!(
-        execution.worker_target_kind == Some(MessageTargetKind::Agent),
+        execution.worker_target_kind == Some(kind),
         "task dispatch is not owned by a launched discussion agent"
     );
     anyhow::ensure!(
@@ -3850,8 +3855,13 @@ pub(super) async fn make_agent_stream_inner(
             dispatch_job_id.as_deref(),
         )
         .await
-        .ok()
-        .flatten()
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                discussion_id,
+                "HTTP task worker launch not recorded: {error}"
+            );
+            None
+        })
     } else {
         None
     };

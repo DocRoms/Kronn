@@ -247,23 +247,27 @@ pub fn running_room_agent_job(
     {
         return Ok(None);
     }
-    let effective = match job.agent_override.clone() {
-        Some(agent) => agent,
-        None => {
-            let room_agent: Option<String> = conn
-                .query_row(
-                    "SELECT agent FROM discussions WHERE id = ?1",
-                    [discussion_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            match room_agent {
-                Some(value) => agent_type_from_db(&value)?,
-                None => return Ok(None),
-            }
-        }
+    let Some(effective) = dispatch_agent(conn, &job)? else {
+        return Ok(None);
     };
     Ok((&effective == agent).then_some(job))
+}
+
+/// The agent a dispatch runs: its override, else its room's agent.
+pub fn dispatch_agent(conn: &Connection, job: &AgentDispatchJob) -> Result<Option<AgentType>> {
+    if let Some(agent) = job.agent_override.clone() {
+        return Ok(Some(agent));
+    }
+    let room_agent: Option<String> = conn
+        .query_row(
+            "SELECT agent FROM discussions WHERE id = ?1",
+            [&job.discussion_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    room_agent
+        .map(|value| agent_type_from_db(&value))
+        .transpose()
 }
 
 /// Rooms with a running turn of their own agents (those of `agent` only, when
@@ -1547,6 +1551,25 @@ pub fn apply_watchdog_stall(conn: &Connection, id: &str) -> Result<WatchdogTrans
              failure_kind = 'dispatch_stalled'
          WHERE id = ?1 AND status = 'Running' AND watchdog_redispatches = 1
            AND failure_kind IS NULL",
+        params![id, now],
+    )?;
+    Ok(if escalated > 0 {
+        WatchdogTransition::Escalated
+    } else {
+        WatchdogTransition::Unchanged
+    })
+}
+
+/// KT-2118 — a dead dispatch whose processes Kronn cannot prove gone is
+/// escalated, never requeued beside them.
+pub fn escalate_watchdog_stall(conn: &Connection, id: &str) -> Result<WatchdogTransition> {
+    let now = Utc::now().to_rfc3339();
+    let escalated = conn.execute(
+        "UPDATE agent_dispatch_jobs
+         SET status = 'Failed', completed_at = ?2, updated_at = ?2,
+             last_error = 'watchdog_stall_processes_left',
+             failure_kind = 'dispatch_stalled'
+         WHERE id = ?1 AND status = 'Running' AND failure_kind IS NULL",
         params![id, now],
     )?;
     Ok(if escalated > 0 {

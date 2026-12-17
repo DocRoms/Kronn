@@ -1064,9 +1064,10 @@ where
                 None => crate::db::orchestration::get_execution_for_dispatch(conn, &lookup)?
                     .map(|execution| execution.id),
             };
-            // An HTTP worker runs no agent process.
+            // An HTTP worker runs no agent process: read the agent its dispatch
+            // runs, most often its room's.
             let agentless = crate::db::agent_dispatch::get(conn, &lookup)?
-                .and_then(|job| job.agent_override)
+                .and_then(|job| crate::db::agent_dispatch::dispatch_agent(conn, &job).ok()?)
                 .is_some_and(|agent| crate::agents::runner::is_http_chat_agent(&agent));
             Ok((row, execution_id, agentless))
         })
@@ -1130,7 +1131,10 @@ where
     let mut report = tokio::task::spawn_blocking(move || reap(&tag))
         .await
         .unwrap_or_else(|_| unverified());
-    report.unverified |= !kill_completed;
+    if !kill_completed {
+        // A kill that did not complete is no hidden child: nothing exempts it.
+        (report.unverified, report.unverified_beside_run) = (true, false);
+    }
     // KT-2118 — scoped to this worker: a hidden child of the backend is its
     // only if it is its agent, and a recorded agent group killed or gone is not.
     if report.unverified_beside_run && (agentless || matches!(agent, "killed" | "gone")) {
@@ -1809,6 +1813,7 @@ pub fn start_resilience_watchdog(state: AppState) {
         // KT-2226 — a warm-up journalled before this watchdog started belongs
         // to the boot recovery, not to the stall sweep.
         let watch_started = chrono::Utc::now();
+        let mut stop_passes = std::collections::HashMap::new();
         loop {
             interval.tick().await;
             return_quota_escalations_past_reset(&state).await;
@@ -1901,7 +1906,7 @@ pub fn start_resilience_watchdog(state: AppState) {
                 }
             }
 
-            requeue_dead_dispatches(&state).await;
+            requeue_dead_dispatches(&state, &mut stop_passes).await;
         }
     });
 }
@@ -1919,18 +1924,31 @@ fn dispatch_is_live(state: &AppState, dispatch: &str) -> bool {
     })
 }
 
-async fn requeue_dead_dispatches(state: &AppState) {
+async fn requeue_dead_dispatches(
+    state: &AppState,
+    stop_passes: &mut std::collections::HashMap<String, u32>,
+) {
     requeue_dead_dispatches_with(
         state,
+        stop_passes,
         kill_recorded_worker_group,
         crate::core::dispatch_reaper::reap_dispatch,
     )
     .await
 }
 
+/// KT-2118 — the passes a dead dispatch whose processes may still run is
+/// stopped again before it is escalated (about 5 minutes).
+pub const WATCHDOG_STOP_PASSES: u32 = 20;
+
 /// The watchdog's pass over the running dispatches, with the stop injected.
-pub async fn requeue_dead_dispatches_with<K, R>(state: &AppState, kill: K, reap: R)
-where
+/// `stop_passes` counts, per dispatch, the stops that left something running.
+pub async fn requeue_dead_dispatches_with<K, R>(
+    state: &AppState,
+    stop_passes: &mut std::collections::HashMap<String, u32>,
+    kill: K,
+    reap: R,
+) where
     K: Fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome + Clone + Send + 'static,
     R: Fn(&str) -> crate::core::dispatch_reaper::ReapReport + Clone + Send + 'static,
 {
@@ -1950,6 +1968,7 @@ where
             tracing::warn!("agent dispatch watchdog scan failed: {error}");
             Vec::new()
         });
+    stop_passes.retain(|id, _| candidates.iter().any(|job| job.id == *id));
     for job in candidates {
         if dispatch_is_live(state, &job.id)
             || job.failure_kind.as_deref() == Some("quota_exhausted")
@@ -1963,22 +1982,39 @@ where
                 .await;
         // KT-2118 — requeued only once proven dead: a completion observer that
         // registered meanwhile settles it, and a run whose processes may still
-        // run is stopped again at the next pass.
-        if dispatch_is_live(state, &job.id) || stop.may_still_run() {
+        // run is stopped again at the next passes, then escalated, never requeued.
+        if dispatch_is_live(state, &job.id) {
             continue;
         }
+        let processes_left = stop.may_still_run();
+        if processes_left {
+            let passes = stop_passes.entry(job.id.clone()).or_insert(0);
+            *passes += 1;
+            if *passes < WATCHDOG_STOP_PASSES {
+                continue;
+            }
+        }
+        stop_passes.remove(&job.id);
         let job_id = job.id.clone();
         let transition = state
             .db
             .with_conn(move |conn| {
-                let transition = crate::db::agent_dispatch::apply_watchdog_stall(conn, &job_id)?;
+                let transition = if processes_left {
+                    crate::db::agent_dispatch::escalate_watchdog_stall(conn, &job_id)?
+                } else {
+                    crate::db::agent_dispatch::apply_watchdog_stall(conn, &job_id)?
+                };
                 if transition == crate::db::agent_dispatch::WatchdogTransition::Escalated {
                     crate::db::agent_jobs::mark_completion_dispatch_failure(
                         conn,
                         &job_id,
                         crate::models::AgentResumeJobStatus::Escalated,
                         crate::models::AgentResumeFailureKind::DispatchStalled,
-                        "completion dispatch stalled after one watchdog redispatch",
+                        if processes_left {
+                            "completion dispatch stalled with processes Kronn could not stop"
+                        } else {
+                            "completion dispatch stalled after one watchdog redispatch"
+                        },
                     )?;
                 }
                 Ok(transition)
@@ -1996,6 +2032,12 @@ where
                 let message = orchestrator_message(
                     format!("agent-dispatch-watchdog:{}", job.id),
                     match room_lang(&state.db, &discussion_id).await {
+                        RoomLang::Fr if processes_left => format!(
+                            "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de flux, mais après {WATCHDOG_STOP_PASSES} arrêts Kronn ne peut pas vérifier que ses processus sont arrêtés. Kronn ne le relancera pas. Arrêtez-les, puis relancez ou réaffectez explicitement."
+                        ),
+                        RoomLang::En if processes_left => format!(
+                            "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no stream left, but after {WATCHDOG_STOP_PASSES} stops Kronn cannot verify that its processes are gone. Kronn will not retry it. Stop them, then explicitly retry or reassign."
+                        ),
                         RoomLang::Fr => format!(
                             "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider, puis relancez ou réaffectez explicitement."
                         ),
