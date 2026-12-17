@@ -29,13 +29,13 @@ export function ExportNotifyUrls({ urls, kept, onKeep, busy = false, titled = fa
       {titled && <h4 className="export-cited-missing-title">{t('exp.keepUrls.title')}</h4>}
       <p className="export-cited-intro" data-testid="export-urls-why">{t('exp.keepUrls.why')}</p>
       <ul className="export-cited-list">
-        {urls.map(url => {
+        {urls.map((url, row) => {
           const step = url.field.name;
           const keep = url.keep;
           const value = keep ? values[keep] : undefined;
           const checked = !!keep && kept.includes(keep);
           return (
-            <li key={keep ?? `${url.workflowId}:${step}`} className="export-cited-row" data-testid="export-url-row">
+            <li key={url.place ?? keep ?? `row-${row}`} className="export-cited-row" data-testid="export-url-row">
               <div className="export-cited-head">
                 <span className="export-cited-text">
                   <strong className="export-cited-name">{redactedFieldLabel(url.field.field, t)}</strong>
@@ -74,32 +74,31 @@ export function ExportNotifyUrls({ urls, kept, onKeep, busy = false, titled = fa
 }
 
 /** The value of each URL that can be kept, by its entry: `null` when its
- *  workflow cannot be read; absent while it loads. */
+ *  workflow cannot be read; absent while it loads. Read again with each
+ *  rebuild of the file (a new `urls`); an entry is bound to its URL, so a
+ *  value read for it stays its own. */
 function useNotifyUrlValues(urls: NotifyUrlChoice[]): Record<string, string | null> {
   const [values, setValues] = useState<Record<string, string | null>>({});
-  // One string for the effect: the same rows read nothing again.
-  const wanted = urls
-    .filter(url => url.keep !== null && url.stepIndex !== null)
-    .map(url => `${url.keep}\n${url.workflowId}\n${url.steps}\n${url.stepIndex}`)
-    .join('\n\n');
   useEffect(() => {
-    const rows = wanted ? wanted.split('\n\n').map(row => row.split('\n')) : [];
-    const ids = [...new Set(rows.map(([, workflowId]) => workflowId))];
+    const rows = urls.flatMap(url => (url.keep !== null && url.stepIndex !== null
+      ? [{ keep: url.keep, workflowId: url.workflowId, steps: url.steps, index: url.stepIndex }]
+      : []));
+    if (rows.length === 0) return;
+    const ids = [...new Set(rows.map(row => row.workflowId))];
     let live = true;
     void Promise.all(ids.map(id => workflowsApi.get(id).then(workflow => [id, workflow] as const, () => [id, null] as const)))
       .then(read => {
         if (!live) return;
         const byId = new Map(read);
         const next: Record<string, string | null> = {};
-        for (const [keep, workflowId, list, index] of rows) {
+        for (const { keep, workflowId, steps, index } of rows) {
           const workflow = byId.get(workflowId);
-          const steps = list === 'on_failure' ? workflow?.on_failure : workflow?.steps;
-          const url = steps?.[Number(index)]?.notify_config?.url;
+          const url = (steps === 'on_failure' ? workflow?.on_failure : workflow?.steps)?.[index]?.notify_config?.url;
           next[keep] = typeof url === 'string' ? url : null;
         }
         setValues(next);
       });
     return () => { live = false; };
-  }, [wanted]);
+  }, [urls]);
   return values;
 }

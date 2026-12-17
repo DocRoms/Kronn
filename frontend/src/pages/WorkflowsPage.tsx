@@ -1040,6 +1040,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   type WorkflowExportFile = { filename: string; blob: Blob; name: string };
   type PendingWorkflowExport = WorkflowExportFile & {
     workflowId: string; cited: CitedObject[]; excluded: string[]; urls: NotifyUrlChoice[]; kept: string[];
+    /** KT-2329 — a URL to keep changed meanwhile: this file masks it. */
+    notice: string | null;
   };
   const [pendingExport, setPendingExport] = useState<PendingWorkflowExport | null>(null);
   const [pendingExportBusy, setPendingExportBusy] = useState(false);
@@ -1060,12 +1062,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     setPendingExportBusy(true);
     setPendingExportError(null);
     try {
-      const { file, text, urls, kept } = await exportKeeping(
+      const { file, text, urls, kept, changed } = await exportKeeping(
         entries => workflowsApi.exportWorkflow(pending.workflowId, excluded, entries), keep);
       if (request !== exportRebuild.current) return;
-      setPendingExport({ ...pending, filename: file.filename, blob: file.blob, cited: citedIn(text), excluded, urls, kept });
+      const notice = changed && localizedRefusal(changed, t, tp, locale);
+      setPendingExport({ ...pending, filename: file.filename, blob: file.blob, cited: citedIn(text), excluded, urls, kept, notice });
     } catch (e) {
-      if (request === exportRebuild.current) setPendingExportError(userError(e));
+      if (request === exportRebuild.current) setPendingExportError(localizedRefusal(e, t, tp, locale));
     } finally {
       if (request === exportRebuild.current) setPendingExportBusy(false);
     }
@@ -3919,7 +3922,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                     const cited = citedIn(text);
                     if (request !== exportRebuild.current) return;
                     if (cited.length > 0 || urls.length > 0) {
-                      setPendingExport({ ...pending, workflowId: detailWorkflow.id, cited, excluded: [], urls, kept: [] });
+                      setPendingExport({ ...pending, workflowId: detailWorkflow.id, cited, excluded: [], urls, kept: [], notice: null });
                     } else await finishExport(pending);
                   } catch (e) {
                     if (request === exportRebuild.current && toastProp) toastProp(userError(e), 'error');
@@ -3933,6 +3936,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 excluded={pendingExport.excluded}
                 busy={pendingExportBusy}
                 error={pendingExportError}
+                notice={pendingExport.notice}
                 urls={pendingExport.urls}
                 kept={pendingExport.kept}
                 onCancel={closeExportSummary}

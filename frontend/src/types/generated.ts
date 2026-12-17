@@ -10303,14 +10303,19 @@ kind: string, resource_id: string, name: string,
 field: string,
 /**
  * A Notify step's URL only: the entry of the export's `keep` list that
- * writes it as typed ([`redact_workflow_keeping`]).
+ * writes it as typed ([`redact_workflow_keeping`]), bound to that URL.
  */
 keep?: string,
 /**
  * A Notify step's URL only: why it cannot be kept. `secret`: it holds a
  * credential the export reads in free text.
  */
-keep_refused?: string, };
+keep_refused?: string,
+/**
+ * A Notify step's URL only, kept or not: where it sits
+ * ([`notify_url_place`]).
+ */
+place?: string, };
 
 /**
  * `POST /api/workflows/reenable` body: one id or many.

@@ -23,6 +23,9 @@ export interface ExportCitedDialogProps {
   busy?: boolean;
   /** Why the last rebuild failed; the summary still describes the file before it. */
   error?: string | null;
+  /** What the last rebuild could not do, though the summary describes its file
+   *  (a notify URL to keep changed meanwhile: the file masks it). */
+  notice?: string | null;
   /** KT-2329 — the notify URLs the file masks, each of which the user may keep. */
   urls?: NotifyUrlChoice[];
   /** The entries of `urls` the file is built keeping. */
@@ -42,7 +45,7 @@ const KINDS = ['skill', 'directive', 'profile', 'page', 'workflow', 'quick_promp
  * cannot be added; what exists but cannot be carried says why. KT-2329 —
  * shown too when the file masks a notify URL, which the user may keep.
  */
-export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCancel, busy = false, error = null, urls = [], kept = [], onKeep }: ExportCitedDialogProps) {
+export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCancel, busy = false, error = null, notice = null, urls = [], kept = [], onKeep }: ExportCitedDialogProps) {
   const { t, tp } = useT();
   const baseId = useId();
   const available = cited.filter(object => !object.missing);
@@ -81,6 +84,9 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
       </p>
       {error && (
         <p className="export-cited-warning" role="alert" data-testid="export-cited-error">{t('exp.cited.failed', error)}</p>
+      )}
+      {notice && (
+        <p className="export-cited-warning" role="alert" data-testid="export-cited-notice">{notice}</p>
       )}
       {onKeep && choices.length > 0 && (
         <ExportNotifyUrls urls={choices} kept={kept} onKeep={onKeep} busy={busy} titled={cited.length > 0} />

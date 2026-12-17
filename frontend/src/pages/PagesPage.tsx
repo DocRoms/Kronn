@@ -79,7 +79,7 @@ import { useLivePageDataPush } from '../hooks/useLivePageDataPush';
 import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import type { LivePageGateRequest } from '../lib/live-page-runs';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
-import { userError } from '../lib/userError';
+import { localizedRefusal, userError } from '../lib/userError';
 import { ApiRequestError } from '../lib/apiRequestError';
 import { useCollectionView } from '../hooks/useCollectionView';
 import {
@@ -311,7 +311,11 @@ export function PagesPage({
   const artifactExportInFlight = useRef(false);
   const { toast, ToastContainer } = useToast();
   type ArtifactExportFile = { pageId: string; title: string; filename: string; blob: Blob };
-  type PendingArtifactExport = ArtifactExportFile & { cited: CitedObject[]; excluded: string[]; urls: NotifyUrlChoice[]; kept: string[] };
+  type PendingArtifactExport = ArtifactExportFile & {
+    cited: CitedObject[]; excluded: string[]; urls: NotifyUrlChoice[]; kept: string[];
+    /** KT-2329 — a URL to keep changed meanwhile: this bundle masks it. */
+    notice: string | null;
+  };
   const [pendingArtifactExport, setPendingArtifactExport] = useState<PendingArtifactExport | null>(null);
   const [pendingArtifactBusy, setPendingArtifactBusy] = useState(false);
   const [pendingArtifactError, setPendingArtifactError] = useState<string | null>(null);
@@ -337,11 +341,12 @@ export function PagesPage({
     setPendingArtifactBusy(true);
     setPendingArtifactError(null);
     try {
-      const { file, text, urls, kept } = await buildArtifactExport(pending.pageId, excluded, keep);
+      const { file, text, urls, kept, changed } = await buildArtifactExport(pending.pageId, excluded, keep);
       if (request !== artifactRebuild.current) return;
-      setPendingArtifactExport({ ...pending, blob: file.blob, cited: citedIn(text), excluded, urls, kept });
+      const notice = changed && localizedRefusal(changed, t, tp, locale);
+      setPendingArtifactExport({ ...pending, blob: file.blob, cited: citedIn(text), excluded, urls, kept, notice });
     } catch (cause) {
-      if (request === artifactRebuild.current) setPendingArtifactError(userError(cause));
+      if (request === artifactRebuild.current) setPendingArtifactError(localizedRefusal(cause, t, tp, locale));
     } finally {
       if (request === artifactRebuild.current) setPendingArtifactBusy(false);
     }
@@ -366,7 +371,7 @@ export function PagesPage({
       // What the steps cite by id, and the notify URLs the bundle masks, are
       // summed up before the file leaves.
       const cited = citedIn(text);
-      if (cited.length > 0 || urls.length > 0) setPendingArtifactExport({ ...pending, cited, excluded: [], urls, kept: [] });
+      if (cited.length > 0 || urls.length > 0) setPendingArtifactExport({ ...pending, cited, excluded: [], urls, kept: [], notice: null });
       else await finishArtifactExport(pending);
     } catch (cause) { if (request === artifactRebuild.current) setError(userError(cause)); }
     finally { artifactExportInFlight.current = false; setExportBusy(null); }
@@ -2003,6 +2008,7 @@ export function PagesPage({
           excluded={pendingArtifactExport.excluded}
           busy={pendingArtifactBusy}
           error={pendingArtifactError}
+          notice={pendingArtifactExport.notice}
           urls={pendingArtifactExport.urls}
           kept={pendingArtifactExport.kept}
           onCancel={closeArtifactSummary}

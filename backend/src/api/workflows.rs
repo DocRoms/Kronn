@@ -5304,6 +5304,42 @@ pub async fn export_workflow(
     export_workflow_within(State(state), Path(id), bridge, scope, query, EXPORT_LIMITS).await
 }
 
+/// KT-2329 — an export asked by a bridge caller to keep a Notify URL:
+/// writing one as typed is the user's choice, made in the export dialog.
+pub fn keep_forbidden() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        axum::http::StatusCode::FORBIDDEN,
+        axum::Json(ApiResponse::<()>::err(
+            "Only the user can keep a notify URL in an export",
+        )),
+    )
+        .into_response()
+}
+
+/// KT-2329 — an export refused for its `keep` list, coded for the dialog: 400
+/// for an entry that names nothing, 409 for a URL that changed since it was
+/// offered.
+pub fn keep_refused(refusal: crate::core::export_secrets::KeepRefusal) -> axum::response::Response {
+    use crate::core::export_secrets::KeepRefusal;
+    use axum::response::IntoResponse;
+    let (status, code) = match refusal {
+        KeepRefusal::Unknown => (
+            axum::http::StatusCode::BAD_REQUEST,
+            crate::models::ApiErrorCode::ExportKeepUnknown,
+        ),
+        KeepRefusal::Changed => (
+            axum::http::StatusCode::CONFLICT,
+            crate::models::ApiErrorCode::ExportKeepChanged,
+        ),
+    };
+    (
+        status,
+        axum::Json(ApiResponse::<()>::err_coded(code, refusal.to_string())),
+    )
+        .into_response()
+}
+
 /// [`export_workflow`] with the cited objects held to `limits` (a test sets
 /// low ones; the route always uses [`EXPORT_LIMITS`]).
 pub async fn export_workflow_within(
@@ -5318,14 +5354,9 @@ pub async fn export_workflow_within(
     let keep = query.kept();
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
-    // KT-2329 — writing a Notify URL as typed is the user's choice, made in
-    // the export dialog; a bridge caller reads the masked file only.
+    // KT-2329 — a bridge caller reads the masked file only.
     if bridge.is_some() && !keep.is_empty() {
-        return (
-            StatusCode::FORBIDDEN,
-            "Only the user can keep a notify URL in an export",
-        )
-            .into_response();
+        return keep_forbidden();
     }
 
     let wf_id = id.clone();
@@ -5626,14 +5657,15 @@ pub async fn export_workflow_within(
     if let Err(error) = masked {
         return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
     }
-    // Only the URL of a Notify step of this file can be kept: any other entry
-    // (a header, a Gate URL, another workflow) refuses the export.
-    if keep.difference(&answered).next().is_some() {
-        return (
-            StatusCode::BAD_REQUEST,
-            "An entry of `keep` names no notify URL of this export",
-        )
-            .into_response();
+    // Only the URL of a Notify step of this file, as offered, can be kept:
+    // any other entry (a header, a Gate URL, another workflow, a URL its step
+    // no longer holds) refuses the export.
+    let workflow_ids = std::iter::once(exported.id.as_str())
+        .chain(referenced_workflows.iter().map(|workflow| workflow.id.as_str()));
+    if let Some(refusal) =
+        crate::core::export_secrets::keep_refusal(&keep, &answered, workflow_ids)
+    {
+        return keep_refused(refusal);
     }
     let referenced_skills = crate::core::skill_bundle::bundle_skills(&skill_ids);
     // KT-2203 — the plugin of each config the steps name travels with them.

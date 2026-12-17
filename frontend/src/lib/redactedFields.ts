@@ -1,4 +1,5 @@
 import type { RedactedField } from '../types/generated';
+import { ApiRequestError } from './apiRequestError';
 import type { TranslatePlural } from './i18n/plural';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
@@ -72,19 +73,26 @@ export async function exportRedactionNotice(blob: Blob, t: Translate, tp: Transl
 }
 
 /** KT-2329 — a Notify step URL the export masked: every one is, by default.
- *  `keep` is the entry that writes it as typed; `refused` why it cannot be. */
+ *  `keep` is the entry that writes it as typed, bound to its value; `refused`
+ *  why it cannot be. */
 export interface NotifyUrlChoice {
   field: RedactedField;
   keep: string | null;
   refused: string | null;
-  /** Where its value is read for the dialog, when it can be kept: the
-   *  workflow's steps or its rollback steps (`on_failure`), at `stepIndex`. */
+  /** Where it sits, whether it can be kept or not: the workflow's steps or
+   *  its rollback steps (`on_failure`), at `stepIndex`. */
+  place: string | null;
   workflowId: string;
   steps: 'steps' | 'on_failure';
   stepIndex: number | null;
 }
 
-const KEEP_ENTRY = /\.(steps|on_failure)\.(\d+)\.notify_config\.url$/;
+const PLACE = /\.(steps|on_failure)\.(\d+)\.notify_config\.url$/;
+
+/** Where the URL a `keep` entry names sits: the entry without the tag of its value. */
+export function keepPlace(entry: string): string {
+  return entry.replace(/#[^#]*$/, '');
+}
 
 /** The Notify step URLs among the fields an export masked. */
 export function notifyUrlChoices(fields: RedactedField[]): NotifyUrlChoice[] {
@@ -93,34 +101,46 @@ export function notifyUrlChoices(fields: RedactedField[]): NotifyUrlChoice[] {
       && (typeof field.keep === 'string' || typeof field.keep_refused === 'string'))
     .map(field => {
       const keep = typeof field.keep === 'string' ? field.keep : null;
-      const entry = keep ? KEEP_ENTRY.exec(keep) : null;
+      const place = typeof field.place === 'string' ? field.place : keep && keepPlace(keep);
+      const at = place ? PLACE.exec(place) : null;
       return {
         field,
         keep,
         refused: keep ? null : field.keep_refused ?? null,
+        place: place || null,
         workflowId: field.resource_id,
-        steps: entry?.[1] === 'on_failure' ? 'on_failure' : 'steps',
-        stepIndex: entry ? Number(entry[2]) : null,
+        steps: at?.[1] === 'on_failure' ? 'on_failure' : 'steps',
+        stepIndex: at ? Number(at[2]) : null,
       };
     });
 }
 
 /** KT-2329 — an export built again: once with every Notify URL masked, which
- *  gives the rows the dialog offers, then, when some of `kept` are still in
- *  that file, with them written as typed. A URL a change of the file left out
- *  is no longer kept. */
+ *  gives the rows the dialog offers, then keeping the entries of `kept` it
+ *  still offers. An entry is bound to the URL it was offered for: one whose
+ *  step now holds another URL is not kept, and `changed` says so, as the
+ *  server does when the URL changes between the two builds (nothing is then
+ *  kept). A URL a change of the file left out is no longer kept. */
 export async function exportKeeping<F extends { blob: Blob }>(
   build: (keep: string[]) => Promise<F>,
   kept: string[],
-): Promise<{ file: F; text: string; urls: NotifyUrlChoice[]; kept: string[] }> {
-  let file = await build([]);
-  let text = await file.blob.text();
+): Promise<{ file: F; text: string; urls: NotifyUrlChoice[]; kept: string[]; changed: ApiRequestError | null }> {
+  const masked = await build([]);
+  const text = await masked.blob.text();
   const urls = notifyUrlChoices(redactedFieldsIn(text));
-  const offered = new Set(urls.map(url => url.keep));
+  const offered = new Set(urls.flatMap(url => (url.keep ? [url.keep] : [])));
+  const places = new Set([...offered].map(keepPlace));
   const still = kept.filter(entry => offered.has(entry));
-  if (still.length > 0) {
-    file = await build(still);
-    text = await file.blob.text();
+  let changed = kept.some(entry => !offered.has(entry) && places.has(keepPlace(entry)))
+    ? new ApiRequestError('A notify URL changed since it was offered', 'export_keep_changed')
+    : null;
+  if (still.length === 0) return { file: masked, text, urls, kept: [], changed };
+  try {
+    const file = await build(still);
+    return { file, text: await file.blob.text(), urls, kept: still, changed };
+  } catch (error) {
+    if (!(error instanceof ApiRequestError && error.code === 'export_keep_changed')) throw error;
+    changed = error;
+    return { file: masked, text, urls, kept: [], changed };
   }
-  return { file, text, urls, kept: still };
 }

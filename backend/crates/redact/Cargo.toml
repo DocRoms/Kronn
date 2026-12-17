@@ -19,9 +19,12 @@ regex-lite = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# KT-2329 — the keyed tag binding a kept notify URL to its value.
+sha2 = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 ts-rs = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 # The tests read real models (a workflow, a quick prompt): only the tests see

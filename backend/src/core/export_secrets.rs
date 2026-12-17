@@ -37,7 +37,7 @@ pub struct RedactedField {
     /// Dotted location, e.g. `api_headers.Authorization` or `args.3`.
     pub field: String,
     /// A Notify step's URL only: the entry of the export's `keep` list that
-    /// writes it as typed ([`redact_workflow_keeping`]).
+    /// writes it as typed ([`redact_workflow_keeping`]), bound to that URL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep: Option<String>,
@@ -46,6 +46,11 @@ pub struct RedactedField {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep_refused: Option<String>,
+    /// A Notify step's URL only, kept or not: where it sits
+    /// ([`notify_url_place`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<String>,
 }
 
 const SECRET_HEADERS: &[&str] = &[
@@ -3212,6 +3217,7 @@ impl Scope<'_> {
             field,
             keep: None,
             keep_refused: None,
+            place: None,
         });
     }
 
@@ -4118,10 +4124,105 @@ pub fn redact_workflow<W: Resource<kind::Workflow>>(
     )
 }
 
-/// The entry of an export's `keep` list naming the URL of the Notify step at
-/// `index` of the list `steps` (`steps` or `on_failure`) of `workflow_id`.
-pub fn notify_url_keep(workflow_id: &str, steps: &str, index: usize) -> String {
+/// Where the URL of the Notify step at `index` of the list `steps` (`steps`
+/// or `on_failure`) of `workflow_id` sits.
+pub fn notify_url_place(workflow_id: &str, steps: &str, index: usize) -> String {
     format!("{workflow_id}.{steps}.{index}.notify_config.url")
+}
+
+/// The entry of an export's `keep` list that keeps `url` at `place`: the
+/// place and a tag of the URL, so an entry offered for one URL never keeps
+/// another the step holds since (steps reordered in another tab, an agent's
+/// update). The tag is keyed by a secret drawn once per process: the file it
+/// is written in cannot confirm a guess of the masked URL.
+fn notify_url_keep(place: &str, url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    static KEY: std::sync::OnceLock<[u8; 64]> = std::sync::OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        let mut key = [0u8; 64];
+        key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        key[16..32].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        key
+    });
+    // HMAC-SHA256 (RFC 2104) of the place and the URL.
+    let inner = Sha256::new()
+        .chain_update(key.map(|byte| byte ^ 0x36))
+        .chain_update(place.as_bytes())
+        .chain_update([0])
+        .chain_update(url.as_bytes())
+        .finalize();
+    let tag = Sha256::new()
+        .chain_update(key.map(|byte| byte ^ 0x5c))
+        .chain_update(inner)
+        .finalize();
+    let hex: String = tag[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{place}#{hex}")
+}
+
+/// Why an export refuses its `keep` list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepRefusal {
+    /// An entry names no Notify URL of this export.
+    Unknown,
+    /// An entry was offered for a URL its step no longer holds: the steps
+    /// changed since the dialog read them.
+    Changed,
+}
+
+impl std::fmt::Display for KeepRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            KeepRefusal::Unknown => "An entry of `keep` names no notify URL of this export",
+            KeepRefusal::Changed => {
+                "A notify URL to keep changed since it was offered: read the export again"
+            }
+        })
+    }
+}
+
+impl std::error::Error for KeepRefusal {}
+
+/// The refusal of an export whose workflows are `workflow_ids`, once each
+/// answered the entries of `keep` it holds (`answered`): none when every
+/// entry was answered. A well-formed entry of one of these workflows that
+/// none answered names a URL that changed; any other names nothing.
+pub fn keep_refusal<'a>(
+    keep: &std::collections::BTreeSet<String>,
+    answered: &std::collections::BTreeSet<String>,
+    workflow_ids: impl IntoIterator<Item = &'a str>,
+) -> Option<KeepRefusal> {
+    let ids: Vec<&str> = workflow_ids.into_iter().collect();
+    let mut refusal = None;
+    for entry in keep.difference(answered) {
+        if !ids.iter().any(|id| is_notify_url_keep(entry, id)) {
+            return Some(KeepRefusal::Unknown);
+        }
+        refusal = Some(KeepRefusal::Changed);
+    }
+    refusal
+}
+
+/// Whether `entry` has the form of a `keep` entry of `workflow_id`.
+fn is_notify_url_keep(entry: &str, workflow_id: &str) -> bool {
+    let Some((place, tag)) = entry.split_once('#') else {
+        return false;
+    };
+    let Some(rest) = place
+        .strip_prefix(workflow_id)
+        .and_then(|rest| rest.strip_prefix('.'))
+    else {
+        return false;
+    };
+    let Some((list, rest)) = rest.split_once('.') else {
+        return false;
+    };
+    let Some(index) = rest.strip_suffix(".notify_config.url") else {
+        return false;
+    };
+    matches!(list, "steps" | "on_failure")
+        && index.parse::<usize>().is_ok_and(|n| n.to_string() == index)
+        && tag.len() == 16
+        && tag.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// [`redact_workflow`], then the URL of each Notify step `keep` names written
@@ -4129,7 +4230,8 @@ pub fn notify_url_keep(workflow_id: &str, steps: &str, index: usize) -> String {
 /// itself, and nothing in an address tells. Its listed field gives the entry
 /// that keeps it, or why it cannot be kept: a URL these readers or the
 /// baseline's mask as free text stays masked. Returns the entries of `keep`
-/// that name a Notify URL of this workflow.
+/// that name a Notify URL of this workflow as it is now ([`keep_refusal`]
+/// tells the others).
 pub fn redact_workflow_keeping<W: Resource<kind::Workflow>>(
     workflow: &mut W,
     keep: &std::collections::BTreeSet<String>,
@@ -4183,7 +4285,9 @@ pub fn redact_workflow_keeping<W: Resource<kind::Workflow>>(
         if !notify {
             continue;
         }
-        let entry = notify_url_keep(&id, list, index);
+        let place = notify_url_place(&id, list, index);
+        let entry = notify_url_keep(&place, url);
+        found[at].place = Some(place);
         if free_text_masked(url) {
             found[at].keep_refused = Some("secret".to_owned());
         } else if keep.contains(&entry) {
@@ -4424,6 +4528,7 @@ fn join_found(
             field: field.field,
             keep: None,
             keep_refused: None,
+            place: None,
         };
         if listed.insert(field.clone()) {
             found.push(field);

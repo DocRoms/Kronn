@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ApiRequestError } from '../apiRequestError';
 import { describeRedacted, exportKeeping, exportRedactionNotice, notifyUrlChoices, redactedFieldLabel, redactedFields } from '../redactedFields';
 import fr from '../i18n/locales/fr';
 
@@ -71,21 +72,27 @@ describe('notify URL choices', () => {
   const url = (name: string, extra: object) => ({
     kind: 'workflow_step', resource_id: 'wf-1', name, field: 'notify_config.url', ...extra,
   });
-  const keepable = url('Nightly › ping', { keep: 'wf-1.steps.2.notify_config.url' });
-  const refused = url('Nightly › slack', { keep_refused: 'secret' });
-  const rollback = url('Nightly › ping', { keep: 'wf-1.on_failure.0.notify_config.url' });
+  const PING = 'wf-1.steps.2.notify_config.url';
+  const PING_KEEP = `${PING}#0123456789abcdef`;
+  const ROLLBACK_KEEP = 'wf-1.on_failure.0.notify_config.url#fedcba9876543210';
+  const keepable = url('Nightly › ping', { keep: PING_KEEP, place: PING });
+  const refused = url('Nightly › slack', { keep_refused: 'secret', place: 'wf-1.steps.4.notify_config.url' });
+  const rollback = url('Nightly › ping', { keep: ROLLBACK_KEEP, place: 'wf-1.on_failure.0.notify_config.url' });
+  const refusedRollback = url('Nightly › slack', { keep_refused: 'secret', place: 'wf-1.on_failure.1.notify_config.url' });
 
-  it('offers a notify URL only, by its entry, or says why it cannot be kept', () => {
+  it('offers a notify URL only, by its entry, or says why it cannot be kept, and where each sits', () => {
     const choices = notifyUrlChoices([
-      keepable, refused, rollback,
+      keepable, refused, rollback, refusedRollback,
       url('Nightly › old', {}),
-      { kind: 'workflow_step', resource_id: 'wf-1', name: 'Nightly › ping', field: 'notify_config.headers.Authorization', keep: 'wf-1.steps.2.notify_config.url' },
+      { kind: 'workflow_step', resource_id: 'wf-1', name: 'Nightly › ping', field: 'notify_config.headers.Authorization', keep: PING_KEEP },
       { kind: 'workflow_step', resource_id: 'wf-1', name: 'Nightly › gate', field: 'gate_notify_url', keep: 'wf-1.steps.3.gate_notify_url' },
     ]);
-    expect(choices.map(choice => [choice.field.name, choice.keep, choice.refused, choice.steps, choice.stepIndex])).toEqual([
-      ['Nightly › ping', 'wf-1.steps.2.notify_config.url', null, 'steps', 2],
-      ['Nightly › slack', null, 'secret', 'steps', null],
-      ['Nightly › ping', 'wf-1.on_failure.0.notify_config.url', null, 'on_failure', 0],
+    expect(choices.map(choice => [choice.field.name, choice.keep, choice.refused, choice.place, choice.steps, choice.stepIndex])).toEqual([
+      ['Nightly › ping', PING_KEEP, null, PING, 'steps', 2],
+      ['Nightly › slack', null, 'secret', 'wf-1.steps.4.notify_config.url', 'steps', 4],
+      ['Nightly › ping', ROLLBACK_KEEP, null, 'wf-1.on_failure.0.notify_config.url', 'on_failure', 0],
+      // A rollback step whose URL cannot be kept is still a rollback step.
+      ['Nightly › slack', null, 'secret', 'wf-1.on_failure.1.notify_config.url', 'on_failure', 1],
     ]);
   });
 
@@ -95,8 +102,9 @@ describe('notify URL choices', () => {
     const calls: string[][] = [];
     const result = await exportKeeping(async keep => { calls.push(keep); return built([keepable, refused]); }, []);
     expect(calls).toEqual([[]]);
-    expect(result.urls.map(choice => choice.keep)).toEqual(['wf-1.steps.2.notify_config.url', null]);
+    expect(result.urls.map(choice => choice.keep)).toEqual([PING_KEEP, null]);
     expect(result.kept).toEqual([]);
+    expect(result.changed).toBeNull();
   });
 
   it('keeps only the entries the masked file still offers, then builds keeping them', async () => {
@@ -105,10 +113,46 @@ describe('notify URL choices', () => {
     const result = await exportKeeping(async keep => {
       calls.push(keep);
       return keep.length > 0 ? kept : built([keepable, refused]);
-    }, ['wf-1.steps.2.notify_config.url', 'wf-9.steps.0.notify_config.url']);
-    expect(calls).toEqual([[], ['wf-1.steps.2.notify_config.url']]);
+    }, [PING_KEEP, 'wf-9.steps.0.notify_config.url#0123456789abcdef']);
+    expect(calls).toEqual([[], [PING_KEEP]]);
     expect(result.file).toBe(kept);
-    expect(result.kept).toEqual(['wf-1.steps.2.notify_config.url']);
+    expect(result.kept).toEqual([PING_KEEP]);
     expect(result.urls).toHaveLength(2);
+    expect(result.changed).toBeNull();
+  });
+
+  // The steps were reordered since the user ticked: the place now holds
+  // another URL, offered under another entry. Nothing is kept, and it says so.
+  it('keeps nothing and says so when a ticked URL is offered under another entry', async () => {
+    const calls: string[][] = [];
+    const moved = url('Nightly › eve', { keep: `${PING}#aaaaaaaaaaaaaaaa`, place: PING });
+    const masked = built([moved]);
+    const result = await exportKeeping(async keep => { calls.push(keep); return masked; }, [PING_KEEP]);
+    expect(calls).toEqual([[]]);
+    expect(result.file).toBe(masked);
+    expect(result.kept).toEqual([]);
+    expect(result.changed).toMatchObject({ code: 'export_keep_changed' });
+  });
+
+  // The server tells the same between the two builds: the masked file stays.
+  it('keeps the masked file when the server says a URL changed', async () => {
+    const masked = built([keepable]);
+    const refusal = new ApiRequestError('changed', 'export_keep_changed', { success: false });
+    const result = await exportKeeping(async keep => {
+      if (keep.length > 0) throw refusal;
+      return masked;
+    }, [PING_KEEP]);
+    expect(result.file).toBe(masked);
+    expect(result.kept).toEqual([]);
+    expect(result.changed).toBe(refusal);
+    expect(result.urls.map(choice => choice.keep)).toEqual([PING_KEEP]);
+  });
+
+  it('lets any other refusal through', async () => {
+    const refusal = new ApiRequestError('names nothing', 'export_keep_unknown', { success: false });
+    await expect(exportKeeping(async keep => {
+      if (keep.length > 0) throw refusal;
+      return built([keepable]);
+    }, [PING_KEEP])).rejects.toBe(refusal);
   });
 });

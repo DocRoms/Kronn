@@ -376,6 +376,38 @@ describe('PagesPage', () => {
     expect(pagesApi.exportArtifact).toHaveBeenCalledTimes(2);
   });
 
+  // KT-2329 — the steps changed meanwhile: the bundle stays masked and says so.
+  it('keeps the bundle masked and says so when a ticked URL changed meanwhile (KT-2329)', async () => {
+    vi.mocked(triggerDownload).mockClear();
+    const place = 'wf-alert.steps.0.notify_config.url';
+    const entry = `${place}#0123456789abcdef`;
+    const masked = { kind: 'kronn.artifact', version: 1, redacted_fields: [
+      { kind: 'workflow_step', resource_id: 'wf-alert', name: 'Alerter › ping', field: 'notify_config.url', keep: entry, place },
+    ] };
+    vi.mocked(workflowsApi.get).mockResolvedValue({ steps: [{ notify_config: { url: 'https://example.test/hooks/ada' } }] } as never);
+    vi.mocked(pagesApi.exportArtifact).mockImplementation(async (_id, _excluded, keep = []) => {
+      if (keep.length > 0) throw new ApiRequestError('changed', 'export_keep_changed', { success: false });
+      return masked as never;
+    });
+    onTestFinished(() => {
+      vi.mocked(pagesApi.exportArtifact).mockReset();
+      vi.mocked(workflowsApi.get).mockImplementation(() => Promise.resolve({ steps: [] }) as never);
+    });
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    fireEvent.click(screen.getByText('pages.export'));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
+    const dialog = await screen.findByTestId('export-cited');
+    expect(await within(dialog).findByText('https://example.test/hooks/ada')).toBeInTheDocument();
+    const name = 'exp.keepUrls.keepNamed:Alerter › ping';
+    await act(async () => { fireEvent.click(within(dialog).getByRole('checkbox', { name })); });
+    expect(await screen.findByTestId('export-cited-notice')).toHaveTextContent('refusal.exportKeepChanged');
+    expect(screen.getByRole('checkbox', { name })).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('export-cited-download'));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(await (vi.mocked(triggerDownload).mock.calls[0][1] as Blob).text()).toBe(JSON.stringify(masked));
+  });
+
   it('drops a rebuild that lands after Cancel, and shows a failed one in the summary (KT-2206)', async () => {
     vi.mocked(triggerDownload).mockClear();
     const cited = [{ kind: 'workflow', id: '4339ea95-0000-4000-8000-000000000001', name: 'Jira read', included: true,

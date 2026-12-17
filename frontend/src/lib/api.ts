@@ -3273,7 +3273,13 @@ export const workflows = {
     // KT-2206 — `exclude`: the objects the steps cite that the file leaves out.
     // KT-2329 — `keep`: the notify URLs the user chose to write as typed.
     const r = await fetch(`/api/workflows/${id}/export${exportQuery(exclude, keep)}`, { credentials: 'same-origin' });
-    if (!r.ok) throw new Error(`Export failed (${r.status})`);
+    if (!r.ok) {
+      // A refusal the dialog words itself (a notify URL to keep that changed) comes coded.
+      let json: Partial<ApiResponse<unknown>> | null = null;
+      try { json = await r.json(); } catch { /* a plain-text answer */ }
+      if (json && typeof json.error === 'string') throw new ApiRequestError(json.error, json.error_code, json);
+      throw new Error(`Export failed (${r.status})`);
+    }
     const filename = dispositionFilename(r.headers.get('content-disposition'), `workflow-${id}.kronn-workflow.json`);
     return { filename, blob: await r.blob() };
   },

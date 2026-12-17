@@ -232,7 +232,8 @@ pub fn export_bundle_within(
 }
 
 /// [`export_bundle_within`] writing as typed the Notify step URLs `keep`
-/// names (KT-2329); an entry naming anything else fails the export.
+/// names (KT-2329); an entry naming anything else, or a URL changed since it
+/// was offered, fails the export with a [`KeepRefusal`](crate::core::export_secrets::KeepRefusal).
 pub fn export_bundle_keeping(
     conn: &Connection,
     id: &str,
@@ -425,8 +426,10 @@ pub fn export_bundle_keeping(
             &mut redacted_fields,
         )?);
     }
-    if keep.difference(&answered).next().is_some() {
-        bail!("An entry of `keep` names no notify URL of this export");
+    let workflow_ids = workflows.iter().map(|workflow| workflow.id.as_str());
+    if let Some(refusal) = crate::core::export_secrets::keep_refusal(keep, &answered, workflow_ids)
+    {
+        return Err(refusal.into());
     }
     for prompt in &mut quick_prompts {
         crate::core::export_secrets::redact_quick_prompt(prompt, &mut redacted_fields)?;
@@ -497,11 +500,18 @@ pub fn export_bundle_keeping(
 pub async fn export(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     axum::extract::Query(query): axum::extract::Query<ExportQuery>,
-) -> Json<ApiResponse<ArtifactBundle>> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let excluded = query.excluded();
     let follow_cited = query.follows_cited();
     let keep = query.kept();
+    // KT-2329 — a bridge caller reads the masked bundle only, whatever route
+    // lets it reach this handler.
+    if bridge.is_some() && !keep.is_empty() {
+        return crate::api::workflows::keep_forbidden();
+    }
     match state
         .db
         .with_read_conn(move |conn| {
@@ -510,8 +520,11 @@ pub async fn export(
         })
         .await
     {
-        Ok(bundle) => Json(ApiResponse::ok(bundle)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Ok(bundle) => Json(ApiResponse::ok(bundle)).into_response(),
+        Err(error) => match error.downcast_ref::<crate::core::export_secrets::KeepRefusal>() {
+            Some(refusal) => crate::api::workflows::keep_refused(*refusal),
+            None => Json(ApiResponse::<()>::err(error.to_string())).into_response(),
+        },
     }
 }
 

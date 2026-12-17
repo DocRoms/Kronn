@@ -352,15 +352,15 @@ fn every_notify_url_is_masked_by_default_by_both_readers() {
             .iter()
             .find(|field| field.field == "notify_config.url")
             .unwrap();
-        assert_eq!(
-            listed.keep.as_deref(),
-            Some("wf-1.steps.0.notify_config.url"),
-            "{url}"
-        );
+        let place = "wf-1.steps.0.notify_config.url";
+        assert_eq!(listed.keep, Some(notify_url_keep(place, url)), "{url}");
+        assert_eq!(listed.place.as_deref(), Some(place), "{url}");
         assert!(found
             .iter()
             .filter(|field| field.field != "notify_config.url")
-            .all(|field| field.keep.is_none() && field.keep_refused.is_none()));
+            .all(|field| field.keep.is_none()
+                && field.keep_refused.is_none()
+                && field.place.is_none()));
     }
 }
 
@@ -378,22 +378,29 @@ fn a_notify_url_is_kept_only_when_its_entry_is_listed() {
         ),
         notify_step("notify", StepType::Notify, "https://example.test/hooks/ada"),
     ];
-    let (written, found, answered) = exported_keeping(&steps, &["wf-1.steps.1.notify_config.url"]);
+    let ada = notify_url_keep(
+        "wf-1.steps.1.notify_config.url",
+        "https://example.test/hooks/ada",
+    );
+    let (written, found, answered) = exported_keeping(&steps, &[&ada]);
     assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
     let kept = written[1].notify_config.as_ref().unwrap();
     assert_eq!(kept.url, "https://example.test/hooks/ada");
     assert_eq!(kept.headers["Authorization"], REDACTED);
     assert_eq!(written[1].gate_notify_url.as_deref(), Some(REDACTED));
-    assert_eq!(
-        answered,
-        BTreeSet::from(["wf-1.steps.1.notify_config.url".to_string()])
-    );
+    assert_eq!(answered, BTreeSet::from([ada]));
     let urls: Vec<_> = found
         .iter()
         .filter(|field| field.field == "notify_config.url")
-        .map(|field| field.keep.as_deref())
+        .map(|field| field.keep.clone())
         .collect();
-    assert_eq!(urls, [Some("wf-1.steps.0.notify_config.url")]);
+    assert_eq!(
+        urls,
+        [Some(notify_url_keep(
+            "wf-1.steps.0.notify_config.url",
+            "https://example.test/hooks/first"
+        ))]
+    );
     assert_eq!(
         found
             .iter()
@@ -419,12 +426,13 @@ fn a_notify_step_after_a_same_name_gate_is_offered_on_its_own_row() {
             .map(|field| field.keep.clone())
             .collect()
     };
-    let (_, found, _) = exported_keeping(&steps, &[]);
-    assert_eq!(
-        rows(&found),
-        [None, Some("wf-1.steps.1.notify_config.url".to_string())]
+    let ada = notify_url_keep(
+        "wf-1.steps.1.notify_config.url",
+        "https://example.test/hooks/ada",
     );
-    let (written, found, _) = exported_keeping(&steps, &["wf-1.steps.1.notify_config.url"]);
+    let (_, found, _) = exported_keeping(&steps, &[]);
+    assert_eq!(rows(&found), [None, Some(ada.clone())]);
+    let (written, found, _) = exported_keeping(&steps, &[&ada]);
     assert_eq!(written[0].notify_config.as_ref().unwrap().url, REDACTED);
     assert_eq!(
         written[1].notify_config.as_ref().unwrap().url,
@@ -459,6 +467,14 @@ fn a_rollback_notify_url_is_offered_on_its_own_entry() {
             .map(|field| field.keep.clone())
             .collect()
     };
+    let step_entry = notify_url_keep(
+        "wf-1.steps.0.notify_config.url",
+        "https://example.test/hooks/ada",
+    );
+    let rollback_entry = notify_url_keep(
+        "wf-1.on_failure.0.notify_config.url",
+        "https://example.test/hooks/rollback",
+    );
     let (workflow, found, _) = exported(&[]);
     assert_eq!(
         workflow.on_failure[0].notify_config.as_ref().unwrap().url,
@@ -466,12 +482,9 @@ fn a_rollback_notify_url_is_offered_on_its_own_entry() {
     );
     assert_eq!(
         offered(&found),
-        [
-            Some("wf-1.steps.0.notify_config.url".to_string()),
-            Some("wf-1.on_failure.0.notify_config.url".to_string())
-        ]
+        [Some(step_entry.clone()), Some(rollback_entry.clone())]
     );
-    let (workflow, found, answered) = exported(&["wf-1.on_failure.0.notify_config.url"]);
+    let (workflow, found, answered) = exported(&[&rollback_entry]);
     assert_eq!(
         workflow.steps[0].notify_config.as_ref().unwrap().url,
         REDACTED
@@ -479,14 +492,8 @@ fn a_rollback_notify_url_is_offered_on_its_own_entry() {
     let kept = workflow.on_failure[0].notify_config.as_ref().unwrap();
     assert_eq!(kept.url, "https://example.test/hooks/rollback");
     assert_eq!(kept.headers["Authorization"], REDACTED);
-    assert_eq!(
-        answered,
-        BTreeSet::from(["wf-1.on_failure.0.notify_config.url".to_string()])
-    );
-    assert_eq!(
-        offered(&found),
-        [Some("wf-1.steps.0.notify_config.url".to_string())]
-    );
+    assert_eq!(answered, BTreeSet::from([rollback_entry]));
+    assert_eq!(offered(&found), [Some(step_entry)]);
 }
 
 /// KT-2329 — an entry naming anything but the URL of a Notify step of this
@@ -499,18 +506,34 @@ fn a_keep_entry_for_anything_but_a_notify_url_keeps_nothing() {
         notify_step("notify", StepType::Notify, "https://example.test/hooks/ada"),
         notify_step("gate", StepType::Gate, "https://example.test/hooks/gate"),
     ];
+    let ada = notify_url_keep(
+        "wf-1.steps.0.notify_config.url",
+        "https://example.test/hooks/ada",
+    );
+    let tag = ada.split_once('#').unwrap().1;
     let forged = [
-        "wf-1.steps.0.notify_config.headers.Authorization",
-        "wf-1.steps.0.gate_notify_url",
-        "wf-1.steps.1.notify_config.url",
-        "wf-1.steps.1.gate_notify_url",
-        "wf-1.steps.2.notify_config.url",
-        "wf-2.steps.0.notify_config.url",
-        "wf-1.steps.00.notify_config.url",
-        "wf-1.steps.0.notify_config.url ",
-        "wf-1.on_failure.0.notify_config.url",
-        "wf-1.on_failure..notify_config.url",
+        "wf-1.steps.0.notify_config.headers.Authorization".to_string(),
+        "wf-1.steps.0.gate_notify_url".to_string(),
+        "wf-1.steps.0.notify_config.url".to_string(),
+        notify_url_keep(
+            "wf-1.steps.1.notify_config.url",
+            "https://example.test/hooks/gate",
+        ),
+        format!("wf-1.steps.1.gate_notify_url#{tag}"),
+        format!("wf-1.steps.2.notify_config.url#{tag}"),
+        format!("wf-2.steps.0.notify_config.url#{tag}"),
+        format!("wf-1.steps.00.notify_config.url#{tag}"),
+        format!("{ada} "),
+        format!("{ada}0"),
+        ada.to_uppercase(),
+        format!("wf-1.on_failure.0.notify_config.url#{tag}"),
+        format!("wf-1.on_failure..notify_config.url#{tag}"),
+        notify_url_keep(
+            "wf-1.steps.0.notify_config.url",
+            "https://example.test/hooks/eve",
+        ),
     ];
+    let forged: Vec<&str> = forged.iter().map(String::as_str).collect();
     let (written, found, answered) = exported_keeping(&steps, &forged);
     assert!(answered.is_empty(), "{answered:?}");
     for step in &written {
@@ -523,7 +546,110 @@ fn a_keep_entry_for_anything_but_a_notify_url_keeps_nothing() {
         .iter()
         .filter_map(|field| field.keep.as_deref())
         .collect();
-    assert_eq!(offered, ["wf-1.steps.0.notify_config.url"]);
+    assert_eq!(offered, [ada.as_str()]);
+}
+
+/// KT-2329 — an entry keeps only the URL it was offered for: steps reordered
+/// since (another tab, an agent's update) put another step's URL at its
+/// place, which stays masked, and the export tells a changed URL from an
+/// entry that names nothing.
+#[test]
+fn a_keep_entry_keeps_only_the_url_it_was_offered_for() {
+    use crate::models::StepType;
+    let ada = notify_step("ada", StepType::Notify, "https://example.test/hooks/ada");
+    let eve = notify_step("eve", StepType::Notify, "https://example.test/hooks/eve");
+    let (_, found, _) = exported_keeping(&[ada.clone(), eve.clone()], &[]);
+    let offered: Vec<String> = found.iter().filter_map(|field| field.keep.clone()).collect();
+    assert_eq!(offered.len(), 2);
+    let keep_ada = offered[0].as_str();
+
+    // Eve's step moved first: Ada's entry names its place, Eve's URL is there.
+    let (written, found, answered) = exported_keeping(&[eve, ada], &[keep_ada]);
+    for step in &written {
+        assert_eq!(step.notify_config.as_ref().unwrap().url, REDACTED);
+    }
+    assert!(answered.is_empty(), "{answered:?}");
+    let keep = BTreeSet::from([keep_ada.to_string()]);
+    assert_eq!(
+        keep_refusal(&keep, &answered, ["wf-1"]),
+        Some(KeepRefusal::Changed)
+    );
+    // Ada's URL is offered again at its new place, under another entry.
+    let now: Vec<String> = found.iter().filter_map(|field| field.keep.clone()).collect();
+    assert!(!now.contains(&keep_ada.to_string()), "{now:?}");
+    assert!(now[1].starts_with("wf-1.steps.1.notify_config.url#"), "{now:?}");
+}
+
+/// KT-2329 — the refusal of a `keep` list: none once every entry is
+/// answered; « changed » for a well-formed entry of a workflow of the export
+/// none answered; « unknown » as soon as one entry names nothing.
+#[test]
+fn keep_refusal_tells_a_changed_url_from_an_entry_that_names_nothing() {
+    let changed = notify_url_keep("wf-1.on_failure.2.notify_config.url", "https://example.test/a");
+    let answered_entry =
+        notify_url_keep("wf-1.steps.0.notify_config.url", "https://example.test/b");
+    let answered = BTreeSet::from([answered_entry.clone()]);
+    let refusal = |entries: &[&str]| {
+        let keep = entries.iter().map(|entry| entry.to_string()).collect();
+        keep_refusal(&keep, &answered, ["wf-0", "wf-1"])
+    };
+    assert_eq!(refusal(&[]), None);
+    assert_eq!(refusal(&[&answered_entry]), None);
+    assert_eq!(refusal(&[&changed]), Some(KeepRefusal::Changed));
+    assert_eq!(
+        refusal(&[&answered_entry, &changed]),
+        Some(KeepRefusal::Changed)
+    );
+    let tag = changed.split_once('#').unwrap().1;
+    for nothing in [
+        "wf-1.steps.0.notify_config.url".to_string(),
+        format!("wf-2.steps.0.notify_config.url#{tag}"),
+        format!("wf-1.steps.0.gate_notify_url#{tag}"),
+        format!("wf-1.steps.01.notify_config.url#{tag}"),
+        format!("wf-1.steps.x.notify_config.url#{tag}"),
+        format!("wf-1.rollback.0.notify_config.url#{tag}"),
+        format!("wf-1.steps.0.notify_config.url#{}", tag.to_uppercase()),
+        format!("wf-1.steps.0.notify_config.url#{}", &tag[1..]),
+        format!("wf-1.steps.0.notify_config.url#{tag}#{tag}"),
+        format!("wf-1x.steps.0.notify_config.url#{tag}"),
+    ] {
+        assert_eq!(refusal(&[&nothing]), Some(KeepRefusal::Unknown), "{nothing}");
+        assert_eq!(
+            refusal(&[&changed, &nothing]),
+            Some(KeepRefusal::Unknown),
+            "{nothing}"
+        );
+    }
+}
+
+/// KT-2329 — the tag of an entry is keyed: a URL's plain digest, which
+/// anyone holding the file could compute from a guess, is not it.
+#[test]
+fn the_tag_of_a_keep_entry_cannot_confirm_a_guess() {
+    use sha2::{Digest, Sha256};
+    let place = "wf-1.steps.0.notify_config.url";
+    let url = "https://ntfy.example.test/atelier";
+    let entry = notify_url_keep(place, url);
+    assert_eq!(entry, notify_url_keep(place, url));
+    let tag = entry.strip_prefix(&format!("{place}#")).unwrap();
+    assert_eq!(tag.len(), 16);
+    for guess in [
+        url.to_string(),
+        format!("{place}{url}"),
+        format!("{place}\0{url}"),
+        format!("{place}#{url}"),
+    ] {
+        let digest: String = Sha256::digest(guess.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert!(!digest.contains(tag), "{guess}");
+    }
+    assert_ne!(entry, notify_url_keep(place, "https://ntfy.example.test/atelieR"));
+    assert_ne!(
+        entry,
+        notify_url_keep("wf-1.steps.1.notify_config.url", url)
+    );
 }
 
 /// KT-2329 — a URL the user keeps still goes through the free-text readers:
@@ -539,20 +665,24 @@ fn a_kept_notify_url_holding_a_credential_stays_masked() {
         "https://example.test/hooks?token=4f9c2a7e1b8d3f6a",
     ] {
         let step = notify_step("notify", StepType::Notify, url);
-        let entry = "wf-1.steps.0.notify_config.url";
-        let (written, found, answered) = exported_keeping(std::slice::from_ref(&step), &[entry]);
+        let place = "wf-1.steps.0.notify_config.url";
+        let entry = notify_url_keep(place, url);
+        let (written, found, answered) = exported_keeping(std::slice::from_ref(&step), &[&entry]);
         assert_eq!(
             written[0].notify_config.as_ref().unwrap().url,
             REDACTED,
             "{url}"
         );
-        assert_eq!(answered, BTreeSet::from([entry.to_string()]), "{url}");
+        assert_eq!(answered, BTreeSet::from([entry.clone()]), "{url}");
         let listed = found
             .iter()
             .find(|field| field.field == "notify_config.url")
             .unwrap();
         assert_eq!(listed.keep_refused.as_deref(), Some("secret"), "{url}");
         assert_eq!(listed.keep, None, "{url}");
+        // The row still says where it sits: two refused rows of the same
+        // name stay apart.
+        assert_eq!(listed.place.as_deref(), Some(place), "{url}");
     }
 }
 
@@ -9242,6 +9372,7 @@ mod baseline_union {
                     field: format!("{at}.{i}"),
                     keep: None,
                     keep_refused: None,
+                    place: None,
                 })
                 .collect()
         };

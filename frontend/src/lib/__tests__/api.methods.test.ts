@@ -13,6 +13,7 @@
  * — they need a ReadableStream harness, not this fetch-shape one.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { ApiRequestError } from '../apiRequestError';
 
 import {
   config, projects, mcps, discussions, workflows, quickPrompts, quickApis,
@@ -475,15 +476,27 @@ describe('api.workflows (rest)', () => {
   });
   // KT-2329 — the notify URLs the user keeps, next to the cited objects left out.
   it('exportWorkflow sends the entries to keep with those to leave out', async () => {
-    await workflows.exportWorkflow('wf-1', ['qp-1', 'qp-2'], ['wf-1.steps.0.notify_config.url']);
+    await workflows.exportWorkflow('wf-1', ['qp-1', 'qp-2'], ['wf-1.steps.0.notify_config.url#0123456789abcdef']);
     const [url] = fetchMock.mock.calls[0];
+    expect(url).toContain('%23');
     const query = new URL(url, 'http://x').searchParams;
     expect(query.get('exclude')).toBe('qp-1,qp-2');
-    expect(query.get('keep')).toBe('wf-1.steps.0.notify_config.url');
+    expect(query.get('keep')).toBe('wf-1.steps.0.notify_config.url#0123456789abcdef');
   });
   it('exportWorkflow throws on non-ok', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 404 });
     await expect(workflows.exportWorkflow('wf-1')).rejects.toThrow(/Export failed \(404\)/);
+  });
+  // KT-2329 — a coded refusal reaches the dialog with its code, a plain-text one as before.
+  it('exportWorkflow throws a coded refusal with its code', async () => {
+    const body = { success: false, data: null, error: 'A notify URL to keep changed', error_code: 'export_keep_changed' };
+    fetchMock.mockResolvedValue({ ok: false, status: 409, json: async () => body });
+    const refusal = await workflows.exportWorkflow('wf-1', [], ['wf-1.steps.0.notify_config.url#0123456789abcdef'])
+      .catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(ApiRequestError);
+    expect(refusal).toMatchObject({ message: 'A notify URL to keep changed', code: 'export_keep_changed', body });
+    fetchMock.mockResolvedValue({ ok: false, status: 400, json: async () => { throw new SyntaxError('not JSON'); } });
+    await expect(workflows.exportWorkflow('wf-1')).rejects.toThrow(/Export failed \(400\)/);
   });
   it('importWorkflow', async () => { await exec(workflows.importWorkflow({} as never), 'POST', '/workflows/import'); });
   it('previewImport', async () => { await exec(workflows.previewImport({} as never), 'POST', '/workflows/import/preview'); });

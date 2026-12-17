@@ -969,8 +969,9 @@ fn api_error_code_strings_are_stable_snake_case() {
 /// (`CODED_REFUSALS`): the code union is not exported to TypeScript. So do the
 /// install, enrolment and local-or-token refusals of KT-2332/2334, and the commit
 /// identity and AI doc folder refusals of KT-2335, and the project create
-/// refusals of KT-2340 and the contact add refusals of KT-2370, and a run value
-/// not revealed and a block lifted already.
+/// refusals of KT-2340 and the contact add refusals of KT-2370, a run value
+/// not revealed and a block lifted already, and the export `keep` refusals of
+/// KT-2329.
 #[test]
 fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
     // The table alone: a code named only in a comment has no sentence.
@@ -990,6 +991,7 @@ fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
                 || code.starts_with("docs_dir_")
                 || code.starts_with("project_")
                 || code.starts_with("bootstrap_agent_")
+                || code.starts_with("export_keep_")
                 || [
                     "agent_prerequisite_missing",
                     "admin_secret_missing",
@@ -1006,7 +1008,7 @@ fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
                 .contains(code)
         })
         .collect();
-    assert!(codes.len() >= 37, "{codes:?}");
+    assert!(codes.len() >= 39, "{codes:?}");
     for code in codes {
         assert!(
             table.contains(&format!("\n  {code}: ")),

@@ -350,6 +350,12 @@ pub enum ApiErrorCode {
     VariableRevealFailed,
     /// KT-2332 — a Quick Exec block lifted already (from another tab).
     QuickExecBlockAlreadyLifted,
+    /// KT-2329 — an export's `keep` list names something other than a
+    /// Notify URL of the export.
+    ExportKeepUnknown,
+    /// KT-2329 — a Notify URL to keep changed since the export offered it
+    /// (steps reordered or edited meanwhile).
+    ExportKeepChanged,
 }
 
 impl ApiErrorCode {
@@ -438,6 +444,8 @@ impl ApiErrorCode {
             ApiErrorCode::VariableUnavailable => "variable_unavailable",
             ApiErrorCode::VariableRevealFailed => "variable_reveal_failed",
             ApiErrorCode::QuickExecBlockAlreadyLifted => "quick_exec_block_already_lifted",
+            ApiErrorCode::ExportKeepUnknown => "export_keep_unknown",
+            ApiErrorCode::ExportKeepChanged => "export_keep_changed",
         }
     }
 }
