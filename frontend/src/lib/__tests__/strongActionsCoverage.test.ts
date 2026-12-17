@@ -22,7 +22,10 @@ function routesIn(source: string, name: string): [string, string][] {
   const list = /^pub const \w+:\s*&\[/.test(source.slice(start));
   // A list ends at its closing `];` line, whatever its comments hold; one tuple at its `;`,
   // on its line or on the next one when rustfmt wraps it after `=`.
-  const value = source.slice(start, list ? source.indexOf('\n];', start) : source.indexOf(';', start));
+  const end = source.indexOf(list ? '\n];' : ';', start);
+  // No end found would read on to the end of the file: fail instead.
+  if (end < 0) throw new Error(`${name}: no end read`);
+  const value = source.slice(start, end);
   const pairs = [...value.matchAll(new RegExp(`\\(\\s*${METHOD}\\s*,\\s*"([^"]+)"\\s*,?\\s*\\)`, 'g'))]
     .map(m => [m[1], m[2]] as [string, string]);
   // A method the pattern did not pair is a tuple it missed: fail rather than skip it.
@@ -63,6 +66,12 @@ describe('the server lists are read whole', () => {
   it('fails on a tuple it cannot read instead of skipping it', () => {
     const odd = 'pub const LIST: &[(&str, &str)] = &[\n    ("POST", ROUTE),\n];\n';
     expect(() => routesIn(odd, 'LIST')).toThrow('1 methods, 0 routes read');
+  });
+
+  it('fails on a list or a tuple whose end it cannot find, instead of reading on', () => {
+    const indented = 'pub const LIST: &[&str] = &[\n    "/api/a",\n    ];\npub const NEXT: &[&str] = &["/api/b"];';
+    expect(() => routesIn(indented, 'LIST')).toThrow('LIST: no end read');
+    expect(() => routesIn('pub const ONE: (&str, &str) = ("PUT", "/api/one")\n', 'ONE')).toThrow('ONE: no end read');
   });
 
   it('fails on a name that yields no route', () => {
