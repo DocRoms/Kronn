@@ -178,7 +178,7 @@ describe('the lock after repeated wrong codes', () => {
   it.each([
     ['a call', () => config.setRecovery('a passphrase long enough')],
     ['a download', () => config.exportData()],
-  ])('asks a code when %s itself answers with the lock', async (_, call) => {
+  ])('asks a backup code at once when %s itself answers with the lock', async (_, call) => {
     let calls = 0;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).includes('/api/trust/grants')) return granted();
@@ -187,6 +187,8 @@ describe('the lock after repeated wrong codes', () => {
     }));
     const pending = (call as () => Promise<unknown>)().catch((error: unknown) => error);
     await waitFor(() => expect(currentStrongPrompt()).not.toBeNull());
+    // No code was sent, yet a normal one cannot lift the lock: the first dialog says so.
+    expect(currentStrongPrompt()!.messageCode).toBe('confirmation_locked');
     currentStrongPrompt()!.answer('backup-code-1');
     expect(isStrongExhausted(await pending)).toBe(false);
     expect(calls).toBe(2);

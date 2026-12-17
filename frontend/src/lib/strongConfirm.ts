@@ -25,6 +25,8 @@ export interface StrongPrompt {
   message: string | null;
   /** The stable code of that refusal, which the dialog words itself. */
   messageCode?: string;
+  /** Any other refusal of the code (the grant refused, the network down): the dialog words it. */
+  refusal?: unknown;
   answer: (code: string | null) => void;
 }
 
@@ -91,7 +93,7 @@ export function askStrongCode(
   method: string,
   path: string,
   message: string | null,
-  details: { action?: StrongAction; messageCode?: string } = {},
+  details: { action?: StrongAction; messageCode?: string; refusal?: unknown } = {},
 ): Promise<string | null> {
   return new Promise(resolve => {
     const prompt: StrongPrompt = {
@@ -100,6 +102,7 @@ export function askStrongCode(
       action: details.action ?? describeStrongAction(method, path),
       message,
       messageCode: details.messageCode,
+      refusal: details.refusal,
       answer: code => {
         resolve(code);
         advance();
@@ -124,7 +127,7 @@ export const CONFIRMATION_LOCKED = 'confirmation_locked';
 export const isCodeRefusal = (code: string | undefined | null): boolean =>
   isStrongRequired(code) || code === CONFIRMATION_LOCKED;
 
-interface Refusal { message: string | null; code?: string }
+interface Refusal { message: string | null; code?: string; error?: unknown }
 
 /** Ask for the code until it yields a grant (or, with no minter, a code header).
  *  `declined` when the owner closes the dialog, `null` when they run out of tries. */
@@ -136,7 +139,7 @@ async function proofHeaders(
 ): Promise<Record<string, string> | 'declined' | null> {
   let shown = refusal;
   for (let asked = 0; asked < MAX_ASKS; asked += 1) {
-    const code = await askStrongCode(method, path, shown.message, { action, messageCode: shown.code });
+    const code = await askStrongCode(method, path, shown.message, { action, messageCode: shown.code, refusal: shown.error });
     if (code === null) return 'declined';
     if (!mint) return { [CONFIRM_HEADER]: code };
     try {
@@ -145,6 +148,7 @@ async function proofHeaders(
       shown = {
         message: error instanceof Error ? error.message : String(error),
         code: error instanceof ApiRequestError ? error.code : undefined,
+        error,
       };
     }
   }
@@ -169,11 +173,12 @@ export async function withStrongConfirm<T>(
     } catch (error) {
       if (!(error instanceof ApiRequestError) || !isCodeRefusal(error.code)) throw error;
       if (asked >= MAX_ASKS) throw new StrongConfirmExhausted(error);
-      const retry = Object.keys(headers).length > 0;
+      // The refusal of a code just sent, or a lock met before any: a backup code lifts it.
+      const shown = Object.keys(headers).length > 0 || error.code === CONFIRMATION_LOCKED;
       const granted = await proofHeaders(
         method,
         path,
-        retry ? { message: error.message, code: error.code } : { message: null },
+        shown ? { message: error.message, code: error.code } : { message: null },
         action,
       );
       if (granted === 'declined') throw new StrongConfirmDeclined(error);
@@ -200,7 +205,9 @@ export async function strongFetch(url: string, init: RequestInit & { method?: st
     const granted = await proofHeaders(
       method,
       path,
-      asked > 0 ? { message: body?.error ?? null, code: body?.error_code } : { message: null },
+      asked > 0 || body?.error_code === CONFIRMATION_LOCKED
+        ? { message: body?.error ?? null, code: body?.error_code }
+        : { message: null },
       action,
     );
     if (granted === 'declined') throw new StrongConfirmDeclined(refused);

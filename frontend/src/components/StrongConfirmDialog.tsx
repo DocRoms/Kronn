@@ -6,8 +6,9 @@
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { KeyRound } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
-import { STRONG_CONFIRMATION_REQUIRED, currentStrongPrompt, subscribeStrongPrompt } from '../lib/strongConfirm';
+import { CONFIRMATION_LOCKED, STRONG_CONFIRMATION_REQUIRED, currentStrongPrompt, subscribeStrongPrompt } from '../lib/strongConfirm';
 import { strongActionText } from '../lib/strongActions';
+import { localizedRefusal } from '../lib/userError';
 import { LaunchReviewDetails } from './plugins/LaunchReview';
 import './TrustLevel.css';
 
@@ -19,7 +20,7 @@ export function StrongConfirmDialog() {
 }
 
 function Dialog({ prompt }: { prompt: NonNullable<ReturnType<typeof currentStrongPrompt>> }) {
-  const { t } = useT();
+  const { t, tp, locale } = useT();
   const titleId = useId();
   const [code, setCode] = useState('');
 
@@ -39,9 +40,9 @@ function Dialog({ prompt }: { prompt: NonNullable<ReturnType<typeof currentStron
   const text = strongActionText(t, prompt.action);
   const refused = prompt.messageCode === STRONG_CONFIRMATION_REQUIRED
     ? t('strongConfirm.refused.wrong')
-    : prompt.messageCode === 'confirmation_locked'
+    : prompt.messageCode === CONFIRMATION_LOCKED
       ? t('strongConfirm.refused.locked')
-      : prompt.message;
+      : prompt.refusal !== undefined ? localizedRefusal(prompt.refusal, t, tp, locale) : prompt.message;
   return (
     <div className="trust-backdrop" role="presentation" onClick={() => prompt.answer(null)}>
       <form

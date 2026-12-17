@@ -115,6 +115,35 @@ describe('the block note', () => {
     expect(mocks.lift).toHaveBeenLastCalledWith({ project_id: 'p1', binary: 'curl', confirmed: true, proof: 'backup-code-1' });
   });
 
+  it('asks a backup code at once when the lift meets a lock before any code was sent', async () => {
+    mocks.lift
+      .mockRejectedValueOnce(new ApiRequestError('the confirmation is locked for 120 more seconds', 'confirmation_locked'))
+      .mockResolvedValueOnce(true);
+    mocks.ask.mockResolvedValueOnce('backup-code-1');
+    const onLifted = vi.fn();
+    render(<QuickExecBlockNote block={block} onLifted={onLifted} />);
+    fireEvent.click(screen.getByText('qeBlock.lift'));
+    fireEvent.click(screen.getByText('qeBlock.confirm:curl'));
+    await waitFor(() => expect(onLifted).toHaveBeenCalledTimes(1));
+    expect(mocks.ask).toHaveBeenCalledTimes(1);
+    expect(mocks.ask.mock.calls[0][3]).toEqual({ messageCode: 'confirmation_locked' });
+  });
+
+  // A refusal that is not about the code (a block lifted from another tab, the network down).
+  it.each([
+    ['a block lifted already', () => new ApiRequestError('No such block: it was lifted already', 'quick_exec_block_already_lifted', {
+      success: false, error: 'No such block: it was lifted already', error_code: 'quick_exec_block_already_lifted',
+    }), () => 'refusal.quickExecBlockAlreadyLifted'],
+    ['the network down', () => new TypeError('Failed to fetch'), () => translate(getUILocale(), 'userError.network')],
+  ])('words %s in the interface language, never the English it got', async (_, failure, text) => {
+    mocks.lift.mockRejectedValueOnce(failure());
+    render(<QuickExecBlockNote block={block} />);
+    fireEvent.click(screen.getByText('qeBlock.lift'));
+    fireEvent.click(screen.getByText('qeBlock.confirm:curl'));
+    expect((await screen.findByRole('alert')).textContent).toBe(text());
+    expect(screen.queryByText(/No such block|Failed to fetch/)).toBeNull();
+  });
+
   it('lifts nothing when the human cancels, or declines the code', async () => {
     const onLifted = vi.fn();
     render(<QuickExecBlockNote block={block} onLifted={onLifted} />);

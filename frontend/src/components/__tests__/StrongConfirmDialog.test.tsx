@@ -11,6 +11,7 @@ import { I18nProvider } from '../../lib/I18nContext';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import { agents, mcps, projects, setup } from '../../lib/api';
 import { currentStrongPrompt, isStrongDeclined } from '../../lib/strongConfirm';
+import fr from '../../lib/i18n/locales/fr';
 import { StrongConfirmDialog } from '../StrongConfirmDialog';
 
 const json = (body: unknown, status = 200) =>
@@ -411,6 +412,26 @@ describe('what the strong confirmation names', () => {
     expect((await screen.findByTestId('strong-confirm-refused')).textContent).toBe(
       'Trop de codes incorrects : la confirmation est verrouillée un moment. Un code de secours la déverrouille.',
     );
+    fireEvent.click(screen.getByTestId('strong-confirm-cancel'));
+    await outcome;
+  });
+
+  // A refusal of the code that is not about the code reads in the interface's language too.
+  it.each([
+    [
+      'a caller neither local nor with the token',
+      () => Promise.resolve(json({
+        success: false, data: null, error: 'Only a local caller or one with the operator token may present a code', error_code: 'local_or_token_required',
+      }, 403)),
+      fr['refusal.localOrTokenRequired'],
+    ],
+    ['the network down', () => Promise.reject(new TypeError('Failed to fetch')), fr['userError.network']],
+  ])('words a code refused for %s, never the English it got', async (_, grant, text) => {
+    fetchMock.mockResolvedValueOnce(json(REQUIRED, 403)).mockImplementationOnce(grant);
+    const outcome = setup.reset().then(() => null, (error: unknown) => error);
+    fireEvent.change(await screen.findByTestId('strong-confirm-input'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByTestId('strong-confirm-submit'));
+    expect((await screen.findByTestId('strong-confirm-refused')).textContent).toBe(text);
     fireEvent.click(screen.getByTestId('strong-confirm-cancel'));
     await outcome;
   });
