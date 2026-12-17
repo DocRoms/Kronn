@@ -3666,6 +3666,27 @@ button.dash-badge-tech-debt {
   flex-direction: column;
 }
 
+/* KT-2321 — on a phone the list opener sits above the project card, which
+   fills what is left: the detail does not scroll, so the opener never covers
+   the card's header. A short landscape phone lets the page flow (below). */
+@media (max-width: 767px) and (min-height: 481px) {
+  .project-shell .collection-shell[data-mobile="true"] > .collection-shell-detail {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .project-shell .collection-shell[data-mobile="true"] .collection-shell-open {
+    flex: 0 0 auto;
+    align-self: flex-start;
+  }
+
+  .project-shell .collection-shell[data-mobile="true"] .collection-shell-open + .project-detail-card {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+  }
+}
+
 /* KT-2394 — a phone on its side has no height for nested scrolls: the project
    flows with the page, its header and tabs whole, its view at least one screen
    tall (the Docs and Code viewers keep their own scroll in it). While the list

@@ -179,3 +179,19 @@ describe('a list drawer on a phone on its side', () => {
     expect(rule(`${drawer} .collection-shell-title`).get('display')).toBeUndefined();
   });
 });
+
+describe('a project on a phone held upright, its list closed', () => {
+  const rules = phoneRules('pages/Dashboard.css', '@media (max-width: 767px) and (min-height: 481px)');
+  const rule = (selector: string) => rules.get(selector) ?? new Map<string, string>();
+  const mobile = '.project-shell .collection-shell[data-mobile="true"]';
+
+  // KT-2321 — the card took the whole detail under the opener, so the detail
+  // scrolled by the opener's height and the sticky opener covered the header.
+  it('stacks the opener above a card that fills the rest, so nothing scrolls under the opener', () => {
+    expect(rule(`${mobile} > .collection-shell-detail`).get('flex-direction')).toBe('column');
+    expect(rule(`${mobile} .collection-shell-open`).get('flex')).toBe('0 0 auto');
+    const card = rule(`${mobile} .collection-shell-open + .project-detail-card`);
+    expect(card.get('flex')).toBe('1 1 0');
+    expect(card.get('min-height')).toBe('0');
+  });
+});
