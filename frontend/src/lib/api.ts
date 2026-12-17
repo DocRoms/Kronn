@@ -3147,6 +3147,10 @@ export const workflows = {
   /** KT-1103 — the zone a schedule is read in and its next 3 firings. */
   cronPreview: (request: CronPreviewRequest) =>
     api<CronPreview>('POST', '/workflows/cron-preview', request),
+  /** The steps the waiting gate offers on "Request changes", default first,
+   *  from the revision the run executes (what `decideRun` accepts). */
+  runGateChoices: (id: string, runId: string) =>
+    api<string[]>('GET', `/workflows/${id}/runs/${runId}/gate-choices`),
   decideRun: (id: string, runId: string, payload: DecideRunRequest) =>
     api<DecideRunResponse>(
       'POST', `/workflows/${id}/runs/${runId}/decide`, payload

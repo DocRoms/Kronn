@@ -2997,7 +2997,7 @@ export type CompareImprovementAvailability = "available" | "different_prompts" |
 
 export type ComparePromptCompatibility = "identical" | "different" | "missing";
 
-export type ConditionAction = { "type": "Stop" } | { "type": "Skip" } | { "type": "Goto", step_name: string, max_iterations?: number | null, };
+export type ConditionAction = { "type": "Stop" } | { "type": "Guard" } | { "type": "Skip" } | { "type": "Goto", step_name: string, max_iterations?: number | null, };
 
 export type ConfirmDocsRequest = {
 /**
@@ -3838,7 +3838,14 @@ export type DecideRunRequest = { decision: string, comment?: string | null,
  * stale caller (e.g. the auto-approve timer armed on gate A) from
  * deciding a later gate B it never saw. 2026-06-10 audit P1.
  */
-gate_step?: string | null, };
+gate_step?: string | null,
+/**
+ * For `request_changes` on a gate that offers several targets
+ * (`gate_request_changes_targets`): the step to send the run back to.
+ * Absent = the gate's first target; a step the gate does not offer is
+ * refused.
+ */
+target?: string | null, };
 
 /**
  * Response for [`decide_run`].
@@ -11858,7 +11865,7 @@ export type SharedRun = { id: string, kind: SharedRunKind, source_id: string, pr
 
 export type SharedRunKind = "quick_prompt" | "quick_api" | "quick_exec" | "workflow" | "media";
 
-export type SharedRunStatus = "preflight_failed" | "queued" | "running" | "success" | "failed" | "cancelled" | "timeout";
+export type SharedRunStatus = "preflight_failed" | "queued" | "running" | "success" | "failed" | "cancelled" | "timeout" | "stopped_by_guard";
 
 /**
  * One gone path the stale block listed, in its doc's section.
@@ -15116,7 +15123,16 @@ id?: string | null, name: string, step_type: StepType, description?: string | nu
  * fails the step and tips into the rollback chain). Stored in `steps_json`
  * alongside `on_result` — no migration; absent on older workflows.
  */
-on_timeout?: ConditionAction | null, stall_timeout_secs?: number | null, retry?: RetryConfig | null, delay_after_secs?: number | null, skill_ids?: Array<string>,
+on_timeout?: ConditionAction | null, stall_timeout_secs?: number | null,
+/**
+ * Hard ceiling on the step's wall-clock time, in seconds, whether or not it
+ * keeps producing output (`stall_timeout_secs` only catches silence). Past
+ * it an Agent or Exec step is killed, fails with "maximum duration exceeded"
+ * and its partial output is kept; a declared `on_timeout` then routes the
+ * run like a stall does. A step cut this way is not retried. `None` = no
+ * ceiling beyond the existing timeouts. Agent and Exec steps only.
+ */
+max_duration_secs?: number | null, retry?: RetryConfig | null, delay_after_secs?: number | null, skill_ids?: Array<string>,
 /**
  * KT-1449 — the step acts outside Kronn (posts, writes, sends): a shadow
  * never runs it, and it cannot carry shadows.
@@ -15324,6 +15340,14 @@ gate_message?: string | null,
  * Set explicitly to a step name for non-default targets.
  */
 gate_request_changes_target?: string | null,
+/**
+ * Several steps the operator may send the run back to on "Request
+ * Changes" (e.g. `["recette", "develop"]`); the operator picks one when
+ * deciding, and the first is the default. When empty, the single
+ * `gate_request_changes_target` above is the only choice — see
+ * [`WorkflowStep::gate_request_changes_choices`].
+ */
+gate_request_changes_targets?: Array<string>,
 /**
  * 0.7.0 P1-1 — optional webhook URL to POST when the run enters
  * `WaitingApproval` on this gate. Best-effort fire-and-forget;

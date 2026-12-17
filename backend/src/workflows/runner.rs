@@ -37,8 +37,44 @@ fn failure_is_routed(
             workflow.steps.iter().any(|s| s.name == *target)
                 && max_iterations.is_none_or(|cap| fired < cap)
         }
-        Some(ConditionAction::Stop) | None => false,
+        Some(ConditionAction::Stop) | Some(ConditionAction::Guard) | None => false,
     }
+}
+
+/// `on_result` Guard: a declared gate stopped the run on purpose. The step
+/// and the run read `StoppedByGuard`, not `Failed`, even when the step
+/// itself failed (an Exec `exit 2` emits `[SIGNAL: exit_2]`): the step
+/// output stays as the reason. Never overrides a pause, a cancellation or
+/// an engine stop. Returns whether the run must stop here.
+pub fn apply_guard_stop(outcome: &mut StepOutcome) -> bool {
+    if !matches!(outcome.condition_action, Some(ConditionAction::Guard)) {
+        return false;
+    }
+    if !matches!(
+        outcome.result.status,
+        RunStatus::Success | RunStatus::Partial | RunStatus::Failed
+    ) || outcome.result.terminal_stop.is_some()
+    {
+        return false;
+    }
+    outcome.result.status = RunStatus::StoppedByGuard;
+    // A quota wait would replay a step whose gate already closed.
+    outcome.result.quota_wait = None;
+    true
+}
+
+/// True when `run` ended `StoppedByGuard` through a declared `on_result` Guard
+/// rule, not an engine guard (timeout, LLM-call budget, loop detection): the
+/// step that stopped it carries the Guard condition. Such a stop is a gate
+/// saying "not yet", read like a plain Stop.
+pub fn stopped_by_on_result_guard(run: &WorkflowRun) -> bool {
+    run.status == RunStatus::StoppedByGuard
+        && run
+            .step_results
+            .iter()
+            .rev()
+            .find(|step| step.status == RunStatus::StoppedByGuard)
+            .is_some_and(|step| step.condition_result.as_deref() == Some("Guard"))
 }
 
 pub fn fail_document_audit(outcome: &mut StepOutcome, reason: &str) {
@@ -2127,6 +2163,12 @@ async fn execute_run_body(
         None
     };
 
+    // A shadow's checkout runs the recipe hooks only when the main execution
+    // has a worktree of its own: in the main checkout the main step ran none,
+    // and a shadow's `after_create` could start a second stack, its
+    // `before_remove` stop the one in use.
+    let main_runs_in_worktree = workspace.is_some();
+
     // Determine working directory
     let work_dir = workspace
         .as_ref()
@@ -2973,6 +3015,14 @@ async fn execute_run_body(
                                     ctx: ctx.clone(),
                                     run_state: run.state.clone(),
                                     cancel: cancel_token.clone(),
+                                    hooks: if main_runs_in_worktree {
+                                        resolved_workspace_hooks(
+                                            project_hooks.as_ref(),
+                                            workflow.workspace_config.as_ref(),
+                                        )
+                                    } else {
+                                        None
+                                    },
                                 });
                         if let (Some(shadow_run), Some(input)) = (&shadow_snapshot, &shadow_input) {
                             super::shadow::start_for_step(
@@ -3069,6 +3119,9 @@ async fn execute_run_body(
                         // and the WorkflowDetail live-mini-dashboard then
                         // disagrees with RunDetail's `LiveStepStatus`.
                         let mut fallback_hops = 0;
+                        // Every link of the fallback chain spends the step's one
+                        // maximum duration, never a fresh one.
+                        let step_deadline = super::steps::StepDeadline::for_step(step);
                         let mut outcome = loop {
                             let full_access = crate::core::access_launch::step_full_access(
                                 Some(&state.db),
@@ -3085,7 +3138,7 @@ async fn execute_run_body(
                                 current_step.name.clone(),
                                 step_room.as_ref().and_then(|room| room.member().cloned()),
                             ));
-                            let launched = execute_step(
+                            let launched = super::steps::execute_step_until(
                                 &current_step,
                                 &project_path,
                                 workflow.project_id.as_deref(),
@@ -3104,6 +3157,7 @@ async fn execute_run_body(
                                 Some(&state.db),
                                 step_room.as_ref().map(|room| room.context()),
                                 Some(&run.id),
+                                step_deadline,
                             )
                             .await;
                             // KT-1518 — the provider's refusal (never the work's
@@ -3735,9 +3789,14 @@ async fn execute_run_body(
             }
         }
 
-        // KT-2175 — a failure the step's own rule routes on is not a failure:
-        // stored and emitted as Routed, it then takes the ordinary routing below.
-        if outcome.result.status == RunStatus::Failed
+        if apply_guard_stop(&mut outcome) {
+            tracing::info!(
+                target: "kronn::workflow_guard",
+                run_id = %run.id, kind = "OnResult", step = %step.name,
+                "Workflow run stopped by an on_result Guard rule"
+            );
+            stopped_by_guard = true;
+        } else if outcome.result.status == RunStatus::Failed
             && failure_is_routed(
                 workflow,
                 &step.name,
@@ -4131,6 +4190,11 @@ async fn execute_run_body(
                 } else {
                     tracing::info!("Step '{}' triggered Stop condition", step.name);
                 }
+                break;
+            }
+            Some(ConditionAction::Guard) => {
+                // Normally handled by `apply_guard_stop` above; a Guard on a
+                // paused or engine-stopped step leaves the verdict untouched.
                 break;
             }
             Some(ConditionAction::Skip) => {
@@ -4611,11 +4675,13 @@ async fn execute_run_body(
     })
     .await?;
 
-    // Every guard exit (in-flight or between-step timeout, LLM quota, loop
-    // detection) ends here. Settled after the terminal write: an admission
+    // Every engine guard exit (in-flight or between-step timeout, LLM quota,
+    // loop detection) ends here. Settled after the terminal write: an admission
     // that runs later sees the stopped parent and refuses, one that ran
-    // earlier left a child this sweep cancels, with its whole subtree.
-    if run.status == RunStatus::StoppedByGuard {
+    // earlier left a child this sweep cancels, with its whole subtree. An
+    // `on_result` Guard stops the run as a plain Stop does: its shadows finish
+    // and are read, never recorded as cancelled.
+    if run.status == RunStatus::StoppedByGuard && !stopped_by_on_result_guard(run) {
         if let Err(error) = super::cancellation::cancel_run_tree(
             &state,
             &run.id,
@@ -4747,9 +4813,40 @@ pub fn max_iterations_for(total_steps: usize) -> usize {
 /// but optional for the others.
 #[derive(Debug, Clone)]
 pub enum GateDecision {
-    Approve { comment: Option<String> },
-    RequestChanges { comment: String },
-    Reject { comment: Option<String> },
+    Approve {
+        comment: Option<String>,
+    },
+    /// `target`: the step the operator picked among the gate's choices;
+    /// `None` = the gate's first choice (or the step before the gate).
+    RequestChanges {
+        comment: String,
+        target: Option<String>,
+    },
+    Reject {
+        comment: Option<String>,
+    },
+}
+
+/// The step a "Request Changes" goes back to: the operator's pick, which must be
+/// one of the gate's `choices`; with no pick, the first choice (`None` when the
+/// gate offers none, so the caller falls back to the step before the gate).
+pub fn resolve_request_changes_target(
+    gate: &str,
+    choices: Vec<String>,
+    picked: Option<&str>,
+) -> Result<Option<String>> {
+    match picked.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) if choices.iter().any(|c| c == name) => Ok(Some(name.to_string())),
+        Some(name) => Err(anyhow::anyhow!(
+            "Gate `{gate}` does not offer `{name}` as a request-changes target (choices: {})",
+            if choices.is_empty() {
+                "none".to_string()
+            } else {
+                choices.join(", ")
+            }
+        )),
+        None => Ok(choices.into_iter().next()),
+    }
 }
 
 /// Resume a paused workflow run after the operator has decided.
@@ -4794,6 +4891,23 @@ pub async fn resume_run(
         .checked_sub(1)
         .ok_or_else(|| anyhow!("Cannot resume run {}: no step results", run.id))?;
 
+    // The operator's pick must be one of the gate's choices; checked BEFORE
+    // anything of the run is touched.
+    let request_target = match &decision {
+        GateDecision::RequestChanges { target, .. } => {
+            let gate_name = &run.step_results[gate_step_idx].step_name;
+            let gate_def = workflow.steps.iter().find(|s| &s.name == gate_name);
+            resolve_request_changes_target(
+                gate_name,
+                gate_def
+                    .map(|s| s.gate_request_changes_choices())
+                    .unwrap_or_default(),
+                target.as_deref(),
+            )?
+        }
+        _ => None,
+    };
+
     {
         let last = &mut run.step_results[gate_step_idx];
         if last.status != RunStatus::WaitingApproval {
@@ -4820,7 +4934,7 @@ pub async fn resume_run(
                 last.status = RunStatus::Success;
                 append_decision_footer(last, "Approuvé", comment.as_deref());
             }
-            GateDecision::RequestChanges { comment } => {
+            GateDecision::RequestChanges { comment, .. } => {
                 last.status = RunStatus::Success;
                 append_decision_footer(last, "Changements demandés", Some(comment));
             }
@@ -4841,7 +4955,7 @@ pub async fn resume_run(
     // `{{state.last_human_feedback}}`. (Same mechanism as `state.last_review`
     // from the review→implement loop, but for the HUMAN gate path.)
     match &decision {
-        GateDecision::RequestChanges { comment } if !comment.trim().is_empty() => {
+        GateDecision::RequestChanges { comment, .. } if !comment.trim().is_empty() => {
             run.state
                 .insert("last_human_feedback".into(), comment.clone());
         }
@@ -4902,8 +5016,7 @@ pub async fn resume_run(
         // positional `truncate(target_idx)` cut step_results at the wrong
         // place. Resolve the gate step in `workflow.steps` BY NAME instead
         // (the same model `next_step_index_for_resume` uses on resume).
-        let gate_step_def = workflow.steps.iter().find(|s| s.name == gate_step_name);
-        let target_name = gate_step_def.and_then(|s| s.gate_request_changes_target.clone());
+        let target_name = request_target;
 
         // Workflow-steps index of the target (where to replay FROM).
         // Default: the step linearly before the gate. Named-but-missing
@@ -6021,6 +6134,7 @@ mod tests {
             on_timeout: None,
             agent_settings: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             mcp_config_ids: vec![],
@@ -6055,6 +6169,7 @@ mod tests {
             api_response: None,
             gate_message: None,
             gate_request_changes_target: None,
+            gate_request_changes_targets: Vec::new(),
             gate_notify_url: None,
             gate_checkpoint_before: None,
             gate_auto_approve_after_secs: None,
@@ -6382,6 +6497,7 @@ mod tests {
             on_result: vec![],
             on_timeout: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             skill_ids: vec![],
@@ -6415,6 +6531,7 @@ mod tests {
             api_response: None,
             gate_message: None,
             gate_request_changes_target: None,
+            gate_request_changes_targets: Vec::new(),
             gate_notify_url: None,
             gate_checkpoint_before: None,
             gate_auto_approve_after_secs: None,

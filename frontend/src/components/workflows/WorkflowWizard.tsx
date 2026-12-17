@@ -4,7 +4,7 @@ import { AppLink } from '../AppLink';
 import { newTabClickProps } from '../../lib/newTabNavigation';
 import { PAGE_PATHS, livePagePath } from '../../lib/routes';
 import { ArtifactImportDialog } from '../ArtifactImportDialog';
-import { buildBlankStep, isDelegateSubtasksIncomplete, jsonPathToTarget, splitToolList, withStepTools } from '../../lib/workflowUiUtils';
+import { buildBlankStep, isDelegateSubtasksIncomplete, jsonPathToTarget, splitToolList, gateDefaultTarget, gateTargetsAfterStepChange, gateTargetsAfterToggle, withGateDefault, withStepTools } from '../../lib/workflowUiUtils';
 import { DelegateSubtasksSummary } from './DelegateSubtasksSummary';
 import { useT } from '../../lib/I18nContext';
 import { offeredToProject, repositorySkillsOf } from '../../lib/automationSkills';
@@ -70,6 +70,9 @@ import { WorkflowProjectScopeControl } from './WorkflowProjectScopeControl';
 import { WatchTriggerEditor, TimezoneField } from './WatchTriggerEditor';
 import { watchDraftFrom, buildWatchTrigger, buildCronTrigger } from '../../lib/watchTrigger';
 import '../../pages/WorkflowsPage.css';
+
+/** The step types `max_duration_secs` applies to (the server refuses it elsewhere). */
+const MAX_DURATION_TYPES: string[] = ['Agent', 'Exec'];
 
 
 function jsonPathForSource(alias: string): string {
@@ -1054,6 +1057,29 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
     setSteps(steps.map((s, i) => i === idx ? { ...s, ...patch } : s));
   };
 
+  /** The step name when its field took the focus: a rename reaches the Gates
+   *  only once typed out, so a name passed through on the way (`develop` →
+   *  `dev` → `deploy`) never captures another step's target. */
+  const nameAtFocusRef = useRef<{ idx: number; name: string } | null>(null);
+  const commitStepRename = (idx: number) => {
+    const from = nameAtFocusRef.current?.idx === idx ? nameAtFocusRef.current.name : null;
+    nameAtFocusRef.current = null;
+    const to = steps[idx]?.name;
+    if (from === null || to === undefined || from === to) return;
+    const others = steps.filter((_, i) => i !== idx).map(s => s.name);
+    // A name already taken is refused: the step gets back the name it had on
+    // focus, so no Gate target can later be read as the other step's.
+    if (others.includes(to)) {
+      followStepRename(to, from);
+      setSteps(steps.map((s, i) => (i === idx ? { ...s, name: from } : s)));
+      return;
+    }
+    // A step that shared its old name (a loaded duplicate) leaves the Gates as they are.
+    if (others.includes(from)) return;
+    // A Gate keeps sending the run back to a renamed step.
+    setSteps(steps.map(s => gateTargetsAfterStepChange(s, from, to)));
+  };
+
   /** KT-1696 — a change from the shadow sub-rows: the step's shadows, and its merge when the change moves it. */
   const applyShadowEdit = (idx: number, edit: ShadowEdit) =>
     updateStep(idx, edit.merge === undefined ? { shadows: edit.shadows } : { shadows: edit.shadows, shadow_merge: edit.merge ?? undefined });
@@ -1278,6 +1304,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         on_timeout: s.on_timeout,
         retry: s.retry,
         stall_timeout_secs: s.stall_timeout_secs,
+        // Only Agent and Exec steps take a maximum duration: the server
+        // refuses it on any other type, so it goes with the old type.
+        max_duration_secs: MAX_DURATION_TYPES.includes(newType) ? s.max_duration_secs : null,
         delay_after_secs: s.delay_after_secs,
         external_effect: s.external_effect,
         mode: s.mode,
@@ -1350,7 +1379,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
 
   const removeStep = (idx: number) => {
     if (steps.length <= 1) return;
-    setSteps(steps.filter((_, i) => i !== idx));
+    const removed = steps[idx]?.name;
+    // A Gate drops a removed step from its targets, or the save is refused.
+    setSteps(steps.filter((_, i) => i !== idx).map(s => (removed ? gateTargetsAfterStepChange(s, removed, null) : s)));
     setFocusedStepIndex(current => {
       if (current > idx) return current - 1;
       if (current === idx) return Math.min(idx, steps.length - 2);
@@ -2309,7 +2340,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             const isAdvOpen = expandedStepAdvanced === i;
             const hasAdvanced = (step.on_result && step.on_result.length > 0) ||
               step.agent_settings ||
-              step.stall_timeout_secs || step.retry || step.delay_after_secs || step.external_effect || step.room_id || step.read_only_repos?.length || step.shadows?.length;
+              step.stall_timeout_secs || step.max_duration_secs || step.retry || step.delay_after_secs || step.external_effect || step.room_id || step.read_only_repos?.length || step.shadows?.length;
             const multiAgentReview = step.multi_agent_review;
             const activeStepType = step.step_type?.type ?? 'Agent';
             const activeTypeOption = [...STEP_TYPE_GROUPS.flatMap(group => group.options), DELEGATE_SUBTASKS_OPTION, TASK_BOARD_OPTION]
@@ -2363,6 +2394,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     className="wf-input flex-1"
                     value={step.name}
                     onChange={e => updateStep(i, { name: e.target.value })}
+                    onFocus={() => { nameAtFocusRef.current = { idx: i, name: step.name }; }}
+                    onBlur={() => commitStepRename(i)}
                     placeholder={t('wiz.stepName')}
                     aria-label={t('wiz.stepName')}
                   />
@@ -2627,9 +2660,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           <div className="mt-2">
                             <p className="text-xs text-ghost mb-1">{t('wiz.batchItemsFromHelper')}</p>
                             <div className="flex-wrap flex-row gap-2">
-                              {steps.slice(0, i).map(prev => (
+                              {steps.slice(0, i).map((prev, p) => (
                                 <button
-                                  key={prev.name}
+                                  key={p}
                                   type="button"
                                   className="wf-batch-prev-chip"
                                   onClick={() => updateStep(i, { batch_items_from: `{{steps.${prev.name}.data}}` })}
@@ -2874,8 +2907,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         <span>{t('wiz.clickToInsert')} :</span>
                         <code className="wf-var-hint-code" style={{ cursor: 'default' }}>{'{{previous_step.output}}'}</code>
                         <code className="wf-var-hint-code" style={{ cursor: 'default' }}>{'{{previous_step.summary}}'}</code>
-                        {steps.slice(0, i).map(prev => (
-                          <code key={prev.name} className="wf-var-hint-code" style={{ cursor: 'default' }}>
+                        {steps.slice(0, i).map((prev, p) => (
+                          <code key={p} className="wf-var-hint-code" style={{ cursor: 'default' }}>
                             {`{{steps.${prev.name}.output}}`}
                           </code>
                         ))}
@@ -2921,8 +2954,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         <span>{t('wiz.clickToInsert')} :</span>
                         <code className="wf-var-hint-code" style={{ cursor: 'default' }}>{'{{previous_step.output}}'}</code>
                         <code className="wf-var-hint-code" style={{ cursor: 'default' }}>{'{{previous_step.summary}}'}</code>
-                        {steps.slice(0, i).map(prev => (
-                          <code key={prev.name} className="wf-var-hint-code" style={{ cursor: 'default' }}>
+                        {steps.slice(0, i).map((prev, p) => (
+                          <code key={p} className="wf-var-hint-code" style={{ cursor: 'default' }}>
                             {`{{steps.${prev.name}.summary}}`}
                           </code>
                         ))}
@@ -2931,15 +2964,47 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     <label className="text-xs text-muted mb-1">{t('wiz.gateRequestChangesTarget')}</label>
                     <select
                       className="wf-select text-sm mb-2"
-                      value={step.gate_request_changes_target ?? ''}
-                      onChange={e => updateStep(i, { gate_request_changes_target: e.target.value || null })}
+                      value={step.gate_request_changes_targets?.[0] ?? step.gate_request_changes_target ?? ''}
+                      onChange={e => updateStep(i, {
+                        gate_request_changes_target: e.target.value || null,
+                        gate_request_changes_targets: withGateDefault(
+                          gateDefaultTarget(step.gate_request_changes_targets, step.gate_request_changes_target, steps[i - 1]?.name),
+                          gateDefaultTarget(null, e.target.value || null, steps[i - 1]?.name),
+                          step.gate_request_changes_targets ?? [],
+                        ),
+                      })}
                       aria-label={t('wiz.gateRequestChangesTarget')}
                     >
                       <option value="">{t('wiz.gateRequestChangesDefault')}</option>
                       {steps.map((s, j) => j !== i && (
-                        <option key={s.name} value={s.name}>{s.name}</option>
+                        <option key={j} value={s.name}>{s.name}</option>
                       ))}
                     </select>
+                    {/* Extra choices: the operator picks among the default
+                        target above and these when asking for changes. */}
+                    {steps.some((s, j) => j !== i && s.name !== gateDefaultTarget(step.gate_request_changes_targets, step.gate_request_changes_target, steps[i - 1]?.name)) && (
+                      <fieldset className="mb-2" style={{ border: 'none', padding: 0 }}>
+                        <legend className="text-xs text-muted mb-1">{t('wiz.gateRequestChangesAlso')}</legend>
+                        <div className="flex-wrap flex-row gap-2">
+                          {steps.map((s, j) => j !== i && s.name !== gateDefaultTarget(step.gate_request_changes_targets, step.gate_request_changes_target, steps[i - 1]?.name) && (
+                            <label key={j} className="text-xs flex-row gap-1">
+                              <input
+                                type="checkbox"
+                                checked={(step.gate_request_changes_targets ?? []).includes(s.name)}
+                                onChange={e => updateStep(i, gateTargetsAfterToggle(
+                                  step.gate_request_changes_targets,
+                                  step.gate_request_changes_target,
+                                  steps[i - 1]?.name,
+                                  s.name,
+                                  e.target.checked,
+                                ))}
+                              />
+                              {s.name}
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                    )}
                     {/* P1-1 (0.7.0 UX pass) — optional webhook to ping
                         ops on Gate fire. Cyndie's blocker for team
                         deployment. Templated so {{state.slack_url}}
@@ -3126,8 +3191,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         />
                         <div className="mt-1 mb-2 text-xs text-ghost flex-wrap flex-row gap-1">
                           <span>{t('wiz.clickToInsert')} :</span>
-                          {steps.slice(0, i).map(prev => (
-                            <code key={prev.name} className="wf-var-hint-code" style={{ cursor: 'default' }}>
+                          {steps.slice(0, i).map((prev, p) => (
+                            <code key={p} className="wf-var-hint-code" style={{ cursor: 'default' }}>
                               {`{{steps.${prev.name}.summary}}`}
                             </code>
                           ))}
@@ -3193,8 +3258,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     {i > 0 && (
                       <div className="mt-1 mb-3 text-xs text-ghost flex-wrap flex-row gap-1">
                         <span>{t('wiz.clickToInsert')} :</span>
-                        {steps.slice(0, i).map(prev => (
-                          <code key={prev.name} className="wf-var-hint-code" style={{ cursor: 'default' }}>
+                        {steps.slice(0, i).map((prev, p) => (
+                          <code key={p} className="wf-var-hint-code" style={{ cursor: 'default' }}>
                             {`{{steps.${prev.name}.data}}`}
                           </code>
                         ))}
@@ -3670,8 +3735,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         aria-label={t('wiz.transformDataInput')}
                       >
                         <option value="">{t('wiz.transformDataInputSelect')}</option>
-                        {steps.slice(0, i).map(previous => (
-                          <option value={`steps.${previous.name}.data`} key={previous.name}>
+                        {steps.slice(0, i).map((previous, p) => (
+                          <option value={`steps.${previous.name}.data`} key={p}>
                             {previous.name} · {previous.step_type?.type ?? t('wiz.stepTypeAgent')}
                           </option>
                         ))}
@@ -4283,9 +4348,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           onClick={() => insertVarAtCursor(i, '{{previous_step.output}}')}
                           title={t('wiz.prevOutput')}
                         >{'{{previous_step.output}}'}</code>
-                        {steps.slice(0, i).map(prev => (
+                        {steps.slice(0, i).map((prev, p) => (
                           <code
-                            key={prev.name}
+                            key={p}
                             className="wf-var-hint-code"
                             onClick={() => insertVarAtCursor(i, `{{steps.${prev.name}.output}}`)}
                             title={`${t('wiz.namedOutput')}: ${prev.name}`}
@@ -4811,6 +4876,23 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         />
                       </div>
 
+                      {MAX_DURATION_TYPES.includes(step.step_type.type) && (
+                      <div>
+                        <label className="wf-label">{t('wiz.maxDuration')}</label>
+                        <input
+                          type="number" min={1}
+                          className="wf-input"
+                          style={{ width: 90 }}
+                          value={step.max_duration_secs ?? ''}
+                          onChange={e => updateStep(i, {
+                            max_duration_secs: e.target.value ? parseInt(e.target.value) : null,
+                          })}
+                          aria-label={t('wiz.maxDuration')}
+                          title={t('wiz.maxDurationHint')}
+                        />
+                      </div>
+                      )}
+
                       <div>
                         <label className="wf-label">{t('wiz.delayAfter')}</label>
                         <input
@@ -4949,12 +5031,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                               value={cond.action.type}
                               aria-label={t('wiz.conditions')}
                               onChange={e => {
-                                const type = e.target.value as 'Stop' | 'Skip' | 'Goto';
+                                const type = e.target.value as 'Stop' | 'Guard' | 'Skip' | 'Goto';
                                 const action = type === 'Goto' ? { type: 'Goto' as const, step_name: '', max_iterations: null } : { type };
                                 updateCondition(i, j, { action: action as StepConditionRule['action'] });
                               }}
                             >
                               <option value="Stop">{t('wiz.condActionStop')}</option>
+                              <option value="Guard">{t('wiz.condActionGuard')}</option>
                               <option value="Skip">{t('wiz.condActionSkip')}</option>
                               <option value="Goto">{t('wiz.condActionGoto')}</option>
                             </select>
@@ -4969,7 +5052,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                                 >
                                   <option value="">— {t('wiz.gotoTargetSelect')} —</option>
                                   {steps.map((s, k) => k !== i && (
-                                    <option key={s.name} value={s.name}>{s.name}</option>
+                                    <option key={k} value={s.name}>{s.name}</option>
                                   ))}
                                 </select>
                                 <span className="text-2xs text-ghost">{t('wiz.gotoMaxIterLabel')}</span>
@@ -5652,6 +5735,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               {s.on_result && s.on_result.length > 0 && <span className="text-dim text-xs"> [{tp('wiz.summary.conditions', s.on_result.length)}]</span>}
               {s.retry && <span className="text-dim text-xs"> [{t('wiz.summary.retry', s.retry.max_retries)}]</span>}
               {s.stall_timeout_secs && <span className="text-dim text-xs"> [{t('wiz.summary.timeout', s.stall_timeout_secs)}]</span>}
+              {s.max_duration_secs && <span className="text-dim text-xs"> [{t('wiz.summary.maxDuration', s.max_duration_secs)}]</span>}
               {s.delay_after_secs && <span className="text-dim text-xs"> [{t('wiz.summary.delay', s.delay_after_secs)}]</span>}
             </div>
             );

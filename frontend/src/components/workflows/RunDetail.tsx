@@ -15,6 +15,7 @@ import { stepTokensUnknown } from './stepTokenStatus';
 import { parseForeachEnvelope, isZeroTokenItem } from '../../lib/foreach-envelope';
 import { collectSourceWeights, isHeavyOutput, stepOutputBytes } from '../../lib/heavyOutput';
 import { runPossibleSecrets } from '../../lib/docsPossibleSecrets';
+import { runGuardStop } from '../../lib/guardStop';
 import { formatBytes } from '../../lib/live-page-weight';
 import { useHeavyOutputThreshold } from '../../hooks/useHeavyOutputThreshold';
 import { HeavyOutputBadge, HeavyOutputNotice, SourceWeights } from './HeavyOutput';
@@ -480,19 +481,71 @@ function TriageManifestPanel({
 /** Result row of the approval a workflow's Security settings require before it starts. */
 const SAFETY_APPROVAL_STEP = '__safety_approval__';
 
+/** The gate's choices come from the revision the run executes, which the
+ *  server reads: the workflow as edited since may offer a step the run's
+ *  revision does not have. Only an unreachable server falls back to it. */
+function RunGatePanel({
+  run,
+  gateName,
+  editedTargets,
+  allowRequestChanges = true,
+  ...panel
+}: {
+  run: WorkflowRun;
+  gateName: string;
+  editedTargets: string[];
+  message: string;
+  onDecide: (payload: DecideRunRequest) => Promise<void> | void;
+  t: (key: string, ...args: (string | number)[]) => string;
+  allowRequestChanges?: boolean;
+}) {
+  // The choices belong to one waiting Gate: a reply for another one is
+  // ignored instead of being cleared from inside the effect.
+  const gateKey = `${run.id}\n${gateName}`;
+  const [choices, setChoices] = useState<{ key: string; targets: string[] } | null>(null);
+  const fallback = editedTargets.join('\n');
+  useEffect(() => {
+    if (!allowRequestChanges) return;
+    let live = true;
+    workflowsApi.runGateChoices(run.workflow_id, run.id)
+      .then(c => c ?? [], () => (fallback ? fallback.split('\n') : []))
+      .then(targets => { if (live) setChoices({ key: gateKey, targets }); });
+    return () => { live = false; };
+  }, [run.workflow_id, run.id, gateKey, allowRequestChanges, fallback]);
+  const targets = choices?.key === gateKey ? choices.targets : [];
+  return (
+    // Keyed on the waiting Gate, never on its choices: choices that arrive
+    // late keep the feedback typed, and the next Gate starts a fresh form.
+    <GatePanel
+      key={gateKey}
+      {...panel}
+      allowRequestChanges={allowRequestChanges}
+      requestChangesTargets={targets}
+    />
+  );
+}
+
 function GatePanel({
   message,
   onDecide,
   t,
   allowRequestChanges = true,
+  requestChangesTargets = [],
 }: {
   message: string;
   onDecide: (payload: DecideRunRequest) => Promise<void> | void;
   t: (key: string, ...args: (string | number)[]) => string;
   // Nothing has run before a pre-start approval, so there is nothing to change.
   allowRequestChanges?: boolean;
+  // The steps the gate offers on "Request changes", default first; a picker
+  // shows when there are several.
+  requestChangesTargets?: string[];
 }) {
   const [comment, setComment] = useState('');
+  const [picked, setTarget] = useState('');
+  // The picked target while it is still offered, else the Gate's default:
+  // the choices may arrive after the panel first rendered.
+  const target = requestChangesTargets.includes(picked) ? picked : (requestChangesTargets[0] ?? '');
   const [submitting, setSubmitting] = useState<GateDecisionKind | null>(null);
   const [error, setError] = useState<string | null>(null);
   const triageManifest = tryParseTriageManifest(message);
@@ -505,7 +558,13 @@ function GatePanel({
     setError(null);
     setSubmitting(decision);
     try {
-      await onDecide({ decision, comment: comment.trim() || null });
+      await onDecide({
+        decision,
+        comment: comment.trim() || null,
+        ...(decision === 'request_changes' && requestChangesTargets.length > 1 && target
+          ? { target }
+          : {}),
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setSubmitting(null);
@@ -531,6 +590,22 @@ function GatePanel({
         rows={3}
         disabled={submitting !== null}
       />
+      {allowRequestChanges && requestChangesTargets.length > 1 && (
+        <label className="wf-gate-target text-xs text-muted">
+          {t('wf.gate.requestChangesTarget')}
+          <select
+            className="wf-select text-sm"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+            disabled={submitting !== null}
+            aria-label={t('wf.gate.requestChangesTarget')}
+          >
+            {requestChangesTargets.map(name => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+      )}
       {error && <div className="wf-gate-error">{error}</div>}
       <div className="wf-gate-actions">
         <button
@@ -724,6 +799,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
   const CONDITION_LABELS: Record<string, string> = {
     Stop: 'Stop',
     Skip: t('wf.skipNext'),
+    Guard: t('wf.run.conditionGuard'),
   };
 
   const conditionLabel = (cr: string): string => {
@@ -1007,11 +1083,16 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
         if (!last || last.step_kind !== 'Gate') return null;
         const safetyApproval = last.step_name === SAFETY_APPROVAL_STEP;
         return (
-          <GatePanel
+          <RunGatePanel
+            run={run}
+            gateName={last.step_name}
             message={safetyApproval ? t('wf.gate.safetyApproval') : last.output}
             onDecide={onDecide}
             t={t}
             allowRequestChanges={!safetyApproval}
+            editedTargets={
+              workflowSteps?.find(ws => ws.name === last.step_name)?.gate_request_changes_targets ?? []
+            }
           />
         );
       })()}
@@ -1023,6 +1104,29 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           this static `run.step_results` snapshot which would only update
           on page reload. Splitting the responsibility avoids two parallel
           step lists fighting for the user's attention. */}
+      {/* A run stopped on purpose says which guard stopped it and why,
+          instead of leaving it to the step list. */}
+      {(() => {
+        const stop = runGuardStop(run);
+        if (!stop) return null;
+        return (
+          <div className="wf-guard-stop" role="note" data-testid="wf-guard-stop">
+            <strong><Shield size={13} /> {t('wf.guards.stoppedBy.title')}</strong>
+            {stop.kind === 'timeout' && <p>{t('wf.guards.stoppedBy.timeout', stop.limitSecs)}</p>}
+            {stop.kind === 'maxLlmCalls' && <p>{t('wf.guards.stoppedBy.maxLlmCalls', stop.calls, stop.limit)}</p>}
+            {stop.kind === 'loopDetection' && <p>{t('wf.guards.stoppedBy.loopDetection', stop.stepName, stop.visits)}</p>}
+            {stop.kind === 'engine' && <p>{stop.message}</p>}
+            {stop.kind === 'step' && (
+              <>
+                <p>{t('wf.guards.stoppedBy.step', stop.stepName)}</p>
+                {stop.lines.length > 0 && <pre>{stop.lines.join('\n')}</pre>}
+                {stop.moreLines > 0 && <small>{tp('wf.guards.stoppedBy.moreLines', stop.moreLines)}</small>}
+              </>
+            )}
+          </div>
+        );
+      })()}
+
       {/* KT-1524 — run level: which connection refuses its token, in plain
           words, instead of leaving it to the raw output of the failed step. */}
       {run.status !== 'Running' && (() => {
@@ -1210,7 +1314,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       {routedLabel(routed)}
                     </span>
                   ) : sr.condition_result && (
-                    <span className="wf-condition-badge" data-action={sr.condition_result === 'Stop' ? 'stop' : 'other'}>
+                    <span className="wf-condition-badge" data-action={sr.condition_result === 'Stop' || sr.condition_result === 'Guard' ? 'stop' : 'other'}>
                       {conditionLabel(sr.condition_result)}
                     </span>
                   )}

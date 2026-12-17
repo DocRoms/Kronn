@@ -37382,3 +37382,69 @@ mod kt2206_pasted_ids {
         }
     }
 }
+
+/// GET /api/workflows/{id}/runs/{run_id}/gate-choices, through the router: a
+/// waiting Gate offers the targets of the revision its run executes, not a
+/// target added to the workflow after launch.
+#[tokio::test]
+async fn gate_choices_route_offers_the_pinned_revisions_targets() {
+    let state = test_state();
+    let app = || build_router_with_auth(state.clone(), false);
+    let agent = |name: &str| {
+        serde_json::json!({
+            "name": name, "step_type": {"type": "Agent"}, "agent": "ClaudeCode",
+            "prompt_template": "do it", "mode": {"type": "Normal"},
+        })
+    };
+    let (_, created) = post_json(
+        app(),
+        "/api/workflows",
+        serde_json::json!({
+            "name": "Gate choices",
+            "trigger": {"type": "Manual"},
+            "steps": [agent("develop"), agent("review"), {
+                "name": "releve", "step_type": {"type": "Gate"}, "gate_message": "OK?",
+                "gate_request_changes_targets": ["develop", "review"],
+            }],
+        }),
+    )
+    .await;
+    assert_eq!(created["success"], true, "{created}");
+    let workflow_id = created["data"]["id"].as_str().unwrap().to_string();
+
+    let wf_id = workflow_id.clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            let mut run: kronn::models::WorkflowRun = serde_json::from_value(serde_json::json!({
+                "id": "run-gate-http", "workflow_id": wf_id, "status": "WaitingApproval",
+                "step_results": [], "tokens_used": 0, "started_at": "2026-01-01T00:00:00Z",
+                "run_type": "linear", "batch_total": 0, "batch_completed": 0,
+                "batch_failed": 0, "batch_no_response": 0, "state": {}
+            }))?;
+            let mut waiting = kronn::workflows::safety::approval_result();
+            waiting.step_name = "releve".into();
+            run.step_results.push(waiting);
+            kronn::db::workflows::insert_run(conn, &run)?;
+            let mut workflow = kronn::db::workflows::get_workflow(conn, &wf_id)?.unwrap();
+            kronn::workflows::run_pins::pin_or_load(conn, &workflow, &run)?.expect("pin");
+            // Edited after launch: `review` is no longer a choice.
+            workflow.steps[2].gate_request_changes_targets = vec!["develop".into()];
+            kronn::db::workflows::update_workflow(conn, &workflow)
+        })
+        .await
+        .unwrap();
+
+    let (status, body) = get_json(
+        app(),
+        &format!("/api/workflows/{workflow_id}/runs/run-gate-http/gate-choices"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["success"], true, "{body}");
+    assert_eq!(
+        body["data"],
+        serde_json::json!(["develop", "review"]),
+        "{body}"
+    );
+}

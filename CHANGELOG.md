@@ -87,6 +87,22 @@ Release notes for 0.9.3 and earlier are available in the
   recursed without bound on a crafted nested message.
 ### Added
 
+- Workflows: an Agent or Exec step takes `max_duration_secs` ("Max duration" in
+  the step editor), a wall-clock ceiling that, unlike `stall_timeout_secs`,
+  fires even while the step keeps producing output. Past it the step is killed
+  and fails with `Maximum duration exceeded (Ns)`, keeps its partial output and
+  is not retried; a declared `on_timeout` routes the run as it does for a stall.
+  A repair, escalation or debate call spends what remains of the same ceiling.
+  Absent = unchanged. `0`, or a step type other than Agent or Exec, is refused
+  at save.
+- Workflows: a Gate can offer several request-changes targets
+  (`gate_request_changes_targets`, e.g. `["recette", "develop"]`). The operator
+  picks one when asking for changes (`target` on the run decision, first of the
+  list by default, a step outside it is refused), and the comment still reaches
+  the chosen step. Each target must exist, once, and not be the gate. The single
+  `gate_request_changes_target` keeps working as a one-choice list. The choices
+  come from the workflow revision the run was started with
+  (`GET /api/workflows/{id}/runs/{run_id}/gate-choices`).
 - Workflows: a Claude Code Agent step can drive the owner's Chrome through
   Claude in Chrome (`agent_settings.owner_browser`, "Owner's browser" in the
   step editor). Only a human grants it: an agent that gives it to a step, or

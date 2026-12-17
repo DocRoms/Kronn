@@ -186,7 +186,7 @@ mod uplink_tests {
             .map(|step| step.order)
             .collect();
         orders.sort_unstable();
-        assert_eq!(orders, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+        assert_eq!(orders, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]);
     }
 }
 
@@ -2601,6 +2601,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route(
             "/api/workflows/{id}/runs/{run_id}/decide",
             post(api::workflows::decide_run),
+        )
+        .route(
+            "/api/workflows/{id}/runs/{run_id}/gate-choices",
+            get(api::workflows::run_gate_choices),
         )
         .route(
             "/api/workflows/{id}/runs/{run_id}/test-worktree",

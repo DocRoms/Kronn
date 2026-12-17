@@ -792,11 +792,7 @@ async fn execute_core_unscrubbed(
         &signals,
     );
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{}", step_name),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
 
     StepOutcome {
         result: StepResult {
@@ -3107,11 +3103,7 @@ fn fail(step: &WorkflowStep, start: Instant, msg: String) -> StepOutcome {
         }
     }
     let condition_action = super::steps::evaluate_conditions(&step.on_result, &output);
-    let condition_result = condition_action.as_ref().map(|a| match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{}", step_name),
-    });
+    let condition_result = condition_action.as_ref().map(|a| a.result_label());
     StepOutcome {
         result: StepResult {
             step_name: step.name.clone(),
@@ -3216,6 +3208,7 @@ mod tests {
             on_result: vec![],
             on_timeout: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             skill_ids: vec![],
@@ -3249,6 +3242,7 @@ mod tests {
             api_response: None,
             gate_message: None,
             gate_request_changes_target: None,
+            gate_request_changes_targets: Vec::new(),
             gate_notify_url: None,
             gate_checkpoint_before: None,
             gate_auto_approve_after_secs: None,

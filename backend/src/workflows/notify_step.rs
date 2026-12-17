@@ -360,14 +360,9 @@ fn redact_notify_url(url: &reqwest::Url) -> String {
 }
 
 /// Human label for a fired condition — same convention as the ApiCall
-/// executor (`Stop` / `Skip` / `Goto:<target>`).
+/// executor (`Stop` / `Guard` / `Skip` / `Goto:<target>`).
 fn condition_label(a: &crate::models::ConditionAction) -> String {
-    use crate::models::ConditionAction;
-    match a {
-        ConditionAction::Stop => "Stop".to_string(),
-        ConditionAction::Skip => "Skip".to_string(),
-        ConditionAction::Goto { step_name, .. } => format!("Goto:{step_name}"),
-    }
+    a.result_label()
 }
 
 fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutcome {
@@ -427,6 +422,7 @@ mod tests {
             on_result: vec![],
             on_timeout: None,
             stall_timeout_secs: None,
+            max_duration_secs: None,
             retry: None,
             delay_after_secs: None,
             skill_ids: vec![],
@@ -460,6 +456,7 @@ mod tests {
             api_response: None,
             gate_message: None,
             gate_request_changes_target: None,
+            gate_request_changes_targets: Vec::new(),
             gate_notify_url: None,
             gate_checkpoint_before: None,
             gate_auto_approve_after_secs: None,
