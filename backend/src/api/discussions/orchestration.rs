@@ -2101,8 +2101,8 @@ mod orchestrate_validation_tests {
     }
 
     // KT-2451 (Claude 4) — an on-demand summary of a native agent's discussion
-    // reads the room's level like a turn: refused below Full, in the
-    // discussion's language, and started at Full.
+    // reads the room's level like a turn, whatever the switch: refused below
+    // Full, in the discussion's language, and started at Full.
     #[tokio::test]
     #[serial_test::serial]
     async fn an_on_demand_summary_of_a_native_discussion_starts_only_at_full_access() {
@@ -2113,7 +2113,9 @@ mod orchestrate_validation_tests {
         disc.language = "fr".into();
         disc.participants = vec![AgentType::OpenCode];
         let _enabled = crate::core::config::test_native_enabled::set(&AgentType::OpenCode, true);
-        for (level, spawned) in [(TrustLevel::Standard, false), (TrustLevel::Full, true)] {
+        let levels = [TrustLevel::Standard, TrustLevel::Full].into_iter();
+        for (level, switch) in levels.flat_map(|level| [(level, false), (level, true)]) {
+            let spawned = level == TrustLevel::Full;
             let id = disc.id.clone();
             state
                 .db
@@ -2129,12 +2131,13 @@ mod orchestrate_validation_tests {
                 .await
                 .unwrap();
             let capture = crate::acp::test_native_spawn::capture();
-            let error = generate_summary_on_demand(&state, &disc, 0, 1, &no_tokens(), false)
+            let error = generate_summary_on_demand(&state, &disc, 0, 1, &no_tokens(), switch)
                 .await
                 .unwrap_err();
             let spawns = crate::acp::test_native_spawn::spawns();
             drop(capture);
-            assert_eq!(spawns.len(), usize::from(spawned), "{level:?}: {error}");
+            let case = format!("{level:?}, switch {switch}: {error}");
+            assert_eq!(spawns.len(), usize::from(spawned), "{case}");
             if spawned {
                 assert!(spawns[0].full_access, "{spawns:?}");
             } else {
