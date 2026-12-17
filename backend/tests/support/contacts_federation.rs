@@ -265,6 +265,100 @@ where
     .flatten()
 }
 
+/// KT-2369 — how a socket ended, as its peer reads it.
+#[derive(Debug, PartialEq)]
+enum SocketEnd {
+    /// Still open at the deadline.
+    Open,
+    /// A close frame, with its code if it carried one.
+    Closed(Option<u16>),
+    /// The stream ended, or failed, with no close frame.
+    Dropped,
+}
+
+/// The JSON frames `receiver` yields within `wait`, and how it ended.
+async fn read_until_end<R>(receiver: &mut R, wait: std::time::Duration) -> (Vec<Value>, SocketEnd)
+where
+    R: futures::Stream<
+            Item = Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + Unpin,
+{
+    use tokio_tungstenite::tungstenite::Message;
+    let mut frames = Vec::new();
+    let end = tokio::time::timeout(wait, async {
+        loop {
+            match StreamExt::next(receiver).await {
+                Some(Ok(Message::Text(text))) => {
+                    frames.push(serde_json::from_str(text.as_ref()).unwrap_or(Value::Null));
+                }
+                Some(Ok(Message::Close(frame))) => {
+                    return SocketEnd::Closed(frame.map(|f| u16::from(f.code)));
+                }
+                Some(Ok(_)) => continue,
+                None | Some(Err(_)) => return SocketEnd::Dropped,
+            }
+        }
+    })
+    .await
+    .unwrap_or(SocketEnd::Open);
+    (frames, end)
+}
+
+/// A chat frame of the shared discussion `shared_id`, as a peer writes it.
+fn chat_frame(shared_id: &str, message_id: &str, content: &str) -> Value {
+    serde_json::json!({
+        "type": "chat_message",
+        "shared_discussion_id": shared_id,
+        "message_id": message_id,
+        "from_pseudo": "TestPeer",
+        "from_avatar_email": null,
+        "from_invite_code": TEST_PEER_CODE,
+        "content": content,
+        "timestamp": chrono::Utc::now().timestamp_millis(),
+    })
+}
+
+/// The contact's row is deleted with no `ContactChanged`: its sockets stay
+/// open until one of their halves meets the deletion.
+async fn delete_quietly(state: &AppState, contact_id: &str) {
+    let id = contact_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| kronn::db::contacts::delete_contact(conn, &id))
+        .await
+        .unwrap();
+}
+
+async fn contact_status(state: &AppState, contact_id: &str) -> Option<String> {
+    let id = contact_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| kronn::db::contacts::get_contact(conn, &id))
+        .await
+        .unwrap()
+        .map(|contact| contact.status)
+}
+
+/// The contact was paired again with no `ContactChanged`: the sockets opened
+/// with its old secret stay open until the next recheck.
+async fn re_pair_quietly(state: &AppState, contact_id: &str) {
+    let id = contact_id.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE contacts SET inbound_secret_hash = ?1 WHERE id = ?2",
+                rusqlite::params!["ab".repeat(32), id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 fn revision_frame(shared_id: &str, target: &str, previous: &str, key: &str) -> Value {
     serde_json::json!({
         "type": "message_revised",
@@ -934,20 +1028,16 @@ async fn kt2370_a_re_pair_closes_the_sockets_of_the_old_secret() {
     )
     .await;
     assert_eq!(paired["success"], true, "{paired}");
-    let closed = tokio::time::timeout(3 * SECOND, async {
-        loop {
-            match StreamExt::next(&mut rx).await {
-                None | Some(Err(_)) => return true,
-                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) => return true,
-                Some(Ok(_)) => continue,
-            }
-        }
-    })
-    .await
-    .unwrap_or(false);
-    assert!(
-        closed,
+    let (_, end) = read_until_end(&mut rx, 3 * SECOND).await;
+    assert_ne!(
+        end,
+        SocketEnd::Open,
         "a socket opened with the old secret stays open after a re-pair"
+    );
+    // KT-2369 — the refusal code says « deleted »: the peer would demote us.
+    assert_ne!(
+        end,
+        SocketEnd::Closed(Some(kronn::api::ws::WS_REFUSED_CLOSE_CODE))
     );
 }
 
@@ -3934,8 +4024,176 @@ async fn kt2369_a_sync_request_from_a_contact_to_re_pair_withdraws_nothing() {
         }),
     )
     .await;
-    let withdrawn = next_frame_of_type(&mut rx, "share_withdrawn", 2 * SECOND).await;
+    let (frames, end) = read_until_end(&mut rx, 2 * SECOND).await;
+    let withdrawn = frames.iter().find(|f| f["type"] == "share_withdrawn");
     assert!(withdrawn.is_none(), "{withdrawn:?}");
+    // KT-2369 — nor is it told it was deleted: the peer would demote us.
+    assert_ne!(
+        end,
+        SocketEnd::Closed(Some(kronn::api::ws::WS_REFUSED_CLOSE_CODE))
+    );
+}
+
+/// Third reading (Argon) — a deletion the writer meets first, through a frame
+/// owed to that contact, closes with the refusal code too: no `ContactChanged`
+/// wakes the recheck here.
+#[tokio::test]
+async fn kt2369_a_deletion_the_writer_meets_first_closes_with_the_refusal_code() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-told", "s-told", &[&member]).await;
+    let (_peer, mut rx) = test_peer_socket(&state, addr).await;
+    delete_quietly(&state, &member).await;
+    type_message(&state, "d-told", "written after the deletion").await;
+    let (_, end) = read_until_end(&mut rx, 2 * SECOND).await;
+    assert_eq!(
+        end,
+        SocketEnd::Closed(Some(kronn::api::ws::WS_REFUSED_CLOSE_CODE))
+    );
+}
+
+/// The same on the socket this side dialled: the peer reads the refusal code
+/// and turns us to re-pair.
+#[tokio::test]
+async fn kt2369_a_deletion_our_dialler_meets_first_turns_us_to_re_pair_there() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (alice_bob, bob_alice) = pair(&alice, &bob).await;
+    let shared = share_new_room(&alice, "d-told", &alice_bob).await;
+    let dials = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    assert!(receives_room(&bob, &shared).await);
+    delete_quietly(&alice, &alice_bob).await;
+    type_message(&alice, "d-told", "written after the deletion").await;
+    let deadline = tokio::time::Instant::now() + 2 * SECOND;
+    let mut status = contact_status(&bob, &bob_alice).await;
+    while status.as_deref() != Some("needs_repair") && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(SECOND / 20).await;
+        status = contact_status(&bob, &bob_alice).await;
+    }
+    dials.abort();
+    assert_eq!(status.as_deref(), Some("needs_repair"));
+}
+
+/// Third reading (NEON SF1) — the recheck and the receive half both meet the
+/// deletion while the writer waits on a peer that stopped reading: the second
+/// finds the close already queued, and still leaves the writer time to send it.
+#[tokio::test]
+async fn kt2369_a_deletion_both_halves_meet_still_closes_with_the_refusal_code() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-full", "s-full", &[&member]).await;
+    let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
+    // 24 MB the peer does not read yet: more than both socket buffers hold.
+    let filler = "x".repeat(1024 * 1024);
+    for i in 0..24 {
+        let frame = chat_frame("s-full", &format!("m-fill-{i}"), &filler);
+        let frame: WsMessage = serde_json::from_value(frame).unwrap();
+        let _ = state.ws_broadcast.send(frame);
+    }
+    tokio::time::sleep(SECOND / 2).await;
+    let (_, deleted) = delete_json(router(&state), &format!("/api/contacts/{member}")).await;
+    assert_eq!(deleted["success"], true, "{deleted}");
+    send_frame(
+        &mut peer,
+        serde_json::json!({
+            "type": "disc_sync_request",
+            "shared_discussion_id": "s-full",
+            "since_timestamp": 0,
+        }),
+    )
+    .await;
+    tokio::time::sleep(SECOND / 2).await;
+    let (_, end) = read_until_end(&mut rx, 3 * SECOND).await;
+    assert_eq!(
+        end,
+        SocketEnd::Closed(Some(kronn::api::ws::WS_REFUSED_CLOSE_CODE))
+    );
+}
+
+/// Third reading (NEON SF2) — a peer still writing as we delete it reads the
+/// refusal and the close, and the close completes: a socket dropped with its
+/// frames unread is reset, and the reset can erase them before they are read.
+#[tokio::test]
+async fn kt2369_a_burst_written_as_we_are_deleted_still_reads_the_refusal_and_the_close() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    shared_room(&state, "d-burst", "s-burst", &[&member]).await;
+    let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
+    delete_quietly(&state, &member).await;
+    // 4 MB, far more than one read takes in.
+    let filler = "x".repeat(64 * 1024);
+    let burst = tokio::spawn(async move {
+        for i in 0..64 {
+            let frame = chat_frame("s-burst", &format!("m-burst-{i}"), &filler).to_string();
+            let frame = tokio_tungstenite::tungstenite::Message::Text(frame.into());
+            if peer.send(frame).await.is_err() {
+                break;
+            }
+        }
+    });
+    let (frames, end) = read_until_end(&mut rx, 3 * SECOND).await;
+    let refused = frames
+        .iter()
+        .any(|f| f["type"] == "delivery_refused" && f["message_id"] == "m-burst-0");
+    assert!(refused, "{frames:?}");
+    assert_eq!(
+        end,
+        SocketEnd::Closed(Some(kronn::api::ws::WS_REFUSED_CLOSE_CODE))
+    );
+    let after = tokio::time::timeout(3 * SECOND, StreamExt::next(&mut rx)).await;
+    burst.abort();
+    assert!(matches!(after, Ok(None)), "the close ended in {after:?}");
+}
+
+/// Third reading (NEON NIT 3) — a refusal close on a socket of the pairing
+/// this side replaced demotes nothing: it is not from the current pairing.
+#[tokio::test]
+async fn kt2369_a_refusal_close_from_an_older_pairing_demotes_nothing() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    let member = test_contact_id(TEST_PEER_CODE);
+    let (mut peer, _rx) = test_peer_socket(&state, addr).await;
+    re_pair_quietly(&state, &member).await;
+    let close = tokio_tungstenite::tungstenite::protocol::CloseFrame {
+        code: kronn::api::ws::WS_REFUSED_CLOSE_CODE.into(),
+        reason: "".into(),
+    };
+    peer.send(tokio_tungstenite::tungstenite::Message::Close(Some(close)))
+        .await
+        .unwrap();
+    tokio::time::sleep(SECOND).await;
+    assert_eq!(
+        contact_status(&state, &member).await.as_deref(),
+        Some("accepted")
+    );
+}
+
+/// The same on the socket this side dialled.
+#[tokio::test]
+async fn kt2369_a_refusal_close_our_dialler_reads_after_a_re_pair_demotes_nothing() {
+    let (alice, _) = instance("Alice", true).await;
+    let (bob, _) = instance("Bob", true).await;
+    let (alice_bob, bob_alice) = pair(&alice, &bob).await;
+    let dials = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    let deadline = tokio::time::Instant::now() + 5 * SECOND;
+    while !alice.peer_links.is_online(&alice_bob) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(SECOND / 20).await;
+    }
+    assert!(alice.peer_links.is_online(&alice_bob));
+    re_pair_quietly(&alice, &alice_bob).await;
+    let (_, deleted) = delete_json(router(&bob), &format!("/api/contacts/{bob_alice}")).await;
+    assert_eq!(deleted["success"], true, "{deleted}");
+    // The link reads offline once the socket's end is handled.
+    let deadline = tokio::time::Instant::now() + 3 * SECOND;
+    while alice.peer_links.is_online(&alice_bob) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(SECOND / 50).await;
+    }
+    let status = contact_status(&alice, &alice_bob).await;
+    dials.abort();
+    assert_eq!(status.as_deref(), Some("accepted"));
 }
 
 /// D3 backstop — the edit route refuses a message a contact wrote, whatever

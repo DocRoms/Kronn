@@ -578,6 +578,8 @@ pub const WS_OUTDATED_REASON: &str =
     "Both Kronn need 0.15.4 or later for contacts: update this Kronn to reconnect";
 /// How long a refused peer's socket may take to deliver its close reason.
 pub(crate) const REFUSAL_GRACE: Duration = Duration::from_secs(3);
+/// How long a socket we closed waits for the peer's own close.
+const CLOSE_LINGER: Duration = Duration::from_secs(2);
 /// A client must present itself within this window.
 const PRESENCE_DEADLINE: Duration = Duration::from_secs(10);
 /// How often a quiet peer's authorization is read again.
@@ -608,6 +610,8 @@ async fn handle_socket(
     let (refuse_tx, mut refuse_rx) = tokio::sync::mpsc::channel::<(u16, &'static str)>(1);
     // Keys of relayable frames received from this peer, never echoed back.
     let echo_guard = Mutex::new(PeerEchoGuard::default());
+    // KT-2369 — this side wrote the close: the peer's own close is awaited.
+    let mut wrote_close = false;
 
     let send = async {
         // A peer's socket is nearly silent; pinging keeps middleboxes (WSL2's
@@ -658,6 +662,7 @@ async fn handle_socket(
                 Some(direct) = direct_rx.recv() => direct,
                 Some((code, reason)) = refuse_rx.recv() => {
                     close_after_answers(&mut ws_sender, &mut direct_rx, code, reason).await;
+                    wrote_close = true;
                     break;
                 }
                 recv = broadcast_rx.recv() => match recv {
@@ -739,6 +744,7 @@ async fn handle_socket(
                     reason,
                 )
                 .await;
+                wrote_close = true;
             }
         }
     };
@@ -772,10 +778,14 @@ async fn handle_socket(
                 Message::Text(text) => text,
                 Message::Close(frame) => {
                     // KT-2369 — a contact that proved the pairing, then closes
-                    // with the refusal code, deleted us: to re-pair at once.
+                    // with the refusal code, deleted us: to re-pair at once,
+                    // unless this side paired it again since the socket opened.
                     let refused = frame.is_some_and(|f| f.code == WS_REFUSED_CLOSE_CODE);
                     if let (true, Some(id)) = (refused, peer_contact.as_deref()) {
-                        crate::core::ws_client::demote_to_repair(&state, id).await;
+                        let pin = pin_rx.borrow().clone();
+                        if pin_holds(&state, id, pin.as_deref()).await {
+                            crate::core::ws_client::demote_to_repair(&state, id).await;
+                        }
                     }
                     break;
                 }
@@ -936,12 +946,10 @@ async fn handle_socket(
                     let refusal = revoked_refusal(&state, &ws_msg, &peer).await;
                     let answered = refusal.is_some_and(|r| direct_tx.try_send(r).is_ok());
                     let told = deleted_here(&state, contact_id).await
-                        && refuse_tx
-                            .try_send((
-                                WS_REFUSED_CLOSE_CODE,
-                                crate::db::contacts::WS_REFUSED_REASON,
-                            ))
-                            .is_ok();
+                        && close_queued(refuse_tx.try_send((
+                            WS_REFUSED_CLOSE_CODE,
+                            crate::db::contacts::WS_REFUSED_REASON,
+                        )));
                     if answered || told {
                         tokio::time::sleep(REFUSAL_GRACE).await;
                     }
@@ -995,7 +1003,7 @@ async fn handle_socket(
                     // KT-2369 — the send half tells a deleted contact so.
                     let reason = crate::db::contacts::WS_REFUSED_REASON;
                     if deleted_here(&state, &contact_id).await
-                        && refuse_tx.try_send((WS_REFUSED_CLOSE_CODE, reason)).is_ok()
+                        && close_queued(refuse_tx.try_send((WS_REFUSED_CLOSE_CODE, reason)))
                     {
                         tokio::time::sleep(REFUSAL_GRACE).await;
                     }
@@ -1018,6 +1026,9 @@ async fn handle_socket(
         _ = recv => {}
         _ = recheck => {}
         _ = p2p_off => {}
+    }
+    if wrote_close {
+        linger_after_close(&mut ws_receiver).await;
     }
 }
 
@@ -1331,6 +1342,22 @@ pub async fn deleted_here(state: &AppState, contact_id: &str) -> bool {
         .with_conn(move |conn| Ok(crate::db::contacts::get_contact(conn, &id)?.is_none()))
         .await
         .unwrap_or(false)
+}
+
+/// KT-2369 — a close already queued counts as told: the send half writes it.
+pub(crate) fn close_queued<T>(sent: Result<(), tokio::sync::mpsc::error::TrySendError<T>>) -> bool {
+    !matches!(sent, Err(tokio::sync::mpsc::error::TrySendError::Closed(_)))
+}
+
+/// KT-2369 — after our close frame, what the peer still sends is read until
+/// its own close, this long at most: a socket dropped with frames unread is
+/// reset, and the reset can erase our close before the peer reads it.
+pub(crate) async fn linger_after_close<S, T, E>(receiver: &mut S)
+where
+    S: futures::Stream<Item = Result<T, E>> + Unpin,
+{
+    let drain = async { while let Some(Ok(_)) = receiver.next().await {} };
+    let _ = tokio::time::timeout(CLOSE_LINGER, drain).await;
 }
 
 /// KT-2369 — the answers queued for a socket go out before its close frame.
