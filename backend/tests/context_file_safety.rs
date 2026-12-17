@@ -245,3 +245,48 @@ async fn imported_legacy_preview_and_history_are_safe_without_rewriting_the_arch
         raw
     );
 }
+
+#[tokio::test]
+async fn a_stored_file_is_served_under_a_plain_encoded_name() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_stored_file_is_served_under_a_plain_encoded_name",
+    ) {
+        return;
+    }
+    let (state, app, id) = fixture().await;
+    let uploaded = upload(app.clone(), &id, b"{}").await;
+    let file_id = uploaded["data"]["file"]["id"].as_str().unwrap().to_string();
+    let fid = file_id.clone();
+    // A name stored before uploads were checked, or by an import.
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE context_files SET filename = ?2 WHERE id = ?1",
+                rusqlite::params![fid, "../Prévenir \"a\"\r\n.png"],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut request = Request::builder()
+        .uri(format!(
+            "/api/discussions/{id}/context-files/{file_id}/content"
+        ))
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            45678,
+        ))));
+    let result = app.oneshot(request).await.unwrap();
+    assert!(result.status().is_success(), "{}", result.status());
+    let value = result.headers()["content-disposition"].as_bytes();
+    assert_eq!(
+        String::from_utf8_lossy(value),
+        "inline; filename=\"-Pr-venir--a-.png\"; filename*=UTF-8''-Pr%C3%A9venir%20%22a%22.png"
+    );
+}

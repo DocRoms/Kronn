@@ -8,6 +8,15 @@
 /// `attachment; filename="<ascii>"; filename*=UTF-8''<percent-encoded>`, of
 /// `filename` as one plain name ([`plain_name`]).
 pub fn attachment(filename: &str) -> String {
+    disposition("attachment", filename)
+}
+
+/// [`attachment`]'s value for a file the browser shows in place.
+pub fn inline(filename: &str) -> String {
+    disposition("inline", filename)
+}
+
+fn disposition(kind: &str, filename: &str) -> String {
     let filename = plain_name(filename);
     let fallback: String = filename
         .chars()
@@ -28,7 +37,7 @@ pub fn attachment(filename: &str) -> String {
             encoded.push_str(&format!("%{byte:02X}"));
         }
     }
-    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+    format!("{kind}; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
 }
 
 /// `filename` as the name of one file in the download folder: a path
@@ -53,7 +62,7 @@ fn plain_name(filename: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::attachment;
+    use super::{attachment, inline};
 
     #[test]
     fn an_accented_name_travels_in_ascii_and_reads_back_whole() {
@@ -83,6 +92,14 @@ mod tests {
         assert_eq!(
             attachment("日報.json"),
             "attachment; filename=\"--.json\"; filename*=UTF-8''%E6%97%A5%E5%A0%B1.json"
+        );
+    }
+
+    #[test]
+    fn a_file_shown_in_place_carries_the_same_plain_name() {
+        assert_eq!(
+            inline("../Prévenir \"a\"\r\n.png"),
+            "inline; filename=\"-Pr-venir--a-.png\"; filename*=UTF-8''-Pr%C3%A9venir%20%22a%22.png"
         );
     }
 

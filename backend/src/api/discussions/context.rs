@@ -700,20 +700,14 @@ pub async fn get_context_file_content(
     } else {
         derived.to_string()
     };
-    // Strip quotes AND control chars (CR/LF) so a crafted filename can't inject
-    // headers into the Content-Disposition value.
-    let safe_name: String = filename
-        .chars()
-        .filter(|c| *c != '"' && !c.is_control())
-        .collect();
     (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, content_type),
-            // Inline so <img>/blob can render it; filename is best-effort.
+            // Inline so <img>/blob can render it, under the plain name an export gets.
             (
                 header::CONTENT_DISPOSITION,
-                format!("inline; filename=\"{}\"", safe_name),
+                crate::api::attachment::inline(&filename),
             ),
             (header::CACHE_CONTROL, "private, max-age=3600".to_string()),
         ],
