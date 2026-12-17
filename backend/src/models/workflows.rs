@@ -3535,6 +3535,10 @@ pub struct WorkflowExportPageDataset {
 pub struct TestStepRequest {
     pub step: WorkflowStep,
     pub project_id: Option<String>,
+    /// KT-2451 — the saved workflow the step belongs to: the test runs at its
+    /// level. A step not saved yet runs at the instance's.
+    #[serde(default)]
+    pub workflow_id: Option<String>,
     /// Mock previous step output (raw text or structured JSON)
     #[serde(default)]
     pub mock_previous_output: Option<String>,
@@ -3550,7 +3554,7 @@ pub struct TestStepRequest {
     pub dry_run: bool,
 }
 
-crate::debug_without_secrets!(TestStepRequest { step, project_id, mock_previous_output, variables, dry_run; masked: mock_variables });
+crate::debug_without_secrets!(TestStepRequest { step, project_id, workflow_id, mock_previous_output, variables, dry_run; masked: mock_variables });
 
 #[cfg(all(test, feature = "full-tests"))]
 mod step_deserialization_tests {

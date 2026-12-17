@@ -279,8 +279,8 @@ pub async fn full_audit(
     full_audit_opened(state, id, req, None).await
 }
 
-/// [`full_audit`] launched by an agent: the audit, and the validation room it
-/// opens, are held to `opener`'s level.
+/// [`full_audit`] launched by an agent: each step, and the validation room it
+/// opens, are held to `opener`'s level (its room's or run's, else Standard).
 pub async fn full_audit_opened(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -395,6 +395,7 @@ pub async fn full_audit_opened(
         &state,
         &agent_type,
         requested_connection_id.as_deref(),
+        opener.as_ref(),
     )
     .await
     {
@@ -1795,6 +1796,7 @@ pub async fn full_audit_opened(
                         project_id: project_id.clone(),
                         tokens: tokens.clone(),
                         step_target: analysis_step.target_file.to_string(),
+                        opener: opener.clone(),
                     };
                     let outcome = super::cross_audit::run_cross_step(
                         &runner, &project_path, agents,

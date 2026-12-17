@@ -270,6 +270,15 @@ async fn harness() -> Harness {
     );
     let tools = tempfile::tempdir().unwrap();
     let state = fresh_state();
+    // An audit runs its agents unconfined only at Accès complet (KT-2451).
+    state
+        .db
+        .with_conn(|conn| {
+            use crate::models::{TrustLevel, TrustScope};
+            crate::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Full, "t")
+        })
+        .await
+        .unwrap();
     let project = tempfile::tempdir().unwrap();
     project_among_others(&state, project.path(), false).await;
     let initialized = crate::core::cmd::git_cmd()

@@ -1475,6 +1475,12 @@ fn plain_branch_name(name: &str) -> bool {
             .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
 }
 
+/// KT-2451 — the Git directory a linked worktree at `root` shares with its main
+/// checkout, which its next `git` obeys (config, hooks).
+pub(crate) fn linked_common_dir(root: &Path) -> Option<PathBuf> {
+    linked_worktree(root).map(|worktree| worktree.common)
+}
+
 fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
     let pointer = std::fs::read_to_string(root.join(".git")).ok()?;
     let target = pointer.trim().strip_prefix("gitdir:")?.trim();
@@ -1982,6 +1988,7 @@ fn codex_room_launch_on(
         .chain(&rules.closed_roots)
         .cloned()
         .collect();
+    let shown_closed = write_closed.clone();
     for root in hidden_roots(registered, &work_dir, opened.iter().copied())? {
         write_closed.push(root.clone());
         if masked_whole(linux, &root, &work_dir, &opened) {
@@ -1995,6 +2002,18 @@ fn codex_room_launch_on(
         }
     }
     write_closed.extend(missing_registered(registered, &work_dir, &opened));
+    // As registered too: one spelled by a link inside a writable root refuses
+    // the launch (the link could be replaced), whatever it resolves to.
+    let resolved = write_closed.clone();
+    write_closed.extend(
+        registered
+            .iter()
+            .filter(|path| {
+                !resolved.contains(path)
+                    && resolved.contains(&crate::core::task_worker_sandbox::real_path(path))
+            })
+            .cloned(),
+    );
     if let Some((root, cut)) = truncated {
         return Err(walk_cut_refusal(linux, &root, &cut));
     }
@@ -2040,6 +2059,7 @@ fn codex_room_launch_on(
             git_reopened,
             git_outside,
             write_closed,
+            shown_closed,
         },
     ))
 }

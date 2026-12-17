@@ -313,10 +313,20 @@ async fn a_native_step_below_full_access_records_no_run_and_says_why() {
 
 /// Everything « Test » on `step` streams, once its run ends.
 async fn step_test_events(state: &AppState, step: WorkflowStep) -> String {
+    step_test_events_in(state, step, None).await
+}
+
+/// [`step_test_events`] of a step saved in `workflow_id`.
+async fn step_test_events_in(
+    state: &AppState,
+    step: WorkflowStep,
+    workflow_id: Option<&str>,
+) -> String {
     use axum::response::IntoResponse;
     let request = TestStepRequest {
         step,
         project_id: None,
+        workflow_id: workflow_id.map(str::to_owned),
         mock_previous_output: None,
         mock_variables: None,
         variables: vec![],
@@ -447,4 +457,27 @@ async fn a_step_test_of_claude_below_full_access_launches_it_confined() {
             "{level:?}: {started}"
         );
     }
+    // A workflow held below the instance's Full: its step is tested at its level.
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::set_level(
+                conn,
+                crate::models::TrustScope::Workflow,
+                Some("wf-held"),
+                crate::models::TrustLevel::Standard,
+                "t",
+            )
+        })
+        .await
+        .unwrap();
+    let _ = std::fs::remove_file(&log);
+    let events =
+        step_test_events_in(&state, agent_step(AgentType::ClaudeCode), Some("wf-held")).await;
+    let started = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!started.trim().is_empty(), "never started: {events}");
+    assert!(
+        !started.contains("--dangerously-skip-permissions"),
+        "{started}"
+    );
 }

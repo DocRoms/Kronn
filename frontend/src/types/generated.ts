@@ -13731,6 +13731,11 @@ export type TestStatus = "pass" | "fail" | "skipped";
 
 export type TestStepRequest = { step: WorkflowStep, project_id?: string | null,
 /**
+ * KT-2451 — the saved workflow the step belongs to: the test runs at its
+ * level. A step not saved yet runs at the instance's.
+ */
+workflow_id?: string | null,
+/**
  * Mock previous step output (raw text or structured JSON)
  */
 mock_previous_output?: string | null,

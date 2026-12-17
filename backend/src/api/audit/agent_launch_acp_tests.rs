@@ -268,13 +268,52 @@ async fn an_opencode_audit_below_full_access_is_refused_before_it_starts() {
         crate::models::TrustLevel::Trusted,
     ] {
         let state = state_at(config.clone(), level);
-        let refused = AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None).await;
+        let refused =
+            AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None, None).await;
         let error = refused.err().expect("refused below Accès complet");
         assert!(error.contains("Accès complet") && error.contains("native_full_level_required"));
     }
     let state = state_at(config, crate::models::TrustLevel::Full);
     assert!(
-        AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None)
+        AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None, None)
+            .await
+            .is_ok()
+    );
+}
+
+// KT-2451 — an audit an agent opened is held to that agent's room: an OpenCode
+// audit is refused when the room is below Full under a Full instance, and when
+// the opener names no room at all (what it opens is held to Standard).
+#[tokio::test]
+async fn an_opencode_audit_an_agent_opened_follows_the_level_of_its_room() {
+    let mut config = crate::core::config::default_config();
+    config.agents.open_code.full_access = true;
+    let _enabled = crate::core::config::test_native_enabled::set(&AgentType::OpenCode, true);
+    let state = state_at(config, crate::models::TrustLevel::Full);
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::trust::set_level(
+                conn,
+                crate::models::TrustScope::Room,
+                Some("room-held"),
+                crate::models::TrustLevel::Standard,
+                "t",
+            )
+        })
+        .await
+        .unwrap();
+    for opener in [
+        crate::db::trust::TrustOrigin::room("room-held"),
+        crate::db::trust::TrustOrigin::default(),
+    ] {
+        let refused =
+            AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None, Some(&opener))
+                .await;
+        assert!(refused.is_err(), "{opener:?}");
+    }
+    assert!(
+        AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None, None)
             .await
             .is_ok()
     );
@@ -1815,7 +1854,7 @@ async fn revoking_full_access_during_an_audit_refuses_its_next_step() {
     let _environment = ScriptedOpenCodeOnPath::install(bin.path(), out.path());
     let state = new_state();
     let project = tempfile::tempdir().unwrap();
-    let launcher = AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None)
+    let launcher = AuditAgentLauncher::for_request(&state, &AgentType::OpenCode, None, None)
         .await
         .expect("full access is on when the audit starts");
     let tokens = state.config.read().await.tokens.clone();

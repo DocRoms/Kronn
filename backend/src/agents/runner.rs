@@ -4604,14 +4604,19 @@ pub fn codex_registered_hiding(
         let path = real(path);
         path != own && (scratch || !path.starts_with(&own))
     });
-    let read = opened.iter().filter(|path| real(path) != own);
+    let read: Vec<PathBuf> = opened
+        .iter()
+        .filter(|path| real(path) != own)
+        .cloned()
+        .collect();
     Ok(crate::core::vault_guard::OutsideRoom {
         hidden: if linux {
             super::read_only_repos::registered_hidden_outside_room(work_dir, opened, paths)?
         } else {
             Vec::new()
         },
-        write_closed: registered.chain(read).cloned().collect(),
+        write_closed: registered.chain(&read).cloned().collect(),
+        shown: read,
     })
 }
 
@@ -16341,7 +16346,11 @@ pub fn try_spawn_granted(
             confinement.is_some(),
             codex_registered,
         )?;
-        (roots.registered_hidden, roots.write_closed) = (outside.hidden, outside.write_closed);
+        (
+            roots.registered_hidden,
+            roots.write_closed,
+            roots.shown_closed,
+        ) = (outside.hidden, outside.write_closed, outside.shown);
         // KT-2273 — refused where the sandbox text is written: a path that is
         // not UTF-8 would be confined at another path.
         let (program, wrapped_args, outcome) = crate::core::vault_guard::wrap_launch(

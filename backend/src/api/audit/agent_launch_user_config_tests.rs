@@ -146,10 +146,25 @@ impl Drop for ScriptedClaudeOnPath {
     }
 }
 
+/// A fresh state at Accès complet: only there does an audit run Claude
+/// unconfined, with the user's settings these tests follow (KT-2451).
+async fn full_state() -> crate::AppState {
+    let state = fresh_state();
+    state
+        .db
+        .with_conn(|conn| {
+            use crate::models::{TrustLevel, TrustScope};
+            crate::db::trust::set_level(conn, TrustScope::Instance, None, TrustLevel::Full, "t")
+        })
+        .await
+        .unwrap();
+    state
+}
+
 /// One step started by the launcher itself, `bind` giving it the audited project.
 async fn launcher_step_arguments(project_value: Option<bool>, bind: bool) -> Vec<String> {
     let claude = ScriptedClaudeOnPath::install();
-    let state = fresh_state();
+    let state = full_state().await;
     let project = tempfile::tempdir().unwrap();
     project_among_others(&state, project.path(), false).await;
     let _values = UserConfigValues::set(project_value).await;
@@ -200,10 +215,75 @@ async fn an_audit_step_of_a_project_set_to_ignore_gets_no_user_settings_source()
     assert!(!following[0].contains(IGNORED), "{following:?}");
 }
 
+// KT-2451 — an audit runs Claude Code at the level of what launched it: the
+// instance's for a human, the room's for an agent's bridge call (Standard
+// under a Full instance), Standard for an opener that names no room. Never
+// unconfined below Full, as every audit used to be.
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
+async fn an_audit_runs_claude_at_the_level_of_what_launched_it() {
+    use crate::db::trust::TrustOrigin;
+    use crate::models::{TrustLevel, TrustScope};
+    let held = TrustOrigin::room("room-held");
+    for (instance, opener, unconfined) in [
+        (TrustLevel::Standard, None, false),
+        (TrustLevel::Full, None, true),
+        (TrustLevel::Full, Some(held.clone()), false),
+        (TrustLevel::Full, Some(TrustOrigin::default()), false),
+    ] {
+        let claude = ScriptedClaudeOnPath::install();
+        let state = fresh_state();
+        let project = tempfile::tempdir().unwrap();
+        project_among_others(&state, project.path(), false).await;
+        let _values = UserConfigValues::set(None).await;
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::trust::set_level(conn, TrustScope::Instance, None, instance, "t")?;
+                crate::db::trust::set_level(
+                    conn,
+                    TrustScope::Room,
+                    Some("room-held"),
+                    TrustLevel::Standard,
+                    "t",
+                )
+            })
+            .await
+            .unwrap();
+        let launcher =
+            AuditAgentLauncher::for_request(&state, &AgentType::ClaudeCode, None, opener.as_ref())
+                .await
+                .unwrap();
+        let tokens = state.config.read().await.tokens.clone();
+        let mut process = launcher
+            .start(
+                &AgentType::ClaudeCode,
+                ModelTier::Default,
+                project.path(),
+                &project.path().to_string_lossy(),
+                "step",
+                &tokens,
+                None,
+                "docs/AGENTS.md",
+                None,
+            )
+            .await
+            .expect("the audit agent starts");
+        while process.next_line().await.is_some() {}
+        let started = claude.step_arguments();
+        assert_eq!(started.len(), 1, "{instance:?} {opener:?}: {started:?}");
+        assert_eq!(
+            started[0].contains("--dangerously-skip-permissions"),
+            unconfined,
+            "{instance:?} {opener:?}: {started:?}"
+        );
+    }
+}
+
 /// The step arguments of one real pipeline run on a project set to ignore.
 async fn pipeline_arguments(pipeline: &str) -> Vec<String> {
     let claude = ScriptedClaudeOnPath::install();
-    let state = fresh_state();
+    let state = full_state().await;
     let project = tempfile::tempdir().unwrap();
     project_among_others(&state, project.path(), false).await;
     let _values = UserConfigValues::set(Some(false)).await;
@@ -293,7 +373,7 @@ async fn the_partial_audit_binds_its_project_to_every_step() {
 async fn cross_audit_step_arguments(bind_project_id: &str) -> Vec<String> {
     use crate::api::audit::cross_audit::{CrossAgentRunner, LauncherRunner};
     let claude = ScriptedClaudeOnPath::install();
-    let state = fresh_state();
+    let state = full_state().await;
     let project = tempfile::tempdir().unwrap();
     project_among_others(&state, project.path(), false).await;
     let _values = UserConfigValues::set(Some(false)).await;
@@ -305,6 +385,7 @@ async fn cross_audit_step_arguments(bind_project_id: &str) -> Vec<String> {
         project_path_str: project.path().to_string_lossy().into_owned(),
         project_id: bind_project_id.to_string(),
         step_target: "docs/AGENTS.md".into(),
+        opener: None,
     };
     runner
         .run(&AgentType::ClaudeCode, "prompt".into())

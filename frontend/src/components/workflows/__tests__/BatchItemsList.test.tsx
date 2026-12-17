@@ -78,6 +78,7 @@ describe('BatchItemsList', () => {
         renderedPrompts={['Prompt résolu pour ABC-99']}
         quickPromptAgent="Codex"
         projectId="proj-42"
+        workflowId="wf-7"
         t={t}
       />
     );
@@ -92,6 +93,8 @@ describe('BatchItemsList', () => {
     expect(req.step.agent).toBe('Codex');
     expect(req.dry_run).toBe(true);
     expect(req.project_id).toBe('proj-42');
+    // The test runs at the level of the workflow the step belongs to.
+    expect(req.workflow_id).toBe('wf-7');
   });
 
   it('omits the dry-run button entirely when the Quick Prompt has no agent', () => {

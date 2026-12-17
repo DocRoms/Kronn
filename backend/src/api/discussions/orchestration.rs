@@ -2239,6 +2239,87 @@ mod orchestrate_validation_tests {
         }
     }
 
+    // KT-2451 (NEON NIT9) — Codex's summary of a project-less discussion
+    // follows the room's level too, its switch left on.
+    #[cfg(unix)] // the stand-in codex is a /bin/sh script made executable
+    #[tokio::test]
+    #[serial_test::serial(acp_adapter_env_toggle, kronn_templates_env)]
+    async fn an_on_demand_summary_by_codex_follows_the_room_level_not_the_switch() {
+        if crate::core::env::is_docker() {
+            return;
+        }
+        struct Restore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                for (name, value) in &self.0 {
+                    match value {
+                        Some(value) => crate::core::child_env::set_var(name, value),
+                        None => crate::core::child_env::remove_var(name),
+                    }
+                }
+            }
+        }
+        let state = state_with_connections(Vec::new()).await;
+        state.config.write().await.agents.codex.full_access = true;
+        let bin = tempfile::tempdir().unwrap();
+        let log = bin.path().join("argv.log");
+        let script = bin.path().join("codex");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat >/dev/null\necho done\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let _restore = Restore(
+            ["PATH", "KRONN_ACP_ADAPTER_CODEX"]
+                .into_iter()
+                .map(|name| (name, crate::core::child_env::var_os(name)))
+                .collect(),
+        );
+        let search_path = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
+            std::env::split_paths(&crate::core::child_env::var_os("PATH").unwrap_or_default()),
+        ))
+        .unwrap();
+        crate::core::child_env::set_var("PATH", search_path);
+        crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
+        let mut disc = discussion("unused");
+        disc.agent = AgentType::Codex;
+        disc.connection_id = None;
+        disc.participants = vec![AgentType::Codex];
+        for (level, unconfined) in [(TrustLevel::Standard, false), (TrustLevel::Full, true)] {
+            let id = disc.id.clone();
+            state
+                .db
+                .with_conn(move |conn| {
+                    crate::db::trust::set_level(
+                        conn,
+                        crate::models::TrustScope::Room,
+                        Some(&id),
+                        level,
+                        "t",
+                    )
+                })
+                .await
+                .unwrap();
+            let _ = std::fs::remove_file(&log);
+            let summary =
+                generate_summary_on_demand(&state, &disc, 0, 1, &no_tokens(), false).await;
+            let started = std::fs::read_to_string(&log).unwrap_or_default();
+            assert!(!started.trim().is_empty(), "{level:?}: {summary:?}");
+            assert_eq!(
+                started.contains("danger-full-access"),
+                unconfined,
+                "{level:?}: {started}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn launch_snapshot_selects_named_b_not_same_agent_a() {
         let state = state_with_connections(vec![

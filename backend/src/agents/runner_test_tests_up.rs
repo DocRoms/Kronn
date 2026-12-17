@@ -20573,11 +20573,13 @@ fn wrapped_launch(
     mechanism: crate::core::task_worker_sandbox::Mechanism,
 ) -> (Vec<String>, crate::core::vault_guard::Confined) {
     use crate::core::vault_guard::{launch_sandbox, wrap_launch, LaunchRoots};
-    let work = tempfile::tempdir().unwrap();
+    // The temp dir itself, scratch: a work directory two folders inside a temp
+    // root refuses a confined Codex launch (KT-2451).
+    let work = std::env::temp_dir();
     let protected = crate::core::trust_sandbox::protected_dirs();
     let confinement = crate::core::trust_sandbox::LevelConfinement::with(mechanism, protected);
     let sandbox = launch_sandbox(binary, None, &args);
-    let roots = LaunchRoots::discover(work.path(), false).with_run_artifacts(granted);
+    let roots = LaunchRoots::discover(&work, false).with_run_artifacts(granted);
     let (_, wrapped, confined) =
         wrap_launch(Some(&confinement), sandbox, &roots, binary.into(), args).unwrap();
     (wrapped, confined)
@@ -21003,7 +21005,9 @@ fn the_spawn_refuses_a_confined_codex_launch_hiding_a_path_that_is_not_utf8() {
             };
             use std::os::unix::ffi::OsStrExt;
             let temp = tempfile::tempdir().unwrap();
-            let missing = temp.path().join("gone");
+            // Outside every temp root: a work directory two folders inside one is
+            // refused first (KT-2451).
+            let missing = std::path::Path::new("/kronn-missing-work-dir").join("gone");
             // Seatbelt writes it as given; `bwrap` only what exists (APFS refuses the name).
             let odd = temp.path().join(std::ffi::OsStr::from_bytes(b"Donn\xe9es"));
             if cfg!(target_os = "linux") {

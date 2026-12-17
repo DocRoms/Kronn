@@ -119,6 +119,8 @@ mod discussion_target_model;
 mod http_model_resolution;
 #[path = "http_probe_catalog.rs"]
 mod http_probe_catalog;
+#[path = "kt2451_ancestor_rename.rs"]
+mod kt2451_ancestor_rename;
 #[path = "kt2451_claude_instruction_rules.rs"]
 mod kt2451_claude_instruction_rules;
 #[path = "kt2451_codex_temp_roots.rs"]

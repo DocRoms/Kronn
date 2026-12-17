@@ -127,6 +127,9 @@ pub struct LaunchRoots {
     /// KT-2451 — what a launch outside a room never writes, though a temp root
     /// holds it: the registered projects and the ones it reads.
     pub write_closed: Vec<PathBuf>,
+    /// Of `write_closed`, the projects the launch reads: a refusal may name
+    /// them, never the others (the launch was not given them).
+    pub shown_closed: Vec<PathBuf>,
 }
 
 /// KT-2103 (F8), KT-2451 — what a Codex launch outside a room keeps from the
@@ -135,6 +138,8 @@ pub struct LaunchRoots {
 pub struct OutsideRoom {
     pub hidden: Vec<PathBuf>,
     pub write_closed: Vec<PathBuf>,
+    /// Of `write_closed`, the projects the launch reads.
+    pub shown: Vec<PathBuf>,
 }
 
 /// KT-2103 (F8) — the registered projects' paths a launch hides: only a Codex
@@ -175,6 +180,8 @@ pub struct CodexRoomRoots {
     /// KT-2451 — never written, though a temp root holds them: the projects
     /// opened to read, closed or not opened.
     pub write_closed: Vec<PathBuf>,
+    /// Of `write_closed`, the projects the room was granted: a refusal may name them.
+    pub shown_closed: Vec<PathBuf>,
 }
 
 /// KT-2103 — a Codex launch Kronn confines to its room: the mode and roots the
@@ -233,6 +240,7 @@ impl LaunchRoots {
             room: None,
             registered_hidden: Vec::new(),
             write_closed: Vec::new(),
+            shown_closed: Vec::new(),
         }
     }
 
@@ -294,6 +302,87 @@ pub fn missing_closed_refusal_in(name: &str, language: &str) -> String {
         "es" => format!("rechazado: el proyecto «{name}» está registrado en Kronn pero falta en el disco, bajo una carpeta que este lanzamiento puede escribir, y el sandbox no puede mantenerlo cerrado. Restáuralo, o quítalo de Kronn, y vuelve a intentarlo"),
         "zh" => format!("已拒绝：项目「{name}」已在 Kronn 中注册，但磁盘上不存在，且位于此次启动可写入的文件夹下，沙箱无法保持其关闭。请恢复它，或将其从 Kronn 中移除，然后重试"),
         _ => format!("refused: the project « {name} » is registered in Kronn but missing from the disk, under a folder this launch may write, so the sandbox cannot keep it closed. Restore it, or remove it from Kronn, and try again"),
+    }
+}
+
+/// KT-2451 — refused below Full access: a protected path at least two folders
+/// inside a folder the launch may write, or a link right inside one. Renaming a
+/// folder between them, or replacing the link, carries it away from its rule; a
+/// folder right inside keeps its own. Every writable root counts, temp roots
+/// included, in every spelling. Protected: a closed or read project, the `.git`
+/// of each writable folder and the Git directory a linked worktree shares.
+fn nested_protected_refusal(mode: CodexMode, roots: &LaunchRoots) -> Result<(), String> {
+    let writable = with_real_paths(codex_writable_given(mode, roots));
+    let mut protected: Vec<(PathBuf, bool)> = Vec::new();
+    let mut shown = roots.shown_closed.clone();
+    let mut closed = roots.write_closed.clone();
+    if let Some(room) = &roots.room {
+        closed.extend(room.write_closed.iter().cloned());
+        shown.extend(room.shown_closed.iter().cloned());
+        protected.extend(room.git_sealed.iter().map(|git| (git.clone(), true)));
+    }
+    if mode == CodexMode::ReadOnly && !is_scratch_dir(&roots.work_dir) {
+        protected.push((roots.work_dir.clone(), true));
+    }
+    protected.extend(closed.into_iter().map(|path| {
+        let named = shown.contains(&path);
+        (path, named)
+    }));
+    for dir in &writable {
+        let git = dir.join(".git");
+        if std::fs::symlink_metadata(&git).is_ok() {
+            protected.push((git, true));
+        }
+        if let Some(common) = crate::agents::read_only_repos::linked_common_dir(dir) {
+            protected.push((common, true));
+        }
+    }
+    for (path, named) in &protected {
+        let link = path
+            .parent()
+            .zip(path.file_name())
+            .map(|(parent, name)| real_path(parent).join(name));
+        for spelled in [Some(path.clone()), Some(real_path(path)), link]
+            .into_iter()
+            .flatten()
+        {
+            for root in &writable {
+                let depth = match spelled.strip_prefix(root) {
+                    Ok(rest) => rest.components().count(),
+                    Err(_) => continue,
+                };
+                let is_link = std::fs::symlink_metadata(&spelled)
+                    .is_ok_and(|meta| meta.file_type().is_symlink());
+                if depth >= 2 || (depth == 1 && is_link) {
+                    let shown = named.then(|| match path.file_name() {
+                        Some(name) if name == ".git" => path.parent().unwrap_or(path).to_path_buf(),
+                        _ => path.clone(),
+                    });
+                    return Err(nested_protected_refusal_in(
+                        shown.as_deref(),
+                        root,
+                        &crate::core::config::saved_ui_language(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The refusal of [`nested_protected_refusal`]: `shown` is `None` for a project
+/// the launch was not given, named only as such.
+pub fn nested_protected_refusal_in(shown: Option<&Path>, root: &Path, language: &str) -> String {
+    let root = root.display();
+    match (language, shown.map(Path::display)) {
+        ("fr", Some(path)) => format!("refusé : « {path} » est dans « {root} », que ce lancement peut écrire, où un renommage le soustrairait à sa règle. Sortez « {path} » de « {root} », ou passez ce lancement en Accès complet"),
+        ("fr", None) => format!("refusé : un projet enregistré dans Kronn que ce lancement n'a pas reçu est dans « {root} », que ce lancement peut écrire, où un renommage le soustrairait à sa règle. Sortez ce projet de « {root} », ou passez ce lancement en Accès complet"),
+        ("es", Some(path)) => format!("rechazado: «{path}» está dentro de «{root}», que este lanzamiento puede escribir, donde un cambio de nombre lo sacaría de su regla. Saca «{path}» de «{root}», o pasa este lanzamiento a Acceso total"),
+        ("es", None) => format!("rechazado: un proyecto registrado en Kronn que este lanzamiento no recibió está dentro de «{root}», que este lanzamiento puede escribir, donde un cambio de nombre lo sacaría de su regla. Saca ese proyecto de «{root}», o pasa este lanzamiento a Acceso total"),
+        ("zh", Some(path)) => format!("已拒绝：「{path}」位于此次启动可写入的「{root}」之中，在其中重命名即可使其脱离规则约束。请将「{path}」移出「{root}」，或将此次启动设为完全访问"),
+        ("zh", None) => format!("已拒绝：一个已在 Kronn 中注册但未授予此次启动的项目位于此次启动可写入的「{root}」之中，在其中重命名即可使其脱离规则约束。请将该项目移出「{root}」，或将此次启动设为完全访问"),
+        (_, Some(path)) => format!("refused: « {path} » lies inside « {root} », which this launch may write, where a rename would carry it away from its rule. Move « {path} » out of « {root} », or raise this launch to Full access"),
+        (_, None) => format!("refused: a project registered in Kronn that this launch was not given lies inside « {root} », which this launch may write, where a rename would carry it away from its rule. Move that project out of « {root} », or raise this launch to Full access"),
     }
 }
 
@@ -395,8 +484,15 @@ fn real_paths(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
     all
 }
 
-/// What a Codex launch in `mode` may write, as given and as resolved.
+/// What a Codex launch in `mode` may write, each folder as it resolves: Seatbelt
+/// matches the resolved path, so a link's own name would only let the link be
+/// replaced by a folder there.
 pub fn codex_writable(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
+    real_paths(codex_writable_given(mode, roots))
+}
+
+/// What a Codex launch in `mode` may write, as given.
+fn codex_writable_given(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = roots.temp.clone();
     dirs.extend(roots.codex_home.clone());
     dirs.extend(roots.npm_cache.clone());
@@ -406,7 +502,7 @@ pub fn codex_writable(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
             dirs.extend(room.extra_writable.iter().cloned());
         }
     }
-    with_real_paths(dirs)
+    dirs
 }
 
 /// KT-2451 — what a writable root (a temp directory) holds, or is, that the
@@ -449,7 +545,7 @@ fn codex_hidden(
     writable: &[PathBuf],
     spell: fn(Vec<PathBuf>) -> Vec<PathBuf>,
 ) -> Vec<PathBuf> {
-    let mut hidden = protected.to_vec();
+    let mut hidden = spell(protected.to_vec());
     let extra = match &roots.room {
         Some(room) => spell(room.extra_hidden.clone()),
         None => spell(roots.registered_hidden.clone()),
@@ -508,6 +604,7 @@ pub fn codex_seatbelt_profile(
     roots: &LaunchRoots,
     protected: &[PathBuf],
 ) -> Result<String, String> {
+    nested_protected_refusal(mode, roots)?;
     let writable = codex_writable(mode, roots);
     let mut profile = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
     profile.push_str("(allow file-write*\n  (subpath \"/dev\")\n");
@@ -555,6 +652,10 @@ pub fn codex_seatbelt_profile(
             profile.push_str(&format!("  (subpath {})\n", seatbelt_literal(dir)?));
         }
         profile.push_str(")\n");
+        // KT-2451 — a folder above a read-only name (`.github` above its
+        // instructions) renamed would carry the name away from its rule.
+        let guarded: Vec<PathBuf> = read_only.iter().chain(&sealed).cloned().collect();
+        profile.push_str(&trust_sandbox::seatbelt_ancestor_rules(&guarded)?);
     }
     if !reopened.is_empty() {
         profile.push_str("(allow file-write*\n");
@@ -601,6 +702,7 @@ pub fn codex_bubblewrap_args(
     roots: &LaunchRoots,
     protected: &[PathBuf],
 ) -> Result<Vec<String>, String> {
+    nested_protected_refusal(mode, roots)?;
     // Own PID namespace and a fresh `/proc`: the host's `/proc` would let
     // `/proc/<backend pid>/root/<data dir>` walk around the tmpfs.
     let mut args: Vec<String> = [
@@ -630,7 +732,9 @@ pub fn codex_bubblewrap_args(
     };
     let writable: Vec<PathBuf> = real_paths(codex_writable(mode, roots))
         .into_iter()
-        .filter(|dir| dir.exists() && !outside.contains(dir))
+        // Nothing in a linked worktree's Git paths outside its tree is meant to be
+        // bound writable: a folder under one stays read-only with it.
+        .filter(|dir| dir.exists() && !outside.iter().any(|git| dir.starts_with(git)))
         .collect();
     // KT-2451 — a closed path read-only again under the temp roots, the own roots
     // inside it writable again.

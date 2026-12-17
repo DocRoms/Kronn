@@ -327,12 +327,14 @@ export interface WorkflowDetailProps {
  *  the BatchPreview). Each item runs in its own AbortController so the
  *  user can stop one without killing the others. */
 export function BatchItemsList({
-  items, renderedPrompts, quickPromptAgent, projectId, t,
+  items, renderedPrompts, quickPromptAgent, projectId, workflowId, t,
 }: {
   items: string[];
   renderedPrompts: string[];
   quickPromptAgent: string | null;
   projectId: string | null;
+  /** The saved workflow: the dry-run runs at its access level. */
+  workflowId?: string | null;
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
   type ItemDryRun = {
@@ -376,7 +378,7 @@ export function BatchItemsList({
 
     let liveOutput = '';
     await workflowsApi.testStepStream(
-      { step: ephemeralStep, project_id: projectId, mock_previous_output: null, dry_run: true },
+      { step: ephemeralStep, project_id: projectId, workflow_id: workflowId ?? null, mock_previous_output: null, dry_run: true },
       () => {},
       (result) => { liveOutput = result.output; },
       () => {
@@ -680,6 +682,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
       {
         step,
         project_id: projectId ?? null,
+        workflow_id: workflowId,
         mock_previous_output: testMockInput || null,
         dry_run: testDryRun,
       },
@@ -1316,6 +1319,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                     renderedPrompts={batchPreview.sample_rendered_prompts}
                     quickPromptAgent={batchPreview.quick_prompt_agent}
                     projectId={projectId ?? null}
+                    workflowId={workflowId}
                     t={t}
                   />
                 </div>

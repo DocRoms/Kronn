@@ -160,11 +160,12 @@ fn a_replaced_codex_read_only_sandbox_writes_only_tmp_and_codex_home() {
     let profile = codex_seatbelt_profile(CodexMode::ReadOnly, &codex_roots(), &vault()).unwrap();
     assert!(profile.starts_with("(version 1)\n(allow default)\n(deny file-write*)\n"));
     let allowed = rule(&profile, "(allow file-write*\n").join("\n");
-    assert!(allowed.contains("(subpath \"/tmp\")"), "{allowed}");
-    assert!(
-        allowed.contains("(subpath \"/home/u/.codex\")"),
-        "{allowed}"
-    );
+    // Each as it resolves (`/tmp` is `/private/tmp` on macOS), never by a link's name.
+    for root in ["/tmp", "/home/u/.codex"] {
+        let real = crate::core::task_worker_sandbox::real_path(Path::new(root));
+        let rule = format!("(subpath \"{}\")", real.display());
+        assert!(allowed.contains(&rule), "{rule}: {allowed}");
+    }
     // Not the worktree, which only workspace-write may write.
     assert!(!allowed.contains("/work/tree"), "{allowed}");
     // The data directory is denied on top; the network is not mentioned.
@@ -738,12 +739,16 @@ fn room_fixture() -> RoomFixture {
     };
     let launch =
         codex_room_launch(&work, &[checkout(&code, true), checkout(&read, false)]).unwrap();
-    // KT-2451 — the host's real temp roots: the fixture itself lies under one.
-    let roots = LaunchRoots {
+    // KT-2451 — the host's real temp roots but those holding the fixture: a
+    // project two folders inside a writable root refuses the launch.
+    let mut roots = LaunchRoots {
         codex_home: None,
         room: Some(launch.roots),
         ..LaunchRoots::discover(&work, false)
     };
+    roots
+        .temp
+        .retain(|root| !base.starts_with(crate::core::task_worker_sandbox::real_path(root)));
     RoomFixture {
         _temp: temp,
         work,

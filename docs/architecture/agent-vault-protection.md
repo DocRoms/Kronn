@@ -40,10 +40,10 @@ an empty directory on Linux) for the data directory.
 
 | Runtime / launch | Data directory | Mechanism |
 |---|---|---|
-| Claude, full access, any audit (`--dangerously-skip-permissions`) | **closed** | the process is started under the OS sandbox; plus `permissions.deny` for `Read`, `Edit`, `Write` |
+| Claude, full access, an audit launched at Accès complet (`--dangerously-skip-permissions`) | **closed** | the process is started under the OS sandbox; plus `permissions.deny` for `Read`, `Edit`, `Write` |
 | Claude, a plain discussion or a room | **closed** | same |
 | Claude, task worker | **closed** | Claude's own sandbox, told `sandbox.filesystem.denyRead` (its `allowRead` is only additive) plus the same `permissions.deny`; writes stay confined to the lane |
-| Codex, full access and audits (`--sandbox=danger-full-access`) | **closed** | the process is started under the OS sandbox |
+| Codex, full access and an audit launched at Accès complet (`--sandbox=danger-full-access`) | **closed** | the process is started under the OS sandbox |
 | Codex, default `read-only` sandbox, and the task worker's `workspace-write` | **closed** | Kronn **replaces** Codex's sandbox (a Seatbelt profile cannot be applied inside another: `sandbox_apply: Operation not permitted`): Codex runs `--sandbox=danger-full-access` inside a Kronn-generated profile equivalent to the mode, with the data directory denied on top (see below). The model's commands get the host network, which Codex's own modes withheld |
 | ACP runtimes (OpenCode, Gemini, Copilot, Kiro, Vibe) | **closed** | the process is started under the OS sandbox; each starts only once enabled and only at Accès complet (KT-2451) |
 | ACP adapters of Claude and Codex | as the CLI above | same detection of the CLI's own sandbox; every Claude launch that is no task worker hands the adapter the CLI's own command line, the vault `--settings` included, even with no other policy (`LaunchPolicy::Vault`, KT-2103; test `both_claude_launch_routes_carry_the_same_policy`) |
@@ -251,36 +251,83 @@ therefore starts Codex with `--sandbox=danger-full-access` (dropping any
 
 A temp directory is writable, so it is no boundary for a project that lies under one
 (KT-2451): every project a Codex launch does not own is denied again after the temp
-allows, the launch's own roots inside it allowed back, and the folders above it kept from
-being renamed or cloned (Seatbelt); `bwrap` binds it read-only after the temp binds, its
-folders above pinned first. `bwrap` binds every folder once, shallow first, since a
-bind replaces what was mounted below it: where two rules meet, the deepest decides and
-read-only wins a tie, so a project read inside one opened for editing, or a folder
-pinned on the way to a closed name, is never bound writable again. Every path `bwrap`
-binds is the one it resolves to, once: `bwrap` cannot mount on a link (a `$TMPDIR` or a
-work directory reached through one would stop the launch), and the depth that orders the
-mounts is that of the folder each one lands on. Seatbelt matches the resolved
-path: a writable root is allowed back inside a closed project only as it resolves, never
-by a link's own name there, which the agent could replace with a folder. In a room these are
-the projects opened for reading, the closed ones and the registered ones not opened (one
-inside the room's own work directory belongs to it); outside a room (a task worker, a
-workflow step, a Quick Prompt) the registered projects and the ones it reads, a read one
-inside the work directory included, and in `read-only` mode its work directory too. A
-work directory that is a temp root itself (a project-less step, a Quick Prompt, a judge)
-is no project: it stays writable and owns none of the projects under it. A registered
-project missing from the disk is denied by its path on macOS; `bwrap` binds only what
-exists, so on Linux a missing one under a folder the launch writes refuses it, in the
-interface's language and by its folder name alone (the launch may not have been granted
-its path): "refused: the project « `<name>` » is registered in Kronn but missing from the
-disk, under a folder this launch may write, so the sandbox cannot keep it closed. Restore
-it, or remove it from Kronn, and try again". The launch is refused rather than started
-without that path closed: the agent could create it and plant files there (a `.git` that
-Kronn would later trust), or the project could be restored mid-run with nothing mounted
-over it. A real `sandbox-exec` test writes nothing in a
-read project under `$TMPDIR` or `/private/tmp`
-(`a_shell_under_the_codex_room_profile_never_writes_a_project_under_a_temp_root`), and
-real `sandbox-exec` and `bwrap` tests write nothing in a closed folder through a link
-(`a_shell_under_the_codex_profile_never_writes_a_closed_folder_through_a_link`).
+allows, the launch's own roots inside it allowed back, and the folders above it, and above
+each name it closes (`.github` above its instruction files), kept from being renamed or
+cloned (Seatbelt); `bwrap` binds it read-only after the temp binds. A rule names a path, so
+renaming a writable folder above it carries the path away from its rule: Seatbelt denies
+that rename for the folders above, `bwrap` cannot (a rename fails only on the mount point
+itself), and nothing above the own `.git` or a lane's common Git directory is denied at all.
+So below Accès complet a Codex launch is refused where a path it must not write (a closed or
+registered project, one opened for reading, the own `.git`, the Git directory a lane shares,
+the work directory in `read-only` mode) lies two or more folders inside a folder it writes:
+every writable root counts, the temp roots included, each as spelled and as it resolves, and
+a link right inside one counts too, since the agent could replace the link. A path right
+inside a writable root keeps its own rule: moving it is moving the ruled path itself, which
+both sandboxes refuse (`a_shell_never_moves_a_protected_path_out_of_its_rule`; tests
+`a_protected_path_two_folders_inside_a_writable_root_refuses_the_launch` and
+`a_protected_path_right_inside_a_writable_root_still_launches`). The refusal is in the
+interface's language and says what to do: "refused: « `<path>` » lies inside « `<root>` »,
+which this launch may write, where a rename would carry it away from its rule. Move
+« `<path>` » out of « `<root>` », or raise this launch to Full access"; a project the launch
+was not given is never named ("a project registered in Kronn that this launch was not given
+lies inside « `<root>` »…"). The consequence: a repository, a lane or a project opened
+under `$TMPDIR` (on macOS, inside `/private/var/folders`) or two folders down in `/tmp`
+no longer starts Codex below Accès complet, and a project merely registered there refuses
+every confined Codex launch of the instance until it is moved or removed from Kronn; a demo
+or a recette made there needs a folder outside the temp roots, right inside `/tmp`, or Accès
+complet. A registered project nested
+in the work directory or in an opened project is walked with it, never closed: a monorepo
+is unaffected.
+
+`bwrap` binds every folder once, shallow first, since a bind replaces what was mounted below
+it: where two rules meet, the deepest decides and read-only wins a tie, so a project read
+inside one opened for editing, or a folder pinned on the way to a closed name, is never bound
+writable again. Every path `bwrap` binds is the one it resolves to, once: `bwrap` cannot
+mount on a link (a `$TMPDIR` or a work directory bound by its link would stop the launch, so
+each is bound where it resolves), and the depth that orders the mounts is that of the folder
+each one lands on. Nothing under a linked worktree's Git paths outside its tree is bound
+writable (`a_folder_under_a_lanes_outside_git_paths_is_never_bound_writable`). Seatbelt matches
+the resolved path, and its writable roots are the resolved paths alone: a root reached through
+a link is written where it resolves, never by the link's own name, which the agent could
+replace with a folder (`a_writable_root_reached_through_a_link_is_only_written_where_it_resolves`),
+and a folder it hides is hidden as given and as it resolves
+(`the_profile_hides_a_protected_directory_where_it_resolves`). In a room these are the
+projects opened for reading, the closed ones and the registered ones not opened (one inside
+the room's own work directory belongs to it); outside a room (a task worker, a workflow
+step, a Quick Prompt) the registered projects and the ones it reads, a read one inside the
+work directory included, and in `read-only` mode its work directory too. A work directory
+that is a temp root itself (a project-less step, a Quick Prompt, a judge) is no project: it
+stays writable and owns none of the projects under it. A registered project missing from
+the disk is denied by its path on macOS; `bwrap` binds only what exists, so on Linux a
+missing one under a folder the launch writes refuses it, in the interface's language and by
+its folder name alone (the launch may not have been granted its path): "refused: the
+project « `<name>` » is registered in Kronn but missing from the disk, under a folder this
+launch may write, so the sandbox cannot keep it closed. Restore it, or remove it from Kronn,
+and try again". It is looked for where its longest existing folder resolves, so a temp root
+reached through a link still finds it
+(`a_missing_project_under_a_linked_temp_root_still_refuses_the_bwrap_launch`). The launch is
+refused rather than started without that path closed: the agent could create it and plant
+files there (a `.git` that Kronn would later trust), or the project could be restored
+mid-run with nothing mounted over it. Real `sandbox-exec` and `bwrap` tests write nothing in
+a project right inside `/tmp`
+(`a_shell_under_the_codex_room_profile_never_writes_a_project_under_a_temp_root`,
+`a_shell_under_the_codex_room_bubblewrap_never_writes_a_project_under_a_temp_root`) and
+nothing in a closed folder through a link
+(`a_shell_under_the_codex_profile_never_writes_a_closed_folder_through_a_link`,
+`a_shell_under_the_codex_bubblewrap_never_writes_a_closed_folder_through_a_link`).
+
+The temp roots stay shared with the host rather than replaced by a private `TMPDIR` and a
+`--tmpfs /tmp` per launch (KT-2451, NEON SF7): a private `/tmp` would cut what the host
+keeps there (an ssh-agent or X11 socket, tools that hardcode `/tmp`) and has no Seatbelt
+equivalent, while the refusal above already keeps repositories out of them. A work folder
+there swapped for a link after the rules were built opens nothing: `bwrap` will not mount
+onto the link (the launch fails to start) and Seatbelt matches the resolved path at each
+write (`a_work_folder_swapped_for_a_link_after_the_rules_were_built_opens_nothing`). A hard
+link made inside the sandbox carries no write out of a rule: Seatbelt refuses to link a
+closed name and `bwrap` refuses a link across its mounts
+(`a_shell_never_links_a_closed_file_into_its_own_tree`). One that existed before the launch
+is the same file under two names, and the writable name writes it: a pnpm store on ext4
+hard-links its packages into `node_modules` (residual risk: Kronn does not look for them).
 
 [src: file: backend/src/core/vault_guard.rs:500-597#codex_seatbelt_profile]
 
@@ -482,7 +529,7 @@ its shell does (OpenCode's own configuration allows every tool, so it never asks
 enabled once in the config (an agent whose old full-access switch is on stays enabled).
 Below Full, the runner refuses it before any spawn on every route (a room, a project-less
 room, a debate, an on-demand summary, a workflow step and its debate reviewer, a Quick
-Prompt, an audit at the instance's level), whatever `OPENCODE_CONFIG_CONTENT` the operator
+Prompt, an audit at the level of what launched it), whatever `OPENCODE_CONFIG_CONTENT` the operator
 sets: its access reads `launchable: native_full_level_required`. Given projects to keep
 read-only it is refused at Full too (`native_read_only_unsupported`): nothing would hold
 them. A workflow run is refused before its row exists, the readiness check lists the step
@@ -539,6 +586,15 @@ In plain words: one level decides how an agent is held in, whoever starts it.
   the old per-agent switch held it: with no level row, the switch (its rows, once migrated)
   decides as it did, and a
   step whose level cannot be read launches confined.
+- **Audits and step tests.** An audit a human launches runs at the instance level; one an
+  agent launches through the bridge runs at the level of its room or run, and at Standard when
+  it names neither. Its Claude Code and Codex steps run unconfined only at that Accès complet,
+  read again at each step (a level lowered during the audit confines the next step), and a
+  native agent starts only there (`an_audit_runs_claude_at_the_level_of_what_launched_it`,
+  `an_opencode_audit_an_agent_opened_follows_the_level_of_its_room`). A step's « Test » in the
+  workflow editor runs at that workflow's level, which may be lower than the instance's (the
+  editor sends the workflow's id; the route is human-only). An on-demand summary reads the
+  room's level for every agent, the switch left on or not.
 - **Fallback.** An agent that takes over a room turn or a step is launched with the access its
   own type gets at that level, never with the confinement of the agent it replaces. A link that
   would run with no confinement where the agent it replaces is confined is skipped, and the

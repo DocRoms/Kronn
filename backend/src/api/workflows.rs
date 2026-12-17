@@ -8247,11 +8247,11 @@ pub async fn test_step(
         set_mock_variables(&mut ctx, &req.variables, vars);
     }
 
-    // KT-2451 — a test launches as a run's step does: at the level (the
-    // instance's, the request naming no workflow), never at the saved switch.
+    // KT-2451 — a test launches as a run's step does: at the level of its
+    // workflow (the instance's for a step not saved yet), never at the switch.
     let full_access = crate::core::access_launch::step_full_access(
         Some(&state.db),
-        None,
+        req.workflow_id.as_deref(),
         None,
         &req.step.agent,
         agents.full_access_for(&req.step.agent),

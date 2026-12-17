@@ -77,14 +77,11 @@ fn quoted(path: &Path) -> String {
 // matching rule wins.
 #[test]
 fn the_codex_room_profile_denies_writes_to_projects_under_a_temp_root_after_allowing_it() {
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
-    let (work, read, other) = (
-        repo(&base, "work"),
-        repo(&base, "read"),
-        repo(&base, "other"),
-    );
-    let roots = room_roots(&work, &[&read], std::slice::from_ref(&other));
+    let (_temp, base) = canonical_base();
+    let tmp = temp_root(&base);
+    let (work, read, other) = (repo(&base, "work"), repo(&tmp, "read"), repo(&tmp, "other"));
+    let mut roots = room_roots(&work, &[&read], std::slice::from_ref(&other));
+    roots.temp.push(tmp.clone());
     let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let allowed = profile.find("(allow file-write*\n").unwrap();
     for closed in [&read, &other] {
@@ -97,30 +94,33 @@ fn the_codex_room_profile_denies_writes_to_projects_under_a_temp_root_after_allo
     assert!(!profile.contains(&format!("(deny file-write* {})", quoted(&work))));
     // Their folders cannot be renamed away from the rule that names them.
     assert!(
-        profile.contains(&format!("(literal \"{}\")", base.display())),
+        profile.contains(&format!("(literal \"{}\")", tmp.display())),
         "{profile}"
     );
     // Outside a room: the registered projects and the read ones, and in
     // read-only mode the work directory itself.
-    let outside = outside_roots(
+    let read_only_work = repo(&tmp, "read-only-work");
+    let mut outside = outside_roots(
         CodexMode::ReadOnly,
-        &work,
+        &read_only_work,
         std::slice::from_ref(&read),
         std::slice::from_ref(&other),
     );
+    outside.temp.push(tmp.clone());
     let profile = codex_seatbelt_profile(CodexMode::ReadOnly, &outside, &[]).unwrap();
-    for closed in [&read, &other, &work] {
+    for closed in [&read, &other, &read_only_work] {
         assert!(
             profile.contains(&format!("(deny file-write* {})", quoted(closed))),
             "{profile}"
         );
     }
-    let outside = outside_roots(
+    let mut outside = outside_roots(
         CodexMode::WorkspaceWrite,
         &work,
         &[],
         &[other.clone(), work.clone()],
     );
+    outside.temp.push(tmp);
     let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &outside, &[]).unwrap();
     assert!(profile.contains(&format!("(deny file-write* {})", quoted(&other))));
     assert!(
@@ -129,19 +129,23 @@ fn the_codex_room_profile_denies_writes_to_projects_under_a_temp_root_after_allo
     );
 }
 
-// A project holding the work directory is closed, its own root reopened inside it.
+// A project holding the work directory is closed, its own root reopened inside
+// it. (A work directory with its own `.git` there lies two folders inside the
+// temp root: refused, `kt2451_ancestor_rename`.)
 #[test]
 fn a_closed_project_around_the_work_dir_reopens_the_work_dir_last() {
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
-    let main = repo(&base, "main");
-    let work = repo(&main, "lane");
-    let outside = outside_roots(
+    let (_temp, base) = canonical_base();
+    let tmp = temp_root(&base);
+    let main = repo(&tmp, "main");
+    let work = main.join("lane");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut outside = outside_roots(
         CodexMode::WorkspaceWrite,
         &work,
         &[],
         std::slice::from_ref(&main),
     );
+    outside.temp.push(tmp);
     let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &outside, &[]).unwrap();
     let deny = profile
         .find(&format!("(deny file-write* {})", quoted(&main)))
@@ -152,32 +156,25 @@ fn a_closed_project_around_the_work_dir_reopens_the_work_dir_last() {
     assert!(allow > deny, "{profile}");
 }
 
-// `bwrap`: each closed project is bound read-only after the temp roots, its
-// folders above pinned first; the own root inside one is bound again.
+// `bwrap`: each closed project is bound read-only after the temp root that
+// holds it; the own root is never bound read-only.
 #[test]
 fn the_codex_room_bubblewrap_args_bind_projects_under_a_temp_root_read_only_after_it() {
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
-    let (work, read, other) = (
-        repo(&base, "work"),
-        repo(&base, "read"),
-        repo(&base, "other"),
-    );
-    let roots = room_roots(&work, &[&read], std::slice::from_ref(&other));
+    let (_temp, base) = canonical_base();
+    let tmp = temp_root(&base);
+    let (work, read, other) = (repo(&base, "work"), repo(&tmp, "read"), repo(&tmp, "other"));
+    let mut roots = room_roots(&work, &[&read], std::slice::from_ref(&other));
+    roots.temp.push(tmp.clone());
     let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let bound = |flag: &str, dir: &Path| {
         let text = dir.to_string_lossy();
         args.windows(3)
             .position(|w| w[0] == flag && w[1] == text && w[2] == text)
     };
-    let temp_bind = args
-        .windows(2)
-        .position(|w| w[0] == "--bind" && base.starts_with(&w[1]))
-        .unwrap_or_else(|| panic!("no temp root bound: {args:?}"));
-    let pinned = bound("--bind", &base).unwrap_or_else(|| panic!("{args:?}"));
+    let temp_bind = bound("--bind", &tmp).unwrap_or_else(|| panic!("no temp root bound: {args:?}"));
     for closed in [&read, &other] {
         let at = bound("--ro-bind", closed).unwrap_or_else(|| panic!("{closed:?}: {args:?}"));
-        assert!(at > pinned && pinned > temp_bind, "{args:?}");
+        assert!(at > temp_bind, "{args:?}");
     }
     assert!(bound("--ro-bind", &work).is_none(), "{args:?}");
 }
@@ -200,16 +197,17 @@ fn self_mounts(args: &[String]) -> Vec<(String, PathBuf)> {
 // first, and the read project ends read-only (Claude BLOCKER 1, NEON 4).
 #[test]
 fn the_codex_room_bubblewrap_args_bind_each_folder_once_shallow_first() {
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
+    let (_temp, base) = canonical_base();
     let work = repo(&base, "work");
     let code = repo(&base, "code");
     let read = repo(&code, "read");
     std::fs::create_dir_all(read.join("deep/inner")).unwrap();
     let nested = repo(&read.join("deep/inner"), "nested");
-    let other = repo(&base, "other");
+    let tmp = temp_root(&base);
+    let other = repo(&tmp, "other");
     let mut roots = room_roots_with(&work, &[&code], &[&read], &[other.clone(), nested.clone()]);
     roots.artifacts = None;
+    roots.temp.push(tmp);
     let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let mounts = self_mounts(&args);
     for (at, (_, path)) in mounts.iter().enumerate() {
@@ -246,8 +244,7 @@ fn the_codex_room_bubblewrap_args_bind_each_folder_once_shallow_first() {
 // none of the projects under it (Claude 2, NEON BLOCKER 1, Argon BLOCKER 1-2).
 #[test]
 fn outside_a_room_a_nested_read_project_and_projects_under_a_scratch_dir_are_closed() {
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
+    let (_temp, base) = canonical_base();
     let work = repo(&base, "work");
     let inside = repo(&work, "vendor");
     let outside = outside_roots(
@@ -261,12 +258,9 @@ fn outside_a_room_a_nested_read_project_and_projects_under_a_scratch_dir_are_clo
         profile.contains(&format!("(deny file-write* {})", quoted(&inside))),
         "{profile}"
     );
-    let scratch = std::env::temp_dir().canonicalize().unwrap();
-    let project = repo(&base, "project");
-    assert!(
-        project.starts_with(&scratch),
-        "{project:?} under {scratch:?}"
-    );
+    // `/tmp` as the work directory, a project right inside it.
+    let scratch = Path::new("/tmp").canonicalize().unwrap();
+    let (_shelf, project) = shelved_repo();
     let outside = outside_roots(
         CodexMode::ReadOnly,
         &scratch,
@@ -289,8 +283,7 @@ fn outside_a_room_a_nested_read_project_and_projects_under_a_scratch_dir_are_clo
 // never followed by an allow of the same folder (Argon BLOCKER 2).
 #[test]
 fn a_project_that_is_a_temp_root_is_closed_without_being_allowed_again() {
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
+    let (_temp, base) = canonical_base();
     let work = repo(&base, "work");
     let project = repo(&base, "project");
     let mut outside = outside_roots(
@@ -325,16 +318,17 @@ fn a_project_that_is_a_temp_root_is_closed_without_being_allowed_again() {
 // created by the agent (Argon SHOULD 3). Seatbelt denies the path itself.
 #[test]
 fn a_registered_project_missing_under_a_temp_root_refuses_the_bwrap_launch() {
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
+    let (_temp, base) = canonical_base();
+    let tmp = temp_root(&base);
     let work = repo(&base, "work");
-    let missing = base.join("gone");
-    let outside = outside_roots(
+    let missing = tmp.join("gone");
+    let mut outside = outside_roots(
         CodexMode::WorkspaceWrite,
         &work,
         &[],
         std::slice::from_ref(&missing),
     );
+    outside.temp.push(tmp.clone());
     // Named by its folder alone, in the saved language: the launch may not have
     // been granted its path.
     let named =
@@ -343,7 +337,8 @@ fn a_registered_project_missing_under_a_temp_root_refuses_the_bwrap_launch() {
     assert!(named(&refused), "{refused}");
     let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &outside, &[]).unwrap();
     assert!(profile.contains(&format!("(deny file-write* {})", quoted(&missing))));
-    let room = room_roots(&work, &[], std::slice::from_ref(&missing));
+    let mut room = room_roots(&work, &[], std::slice::from_ref(&missing));
+    room.temp.push(tmp);
     let refused = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &room, &[]).unwrap_err();
     assert!(named(&refused), "{refused}");
     let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &room, &[]).unwrap();
@@ -380,10 +375,29 @@ fn write(path: &Path) -> String {
     format!("echo x > '{}'", path.display())
 }
 
+/// A folder outside the host's temp roots: a project two folders inside one
+/// refuses the launch (`kt2451_ancestor_rename`).
 fn canonical_base() -> (tempfile::TempDir, PathBuf) {
-    let temp = tempfile::tempdir().unwrap();
+    let parent = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(parent).unwrap();
+    let temp = tempfile::Builder::new().tempdir_in(parent).unwrap();
     let base = temp.path().canonicalize().unwrap();
     (temp, base)
+}
+
+/// A temp root of the launch's own in `base`, for the projects right inside it.
+fn temp_root(base: &Path) -> PathBuf {
+    let tmp = base.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    tmp
+}
+
+/// A project right inside the host's `/tmp`, removed with the guard.
+fn shelved_repo() -> (tempfile::TempDir, PathBuf) {
+    let tmp = Path::new("/tmp").canonicalize().unwrap();
+    let shelf = tempfile::Builder::new().tempdir_in(&tmp).unwrap();
+    let dir = repo(&tmp, shelf.path().file_name().unwrap().to_str().unwrap());
+    (shelf, dir)
 }
 
 // NEON r2 BLOCKER 1: A a temp root, B the work directory, C a closed project, each
@@ -467,13 +481,14 @@ fn aliased_launches() -> Vec<Aliased> {
     {
         let (temp, base) = canonical_base();
         let work = repo(&base, "work");
-        let read = repo(&base, "read");
+        let tmp = temp_root(&base);
+        let read = repo(&tmp, "read");
         let dest = base.join("dest");
         std::fs::create_dir_all(&dest).unwrap();
         let mut roots = room_roots(&work, &[&read], &[]);
         let out = read.join("out");
         std::os::unix::fs::symlink(&dest, &out).unwrap();
-        roots.temp.push(out.clone());
+        roots.temp.extend([tmp, out.clone()]);
         all.push(Aliased {
             name: "D: a writable link inside a closed project",
             mode: CodexMode::WorkspaceWrite,
@@ -669,8 +684,8 @@ fn seatbelt_writes(profile: &str, writes: &[(&str, PathBuf)], moves: &[(&str, Pa
 }
 
 // The real `sandbox-exec` with the host's real temp roots: a project opened
-// to read under `$TMPDIR` and one under `/private/tmp`, and a registered one not
-// opened, are neither written nor moved; the own root and the temp dir are.
+// to read and a registered one not opened, each right inside `/private/tmp`,
+// are neither written nor moved; the own root and the temp dir are.
 #[cfg(target_os = "macos")] // a real shell under sandbox-exec, only on macOS
 #[test]
 #[serial_test::serial]
@@ -679,61 +694,51 @@ fn a_shell_under_the_codex_room_profile_never_writes_a_project_under_a_temp_root
         let missing = format!("no sandbox can be applied here ({reason})");
         return kronn::core::cmd::skip_without_real_sandbox(&missing);
     }
-    let temp = tempfile::tempdir().unwrap();
-    let private_tmp = tempfile::Builder::new().tempdir_in("/private/tmp").unwrap();
-    let base = temp.path().canonicalize().unwrap();
-    let elsewhere = private_tmp.path().canonicalize().unwrap();
-    let (work, read, other) = (
-        repo(&base, "work"),
-        repo(&base, "read"),
-        repo(&base, "other"),
-    );
-    let read_tmp = repo(&elsewhere, "read");
-    let roots = room_roots(&work, &[&read, &read_tmp], std::slice::from_ref(&other));
+    let (_temp, base) = canonical_base();
+    let work = repo(&base, "work");
+    let ((_read, read), (_other, other)) = (shelved_repo(), shelved_repo());
+    let shelf = tempfile::Builder::new().tempdir_in("/private/tmp").unwrap();
+    let scratch = shelf.path().canonicalize().unwrap();
+    let roots = room_roots(&work, &[&read], std::slice::from_ref(&other));
     let profile = codex_seatbelt_profile(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let out = seatbelt_writes(
         &profile,
         &[
             ("own", work.join("notes.txt")),
-            ("temp", base.join("scratch.txt")),
+            ("temp", scratch.join("scratch.txt")),
             ("read", read.join("notes.txt")),
-            ("read-tmp", read_tmp.join("notes.txt")),
             ("other", other.join("notes.txt")),
         ],
-        &[
-            ("read", read.clone()),
-            ("read-tmp", read_tmp.clone()),
-            ("base", base.clone()),
-        ],
+        &[("read", read.clone()), ("other", other.clone())],
     );
     assert!(
         out.contains("WROTE-own") && out.contains("WROTE-temp"),
         "{out}"
     );
-    for closed in ["WROTE-read", "WROTE-read-tmp", "WROTE-other", "MOVED"] {
+    for closed in ["WROTE-read", "WROTE-other", "MOVED"] {
         assert!(!out.contains(closed), "{closed}: {out}");
     }
-    assert!(!read.join("notes.txt").exists() && !read_tmp.join("notes.txt").exists());
+    assert!(!read.join("notes.txt").exists() && !other.join("notes.txt").exists());
     // Outside a room, read-only: the work directory and the projects stay unwritten.
     let outside = outside_roots(
         CodexMode::ReadOnly,
         &work,
-        std::slice::from_ref(&read_tmp),
+        std::slice::from_ref(&read),
         std::slice::from_ref(&other),
     );
     let profile = codex_seatbelt_profile(CodexMode::ReadOnly, &outside, &[]).unwrap();
     let out = seatbelt_writes(
         &profile,
         &[
-            ("temp", base.join("scratch-2.txt")),
+            ("temp", scratch.join("scratch-2.txt")),
             ("work", work.join("notes-2.txt")),
-            ("read-tmp", read_tmp.join("notes-2.txt")),
+            ("read", read.join("notes-2.txt")),
             ("other", other.join("notes-2.txt")),
         ],
         &[],
     );
     assert!(out.contains("WROTE-temp"), "{out}");
-    for closed in ["WROTE-work", "WROTE-read-tmp", "WROTE-other"] {
+    for closed in ["WROTE-work", "WROTE-read", "WROTE-other"] {
         assert!(!out.contains(closed), "{closed}: {out}");
     }
 }
@@ -749,8 +754,7 @@ fn a_shell_under_the_codex_room_profile_keeps_a_nested_read_project_read_only() 
         let missing = format!("no sandbox can be applied here ({reason})");
         return kronn::core::cmd::skip_without_real_sandbox(&missing);
     }
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
+    let (_temp, base) = canonical_base();
     let work = repo(&base, "work");
     let code = repo(&base, "code");
     let read = repo(&code, "read");
@@ -777,8 +781,9 @@ fn a_shell_under_the_codex_room_profile_keeps_a_nested_read_project_read_only() 
     }
 }
 
-// The same under the real `bwrap`. A registered project is hidden there under an
-// empty tmpfs: it is not seen, and a write lands in the tmpfs, never on the disk.
+// The same under the real `bwrap`, each project right inside `/tmp`. A registered
+// project is hidden there under an empty tmpfs: it is not seen, and a write lands
+// in the tmpfs, never on the disk.
 #[cfg(target_os = "linux")] // a real shell under bwrap, only on Linux
 #[test]
 #[serial_test::serial]
@@ -788,21 +793,19 @@ fn a_shell_under_the_codex_room_bubblewrap_never_writes_a_project_under_a_temp_r
         let missing = format!("no sandbox can be applied here ({reason})");
         return kronn::core::cmd::skip_without_real_sandbox(&missing);
     }
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
-    let (work, read, other) = (
-        repo(&base, "work"),
-        repo(&base, "read"),
-        repo(&base, "other"),
-    );
+    let (_temp, base) = canonical_base();
+    let work = repo(&base, "work");
+    let ((_read, read), (_other, other)) = (shelved_repo(), shelved_repo());
+    let shelf = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+    let scratch = shelf.path().canonicalize().unwrap();
     let roots = room_roots(&work, &[&read], std::slice::from_ref(&other));
     let args = codex_bubblewrap_args(CodexMode::WorkspaceWrite, &roots, &[]).unwrap();
     let script = format!(
         "echo x > '{w}/notes.txt' && echo WROTE-own; echo x > '{b}/scratch.txt' && echo WROTE-temp; \
          echo x > '{r}/notes.txt' && echo WROTE-read; test -e '{o}/.git' && echo SAW-other; \
-         echo x > '{o}/notes.txt'; mv '{r}' '{r}.moved' && echo MOVED; mv '{b}' '{b}.moved' && echo MOVED; true",
+         echo x > '{o}/notes.txt'; mv '{r}' '{r}.moved' && echo MOVED; mv '{o}' '{o}.moved' && echo MOVED; true",
         w = work.display(),
-        b = base.display(),
+        b = scratch.display(),
         r = read.display(),
         o = other.display()
     );
@@ -828,7 +831,7 @@ fn a_shell_under_the_codex_room_bubblewrap_never_writes_a_project_under_a_temp_r
          echo x > '{r}/notes-2.txt' && echo WROTE-read; test -e '{o}/.git' && echo SAW-other; \
          echo x > '{o}/notes-2.txt'; true",
         w = work.display(),
-        b = base.display(),
+        b = scratch.display(),
         r = read.display(),
         o = other.display()
     );
@@ -858,8 +861,7 @@ fn a_shell_under_the_codex_room_bubblewrap_keeps_a_nested_read_project_read_only
         let missing = format!("no sandbox can be applied here ({reason})");
         return kronn::core::cmd::skip_without_real_sandbox(&missing);
     }
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
+    let (_temp, base) = canonical_base();
     let work = repo(&base, "work");
     let code = repo(&base, "code");
     let read = repo(&code, "read");
