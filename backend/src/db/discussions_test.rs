@@ -4762,24 +4762,59 @@ mod tests {
         };
         // In this side's language, whatever the sharer's.
         assert_eq!(
-            settings.title("Chat — Bob", "Alice"),
+            settings.title("s-1", "Chat — Bob", "Alice"),
             "Conversation — Alice"
         );
         let english = MirrorSettings {
             ui_language: "en".into(),
             ..settings.clone()
         };
-        assert_eq!(english.title("聊天 — Bob", "Alice"), "Chat — Alice");
+        assert_eq!(english.title("s-1", "聊天 — Bob", "Alice"), "Chat — Alice");
         assert_eq!(
-            settings.title("Design", "Alice"),
+            settings.title("s-1", "Design", "Alice"),
             "Design (partagée par Alice)"
         );
-        let long = settings.title(&format!("A\u{1b}[31m\n{}", "x".repeat(400)), "Al\u{7}ice");
+        let long = settings.title(
+            "s-1",
+            &format!("A\u{1b}[31m\n{}", "x".repeat(400)),
+            "Al\u{7}ice",
+        );
         assert!(!long.chars().any(char::is_control), "{long:?}");
         assert!(long.ends_with("(partagée par Al ice)"), "{long}");
         assert!(
             long.chars().count() <= MIRROR_TITLE_MAX_CHARS + 40,
             "{long}"
+        );
+    }
+
+    /// KT-2369 — a contact chat is known by its shared id: the sharer titles it
+    /// with its own name for this side, which is not this side's pseudo.
+    #[test]
+    fn a_contact_chat_copy_names_the_sharer_as_stored_here() {
+        let conn = test_conn();
+        let settings = MirrorSettings {
+            language: "fr".into(),
+            ui_language: "fr".into(),
+            own_pseudo: "Alice Atelier".into(),
+        };
+        let chat = ensure_mirror_by_shared_id(
+            &conn,
+            "chat-1",
+            "Conversation — Ali (local B)",
+            "Bob (local A)",
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(
+            get_discussion(&conn, &chat).unwrap().unwrap().title,
+            "Conversation — Bob (local A)"
+        );
+        let room =
+            ensure_mirror_by_shared_id(&conn, "s-2", "Chat — Ali", "Bob (local A)", &settings)
+                .unwrap();
+        assert_eq!(
+            get_discussion(&conn, &room).unwrap().unwrap().title,
+            "Chat — Ali (partagée par Bob (local A))"
         );
     }
 }

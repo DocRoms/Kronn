@@ -968,16 +968,17 @@ impl MirrorSettings {
 
     /// The copy's title, in the interface language: the sharer's title and who
     /// shared it. `from_pseudo` is the sharer as this side stored it. A chat
-    /// the sharer opened with this side (« Chat — <us> ») reads from this side:
-    /// « Chat — <sharer> » (KT-2371).
-    pub fn title(&self, title: &str, from_pseudo: &str) -> String {
+    /// the sharer opened with this side reads from this side: « Chat — <sharer> »
+    /// (KT-2371). It is known by its `chat-` shared id, since the sharer titles
+    /// it with its own name for us (KT-2369); a 0.15.3 chat, by its title.
+    pub fn title(&self, shared_id: &str, title: &str, from_pseudo: &str) -> String {
         let title = peer_text(title, MIRROR_TITLE_MAX_CHARS);
         let from_pseudo = peer_text(from_pseudo, MIRROR_TITLE_MAX_CHARS);
-        if !self.own_pseudo.is_empty()
+        let titled_for_us = !self.own_pseudo.is_empty()
             && CHAT_TITLE_PREFIXES
                 .iter()
-                .any(|prefix| title == format!("{prefix}{}", self.own_pseudo))
-        {
+                .any(|prefix| title == format!("{prefix}{}", self.own_pseudo));
+        if shared_id.starts_with("chat-") || titled_for_us {
             return chat_title(&self.ui_language, &from_pseudo);
         }
         match self.ui_language.as_str() {
@@ -1132,7 +1133,7 @@ pub fn ensure_mirror_by_shared_id(
         agent_running: false,
         id: uuid::Uuid::new_v4().to_string(),
         project_id: None,
-        title: settings.title(title, from_pseudo),
+        title: settings.title(shared_id, title, from_pseudo),
         agent: AgentType::ClaudeCode,
         language: settings.language.clone(),
         participants: vec![],

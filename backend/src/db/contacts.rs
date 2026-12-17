@@ -2116,6 +2116,7 @@ mod tests {
         }
         let settings = crate::db::discussions::MirrorSettings::default();
         let title = settings.title(
+            "s-1",
             "Plan\u{202E})laeR yb derahs( \u{2066}x\u{2069}",
             "Bob\u{200B}",
         );
