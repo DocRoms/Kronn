@@ -48,7 +48,7 @@ describe('AutoDisabledReview in French', () => {
       item({ id: 'd', summary: 'something unforeseen happened' }),
     ]);
     expect(rows[0]).toHaveTextContent('Créé par Codex');
-    expect(rows[1]).toHaveTextContent('Quick API « Météo » modifié par Codex');
+    expect(rows[1]).toHaveTextContent('Action rapide API « Météo » modifiée par Codex');
     expect(rows[2]).toHaveTextContent('Importé depuis le fichier de « Nightly »');
     expect(rows[3]).not.toHaveTextContent('unforeseen');
     expect(rows[3]).toHaveTextContent('Désactivé automatiquement par Kronn');
@@ -60,12 +60,12 @@ describe('AutoDisabledReview in French', () => {
       return row.querySelector('[data-testid="auto-disabled-summary"]')?.textContent ?? null;
     };
 
-    it('a shared reference shadowed by a new Quick API, Prompt or Exec, keeping its kind, name and author', async () => {
+    it('a shared reference shadowed by a new quick action or Quick Prompt, keeping its kind, name and author', async () => {
       expect(await summaryOf({ reason: 'dependency_edited_by_agent', disabled_by: 'Codex', summary: 'Quick API « Météo » created by Codex (shadows a shared reference)' }))
-        .toBe('Quick API « Météo », créé par Codex, porte le nom d’une référence partagée que ce workflow utilise');
+        .toBe('Action rapide API « Météo », créée par Codex, porte le nom d’une référence partagée que ce workflow utilise');
       cleanup();
       expect(await summaryOf({ reason: 'imported', disabled_by: 'import', summary: 'Quick Exec « lint » created by import (shadows a shared reference)' }))
-        .toBe('Quick Exec « lint », créé par un import, porte le nom d’une référence partagée que ce workflow utilise');
+        .toBe('Action rapide CLI « lint », créée par un import, porte le nom d’une référence partagée que ce workflow utilise');
       cleanup();
       expect(await summaryOf({ reason: 'created_by_agent', disabled_by: 'an agent', summary: 'Quick Prompt « Revue » created by an agent (shadows a shared reference)' }))
         .toBe('Quick Prompt « Revue », créé par un agent, porte le nom d’une référence partagée que ce workflow utilise');
@@ -84,9 +84,9 @@ describe('AutoDisabledReview in French', () => {
         .toBe('Restauré depuis une sauvegarde, refusé par la validation : step « build » has no command');
     });
 
-    it('a Quick Exec edited by an agent', async () => {
+    it('a CLI quick action edited by an agent', async () => {
       expect(await summaryOf({ reason: 'dependency_edited_by_agent', summary: 'Quick Exec « lint » edited by Codex' }))
-        .toBe('Quick Exec « lint » modifié par Codex');
+        .toBe('Action rapide CLI « lint » modifiée par Codex');
     });
 
     it('falls back to a generic sentence, for an unknown or a missing reason of a disabled workflow', async () => {

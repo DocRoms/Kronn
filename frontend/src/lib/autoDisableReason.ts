@@ -49,6 +49,20 @@ export function localizeAutoDisableAuthor(by: string, t: Translate): string {
   return AUTHOR_KEY[by] ? t(AUTHOR_KEY[by]) : by;
 }
 
+/** The kind a summary names, as the backend writes it, to its sentence: each
+ *  reads the kind in the glossary term, with its own agreement. */
+const DEPENDENCY_KEY: Record<string, string> = {
+  'Quick API': 'wf.autoDisabled.summary.dependencyQa',
+  'Quick Exec': 'wf.autoDisabled.summary.dependencyQe',
+  'Quick Prompt': 'wf.autoDisabled.summary.dependencyQp',
+  Skill: 'wf.autoDisabled.summary.dependencySkill',
+};
+const SHADOWS_KEY: Record<string, string> = {
+  'Quick API': 'wf.autoDisabled.summary.shadowsQa',
+  'Quick Exec': 'wf.autoDisabled.summary.shadowsQe',
+  'Quick Prompt': 'wf.autoDisabled.summary.shadowsQp',
+};
+
 /** The parts of a workflow an agent edit can change, as the backend names them. */
 const CHANGED_PARTS = ['steps', 'on_failure', 'trigger'] as const;
 
@@ -76,9 +90,9 @@ export function localizeAutoDisableSummary(
     return t('wf.autoDisabled.summary.changed', [...new Set(named)].join(', '), localizeAutoDisableAuthor(changed[2], t));
   }
   const dependency = /^(Quick API|Quick Prompt|Quick Exec|Skill) « (.+) » edited by (.+)$/.exec(summary);
-  if (dependency) return t('wf.autoDisabled.summary.dependency', dependency[1], dependency[2], localizeAutoDisableAuthor(dependency[3], t));
+  if (dependency) return t(DEPENDENCY_KEY[dependency[1]], dependency[2], localizeAutoDisableAuthor(dependency[3], t));
   const shadows = /^(Quick API|Quick Prompt|Quick Exec) « (.+) » created by (.+) \(shadows a shared reference\)$/.exec(summary);
-  if (shadows) return t('wf.autoDisabled.summary.shadows', shadows[1], shadows[2], localizeAutoDisableAuthor(shadows[3], t));
+  if (shadows) return t(SHADOWS_KEY[shadows[1]], shadows[2], localizeAutoDisableAuthor(shadows[3], t));
   const created = /^created by (.+)$/.exec(summary);
   if (created) return t('wf.autoDisabled.summary.created', localizeAutoDisableAuthor(created[1] || disabledBy, t));
   const bundle = /^bundle « (.+) » proposed by an agent$/.exec(summary);
