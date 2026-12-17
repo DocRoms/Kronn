@@ -5,7 +5,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import { config, discussions } from '../api';
 import { exportAndDownload } from '../exportDownload';
-import { currentStrongPrompt, isStrongDeclined, StrongConfirmDeclined } from '../strongConfirm';
+import { currentStrongPrompt, isStrongDeclined, isStrongExhausted, StrongConfirmDeclined } from '../strongConfirm';
 import { getUILocale, loadLocale, setUILocale } from '../i18n';
 import { localizedRefusal, userError } from '../userError';
 
@@ -102,5 +102,52 @@ describe('a declined call worded anyway', () => {
     } finally {
       setUILocale(before);
     }
+  });
+});
+
+// KT-2332 — every code try refused: the call says so in the interface's language,
+// never with the server's English about a header.
+describe('a call whose code tries all run out', () => {
+  const refusing = () => vi.fn(async (url: string) => (String(url).includes('/api/trust/grants')
+    ? json({ success: false, error: 'send the current code in the X-Kronn-Confirm header', error_code: 'strong_confirmation_required' }, 403)
+    : asked()));
+  const answerFive = async () => {
+    for (let tries = 0; tries < 5; tries += 1) {
+      await waitFor(() => expect(currentStrongPrompt()).not.toBeNull());
+      currentStrongPrompt()!.answer('000000');
+      await Promise.resolve();
+    }
+  };
+
+  it.each([
+    ['en', 'Too many wrong codes: nothing was changed. Wait a few minutes, or use a backup code, then try again.'],
+    ['fr', "Trop de codes incorrects : rien n'a été modifié. Patientez quelques minutes, ou utilisez un code de secours, puis réessayez."],
+    ['es', 'Demasiados códigos incorrectos: no se ha cambiado nada. Espere unos minutos, o use un código de recuperación, y vuelva a intentarlo.'],
+    ['zh', '错误代码过多：未做任何更改。请等待几分钟，或使用恢复代码，然后重试。'],
+  ] as const)('reads in the interface language (%s)', async (locale, text) => {
+    const before = getUILocale();
+    await loadLocale(locale);
+    setUILocale(locale);
+    try {
+      vi.stubGlobal('fetch', refusing());
+      const pending = config.setRecovery('a passphrase long enough').catch((error: unknown) => error);
+      await answerFive();
+      const refused = await pending;
+
+      expect(isStrongExhausted(refused)).toBe(true);
+      expect(isStrongDeclined(refused)).toBe(false);
+      expect(userError(refused)).toBe(text);
+      expect(localizedRefusal(refused, key => key)).toBe(text);
+      expect(currentStrongPrompt()).toBeNull();
+    } finally {
+      setUILocale(before);
+    }
+  });
+
+  it('rejects a download the same way', async () => {
+    vi.stubGlobal('fetch', refusing());
+    const pending = config.exportData().catch((error: unknown) => error);
+    await answerFive();
+    expect(isStrongExhausted(await pending)).toBe(true);
   });
 });

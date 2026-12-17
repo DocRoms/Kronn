@@ -9603,6 +9603,7 @@ const zh: TranslationDict = {
   "strongConfirm.confirm": "确认",
   "strongConfirm.once": "该代码只能使用一次，仅对此操作有效。",
   "strongConfirm.declined": "已取消：未做任何更改。",
+  "strongConfirm.exhausted": "错误代码过多：未做任何更改。请等待几分钟，或使用恢复代码，然后重试。",
   "strongConfirm.refused.wrong": "此代码错误或已被使用：请输入应用当前显示的代码，或一个恢复代码。",
   "strongConfirm.refused.locked": "错误代码过多：确认已暂时锁定。恢复代码可以解锁。",
   "strongConfirm.subject.project": "此项目",

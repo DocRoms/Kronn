@@ -41,6 +41,18 @@ export class StrongConfirmDeclined extends ApiRequestError {
 export const isStrongDeclined = (error: unknown): error is StrongConfirmDeclined =>
   error instanceof StrongConfirmDeclined;
 
+/** Every code try was refused: the server may now lock the confirmation, so a batch
+ *  stops there. Worded in the interface's language, as a closed dialog is. */
+export class StrongConfirmExhausted extends ApiRequestError {
+  constructor(refused: ApiRequestError) {
+    super(t(getUILocale(), 'strongConfirm.exhausted'), refused.code, refused.body);
+    this.name = 'StrongConfirmExhausted';
+  }
+}
+
+export const isStrongExhausted = (error: unknown): error is StrongConfirmExhausted =>
+  error instanceof StrongConfirmExhausted;
+
 /** The path of a call without its query: what a grant is bound to. */
 const callPath = (path: string) => path.split('?')[0];
 
@@ -148,9 +160,8 @@ export async function withStrongConfirm<T>(
     try {
       return await attempt(headers);
     } catch (error) {
-      if (!(error instanceof ApiRequestError) || !isStrongRequired(error.code) || asked >= MAX_ASKS) {
-        throw error;
-      }
+      if (!(error instanceof ApiRequestError) || !isStrongRequired(error.code)) throw error;
+      if (asked >= MAX_ASKS) throw new StrongConfirmExhausted(error);
       const retry = Object.keys(headers).length > 0;
       const granted = await proofHeaders(
         method,
@@ -159,14 +170,14 @@ export async function withStrongConfirm<T>(
         action,
       );
       if (granted === 'declined') throw new StrongConfirmDeclined(error);
-      if (granted === null) throw error;
+      if (granted === null) throw new StrongConfirmExhausted(error);
       headers = granted;
     }
   }
 }
 
 /** `fetch` for the calls that read the raw response (downloads, uploads).
- *  Closing the dialog rejects with `StrongConfirmDeclined`, as `withStrongConfirm`. */
+ *  Closing the dialog, or running out of tries, rejects as `withStrongConfirm` does. */
 export async function strongFetch(url: string, init: RequestInit & { method?: string }, path: string): Promise<Response> {
   const method = init.method ?? 'GET';
   const action = describeStrongAction(method, path);
@@ -183,10 +194,9 @@ export async function strongFetch(url: string, init: RequestInit & { method?: st
       asked > 0 ? { message: body?.error ?? null, code: body?.error_code } : { message: null },
       action,
     );
-    if (granted === 'declined') {
-      throw new StrongConfirmDeclined(new ApiRequestError(body?.error ?? '', body?.error_code, body));
-    }
-    if (granted === null) return response;
+    const refused = new ApiRequestError(body?.error ?? '', body?.error_code, body);
+    if (granted === 'declined') throw new StrongConfirmDeclined(refused);
+    if (granted === null) throw new StrongConfirmExhausted(refused);
     response = await callWith(granted);
   }
   return response;

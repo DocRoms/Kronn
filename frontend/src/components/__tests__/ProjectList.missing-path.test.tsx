@@ -29,7 +29,7 @@ const updateProject = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 vi.mock('../../lib/api', () => ({ projects: { delete: deleteProject, dockerRunning, scan: scanProjects, update: updateProject } }));
 
 import { ProjectList } from '../ProjectList';
-import { StrongConfirmDeclined } from '../../lib/strongConfirm';
+import { StrongConfirmDeclined, StrongConfirmExhausted } from '../../lib/strongConfirm';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import { expectOnePrimary } from '../../test/onePrimary';
 import { visibleSolidButtons } from '../../lib/solidButtons';
@@ -784,6 +784,18 @@ describe('ProjectList — bulk delete with a code per project (KT-2332)', () => 
     expect(onRefetch).not.toHaveBeenCalled();
     expect(toast).not.toHaveBeenCalled();
     expect(screen.getByRole('checkbox', { name: /Alpha.*collection\.selectItem/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Beta.*collection\.selectItem/ })).toBeChecked();
+  });
+
+  it('tries run out on the first project: the batch stops there and says why, in the interface language', async () => {
+    const exhausted = new StrongConfirmExhausted(new ApiRequestError('send the current code in the X-Kronn-Confirm header', 'strong_confirmation_required'));
+    deleteProject.mockRejectedValue(exhausted);
+    await deleteBoth();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(`collection.deleteError ${exhausted.message}`, 'error'));
+    expect(exhausted.message).not.toContain('X-Kronn');
+    expect(deleteProject).toHaveBeenCalledTimes(1);
+    expect(onRefetch).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('checkbox', { name: /Beta.*collection\.selectItem/ })).toBeChecked();
   });
 

@@ -6,6 +6,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '../../lib/apiRequestError';
+import { getUILocale, t as translate } from '../../lib/i18n';
 
 const mocks = vi.hoisted(() => ({ lift: vi.fn(), ask: vi.fn(), overview: vi.fn() }));
 
@@ -73,6 +74,18 @@ describe('the block note', () => {
       project_id: 'p1', binary: 'curl', confirmed: true, proof: '123456',
     });
     expect(screen.getByTestId('qe-block-lifted').textContent).toBe('qeBlock.lifted:curl');
+  });
+
+  // KT-2332 — tries run out: the reason in the interface's language, not the server's English.
+  it('says the tries ran out when every code is refused', async () => {
+    mocks.lift.mockRejectedValue(new ApiRequestError('send the current code in the X-Kronn-Confirm header', 'strong_confirmation_required'));
+    mocks.ask.mockResolvedValue('000000');
+    render(<QuickExecBlockNote block={block} />);
+    fireEvent.click(screen.getByText('qeBlock.lift'));
+    fireEvent.click(screen.getByText('qeBlock.confirm:curl'));
+    expect(await screen.findByText(translate(getUILocale(), 'strongConfirm.exhausted'))).toBeInTheDocument();
+    expect(screen.queryByText(/X-Kronn-Confirm/)).toBeNull();
+    expect(mocks.ask).toHaveBeenCalledTimes(5);
   });
 
   it('lifts nothing when the human cancels, or declines the code', async () => {

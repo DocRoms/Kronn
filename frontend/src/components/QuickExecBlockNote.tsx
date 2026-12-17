@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { trust as trustApi } from '../lib/api';
 import { ApiRequestError } from '../lib/apiRequestError';
-import { askStrongCode, isStrongRequired } from '../lib/strongConfirm';
+import { askStrongCode, isStrongRequired, StrongConfirmExhausted } from '../lib/strongConfirm';
 import { formatResourceDate } from '../lib/formatResourceDate';
 import { useT } from '../lib/I18nContext';
 import type { QuickExecBinaryBlock } from '../types/generated';
@@ -46,9 +46,8 @@ async function liftBlock(block: QuickExecBinaryBlock): Promise<boolean> {
       });
       return true;
     } catch (error) {
-      if (!(error instanceof ApiRequestError) || !isStrongRequired(error.code) || asked >= MAX_CODES) {
-        throw error;
-      }
+      if (!(error instanceof ApiRequestError) || !isStrongRequired(error.code)) throw error;
+      if (asked >= MAX_CODES) throw new StrongConfirmExhausted(error);
       const code = await askStrongCode('POST', LIFT_PATH, message);
       if (code === null) return false;
       proof = code;

@@ -49,7 +49,7 @@ import { mcps as mcpsApi, discussions as discussionsApi, assistantConversations 
 import { dictionaries } from '../../lib/i18n/testing';
 import type { McpOverview, McpConfigDisplay, McpServer, McpDefinition, Project, AgentType, McpProbeResponse, McpSecurityStatus, ScanReport, ToolsPin } from '../../types/generated';
 import { ApiRequestError } from '../../lib/apiRequestError';
-import { StrongConfirmDeclined } from '../../lib/strongConfirm';
+import { StrongConfirmDeclined, StrongConfirmExhausted } from '../../lib/strongConfirm';
 
 /** The owner closed the code dialog (KT-2342). */
 const declined = () => new StrongConfirmDeclined(
@@ -2214,6 +2214,23 @@ describe('McpPage', () => {
         expect(refetch).not.toHaveBeenCalled();
         expect(screen.queryByText(/supprimé|Action impossible|Action annulée/)).toBeNull();
         expect(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ })).toBeChecked();
+        expect(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ })).toBeChecked();
+      } finally {
+        vi.mocked(mcpsApi.deleteConfig).mockReset();
+      }
+    });
+
+    it('tries run out on the first plugin: the batch stops there and says why, without the server English', async () => {
+      const refetch = vi.fn();
+      vi.mocked(mcpsApi.deleteConfig).mockRejectedValue(new StrongConfirmExhausted(
+        new ApiRequestError('send the current code in the X-Kronn-Confirm header', 'strong_confirmation_required'),
+      ));
+      try {
+        await deleteBoth(refetch);
+        expect(vi.mocked(mcpsApi.deleteConfig).mock.calls).toEqual([['c1']]);
+        expect(refetch).not.toHaveBeenCalled();
+        expect(screen.getAllByText(/Trop de codes incorrects/)).toHaveLength(1);
+        expect(screen.queryByText(/X-Kronn/)).toBeNull();
         expect(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ })).toBeChecked();
       } finally {
         vi.mocked(mcpsApi.deleteConfig).mockReset();
