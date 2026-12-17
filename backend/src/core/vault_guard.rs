@@ -1069,11 +1069,12 @@ fn confinement_hiding(stores: Vec<PathBuf>) -> Option<LevelConfinement> {
 static TEST_WRAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Tests opt into the real wrap of `try_spawn`. It changes every launch of the
-/// process, so only a test run alone through `test_mode::in_own_process` may.
+/// process, so only a test alone in its process (`test_mode::in_own_process`, or
+/// nextest) may.
 #[cfg(any(test, feature = "test-support"))]
 pub fn set_test_wrap(on: bool) {
     assert!(
-        crate::core::test_mode::alone_in_process(),
+        crate::core::test_mode::one_test_in_process(),
         "set_test_wrap outside a process of its own: run the test through test_mode::in_own_process"
     );
     TEST_WRAP.store(on, std::sync::atomic::Ordering::Relaxed);

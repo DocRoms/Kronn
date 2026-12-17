@@ -47,10 +47,8 @@ struct Lane {
 
 impl Lane {
     fn new() -> Self {
-        let main = tempfile::Builder::new()
-            .prefix("kronn-hooks-main")
-            .tempdir()
-            .unwrap();
+        // Its hooks run in the lane's sandbox: not under a temp directory.
+        let main = crate::core::task_worker_sandbox::test_support::outside_dir();
         git(main.path(), &["init", "-b", "main"]);
         git(main.path(), &["config", "user.email", "test@test.com"]);
         git(main.path(), &["config", "user.name", "Test"]);

@@ -69,6 +69,13 @@ pub fn alone_in_process() -> bool {
     crate::core::child_env::var_os(OWN_PROCESS_ENV).is_some()
 }
 
+/// Whether this process runs one test only: a copy [`in_own_process`] started,
+/// or any test under nextest, which gives each test a process of its own.
+#[cfg(any(test, feature = "test-support"))]
+pub fn one_test_in_process() -> bool {
+    alone_in_process() || crate::core::child_env::var_os("NEXTEST").is_some()
+}
+
 /// Runs `body` in a copy of this test binary that runs this test alone, for a
 /// test that changes process-wide state other tests read: `cargo test` runs a
 /// binary's tests side by side in one process (KT-2350). `module` is the

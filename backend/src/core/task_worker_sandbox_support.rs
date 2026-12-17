@@ -122,7 +122,8 @@ pub fn live_mechanism() -> Option<Mechanism> {
     mechanism
 }
 
-/// A directory outside the lane and outside every temp directory.
+/// A directory outside the lane and outside every temp directory. A lane under
+/// bwrap has a private `/tmp`: a main checkout it reads (its hooks) lives here.
 pub fn outside_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(".kronn-sandbox-test-")
