@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { MatrixText } from './MatrixText';
 import { DetectRepositoriesDialog } from './DetectRepositoriesDialog';
-import { isStrongDeclined } from '../lib/strongConfirm';
+import { deleteEach } from '../lib/deleteEach';
 
 type ProjectFilter = 'visible' | 'attention' | 'validated' | 'docker' | 'missing' | 'hidden' | 'all';
 const PROJECT_SORTS = ['name', 'updated', 'status', 'techDebt'] as const;
@@ -297,19 +297,17 @@ export function ProjectList({
     });
   };
 
-  // Each deletion asks its own code: one declined keeps that project, the others still count.
+  // Each deletion may ask its own code: a closed code dialog stops the batch,
+  // and what is left stays selected (the shell keeps the selection on a throw).
   const deleteSelectedProjects = async (selected: Project[]) => {
-    const results = await Promise.allSettled(selected.map(project => projectsApi.delete(project.id)));
-    const deleted = selected.filter((_, index) => results[index].status === 'fulfilled');
+    const { deleted, failure, left } = await deleteEach(selected, project => projectsApi.delete(project.id));
     if (deleted.length > 0) {
       if (expandedId && deleted.some(project => project.id === expandedId)) onSetExpandedId(null);
       onRefetch();
       toast(tp('collection.deleteSuccess', deleted.length), 'success');
     }
-    const refusals = results.flatMap(result => (result.status === 'rejected' ? [result.reason as unknown] : []));
-    const failure = refusals.find(reason => !isStrongDeclined(reason));
     if (failure !== undefined) toast(t('collection.deleteError', userError(failure)), 'error');
-    if (refusals.length > 0) throw failure ?? refusals[0];
+    if (left !== undefined) throw left;
   };
 
   const copyId = useCallback((id: string) => {

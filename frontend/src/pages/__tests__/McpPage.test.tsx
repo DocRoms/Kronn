@@ -2167,33 +2167,72 @@ describe('McpPage', () => {
     expect(screen.getByTestId('mcp-plugin-detail')).toBeInTheDocument();
   });
 
-  it('a declined code in a bulk delete keeps that plugin and reports only the deleted one', async () => {
-    const configs = [
-      makeConfig('c1', 'github', 'GitHub', { label: 'GitHub Main' }),
-      makeConfig('c2', 'slack', 'Slack', { label: 'Slack Main' }),
-    ];
-    const overview: McpOverview = {
+  describe('bulk delete with a code per plugin (KT-2332)', () => {
+    const overview = (): McpOverview => ({
       servers: [makeServer('github', 'GitHub'), makeServer('slack', 'Slack')],
-      configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+      configs: [
+        makeConfig('c1', 'github', 'GitHub', { label: 'GitHub Main' }),
+        makeConfig('c2', 'slack', 'Slack', { label: 'Slack Main' }),
+      ],
+      customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+    });
+    const deleteBoth = async (refetch: () => void) => {
+      wrap(<McpPage projects={[]} mcpOverview={overview()} mcpRegistry={[]} refetchMcps={refetch} />);
+      await act(async () => {});
+      fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Supprimer la sélection' }));
+      const dialog = screen.getByRole('alertdialog', { name: 'Supprimer 2 plugins ?' });
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer 2 plugins' })); });
+      await act(async () => {});
     };
-    const refetch = vi.fn();
-    vi.mocked(mcpsApi.deleteConfig).mockReset();
-    vi.mocked(mcpsApi.deleteConfig).mockImplementation(id => (id === 'c1' ? Promise.resolve() : Promise.reject(declined())));
-    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={refetch} />);
-    await act(async () => {});
-    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Sélectionner' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Supprimer la sélection' }));
-    const dialog = screen.getByRole('alertdialog', { name: 'Supprimer 2 plugins ?' });
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer 2 plugins' })); });
 
-    expect(mcpsApi.deleteConfig).toHaveBeenCalledTimes(2);
-    expect(refetch).toHaveBeenCalled();
-    expect(screen.queryByText(/Action impossible/)).toBeNull();
-    expect(screen.queryByText(/strong confirmation|X-Kronn-Confirm/)).toBeNull();
-    vi.mocked(mcpsApi.deleteConfig).mockReset();
+    it('a declined code keeps that plugin selected and counts only the deleted one', async () => {
+      const refetch = vi.fn();
+      vi.mocked(mcpsApi.deleteConfig).mockImplementation(id => (id === 'c1' ? Promise.resolve() : Promise.reject(declined())));
+      try {
+        await deleteBoth(refetch);
+        expect(vi.mocked(mcpsApi.deleteConfig).mock.calls).toEqual([['c1'], ['c2']]);
+        expect(refetch).toHaveBeenCalled();
+        expect(screen.getByText('1 élément supprimé')).toBeInTheDocument();
+        expect(screen.queryByText(/éléments supprimés/)).toBeNull();
+        expect(screen.queryByText(/Action impossible|Action annulée/)).toBeNull();
+        expect(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ })).toBeChecked();
+      } finally {
+        vi.mocked(mcpsApi.deleteConfig).mockReset();
+      }
+    });
+
+    it('closing the first code dialog stops the batch: no further dialog, nothing deleted, nothing said', async () => {
+      const refetch = vi.fn();
+      vi.mocked(mcpsApi.deleteConfig).mockRejectedValue(declined());
+      try {
+        await deleteBoth(refetch);
+        expect(vi.mocked(mcpsApi.deleteConfig).mock.calls).toEqual([['c1']]);
+        expect(refetch).not.toHaveBeenCalled();
+        expect(screen.queryByText(/supprimé|Action impossible|Action annulée/)).toBeNull();
+        expect(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ })).toBeChecked();
+        expect(screen.getByRole('checkbox', { name: /Slack Main.*sélectionné/ })).toBeChecked();
+      } finally {
+        vi.mocked(mcpsApi.deleteConfig).mockReset();
+      }
+    });
+
+    it('a failure is reported once and the batch goes on', async () => {
+      const refetch = vi.fn();
+      vi.mocked(mcpsApi.deleteConfig).mockImplementation(id => (id === 'c1' ? Promise.reject(new Error('disk full')) : Promise.resolve()));
+      try {
+        await deleteBoth(refetch);
+        expect(vi.mocked(mcpsApi.deleteConfig).mock.calls).toEqual([['c1'], ['c2']]);
+        expect(screen.getByText('1 élément supprimé')).toBeInTheDocument();
+        expect(screen.getAllByText(/Action impossible/)).toHaveLength(1);
+        expect(screen.getByRole('checkbox', { name: /GitHub Main.*sélectionné/ })).toBeChecked();
+      } finally {
+        vi.mocked(mcpsApi.deleteConfig).mockReset();
+      }
+    });
   });
 
   it('a declined code on « Modifier les clés » opens nothing and claims no unreadable value', async () => {

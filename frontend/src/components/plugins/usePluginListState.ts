@@ -7,6 +7,7 @@ import { usePersistentSidebarOpen } from '../../hooks/usePersistentSidebarOpen';
 import { useCollectionView, type CollectionView } from '../../hooks/useCollectionView';
 import { localizedRefusal, userError } from '../../lib/userError';
 import { isStrongDeclined } from '../../lib/strongConfirm';
+import { deleteEach } from '../../lib/deleteEach';
 import type { SelectionReason } from '../../lib/routes';
 import type { ApiAccessPolicy, McpConfigDisplay, McpDefinition, McpOverview, McpProbeResponse, McpSecurityStatus, McpRescanReport, HostSyncMode, PluginInterface, PluginKind, Project } from '../../types/generated';
 import { compactPluginCredentials } from '../../lib/pluginCredentials';
@@ -335,19 +336,17 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     }
   };
 
-  // Each deletion asks its own code: one declined keeps that plugin, the others still count.
+  // Each deletion may ask its own code: a closed code dialog stops the batch,
+  // and what is left stays selected (the shell keeps the selection on a throw).
   const handleDeleteSelectedMcpConfigs = async (selected: McpConfigDisplay[]) => {
-    const results = await Promise.allSettled(selected.map(config => mcpsApi.deleteConfig(config.id)));
-    const deleted = selected.filter((_, index) => results[index].status === 'fulfilled');
+    const { deleted, failure, left } = await deleteEach(selected, config => mcpsApi.deleteConfig(config.id));
     if (deleted.length > 0) {
       if (selectedConfigId && deleted.some(config => config.id === selectedConfigId)) setSelectedConfigId(null);
       refetchMcps();
       toast(tp('collection.deleteSuccess', deleted.length), 'success');
     }
-    const refusals = results.flatMap(result => (result.status === 'rejected' ? [result.reason as unknown] : []));
-    const failure = refusals.find(reason => !isStrongDeclined(reason));
     if (failure !== undefined) toast(t('collection.deleteError', userError(failure)), 'error');
-    if (refusals.length > 0) throw failure ?? refusals[0];
+    if (left !== undefined) throw left;
   };
 
   const handleToggleConfigGlobal = async (config: McpConfigDisplay) => {

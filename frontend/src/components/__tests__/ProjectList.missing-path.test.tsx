@@ -29,6 +29,8 @@ const updateProject = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 vi.mock('../../lib/api', () => ({ projects: { delete: deleteProject, dockerRunning, scan: scanProjects, update: updateProject } }));
 
 import { ProjectList } from '../ProjectList';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { expectOnePrimary } from '../../test/onePrimary';
 import { visibleSolidButtons } from '../../lib/solidButtons';
 
@@ -708,5 +710,89 @@ describe('Projects list row (KT-1893 inventory)', () => {
     expect(screen.getByRole('switch', { name: 'collection.favoritesOnly' })).toBeInTheDocument();
     showProjects('hidden');
     expect(within(item('p7')!).getByRole('img', { name: 'projects.row.hidden' })).toBeInTheDocument();
+  });
+});
+
+describe('ProjectList — bulk delete with a code per project (KT-2332)', () => {
+  const declined = () => new StrongConfirmDeclined(new ApiRequestError('code required', 'strong_confirmation_required'));
+  const toast = vi.fn();
+  const onRefetch = vi.fn();
+  const deleteBoth = async () => {
+    render(
+      <ProjectList
+        projects={[proj('p1', 'Alpha', '/repos/alpha', true), proj('p2', 'Beta', '/repos/beta', true)]}
+        loading={false}
+        discussions={[]}
+        discussionsByProject={{}}
+        driftByProject={{}}
+        agents={[]}
+        allSkills={[]}
+        mcpConfigs={[]}
+        workflows={[]}
+        configLanguage="fr"
+        toast={toast}
+        onNavigate={noop}
+        onSetDiscPrefill={noop}
+        onAutoRunDiscussion={noop}
+        onOpenDiscussion={noop}
+        onRefetch={onRefetch}
+        onRefetchDiscussions={noop}
+        onRefetchSkills={noop}
+        onRefetchDrift={noop}
+        expandedId={null}
+        onSetExpandedId={noop}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'collection.select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Alpha.*collection\.selectItem/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Beta.*collection\.selectItem/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'collection.deleteSelected' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'projects.bulk.deleteTitle 2' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'projects.bulk.deleteAction 2' }));
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    toast.mockReset();
+    onRefetch.mockReset();
+    deleteProject.mockReset();
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  });
+  afterEach(() => {
+    deleteProject.mockReset().mockResolvedValue(undefined);
+    vi.unstubAllGlobals();
+    cleanup();
+  });
+
+  it('a declined code keeps that project selected and counts only the deleted one', async () => {
+    deleteProject.mockImplementation((id: string) => (id === 'p1' ? Promise.resolve() : Promise.reject(declined())));
+    await deleteBoth();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('collection.deleteSuccess 1', 'success'));
+    expect(deleteProject.mock.calls).toEqual([['p1'], ['p2']]);
+    expect(onRefetch).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('checkbox', { name: /Beta.*collection\.selectItem/ })).toBeChecked();
+  });
+
+  it('closing the first code dialog stops the batch: nothing deleted, nothing said', async () => {
+    deleteProject.mockRejectedValue(declined());
+    await deleteBoth();
+    await waitFor(() => expect(deleteProject).toHaveBeenCalledTimes(1));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(deleteProject).toHaveBeenCalledTimes(1);
+    expect(onRefetch).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(screen.getByRole('checkbox', { name: /Alpha.*collection\.selectItem/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Beta.*collection\.selectItem/ })).toBeChecked();
+  });
+
+  it('a failure is reported once and the batch goes on', async () => {
+    deleteProject.mockImplementation((id: string) => (id === 'p1' ? Promise.reject(new Error('busy')) : Promise.resolve()));
+    await deleteBoth();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('collection.deleteError busy', 'error'));
+    expect(deleteProject.mock.calls).toEqual([['p1'], ['p2']]);
+    expect(toast).toHaveBeenCalledWith('collection.deleteSuccess 1', 'success');
+    expect(toast).toHaveBeenCalledTimes(2);
   });
 });
