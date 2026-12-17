@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { trust as trustApi } from '../lib/api';
 import { ApiRequestError } from '../lib/apiRequestError';
-import { askStrongCode, isStrongRequired, StrongConfirmExhausted } from '../lib/strongConfirm';
+import { askStrongCode, isCodeRefusal, StrongConfirmExhausted } from '../lib/strongConfirm';
 import { formatResourceDate } from '../lib/formatResourceDate';
 import { useT } from '../lib/I18nContext';
 import type { QuickExecBinaryBlock } from '../types/generated';
@@ -24,7 +24,6 @@ const MAX_CODES = 5;
  * asks for one if this read was wrong (round 8). */
 async function liftBlock(block: QuickExecBinaryBlock): Promise<boolean> {
   let proof: string | undefined;
-  let message: string | null = null;
   let enrolled = false;
   try {
     enrolled = (await trustApi.overview())?.proof.enrolled === true;
@@ -46,12 +45,14 @@ async function liftBlock(block: QuickExecBinaryBlock): Promise<boolean> {
       });
       return true;
     } catch (error) {
-      if (!(error instanceof ApiRequestError) || !isStrongRequired(error.code)) throw error;
+      // A wrong code, or the lock after repeated ones, which a backup code lifts: ask again.
+      if (!(error instanceof ApiRequestError) || !isCodeRefusal(error.code)) throw error;
       if (asked >= MAX_CODES) throw new StrongConfirmExhausted(error);
-      const code = await askStrongCode('POST', LIFT_PATH, message);
+      // The dialog words the refusal of the code just sent; none was sent, nothing was refused.
+      const sent = proof !== undefined;
+      const code = await askStrongCode('POST', LIFT_PATH, sent ? error.message : null, sent ? { messageCode: error.code } : {});
       if (code === null) return false;
       proof = code;
-      message = error.message;
     }
   }
 }

@@ -69,23 +69,50 @@ describe('the block note', () => {
     fireEvent.click(screen.getByText('qeBlock.lift'));
     fireEvent.click(screen.getByText('qeBlock.confirm:curl'));
     await waitFor(() => expect(onLifted).toHaveBeenCalledTimes(1));
-    expect(mocks.ask).toHaveBeenCalledWith('POST', '/api/trust/quick-exec-blocks/lift', null);
+    // No code was sent yet: the dialog has no refusal to word.
+    expect(mocks.ask).toHaveBeenCalledWith('POST', '/api/trust/quick-exec-blocks/lift', null, {});
     expect(mocks.lift).toHaveBeenLastCalledWith({
       project_id: 'p1', binary: 'curl', confirmed: true, proof: '123456',
     });
     expect(screen.getByTestId('qe-block-lifted').textContent).toBe('qeBlock.lifted:curl');
   });
 
-  // KT-2332 — tries run out: the reason in the interface's language, not the server's English.
-  it('says the tries ran out when every code is refused', async () => {
-    mocks.lift.mockRejectedValue(new ApiRequestError('send the current code in the X-Kronn-Confirm header', 'strong_confirmation_required'));
+  // KT-2332 — what the server sends: four wrong codes refused (403), then the lock (429)
+  // from the fifth on. Each dialog words the refusal of the code just sent, the lock
+  // included, and the tries that run out end in the interface's language.
+  it('words each refusal, the lock included, and says the tries ran out in the interface language', async () => {
+    const wrong = () => new ApiRequestError('the confirmation code is missing, wrong or already used', 'strong_confirmation_required');
+    const locked = () => new ApiRequestError('too many wrong codes: the confirmation is locked for 300 more seconds', 'confirmation_locked');
+    mocks.overview.mockResolvedValue({ proof: { enrolled: true } });
+    mocks.lift
+      .mockRejectedValueOnce(wrong()).mockRejectedValueOnce(wrong())
+      .mockRejectedValueOnce(wrong()).mockRejectedValueOnce(wrong())
+      .mockRejectedValue(locked());
     mocks.ask.mockResolvedValue('000000');
     render(<QuickExecBlockNote block={block} />);
     fireEvent.click(screen.getByText('qeBlock.lift'));
     fireEvent.click(screen.getByText('qeBlock.confirm:curl'));
+
     expect(await screen.findByText(translate(getUILocale(), 'strongConfirm.exhausted'))).toBeInTheDocument();
-    expect(screen.queryByText(/X-Kronn-Confirm/)).toBeNull();
-    expect(mocks.ask).toHaveBeenCalledTimes(5);
+    expect(screen.queryByText(/too many wrong codes|already used/)).toBeNull();
+    const codes = mocks.ask.mock.calls.map(call => call[3]?.messageCode);
+    expect(codes).toEqual([undefined, 'strong_confirmation_required', 'strong_confirmation_required',
+      'strong_confirmation_required', 'strong_confirmation_required', 'confirmation_locked']);
+  });
+
+  it('asks again when a lock is already in place: a backup code lifts it', async () => {
+    mocks.overview.mockResolvedValue({ proof: { enrolled: true } });
+    mocks.lift
+      .mockRejectedValueOnce(new ApiRequestError('the confirmation is locked for 120 more seconds', 'confirmation_locked'))
+      .mockResolvedValueOnce(true);
+    mocks.ask.mockResolvedValueOnce('000000').mockResolvedValueOnce('backup-code-1');
+    const onLifted = vi.fn();
+    render(<QuickExecBlockNote block={block} onLifted={onLifted} />);
+    fireEvent.click(screen.getByText('qeBlock.lift'));
+    fireEvent.click(screen.getByText('qeBlock.confirm:curl'));
+    await waitFor(() => expect(onLifted).toHaveBeenCalledTimes(1));
+    expect(mocks.ask.mock.calls[1][3]).toEqual({ messageCode: 'confirmation_locked' });
+    expect(mocks.lift).toHaveBeenLastCalledWith({ project_id: 'p1', binary: 'curl', confirmed: true, proof: 'backup-code-1' });
   });
 
   it('lifts nothing when the human cancels, or declines the code', async () => {

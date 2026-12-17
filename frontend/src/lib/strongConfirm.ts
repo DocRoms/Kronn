@@ -117,6 +117,13 @@ export function askStrongCode(
 export const isStrongRequired = (code: string | undefined | null): boolean =>
   code === STRONG_CONFIRMATION_REQUIRED;
 
+/** The server's lock after repeated wrong codes (429): a backup code lifts it. */
+export const CONFIRMATION_LOCKED = 'confirmation_locked';
+
+/** A refusal another code may answer: a missing or wrong code, or a lock a backup code lifts. */
+export const isCodeRefusal = (code: string | undefined | null): boolean =>
+  isStrongRequired(code) || code === CONFIRMATION_LOCKED;
+
 interface Refusal { message: string | null; code?: string }
 
 /** Ask for the code until it yields a grant (or, with no minter, a code header).
@@ -160,7 +167,7 @@ export async function withStrongConfirm<T>(
     try {
       return await attempt(headers);
     } catch (error) {
-      if (!(error instanceof ApiRequestError) || !isStrongRequired(error.code)) throw error;
+      if (!(error instanceof ApiRequestError) || !isCodeRefusal(error.code)) throw error;
       if (asked >= MAX_ASKS) throw new StrongConfirmExhausted(error);
       const retry = Object.keys(headers).length > 0;
       const granted = await proofHeaders(
@@ -184,20 +191,20 @@ export async function strongFetch(url: string, init: RequestInit & { method?: st
   const callWith = (extra: Record<string, string>) =>
     fetch(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), ...extra } });
   let response = await callWith({});
-  for (let asked = 0; asked < MAX_ASKS; asked += 1) {
+  for (let asked = 0; ; asked += 1) {
     if (response.status !== 403 && response.status !== 429) return response;
     const body = await response.clone().json().catch(() => null) as { error_code?: string; error?: string } | null;
-    if (!isStrongRequired(body?.error_code)) return response;
+    if (!isCodeRefusal(body?.error_code)) return response;
+    const refused = new ApiRequestError(body?.error ?? '', body?.error_code, body);
+    if (asked >= MAX_ASKS) throw new StrongConfirmExhausted(refused);
     const granted = await proofHeaders(
       method,
       path,
       asked > 0 ? { message: body?.error ?? null, code: body?.error_code } : { message: null },
       action,
     );
-    const refused = new ApiRequestError(body?.error ?? '', body?.error_code, body);
     if (granted === 'declined') throw new StrongConfirmDeclined(refused);
     if (granted === null) throw new StrongConfirmExhausted(refused);
     response = await callWith(granted);
   }
-  return response;
 }
