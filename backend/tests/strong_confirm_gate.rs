@@ -21,6 +21,7 @@ use tokio::sync::RwLock;
 use tower::ServiceExt;
 
 const REQUIRED: &str = "strong_confirmation_required";
+const LOCKED: &str = "confirmation_locked";
 
 struct Harness {
     app: Router,
@@ -311,7 +312,7 @@ async fn enrolled_every_protected_route_family_refuses_a_request_without_a_valid
             .await;
         // The fifth wrong code of the run locks the confirmation: still a refusal.
         assert!(
-            (status == 403 || status == 429) && refused["error_code"] == REQUIRED,
+            asks(status, &refused) || (status == 429 && refused["error_code"] == LOCKED),
             "{method} {path} with a wrong code: {status} {refused}"
         );
         let (status, refused) = harness
@@ -566,7 +567,9 @@ async fn a_request_without_any_code_is_not_a_failed_guess() {
     assert!(!asks(status, &done), "not locked: {status} {done}");
 }
 
-/// Five wrong codes lock the confirmation, for every route.
+/// Five wrong codes lock the confirmation, for every route. Each refusal of the
+/// lock carries `confirmation_locked`, the code the trust routes answer, so the
+/// code dialog says the confirmation is locked rather than the code is wrong.
 #[tokio::test]
 async fn five_wrong_codes_lock_every_protected_route() {
     if crate::own_process::delegated(
@@ -582,19 +585,48 @@ async fn five_wrong_codes_lock_every_protected_route() {
             .await;
         assert!(asks(status, &refused), "{status} {refused}");
     }
-    // The failure that starts the lockout says so.
-    let (status, starts) = harness
-        .send(req("DELETE", "/api/projects/p1", None).code("000000"))
-        .await;
-    assert_eq!(status, 429, "{starts}");
-    // Locked: a code of the authenticator is refused without being verified.
-    let (status, locked) = harness
-        .send(req("DELETE", "/api/projects/p1", None).code("123456"))
-        .await;
-    assert_eq!(status, 429, "{locked}");
+    let delete = |code: &str| req("DELETE", "/api/projects/p1", None).code(code);
+    let grant = json!({"method": "DELETE", "path": "/api/projects/p1", "code": "123456"});
+    let export = json!({"include_values": true, "passphrase": "mine", "config_ids": ["c1"]});
+    let mut answers = Vec::new();
+    for (what, request) in [
+        // The failure that starts the lockout.
+        ("starts", delete("000000")),
+        // Locked: a code of the authenticator is refused without being verified.
+        ("locked", delete("123456")),
+        // A conditional route, whose handler asks through `Strong::require`.
+        (
+            "conditional",
+            req("POST", "/api/mcps/bundles/export", Some(export)).code("123456"),
+        ),
+        // A wrong recovery code is refused, and counted.
+        ("recovery", delete("zzzz-zzzz-zzzz")),
+        // What the code dialog asks: a grant for the call.
+        ("grant", req("POST", "/api/trust/grants", Some(grant))),
+    ] {
+        let (status, refused) = harness.send(request).await;
+        assert!(
+            refused["error"].as_str().unwrap().contains("locked"),
+            "{what}: {refused}"
+        );
+        answers.push((what, status, refused["error_code"].clone()));
+    }
+    let expected: Vec<_> = answers
+        .iter()
+        .map(|(what, _, _)| (*what, 429, json!(LOCKED)))
+        .collect();
+    assert_eq!(answers, expected);
+    let journal = harness
+        .state
+        .db
+        .with_conn(|conn| kronn::db::trust::audit_entries(conn, 50))
+        .await
+        .unwrap();
     assert!(
-        locked["error"].as_str().unwrap().contains("locked"),
-        "{locked}"
+        journal
+            .iter()
+            .any(|line| line.proof_refusal == Some(TrustProofRefusal::RecoveryWhileLocked)),
+        "the wrong recovery code met the lock: {journal:?}"
     );
     // A recovery code is the way out (KT-1492), and it opens this one call.
     let (status, done) = harness

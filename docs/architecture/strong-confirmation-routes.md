@@ -670,8 +670,8 @@ feature adds none of its own to the code):
   at all is the first request of a dialog, not a guess: it is neither journalled
   nor counted;
 - **rate limited**: 5 failures lock the confirmation for 60 s, for every channel
-  (HTTP 429, same `strong_confirmation_required` code), with the persistent
-  backoff of `core::trust_proof`. The failure that starts a lockout already
+  (HTTP 429, `confirmation_locked`, the code of the trust routes too), with the
+  persistent backoff of `core::trust_proof`. The failure that starts a lockout already
   answers 429 and is journalled as an alert; a recovery code lifts the lockout.
 
 An unreadable enrolment record is an error (HTTP 500), never "not enrolled": a
@@ -684,7 +684,7 @@ sees the matched pattern. For an *Always* route it verifies and spends the proof
 before the handler runs. For a *Conditional* route it stores what the request
 carried and the handler asks with `Strong::require` once it knows the call is
 sensitive. The refusal is `403` with `error_code: "strong_confirmation_required"`
-(`429` on a lockout).
+(`429` and `confirmation_locked` on a lockout, the grant route included).
 [src: file: backend/src/api/strong_confirm.rs:373-434#strong_gate]
 
 The production-router tests are in `backend/tests/strong_confirm_gate.rs`: one

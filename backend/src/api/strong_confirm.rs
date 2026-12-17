@@ -243,7 +243,7 @@ fn proof_refusal(error: ProofError) -> Response {
         ProofError::Locked(_) | ProofError::NowLocked(_) | ProofError::RecoveryRefused(_) => {
             refusal(
                 StatusCode::TOO_MANY_REQUESTS,
-                ApiErrorCode::StrongConfirmationRequired,
+                ApiErrorCode::ConfirmationLocked,
                 &error.to_string(),
             )
         }

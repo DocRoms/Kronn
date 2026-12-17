@@ -402,18 +402,30 @@ describe('what the strong confirmation names', () => {
     await outcome;
   });
 
-  it('words a lockout from its code', async () => {
+  // A protected action outside /api/trust: the grant its code asks for meets the lock,
+  // which every route answers 429 `confirmation_locked`.
+  it('words a lockout from its code, and takes the backup code that lifts it', async () => {
     fetchMock
       .mockResolvedValueOnce(json(REQUIRED, 403))
-      .mockResolvedValueOnce(json({ success: false, data: null, error: 'too many wrong codes', error_code: 'confirmation_locked' }, 429));
-    const outcome = setup.reset().then(() => null, (error: unknown) => error);
-    fireEvent.change(await screen.findByTestId('strong-confirm-input'), { target: { value: '000000' } });
+      .mockResolvedValueOnce(json({
+        success: false,
+        data: null,
+        error: 'too many wrong codes: the confirmation is locked for 55 more seconds (a recovery code unlocks it)',
+        error_code: 'confirmation_locked',
+      }, 429))
+      .mockResolvedValueOnce(json({ success: true, data: { grant: 'kgr_backup', expires_in_secs: 120 }, error: null }))
+      .mockResolvedValueOnce(json({ success: true, data: null, error: null }));
+    const done = mcps.deleteConfig('cfg-1');
+    fireEvent.change(await screen.findByTestId('strong-confirm-input'), { target: { value: '123456' } });
     fireEvent.click(screen.getByTestId('strong-confirm-submit'));
-    expect((await screen.findByTestId('strong-confirm-refused')).textContent).toBe(
-      'Trop de codes incorrects : la confirmation est verrouillée un moment. Un code de secours la déverrouille.',
-    );
-    fireEvent.click(screen.getByTestId('strong-confirm-cancel'));
-    await outcome;
+    const refused = (await screen.findByTestId('strong-confirm-refused')).textContent;
+    expect(refused).not.toBe(fr['strongConfirm.refused.wrong']);
+    expect(refused).toBe(fr['strongConfirm.refused.locked']);
+    fireEvent.change(screen.getByTestId('strong-confirm-input'), { target: { value: 'abcd-efgh-ijkl' } });
+    fireEvent.click(screen.getByTestId('strong-confirm-submit'));
+    await done;
+    expect(JSON.parse(String(callsTo('/api/trust/grants')[1][1]?.body)).code).toBe('abcd-efgh-ijkl');
+    expect(callsTo('/api/mcps/configs/cfg-1')).toHaveLength(2);
   });
 
   // A refusal of the code that is not about the code reads in the interface's language too.
