@@ -513,6 +513,162 @@ async fn kt2369_a_refused_dial_is_never_online_and_turns_the_contact_to_repair()
     );
 }
 
+/// An accepted contact this side names `pseudo`, at `code`, paired both ways
+/// with the test secret.
+async fn insert_named_contact(state: &AppState, id: &str, pseudo: &str, code: &str) {
+    let now = chrono::Utc::now();
+    let contact = kronn::models::Contact {
+        id: id.into(),
+        pseudo: pseudo.into(),
+        avatar_email: None,
+        kronn_url: kronn::db::contacts::parse_invite_code(code).unwrap().1,
+        invite_code: code.into(),
+        status: "pending".into(),
+        created_at: now,
+        updated_at: now,
+    };
+    state
+        .db
+        .with_conn(move |conn| {
+            kronn::db::contacts::insert_contact(conn, &contact)?;
+            pair_test_contact(conn, &contact.id, "accepted")
+        })
+        .await
+        .unwrap();
+}
+
+/// A Presence frame in which a peer names itself `pseudo`.
+fn named_presence(pseudo: &str, code: &str, online: bool) -> WsMessage {
+    WsMessage::Presence {
+        from_pseudo: pseudo.into(),
+        from_invite_code: code.into(),
+        from_secret: Default::default(),
+        online,
+    }
+}
+
+/// The presences of `code` the interface hears within 15 s, as (name, online),
+/// up to the first offline one.
+async fn presences_of(
+    bus: &mut tokio::sync::broadcast::Receiver<WsMessage>,
+    code: &str,
+) -> Vec<(String, bool)> {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut heard = Vec::new();
+    let deadline = tokio::time::Instant::now() + 15 * SECOND;
+    loop {
+        match tokio::time::timeout_at(deadline, bus.recv()).await {
+            Ok(Ok(WsMessage::Presence {
+                from_pseudo,
+                from_invite_code,
+                online,
+                ..
+            })) if from_invite_code == code => {
+                heard.push((from_pseudo, online));
+                if !online {
+                    return heard;
+                }
+            }
+            Ok(Ok(_)) | Ok(Err(RecvError::Lagged(_))) => {}
+            _ => return heard,
+        }
+    }
+}
+
+/// DoD 7 — a contact that dials this side shows online, then offline, under the
+/// name stored here: not the one in its code, nor the one its Presence frames give.
+#[tokio::test]
+async fn kt2369_a_contact_that_dials_us_is_present_under_its_stored_name() {
+    let state = test_state();
+    let addr = start_test_server(state.clone()).await;
+    enable_p2p(&state).await;
+    // The code names it TestPeer.
+    insert_named_contact(&state, "c-peer", "Stored name", TEST_PEER_CODE).await;
+    let mut bus = state.ws_broadcast.subscribe();
+    let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/ws"))
+        .await
+        .unwrap();
+    let (mut peer, mut rx) = StreamExt::split(ws);
+    assert!(ws_peer_handshake(&mut peer, &mut rx, TEST_PEER_CODE, TEST_PEER_SECRET).await);
+    for online in [true, false] {
+        send_ws(
+            &mut peer,
+            &named_presence("Mallory", TEST_PEER_CODE, online),
+        )
+        .await;
+    }
+    // Read before the socket ends.
+    tokio::time::sleep(SECOND / 2).await;
+    drop((peer, rx));
+    let stored = "Stored name".to_owned();
+    assert_eq!(
+        presences_of(&mut bus, TEST_PEER_CODE).await,
+        [(stored.clone(), true), (stored, false)]
+    );
+}
+
+/// DoD 7 — the same for a contact this side dials: once it proved the pairing,
+/// what it calls itself changes nothing.
+#[tokio::test]
+async fn kt2369_a_contact_we_dial_is_present_under_its_stored_name() {
+    let (alice, _) = instance("Alice", true).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let code = format!("kronn:Bob@127.0.0.1:{port}");
+    insert_named_contact(&alice, "c-bob", "Stored name", &code).await;
+    let bob = {
+        let code = code.clone();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let (mut tx, mut rx) = StreamExt::split(ws);
+            let Some(WsMessage::PeerHello {
+                from_invite_code,
+                nonce,
+                ..
+            }) = next_ws_matching(&mut rx, 5 * SECOND, |m| {
+                matches!(m, WsMessage::PeerHello { .. })
+            })
+            .await
+            else {
+                return false;
+            };
+            let ours = kronn::core::peer_links::new_nonce();
+            let proof = kronn::core::peer_links::listener_proof(
+                &kronn::db::contacts::hash_secret(TEST_PEER_SECRET),
+                &from_invite_code,
+                &nonce,
+                &ours,
+            );
+            send_ws(&mut tx, &WsMessage::PeerChallenge { nonce: ours, proof }).await;
+            if next_ws_matching(&mut rx, 5 * SECOND, |m| {
+                matches!(m, WsMessage::PeerProof { .. })
+            })
+            .await
+            .is_none()
+            {
+                return false;
+            }
+            let welcome = WsMessage::PeerWelcome {
+                protocol: kronn::core::peer_links::PROTOCOL,
+            };
+            send_ws(&mut tx, &welcome).await;
+            for online in [true, false] {
+                send_ws(&mut tx, &named_presence("Mallory", &code, online)).await;
+            }
+            tokio::time::sleep(SECOND / 2).await;
+            true
+        })
+    };
+    let mut bus = alice.ws_broadcast.subscribe();
+    let dialer = tokio::spawn(kronn::core::ws_client::run(alice.clone()));
+    let heard = presences_of(&mut bus, &code).await;
+    dialer.abort();
+    assert!(bob.await.unwrap(), "the dialer never proved the pairing");
+    let stored = "Stored name".to_owned();
+    assert_eq!(heard, [(stored.clone(), true), (stored, false)]);
+}
+
 /// Round 2 — a refusal turns a contact to re-pair, but proves nothing: an
 /// impostor at the peer's address refuses the same way. When the peer proves
 /// the pairing again, both sides come back with no new code.
