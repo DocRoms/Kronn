@@ -256,6 +256,10 @@ describe('WorkflowsPage — collection consistency (KT-2329)', () => {
       expect(confirm).toBeDisabled();
       await act(async () => { fireEvent.click(confirm); });
       expect(mockWorkflowsApi.importWorkflow).not.toHaveBeenCalled();
+      // The server holds no name unique, whatever its case: « alpha » beside « Alpha » imports.
+      fireEvent.change(name, { target: { value: 'alpha' } });
+      expect(within(dialog).queryByTestId('import-name-still-taken')).toBeNull();
+      expect(within(dialog).getByRole('button', { name: 'Importer' })).toBeEnabled();
     });
 
     it('updating its own copy in place is not a name clash and renames nothing (KT-2202)', async () => {
