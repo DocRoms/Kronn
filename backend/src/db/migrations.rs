@@ -1222,6 +1222,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "329_member_of_early_copies",
         include_str!("sql/329_member_of_early_copies.sql"),
     ),
+    (
+        "330_task_worker_processes_agent_type",
+        include_str!("sql/330_task_worker_processes_agent_type.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

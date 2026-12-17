@@ -5302,6 +5302,7 @@ mod chain_render_tests {
             "j-ghost-old",
             &execution_id,
             crate::core::dispatch_reaper::instance_id(),
+            "ClaudeCode",
         )?;
         if let Some((pgid, marker)) = agent {
             crate::db::worker_processes::set_agent(conn, "j-ghost-old", pgid, marker.as_deref())?;
@@ -5701,6 +5702,7 @@ mod chain_render_tests {
                     "j-ghost-worker",
                     &execution_id,
                     crate::core::dispatch_reaper::instance_id(),
+                    "ClaudeCode",
                 )?;
                 // A turn of the parent room the execution now points at.
                 let job = claimed_dispatch_in(
@@ -5778,6 +5780,7 @@ mod chain_render_tests {
                     "j-ghost-own",
                     &execution_id,
                     crate::core::dispatch_reaper::instance_id(),
+                    "ClaudeCode",
                 )?;
                 let job = crate::db::agent_dispatch::get(conn, "j-ghost-own")?
                     .ok_or_else(|| anyhow::anyhow!("the requeued dispatch is on record"))?;
@@ -5922,6 +5925,7 @@ mod chain_render_tests {
                     "j-woken-old",
                     &execution.id,
                     crate::core::dispatch_reaper::instance_id(),
+                    "ClaudeCode",
                 )?;
                 // Its turn ended without a delivery: the execution is parked
                 // for a resume, which waking the worker in its room is.

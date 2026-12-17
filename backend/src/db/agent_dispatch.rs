@@ -247,27 +247,23 @@ pub fn running_room_agent_job(
     {
         return Ok(None);
     }
-    let Some(effective) = dispatch_agent(conn, &job)? else {
-        return Ok(None);
+    let effective = match job.agent_override.clone() {
+        Some(agent) => agent,
+        None => {
+            let room_agent: Option<String> = conn
+                .query_row(
+                    "SELECT agent FROM discussions WHERE id = ?1",
+                    [discussion_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match room_agent {
+                Some(value) => agent_type_from_db(&value)?,
+                None => return Ok(None),
+            }
+        }
     };
     Ok((&effective == agent).then_some(job))
-}
-
-/// The agent a dispatch runs: its override, else its room's agent.
-pub fn dispatch_agent(conn: &Connection, job: &AgentDispatchJob) -> Result<Option<AgentType>> {
-    if let Some(agent) = job.agent_override.clone() {
-        return Ok(Some(agent));
-    }
-    let room_agent: Option<String> = conn
-        .query_row(
-            "SELECT agent FROM discussions WHERE id = ?1",
-            [&job.discussion_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    room_agent
-        .map(|value| agent_type_from_db(&value))
-        .transpose()
 }
 
 /// Rooms with a running turn of their own agents (those of `agent` only, when

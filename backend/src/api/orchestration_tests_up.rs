@@ -9898,6 +9898,7 @@ async fn revalidating_a_sent_back_delivery_ends_the_relaunched_workers_turn() {
                 &dispatch,
                 &exec_id,
                 crate::core::dispatch_reaper::instance_id(),
+                "ClaudeCode",
             )
         })
         .await
@@ -40175,8 +40176,8 @@ fn ghost_reap_a_survivor(_tag: &str) -> crate::core::dispatch_reaper::ReapReport
     }
 }
 
-/// A recorded worker launch of `exec_id` by `instance`, with its agent group
-/// when one is given.
+/// A recorded CLI worker launch of `exec_id` by `instance`, with its agent
+/// group when one is given.
 async fn ghost_launch(
     db: &Database,
     dispatch: &str,
@@ -40184,13 +40185,28 @@ async fn ghost_launch(
     instance: &str,
     agent: Option<(i64, Option<String>)>,
 ) {
-    let (dispatch, exec_id, instance) = (
+    ghost_launch_as(db, dispatch, exec_id, instance, "ClaudeCode", agent).await;
+}
+
+/// [`ghost_launch`] of a worker launched on `launched`.
+async fn ghost_launch_as(
+    db: &Database,
+    dispatch: &str,
+    exec_id: &str,
+    instance: &str,
+    launched: &str,
+    agent: Option<(i64, Option<String>)>,
+) {
+    let (dispatch, exec_id, instance, launched) = (
         dispatch.to_string(),
         exec_id.to_string(),
         instance.to_string(),
+        launched.to_string(),
     );
     db.with_conn(move |conn| {
-        crate::db::worker_processes::record_launch(conn, &dispatch, &exec_id, &instance)?;
+        crate::db::worker_processes::record_launch(
+            conn, &dispatch, &exec_id, &instance, &launched,
+        )?;
         if let Some((pgid, marker)) = agent {
             crate::db::worker_processes::set_agent(conn, &dispatch, pgid, marker.as_deref())?;
         }
@@ -40467,33 +40483,41 @@ async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
     };
     type Kill = fn(i64, Option<&str>) -> crate::core::agent_orphans::OrphanOutcome;
     let (gone, kill_fails): (Kill, Kill) = (ghost_agent_gone, |_, _| panic!("the kill fails"));
-    for (label, agent, kill, reap, http, holds) in [
-        ("agent-gone", Some((4242, None)), gone, beside, false, false),
-        ("no-agent-recorded", None, gone, beside, false, true),
+    let (http, reassigned) = (Some(AgentType::LiteLlm), Some(AgentType::ClaudeCode));
+    // `room`: an HTTP worker's launch, and its room's agent at the stop.
+    for (label, agent, kill, reap, room, holds) in [
+        ("agent-gone", Some((4242, None)), gone, beside, None, false),
+        ("no-agent-recorded", None, gone, beside, None, true),
         (
             "run-unverified",
             Some((4242, None)),
             gone,
             blind,
-            false,
+            None,
             true,
         ),
-        ("http-worker", None, gone, beside, true, false),
+        ("http-worker", None, gone, beside, http.clone(), false),
+        ("http-reassigned", None, gone, beside, reassigned, false),
         (
             "http-kill-failed",
             Some((4242, None)),
             kill_fails,
             beside,
-            true,
+            http,
             true,
         ),
     ] {
         let dispatch = ghost_dispatch(label);
         let instance = crate::core::dispatch_reaper::instance_id();
-        ghost_launch(&db, &dispatch, &exec_id, instance, agent).await;
-        if http {
+        let launched = if room.is_some() {
+            "LiteLlm"
+        } else {
+            "ClaudeCode"
+        };
+        ghost_launch_as(&db, &dispatch, &exec_id, instance, launched, agent).await;
+        if let Some(room) = room {
             // An HTTP worker's dispatch, as launched: no override, its room's
-            // agent runs it.
+            // agent runs it, until a reassignment rewrites that agent.
             let dispatch = dispatch.clone();
             db.with_conn(move |conn| {
                 conn.execute(
@@ -40513,6 +40537,11 @@ async fn hidden_backend_children_hold_only_a_worker_whose_agent_may_be_one() {
                      VALUES (?1, ?2, ?3, 1, ?1, '[]', 'Completed', '2026-11-26T00:00:00Z', \
                          '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
                     rusqlite::params![dispatch, format!("d-{dispatch}"), format!("m-{dispatch}")],
+                )?;
+                let tier = crate::models::ModelTier::Default;
+                let room_id = format!("d-{dispatch}");
+                crate::db::discussions::update_task_worker_assignment(
+                    conn, &room_id, &room, &tier, None, None,
                 )?;
                 Ok(())
             })
@@ -40680,6 +40709,33 @@ async fn the_watchdog_requeues_a_dispatch_only_once_it_is_proven_dead() {
             Some("dispatch_stalled")
         )
     );
+    // The room is told what is left: the survivor of the last stop.
+    let messages = db
+        .with_conn(move |conn| crate::db::discussions::list_messages(conn, &child))
+        .await
+        .unwrap();
+    let notice = messages
+        .iter()
+        .find(|message| message.content.contains(&format!("`{dispatch}`")))
+        .expect("the escalation notice");
+    assert!(notice.content.contains("`4242`"), "{}", notice.content);
+}
+
+/// KT-2118 — a watchdog scan that fails keeps the stops counted so far.
+#[tokio::test]
+async fn a_failed_watchdog_scan_keeps_the_stops_counted() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    db.with_conn(|conn| Ok(conn.execute_batch("DROP TABLE agent_dispatch_jobs")?))
+        .await
+        .unwrap();
+    let mut passes = std::collections::HashMap::from([("d-counted".to_string(), 7)]);
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+    assert_eq!(passes.get("d-counted"), Some(&7));
 }
 
 /// KT-2021 — the agent a previous backend left for a dispatch is killed by the
@@ -40953,6 +41009,7 @@ async fn approving_a_delivery_ends_a_worker_turn_still_running() {
                 &dispatch,
                 &exec_id,
                 crate::core::dispatch_reaper::instance_id(),
+                "ClaudeCode",
             )?;
             Ok(())
         })
@@ -42075,6 +42132,7 @@ async fn pending_worker_dispatch(db: &Database, exec_id: &str, dispatch: &str) {
             &dispatch,
             &exec_id,
             crate::core::dispatch_reaper::instance_id(),
+            "ClaudeCode",
         )?;
         Ok(())
     })

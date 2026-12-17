@@ -254,6 +254,7 @@ async fn task_worker_context(
 /// this backend's instance. A failure to record never fails the launch.
 async fn record_task_worker_launch(state: &AppState, worker: &runner::TaskWorkerBridgeContext) {
     let (dispatch, execution) = (worker.dispatch_job_id.clone(), worker.execution_id.clone());
+    let agent_type = worker.agent_type.clone();
     let recorded = state
         .db
         .with_conn(move |conn| {
@@ -262,6 +263,7 @@ async fn record_task_worker_launch(state: &AppState, worker: &runner::TaskWorker
                 &dispatch,
                 &execution,
                 crate::core::dispatch_reaper::instance_id(),
+                &agent_type,
             )
         })
         .await;

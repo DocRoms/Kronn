@@ -1064,10 +1064,12 @@ where
                 None => crate::db::orchestration::get_execution_for_dispatch(conn, &lookup)?
                     .map(|execution| execution.id),
             };
-            // An HTTP worker runs no agent process: read the agent its dispatch
-            // runs, most often its room's.
-            let agentless = crate::db::agent_dispatch::get(conn, &lookup)?
-                .and_then(|job| crate::db::agent_dispatch::dispatch_agent(conn, &job).ok()?)
+            // An HTTP worker runs no agent process. Read the agent it was launched
+            // on: a reassignment rewrites its room's agent before this stop.
+            let agentless = row
+                .as_ref()
+                .and_then(|row| row.agent_type.as_deref())
+                .and_then(|agent| crate::db::agent_dispatch::agent_type_from_db(agent).ok())
                 .is_some_and(|agent| crate::agents::runner::is_http_chat_agent(&agent));
             Ok((row, execution_id, agentless))
         })
@@ -1955,7 +1957,7 @@ pub async fn requeue_dead_dispatches_with<K, R>(
     // A disappeared provider process has no activity event to advance
     // the execution clocks. The dispatch token is the honest liveness
     // source: after a short grace period, absence means the run died.
-    let candidates = state
+    let scanned = state
         .db
         .with_conn(|conn| {
             crate::db::agent_dispatch::list_watchdog_candidates(
@@ -1963,11 +1965,15 @@ pub async fn requeue_dead_dispatches_with<K, R>(
                 chrono::Utc::now() - chrono::Duration::seconds(60),
             )
         })
-        .await
-        .unwrap_or_else(|error| {
+        .await;
+    let candidates = match scanned {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            // A failed scan says nothing of the dispatches: their stops stay counted.
             tracing::warn!("agent dispatch watchdog scan failed: {error}");
-            Vec::new()
-        });
+            return;
+        }
+    };
     stop_passes.retain(|id, _| candidates.iter().any(|job| job.id == *id));
     for job in candidates {
         if dispatch_is_live(state, &job.id)
@@ -2029,19 +2035,23 @@ pub async fn requeue_dead_dispatches_with<K, R>(
                 tracing::error!(dispatch_job_id = %job.id, "agent dispatch stalled again; human intervention required");
                 let discussion_id = job.discussion_id.clone();
                 let job_id = &job.id;
+                let left = match processes_left {
+                    true => Some(watchdog_stall_notice(
+                        job_id,
+                        stop.survivors(),
+                        watchdog_stall_lane(&state.db, &discussion_id).await,
+                    )),
+                    false => None,
+                };
                 let message = orchestrator_message(
                     format!("agent-dispatch-watchdog:{}", job.id),
-                    match room_lang(&state.db, &discussion_id).await {
-                        RoomLang::Fr if processes_left => format!(
-                            "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de flux, mais après {WATCHDOG_STOP_PASSES} arrêts Kronn ne peut pas vérifier que ses processus sont arrêtés. Kronn ne le relancera pas. Arrêtez-les, puis relancez ou réaffectez explicitement."
-                        ),
-                        RoomLang::En if processes_left => format!(
-                            "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no stream left, but after {WATCHDOG_STOP_PASSES} stops Kronn cannot verify that its processes are gone. Kronn will not retry it. Stop them, then explicitly retry or reassign."
-                        ),
-                        RoomLang::Fr => format!(
+                    match (room_lang(&state.db, &discussion_id).await, left) {
+                        (RoomLang::Fr, Some((fr, _))) => fr,
+                        (RoomLang::En, Some((_, en))) => en,
+                        (RoomLang::Fr, None) => format!(
                             "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider, puis relancez ou réaffectez explicitement."
                         ),
-                        RoomLang::En => format!(
+                        (RoomLang::En, None) => format!(
                             "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider, then explicitly retry or reassign."
                         ),
                     },
@@ -2063,6 +2073,58 @@ pub async fn requeue_dead_dispatches_with<K, R>(
             }
         }
     }
+}
+
+/// KT-2118 — the worktree and branch of a worker room's checkout, if it has one.
+async fn watchdog_stall_lane(db: &Database, room: &str) -> Option<(String, String)> {
+    let room = room.to_string();
+    let workspace = db
+        .with_read_conn(move |conn| {
+            crate::db::discussion_workspaces::get_managed_for_discussion(conn, &room)
+        })
+        .await
+        .ok()??;
+    let path = workspace.workspace_path.or(workspace.canonical_path)?;
+    Some((path, workspace.branch))
+}
+
+/// KT-2118 — the notice (French, English) of a dead dispatch escalated with
+/// processes left: which ones, in which lane, and how to find and stop them.
+pub fn watchdog_stall_notice(
+    job_id: &str,
+    survivors: &[u32],
+    lane: Option<(String, String)>,
+) -> (String, String) {
+    let (fr_lane, en_lane) = match lane {
+        Some((path, branch)) => (
+            format!(" dans le worktree `{path}` (branche `{branch}`)"),
+            format!(" in worktree `{path}` (branch `{branch}`)"),
+        ),
+        None => Default::default(),
+    };
+    let (fr_left, en_left) = match survivors {
+        [] => (
+            "Kronn n'a pas pu tous les relever.".to_string(),
+            "Kronn could not list them all.".to_string(),
+        ),
+        pids => {
+            let pids = pids.iter().map(|pid| format!("`{pid}`"));
+            let pids = pids.collect::<Vec<_>>().join(", ");
+            (
+                format!("Encore en vie après SIGKILL : {pids}."),
+                format!("Still alive after SIGKILL: {pids}."),
+            )
+        }
+    };
+    let tag = format!("{}={job_id}", crate::core::dispatch_reaper::DISPATCH_ENV);
+    (
+        format!(
+            "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de flux, mais après {WATCHDOG_STOP_PASSES} arrêts Kronn ne peut pas vérifier que les processus lancés par son worker{fr_lane} sont arrêtés. {fr_left} Ils portent `{tag}` dans leur environnement : `ps ewwax | grep {job_id}` les liste. Kronn ne relancera pas ce dispatch. Arrêtez ces processus, au besoin avec d'autres droits, puis relancez ou réaffectez explicitement."
+        ),
+        format!(
+            "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no stream left, but after {WATCHDOG_STOP_PASSES} stops Kronn cannot verify that the processes its worker started{en_lane} are gone. {en_left} They carry `{tag}` in their environment: `ps ewwax | grep {job_id}` lists them. Kronn will not retry this dispatch. Stop those processes, with other rights if need be, then explicitly retry or reassign."
+        ),
+    )
 }
 
 /// Recovery decision for an integration-saga origin, read from the real Git
@@ -25646,6 +25708,38 @@ pub mod tests {
     use std::path::Path;
     use std::process::Command;
     use std::sync::Arc;
+
+    // KT-2118 — a dispatch escalated with processes left names them, its lane,
+    // and how to find them, in both languages.
+    #[test]
+    fn a_stall_with_processes_left_names_them_and_their_lane() {
+        let lane = Some(("/w/kt-1".to_string(), "kronn/kt-1".to_string()));
+        let (fr, en) = watchdog_stall_notice("j-1", &[4242, 4243], lane);
+        for (notice, alive) in [
+            (&fr, "en vie après SIGKILL : "),
+            (&en, "alive after SIGKILL: "),
+        ] {
+            for expected in [
+                "`j-1`",
+                &format!("{alive}`4242`, `4243`."),
+                "`/w/kt-1`",
+                "`kronn/kt-1`",
+                "`KRONN_TASK_DISPATCH_ID=j-1`",
+                "`ps ewwax | grep j-1`",
+            ] {
+                assert!(notice.contains(expected), "{expected} missing: {notice}");
+            }
+        }
+        let (fr, en) = watchdog_stall_notice("j-1", &[], None);
+        assert!(
+            fr.contains("son worker sont arrêtés. Kronn n'a pas pu tous les relever."),
+            "{fr}"
+        );
+        assert!(
+            en.contains("its worker started are gone. Kronn could not list them all."),
+            "{en}"
+        );
+    }
 
     // KT-2280 — the delivery identity check logs the mirror's error: it never
     // quotes the remote's credentials nor a refused url.

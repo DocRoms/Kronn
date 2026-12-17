@@ -56,13 +56,15 @@ What is taken, and what is not:
   stop, a hidden child of the backend outside the run is the worker's only if
   it is its agent: once the recorded agent group is killed or found gone, or
   for an HTTP worker, which runs none, it holds no launch, release or
-  relaunch (KT-2118).
+  relaunch (KT-2118). The stop reads the agent the launch recorded, never the
+  room's: a reassignment rewrites the room before it stops the replaced run.
   [src: file: backend/src/core/dispatch_reaper.rs:309-338#hidden_kin]
 [src: file: backend/src/core/dispatch_reaper_test.rs:195-199#start_python_under_shell]
 - Boot stops only the worker sessions its own instance recorded (KT-2021).
   Each CLI or HTTP worker launch leaves a row in `task_worker_processes` (a
   joined CLI worker, which Kronn does not start, has none): dispatch,
-  execution, instance id, then the agent's process group and start stamp. At
+  execution, instance id, the agent launched, then the agent's process group
+  and start stamp. At
   boot, before the lanes are classified, every unsettled row of this instance
   is stopped: the recorded group is killed only when its start stamp still
   matches (pid 0, pid 1 and the backend's own group are refused), then the
@@ -80,8 +82,12 @@ What is taken, and what is not:
   stream nor its completion observer (registered as `settling:<dispatch>`
   until its settlement is written) is registered, and its stop leaves nothing
   that may still run. After 20 stops that leave something, the watchdog
-  escalates the dispatch (`dispatch_stalled`) instead of requeueing it. A launch given up beside a previous session fails with
-  the kind `previous_worker_session_alive`, which its notice reads (KT-2118).
+  escalates the dispatch (`dispatch_stalled`) instead of requeueing it, and
+  tells its room what is left: the pids that survived, the worktree and branch,
+  and the `KRONN_TASK_DISPATCH_ID` tag the processes carry. A scan that fails
+  keeps the stops counted. A launch given up beside a previous session fails
+  with the kind `previous_worker_session_alive`, which its notice reads
+  (KT-2118).
 - Off unix nothing can be looked for (no process group, no dispatch tag): a
   stop kills and reaps nothing, settles the recorded launch so no launch or
   release waits on it, journals `agent: "unsupported"` once per dispatch, and
