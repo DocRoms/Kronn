@@ -26,17 +26,24 @@ earlier Kronn wrote absolute again for a git known to be older, through
 registration it cannot rewrite is reported and left alone. The rewrite only spells the
 same path absolute: the relative text must name the checkout it is given, that checkout
 is reached through no link, the file is read and written below the repository's git
-directory through no link, and only if it still holds what was read (a host
-`git worktree move` or `remove` meanwhile wins). `git worktree repair` is not used: it
-would also rewrite the `.git` file of every other worktree, a file an agent may have
-turned into a link.
+directory through no link, and only if it still holds what was read: a file changed or
+removed before Kronn's last check is left as it is. That check is not an atomic
+compare-and-swap (`fs_guard::guarded_replace_if_unchanged_keeping_mode`): a host write
+landing between that check and Kronn's rename is lost. The window is microseconds, at
+boot only, and `git worktree move` refuses a locked worktree. `git worktree repair` is
+not used: it would also rewrite the `.git` file of every other worktree, a file an agent
+may have turned into a link.
 
 ### Which git gets which form
 
 - **Docker image**: git comes from trixie-backports (2.53; trixie itself ships 2.47), so
-  the container keeps the relative back-reference. A worktree made in the container is
-  listed, unlocked and removed by the host's git at its host path, and the container's
-  git reads one the host made.
+  the container keeps the relative back-reference. Only `git` and `git-man` are pinned
+  there (`backend/Dockerfile`): apt also takes from backports what git needs and trixie
+  cannot give, namely its GnuTLS libcurl (`libcurl3t64-gnutls`, `libcurl4-gnutls`),
+  ngtcp2, and nghttp3, which curl loads too. `curl` and its OpenSSL
+  `libcurl4t64` stay on trixie and keep its security updates. A worktree made in the
+  container is listed, unlocked and removed by the host's git at its host path, and the
+  container's git reads one the host made.
 - **Native install with git 2.48 or later**: relative, as in Docker.
 - **Native install with an older git** (Ubuntu 24.04: 2.43): git's absolute path. It
   works for that machine; the boot sweep turns any relative one an earlier Kronn wrote

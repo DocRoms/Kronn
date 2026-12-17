@@ -1377,12 +1377,13 @@ pub fn ensure_build_disk_headroom(path: &Path) -> Result<(), String> {
 /// inside the worktree. The depth is derived from the actual path so a layout change
 /// cannot silently reintroduce the off-by-one (KT-331).
 fn fix_worktree_paths(repo_path: &Path, worktree_path: &Path) {
-    let reads_relative = crate::core::cmd::reads_relative_worktree_links() == Some(true);
-    fix_worktree_paths_as(repo_path, worktree_path, reads_relative);
+    let reads = crate::core::cmd::reads_relative_worktree_links();
+    fix_worktree_paths_as(repo_path, worktree_path, reads);
 }
 
-/// [`fix_worktree_paths`] for a git that reads a relative back-reference or not (KT-2449).
-fn fix_worktree_paths_as(repo_path: &Path, worktree_path: &Path, reads_relative: bool) {
+/// [`fix_worktree_paths`] for a git that reads a relative back-reference, or not, or whose
+/// release is unknown (`None`): only the first gets one (KT-2449).
+fn fix_worktree_paths_as(repo_path: &Path, worktree_path: &Path, reads: Option<bool>) {
     let wt_name = match worktree_path.file_name() {
         Some(n) => n.to_string_lossy().to_string(),
         None => return,
@@ -1437,7 +1438,7 @@ fn fix_worktree_paths_as(repo_path: &Path, worktree_path: &Path, reads_relative:
     //    following a link (KT-1595).
     let git_admin = repo_path.join(".git");
     let gitdir_file = git_admin.join("worktrees").join(&wt_name).join("gitdir");
-    if gitdir_file.exists() && reads_relative {
+    if gitdir_file.exists() && reads == Some(true) {
         let content = format!("../../../{}/.git\n", rel_from_repo);
         if let Err(e) =
             crate::core::fs_guard::guarded_replace(&git_admin, &gitdir_file, content.as_bytes())
@@ -3147,16 +3148,16 @@ pub fn sweep_kronn_registrations(
     repo_path: &Path,
     recorded: &dyn Fn(&Path) -> bool,
 ) -> Result<RegistrationSweep, String> {
-    // A git whose release is unknown keeps the back-references it finds (KT-2449).
-    let reads = crate::core::cmd::reads_relative_worktree_links() != Some(false);
+    let reads = crate::core::cmd::reads_relative_worktree_links();
     sweep_kronn_registrations_as(repo_path, recorded, reads)
 }
 
-/// [`sweep_kronn_registrations`] for a git that reads a relative back-reference or not.
+/// [`sweep_kronn_registrations`] for a git that reads a relative back-reference, or not, or
+/// whose release is unknown (`None`): only the second has them made absolute (KT-2449).
 pub fn sweep_kronn_registrations_as(
     repo_path: &Path,
     recorded: &dyn Fn(&Path) -> bool,
-    reads_relative: bool,
+    reads: Option<bool>,
 ) -> Result<RegistrationSweep, String> {
     let repo = repo_path
         .canonicalize()
@@ -3213,7 +3214,7 @@ pub fn sweep_kronn_registrations_as(
             if let Err(error) = crate::core::lane_git::make_back_reference_absolute(
                 &admin,
                 &checkout,
-                reads_relative,
+                reads != Some(false),
             ) {
                 sweep.findings.push(error);
                 continue;
@@ -9655,9 +9656,12 @@ mod tests {
         fs::remove_file(admin.join("gitdir")).unwrap();
         fs::write(wt.join(".git"), "gitdir: /stale/.git/worktrees/feat\n").unwrap();
         fs::write(admin.join("gitdir"), "stale").unwrap();
-        fix_worktree_paths_as(&repo, &wt, false); // git before 2.48 keeps its own (KT-2449)
-        assert_eq!(fs::read_to_string(admin.join("gitdir")).unwrap(), "stale");
-        fix_worktree_paths_as(&repo, &wt, true);
+        // Git before 2.48, or one whose release is unknown, keeps its own (KT-2449).
+        for reads in [Some(false), None] {
+            fix_worktree_paths_as(&repo, &wt, reads);
+            assert_eq!(fs::read_to_string(admin.join("gitdir")).unwrap(), "stale");
+        }
+        fix_worktree_paths_as(&repo, &wt, Some(true));
         assert_eq!(
             fs::read_to_string(wt.join(".git")).unwrap(),
             "gitdir: ../../../.git/worktrees/feat"

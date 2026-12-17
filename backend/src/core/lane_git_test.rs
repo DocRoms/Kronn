@@ -408,10 +408,13 @@ fn the_sweep_makes_a_relative_back_reference_absolute_for_a_git_before_2_48() {
     fs::write(admin.join("gitdir"), RELATIVE).unwrap();
     let read = || fs::read_to_string(admin.join("gitdir")).unwrap();
 
-    let swept = sweep(&root, &|_| true, true).unwrap();
-    assert!(swept.findings.is_empty(), "{swept:?}");
-    assert_eq!(read(), RELATIVE);
-    let swept = sweep(&root, &|_| true, false).unwrap();
+    // Git 2.48+, or one whose release is unknown, keeps it.
+    for reads in [Some(true), None] {
+        let swept = sweep(&root, &|_| true, reads).unwrap();
+        assert!(swept.findings.is_empty(), "{swept:?}");
+        assert_eq!(read(), RELATIVE);
+    }
+    let swept = sweep(&root, &|_| true, Some(false)).unwrap();
     assert!(swept.findings.is_empty(), "{swept:?}");
     assert_eq!(read(), format!("{checkout}/.git\n"));
     git(&root, &["worktree", "unlock", &checkout]);
@@ -432,7 +435,7 @@ fn a_back_reference_the_sweep_cannot_rewrite_is_one_finding() {
     let admin = root.join(".git/worktrees/task-kt-1745-poc");
     fs::write(admin.join("gitdir"), RELATIVE).unwrap();
     fs::set_permissions(&admin, fs::Permissions::from_mode(0o555)).unwrap();
-    let swept = crate::core::worktree::sweep_kronn_registrations_as(&root, &|_| true, false);
+    let swept = crate::core::worktree::sweep_kronn_registrations_as(&root, &|_| true, Some(false));
     fs::set_permissions(&admin, fs::Permissions::from_mode(0o755)).unwrap();
 
     let swept = swept.unwrap();

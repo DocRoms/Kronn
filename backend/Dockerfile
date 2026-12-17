@@ -76,8 +76,10 @@ RUN if getent group ${APP_GID} >/dev/null 2>&1; then \
 
 # Git from trixie-backports (trixie ships 2.47): git 2.48+ reads the relative `gitdir`
 # back-reference Kronn writes, so a worktree made here stays usable from the host (KT-2449).
-# Only the `-t trixie-backports` install takes from that suite: git and what it needs
-# (libcurl, which brings curl along). The build fails below git 2.48.
+# Only git and git-man are pinned there; apt takes from it what they need and trixie
+# cannot give: git's GnuTLS libcurl, ngtcp2, and nghttp3 (which curl loads too). curl and
+# its OpenSSL libcurl stay on trixie, with its security updates. The build fails below
+# git 2.48.
 RUN printf '%s\n' \
       'Types: deb' \
       'URIs: http://deb.debian.org/debian' \
@@ -96,7 +98,8 @@ RUN printf '%s\n' \
     # gives WeasyPrint a default font so PDFs aren't glyphless.
     libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
     libgdk-pixbuf-2.0-0 libcairo2 libffi8 fonts-dejavu-core libfontconfig1 \
-    && apt-get install -y --no-install-recommends -t trixie-backports git \
+    && apt-get install -y --no-install-recommends \
+      git/trixie-backports git-man/trixie-backports \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' git)" ge 1:2.48 \
     && rm -rf /var/lib/apt/lists/* \
     # Fail the build, not every container start, if the privilege drop is absent.
