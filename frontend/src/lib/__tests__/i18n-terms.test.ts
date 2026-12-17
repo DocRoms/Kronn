@@ -482,7 +482,9 @@ describe('the quick action sections', () => {
         'wiz.missingQuickApiReference', 'wiz.errorCollectApiConfig', 'wiz.batchApiQaPickerHint', 'wiz.refs.kind.quick_api',
         'wiz.refs.hint', 'wf.apicall.qaDetach', 'wf.apicall.qaInheritedHint', 'wf.apicall.qaPicker',
         'projects.repositoryResources.kind.quick_api']],
+      // A collect step's sources are either kind: its error names both.
       ['CLI', ['wiz.collectQuickExecSaved', 'wiz.collectQuickExecSelect', 'wiz.refs.kind.quick_exec', 'wiz.refs.hint',
+        'wiz.errorCollectApiConfig',
         'projects.repositoryResources.kind.quick_exec', 'projects.repositoryResources.share.purpose']],
     ] as const;
     for (const locale of terms.LOCALES) {

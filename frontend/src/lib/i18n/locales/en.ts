@@ -627,7 +627,7 @@ const en: TranslationDict = {
   'wiz.transformDataClearMappings': 'Clear selection',
   'wiz.transformDataOutputWaiting': 'The result appears as soon as a mapping is added.',
   'wiz.transformDataAdvancedSample': 'Advanced · edit JSON sample',
-  'wiz.errorCollectApiConfig': 'Step “{0}” must contain at least one API quick action with a unique alias.',
+  'wiz.errorCollectApiConfig': 'Step “{0}” needs at least one source, an API or CLI quick action, each with a unique alias; a CLI one must run a binary of the workflow’s Exec allowlist.',
   'wiz.errorTransformDataConfig': 'Step “{0}” must define an input and at least one transformed field.',
   'nav.apiLogs': 'API audit',
   'nav.config': 'Settings',

@@ -627,7 +627,7 @@ const es: TranslationDict = {
   'wiz.transformDataClearMappings': 'Borrar selección',
   'wiz.transformDataOutputWaiting': 'El resultado aparece al añadir un mapeo.',
   'wiz.transformDataAdvancedSample': 'Avanzado · editar muestra JSON',
-  'wiz.errorCollectApiConfig': 'El paso «{0}» debe contener al menos una acción rápida API con alias único.',
+  'wiz.errorCollectApiConfig': 'El paso «{0}» necesita al menos una fuente, una acción rápida API o CLI, cada una con un alias único; una acción rápida CLI debe ejecutar un binario permitido para Exec.',
   'wiz.errorTransformDataConfig': 'El paso «{0}» debe definir una entrada y al menos un campo transformado.',
   'nav.apiLogs': 'Auditoría API',
   // 0.8.6 (#61) — API call logs page

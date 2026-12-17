@@ -627,7 +627,7 @@ const fr: TranslationDict = {
   'wiz.transformDataClearMappings': 'Effacer la sélection',
   'wiz.transformDataOutputWaiting': 'Le résultat apparaît dès qu’un mapping est ajouté.',
   'wiz.transformDataAdvancedSample': 'Avancé · modifier l’échantillon JSON',
-  'wiz.errorCollectApiConfig': 'L’étape « {0} » doit contenir au moins une action rapide API avec un alias unique.',
+  'wiz.errorCollectApiConfig': 'L’étape « {0} » doit avoir au moins une source, action rapide API ou CLI, chacune avec un alias unique ; une action rapide CLI doit lancer un binaire autorisé pour Exec.',
   'wiz.errorTransformDataConfig': 'L\'étape « {0} » doit définir une entrée et au moins un champ transformé.',
   'nav.apiLogs': 'Audit API',
   'nav.config': 'Réglages',

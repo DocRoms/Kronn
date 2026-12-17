@@ -628,7 +628,7 @@ const zh: TranslationDict = {
   "wiz.transformDataClearMappings": "清除选择",
   "wiz.transformDataOutputWaiting": "添加映射后将显示结果。",
   "wiz.transformDataAdvancedSample": "高级 · 编辑 JSON 样本",
-  "wiz.errorCollectApiConfig": "步骤“{0}”必须包含至少一个具有唯一别名的 API 快捷操作。",
+  "wiz.errorCollectApiConfig": "步骤“{0}”需要至少一个来源（API 或 CLI 快捷操作），每个来源都有唯一别名；CLI 快捷操作必须运行 Exec 允许的程序。",
   "wiz.errorTransformDataConfig": "步骤“{0}”必须定义输入和至少一个转换字段。",
   "nav.apiLogs": "API 审计",
   "nav.config": "设置",
