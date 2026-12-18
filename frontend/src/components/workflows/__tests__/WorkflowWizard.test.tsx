@@ -585,6 +585,17 @@ describe('WorkflowWizard — simple mode task (KT-2325)', () => {
     expect(css).toMatch(/\n\.wf-trigger-btn \{\s*flex: 1 1 7\.5rem;/);
   });
 
+  // KT-2328 — « ilimitado » read « ilimitadc » in a 90px field beside the spin buttons.
+  it('sizes the security limits to their longest placeholder in every locale', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    const width = /\n\.wf-limit-input \{\s*width: calc\((\d+)ch \+/.exec(css);
+    expect(width).not.toBeNull();
+    for (const [locale, dictionary] of Object.entries(dictionaries)) {
+      const placeholder = (dictionary as Record<string, string>)['wiz.securityUnlimited'];
+      expect(placeholder.length, locale).toBeLessThanOrEqual(Number(width![1]));
+    }
+  });
+
   it('lets the shadows take a row of their own on a narrow screen (KT-2325)', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
     expect(css).toMatch(/\n\.wf-wizard-agent-tier \{[^}]*\bflex-wrap: wrap;/);
@@ -1817,6 +1828,16 @@ describe('WorkflowWizard — config tab + cron', () => {
     expect(screen.getByLabelText('wiz.requireApproval')).not.toBeChecked();
     expect(screen.getByLabelText('wiz.maxFiles')).toHaveValue(null);
     expect(screen.getByLabelText('wiz.maxLines')).toHaveValue(null);
+  });
+
+  it('gives the security limits the width of their longest placeholder, not a fixed 90px (KT-2328)', () => {
+    toAdvanced();
+    for (let page = 0; page < 3; page += 1) fireEvent.click(screen.getByText('wiz.next'));
+    for (const label of ['wiz.maxFiles', 'wiz.maxLines']) {
+      const field = screen.getByLabelText(label);
+      expect(field).toHaveClass('wf-limit-input');
+      expect(field.style.width).toBe('');
+    }
   });
 
   it('adding a launch variable on the Config tab renders a variable row', () => {

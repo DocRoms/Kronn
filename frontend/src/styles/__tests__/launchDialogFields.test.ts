@@ -22,4 +22,11 @@ describe('launch dialog fields', () => {
     expect(selectorsOf('.orch-launch-dialog input::placeholder')).toContain('.orch-launch-dialog textarea::placeholder');
     expect(selectorsOf('.orch-launch-dialog input:disabled')).toContain('.orch-launch-dialog textarea:disabled');
   });
+
+  // KT-2328 — « Ollama » and its neighbours were in the body's 16px under a 10px legend.
+  it('sets the allowed agents in the size of the dialog\'s other choices', () => {
+    const fallback = /\n\.orch-launch-fallbacks label \{([^}]*)\}/.exec(PLAN_PANEL);
+    expect(fallback?.[1]).toContain('font-size: var(--kr-fs-xs)');
+    expect(PLAN_PANEL).toMatch(/\n\.orch-launch-fallbacks legend \{[^}]*font-size: var\(--kr-fs-xs\)/);
+  });
 });

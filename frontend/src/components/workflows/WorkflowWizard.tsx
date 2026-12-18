@@ -5406,8 +5406,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 <label className="wf-label">{t('wiz.maxFiles')}</label>
                 <input
                   type="number" min={0}
-                  className="wf-input"
-                  style={{ width: 90 }}
+                  className="wf-input wf-limit-input"
                   value={safety.max_files ?? ''}
                   onChange={e => setSafety({ ...safety, max_files: e.target.value ? parseInt(e.target.value) : null })}
                   placeholder={t('wiz.securityUnlimited')}
@@ -5418,8 +5417,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 <label className="wf-label">{t('wiz.maxLines')}</label>
                 <input
                   type="number" min={0}
-                  className="wf-input"
-                  style={{ width: 90 }}
+                  className="wf-input wf-limit-input"
                   value={safety.max_lines ?? ''}
                   onChange={e => setSafety({ ...safety, max_lines: e.target.value ? parseInt(e.target.value) : null })}
                   placeholder={t('wiz.securityUnlimited')}

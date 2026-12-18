@@ -1771,6 +1771,12 @@
   box-sizing: border-box;
 }
 
+/* KT-2328 — a limit field fits its longest placeholder (« ilimitado », 9
+   letters) beside the spin buttons the field keeps room for. */
+.wf-limit-input {
+  width: calc(9ch + 2 * var(--kr-sp-6) + 24px);
+}
+
 /* Required-but-empty input — discreet amber border so the user
    notices the field needs filling, without screaming red on a
    neutral first-render state. */

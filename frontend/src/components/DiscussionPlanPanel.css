@@ -945,6 +945,8 @@
 .orch-launch-fallbacks legend { color: var(--kr-text-muted); font-size: var(--kr-fs-xs); }
 .orch-launch-fallbacks label,
 .orch-launch-auto { display: flex; align-items: center; gap: 5px; }
+/* KT-2328 — an allowed agent reads like the dialog's other choices, not in the body's size. */
+.orch-launch-fallbacks label { color: var(--kr-text-secondary); font-size: var(--kr-fs-xs); }
 
 @media (max-width: 680px) {
   .orch-launch-backdrop { align-items: end; padding: 0; }

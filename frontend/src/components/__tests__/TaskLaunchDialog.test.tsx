@@ -371,6 +371,15 @@ describe('TaskLaunchDialog', () => {
     }));
   });
 
+  // KT-2328 — the allowed agents showed their internal id (« GeminiCli »), not their name.
+  it('names each allowed agent the way the rest of the interface does', async () => {
+    const gemini = workerRow({ kind: 'agent', agent_type: 'GeminiCli' });
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, gemini] });
+    renderDialog();
+    expect(await screen.findByRole('checkbox', { name: 'Gemini CLI' })).toBeInTheDocument();
+    expect(screen.queryByText('GeminiCli')).toBeNull();
+  });
+
   // KT-1345 — the review-round limit starts from Settings > Workers.
   it('pre-fills the review rounds from Settings > Workers and still lets the run override it', async () => {
     mocks.workers.mockResolvedValue({ default_max_review_rounds: 9, review_rounds_unlimited: false });

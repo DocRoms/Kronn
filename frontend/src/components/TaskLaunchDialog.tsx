@@ -18,6 +18,7 @@ import { ModelCatalogPicker } from './ModelCatalogPicker';
 import { AlertTriangle } from 'lucide-react';
 import { isFullSuiteValidation } from '../lib/fullSuiteValidation';
 import { profileText } from '../lib/builtinInstructions';
+import { AGENT_LABELS } from '../lib/constants';
 import {
   DEFAULT_REVIEW_ROUNDS,
   MAX_REVIEW_ROUNDS,
@@ -477,7 +478,7 @@ function TaskLaunchDialogContent({
                     ? Array.from(new Set([...previous, value]))
                     : previous.filter(other => other !== value))}
                 />
-                {value}
+                {AGENT_LABELS[value] ?? value}
               </label>
             ))}
           </fieldset>
