@@ -179,6 +179,7 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   // KT-2329 — an export asked to keep what it does not offer, or a notify URL that changed since.
   export_keep_unknown: [{ key: 'refusal.exportKeepUnknown', params: [] }],
   export_keep_changed: [{ key: 'refusal.exportKeepChanged', params: [] }],
+  export_keep_forbidden: [{ key: 'refusal.exportKeepForbidden', params: [] }],
 };
 
 /** Whether the interface words this refusal itself (its code is in the table). */

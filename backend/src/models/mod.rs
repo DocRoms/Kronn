@@ -356,6 +356,9 @@ pub enum ApiErrorCode {
     /// KT-2329 — a Notify URL to keep changed since the export offered it
     /// (steps reordered or edited meanwhile).
     ExportKeepChanged,
+    /// KT-2329 — a bridge caller asked an export to keep a Notify URL: only
+    /// the user chooses that, in the export dialog (→ 403).
+    ExportKeepForbidden,
 }
 
 impl ApiErrorCode {
@@ -446,6 +449,7 @@ impl ApiErrorCode {
             ApiErrorCode::QuickExecBlockAlreadyLifted => "quick_exec_block_already_lifted",
             ApiErrorCode::ExportKeepUnknown => "export_keep_unknown",
             ApiErrorCode::ExportKeepChanged => "export_keep_changed",
+            ApiErrorCode::ExportKeepForbidden => "export_keep_forbidden",
         }
     }
 }

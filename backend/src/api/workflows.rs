@@ -5310,7 +5310,8 @@ pub fn keep_forbidden() -> axum::response::Response {
     use axum::response::IntoResponse;
     (
         axum::http::StatusCode::FORBIDDEN,
-        axum::Json(ApiResponse::<()>::err(
+        axum::Json(ApiResponse::<()>::err_coded(
+            crate::models::ApiErrorCode::ExportKeepForbidden,
             "Only the user can keep a notify URL in an export",
         )),
     )
@@ -16766,6 +16767,18 @@ mod tests {
             err.contains("fanout") && err.contains("relative to the worktree"),
             "{err}"
         );
+    }
+
+    /// KT-2329 — the bridge's keep refusal is coded, so the interface words it.
+    #[tokio::test]
+    async fn a_bridge_keep_refusal_is_coded() {
+        let response = keep_forbidden();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error_code"], "export_keep_forbidden", "{body}");
     }
 
     #[test]
