@@ -41,12 +41,12 @@ fn disposition(kind: &str, filename: &str) -> String {
 }
 
 /// `filename` as the name of one file in the download folder: a path
-/// separator becomes `-`, a control character goes, a run of dots is one dot
-/// (`..` names the parent), and leading or trailing dots and spaces go (a
-/// hidden file). Nothing left: `export`.
+/// separator becomes `-`, a control or [`hiding`] character goes, a run of
+/// dots is one dot (`..` names the parent), and leading or trailing dots and
+/// spaces go (a hidden file). Nothing left: `export`.
 fn plain_name(filename: &str) -> String {
     let mut name = String::with_capacity(filename.len());
-    for c in filename.chars().filter(|c| !c.is_control()) {
+    for c in filename.chars().filter(|&c| !c.is_control() && !hiding(c)) {
         let c = if matches!(c, '/' | '\\') { '-' } else { c };
         if !(c == '.' && name.ends_with('.')) {
             name.push(c);
@@ -58,6 +58,23 @@ fn plain_name(filename: &str) -> String {
     } else {
         name.to_owned()
     }
+}
+
+/// A bidi control or an invisible character: either can show a name other
+/// than the one saved (« invoice\u{202E}gnp.exe » reads « invoiceexe.png »).
+/// ZWNJ and ZWJ stay: scripts and emoji need them.
+fn hiding(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
 }
 
 #[cfg(test)]
@@ -101,6 +118,32 @@ mod tests {
             inline("../Prévenir \"a\"\r\n.png"),
             "inline; filename=\"-Pr-venir--a-.png\"; filename*=UTF-8''-Pr%C3%A9venir%20%22a%22.png"
         );
+    }
+
+    #[test]
+    fn a_name_loses_the_characters_that_disguise_it_and_keeps_joiners() {
+        assert_eq!(
+            inline("invoice\u{202E}gnp.exe"),
+            "inline; filename=\"invoicegnp.exe\"; filename*=UTF-8''invoicegnp.exe"
+        );
+        for c in [
+            '\u{061C}', '\u{200B}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}',
+            '\u{202D}', '\u{202E}', '\u{2060}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+            '\u{FEFF}',
+        ] {
+            let value = attachment(&format!("a{c}.{c}.b{c}.json"));
+            let encoded = value.split("filename*=UTF-8''").nth(1).unwrap();
+            assert_eq!(percent_decoded(encoded), "a.b.json", "U+{:04X}", c as u32);
+        }
+        for joiner in ['\u{200C}', '\u{200D}'] {
+            let name = format!("👩{joiner}💻.json");
+            let encoded = attachment(&name)
+                .split("filename*=UTF-8''")
+                .nth(1)
+                .unwrap()
+                .to_owned();
+            assert_eq!(percent_decoded(&encoded), name);
+        }
     }
 
     #[test]

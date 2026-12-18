@@ -112,6 +112,18 @@ describe('plainFilename', () => {
     expect(plainFilename('...', 'export')).toBe('export');
   });
 
+  it('drops the characters that disguise a name, and keeps joiners', () => {
+    expect(plainFilename('invoice\u202Egnp.exe', 'export')).toBe('invoicegnp.exe');
+    expect(dispositionFilename("inline; filename*=UTF-8''invoice%E2%80%AEgnp.exe", 'export')).toBe('invoicegnp.exe');
+    for (const c of ['\u061C', '\u200B', '\u200E', '\u200F', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E',
+      '\u2060', '\u2066', '\u2067', '\u2068', '\u2069', '\uFEFF']) {
+      expect(plainFilename(`a${c}.${c}.b${c}.json`, 'export'), `U+${c.codePointAt(0)!.toString(16)}`).toBe('a.b.json');
+    }
+    for (const joiner of ['\u200C', '\u200D']) {
+      expect(plainFilename(`👩${joiner}💻.json`, 'export')).toBe(`👩${joiner}💻.json`);
+    }
+  });
+
   it('reads its fallback the same way', () => {
     expect(plainFilename('..', '../evil.json')).toBe('-evil.json');
     expect(dispositionFilename('attachment; filename=".."', '../.ssh/config')).toBe('-.ssh-config');

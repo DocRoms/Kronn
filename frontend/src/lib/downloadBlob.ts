@@ -37,16 +37,18 @@ export function dispositionFilename(disposition: string | null | undefined, fall
 }
 
 /** KT-2329 — `name` as one file of the download folder, as the server writes it
- *  (api/attachment.rs): a separator becomes `-`, a control character goes, a
- *  run of dots is one dot (`..` names the parent), leading or trailing dots
- *  and spaces go (a hidden file). Nothing left: `fallback`, read the same way. */
+ *  (api/attachment.rs): a separator becomes `-`, a control character goes, and
+ *  so does a bidi control or an invisible one, which can disguise the name
+ *  (ZWNJ and ZWJ stay); a run of dots is one dot (`..` names the parent),
+ *  leading or trailing dots and spaces go (a hidden file). Nothing left:
+ *  `fallback`, read the same way. */
 export function plainFilename(name: string, fallback: string): string {
   return plainName(name) || plainName(fallback) || 'download';
 }
 
 function plainName(name: string): string {
   return name
-    .replace(/\p{Cc}/gu, '')
+    .replace(/[\p{Cc}\u061C\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/gu, '')
     .replace(/[/\\]/g, '-')
     .replace(/\.{2,}/g, '.')
     .replace(/^[\s.]+|[\s.]+$/g, '');
