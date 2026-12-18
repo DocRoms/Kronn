@@ -293,11 +293,16 @@ folder of its own under `$TMPDIR`) no longer starts Codex below Accès complet; 
 inside `/tmp` or right inside `$TMPDIR` still does
 (`a_repository_opened_right_inside_a_temp_root_still_launches`,
 `a_shell_never_moves_a_repository_opened_right_inside_a_temp_root`,
-`a_folder_of_another_user_closed_to_this_one_is_never_renamed`). A project merely
-registered two or more folders inside a temp root refuses every confined Codex launch of
-the instance until it is moved or removed from Kronn, and so does, on Linux, a data
-directory there. A demo or a recette made there needs a folder right inside a temp root,
-one outside them, or Accès complet. A registered project nested in the work directory or in
+`a_folder_of_another_user_closed_to_this_one_is_never_renamed`). A lane does not: once its
+main checkout lies inside a temp root, even right inside `/tmp`, the lane is refused
+wherever it lies itself, since the Git directory it shares (`/tmp/main/.git`) is two
+folders in. A project merely registered two or more folders inside a temp root refuses
+every confined Codex launch of the instance until it is moved or removed from Kronn. On
+Linux, Kronn's data directory, its backups or a credential store two or more folders
+inside any writable root, not only a temp one, refuses every confined Codex launch there:
+a project opened at the home folder holds `~/.local/share/kronn` and `~/.config/gh`. A
+demo or a recette made in a temp root needs a folder right inside it, one outside the temp
+roots, or Accès complet. A registered project nested in the work directory or in
 an opened project is walked with it, never closed: a monorepo is unaffected.
 
 `bwrap` binds every folder once, shallow first, since a bind replaces what was mounted below
