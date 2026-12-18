@@ -4786,7 +4786,8 @@ pub(super) async fn make_agent_stream_inner(
                     codex_confined,
                     reach,
                 );
-                // KT-2451 — a restricted Claude Code edits no project: its block says so.
+                // KT-2451 — a restricted Claude Code opens no granted checkout: the
+                // launch keeps the Restricted rules and its block says so.
                 if agent_type == crate::models::AgentType::ClaudeCode
                     && own_confinement == Some(crate::core::access::Confinement::Restricted)
                 {

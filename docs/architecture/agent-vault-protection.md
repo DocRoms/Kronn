@@ -655,11 +655,12 @@ In plain words: one level decides how an agent is held in, whoever starts it.
   never does.
 - **No system sandbox.** A Claude Code room turn on a host without one (Restricted) still
   passes the CLI's own rules: the project's settings are not loaded, and the own repository's
-  secrets, hooks, hook managers and agent settings are denied to its file tools. Codex in a
-  container with a read policy (a room that opened projects for reading) is Restricted too,
-  never unconfined. At Accès complet a project the room opened for reading stays read (the
-  other registered projects are written); an own repository whose hooks path is its root stays
-  read.
+  secrets, hooks, hook managers and agent settings are denied to its file tools. It opens no
+  checkout of the room's granted projects: they stay reachable through Kronn's tools, as the
+  room's scope allows. Codex in a container with a read policy (a room that opened projects
+  for reading) is Restricted too, never unconfined. At Accès complet a project the room opened
+  for reading stays read (the other registered projects are written); an own repository whose
+  hooks path is its root stays read.
 - **Lowering.** A running Claude Code or Codex process cannot be narrowed in flight. When a
   human lowers the level of a room, or of the instance, every running turn it tightens is
   stopped (its dispatched reply and a stream started without one) and the room says that the next

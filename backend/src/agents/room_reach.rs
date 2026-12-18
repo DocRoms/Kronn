@@ -516,13 +516,15 @@ impl PlannedProject {
 }
 
 impl RoomReachPlan {
-    /// KT-2451 — the block of a Claude Code launch the access decision restricts
-    /// (no system sandbox on the host): it edits no project, whatever the grant.
-    /// Only the words change: what the launch opens is decided elsewhere.
+    /// KT-2451 — the plan of a Claude Code launch the access decision restricts
+    /// (no system sandbox on the host): no granted checkout is opened, so the
+    /// launch keeps the Restricted rules, and its block says so for every grant.
     pub fn without_host_sandbox(mut self) -> Self {
         self.no_sandbox = true;
         for entry in &mut self.granted {
             entry.edit = EditAccess::Blocked(EditBlock::NoSandbox);
+            entry.files = Files::Closed;
+            entry.checkout = None;
         }
         self
     }
@@ -885,6 +887,11 @@ mod tests {
             .granted
             .iter()
             .all(|entry| entry.edit == EditAccess::Blocked(EditBlock::NoSandbox)));
+        // Nothing opened, and the access decision reads it so.
+        assert!(held.checkouts().is_empty());
+        assert!(held.access_projects(None, false)[1..]
+            .iter()
+            .all(|project| project.checkout == CheckoutState::NotOpenable));
     }
 
     #[test]
