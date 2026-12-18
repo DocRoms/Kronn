@@ -10798,7 +10798,7 @@ for line in sys.stdin:
             )?;
             // KT-2451 — OpenCode starts only at Accès complet.
             let full = crate::models::TrustLevel::Full;
-            crate::db::trust::set_level(conn, crate::models::TrustScope::Room, Some("mute"), full, "t")?;
+            crate::db::trust::set_level_for_tests(conn, crate::models::TrustScope::Room, Some("mute"), full, "t")?;
             let user = crate::models::DiscussionMessage {
                 id: "u1".into(),
                 role: MessageRole::User,

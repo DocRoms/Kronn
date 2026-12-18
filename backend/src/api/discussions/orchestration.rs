@@ -2120,7 +2120,7 @@ mod orchestrate_validation_tests {
             state
                 .db
                 .with_conn(move |conn| {
-                    crate::db::trust::set_level(
+                    crate::db::trust::set_level_for_tests(
                         conn,
                         crate::models::TrustScope::Room,
                         Some(&id),
@@ -2175,7 +2175,10 @@ mod orchestrate_validation_tests {
         state
             .db
             .with_conn(|conn| {
-                crate::db::trust::migrate_agent_switches(conn, &[("ClaudeCode".into(), false)])
+                crate::db::trust::migrate_agent_switches_for_tests(
+                    conn,
+                    &[("ClaudeCode".into(), false)],
+                )
             })
             .await
             .unwrap();
@@ -2219,7 +2222,7 @@ mod orchestrate_validation_tests {
             state
                 .db
                 .with_conn(move |conn| {
-                    crate::db::trust::set_level(
+                    crate::db::trust::set_level_for_tests(
                         conn,
                         crate::models::TrustScope::Room,
                         Some(&id),
@@ -2300,7 +2303,7 @@ mod orchestrate_validation_tests {
             state
                 .db
                 .with_conn(move |conn| {
-                    crate::db::trust::set_level(
+                    crate::db::trust::set_level_for_tests(
                         conn,
                         crate::models::TrustScope::Room,
                         Some(&id),

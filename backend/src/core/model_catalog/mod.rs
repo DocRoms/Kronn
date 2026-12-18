@@ -3511,7 +3511,7 @@ mod tests {
                 crate::db::projects::insert_project(conn, &bench_project)?;
                 crate::db::projects::insert_project(conn, &plain_project)?;
                 // KT-2451 — OpenCode runs in a project only at Accès complet.
-                crate::db::trust::set_level(
+                crate::db::trust::set_level_for_tests(
                     conn,
                     crate::models::TrustScope::Instance,
                     None,
