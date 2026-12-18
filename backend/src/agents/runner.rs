@@ -14763,7 +14763,7 @@ async fn run_claude_task_worker_auth_probe(
 ) -> std::io::Result<std::process::Output> {
     let (command, args, via_wsl) = resolved;
     claude_task_worker_platform_check(cfg!(windows), via_wsl)
-        .map_err(|message| std::io::Error::new(std::io::ErrorKind::Unsupported, message))?;
+        .map_err(|failure| std::io::Error::new(std::io::ErrorKind::Unsupported, failure.message))?;
     let (command, args, effective_work_dir) =
         platform_agent_invocation(command, args, via_wsl, work_dir);
     let mut probe = async_cmd(
@@ -14778,12 +14778,13 @@ async fn run_claude_task_worker_auth_probe(
         .await
 }
 
-pub fn claude_task_worker_platform_check(windows: bool, via_wsl: bool) -> Result<(), String> {
+/// Settled by the host's platform: a later try on it meets the same refusal.
+pub fn claude_task_worker_platform_check(windows: bool, via_wsl: bool) -> Result<(), StartFailure> {
     if windows && !via_wsl {
-        return Err(
-            "Claude task workers require a sandbox, which Claude does not support on native Windows. +             Use a worker on a supported isolated runtime; ordinary Claude discussions remain available."
-                .into(),
-        );
+        return Err(StartFailure::refused(
+            "Claude task workers require a sandbox, which Claude does not support on native Windows. \
+             Use a worker on a supported isolated runtime; ordinary Claude discussions remain available.",
+        ));
     }
     Ok(())
 }
@@ -16294,8 +16295,7 @@ pub fn try_spawn_granted(
         });
     if sandbox_required && (binary == "claude" || npx_package == Some("@anthropic-ai/claude-code"))
     {
-        claude_task_worker_platform_check(cfg!(windows), resolved_via_wsl)
-            .map_err(StartFailure::unavailable)?;
+        claude_task_worker_platform_check(cfg!(windows), resolved_via_wsl)?;
     }
 
     // Trust the workspace and its optional host alias in one inline table,
@@ -16592,9 +16592,10 @@ pub fn try_spawn_granted(
             "Claude task-worker invocation receipt: {}",
             receipt.compact()
         );
+        // Settled by the launch's inputs: npx carries the same arguments.
         receipt
             .validate_single_argument_limit()
-            .map_err(StartFailure::unavailable)?;
+            .map_err(StartFailure::refused)?;
     }
 
     let mut granted = launch.granted();

@@ -13500,10 +13500,78 @@ fn packaged_project_mcp_config_binds_the_desktop_instance() {
 fn claude_workers_report_unsupported_windows_sandbox_without_relaxing_policy() {
     let error = crate::agents::runner::claude_task_worker_platform_check(true, false)
         .expect_err("native Windows cannot satisfy the required sandbox");
-    assert!(error.contains("native Windows"));
-    assert!(error.contains("ordinary Claude discussions remain available"));
+    assert!(
+        error.message.contains("native Windows. Use a worker"),
+        "{error}"
+    );
+    assert!(error
+        .message
+        .contains("ordinary Claude discussions remain available"));
     assert!(crate::agents::runner::claude_task_worker_platform_check(true, true).is_ok());
     assert!(crate::agents::runner::claude_task_worker_platform_check(false, false).is_ok());
+}
+
+// KT-2451 — settled by the host: a refusal at its source, which the direct route
+// never retries through npx and the turn never defers to meet it again.
+#[test]
+fn a_claude_worker_on_native_windows_is_a_refusal_never_retried() {
+    let failure = crate::agents::runner::claude_task_worker_platform_check(true, false)
+        .expect_err("native Windows cannot satisfy the required sandbox");
+    assert_eq!(failure.kind, StartFailureKind::Refused, "{failure}");
+}
+
+// KT-2451 — an argument over the single-argument limit is settled by the launch's
+// inputs, which npx carries too: a refusal before anything spawns.
+#[cfg(unix)] // a stub `npx` made runnable with chmod mode bits
+#[test]
+fn an_oversized_claude_worker_argument_is_a_refusal_never_retried() {
+    crate::core::test_mode::in_own_process(
+        module_path!(),
+        "an_oversized_claude_worker_argument_is_a_refusal_never_retried",
+        || {
+            use std::os::unix::fs::PermissionsExt;
+            let (work, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            // Alone in its process: the host's own `npx` is never resolved, nor run.
+            let npx = bin.path().join("npx");
+            std::fs::write(&npx, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let path = [bin.path(), Path::new("/usr/bin"), Path::new("/bin")];
+            std::env::set_var("PATH", std::env::join_paths(path).unwrap());
+            let args = vec![
+                "--print".to_string(),
+                "--mcp-config".to_string(),
+                "x".repeat(MAX_SINGLE_ARG_BYTES + 1),
+            ];
+            let worker = worker_context();
+            let failure = crate::agents::runner::try_spawn_granted(
+                "npx",
+                Some("@anthropic-ai/claude-code"),
+                &args,
+                work.path(),
+                "ANTHROPIC_API_KEY",
+                None,
+                SpawnIo::Direct(None),
+                None,
+                Some(&worker),
+                None,
+                None,
+                None,
+                &[],
+                None,
+                crate::core::background_priority::Priority::Normal,
+                false,
+                &[],
+                None,
+                &Ok(Default::default()),
+            )
+            .expect_err("an oversized argument never starts");
+            assert_eq!(failure.kind, StartFailureKind::Refused, "{failure}");
+            assert!(
+                failure.message.contains("refused before spawn"),
+                "{failure}"
+            );
+        },
+    );
 }
 
 #[test]
