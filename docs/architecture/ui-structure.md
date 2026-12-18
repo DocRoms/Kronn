@@ -320,7 +320,7 @@ workers.
 [src: file: frontend/src/hooks/useTaskWorkers.ts:12#useTaskWorkers]
 [src: file: frontend/src/components/TaskWorkerRoute.tsx:11#TaskWorkerRoute]
 [src: file: frontend/src/components/DiscussionPlanPanel.tsx:452#reassignWorkers]
-[src: file: frontend/src/components/TaskLaunchDialog.tsx:260-269#require_launchable_target]
+[src: file: frontend/src/components/TaskLaunchDialog.tsx:272-281#require_launchable_target]
 
 For immediate launches the server checks the integration branch before it
 stores the campaign. A refused branch stays editable. Launch checks ownership

@@ -173,8 +173,8 @@ that project. Omit the id for the room's own repository. Copy an available
 A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
 [src: file: backend/src/api/orchestration.rs:22928-22958#target_aware_task_worker_catalogue_for_discussion]
-[src: file: backend/src/api/orchestration.rs:17954-17957#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:27112-27113#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:17957-17960#worker_static_refusal]
+[src: file: backend/src/api/orchestration.rs:27115-27116#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
