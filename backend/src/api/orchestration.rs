@@ -3678,12 +3678,43 @@ pub async fn wake_recovered_worker(db: &Database, exec_id: &str) -> Result<Strin
     .await
 }
 
+/// Why a review turn is proposed to an execution's principal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReviewWake {
+    /// A restart, or a released decision card: the room is told the review resumes.
+    Resume,
+    /// KT-2507 — a worker delivered: its review request is the room's notice.
+    Delivery,
+}
+
 pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<String> {
+    wake_principal_for_review(db, exec_id, ReviewWake::Resume).await
+}
+
+/// KT-2507 — a delivery whose review request is addressed to the room's own
+/// agent queues its review turn, under the rules of a resume: one per attempt,
+/// one waiting per room. A pinned CLI principal, a delegation step and a review
+/// a decision card holds keep their own wake.
+pub async fn wake_principal_after_delivery(db: &Database, exec_id: &str) -> Result<String> {
+    wake_principal_for_review(db, exec_id, ReviewWake::Delivery).await
+}
+
+async fn wake_principal_for_review(
+    db: &Database,
+    exec_id: &str,
+    wake: ReviewWake,
+) -> Result<String> {
     let id = exec_id.to_string();
     db.with_conn(move |conn| {
         let tx = conn.unchecked_transaction()?;
         let execution = crate::db::orchestration::get_task_execution(&tx, &id)?
             .context("execution vanished before principal wake")?;
+        // Reviewed or moved on since the delivery: nothing to propose.
+        if wake == ReviewWake::Delivery && execution.status != TaskExecutionStatus::AwaitingReview
+        {
+            tx.commit()?;
+            return Ok("no review is due".into());
+        }
         // A delegation step reviews on its own resume; an agent turn here would
         // be the paid orchestrator KT-909 removes, deciding in its place.
         if crate::workflows::delegate_subtasks_step::is_delegation_discussion(
@@ -3741,6 +3772,8 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
             tx.commit()?;
             return Ok("the card's answer wakes the agent that asked it".into());
         }
+        // One review turn per attempt, whichever wake queued it (KT-2507): the key
+        // keeps its first name, so a turn queued before an upgrade still counts.
         let dedupe = format!("orch-recovery-review:{}:{}", id, execution.attempt_no);
         // KT-2115 — the attempt's review turn already completed: never run again, nor
         // announced again.
@@ -3760,11 +3793,13 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
         // Any other busy room is no reason to skip: with several executions
         // awaiting review, each one needs its own notice and its own queued turn.
         let message_id = format!("orch-recovery-review:{}:{}", id, execution.attempt_no);
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
-            [&message_id],
-            |row| row.get(0),
-        )?;
+        // A delivery's own review request is already the notice.
+        let exists: bool = wake == ReviewWake::Delivery
+            || tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
+                [&message_id],
+                |row| row.get(0),
+            )?;
         if !exists {
             let message = orchestrator_message(
                 message_id,
@@ -11983,6 +12018,15 @@ pub async fn deliver_authorized_worker_manifest(
             .await;
         if let Err(error) = recorded {
             tracing::warn!("could not journal the delivery refusal: {error}");
+        }
+    }
+    // KT-2507 — the review request is posted: the principal that reviews is woken.
+    if let DeliverOutcome::Delivered { execution, .. } = &outcome {
+        match wake_principal_after_delivery(db, &execution.id).await {
+            Ok(woken) => tracing::debug!(execution_id = %execution.id, "{woken}"),
+            Err(error) => {
+                tracing::warn!(execution_id = %execution.id, %error, "no review turn was queued for the delivery");
+            }
         }
     }
     Ok(outcome)

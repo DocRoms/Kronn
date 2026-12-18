@@ -23262,7 +23262,8 @@ async fn worker_delivers_a_manifest_and_requests_review() {
         "obligation carries the targeted identity"
     );
 
-    // The review request is in the PARENT room, targeted at the native principal, ZERO dispatch.
+    // The review request is in the PARENT room, targeted at the native principal, and
+    // queues its review turn (KT-2507).
     let (p, e) = (parent_id.clone(), exec_id.clone());
     let (msg_targets, dispatches) = db
         .with_conn(move |conn| {
@@ -23274,8 +23275,12 @@ async fn worker_delivers_a_manifest_and_requests_review() {
             )?;
             assert_eq!(disc, p, "review request is posted in the parent room");
             let targets = crate::db::discussions::list_message_targets(conn, &mid)?;
-            let d: i64 =
-                conn.query_row("SELECT COUNT(*) FROM agent_dispatch_jobs", [], |r| r.get(0))?;
+            let d: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM agent_dispatch_jobs \
+                 WHERE discussion_id = ?1 AND trigger_message_id = ?2",
+                [&p, &mid],
+                |r| r.get(0),
+            )?;
             Ok((targets, d))
         })
         .await
@@ -23286,10 +23291,7 @@ async fn worker_delivers_a_manifest_and_requests_review() {
         MessageTargetKind::DiscussionAgent,
         "review request is addressed to the native principal"
     );
-    assert_eq!(
-        dispatches, 0,
-        "no native dispatch — immediate wake is KT-335"
-    );
+    assert_eq!(dispatches, 1, "one review turn for the native principal");
 
     // The obligation is interrogeable (DoD-3): the review is due for the principal room.
     let p = parent_id.clone();
@@ -23843,9 +23845,14 @@ async fn reassign_from_awaiting_review_starts_a_new_attempt_on_the_requested_wor
         "the reassigning CLI now receives the execution's notices"
     );
     assert_eq!(
-        count(&db, "SELECT COUNT(*) FROM agent_dispatch_jobs").await,
+        count(
+            &db,
+            "SELECT COUNT(*) FROM agent_dispatch_jobs \
+             WHERE dedupe_key NOT LIKE 'orch-recovery-review:%'"
+        )
+        .await,
         1,
-        "exactly one dispatch for the replacement worker"
+        "exactly one dispatch for the replacement worker, beside the delivery's review turn"
     );
 }
 
@@ -31595,8 +31602,11 @@ async fn request_changes_keeps_worktree_bumps_round_and_hands_findings_to_the_wo
                 |r| r.get(0),
             )?;
             let targets = crate::db::discussions::list_message_targets(conn, &fid)?;
-            let d: i64 =
-                conn.query_row("SELECT COUNT(*) FROM agent_dispatch_jobs", [], |r| r.get(0))?;
+            let d: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE trigger_message_id = ?1",
+                [&fid],
+                |r| r.get(0),
+            )?;
             Ok((disc, targets, d))
         })
         .await
@@ -35254,8 +35264,11 @@ async fn review_loop_reoffers_up_to_the_budget_then_escalates_past_it() {
                 |r| r.get(0),
             )?;
             let targets = crate::db::discussions::list_message_targets(conn, &mid)?;
-            let d: i64 =
-                conn.query_row("SELECT COUNT(*) FROM agent_dispatch_jobs", [], |r| r.get(0))?;
+            let d: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM agent_dispatch_jobs WHERE trigger_message_id = ?1",
+                [&mid],
+                |r| r.get(0),
+            )?;
             Ok((n, changes, kind, disc, targets, d))
         })
         .await
@@ -35282,7 +35295,7 @@ async fn review_loop_reoffers_up_to_the_budget_then_escalates_past_it() {
     assert_eq!(targets[0].kind, MessageTargetKind::DiscussionAgent);
     assert_eq!(
         dispatches, 0,
-        "no native dispatch — immediate wake is KT-335"
+        "the escalation asks a human: it queues no agent turn"
     );
 
     // A further decision is refused (Escalated is not AwaitingReview) — no duplicate (DoD-8).
@@ -38806,7 +38819,250 @@ async fn warm_skip_a_cold_lane_refuses_a_later_gate_that_needs_a_build() {
     assert!(replaced.changed);
 }
 
+// ── KT-2507 — a delivery wakes the room's own agent to review ───────────────
+
+/// `count` native workers launched from one room whose own agent is the
+/// principal, one task each, all `Working`.
+async fn native_workers_of_one_room(
+    db: &Database,
+    repo: &Path,
+    count: usize,
+) -> (String, Vec<TaskExecution>) {
+    let (first_ref, parent_id, project_id) = seed(db, repo).await;
+    let mut refs = vec![first_ref];
+    for n in 1..count {
+        let (pid, title) = (project_id.clone(), format!("Tâche {n}"));
+        refs.push(
+            db.with_conn(move |conn| Ok(create_todo_task(conn, &pid, &title).summary.reference))
+                .await
+                .unwrap(),
+        );
+    }
+    let mut executions = Vec::new();
+    for (n, task_reference) in refs.into_iter().enumerate() {
+        let execution = provision_single_task_execution(
+            db,
+            ProvisionInput {
+                task_reference,
+                parent_discussion_id: parent_id.clone(),
+                worker: native_worker(),
+                base_rev: Some("main".into()),
+                idempotency_key: Some(format!("kt2507-{n}")),
+            },
+        )
+        .await
+        .unwrap();
+        executions.push(execution);
+    }
+    (parent_id, executions)
+}
+
+/// The native worker of `execution` delivers from its own turn.
+async fn native_worker_delivers(db: &Database, execution: &TaskExecution) {
+    let child = execution.sub_discussion_id.clone().unwrap();
+    let dispatch_job_id = execution.dispatch_job_id.clone().unwrap();
+    let lookup = dispatch_job_id.clone();
+    let trigger = db
+        .with_conn(move |conn| {
+            Ok(crate::db::agent_dispatch::get(conn, &lookup)?
+                .context("the worker's dispatch")?
+                .trigger_message_id)
+        })
+        .await
+        .unwrap();
+    let manifest = projected_manifest_for_execution(db, &execution.id).await;
+    let outcome = deliver_native_worker_manifest(
+        db,
+        &execution.id,
+        NativeExecutionCaller {
+            discussion_id: &child,
+            agent_type: &AgentType::ClaudeCode,
+            source_message_id: Some(&trigger),
+            alias: "Claude Code",
+            actor_session_id: Some("kt2507-worker-turn"),
+        },
+        &dispatch_job_id,
+        &manifest,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(outcome, DeliverOutcome::Delivered { .. }),
+        "{outcome:?}"
+    );
+}
+
+fn review_request_id(execution: &TaskExecution) -> String {
+    format!(
+        "orch-review-request:{}:{}",
+        execution.id, execution.attempt_no
+    )
+}
+
+/// Every agent turn of `room`, queued, running or over.
+async fn room_dispatches(
+    db: &Database,
+    room: &str,
+) -> Vec<crate::db::agent_dispatch::AgentDispatchJob> {
+    let room = room.to_string();
+    db.with_conn(move |conn| {
+        let mut statement = conn.prepare(
+            "SELECT id FROM agent_dispatch_jobs WHERE discussion_id = ?1 ORDER BY rowid",
+        )?;
+        let ids = statement
+            .query_map([&room], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ids.iter()
+            .map(|id| crate::db::agent_dispatch::get(conn, id)?.context("a listed dispatch"))
+            .collect()
+    })
+    .await
+    .unwrap()
+}
+
+/// KT-2507 (DoD 1) — the room's own agent is the principal: a delivery queues
+/// exactly one review turn for it, started by the review request.
+#[tokio::test]
+async fn a_delivery_to_the_rooms_own_agent_queues_its_review_turn() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (parent, executions) = native_workers_of_one_room(&db, repo.path(), 1).await;
+    assert!(room_dispatches(&db, &parent).await.is_empty());
+
+    native_worker_delivers(&db, &executions[0]).await;
+
+    let request = review_request_id(&executions[0]);
+    let targets = message_targets(&db, &request).await;
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].kind, MessageTargetKind::DiscussionAgent);
+    let turns = room_dispatches(&db, &parent).await;
+    assert_eq!(turns.len(), 1, "exactly one review turn: {turns:?}");
+    assert_eq!(
+        turns[0].status,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+    assert_eq!(turns[0].agent_override, Some(AgentType::ClaudeCode));
+    assert_eq!(turns[0].trigger_message_id, request);
+}
+
+/// KT-2507 (DoD 2) — deliveries that land while the review turn waits fold into
+/// it; a delivery after that turn ran queues the next one.
+#[tokio::test]
+async fn deliveries_while_the_review_turn_waits_share_it_and_a_later_one_queues_another() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (parent, executions) = native_workers_of_one_room(&db, repo.path(), 5).await;
+    native_worker_delivers(&db, &executions[0]).await;
+    let first = room_dispatches(&db, &parent).await;
+    assert_eq!(first.len(), 1, "{first:?}");
+
+    for execution in &executions[1..4] {
+        native_worker_delivers(&db, execution).await;
+    }
+    let turns = room_dispatches(&db, &parent).await;
+    assert_eq!(turns.len(), 1, "three deliveries add no turn: {turns:?}");
+    assert_eq!(turns[0].id, first[0].id);
+    for execution in &executions[..4] {
+        assert!(
+            message_row(&db, &review_request_id(execution))
+                .await
+                .is_some(),
+            "each delivery posts its own request"
+        );
+    }
+
+    let ran = first[0].id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE agent_dispatch_jobs SET status = 'Completed' WHERE id = ?1",
+            [&ran],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    native_worker_delivers(&db, &executions[4]).await;
+
+    let turns = room_dispatches(&db, &parent).await;
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    let next = turns
+        .iter()
+        .find(|turn| turn.id != first[0].id)
+        .expect("a new review turn");
+    assert_eq!(
+        next.status,
+        crate::db::agent_dispatch::DispatchStatus::Pending
+    );
+    assert_eq!(next.trigger_message_id, review_request_id(&executions[4]));
+}
+
+/// KT-2507 (DoD 3) — a pinned CLI principal is woken through its own session:
+/// the request is aimed at it, and no native turn is queued.
+#[tokio::test]
+async fn a_delivery_to_a_pinned_cli_principal_queues_no_native_turn() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_task_ref, parent, _child, exec_id) = attached_cli_worker(&db, repo.path()).await;
+    seed_cli_session(&db, 102, &parent, "sess-b").await;
+    pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
+    assert_eq!(pinned_principal_session(&db, &exec_id).await, Some(102));
+
+    let manifest = clean_manifest_for_execution(&db, &exec_id).await;
+    let outcome = deliver_worker_manifest(&db, &exec_id, "ClaudeCode", "sess-a", &manifest)
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, DeliverOutcome::Delivered { .. }),
+        "{outcome:?}"
+    );
+
+    assert_eq!(
+        message_targets(&db, &format!("orch-review-request:{exec_id}:0")).await,
+        vec![MessageTarget::cli(AgentType::ClaudeCode, 102)]
+    );
+    assert!(
+        room_dispatches(&db, &parent).await.is_empty(),
+        "no native turn"
+    );
+}
+
+/// KT-2507 — a pending decision card about the task holds the review: the
+/// delivery queues no turn and records the hold its answer releases.
+#[tokio::test]
+async fn a_delivery_whose_review_a_pending_card_holds_queues_no_turn() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (parent, executions) = native_workers_of_one_room(&db, repo.path(), 1).await;
+    let task_ref = task_reference_of(&db, &executions[0].id).await;
+    pending_decision_card(&db, &parent, "kt2507-gate", Some(&task_ref)).await;
+
+    native_worker_delivers(&db, &executions[0]).await;
+
+    assert!(room_dispatches(&db, &parent).await.is_empty());
+    assert_eq!(review_wake_holds(&db, &executions[0].id).await.len(), 1);
+}
+
 // ── KT-2022 — the review wake after a restart ───────────────────────────────
+
+/// A delivery awaiting review with no review turn queued, as one made before a
+/// delivery woke the room's agent (KT-2507): a restart or a released card is the
+/// first to propose its review.
+async fn delivered_with_no_review_turn(
+    db: &Database,
+    repo: &Path,
+) -> (String, String, String, String, String) {
+    let delivered = delivered_awaiting_review(db, repo).await;
+    db.with_conn(|conn| {
+        conn.execute(
+            "DELETE FROM agent_dispatch_jobs WHERE dedupe_key LIKE 'orch-recovery-review:%'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    delivered
+}
 
 /// The id of the notice `wake_recovered_principal` posts for `exec_id`.
 async fn recovery_review_notice(db: &Database, exec_id: &str) -> String {
@@ -38934,7 +39190,8 @@ async fn review_wake_holds(db: &Database, exec_id: &str) -> Vec<serde_json::Valu
 async fn a_resumed_review_notifies_the_pinned_cli_principal_and_wakes_no_other_agent() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     assert_eq!(pinned_principal_session(&db, &exec_id).await, Some(102));
 
@@ -38969,7 +39226,8 @@ async fn a_resumed_review_notifies_the_pinned_cli_principal_and_wakes_no_other_a
 async fn a_resumed_review_starts_the_room_agent_when_no_cli_principal_is_pinned() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     assert_eq!(pinned_principal_session(&db, &exec_id).await, None);
 
     let outcome = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39003,7 +39261,8 @@ async fn a_resumed_review_starts_the_room_agent_when_no_cli_principal_is_pinned(
 async fn a_resumed_review_starts_the_room_agent_when_the_pinned_principal_left() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     assert_eq!(pinned_principal_session(&db, &exec_id).await, Some(102));
     db.with_conn(|conn| {
@@ -39040,7 +39299,8 @@ async fn a_resumed_review_starts_the_room_agent_when_the_pinned_principal_left()
 async fn a_busy_room_agent_does_not_swallow_the_pinned_cli_principals_review_notice() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let room = parent.clone();
     db.with_conn(move |conn| {
@@ -39113,7 +39373,8 @@ async fn make_room_busy(db: &Database, room: &str) {
 async fn a_busy_native_room_still_gets_the_review_notice_and_a_queued_turn() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     make_room_busy(&db, &parent).await;
     assert!(room_has_active_dispatch(&db, &parent).await);
 
@@ -39137,7 +39398,8 @@ async fn a_busy_native_room_still_gets_the_review_notice_and_a_queued_turn() {
 async fn a_room_with_a_queued_review_turn_gets_another_notice_and_no_second_turn() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let room = parent.clone();
     db.with_conn(move |conn| {
         crate::db::agent_dispatch::enqueue_for_latest_user(
@@ -39177,7 +39439,7 @@ async fn a_review_turn_that_already_ran_is_not_reported_as_re_dispatched() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
     let (_parent, _child, exec_id, _head, _path) =
-        delivered_awaiting_review(&db, repo.path()).await;
+        delivered_with_no_review_turn(&db, repo.path()).await;
     assert_eq!(
         wake_recovered_principal(&db, &exec_id).await.unwrap(),
         "principal review obligation re-dispatched"
@@ -39204,7 +39466,8 @@ async fn a_review_turn_that_already_ran_is_not_reported_as_re_dispatched() {
 async fn a_completed_review_turn_is_never_run_or_announced_again() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     wake_recovered_principal(&db, &exec_id).await.unwrap();
     {
         let parent = parent.clone();
@@ -39252,7 +39515,8 @@ async fn answering_a_card_while_the_native_room_is_busy_still_proposes_the_revie
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2115-gate", Some(&task_ref)).await;
     wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39272,7 +39536,8 @@ async fn a_held_review_is_released_when_its_card_disappears_with_its_message() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2115-gate", Some(&task_ref)).await;
     wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39343,7 +39608,8 @@ async fn a_cancel_that_cannot_be_recorded_does_not_signal_the_worker_process() {
 async fn a_review_waiting_on_a_pending_card_is_not_proposed_again() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
 
@@ -39376,7 +39642,7 @@ async fn an_answered_or_declined_card_no_longer_holds_the_review() {
         let repo = init_repo();
         let db = Database::open_in_memory().unwrap();
         let (parent, _child, exec_id, _head, _path) =
-            delivered_awaiting_review(&db, repo.path()).await;
+            delivered_with_no_review_turn(&db, repo.path()).await;
         let task_ref = task_reference_of(&db, &exec_id).await;
         pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
         let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39420,7 +39686,8 @@ async fn an_answered_or_declined_card_no_longer_holds_the_review() {
 async fn a_card_about_another_task_does_not_hold_the_review() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     let other = format!("{task_ref}0");
     pending_decision_card(&db, &parent, "kt2022-other-task", Some(&other)).await;
@@ -39634,7 +39901,8 @@ async fn answering_the_card_that_held_a_review_notifies_the_reviewing_principal(
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
@@ -39681,7 +39949,8 @@ async fn declining_the_card_that_held_a_review_starts_the_room_agents_review() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
     let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39717,7 +39986,8 @@ async fn closing_the_card_that_held_a_review_without_a_message_releases_it() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2122-gate", Some(&task_ref)).await;
     let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39750,7 +40020,8 @@ async fn a_review_held_by_two_cards_is_released_by_the_last_one() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate-a", Some(&task_ref)).await;
     pending_decision_card(&db, &parent, "kt2022-gate-b", Some(&task_ref)).await;
@@ -39787,7 +40058,8 @@ async fn a_cli_principal_that_asked_the_card_gets_one_notice_and_no_agent_turn()
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     agent_decision_card(&db, &parent, "kt2022-gate", &task_ref, Some(102)).await;
@@ -39819,7 +40091,8 @@ async fn a_room_agent_that_asked_the_card_is_woken_once_by_its_answer() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     agent_decision_card(&db, &parent, "kt2022-gate", &task_ref, None).await;
     let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39848,7 +40121,8 @@ async fn answering_a_card_of_a_review_that_was_never_held_proposes_nothing() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
     assert!(review_wake_holds(&db, &exec_id).await.is_empty());
@@ -39867,7 +40141,8 @@ async fn a_hold_from_before_the_last_transition_releases_nothing() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
     let held = wake_recovered_principal(&db, &exec_id).await.unwrap();
@@ -39905,7 +40180,8 @@ async fn a_hold_from_before_the_last_transition_releases_nothing() {
 async fn a_boot_retires_a_long_dead_cli_principal_before_proposing_the_review() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     assert_eq!(pinned_principal_session(&db, &exec_id).await, Some(102));
     db.with_conn(|conn| {
@@ -39952,7 +40228,8 @@ async fn a_boot_retires_a_long_dead_cli_principal_before_proposing_the_review() 
 async fn a_boot_proposes_the_review_of_a_delivery_whose_cli_worker_is_long_gone() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     let worker = exec_of(&db, &exec_id)
         .await
         .worker_cli_session_id
@@ -39995,7 +40272,8 @@ async fn a_boot_proposes_the_review_of_a_delivery_whose_cli_worker_is_long_gone(
 async fn a_boot_holds_the_review_of_a_cli_principal_waiting_on_its_card() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     agent_decision_card(&db, &parent, "kt2022-gate", &task_ref, Some(102)).await;
@@ -40030,7 +40308,8 @@ async fn a_review_held_by_a_boot_is_released_by_the_answer_to_its_card() {
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let state = recovery_test_state(&db);
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
     let task_ref = task_reference_of(&db, &exec_id).await;
     pending_decision_card(&db, &parent, "kt2022-gate", Some(&task_ref)).await;
@@ -40054,7 +40333,8 @@ async fn a_review_held_by_a_boot_is_released_by_the_answer_to_its_card() {
 async fn a_review_notice_to_a_pinned_cli_principal_is_posted_once() {
     let repo = init_repo();
     let db = Database::open_in_memory().unwrap();
-    let (parent, _child, exec_id, _head, _path) = delivered_awaiting_review(&db, repo.path()).await;
+    let (parent, _child, exec_id, _head, _path) =
+        delivered_with_no_review_turn(&db, repo.path()).await;
     pin_cli_principal(&db, &exec_id, "ClaudeCode", "sess-b").await;
 
     let first = wake_recovered_principal(&db, &exec_id).await.unwrap();

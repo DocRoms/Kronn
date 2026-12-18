@@ -5683,7 +5683,8 @@ pub struct DeliveryCheckpoint<'a> {
     pub review_request: &'a DiscussionMessage,
     /// The exact principal target the review request is addressed to (the parent's native
     /// agent). Posted with ZERO dispatch: a joined-CLI principal is woken via
-    /// `wait_for_peer` (KT-330); a sleeping native principal's immediate wake is KT-335.
+    /// `wait_for_peer` (KT-330); the API queues a native principal's review turn after
+    /// this commit (KT-2507).
     pub principal_target: &'a MessageTarget,
     /// The `review_requested` event payload — carries the TARGETED principal identity so
     /// the obligation is auditable and queryable, never merely deduced (DoD-3).
@@ -5785,8 +5786,8 @@ pub fn commit_delivery_checkpoint(
                 input.actor,
                 input.review_requested_changes.clone(),
             )?;
-            // (4) Principal-targeted review request in the PARENT room, ZERO dispatch (no
-            // phantom native turn; a joined-CLI principal is woken by wait_for_peer).
+            // (4) Principal-targeted review request in the PARENT room, ZERO dispatch here (a
+            // joined-CLI principal is woken by wait_for_peer, a native one by the API, KT-2507).
             //
             // KT-648 — a repeated delivery is short-circuited above, by the
             // `AwaitingReview` + existing-delivery arm: THAT is what makes this checkpoint
@@ -5866,9 +5867,9 @@ pub struct ReviewFindingsDelivery<'a> {
 /// The escalation solicitation posted to the PRINCIPAL in the parent room when the review
 /// budget is exhausted (KT-319 DoD-6): `review_rounds` reached `max_review_rounds`, so instead
 /// of re-offering another attempt the run pauses in `Escalated` and asks a human to decide.
-/// Posted with ZERO dispatch (a joined-CLI principal is woken by `wait_for_peer`; a sleeping
-/// native principal's immediate wake is KT-335). Deterministic id per `(exec, attempt)` so a
-/// resume never double-posts.
+/// Posted with ZERO dispatch: it asks a human, and the principal that requested the changes
+/// reads the outcome in its own turn (a joined CLI through `wait_for_peer`). Deterministic id
+/// per `(exec, attempt)` so a resume never double-posts.
 pub struct EscalationDelivery<'a> {
     pub parent_discussion_id: &'a str,
     pub message: &'a DiscussionMessage,
@@ -7873,7 +7874,8 @@ fn held_reviews(conn: &Connection, discussion_id: &str) -> Result<Vec<(String, O
 
 /// Every terminal child event leaves a bounded, deterministic obligation in the
 /// principal room. It carries a typed target but zero native dispatch: joined
-/// principals wake via `wait_for_peer`; KT-335 owns immediate native wakeups.
+/// principals wake via `wait_for_peer`; nothing waits on a native turn here, as a
+/// campaign launches its next task and parks on a failure by itself (KT-2507).
 fn notify_principal_of_terminal(
     conn: &Connection,
     exec_id: &str,

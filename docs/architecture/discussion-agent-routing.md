@@ -236,7 +236,14 @@ claimed. A `Running` turn is never reused, so the events of its window queue
 exactly one follow-up, and the rest fold into that one. Jobs under any other
 dedupe key (execution workers, resume completions, human turns, question
 answers) are neither absorbed nor absorbing. Server-authored orchestration
-events post with zero dispatch; they do not queue a turn.
+events post with zero dispatch; they do not queue a turn. One exception
+(KT-2507): when a worker delivers and the review request is addressed to the
+room's own agent, Kronn queues that agent's review turn. The rules are the ones
+of a review resumed after a restart. There is one turn per execution attempt,
+and one waiting turn per room, which reads every request posted before it
+starts. A delivery after that turn has started queues the next one. A pinned
+CLI principal is woken through its session, a delegation step reviews on its
+own resume, and a review held by a decision card waits for the card.
 [src: file: backend/src/db/agent_dispatch.rs:390-457#enqueue_coalescing_peer_wake]
 [src: file: backend/src/db/discussions.rs:1919-1997#insert_message_with_targets_and_dispatches_within_tx]
 
