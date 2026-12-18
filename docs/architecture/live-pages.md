@@ -197,9 +197,16 @@ argument, `user:password@` in a URL) is replaced by a marker and listed in
 `redacted_fields`, never its value; the import preview shows that list. `{{…}}`
 references are kept. A Notify step's URL and a Gate's notify URL are always
 replaced: a URL can be the credential itself. The export dialog lets the user
-keep a Notify URL, one `<workflow id>.steps.<index>.notify_config.url` entry
-(`on_failure` for a rollback step) of the `keep` query each; the server refuses any other entry, a bridge caller
-cannot keep one, and a kept URL the free-text readers mask stays masked.
+keep a Notify URL. The file offers each one by an entry (`redacted_fields[].keep`):
+its place, `<workflow id>.steps.<index>.notify_config.url` (`on_failure` for a
+rollback step), then `#` and a tag that binds it to the URL the export read,
+keyed by a secret drawn once per process. Each entry of the `keep` query is
+that entry, then `#` and the SHA-256 of the URL the dialog showed: the server
+writes the URL only when it is both the one offered and the one shown. A
+bridge caller gets 403 for any `keep`; an entry that names nothing gets 400
+`export_keep_unknown`, and one whose URL changed or differs from the one shown
+409 `export_keep_changed` (a restart changes the key: 409 too). Nothing is
+kept then. A kept URL the free-text readers mask stays masked.
 [src: file: backend/src/core/export_secrets.rs:27-28#REDACTED]
 Every string of those definitions is read: each is exported as JSON and walked
 with a rule table that says how a field is read (header map, argv, shell line,
