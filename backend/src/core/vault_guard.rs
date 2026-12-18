@@ -513,16 +513,33 @@ fn git_dirs_of(dir: &Path) -> Vec<PathBuf> {
     let mut found = vec![top.join(".git")];
     let git_dir = match std::fs::read_to_string(&found[0]) {
         Ok(pointer) => match pointer.trim().strip_prefix("gitdir:") {
-            Some(target) => top.join(target.trim()),
+            Some(target) => joined_as_resolved(&top, target.trim()),
             None => return found,
         },
         Err(_) => found[0].clone(),
     };
     if let Ok(common) = std::fs::read_to_string(git_dir.join("commondir")) {
-        found.push(git_dir.join(common.trim()));
+        found.push(joined_as_resolved(&git_dir, common.trim()));
     }
     found.push(git_dir);
     found
+}
+
+/// `base` joined with `rest`, each `..` leaving the folder resolved so far as the
+/// kernel does; other names stay as spelled, so a link among them is still met.
+fn joined_as_resolved(base: &Path, rest: &str) -> PathBuf {
+    let mut at = base.to_path_buf();
+    for part in Path::new(rest).components() {
+        match part {
+            std::path::Component::ParentDir => {
+                at = real_path(&at);
+                at.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => at.push(other),
+        }
+    }
+    at
 }
 
 /// The refusal of [`nested_protected_refusal`], `root` named without a trailing slash.
