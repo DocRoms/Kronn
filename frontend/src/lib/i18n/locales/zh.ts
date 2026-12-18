@@ -7437,6 +7437,7 @@ const zh: TranslationDict = {
   "exp.keepUrls.dialogTitleKept.other": "文件中有 {0} 个通知 URL 按原样保留",
   "exp.keepUrls.title": "通知 URL",
   "exp.keepUrls.why": "默认屏蔽：URL 本身就可能是密钥。勾选的 URL 会按原样写入，任何拿到文件的人都能使用它。",
+  "exp.keepUrls.nothingLeft": "已没有可选择的通知 URL：可以直接下载该文件。",
   "exp.keepUrls.step": "步骤「{0}」",
   "exp.keepUrls.rollbackStep": "回滚/补偿步骤「{0}」",
   "exp.keepUrls.keep": "保留在导出中",

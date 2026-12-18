@@ -7533,6 +7533,7 @@ KRONN:APPLY; eso sobreescribiría el valor real con un placeholder
   'exp.keepUrls.dialogTitleKept.other': '{0} URL de notificación se mantienen tal cual en el archivo',
   'exp.keepUrls.title': 'URL de notificación',
   'exp.keepUrls.why': 'Ocultas por defecto: una URL puede ser la clave en sí misma. Una URL marcada se escribe tal cual, y cualquiera que reciba el archivo puede usarla.',
+  'exp.keepUrls.nothingLeft': 'Ya no queda ninguna URL de notificación que elegir: el archivo se puede descargar tal cual.',
   'exp.keepUrls.step': 'Paso «{0}»',
   'exp.keepUrls.rollbackStep': 'Paso de rollback / compensación «{0}»',
   'exp.keepUrls.keep': 'Mantener en la exportación',

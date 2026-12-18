@@ -376,6 +376,20 @@ describe('ExportCitedDialog — notify URLs (KT-2329)', () => {
     expect(screen.getByTestId('export-cited-notice')).toHaveTextContent(/^changed$/);
   });
 
+  // The Notify steps were removed while the dialog was open: its body says so, never empty.
+  it('says there is nothing left to choose once a rebuild finds no URL and cites nothing', () => {
+    mockWorkflowsApi.get.mockReset();
+    render(<ExportCitedDialog cited={[]} excluded={[]} onChange={vi.fn()} onDownload={vi.fn()} onCancel={vi.fn()}
+      urls={[]} kept={[]} alsoMasked={0} onKeep={vi.fn()} />);
+    expect(screen.getByTestId('export-cited-nothing')).toHaveTextContent('exp.keepUrls.nothingLeft');
+    expect(screen.getByTestId('export-cited-download')).toBeEnabled();
+  });
+
+  it('keeps the list alone while a row is left to choose', () => {
+    show([]);
+    expect(screen.queryByTestId('export-cited-nothing')).toBeNull();
+  });
+
   // A rebuild after a 409 sends the same entry for a URL that changed: the
   // row waits for the new value, never offering the old one to tick.
   it('never offers a value read for an earlier file once the file is rebuilt', async () => {

@@ -7533,6 +7533,7 @@ suggestion; that would overwrite the real value with a placeholder
   'exp.keepUrls.dialogTitleKept.other': '{0} notification URLs are kept as typed in the file',
   'exp.keepUrls.title': 'Notification URLs',
   'exp.keepUrls.why': 'Masked by default: a URL can itself be the key. A ticked URL is written as typed, and anyone who gets the file can use it.',
+  'exp.keepUrls.nothingLeft': 'No notification URL is left to choose: the file can be downloaded as it is.',
   'exp.keepUrls.step': 'Step “{0}”',
   'exp.keepUrls.rollbackStep': 'Rollback / compensation step “{0}”',
   'exp.keepUrls.keep': 'Keep in the export',

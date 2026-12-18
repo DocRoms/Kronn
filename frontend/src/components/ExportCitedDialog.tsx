@@ -97,6 +97,10 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
       {onKeep && choices.length > 0 && (
         <ExportNotifyUrls urls={choices} kept={kept} onKeep={onKeep} busy={busy} titled={cited.length > 0} />
       )}
+      {/* A rebuild can leave nothing to choose (the Notify steps were removed meanwhile): say so. */}
+      {cited.length === 0 && choices.length === 0 && (
+        <p className="export-cited-intro" data-testid="export-cited-nothing">{t('exp.keepUrls.nothingLeft')}</p>
+      )}
       {available.length > 0 && <>
         <p className="export-cited-intro" data-testid="export-cited-why">{t('exp.cited.why')}</p>
         <ul className="export-cited-list" aria-busy={busy || undefined}>
