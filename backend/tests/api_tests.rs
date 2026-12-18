@@ -10970,10 +10970,11 @@ async fn context_file_content_sanitizes_filename_in_content_disposition() {
         "no CR/LF in disposition: {cd:?}"
     );
     assert!(!cd.contains("X-Injected: 1\r"), "no header injection");
-    // The sanitized name keeps the readable text, drops the quote + control chars.
-    assert!(
-        cd.contains("evil.pngX-Injected: 1"),
-        "sanitized name: {cd:?}"
+    // The name an export gets: the control characters go, the quote cannot
+    // close the parameter, and the readable text travels percent-encoded.
+    assert_eq!(
+        cd,
+        "inline; filename=\"evil-.pngX-Injected--1\"; filename*=UTF-8''evil%22.pngX-Injected%3A%201"
     );
 }
 

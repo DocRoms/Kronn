@@ -23,15 +23,13 @@ export function sha256Hex(input: string): string {
   function gamma1(x: number) { return rotr(x, 17) ^ rotr(x, 19) ^ (x >>> 10); }
 
   const bytes = new TextEncoder().encode(input);
-  const bitLen = bytes.length * 8;
 
   // Padding
   const padLen = ((bytes.length + 8 >> 6) + 1) << 6;
   const padded = new Uint8Array(padLen);
   padded.set(bytes);
   padded[bytes.length] = 0x80;
-  const view = new DataView(padded.buffer);
-  view.setUint32(padLen - 4, bitLen, false);
+  padded.set(bitLength(bytes.length), padLen - 8);
 
   let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
   let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
@@ -58,4 +56,15 @@ export function sha256Hex(input: string): string {
 
   const hex = (n: number) => (n >>> 0).toString(16).padStart(8, '0');
   return hex(h0) + hex(h1) + hex(h2) + hex(h3) + hex(h4) + hex(h5) + hex(h6) + hex(h7);
+}
+
+/** The last 8 bytes of the padding: the length of `byteLength` bytes in bits,
+ *  big-endian, both 32-bit halves. */
+export function bitLength(byteLength: number): Uint8Array {
+  const bits = byteLength * 8;
+  const out = new Uint8Array(8);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, Math.floor(bits / 2 ** 32), false);
+  view.setUint32(4, bits >>> 0, false);
+  return out;
 }

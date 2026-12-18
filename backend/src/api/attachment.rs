@@ -41,12 +41,22 @@ fn disposition(kind: &str, filename: &str) -> String {
 }
 
 /// `filename` as the name of one file in the download folder: a path
-/// separator becomes `-`, a control or [`hiding`] character goes, a run of
-/// dots is one dot (`..` names the parent), and leading or trailing dots and
-/// spaces go (a hidden file). Nothing left: `export`.
+/// separator becomes `-`, a control or [`formatting`] character goes but for a
+/// [`joiner`] between two characters it can join, a run of dots is one dot
+/// (`..` names the parent), and leading or trailing dots and spaces go (a
+/// hidden file). Nothing left: `export`.
 fn plain_name(filename: &str) -> String {
+    let shown: Vec<char> = filename
+        .chars()
+        .filter(|&c| !c.is_control() && (joiner(c) || !formatting(c)))
+        .collect();
+    let joins = |at: Option<usize>| at.and_then(|at| shown.get(at)).is_some_and(|&c| joined(c));
     let mut name = String::with_capacity(filename.len());
-    for c in filename.chars().filter(|&c| !c.is_control() && !hiding(c)) {
+    for (at, &c) in shown.iter().enumerate() {
+        let joining = joins(at.checked_sub(1)) && joins(Some(at + 1));
+        if joiner(c) && !joining {
+            continue;
+        }
         let c = if matches!(c, '/' | '\\') { '-' } else { c };
         if !(c == '.' && name.ends_with('.')) {
             name.push(c);
@@ -60,26 +70,51 @@ fn plain_name(filename: &str) -> String {
     }
 }
 
-/// A bidi control or an invisible character: either can show a name other
-/// than the one saved (« invoice\u{202E}gnp.exe » reads « invoiceexe.png »).
-/// ZWNJ and ZWJ stay: scripts and emoji need them.
-fn hiding(c: char) -> bool {
+/// A format character (General_Category=Cf, Unicode 16): invisible, it can
+/// show a name other than the one saved (« invoice\u{202E}gnp.exe » reads
+/// « invoiceexe.png »). The interface drops `\p{Cf}` (downloadBlob.ts).
+fn formatting(c: char) -> bool {
     matches!(
         c,
-        '\u{061C}'
-            | '\u{200B}'
-            | '\u{200E}'
-            | '\u{200F}'
+        '\u{00AD}'
+            | '\u{0600}'..='\u{0605}'
+            | '\u{061C}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08E2}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'
-            | '\u{2066}'..='\u{2069}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
             | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
     )
+}
+
+/// ZWNJ or ZWJ: scripts and emoji need them, so each stays where it joins two
+/// characters ([`joined`]), never alone or beside a dot.
+fn joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// A character a joiner joins: an ASCII letter or digit, or any other
+/// character beyond ASCII that is not a space (a letter, a mark, an emoji).
+fn joined(c: char) -> bool {
+    c.is_ascii_alphanumeric() || !(c.is_ascii() || c.is_whitespace() || joiner(c))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{attachment, inline};
+    use super::{attachment, inline, plain_name};
 
     #[test]
     fn an_accented_name_travels_in_ascii_and_reads_back_whole() {
@@ -143,6 +178,37 @@ mod tests {
                 .unwrap()
                 .to_owned();
             assert_eq!(percent_decoded(&encoded), name);
+        }
+    }
+
+    #[test]
+    fn a_name_loses_every_format_character_and_keeps_a_joiner_only_where_it_joins() {
+        // The other ranges of General_Category=Cf, by their ends.
+        let others = "\u{00AD}\u{0600}\u{0605}\u{06DD}\u{070F}\u{0890}\u{0891}\u{08E2}\u{180E}\
+                      \u{2061}\u{2064}\u{206A}\u{206F}\u{FFF9}\u{FFFB}\u{110BD}\u{110CD}\
+                      \u{13430}\u{1343F}\u{1BCA0}\u{1BCA3}\u{1D173}\u{1D17A}\u{E0001}\u{E0020}\
+                      \u{E007F}";
+        for c in others.chars() {
+            let name = format!("a{c}.{c}.b{c}.json");
+            assert_eq!(plain_name(&name), "a.b.json", "U+{:04X}", c as u32);
+        }
+        for (name, plain) in [
+            ("\u{200D}", "export"),
+            ("\u{200C}", "export"),
+            (".\u{200D}.", "export"),
+            ("\u{00AD}", "export"),
+            ("\u{00AD}.bashrc", "bashrc"),
+            ("\u{200D}.bashrc", "bashrc"),
+            ("\u{E0001}.\u{E0020}bashrc", "bashrc"),
+            ("a.\u{200D}json", "a.json"),
+            ("a \u{200D}b.json", "a b.json"),
+            ("a\u{200C}\u{200D}b.json", "ab.json"),
+            ("a\u{200D}b.json", "a\u{200D}b.json"),
+            ("می\u{200C}خواهم.json", "می\u{200C}خواهم.json"),
+            ("क्\u{200D}ष.json", "क्\u{200D}ष.json"),
+            ("👩\u{00AD}\u{200D}💻.json", "👩\u{200D}💻.json"),
+        ] {
+            assert_eq!(plain_name(name), plain, "{name:?}");
         }
     }
 

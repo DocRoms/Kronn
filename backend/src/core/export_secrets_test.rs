@@ -801,7 +801,7 @@ fn the_tag_is_an_hmac_sha256() {
 
 /// KT-2329 — a URL the user keeps still goes through the free-text readers:
 /// one holding a credential they know stays masked, says why, and offers no
-/// entry; the entry asking for it is answered (the file says why).
+/// entry; an entry asking for it is left unanswered, so the export is refused.
 #[test]
 fn a_kept_notify_url_holding_a_credential_stays_masked() {
     use crate::models::StepType;
@@ -820,7 +820,12 @@ fn a_kept_notify_url_holding_a_credential_stays_masked() {
             REDACTED,
             "{url}"
         );
-        assert_eq!(answered, BTreeSet::from([entry.clone()]), "{url}");
+        assert!(answered.is_empty(), "{url}: {answered:?}");
+        assert_eq!(
+            keep_refusal(&BTreeSet::from([entry.clone()]), &answered, ["wf-1"]),
+            Some(KeepRefusal::Changed),
+            "{url}"
+        );
         let listed = found
             .iter()
             .find(|field| field.field == "notify_config.url")

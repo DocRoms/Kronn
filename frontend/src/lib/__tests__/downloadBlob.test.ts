@@ -124,6 +124,48 @@ describe('plainFilename', () => {
     }
   });
 
+  it('drops every other format character, and a joiner that joins nothing', () => {
+    for (const c of ['­', '؀', '؅', '۝', '܏', '࢐', '࢑', '࣢', '᠎',
+      '⁡', '⁤', '⁪', '⁯', '￹', '￻', '\u{110BD}', '\u{110CD}', '\u{13430}', '\u{1343F}',
+      '\u{1BCA0}', '\u{1BCA3}', '\u{1D173}', '\u{1D17A}', '\u{E0001}', '\u{E0020}', '\u{E007F}']) {
+      expect(plainFilename(`a${c}.${c}.b${c}.json`, 'export'), `U+${c.codePointAt(0)!.toString(16)}`).toBe('a.b.json');
+    }
+    for (const [name, plain] of [
+      ['‍', 'export'],
+      ['‌', 'export'],
+      ['.‍.', 'export'],
+      ['­', 'export'],
+      ['­.bashrc', 'bashrc'],
+      ['‍.bashrc', 'bashrc'],
+      ['\u{E0001}.\u{E0020}bashrc', 'bashrc'],
+      ['a.‍json', 'a.json'],
+      ['a ‍b.json', 'a b.json'],
+      ['a‌‍b.json', 'ab.json'],
+      ['a‍b.json', 'a‍b.json'],
+      ['می‌خواهم.json', 'می‌خواهم.json'],
+      ['क्‍ष.json', 'क्‍ष.json'],
+      ['👩­‍💻.json', '👩‍💻.json'],
+    ]) {
+      expect(plainFilename(name, 'export'), JSON.stringify(name)).toBe(plain);
+    }
+    expect(plainFilename('‍', '.‌.')).toBe('download');
+  });
+
+  // The server lists the format characters it drops (api/attachment.rs): they are this engine's \p{Cf}.
+  it('drops the format characters the server drops', () => {
+    const ranges: string[] = [];
+    for (let cp = 0, start = -1; cp <= 0x110000; cp++) {
+      const format = cp < 0x110000 && /\p{Cf}/u.test(String.fromCodePoint(cp));
+      if (format && start < 0) start = cp;
+      if (!format && start >= 0) {
+        ranges.push(start === cp - 1 ? start.toString(16) : `${start.toString(16)}-${(cp - 1).toString(16)}`);
+        start = -1;
+      }
+    }
+    expect(ranges.join(' ')).toBe('ad 600-605 61c 6dd 70f 890-891 8e2 180e 200b-200f 202a-202e 2060-2064 '
+      + '2066-206f feff fff9-fffb 110bd 110cd 13430-1343f 1bca0-1bca3 1d173-1d17a e0001 e0020-e007f');
+  });
+
   it('reads its fallback the same way', () => {
     expect(plainFilename('..', '../evil.json')).toBe('-evil.json');
     expect(dispositionFilename('attachment; filename=".."', '../.ssh/config')).toBe('-.ssh-config');

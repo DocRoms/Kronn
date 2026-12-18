@@ -211,6 +211,8 @@ describe('ExportCitedDialog — notify URLs (KT-2329)', () => {
   const ENTRY = 'wf-1.steps.1.notify_config.url#0123456789abcdef';
   /** Ticked on Ada's URL: the entry and the SHA-256 of that URL. */
   const ADA_SHOWN = `${ENTRY}#0c1f2522ca975928064829a8e1ee43a9fb9206660797abf05ef2d68644547ddf`;
+  /** The SHA-256 of Eve's URL. */
+  const EVE_DIGEST = 'e282719797c73289409abe27191f389b9ac4fca93c8b09f0edb9c6bf3933d446';
   const URLS = notifyUrlChoices([
     { kind: 'workflow_step', resource_id: 'wf-1', name: 'Prévenir Grace › ping', field: 'notify_config.url',
       keep: 'wf-1.steps.1.notify_config.url#0123456789abcdef', place: 'wf-1.steps.1.notify_config.url' },
@@ -362,6 +364,45 @@ describe('ExportCitedDialog — notify URLs (KT-2329)', () => {
     view.rerender(dialog([...URLS]));
     expect(screen.getAllByTestId('export-url-value')[0]).toHaveTextContent(/^…$/);
     expect(screen.getAllByTestId('export-url-keep')[0]).toBeDisabled();
+  });
+
+  // A rebuild after a 409 finds no URL left (the step was emptied): no count in the title.
+  it('titles a rebuild that finds no URL left without a count', () => {
+    mockWorkflowsApi.get.mockReset();
+    render(<ExportCitedDialog cited={[]} excluded={[]} onChange={vi.fn()} onDownload={vi.fn()} onCancel={vi.fn()}
+      urls={[]} kept={[]} alsoMasked={0} onKeep={vi.fn()} notice="changed" />);
+    expect(screen.getByRole('dialog', { name: 'exp.keepUrls.title' })).toBeInTheDocument();
+    expect(screen.queryByTestId('export-urls')).toBeNull();
+    expect(screen.getByTestId('export-cited-notice')).toHaveTextContent(/^changed$/);
+  });
+
+  // A rebuild after a 409 sends the same entry for a URL that changed: the
+  // row waits for the new value, never offering the old one to tick.
+  it('never offers a value read for an earlier file once the file is rebuilt', async () => {
+    mockWorkflowsApi.get.mockReset();
+    const answer = (url: string) => ({ steps: [{}, { notify_config: { url } }] });
+    mockWorkflowsApi.get.mockResolvedValueOnce(answer('https://example.test/hooks/ada'));
+    const onKeep = vi.fn();
+    const dialog = (urls: typeof URLS) => (
+      <ExportCitedDialog cited={[]} excluded={[]} onChange={vi.fn()} onDownload={vi.fn()} onCancel={vi.fn()}
+        urls={urls} kept={[]} onKeep={onKeep} />);
+    const view = render(dialog(URLS));
+    expect(await screen.findByText('https://example.test/hooks/ada')).toBeInTheDocument();
+    let resolve: (workflow: ReturnType<typeof answer>) => void = () => {};
+    mockWorkflowsApi.get.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    view.rerender(dialog([...URLS]));
+    const value = () => screen.getAllByTestId('export-url-value')[0];
+    const keep = () => screen.getAllByTestId('export-url-keep')[0];
+    expect(screen.queryByText('https://example.test/hooks/ada')).toBeNull();
+    expect(value()).toHaveTextContent(/^…$/);
+    expect(keep()).toBeDisabled();
+    fireEvent.click(keep());
+    expect(onKeep).not.toHaveBeenCalled();
+    await act(async () => { resolve(answer('https://example.test/hooks/eve')); });
+    expect(value()).toHaveTextContent('https://example.test/hooks/eve');
+    expect(keep()).toBeEnabled();
+    fireEvent.click(keep());
+    expect(onKeep).toHaveBeenCalledWith([`${ENTRY}#${EVE_DIGEST}`]);
   });
 
   it('shows what the last rebuild could not do apart from a failure', () => {

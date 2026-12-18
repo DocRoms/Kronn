@@ -81,11 +81,14 @@ export function ExportNotifyUrls({ urls, kept, onKeep, busy = false, titled = fa
   );
 }
 
+const NONE_READ: Record<string, string | null> = {};
+
 /** The value of each URL that can be kept, by its entry: `null` when its
  *  workflow cannot be read; absent while it loads. Read again with each
- *  rebuild of the file (a new `urls`); none left once no row can be kept. */
+ *  rebuild of the file (a new `urls`), whose rows wait for that read: a value
+ *  read for an earlier file may no longer be the step's. */
 function useNotifyUrlValues(urls: NotifyUrlChoice[]): Record<string, string | null> {
-  const [values, setValues] = useState<Record<string, string | null>>({});
+  const [last, setLast] = useState<{ urls: NotifyUrlChoice[]; values: Record<string, string | null> } | null>(null);
   useEffect(() => {
     const rows = urls.flatMap(url => (url.keep !== null && url.stepIndex !== null
       ? [{ keep: url.keep, workflowId: url.workflowId, steps: url.steps, index: url.stepIndex }]
@@ -102,9 +105,9 @@ function useNotifyUrlValues(urls: NotifyUrlChoice[]): Record<string, string | nu
           const url = (steps === 'on_failure' ? workflow?.on_failure : workflow?.steps)?.[index]?.notify_config?.url;
           next[keep] = typeof url === 'string' ? url : null;
         }
-        setValues(next);
+        setLast({ urls, values: next });
       });
     return () => { live = false; };
   }, [urls]);
-  return values;
+  return last?.urls === urls ? last.values : NONE_READ;
 }

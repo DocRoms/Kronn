@@ -206,7 +206,8 @@ writes the URL only when it is both the one offered and the one shown. A
 bridge caller gets 403 for any `keep`; an entry that names nothing gets 400
 `export_keep_unknown`, and one whose URL changed or differs from the one shown
 409 `export_keep_changed` (a restart changes the key: 409 too). Nothing is
-kept then. A kept URL the free-text readers mask stays masked.
+kept then. A URL the free-text readers mask is never offered and stays masked:
+an entry asking for it gets 409 too.
 [src: file: backend/src/core/export_secrets.rs:27-28#REDACTED]
 Every string of those definitions is read: each is exported as JSON and walked
 with a rule table that says how a field is read (header map, argv, shell line,

@@ -60,11 +60,14 @@ export function ExportCitedDialog({ cited, excluded, onChange, onDownload, onCan
   const kind = (value: string) => (KINDS.includes(value) ? t(`exp.notCarried.kind.${value}`) : value);
   const onlyWorkflows = available.length > 0 && available.every(object => object.kind === 'workflow');
   const choices = onKeep ? urls : [];
-  // The file masks what is not kept: the title counts those, or the kept ones once none is left.
+  // The file masks what is not kept: the title counts those, or the kept ones once none is left;
+  // a rebuild that finds no URL left counts nothing.
   const masked = choices.filter(url => !url.keep || !kept.some(entry => offerOf(entry) === url.keep)).length
     + alsoMasked;
+  const urlsTitle = masked > 0 ? tp('exp.keepUrls.dialogTitle', masked)
+    : choices.length > 0 ? tp('exp.keepUrls.dialogTitleKept', choices.length) : t('exp.keepUrls.title');
   const title = cited.length === 0
-    ? masked > 0 ? tp('exp.keepUrls.dialogTitle', masked) : tp('exp.keepUrls.dialogTitleKept', choices.length)
+    ? urlsTitle
     : available.length === 0
       ? tp('exp.cited.titleMissing', missing.length)
       : tp(onlyWorkflows ? 'exp.cited.titleWorkflows' : 'exp.cited.title', included.length);

@@ -4321,15 +4321,15 @@ pub fn redact_workflow_keeping<W: Resource<kind::Workflow>>(
         let entry = notify_url_keep(&place, url);
         let shown = shown_keep(&entry, url);
         found[at].place = Some(place);
+        // A URL the free-text readers mask is never offered: an entry asking
+        // for it stays unanswered, and the export is refused.
         if free_text_masked(url) {
             found[at].keep_refused = Some("secret".to_owned());
         } else if keep.contains(&shown) {
             kept.push((list, index, url.to_owned(), at));
+            answered.insert(shown);
         } else {
             found[at].keep = Some(entry);
-        }
-        if keep.contains(&shown) {
-            answered.insert(shown);
         }
     }
     if kept.is_empty() {
