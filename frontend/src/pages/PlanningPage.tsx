@@ -904,6 +904,7 @@ function PlanningPageView({
         projectName={launchElsewhere ? launch?.project?.project_name ?? null : null}
         taskReference={launch?.taskReference ?? ''}
         defaultAgent={launchDiscussion?.agent ?? 'Codex'}
+        room={launchDiscussion}
         defaultBranch={launchElsewhere ? null : launchWorkspaces[0]?.branch ?? 'main'}
         workspaces={launchWorkspaces}
         campaign={launch?.campaign ?? null}

@@ -45832,6 +45832,75 @@ async fn untiered_ollama_room_worker_keeps_the_local_model_only_for_the_same_tar
     }
 }
 
+/// KT-2508: a campaign whose selection names no model starts its Ollama
+/// worker on the room's installed model, as KT-2427 does without a campaign.
+/// A model the selection names, or a tier, still decides.
+#[tokio::test]
+async fn campaign_ollama_worker_without_a_model_runs_the_rooms_model() {
+    let local = MessageTarget::discussion_agent(AgentType::Ollama);
+    for (worker, model, expected) in [
+        (local.clone(), None, Some("local-installed")),
+        (local.clone(), Some("chosen-model"), Some("chosen-model")),
+        (local.with_tier(ModelTier::Economy), None, None),
+    ] {
+        let repo = init_repo();
+        let db = Database::open_in_memory().unwrap();
+        let (task_reference, parent_id, project_id) = seed(&db, repo.path()).await;
+        let (reference, room) = (task_reference.clone(), parent_id.clone());
+        let run_id = db
+            .with_conn(move |conn| {
+                crate::db::discussions::set_disc_no_agent(conn, &room, false)?;
+                conn.execute(
+                    "UPDATE discussions SET agent='Ollama', model='local-installed' WHERE id=?1",
+                    [&room],
+                )?;
+                crate::db::planning::link_discussion(
+                    conn,
+                    &reference,
+                    &crate::models::LinkPlanningDiscussionRequest {
+                        discussion_id: room.clone(),
+                        placement: Default::default(),
+                        is_primary: true,
+                        position: None,
+                        actor: test_actor(),
+                    },
+                )?;
+                let mut input = crate::models::OrchestrationRunInput::single_task(room);
+                input.kind = crate::models::OrchestrationRunKind::Campaign;
+                input.project_id = Some(project_id);
+                input.target_branch = Some("main".into());
+                input.default_worker = Some(crate::models::CampaignWorkerSelection {
+                    target: worker,
+                    model: model.map(str::to_string),
+                    profile_id: None,
+                });
+                Ok(crate::db::orchestration::create_orchestration_run(conn, &input)?.id)
+            })
+            .await
+            .unwrap();
+        let (exec, _) = provision_campaign_task_execution(
+            &db,
+            CampaignProvisionInput {
+                orchestration_run_id: run_id,
+                task_reference,
+                worker_override: None,
+                idempotency_key: Some("campaign-local-model".into()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(exec.worker_model.as_deref(), expected);
+        let id = exec.sub_discussion_id.unwrap();
+        let child = db
+            .with_conn(move |conn| crate::db::discussions::get_discussion(conn, &id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(child.model.as_deref(), expected);
+        assert_eq!(child.agent, AgentType::Ollama);
+    }
+}
+
 // A worker can outlive the parent turn. Full access opens the other project
 // even without a grant row for the trust write to withdraw.
 #[tokio::test]

@@ -248,6 +248,67 @@ describe('TaskLaunchDialog', () => {
     expect(launch).toBeEnabled();
   });
 
+  // KT-2508 — a historical seed Ollama does not have: the default is to replace, never offered.
+  const ollamaCatalogue = (...models: Array<{ id: string; tier: 'default' | null; available: boolean }>) => ({
+    targets: [{
+      runtime_target_id: 'agent:ollama', agent_type: 'Ollama', stale: false, live_refresh_ok: true,
+      models: models.map(({ id, tier, available }) => ({
+        id, model_id: id, display_name: id, runtime_target_id: 'agent:ollama', agent_type: 'Ollama',
+        tier_assignment: tier, provenance: available ? 'live' : 'migrated',
+        availability: available ? 'available' : 'unavailable', capabilities: ['chat'], reasoning_modes: [],
+        manual_origin: false, first_seen_at: '2026-09-09T00:00:00Z', last_checked_at: '2026-09-09T00:00:00Z',
+        created_at: '2026-09-09T00:00:00Z', updated_at: '2026-09-09T00:00:00Z',
+      })),
+    }],
+  });
+
+  it('marks an absent Default-tier model to replace and waits for an explicit model', async () => {
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama] });
+    mocks.catalog.mockResolvedValue(ollamaCatalogue(
+      { id: 'qwen3:8b', tier: 'default', available: false },
+      { id: 'installed-model', tier: null, available: true },
+    ));
+    const props = renderDialog({ defaultAgent: 'Ollama' });
+    const model = screen.getByRole('combobox', { name: 'wiz.model' });
+    await waitFor(() => expect(model).toHaveAttribute('placeholder', 'qwen3:8b — modelCatalog.unavailable'));
+    expect(await screen.findByText('orch.config.chooseModel')).toBeInTheDocument();
+    const launch = screen.getByRole('button', { name: 'orch.launch' });
+    expect(launch).toBeDisabled();
+
+    fireEvent.focus(model);
+    fireEvent.change(model, { target: { value: 'installed' } });
+    fireEvent.click(screen.getByRole('option', { name: 'installed-model' }));
+    expect(launch).toBeEnabled();
+    fireEvent.click(launch);
+    await waitFor(() => expect(props.onLaunched).toHaveBeenCalled());
+    expect(mocks.launch).toHaveBeenCalledWith('campaign-1', 'KT-323', expect.objectContaining({
+      worker: expect.objectContaining({ model: 'installed-model' }),
+    }));
+  });
+
+  it('defaults an Ollama worker to the Ollama room\'s own model and launches that model', async () => {
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama] });
+    mocks.catalog.mockResolvedValue(ollamaCatalogue(
+      { id: 'qwen3:8b', tier: 'default', available: false },
+      { id: 'room-model', tier: null, available: true },
+    ));
+    const props = renderDialog({ defaultAgent: 'Ollama', room: { agent: 'Ollama', model: 'room-model', connection_id: null } });
+    const model = screen.getByRole('combobox', { name: 'wiz.model' });
+    await waitFor(() => expect(model).toHaveAttribute('placeholder', 'room-model'));
+    const launch = screen.getByRole('button', { name: 'orch.launch' });
+    await waitFor(() => expect(launch).toBeEnabled());
+    expect(screen.queryByText('orch.config.chooseModel')).toBeNull();
+
+    fireEvent.click(launch);
+    await waitFor(() => expect(props.onLaunched).toHaveBeenCalled());
+    expect(mocks.createCampaign).toHaveBeenCalledWith(expect.objectContaining({
+      default_worker: expect.objectContaining({ model: 'room-model' }),
+    }));
+    expect(mocks.launch).toHaveBeenCalledWith('campaign-1', 'KT-323', expect.objectContaining({
+      worker: expect.objectContaining({ model: 'room-model' }),
+    }));
+  });
+
   it('keeps the form locked on a catalogue failure and retries in the same discussion', async () => {
     mocks.workerCatalogue.mockRejectedValueOnce(new Error('offline'));
     renderDialog();

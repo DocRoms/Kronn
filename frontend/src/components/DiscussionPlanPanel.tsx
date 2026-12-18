@@ -1441,6 +1441,7 @@ export function DiscussionPlanPanel({
         projectName={launchElsewhere ? launchTarget.project?.project_name ?? null : null}
         taskReference={launchTaskReference ?? ''}
         defaultAgent={discussion?.agent ?? 'Codex'}
+        room={discussion}
         defaultBranch={launchElsewhere ? null : launchWorkspaces[0]?.branch ?? 'main'}
         workspaces={launchWorkspaces}
         campaign={launchTarget.campaign}

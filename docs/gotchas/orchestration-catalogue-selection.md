@@ -13,6 +13,18 @@ replaced.
 [src: file: frontend/src/components/DiscussionPlanPanel.tsx:1263-1272#AgentSwitchPicker]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:24-32#configured]
 
+An empty model field shows, as its default, the model the worker will run. An
+Ollama worker on the endpoint of an Ollama room runs the room's own model, and
+the dialog sends it. Otherwise the default is the tier's catalogue model. A
+default the runtime does not have, such as a historical `qwen3:8b` seed that
+Ollama never pulled, is marked unavailable instead of offered, and the launch
+waits for an explicit model (KT-2508).
+[src: file: frontend/src/components/TaskLaunchDialog.tsx:96-102#roomModel]
+[src: file: frontend/src/components/ModelCatalogPicker.tsx:40-44#fallback]
+On the backend, an untiered Ollama worker with no chosen model keeps the room's
+model on the same endpoint, through a campaign too.
+[src: file: backend/src/api/orchestration.rs:14723-14737#worker_model]
+
 The launch dialog must let picker-owned Escape handling finish first: the model
 picker prevents the event, while the agent picker’s portal is recognised before
 the dialog’s window-level close handler runs.

@@ -27,6 +27,7 @@ import {
 import type {
   AgentProfile,
   AgentType,
+  Discussion,
   DiscussionWorkspace,
 } from '../types/generated';
 // Its styles live with the plan panel; the task detail opens it too (KT-1901).
@@ -40,6 +41,8 @@ interface Props {
   projectName?: string | null;
   taskReference: string;
   defaultAgent: AgentType;
+  /** KT-2508 — the room launching the task: an Ollama worker on its endpoint runs its model. */
+  room?: Pick<Discussion, 'agent' | 'model' | 'connection_id'> | null;
   /** The branch a new campaign targets; null reads the project's default branch. */
   defaultBranch?: string | null;
   workspaces: DiscussionWorkspace[];
@@ -65,6 +68,7 @@ function TaskLaunchDialogContent({
   projectName,
   taskReference,
   defaultAgent,
+  room,
   defaultBranch,
   workspaces,
   campaign: existingCampaign,
@@ -87,7 +91,15 @@ function TaskLaunchDialogContent({
     campaign?.run.allowed_agents.length ? campaign.run.allowed_agents : [initialAgent],
   );
   const [model, setModel] = useState(selected?.model ?? '');
-  const workers = useTaskWorkers(discussionId, projectId, campaign?.run.allowed_agents, agent, session, model);
+  // KT-2508 — an empty field runs the room's model for an Ollama worker on the
+  // room's endpoint (KT-2427), else the tier's, which the runtime must have.
+  const roomModel = agent === 'Ollama' && room?.agent === 'Ollama' && !room.connection_id
+    ? room.model?.trim() ?? '' : '';
+  const chosenModel = model.trim() || roomModel;
+  const [defaultMissing, setDefaultMissing] = useState(false);
+  const found = useTaskWorkers(discussionId, projectId, campaign?.run.allowed_agents, agent, session, chosenModel);
+  const needsModel = found.needsModel || (session === null && !model.trim() && defaultMissing);
+  const workers = needsModel ? { ...found, needsModel, target: undefined } : found;
   const [profileId, setProfileId] = useState(selected?.profile_id ?? '');
   // KT-2354 — a new campaign in another project targets that project's own
   // default branch, read from it; never the room's, never a guess.
@@ -248,7 +260,7 @@ function TaskLaunchDialogContent({
     try {
       const worker = {
         target: workers.target,
-        model: session === null ? model.trim() || null : null,
+        model: session === null ? chosenModel || null : null,
         profile_id: session === null ? profileId || null : null,
       };
       activeCampaign ??= await orchestration.createCampaign({
@@ -343,6 +355,8 @@ function TaskLaunchDialogContent({
                 value={model}
                 onChange={setModel}
                 disabled={busy}
+                defaultModel={roomModel}
+                onDefaultMissing={setDefaultMissing}
               />
             </div>
             <label>

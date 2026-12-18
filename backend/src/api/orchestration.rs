@@ -14719,13 +14719,16 @@ fn begin_provisioning(
     if let Some(campaign) = campaign {
         launch.worker_model = campaign.selection.model.clone();
         launch.worker_profile_id = campaign.selection.profile_id.clone();
-    } else if worker.kind == MessageTargetKind::DiscussionAgent
+    }
+    if launch.worker_model.is_none()
+        && worker.kind == MessageTargetKind::DiscussionAgent
         && worker.agent_type == AgentType::Ollama
         && worker.tier.is_none()
     {
         // KT-2427: a fresh installation can still have a historical tier
         // seed for a model the host never pulled. Keep the local model the
         // room explicitly selected, only for this same Ollama endpoint.
+        // A campaign whose selection names no model too (KT-2508).
         launch.worker_model = parent
             .filter(|room| {
                 room.agent == worker.agent_type && room.connection_id == worker.connection_id
