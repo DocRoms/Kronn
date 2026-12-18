@@ -10,6 +10,7 @@ const zh: TranslationDict = {
   "publish.problem.forge_refused": "分支已推送，但代码托管平台拒绝了该 PR：请检查账号的连接及其在该仓库上的权限。",
   "publish.problem.forge_failed": "分支已推送，但无法创建 PR。",
   "publish.problem.stopped": "发布已中断。",
+  "publish.problem.tip_changed": "自读取卡片以来该分支已更改：请重新加载卡片以查看将要发布的内容。",
   "publish.problem.unsupported_forge": "该代码托管平台既不是 GitHub 也不是 GitLab：请在该平台上创建 PR。",
   "publish.more": "发布其他仓库",
   "publish.problem.not_listed": "此仓库已不在发布列表中：请重新加载卡片。",

@@ -21,7 +21,7 @@ const PROBLEMS = new Set([
   'unplaced', 'project_missing', 'branch_missing', 'no_default_branch',
   'default_branch', 'nothing_ahead', 'branch_moved', 'no_origin', 'worker_live', 'not_listed',
   'unsupported_forge', 'push_refused', 'push_failed', 'forge_cli_missing', 'forge_refused',
-  'forge_failed', 'stopped',
+  'forge_failed', 'stopped', 'tip_changed',
 ]);
 
 /** KT-2353 — « Publier N PR »: the branches the room's workers integrated, one
@@ -141,7 +141,7 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
         <ul className="publish-card__list">
           {results.map(result => (
             <li key={keyOf(result)} className="publish-card__result" data-outcome={result.outcome}>
-              <span className="publish-card__name">{result.project_name || result.project_id}</span>
+              <span className="publish-card__name">{result.project_name || t('publish.noRepository')}</span>
               <code className="publish-card__branch">{result.branch}</code>
               <span className="publish-card__outcome">{t(`publish.outcome.${result.outcome}`)}</span>
               {result.request_url?.startsWith('https://') ? (

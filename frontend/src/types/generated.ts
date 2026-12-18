@@ -9884,7 +9884,8 @@ export type PublishResult = { project_id: string, project_name: string, branch: 
 /**
  * `opened`, `already_open` (the detail is then the base branch),
  * `pushed_only` (detail `unsupported_forge`), `refused` (nothing pushed;
- * the detail is then a problem code, or `not_listed`) or `failed` (the
+ * the detail is then a problem code, `not_listed`, or `tip_changed` when
+ * the branch moved since the card was read) or `failed` (the
  * detail is then why, as a code: `push_refused`, `push_failed`,
  * `forge_cli_missing`, `forge_refused`, `forge_failed` or `stopped`).
  */

@@ -46078,7 +46078,7 @@ async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
         .collect();
     assert_eq!(
         outcomes,
-        vec![("refused", "branch_moved"), ("refused", "not_listed")]
+        vec![("refused", "tip_changed"), ("refused", "not_listed")]
     );
     let posted: i64 = db
         .with_read_conn(|conn| {

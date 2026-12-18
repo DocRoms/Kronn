@@ -10,6 +10,7 @@ const fr: TranslationDict = {
   "publish.problem.forge_refused": "Branche poussée, mais la forge a refusé la PR : vérifiez la connexion du compte et ses droits sur le dépôt.",
   "publish.problem.forge_failed": "Branche poussée, mais la PR n'a pas pu être ouverte.",
   "publish.problem.stopped": "La publication s'est interrompue.",
+  "publish.problem.tip_changed": "La branche a changé depuis la lecture de la carte : rechargez-la pour relire ce qui serait publié.",
   "publish.problem.unsupported_forge": "La forge n'est ni GitHub ni GitLab : ouvrez la PR sur cette forge.",
   "publish.more": "Publier les autres dépôts",
   "publish.problem.not_listed": "Ce dépôt ne figure plus dans la publication : rechargez la carte.",

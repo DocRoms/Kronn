@@ -467,3 +467,42 @@ fn a_room_reads_why_the_forge_opened_no_pr_in_its_language() {
         }
     }
 }
+
+#[test]
+fn every_row_left_unpublished_reads_why_in_words() {
+    let codes = [
+        "unplaced",
+        "project_missing",
+        "worker_live",
+        "branch_missing",
+        "no_default_branch",
+        "default_branch",
+        "nothing_ahead",
+        "branch_moved",
+        "no_origin",
+        "not_listed",
+        "tip_changed",
+    ];
+    for lang in [RoomLang::Fr, RoomLang::En] {
+        let lines: HashSet<String> = codes
+            .iter()
+            .map(|code| {
+                let line = result_line(lang, &published("refused", None, code));
+                assert!(!line.contains(code), "{line}");
+                line
+            })
+            .collect();
+        // One sentence per code, never a shared fallback.
+        assert_eq!(lines.len(), codes.len(), "{lines:?}");
+    }
+    // A repository the publication no longer lists has no name to show.
+    let mut unnamed = published("refused", None, "not_listed");
+    unnamed.project_name.clear();
+    for (lang, name) in [
+        (RoomLang::Fr, "dépôt introuvable"),
+        (RoomLang::En, "repository not found"),
+    ] {
+        let line = result_line(lang, &unnamed);
+        assert!(line.starts_with(&format!("- **{name}**")), "{line}");
+    }
+}

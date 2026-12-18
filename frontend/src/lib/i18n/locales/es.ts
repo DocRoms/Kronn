@@ -10,6 +10,7 @@ const es: TranslationDict = {
   "publish.problem.forge_refused": "Rama enviada, pero la forja rechazó la PR: comprueba la conexión de la cuenta y sus permisos en el repositorio.",
   "publish.problem.forge_failed": "Rama enviada, pero no se pudo abrir la PR.",
   "publish.problem.stopped": "La publicación se interrumpió.",
+  "publish.problem.tip_changed": "La rama cambió desde que se leyó la tarjeta: recárgala para revisar lo que se publicaría.",
   "publish.problem.unsupported_forge": "La forja no es GitHub ni GitLab: abre la PR en esa forja.",
   "publish.more": "Publicar los demás repositorios",
   "publish.problem.not_listed": "Este repositorio ya no figura en la publicación: recarga la tarjeta.",

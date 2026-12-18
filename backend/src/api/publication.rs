@@ -448,6 +448,55 @@ fn failure_reason(lang: RoomLang, code: &str) -> &'static str {
     }
 }
 
+/// Why a repository was not published, as the room reads it (the card words
+/// the same codes).
+fn refusal_reason(lang: RoomLang, code: &str) -> &'static str {
+    match code {
+        "unplaced" => lang.pick(
+            "le dépôt où le worker a travaillé est introuvable",
+            "the repository the worker worked in cannot be found",
+        ),
+        "project_missing" => lang.pick("ce projet n'existe plus", "this project no longer exists"),
+        "worker_live" => lang.pick(
+            "un worker de cette discussion travaille encore dans ce dépôt",
+            "a worker of this discussion is still working in this repository",
+        ),
+        "branch_missing" => lang.pick(
+            "la branche n'existe plus dans ce dépôt",
+            "the branch no longer exists in this repository",
+        ),
+        "no_default_branch" => lang.pick(
+            "aucune branche par défaut n'est trouvée dans ce dépôt",
+            "no default branch is found in this repository",
+        ),
+        "default_branch" => lang.pick(
+            "c'est la branche par défaut du dépôt",
+            "this is the repository's default branch",
+        ),
+        "nothing_ahead" => lang.pick(
+            "rien de neuf par rapport à la branche par défaut",
+            "nothing new compared with the default branch",
+        ),
+        "branch_moved" => lang.pick(
+            "la branche contient des commits qu'aucun worker de cette discussion n'a livrés",
+            "the branch holds commits no worker of this discussion delivered",
+        ),
+        "no_origin" => lang.pick(
+            "aucune destination Git « origin » pour ce dépôt",
+            "this repository has no Git push destination named “origin”",
+        ),
+        "not_listed" => lang.pick(
+            "ce dépôt ne figure plus dans la publication, rechargez la carte",
+            "this repository is no longer in the publication, reload the card",
+        ),
+        "tip_changed" => lang.pick(
+            "la branche a changé depuis la lecture de la carte, rechargez-la",
+            "the branch changed since the card was read, reload it",
+        ),
+        _ => lang.pick("rien n'a été poussé", "nothing was pushed"),
+    }
+}
+
 fn result_line(lang: RoomLang, result: &PublishResult) -> String {
     let detail = result.detail.as_str();
     let what = match (result.outcome.as_str(), lang) {
@@ -462,8 +511,11 @@ fn result_line(lang: RoomLang, result: &PublishResult) -> String {
         ("pushed_only", RoomLang::En) => {
             "branch pushed; the forge is neither GitHub nor GitLab, open the PR there".into()
         }
-        ("refused", RoomLang::Fr) => format!("non publiée (`{detail}`)"),
-        ("refused", RoomLang::En) => format!("not published (`{detail}`)"),
+        ("refused", _) => format!(
+            "{} ({})",
+            lang.pick("non publiée", "not published"),
+            refusal_reason(lang, detail)
+        ),
         _ => failure_reason(lang, detail).to_string(),
     };
     let link = result
@@ -473,10 +525,11 @@ fn result_line(lang: RoomLang, result: &PublishResult) -> String {
         .unwrap_or_default();
     // A space before the colon is French typography only.
     let colon = lang.pick(" :", ":");
-    format!(
-        "- **{}** `{}`{colon} {what}{link}",
-        result.project_name, result.branch
-    )
+    let name = match result.project_name.as_str() {
+        "" => lang.pick("dépôt introuvable", "repository not found"),
+        name => name,
+    };
+    format!("- **{name}** `{}`{colon} {what}{link}", result.branch)
 }
 
 /// The line above the card, as agents read it: « PR », as the card itself
@@ -615,7 +668,7 @@ async fn run_publication(
             continue;
         };
         if repository.tip.as_deref() != Some(target.tip.as_str()) {
-            results.push(result_of(group, "refused", None, "branch_moved".into()));
+            results.push(result_of(group, "refused", None, "tip_changed".into()));
             continue;
         }
         let github_env =

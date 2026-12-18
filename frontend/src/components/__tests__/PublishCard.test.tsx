@@ -18,6 +18,7 @@ vi.mock('../../lib/I18nContext', () => ({
 }));
 
 import { PublishCard } from '../PublishCard';
+import { dictionaries } from '../../lib/i18n/testing';
 import { StrongConfirmDeclined } from '../../lib/strongConfirm';
 import { ApiRequestError } from '../../lib/apiRequestError';
 
@@ -263,6 +264,35 @@ describe('PublishCard', () => {
     expect(await screen.findByRole('link', { name: '#7' })).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: /docs-api/ })).toBeChecked();
     expect(screen.getByTestId('publish-card-submit')).toBeEnabled();
+  });
+
+  it('words every reason a repository was left unpublished, in each language, never its code or id', async () => {
+    const codes = [
+      'unplaced', 'project_missing', 'worker_live', 'branch_missing', 'no_default_branch', 'default_branch',
+      'nothing_ahead', 'branch_moved', 'no_origin', 'not_listed', 'tip_changed', 'unsupported_forge',
+      'push_refused', 'push_failed', 'forge_cli_missing', 'forge_refused', 'forge_failed', 'stopped',
+    ];
+    for (const [lang, dictionary] of Object.entries(dictionaries)) {
+      for (const code of codes) expect(dictionary[`publish.problem.${code}`], `${lang} ${code}`).toBeTruthy();
+    }
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [repository('docs-api', 'docs/doc-42')],
+    });
+    mocks.publish.mockResolvedValue(codes.map((code, index) => ({
+      project_id: index === 0 ? '7c9e6679-7425-40de-944b-e07fc1f90ae7' : `repo-${index}`,
+      project_name: index === 0 ? '' : `repo-${index}`,
+      branch: 'docs/doc-42',
+      outcome: code === 'unsupported_forge' ? 'pushed_only' : index > 11 ? 'failed' : 'refused',
+      request_url: null,
+      detail: code,
+    })));
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    fireEvent.click(await screen.findByTestId('publish-card-submit'));
+    for (const code of codes) expect(await screen.findByText(`publish.problem.${code}`)).toBeInTheDocument();
+    expect(screen.getByText('publish.noRepository')).toBeInTheDocument();
+    expect(screen.queryByText(/7c9e6679/)).toBeNull();
   });
 
   it('says the branches are pushed and their requests still to open where Kronn cannot open them', async () => {
