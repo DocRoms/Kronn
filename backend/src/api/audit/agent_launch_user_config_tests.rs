@@ -280,6 +280,54 @@ async fn an_audit_runs_claude_at_the_level_of_what_launched_it() {
     }
 }
 
+// The level is read again at each step: one lowered during the audit confines
+// its next step.
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
+async fn an_audit_step_runs_at_the_level_read_when_it_starts() {
+    use crate::models::{TrustLevel, TrustScope};
+    let claude = ScriptedClaudeOnPath::install();
+    let state = fresh_state();
+    let project = tempfile::tempdir().unwrap();
+    project_among_others(&state, project.path(), false).await;
+    let _values = UserConfigValues::set(None).await;
+    let set_instance = |level: TrustLevel| {
+        state.db.with_conn(move |conn| {
+            crate::db::trust::set_level(conn, TrustScope::Instance, None, level, "t")
+        })
+    };
+    set_instance(TrustLevel::Full).await.unwrap();
+    let launcher = AuditAgentLauncher::for_request(&state, &AgentType::ClaudeCode, None, None)
+        .await
+        .unwrap();
+    let tokens = state.config.read().await.tokens.clone();
+    for (level, unconfined) in [(TrustLevel::Full, true), (TrustLevel::Standard, false)] {
+        set_instance(level).await.unwrap();
+        let mut process = launcher
+            .start(
+                &AgentType::ClaudeCode,
+                ModelTier::Default,
+                project.path(),
+                &project.path().to_string_lossy(),
+                "step",
+                &tokens,
+                None,
+                "docs/AGENTS.md",
+                None,
+            )
+            .await
+            .expect("the audit agent starts");
+        while process.next_line().await.is_some() {}
+        let started = claude.step_arguments();
+        let last = started.last().expect("a step started");
+        assert_eq!(
+            last.contains("--dangerously-skip-permissions"),
+            unconfined,
+            "{level:?}: {started:?}"
+        );
+    }
+}
+
 /// The step arguments of one real pipeline run on a project set to ignore.
 async fn pipeline_arguments(pipeline: &str) -> Vec<String> {
     let claude = ScriptedClaudeOnPath::install();

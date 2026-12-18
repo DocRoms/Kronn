@@ -12362,6 +12362,39 @@ fn claude_task_worker_command_receipt_contains_sizes_not_values() {
     assert!(!rendered.contains(settings));
 }
 
+// The spawn settles it as a refusal: the launch's own inputs carry it, so npx
+// or a later try meets it again.
+#[cfg(unix)] // spawns `sh`, a program Windows lacks
+#[test]
+fn a_nul_byte_at_the_spawn_is_a_refusal() {
+    let work = tempfile::tempdir().unwrap();
+    let args = vec!["-c".to_string(), "true\0".to_string()];
+    let failure = crate::agents::runner::try_spawn_granted(
+        "sh",
+        None,
+        &args,
+        work.path(),
+        "OPENAI_API_KEY",
+        None,
+        crate::agents::runner::SpawnIo::Direct(None),
+        None,
+        None,
+        None,
+        None,
+        None,
+        &[],
+        None,
+        crate::core::background_priority::Priority::Normal,
+        true,
+        &[],
+        None,
+        &Ok(Default::default()),
+    )
+    .expect_err("a NUL byte never starts");
+    assert_eq!(failure.kind, StartFailureKind::Refused, "{failure}");
+    assert!(failure.message.contains("NUL byte"), "{failure}");
+}
+
 #[test]
 fn a_nul_byte_is_named_by_its_carrier_never_by_its_value() {
     let secret_with_nul = "sk-ant-must-not-leak\0trailing";
@@ -20905,10 +20938,11 @@ fn an_unknown_registered_list_refuses_a_confined_codex_launch_on_linux() {
     assert!(codex_registered_hiding(false, work.path(), &[], &unknown).is_err());
 }
 
-// KT-2261, KT-2451 — a sandbox refusal at the spawn is settled at once on the
-// direct route. It used to fall back to npx, meet the same refusal and be
-// deferred and retried ten times, its text doubled. Both cases: a read-only
-// work folder two folders inside the temp dir, and a registered list unread.
+// KT-2261, KT-2451 — a sandbox refusal at the spawn is settled at once, on the
+// direct route and on Codex's default ACP route (whose adapter spawns at its first
+// prompt). It used to fall back to npx (direct) or show as an agent crash (ACP),
+// and be deferred and retried. Both cases: a read-only work folder two folders
+// inside the temp dir, and a registered list unread.
 #[cfg(unix)] // sh scripts put on PATH, made runnable with chmod mode bits
 #[test]
 fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
@@ -20926,12 +20960,13 @@ fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
             for dir in [&bin, &work] {
                 std::fs::create_dir_all(dir).unwrap();
             }
-            let calls = root.path().join("npx-calls");
+            let (calls, ran) = (root.path().join("npx-calls"), root.path().join("ran"));
             let npx = format!(
                 "#!/bin/sh\necho \"$*\" >> '{}'\necho 0.1\n",
                 calls.display()
             );
-            for (name, body) in [("codex", "#!/bin/sh\nexit 1\n".to_string()), ("npx", npx)] {
+            let codex = format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", ran.display());
+            for (name, body) in [("codex", codex), ("npx", npx)] {
                 std::fs::write(bin.join(name), body).unwrap();
                 let mode = std::fs::Permissions::from_mode(0o755);
                 std::fs::set_permissions(bin.join(name), mode).unwrap();
@@ -20940,7 +20975,6 @@ fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
             let path = std::env::var_os("PATH").unwrap_or_default();
             let paths = std::iter::once(bin).chain(std::env::split_paths(&path));
             std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
-            std::env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
             set_test_wrap(true);
             let family =
                 crate::core::child_env::AgentFamily::from_launch("codex", None, "OPENAI_API_KEY");
@@ -20955,10 +20989,13 @@ fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
                 keys: Vec::new(),
                 disabled_overrides: Vec::new(),
             };
-            for registered in [
-                RegisteredProjects::Known(Vec::new()),
-                RegisteredProjects::Unknown("database locked".into()),
+            for (route, registered) in [
+                ("0", RegisteredProjects::Known(Vec::new())),
+                ("0", RegisteredProjects::Unknown("database locked".into())),
+                ("1", RegisteredProjects::Known(Vec::new())),
+                ("1", RegisteredProjects::Unknown("database locked".into())),
             ] {
+                std::env::set_var("KRONN_ACP_ADAPTER_CODEX", route);
                 let work = work.to_str().unwrap();
                 let failure = match start_agent_classified(AgentStartConfig {
                     mcp_context_override: Some(""),
@@ -20966,19 +21003,95 @@ fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
                 })
                 .await
                 {
-                    Ok(_) => panic!("a confined Codex launch must not start here"),
+                    Ok(_) => panic!("route {route}: a confined Codex launch must not start here"),
                     Err(failure) => failure,
                 };
-                assert_eq!(
-                    failure.kind,
-                    StartFailureKind::Refused,
-                    "{}",
-                    failure.message
-                );
-                assert!(!failure.message.contains("npx"), "{}", failure.message);
+                assert_eq!(failure.kind, StartFailureKind::Refused, "{failure}");
+                for wrapped in ["npx", "ACP", "[Agent"] {
+                    assert!(!failure.message.contains(wrapped), "{failure}");
+                }
             }
             set_test_wrap(false);
             assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
+            assert!(!ran.exists(), "the refused Codex ran");
+        },
+    );
+}
+
+// KT-2261 — a binary that is not there may be installed by npx: that failure
+// stays retryable, and the direct route tries npx.
+#[cfg(unix)] // sh scripts put on PATH, made runnable with chmod mode bits
+#[test]
+fn a_missing_binary_stays_retryable_and_is_tried_through_npx() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "a_missing_binary_stays_retryable_and_is_tried_through_npx",
+        || async {
+            use std::os::unix::fs::PermissionsExt;
+            let root = tempfile::tempdir().unwrap();
+            let bin = root.path().join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            let calls = root.path().join("npx-calls");
+            let npx = format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\necho 0.1\n",
+                calls.display()
+            );
+            std::fs::write(bin.join("npx"), npx).unwrap();
+            std::fs::set_permissions(bin.join("npx"), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            // Alone in its process: no `codex` anywhere on PATH.
+            let path =
+                std::env::join_paths([bin.as_path(), Path::new("/bin"), Path::new("/usr/bin")]);
+            std::env::set_var("PATH", path.unwrap());
+            std::env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
+            let args = vec!["exec".to_string(), "-".to_string()];
+            let missing = crate::agents::runner::try_spawn_granted(
+                "codex",
+                None,
+                &args,
+                root.path(),
+                "OPENAI_API_KEY",
+                None,
+                crate::agents::runner::SpawnIo::Direct(None),
+                None,
+                None,
+                None,
+                None,
+                None,
+                &[],
+                None,
+                crate::core::background_priority::Priority::Normal,
+                false,
+                &[],
+                None,
+                &Ok(Default::default()),
+            );
+            let failure = missing.expect_err("no codex on PATH");
+            assert_eq!(failure.kind, StartFailureKind::Unavailable, "{failure}");
+            let tokens = crate::models::setup::TokensConfig {
+                anthropic: None,
+                openai: None,
+                google: None,
+                keys: Vec::new(),
+                disabled_overrides: Vec::new(),
+            };
+            let work = root.path().to_str().unwrap();
+            let started = start_agent_classified(AgentStartConfig {
+                mcp_context_override: Some(""),
+                ..AgentStartConfig::new(
+                    &AgentType::Codex,
+                    work,
+                    "p",
+                    &tokens,
+                    crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+                )
+            })
+            .await;
+            let tried = std::fs::read_to_string(&calls).unwrap_or_default();
+            assert!(tried.contains("@openai/codex"), "{tried}");
+            if let Err(failure) = started {
+                assert_eq!(failure.kind, StartFailureKind::Unavailable, "{failure}");
+            }
         },
     );
 }

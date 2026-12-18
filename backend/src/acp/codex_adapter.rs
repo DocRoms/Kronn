@@ -132,6 +132,78 @@ impl CodexAcpAdapter {
     pub fn permission_audit_log(&self) -> Vec<AcpAuditEntry> {
         self.broker.audit_log()
     }
+
+    /// The arguments a turn opens with: its command, the owner's configuration
+    /// switch, the thread it resumes.
+    fn turn_args(&self, known_thread: Option<&String>) -> Vec<String> {
+        let mut args: Vec<String> = self
+            .launch
+            .worker_args
+            .clone()
+            .unwrap_or_else(|| vec!["exec".into()]);
+        if self.launch.ignore_user_config {
+            crate::core::agent_user_config::apply_to_args(
+                &crate::models::AgentType::Codex,
+                &mut args,
+            );
+        }
+        if let Some(thread) = known_thread {
+            args.push("resume".into());
+            args.push(thread.clone());
+        }
+        args
+    }
+
+    /// The sandbox mode a turn passes. `codex exec resume` rejects `--sandbox`
+    /// and does not keep the first turn's mode, so a resumed turn passes it as a
+    /// config override. Worker and read-only-repo launches carry their own.
+    fn sandbox_args(&self, resumed: bool) -> Vec<String> {
+        if self.launch.worker_context.is_some() || self.launch.worker_args.is_some() {
+            return Vec::new();
+        }
+        match self.broker.session_policy().codex_sandbox {
+            Some(sandbox) if resumed => vec!["-c".into(), format!("sandbox_mode=\"{sandbox}\"")],
+            Some(sandbox) => vec![format!("--sandbox={sandbox}")],
+            None => Vec::new(),
+        }
+    }
+
+    fn spawn_launch<'a>(
+        &'a self,
+        args: &'a [String],
+        registered: &'a Result<crate::core::vault_guard::OutsideRoom, String>,
+    ) -> crate::agents::runner::ConfinedLaunch<'a> {
+        crate::agents::runner::ConfinedLaunch {
+            binary: &self.program,
+            npx_package: None,
+            args,
+            npx: false,
+            env_key: "OPENAI_API_KEY",
+            full_access: self.broker.full_access(),
+            task_worker: self.launch.worker_context.is_some(),
+            run_artifacts: &self.launch.run_artifacts,
+            codex_room: self.launch.codex_room.as_ref(),
+            codex_registered: registered,
+        }
+    }
+
+    fn registered(&self) -> Result<crate::core::vault_guard::OutsideRoom, String> {
+        match &self.launch.codex_registered_unread {
+            Some(why) => Err(why.clone()),
+            None => Ok(self.launch.codex_registered_hidden.clone()),
+        }
+    }
+
+    /// The sandbox refusal this adapter's next turn in `cwd` would meet at its
+    /// spawn: checked before the session starts, so it is settled as a refusal.
+    pub(crate) async fn launch_refusal(&self, cwd: &std::path::Path) -> Option<String> {
+        let known = self.thread_id.lock().await.clone();
+        let mut args = self.turn_args(known.as_ref());
+        args.extend(self.sandbox_args(known.is_some()));
+        args.push("-".into());
+        let registered = self.registered();
+        crate::agents::runner::spawn_refusal(self.spawn_launch(&args, &registered), cwd)
+    }
 }
 
 /// Captured from the approved project launch, never from model text or
@@ -570,21 +642,7 @@ impl AcpTransport for CodexAcpAdapter {
         })?;
         let known_thread = self.thread_id.lock().await.clone();
 
-        let mut args: Vec<String> = self
-            .launch
-            .worker_args
-            .clone()
-            .unwrap_or_else(|| vec!["exec".into()]);
-        if self.launch.ignore_user_config {
-            crate::core::agent_user_config::apply_to_args(
-                &crate::models::AgentType::Codex,
-                &mut args,
-            );
-        }
-        if let Some(thread) = &known_thread {
-            args.push("resume".into());
-            args.push(thread.clone());
-        }
+        let mut args = self.turn_args(known_thread.as_ref());
         args.push("--json".into());
         // Read-only workflow launches also reuse the direct argv, including
         // this flag, but still need the project MCP override below.
@@ -631,19 +689,7 @@ impl AcpTransport for CodexAcpAdapter {
                 serde_json::to_string(effort).unwrap_or_else(|_| "\"\"".into())
             ));
         }
-        // `codex exec resume` rejects `--sandbox` and does not keep the first
-        // turn's mode, so a resumed turn passes it as a config override.
-        // Worker and read-only-repo launches carry their own policy args.
-        if self.launch.worker_context.is_none() && self.launch.worker_args.is_none() {
-            if let Some(sandbox) = self.broker.session_policy().codex_sandbox {
-                if known_thread.is_none() {
-                    args.push(format!("--sandbox={sandbox}"));
-                } else {
-                    args.push("-c".into());
-                    args.push(format!("sandbox_mode=\"{sandbox}\""));
-                }
-            }
-        }
+        args.extend(self.sandbox_args(known_thread.is_some()));
         args.push("-".into());
 
         let mut child = crate::agents::runner::try_spawn_granted(
@@ -665,12 +711,8 @@ impl AcpTransport for CodexAcpAdapter {
             self.broker.full_access(),
             &self.launch.run_artifacts,
             self.launch.codex_room.as_ref(),
-            &match &self.launch.codex_registered_unread {
-                Some(why) => Err(why.clone()),
-                None => Ok(self.launch.codex_registered_hidden.clone()),
-            },
-        )
-        .map_err(|failure| AcpError::Transport(failure.message))?;
+            &self.registered(),
+        )?;
         let mut stdin = child
             .stdin
             .take()

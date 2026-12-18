@@ -541,6 +541,20 @@ pub enum AcpError {
     /// distinct and must be returned to the caller.
     #[error("ACP session does not exist")]
     SessionNotFound,
+    /// KT-2451 — the launch's sandbox refused it: settled, its own words shown.
+    #[error("{0}")]
+    Refused(String),
+}
+
+impl From<crate::agents::runner::StartFailure> for AcpError {
+    fn from(failure: crate::agents::runner::StartFailure) -> Self {
+        match failure.kind {
+            crate::agents::runner::StartFailureKind::Refused => Self::Refused(failure.message),
+            crate::agents::runner::StartFailureKind::Unavailable => {
+                Self::Transport(failure.message)
+            }
+        }
+    }
 }
 
 #[async_trait]

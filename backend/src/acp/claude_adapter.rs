@@ -465,8 +465,7 @@ impl AcpTransport for ClaudeAcpAdapter {
             None,
             // A Claude launch never runs under Kronn's Codex profile.
             &Ok(Default::default()),
-        )
-        .map_err(|failure| AcpError::Transport(failure.message))?;
+        )?;
         let mut stdin = child
             .stdin
             .take()

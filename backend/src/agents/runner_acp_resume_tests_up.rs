@@ -13,6 +13,8 @@ enum PromptOutcome {
     Complete,
     Fail(String),
     WaitForCancel,
+    /// The adapter's spawn refused by the launch's sandbox.
+    Refused(String),
 }
 
 #[derive(Clone, Copy)]
@@ -118,6 +120,7 @@ impl AcpTransport for RunnerTransport {
             }
             PromptOutcome::Fail(error) => Err(AcpError::Transport(error.clone())),
             PromptOutcome::WaitForCancel => std::future::pending().await,
+            PromptOutcome::Refused(refusal) => Err(AcpError::Refused(refusal.clone())),
         }
     }
     async fn cancel(&self, _: &AcpSessionTarget) -> Result<(), AcpError> {
@@ -152,6 +155,50 @@ async fn collect_output(process: &mut AgentProcess) -> String {
         output.push_str(&line);
     }
     output
+}
+
+// KT-2451 — a sandbox refusal an adapter meets at its spawn stays a refusal through
+// ACP, and the session shows it in its own words, once: not as a transport crash.
+#[tokio::test]
+async fn a_sandbox_refusal_met_by_an_adapter_is_shown_in_its_own_words() {
+    use crate::agents::runner::StartFailure;
+    assert_eq!(
+        AcpError::from(StartFailure::refused("refused: x")),
+        AcpError::Refused("refused: x".into())
+    );
+    assert_eq!(
+        AcpError::from(StartFailure::unavailable("gone")),
+        AcpError::Transport("gone".into())
+    );
+    let refusal = "refused: « /tmp/a/own » lies inside « /tmp »";
+    let fixture = transport(ResumeOutcome::Ok, PromptOutcome::Refused(refusal.into()));
+    let mut process = run_acp_session(
+        AcpSessionRequest {
+            step_tools: None,
+            agent_type: &AgentType::OpenCode,
+            work_dir: Path::new("."),
+            prompt: "p",
+            system_context: "",
+            project_path: "",
+            model_flag: None,
+            reasoning_effort: None,
+            parent_cancel: None,
+            discussion_id: None,
+            resume_id: None,
+            session_store: None,
+            fallback_prompt: None,
+            provenance: None,
+            activity: None,
+            idle_timeout: None,
+            run_progress: None,
+        },
+        fixture,
+    )
+    .await
+    .expect("the session starts; its adapter spawns at the prompt");
+    assert_eq!(collect_output(&mut process).await, "");
+    assert!(!process.child.wait().await.expect("lifeline").success());
+    assert_eq!(process.captured_stderr(), [refusal]);
 }
 
 /// KT-1278 — over ACP the context and the task are ONE user message. An

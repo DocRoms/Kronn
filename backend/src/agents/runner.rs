@@ -4128,6 +4128,8 @@ pub struct StartFailure {
     pub message: String,
 }
 
+// No conversion from a bare message: each failure says at its source whether
+// a later try can help.
 impl StartFailure {
     pub fn refused(message: impl Into<String>) -> Self {
         Self {
@@ -4135,20 +4137,18 @@ impl StartFailure {
             message: message.into(),
         }
     }
-}
 
-impl From<String> for StartFailure {
-    fn from(message: String) -> Self {
+    pub fn unavailable(message: impl Into<String>) -> Self {
         Self {
             kind: StartFailureKind::Unavailable,
-            message,
+            message: message.into(),
         }
     }
 }
 
-impl From<&str> for StartFailure {
-    fn from(message: &str) -> Self {
-        message.to_string().into()
+impl std::fmt::Display for StartFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
     }
 }
 
@@ -4675,7 +4675,8 @@ pub async fn start_agent_classified(
         let unlimited = config
             .access
             .is_some_and(|access| access.confinement == crate::core::access::Confinement::None);
-        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
+            .map_err(StartFailure::unavailable)?;
         let checkouts = config.room_checkouts.to_vec();
         let roots = tokio::task::spawn_blocking(move || {
             let roots = super::read_only_repos::native_room_roots(&work_dir, &checkouts);
@@ -4698,7 +4699,8 @@ pub async fn start_agent_classified(
             (roots, fallback)
         })
         .await
-        .map_err(|error| format!("room policy resolution failed: {error}"))?;
+        .map_err(|error| format!("room policy resolution failed: {error}"))
+        .map_err(StartFailure::unavailable)?;
         match (roots, unlimited) {
             ((Ok(roots), _), true) => Some(crate::acp::BrokerRoots::Unlimited(roots)),
             ((Ok(roots), _), false) => Some(crate::acp::BrokerRoots::Within(roots)),
@@ -4714,15 +4716,17 @@ pub async fn start_agent_classified(
                 "room checkouts and read_only_repos are separate read policies",
             ));
         }
-        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
+            .map_err(StartFailure::unavailable)?;
         let checkouts = config.room_checkouts.to_vec();
-        let registered = registered_for_launch(config.access)?;
+        let registered = registered_for_launch(config.access).map_err(StartFailure::unavailable)?;
         Some(
             tokio::task::spawn_blocking(move || {
                 super::read_only_repos::codex_room_launch_hiding(&work_dir, &checkouts, &registered)
             })
             .await
-            .map_err(|error| format!("room policy resolution failed: {error}"))?
+            .map_err(|error| format!("room policy resolution failed: {error}"))
+            .map_err(StartFailure::unavailable)?
             .map_err(StartFailure::refused)?,
         )
     } else {
@@ -4731,7 +4735,8 @@ pub async fn start_agent_classified(
     // KT-2103 (F8), KT-2451 — a Codex launch outside a room hides the registered
     // projects too (Linux) and never writes them; applied at the spawn.
     let codex_registered = if *config.agent_type == AgentType::Codex && !confined_codex {
-        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
+            .map_err(StartFailure::unavailable)?;
         let opened: Vec<PathBuf> = config
             .read_only_repos
             .iter()
@@ -4749,7 +4754,8 @@ pub async fn start_agent_classified(
             codex_registered_hiding(cfg!(target_os = "linux"), &work_dir, &opened, &registered)
         })
         .await
-        .map_err(|error| format!("registered projects resolution failed: {error}"))?
+        .map_err(|error| format!("registered projects resolution failed: {error}"))
+        .map_err(StartFailure::unavailable)?
     } else {
         Ok(Default::default())
     };
@@ -4759,10 +4765,11 @@ pub async fn start_agent_classified(
                 "room checkouts and read_only_repos are separate read policies",
             ));
         }
-        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
+            .map_err(StartFailure::unavailable)?;
         let agent_type = config.agent_type.clone();
         let checkouts = config.room_checkouts.to_vec();
-        let registered = registered_for_launch(config.access)?;
+        let registered = registered_for_launch(config.access).map_err(StartFailure::unavailable)?;
         Some(
             tokio::task::spawn_blocking(move || {
                 super::read_only_repos::ReadOnlyRepos::resolve_room_confined_hiding(
@@ -4773,7 +4780,8 @@ pub async fn start_agent_classified(
                 )
             })
             .await
-            .map_err(|error| format!("room policy resolution failed: {error}"))?
+            .map_err(|error| format!("room policy resolution failed: {error}"))
+            .map_err(StartFailure::unavailable)?
             .map_err(StartFailure::refused)?,
         )
     } else if policy == RoomReadPolicy::ClaudeRules {
@@ -4782,7 +4790,8 @@ pub async fn start_agent_classified(
                 "room checkouts and read_only_repos are separate read policies",
             ));
         }
-        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
+            .map_err(StartFailure::unavailable)?;
         // The scan for secrets and the Git read are blocking: off the executor.
         let agent_type = config.agent_type.clone();
         let checkouts = config.room_checkouts.to_vec();
@@ -4790,12 +4799,14 @@ pub async fn start_agent_classified(
             super::read_only_repos::ReadOnlyRepos::resolve_room(&agent_type, &work_dir, &checkouts)
         })
         .await
-        .map_err(|error| format!("room policy resolution failed: {error}"))?
+        .map_err(|error| format!("room policy resolution failed: {error}"))
+        .map_err(StartFailure::unavailable)?
         .map_err(StartFailure::refused)?
     } else if !has_read_only_paths {
         None
     } else {
-        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
+            .map_err(StartFailure::unavailable)?;
         super::read_only_repos::ReadOnlyRepos::resolve_with_dirs(
             config.agent_type,
             &work_dir,
@@ -5206,10 +5217,9 @@ pub async fn start_agent_classified(
     // counts in the response, (3) works without the ollama binary (Docker).
     if is_http_chat_agent(config.agent_type) {
         if *config.agent_type == AgentType::Custom && config.external_http.is_none() {
-            return Err(
-                "The selected external API connection is unavailable. Select the connection again or recreate it in Settings → Agents."
-                    .into(),
-            );
+            return Err(StartFailure::unavailable(
+                "The selected external API connection is unavailable. Select the connection again or recreate it in Settings → Agents.",
+            ));
         }
         let model_flag = effective_model_flag(
             config.model_override,
@@ -5223,37 +5233,33 @@ pub async fn start_agent_classified(
         let model = match (config.agent_type, model_flag.as_deref()) {
             (_, Some(m)) if !m.is_empty() => m,
             (AgentType::LiteLlm, _) => {
-                return Err(
+                return Err(StartFailure::unavailable(
                     "No LiteLLM model configured. Pick one in Settings → Agents → \
-                            LiteLLM, or set a model override on the step."
-                        .into(),
-                )
+                            LiteLLM, or set a model override on the step.",
+                ))
             }
             // Same reasoning as LiteLLM, for a different reason: the NVIDIA
             // catalogue lists ~100 ids the ACCOUNT may not be entitled to, so a
             // guess yields a 404 (or a request that never answers) instead of a
             // readable refusal. Never invent one (KT-337).
             (AgentType::Nvidia, _) => {
-                return Err(
+                return Err(StartFailure::unavailable(
                     "No NVIDIA model configured. Pick one in Settings → Agents → \
-                            NVIDIA, or set a model override on the step."
-                        .into(),
-                )
+                            NVIDIA, or set a model override on the step.",
+                ))
             }
             (AgentType::Custom, _) => {
-                return Err(
-                    "No model configured for this external API connection. Pick a model for the selected tier in Settings → Agents."
-                        .into(),
-                )
+                return Err(StartFailure::unavailable(
+                    "No model configured for this external API connection. Pick a model for the selected tier in Settings → Agents.",
+                ))
             }
             (AgentType::Ollama, _) => {
                 return Err(StartFailure::refused(missing_ollama_model_error()))
             }
             _ => {
-                return Err(
-                    "No model configured for this HTTP provider. Choose an available model for the selected tier in Settings → Agents, or set a model override on the step."
-                        .into(),
-                )
+                return Err(StartFailure::unavailable(
+                    "No model configured for this HTTP provider. Choose an available model for the selected tier in Settings → Agents, or set a model override on the step.",
+                ))
             }
         };
         // Both OpenAI-compatible providers read their endpoint and key from their
@@ -5311,7 +5317,7 @@ pub async fn start_agent_classified(
             config.run_progress,
         )
         .await
-        .map_err(StartFailure::from);
+        .map_err(StartFailure::unavailable);
     }
 
     // Resolve model: explicit per-step/per-QP override wins, else tier → model.
@@ -5342,13 +5348,13 @@ pub async fn start_agent_classified(
         && *config.agent_type == AgentType::Codex
         && codex_task_worker_mcp_override().is_none()
     {
-        return Err(
-            "Codex task worker cannot start: the kronn-internal delivery bridge is unavailable"
-                .into(),
-        );
+        return Err(StartFailure::unavailable(
+            "Codex task worker cannot start: the kronn-internal delivery bridge is unavailable",
+        ));
     }
     // Use work_dir (or project_path) for the agent's CWD
-    let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)?;
+    let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
+        .map_err(StartFailure::unavailable)?;
     // KT-2103 — one policy, whichever route spawns the CLI.
     let launch_policy = match &read_only_repos {
         Some(policy) => Some(LaunchPolicy::Repos(policy)),
@@ -5390,7 +5396,7 @@ pub async fn start_agent_classified(
     let acp_resume_id = (!task_worker).then_some(config.cli_resume_id).flatten();
     // Every launch carries its own token; one that cannot be minted does not
     // start, rather than leaving its bridge on loopback trust.
-    let bridge = Some(mint_launch_bridge_token(&config)?);
+    let bridge = Some(mint_launch_bridge_token(&config).map_err(StartFailure::unavailable)?);
     let bridge_value = bridge.as_ref().map(|guard| guard.value().to_owned());
     // Only the Claude adapter knows `--chrome`: any other route would launch
     // without the browser the step was written for.
@@ -5424,12 +5430,14 @@ pub async fn start_agent_classified(
             if let Some(transport) = test_acp_routes::transport_for(&config, &work_dir) {
                 return run_acp_session(request, transport)
                     .await
-                    .map_err(StartFailure::from);
+                    .map_err(StartFailure::unavailable);
             }
             // Kiro ships as a host binary; the Linux container needs its own
             // copy before the ACP subprocess can start.
             if matches!(config.agent_type, AgentType::Kiro) {
-                ensure_kiro_cli_available().await?;
+                ensure_kiro_cli_available()
+                    .await
+                    .map_err(StartFailure::unavailable)?;
             }
             let native_env = crate::acp::NativeLaunchEnv {
                 discussion_id: config.discussion_id.map(str::to_owned),
@@ -5452,7 +5460,7 @@ pub async fn start_agent_classified(
             return start_native_acp(request, launch_full_access, native_env)
                 .await
                 .map(|process| process.holding_bridge_token(bridge))
-                .map_err(StartFailure::from);
+                .map_err(StartFailure::unavailable);
         }
         crate::acp::AcpProductionRoute::AdaptedAcp => {
             tracing::info!(
@@ -5490,7 +5498,7 @@ pub async fn start_agent_classified(
                     transport,
                 )
                 .await
-                .map_err(StartFailure::from);
+                .map_err(StartFailure::unavailable);
             }
             let env_key = if *config.agent_type == AgentType::ClaudeCode {
                 "ANTHROPIC_API_KEY"
@@ -5501,21 +5509,24 @@ pub async fn start_agent_classified(
                 // KT-2273 — the rules are built first: a path no rule spells
                 // refuses the worker before any process starts.
                 let args =
-                    adapter_task_worker_args(config.agent_type, &work_dir, config.project_path)?;
+                    adapter_task_worker_args(config.agent_type, &work_dir, config.project_path)
+                        .map_err(StartFailure::unavailable)?;
                 if *config.agent_type == AgentType::ClaudeCode {
                     probe_claude_task_worker_auth(
                         "claude",
                         Some("@anthropic-ai/claude-code"),
                         &work_dir,
                     )
-                    .await?;
+                    .await
+                    .map_err(StartFailure::unavailable)?;
                 }
                 Some(args)
             } else {
                 launch_policy
                     .as_ref()
                     .map(|policy| adapter_launch_args(config.agent_type, &work_dir, policy))
-                    .transpose()?
+                    .transpose()
+                    .map_err(StartFailure::unavailable)?
             };
             let launch = AdapterLaunchOptions {
                 worker_context: config.task_worker_context.cloned(),
@@ -5545,8 +5556,7 @@ pub async fn start_agent_classified(
                 launch,
             )
             .await
-            .map(|process| process.holding_bridge_token(bridge))
-            .map_err(StartFailure::from);
+            .map(|process| process.holding_bridge_token(bridge));
         }
         _ => {}
     }
@@ -5574,10 +5584,13 @@ pub async fn start_agent_classified(
             // A task worker never resumes: its worktree is fresh and its
             // conversation starts with the task, not with a room's history.
             (!task_worker).then_some(config.cli_resume_id).flatten(),
-        )?;
+        )
+        .map_err(StartFailure::unavailable)?;
 
     if let Some(policy) = &launch_policy {
-        policy.apply(config.agent_type, &work_dir, &mut args)?;
+        policy
+            .apply(config.agent_type, &work_dir, &mut args)
+            .map_err(StartFailure::unavailable)?;
     }
     if *config.agent_type == AgentType::ClaudeCode {
         hold_claude_setting_sources(
@@ -5611,7 +5624,8 @@ pub async fn start_agent_classified(
             // single internal server, together with `--strict-mcp-config`,
             // prevents an untrusted task from inheriting every project MCP.
             let project_root = crate::core::scanner::resolve_host_path(config.project_path);
-            let worker_mcp = claude_task_worker_mcp_config(&project_root)?;
+            let worker_mcp =
+                claude_task_worker_mcp_config(&project_root).map_err(StartFailure::unavailable)?;
             insert_claude_mcp_config(&mut args, worker_mcp, true);
         } else if let Some(mcp_json) = claude_project_mcp_config(config.project_path, &work_dir) {
             // Strict, so the agent gets exactly the servers Kronn declares
@@ -5657,10 +5671,14 @@ pub async fn start_agent_classified(
     };
 
     if task_worker && *config.agent_type == AgentType::ClaudeCode {
-        probe_claude_task_worker_auth(binary, npx_pkg, &work_dir).await?;
+        probe_claude_task_worker_auth(binary, npx_pkg, &work_dir)
+            .await
+            .map_err(StartFailure::unavailable)?;
     }
     if task_worker && *config.agent_type == AgentType::CopilotCli {
-        probe_copilot_task_worker_auth(binary, npx_pkg, &work_dir).await?;
+        probe_copilot_task_worker_auth(binary, npx_pkg, &work_dir)
+            .await
+            .map_err(StartFailure::unavailable)?;
     }
 
     // Invalidate before spawning, not when an init event happens to arrive.
@@ -5670,7 +5688,8 @@ pub async fn start_agent_classified(
         if let Some(store) = config.acp_session_store.as_ref() {
             store
                 .prepare_cli_print_turn(config.agent_type, &work_dir)
-                .await?;
+                .await
+                .map_err(StartFailure::unavailable)?;
         }
     }
 
@@ -5705,8 +5724,14 @@ pub async fn start_agent_classified(
     ) {
         Ok(c) => c,
         // KT-2261 — npx and every later try meet the same refusal.
-        Err(failure) if failure.kind == StartFailureKind::Refused => return Err(failure),
-        Err(StartFailure { message: e, .. }) => {
+        Err(StartFailure {
+            kind: StartFailureKind::Refused,
+            message,
+        }) => return Err(StartFailure::refused(message)),
+        Err(StartFailure {
+            kind: StartFailureKind::Unavailable,
+            message: e,
+        }) => {
             tracing::info!("Direct binary '{}' failed ({}), trying npx...", binary, e);
             if let Some(pkg) = npx_pkg {
                 let runtime = super::probe_npx_runtime(pkg, false, &work_dir).await;
@@ -5745,14 +5770,13 @@ pub async fn start_agent_classified(
                 )
                 .map_err(|error| match error.kind {
                     StartFailureKind::Refused => error,
-                    StartFailureKind::Unavailable => format!(
+                    StartFailureKind::Unavailable => StartFailure::unavailable(format!(
                         "Direct CLI launch failed: {e}; npx fallback failed: {}",
                         error.message
-                    )
-                    .into(),
+                    )),
                 })?
             } else {
-                return Err(e.into());
+                return Err(StartFailure::unavailable(e));
             }
         }
     };
@@ -6136,7 +6160,7 @@ async fn start_adapted_acp(
     request: AcpSessionRequest<'_>,
     full_access: bool,
     launch: AdapterLaunchOptions,
-) -> Result<AgentProcess, String> {
+) -> Result<AgentProcess, StartFailure> {
     use crate::acp::{AcpSessionScope, AcpTransport, ClaudeAcpAdapter, CodexAcpAdapter};
 
     let agent_type = request.agent_type;
@@ -6161,8 +6185,8 @@ async fn start_adapted_acp(
             ClaudeAcpAdapter::new(model, reasoning_effort, full_access, discussion_id, scope)
                 .with_launch_options(launch),
         ),
-        AgentType::Codex => Arc::new(
-            CodexAcpAdapter::new(
+        AgentType::Codex => {
+            let adapter = CodexAcpAdapter::new(
                 model,
                 reasoning_effort,
                 full_access,
@@ -6171,9 +6195,19 @@ async fn start_adapted_acp(
                 scope,
             )
             .with_discussion_store(request.session_store.clone())
-            .with_launch_options(launch),
-        ),
-        other => return Err(format!("{other:?} has no ACP adapter")),
+            .with_launch_options(launch);
+            // KT-2451 — its spawn waits for the first prompt: a sandbox refusal
+            // is met now, and settled like the direct route's.
+            if let Some(refusal) = adapter.launch_refusal(request.work_dir).await {
+                return Err(StartFailure::refused(refusal));
+            }
+            Arc::new(adapter)
+        }
+        other => {
+            return Err(StartFailure::unavailable(format!(
+                "{other:?} has no ACP adapter"
+            )))
+        }
     };
     run_acp_session(
         AcpSessionRequest {
@@ -6184,6 +6218,7 @@ async fn start_adapted_acp(
         transport,
     )
     .await
+    .map_err(StartFailure::unavailable)
 }
 
 /// The command line the ACP adapter route spawns a policy-confined agent with
@@ -7046,6 +7081,14 @@ pub async fn run_acp_session(
             }
             (Ok(()), None) if !cancelled && !stalled => true,
             (Ok(()), None) => false,
+            // KT-2451 — a sandbox refusal met at the spawn, in its own words.
+            (Err(crate::acp::AcpError::Refused(refusal)), None) => {
+                tracing::warn!(agent = %event_agent_label, "{refusal}");
+                if let Ok(mut capture) = task_stderr.lock() {
+                    capture.push(refusal.clone());
+                }
+                false
+            }
             (Err(error), None) => {
                 let diagnostic = acp_failure_diagnostic("prompt", &error.to_string());
                 tracing::warn!(agent = %event_agent_label, "{diagnostic}");
@@ -16236,7 +16279,7 @@ pub fn try_spawn_granted(
     // lives inside WSL (`via_wsl`) so we can pick the right exec strategy
     // below — sending a Linux path to a Windows-native spawn would just fail.
     let (cmd_name, mut cmd_args, resolved_via_wsl) =
-        resolve_agent_invocation(binary, npx_package, args)?;
+        resolve_agent_invocation(binary, npx_package, args).map_err(StartFailure::unavailable)?;
     // KT-1971 — the process gets a settings document too large for an argument
     // as a file; `args` keeps the document for what reads it below.
     // Only a document that enables the CLI's own sandbox is handed over (the
@@ -16251,7 +16294,8 @@ pub fn try_spawn_granted(
         });
     if sandbox_required && (binary == "claude" || npx_package == Some("@anthropic-ai/claude-code"))
     {
-        claude_task_worker_platform_check(cfg!(windows), resolved_via_wsl)?;
+        claude_task_worker_platform_check(cfg!(windows), resolved_via_wsl)
+            .map_err(StartFailure::unavailable)?;
     }
 
     // Trust the workspace and its optional host alias in one inline table,
@@ -16300,65 +16344,23 @@ pub fn try_spawn_granted(
     let (final_cmd, final_args, browser_env) = if runs_in_wsl || resolved_via_wsl {
         (final_cmd, final_args, None)
     } else {
-        let mut roots = crate::core::vault_guard::LaunchRoots::discover(
+        confined_invocation(
+            ConfinedLaunch {
+                binary,
+                npx_package,
+                args,
+                npx: npx_package.is_some() && cmd_name != binary,
+                env_key,
+                full_access,
+                task_worker: task_worker_context.is_some(),
+                run_artifacts,
+                codex_room,
+                codex_registered,
+            },
             Path::new(&effective_work_dir),
-            npx_package.is_some() && cmd_name != binary,
-        )
-        // KT-1587 — the run artifacts root, but for the run directory granted.
-        .with_run_artifacts(run_artifacts);
-        // KT-1656 — and the credential files of the home that this agent does
-        // not own (`~/.gemini` for a Claude, `~/.codex` for a Gemini, …).
-        // KT-2103 — a Codex room launch takes its typed mode and roots, so a
-        // resumed turn (`-c sandbox_mode`, no `--sandbox`) keeps its profile.
-        let sandbox = crate::core::vault_guard::with_codex_room(
-            crate::core::vault_guard::launch_sandbox(binary, npx_package, args),
-            &mut roots,
-            codex_room,
-        );
-        let family = crate::core::child_env::AgentFamily::from_launch(binary, npx_package, env_key);
-        // The launch's trust level, not the kind of its sandbox: a task worker
-        // never has the owner's full access, whatever agent it runs.
-        let owner_full_access = full_access && task_worker_context.is_none();
-        let confinement = if codex_room.is_some() {
-            crate::core::vault_guard::codex_room_confinement(family, sandbox, owner_full_access)
-        } else {
-            crate::core::vault_guard::launch_confinement_for(family, sandbox, owner_full_access)
-        };
-        let outside = crate::core::vault_guard::registered_hidden_for(
-            sandbox,
-            codex_room.is_some(),
-            confinement.is_some(),
-            codex_registered,
-        )
-        .map_err(StartFailure::refused)?;
-        (
-            roots.registered_hidden,
-            roots.write_closed,
-            roots.shown_closed,
-        ) = (outside.hidden, outside.write_closed, outside.shown);
-        // KT-2273 — refused where the sandbox text is written: a path that is
-        // not UTF-8 would be confined at another path. Every sandbox refusal is
-        // settled by the launch's inputs: npx or a later try meets it again.
-        let (program, wrapped_args, outcome) = crate::core::vault_guard::wrap_launch(
-            confinement.as_ref(),
-            sandbox,
-            &roots,
             final_cmd,
             final_args,
-        )
-        .map_err(StartFailure::refused)?;
-        match outcome {
-            crate::core::vault_guard::Confined::Unchanged(why) => {
-                tracing::debug!("Kronn vault not sandboxed for this launch: {why}");
-            }
-            crate::core::vault_guard::Confined::Replaced => {
-                tracing::debug!("Codex's own sandbox replaced by Kronn's, vault hidden");
-            }
-            crate::core::vault_guard::Confined::Wrapped => {}
-        }
-        let browser_env =
-            crate::core::vault_guard::browser_env_inside(&outcome, cfg!(target_os = "macos"));
-        (program, wrapped_args, browser_env)
+        )?
     };
 
     let route = crate::core::child_env::ChildRoute::Agent(
@@ -16447,7 +16449,8 @@ pub fn try_spawn_granted(
     if let Some(project_path) = work_dir.to_str() {
         crate::core::mcp_scanner::ensure_local_exclude(project_path, ".kronn/tmp/");
     }
-    crate::core::child_env::apply_agent_launch(cmd.as_std_mut(), work_dir, &launch, backend_url)?;
+    crate::core::child_env::apply_agent_launch(cmd.as_std_mut(), work_dir, &launch, backend_url)
+        .map_err(StartFailure::unavailable)?;
     // KT-1645 — no agent moves the owner's main checkout (checkout, switch, reset,
     // stash) without the human's confirmation. Not for an agent in WSL, whose
     // `PATH` is the Linux side's.
@@ -16589,7 +16592,9 @@ pub fn try_spawn_granted(
             "Claude task-worker invocation receipt: {}",
             receipt.compact()
         );
-        receipt.validate_single_argument_limit()?;
+        receipt
+            .validate_single_argument_limit()
+            .map_err(StartFailure::unavailable)?;
     }
 
     let mut granted = launch.granted();
@@ -16604,27 +16609,30 @@ pub fn try_spawn_granted(
         });
     }
 
-    // Name the carrier before the OS refuses the whole invocation for it.
+    // Name the carrier before the OS refuses the whole invocation for it: settled
+    // by the launch's inputs, npx or a later try meets it again.
     if let Some(offender) = nul_byte_offender(&cmd) {
-        return Err(format!(
+        return Err(StartFailure::refused(format!(
             "{cmd_name} cannot start: {offender} contains a NUL byte, which the operating system \
              refuses in a command line. This never resolves on its own — the value must be fixed \
              at its source. No argument or environment content was logged."
-        )
-        .into());
+        )));
     }
 
-    let mut child = cmd.spawn().map_err(|error| {
-        if let Some(receipt) = invocation_receipt {
-            format!(
+    let mut child = cmd
+        .spawn()
+        .map_err(|error| {
+            if let Some(receipt) = invocation_receipt {
+                format!(
                 "Spawn failed for {cmd_name}: {error}; Claude task-worker invocation receipt: {}. \
                  Use `task_exec_reassign` to move this execution to another available worker.",
                 receipt.compact()
             )
-        } else {
-            format!("Spawn failed for {cmd_name}: {error}")
-        }
-    })?;
+            } else {
+                format!("Spawn failed for {cmd_name}: {error}")
+            }
+        })
+        .map_err(StartFailure::unavailable)?;
 
     // Feed the prompt over stdin when requested. The caller uses this path
     // for Claude Code to keep large prompts off the argv size cap (~128 KiB
@@ -16646,6 +16654,108 @@ pub fn try_spawn_granted(
     }
 
     Ok(child)
+}
+
+/// What decides a launch's confinement, beside its command.
+pub(crate) struct ConfinedLaunch<'a> {
+    pub binary: &'a str,
+    pub npx_package: Option<&'a str>,
+    pub args: &'a [String],
+    /// Resolved to `npx`: its package cache is written.
+    pub npx: bool,
+    pub env_key: &'a str,
+    pub full_access: bool,
+    pub task_worker: bool,
+    pub run_artifacts: &'a [PathBuf],
+    pub codex_room: Option<&'a crate::core::vault_guard::CodexRoomLaunch>,
+    pub codex_registered: &'a Result<crate::core::vault_guard::OutsideRoom, String>,
+}
+
+/// A program, its arguments, and the environment a browser inside its sandbox needs.
+type Invocation = (String, Vec<String>, Option<(&'static str, &'static str)>);
+
+/// `program args` behind the launch's sandbox, with the environment a browser
+/// inside it needs. KT-1495 — every native agent process loses the Kronn data
+/// directory (and only that) to an OS sandbox: its own shell and file tools could
+/// otherwise read the keys and the database whatever Kronn's gates say. A host
+/// with no sandbox, or the owner's setting off, leaves the launch as it was.
+fn confined_invocation(
+    launch: ConfinedLaunch<'_>,
+    work_dir: &Path,
+    program: String,
+    args: Vec<String>,
+) -> Result<Invocation, StartFailure> {
+    let mut roots = crate::core::vault_guard::LaunchRoots::discover(work_dir, launch.npx)
+        // KT-1587 — the run artifacts root, but for the run directory granted.
+        .with_run_artifacts(launch.run_artifacts);
+    // KT-1656 — and the credential files of the home that this agent does not
+    // own (`~/.gemini` for a Claude, `~/.codex` for a Gemini, …). KT-2103 — a
+    // Codex room launch takes its typed mode and roots, so a resumed turn
+    // (`-c sandbox_mode`, no `--sandbox`) keeps its profile.
+    let sandbox = crate::core::vault_guard::with_codex_room(
+        crate::core::vault_guard::launch_sandbox(launch.binary, launch.npx_package, launch.args),
+        &mut roots,
+        launch.codex_room,
+    );
+    let family = crate::core::child_env::AgentFamily::from_launch(
+        launch.binary,
+        launch.npx_package,
+        launch.env_key,
+    );
+    // The launch's trust level, not the kind of its sandbox: a task worker
+    // never has the owner's full access, whatever agent it runs.
+    let owner_full_access = launch.full_access && !launch.task_worker;
+    let confinement = if launch.codex_room.is_some() {
+        crate::core::vault_guard::codex_room_confinement(family, sandbox, owner_full_access)
+    } else {
+        crate::core::vault_guard::launch_confinement_for(family, sandbox, owner_full_access)
+    };
+    let outside = crate::core::vault_guard::registered_hidden_for(
+        sandbox,
+        launch.codex_room.is_some(),
+        confinement.is_some(),
+        launch.codex_registered,
+    )
+    .map_err(StartFailure::refused)?;
+    (
+        roots.registered_hidden,
+        roots.write_closed,
+        roots.shown_closed,
+    ) = (outside.hidden, outside.write_closed, outside.shown);
+    // KT-2273 — refused where the sandbox text is written: a path that is not
+    // UTF-8 would be confined at another path. Every sandbox refusal is settled
+    // by the launch's inputs: npx or a later try meets it again.
+    let (program, wrapped_args, outcome) =
+        crate::core::vault_guard::wrap_launch(confinement.as_ref(), sandbox, &roots, program, args)
+            .map_err(StartFailure::refused)?;
+    match outcome {
+        crate::core::vault_guard::Confined::Unchanged(why) => {
+            tracing::debug!("Kronn vault not sandboxed for this launch: {why}");
+        }
+        crate::core::vault_guard::Confined::Replaced => {
+            tracing::debug!("Codex's own sandbox replaced by Kronn's, vault hidden");
+        }
+        crate::core::vault_guard::Confined::Wrapped => {}
+    }
+    let browser_env =
+        crate::core::vault_guard::browser_env_inside(&outcome, cfg!(target_os = "macos"));
+    Ok((program, wrapped_args, browser_env))
+}
+
+/// The sandbox refusal a spawn of `binary` with `launch` would meet, checked
+/// before anything starts (an ACP adapter spawns at its first prompt). `None`
+/// when it would be confined, run as it is, or not found.
+pub(crate) fn spawn_refusal(launch: ConfinedLaunch<'_>, work_dir: &Path) -> Option<String> {
+    let (cmd_name, cmd_args, via_wsl) =
+        resolve_agent_invocation(launch.binary, launch.npx_package, launch.args).ok()?;
+    if via_wsl || agent_runs_in_wsl(&cmd_name, via_wsl) {
+        return None;
+    }
+    let (program, args, at) = platform_agent_invocation(cmd_name, cmd_args, via_wsl, work_dir);
+    confined_invocation(launch, Path::new(&at), program, args)
+        .err()
+        .filter(|failure| failure.kind == StartFailureKind::Refused)
+        .map(|failure| failure.message)
 }
 
 /// Text of a failed Claude result that gave no reason of its own.
