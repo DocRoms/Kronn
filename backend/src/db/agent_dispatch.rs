@@ -3469,6 +3469,7 @@ mod tests {
                     job_id: &job_id,
                     agent_override: None,
                     dedupe_key: None,
+                    connection_id: None,
                 }],
                 None,
             )

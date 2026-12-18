@@ -5292,6 +5292,7 @@ pub fn commit_provisioning_checkpoint(
         job_id: &job_id,
         agent_override,
         dedupe_key: Some(&dispatch_key),
+        connection_id: None,
     }];
     let (_sort_order, jobs) =
         crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
@@ -6308,6 +6309,7 @@ pub fn commit_review_checkpoint(
                     job_id: native.job_id,
                     agent_override,
                     dedupe_key: Some(native.dedupe_key),
+                    connection_id: None,
                 }]
             });
             let (_sort_order, native_jobs) =
@@ -6605,6 +6607,7 @@ pub fn commit_integration_rework(
             job_id: native.job_id,
             agent_override,
             dedupe_key: Some(native.dedupe_key),
+            connection_id: None,
         }]
     });
     let (_sort_order, native_jobs) =

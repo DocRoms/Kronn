@@ -1623,6 +1623,10 @@ pub struct UserDispatchSpec<'a> {
     /// attempt is idempotent. `None` keeps the historical caller-scoped
     /// `peer:{msg}` scheme, so every non-orchestration caller stays unchanged.
     pub dedupe_key: Option<&'a str>,
+    /// KT-2512 — the connection this dispatch runs on, from the target that
+    /// produced it. A human turn (send, revise) reads it; a peer turn still
+    /// matches its dispatches to its targets in order (KT-2515).
+    pub connection_id: Option<&'a str>,
 }
 
 /// Same acceptance transaction as [`insert_user_message_with_agent_handoff`],
@@ -1646,6 +1650,7 @@ pub fn insert_user_message_with_dispatch(
         job_id: dispatch_job_id,
         agent_override,
         dedupe_key: None,
+        connection_id: None,
     }];
     insert_user_message_with_agent_handoff_inner(
         conn,
@@ -1985,8 +1990,10 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
     Ok((sort_order, jobs))
 }
 
-/// The connection of each dispatch, read from the turn's typed targets. Targets
-/// are claimed in order, so two `Custom` targets of one turn keep their own.
+/// The connection of each peer dispatch, read from the turn's typed targets.
+/// Targets are claimed in order, so two `Custom` targets of one turn keep their
+/// own. A human turn's dispatch carries its connection instead (KT-2515 moves
+/// the peer turn to it).
 fn dispatch_connections<'t>(
     targets: &'t [MessageTarget],
     dispatches: &[UserDispatchSpec<'_>],
@@ -2011,22 +2018,22 @@ fn dispatch_connections<'t>(
         .collect()
 }
 
-/// KT-2512 — a human turn's punctual target runs on the connection it names;
-/// the principal keeps reading the room's own at launch. Returns the dedupe key
-/// (`{prefix}[:{agent}[:{connection}]]`) and that connection.
-fn human_turn_dispatch<'t>(
+/// KT-2512 — a human turn's dispatch runs on the connection it carries, never
+/// on one matched from the turn's targets. Returns the dedupe key
+/// (`{prefix}[:{agent}[:{connection}]]`), so two connection agents of one turn
+/// keep a job each, and that connection.
+fn human_turn_dispatch<'d>(
     prefix: &str,
-    dispatch: &UserDispatchSpec<'_>,
-    connection: Option<&'t str>,
-) -> (String, Option<&'t str>) {
-    let Some(agent) = dispatch.agent_override else {
-        return (prefix.to_string(), None);
+    dispatch: &UserDispatchSpec<'d>,
+) -> (String, Option<&'d str>) {
+    let key = match (dispatch.agent_override, dispatch.connection_id) {
+        (None, _) => prefix.to_string(),
+        (Some(agent), None) => format!("{prefix}:{}", format_agent_type(agent)),
+        (Some(agent), Some(connection)) => {
+            format!("{prefix}:{}:{connection}", format_agent_type(agent))
+        }
     };
-    let agent = format_agent_type(agent);
-    match connection {
-        Some(connection) => (format!("{prefix}:{agent}:{connection}"), Some(connection)),
-        None => (format!("{prefix}:{agent}"), None),
-    }
+    (key, dispatch.connection_id)
 }
 
 fn insert_message_with_targets_dispatches_and_cli_author(
@@ -2607,9 +2614,8 @@ fn insert_user_message_with_agent_handoff_inner(
     let dispatch_job = if !dispatches.is_empty() {
         let empty_chain = Vec::new();
         let prefix = format!("message:{}", stored.id);
-        let connections = dispatch_connections(targets, dispatches);
-        for (dispatch, connection) in dispatches.iter().zip(connections) {
-            let (dedupe_key, connection_id) = human_turn_dispatch(&prefix, dispatch, connection);
+        for dispatch in dispatches {
+            let (dedupe_key, connection_id) = human_turn_dispatch(&prefix, dispatch);
             super::agent_dispatch::enqueue_with_connection(
                 &tx,
                 super::agent_dispatch::NewAgentDispatchJob {
@@ -4425,9 +4431,8 @@ pub fn revise_message_with_dispatch_limits(
     let mut claimed_dispatch = None;
     let dispatch_job_id = if !request.dispatches.is_empty() {
         let prefix = format!("revision:{}", request.idempotency_key);
-        let connections = dispatch_connections(request.targets, request.dispatches);
-        for (dispatch, connection) in request.dispatches.iter().zip(connections) {
-            let (dedupe_key, connection_id) = human_turn_dispatch(&prefix, dispatch, connection);
+        for dispatch in request.dispatches {
+            let (dedupe_key, connection_id) = human_turn_dispatch(&prefix, dispatch);
             crate::db::agent_dispatch::enqueue_with_connection(
                 &transaction,
                 crate::db::agent_dispatch::NewAgentDispatchJob {

@@ -174,10 +174,11 @@ under an unrelated agent.
   ChatHeader picker (now `availableTargets`-aware). A human turn's punctual
   target or `@mention` of a connection agent queues its dispatch on that
   connection, on a send and on an edit alike, so it runs in a room led by
-  another agent too; two connections addressed together each keep theirs. The
-  principal's dispatch carries none and reads the room's sticky connection at
-  launch (KT-2512).
-  [src: file: backend/src/db/discussions.rs:2017-2030#human_turn_dispatch]
+  another agent too. Each dispatch carries the connection of the target that
+  produced it, never one matched from the turn's targets by position, so two
+  connections addressed together each keep theirs. The principal's dispatch
+  carries none and reads the room's sticky connection at launch (KT-2512).
+  [src: file: backend/src/db/discussions.rs:2025-2037#human_turn_dispatch]
 - **Quick Prompts** — connection picker already existed (KT-339/486).
 - **Compare** — the AI judge and prompt-improver launch now accept an
   optional `connection_id`, validated against the chosen `agent` the same

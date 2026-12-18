@@ -480,6 +480,41 @@ async fn human_dispatch_route(
     route_human_turn(no_agent, target)
 }
 
+/// KT-2512 — a native dispatch a human turn owes: its job id, the punctual
+/// agent (`None` for the principal) and the connection it runs on.
+type LocalDispatch = (String, Option<AgentType>, Option<String>);
+
+/// KT-2512 — the dispatch a route owes, if any. A punctual target runs on the
+/// connection it names; the principal carries none and reads the room's own at
+/// launch.
+fn local_dispatch(route: &DispatchRoute, target: Option<&MessageTarget>) -> Option<LocalDispatch> {
+    let (agent, connection) = match route {
+        DispatchRoute::NativePrincipal => (None, None),
+        DispatchRoute::TargetedNative(agent) => (
+            Some(agent.clone()),
+            target.and_then(|target| target.connection_id.clone()),
+        ),
+        DispatchRoute::NoNativeResponder | DispatchRoute::JoinedPeers => return None,
+    };
+    Some((Uuid::new_v4().to_string(), agent, connection))
+}
+
+fn user_dispatch_specs(
+    dispatches: &[LocalDispatch],
+) -> Vec<crate::db::discussions::UserDispatchSpec<'_>> {
+    dispatches
+        .iter()
+        .map(
+            |(job_id, agent, connection)| crate::db::discussions::UserDispatchSpec {
+                job_id,
+                agent_override: agent.as_ref(),
+                dedupe_key: None,
+                connection_id: connection.as_deref(),
+            },
+        )
+        .collect()
+}
+
 /// GET /api/discussions/running — disc ids with an in-flight agent run RIGHT
 /// NOW, server-side. Page-independent: the frontend polls this so a run still
 /// working after you navigate away keeps showing as running, instead of
@@ -781,21 +816,18 @@ pub async fn send_message(
     // Explicit plural targets are evaluated independently: a joined Claude can
     // own its reply while an absent Codex gets a durable native obligation.
     let mut routes = Vec::new();
+    let mut local_dispatches = Vec::new();
     if targets.is_empty() {
-        routes.push(human_dispatch_route(&state, &id, None).await);
+        let route = human_dispatch_route(&state, &id, None).await;
+        local_dispatches.extend(local_dispatch(&route, None));
+        routes.push(route);
     } else {
         for target in &targets {
-            routes.push(human_dispatch_route(&state, &id, Some(target)).await);
+            let route = human_dispatch_route(&state, &id, Some(target)).await;
+            local_dispatches.extend(local_dispatch(&route, Some(target)));
+            routes.push(route);
         }
     }
-    let local_dispatch_agents = routes
-        .iter()
-        .filter_map(|route| match route {
-            DispatchRoute::NativePrincipal => Some(None),
-            DispatchRoute::TargetedNative(agent) => Some(Some(agent.clone())),
-            DispatchRoute::NoNativeResponder | DispatchRoute::JoinedPeers => None,
-        })
-        .collect::<Vec<_>>();
     let no_native_responder = routes
         .iter()
         .all(|route| matches!(route, DispatchRoute::NoNativeResponder));
@@ -850,10 +882,6 @@ pub async fn send_message(
     let disc_id = id.clone();
     let msg = user_msg;
     let targets_clone = targets.clone();
-    let local_dispatches = local_dispatch_agents
-        .into_iter()
-        .map(|agent| (Uuid::new_v4().to_string(), agent))
-        .collect::<Vec<_>>();
     // KT-1111 — the values named with this message also mask the replies of
     // the dispatches it starts, in memory, until each dispatch ends.
     let turns = crate::api::assistant_conversations::TurnRegistration::begin(
@@ -861,7 +889,7 @@ pub async fn send_message(
         &id,
         local_dispatches
             .iter()
-            .map(|(job_id, _)| job_id.clone())
+            .map(|(job_id, _, _)| job_id.clone())
             .collect(),
         &transient,
     );
@@ -878,14 +906,7 @@ pub async fn send_message(
     let insert_outcome = match state
         .db
         .with_conn(move |conn| {
-            let dispatch_specs = local_dispatches
-                .iter()
-                .map(|(job_id, agent)| crate::db::discussions::UserDispatchSpec {
-                    job_id,
-                    agent_override: agent.as_ref(),
-                    dedupe_key: None,
-                })
-                .collect::<Vec<_>>();
+            let dispatch_specs = user_dispatch_specs(&local_dispatches);
             let outcome = if defer_dispatch {
                 crate::db::discussions::insert_user_message_with_pending_dispatches(
                     conn,
@@ -1254,28 +1275,17 @@ pub async fn revise_message(
         )
             .into_response();
     }
-    let mut local_dispatch_agents = Vec::new();
+    let mut dispatches = Vec::new();
     if targets.is_empty() {
         let route = human_dispatch_route(&state, &id, None).await;
-        if matches!(route, DispatchRoute::NativePrincipal) {
-            local_dispatch_agents.push(None);
-        }
+        dispatches.extend(local_dispatch(&route, None));
     } else {
         for target in &targets {
-            match human_dispatch_route(&state, &id, Some(target)).await {
-                DispatchRoute::NativePrincipal => local_dispatch_agents.push(None),
-                DispatchRoute::TargetedNative(agent) => {
-                    local_dispatch_agents.push(Some(agent));
-                }
-                DispatchRoute::NoNativeResponder | DispatchRoute::JoinedPeers => {}
-            }
+            let route = human_dispatch_route(&state, &id, Some(target)).await;
+            dispatches.extend(local_dispatch(&route, Some(target)));
         }
     }
-    let has_local_dispatch = !local_dispatch_agents.is_empty();
-    let dispatches = local_dispatch_agents
-        .into_iter()
-        .map(|agent| (Uuid::new_v4().to_string(), agent))
-        .collect::<Vec<_>>();
+    let has_local_dispatch = !dispatches.is_empty();
     let db_request = request.clone();
     let limits = {
         let config = state.config.read().await;
@@ -1285,14 +1295,7 @@ pub async fn revise_message(
     let outcome = state
         .db
         .with_conn(move |connection| {
-            let dispatch_specs = dispatches
-                .iter()
-                .map(|(job_id, agent)| crate::db::discussions::UserDispatchSpec {
-                    job_id,
-                    agent_override: agent.as_ref(),
-                    dedupe_key: None,
-                })
-                .collect::<Vec<_>>();
+            let dispatch_specs = user_dispatch_specs(&dispatches);
             Ok(crate::db::discussions::revise_message_with_dispatch_limits(
                 connection,
                 crate::db::discussions::ReviseMessageParams {
@@ -3123,11 +3126,12 @@ mod tests {
         );
     }
 
-    /// KT-2512 — an edited turn addressed to a connection agent is resent on
-    /// that connection.
+    /// KT-2512 — a dispatch runs on the connection it carries, not on the first
+    /// connection target of its turn: here the first target dispatches nothing,
+    /// on an edit as on a new turn.
     #[tokio::test]
-    async fn a_revised_turn_to_a_connection_agent_is_resent_on_its_connection() {
-        let disc = "d-connection-revise";
+    async fn a_dispatch_keeps_its_own_connection_when_an_earlier_target_dispatches_nothing() {
+        let disc = "d-connection-skipped";
         let state = ollama_room_with_two_connections(disc).await;
         let message_id = "5d2e7c41-0f3a-4b8e-a9d6-1c7e2b4f8a10";
         let response = send_message(
@@ -3153,46 +3157,59 @@ mod tests {
         assert!(sse_body_to_string(response)
             .await
             .contains("event: accepted"));
-        state
+        let connections = state
             .db
             .with_conn(move |conn| {
                 conn.execute("UPDATE agent_dispatch_jobs SET status = 'Failed'", [])?;
-                let revision = crate::db::discussions::list_messages(conn, disc)?[0]
-                    .timestamp
-                    .to_rfc3339();
-                let targets = [custom_on("conn-router-2")];
-                let dispatches = [crate::db::discussions::UserDispatchSpec {
-                    job_id: "j-revised",
+                let targets = [custom_on("conn-router"), custom_on("conn-router-2")];
+                let dispatch = |job_id| crate::db::discussions::UserDispatchSpec {
+                    job_id,
                     agent_override: Some(&AgentType::Custom),
                     dedupe_key: None,
-                }];
+                    connection_id: Some("conn-router-2"),
+                };
+                let before = crate::db::discussions::list_messages(conn, disc)?[0].clone();
                 crate::db::discussions::revise_message_with_dispatch(
                     conn,
                     crate::db::discussions::ReviseMessageParams {
                         discussion_id: disc,
                         message_id,
                         content: "after",
-                        expected_revision: &revision,
+                        expected_revision: &before.timestamp.to_rfc3339(),
                         idempotency_key: "kt-2512-revision",
                         targets: &targets,
-                        dispatches: &dispatches,
+                        dispatches: &[dispatch("j-revised")],
                     },
                 )
                 .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-                Ok(())
+                let next = DiscussionMessage {
+                    id: "5d2e7c41-0f3a-4b8e-a9d6-1c7e2b4f8a11".into(),
+                    content: "next".into(),
+                    ..before
+                };
+                crate::db::discussions::insert_user_message_with_pending_dispatches(
+                    conn,
+                    disc,
+                    &next,
+                    &targets,
+                    &[dispatch("j-sent")],
+                    false,
+                )?;
+                let mut statement = conn.prepare(
+                    "SELECT id, connection_id FROM agent_dispatch_jobs
+                     WHERE id IN ('j-revised', 'j-sent') ORDER BY id",
+                )?;
+                let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<(String, Option<String>)>>>()?)
             })
             .await
             .unwrap();
-
-        let resent = queued_dispatches(&state).await;
         assert_eq!(
-            resent.last(),
-            Some(&(
-                message_id.to_string(),
-                Some("\"Custom\"".to_string()),
-                Some("conn-router-2".to_string())
-            )),
-            "{resent:?}"
+            connections,
+            [
+                ("j-revised".to_string(), Some("conn-router-2".to_string())),
+                ("j-sent".to_string(), Some("conn-router-2".to_string())),
+            ],
         );
     }
 

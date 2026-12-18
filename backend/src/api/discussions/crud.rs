@@ -4481,6 +4481,7 @@ mod tests {
                 job_id: &job_id,
                 agent_override: Some(&AgentType::OpenCode),
                 dedupe_key: None,
+                connection_id: None,
             }],
             false,
         )?;

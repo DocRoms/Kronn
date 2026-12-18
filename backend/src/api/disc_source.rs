@@ -971,6 +971,7 @@ pub async fn disc_append(
                         job_id,
                         agent_override: agent.as_ref(),
                         dedupe_key: None,
+                        connection_id: None,
                     })
                     .collect::<Vec<_>>();
                 // KT-619 — ONE transaction for the whole turn: message, CLI

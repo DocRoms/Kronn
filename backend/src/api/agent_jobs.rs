@@ -366,6 +366,7 @@ pub(crate) fn settle_and_dispatch(
         job_id: &dispatch_id,
         agent_override: Some(&current.view.target_agent),
         dedupe_key: Some(&dispatch_dedupe),
+        connection_id: None,
     }];
     let (_, jobs) = crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
         &transaction,

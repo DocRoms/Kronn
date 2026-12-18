@@ -829,6 +829,7 @@ mod tests {
             job_id: "dispatch-revise-1",
             agent_override: Some(&AgentType::Codex),
             dedupe_key: None,
+            connection_id: None,
         }];
         let first = revise_message_with_dispatch(
             &conn,
@@ -887,6 +888,7 @@ mod tests {
             job_id: "dispatch-revise-2",
             agent_override: Some(&AgentType::Codex),
             dedupe_key: None,
+            connection_id: None,
         }];
         let duplicate = revise_message_with_dispatch(
             &conn,
@@ -1038,11 +1040,13 @@ mod tests {
                 job_id: "plural-revise-codex",
                 agent_override: Some(&AgentType::Codex),
                 dedupe_key: None,
+                connection_id: None,
             },
             UserDispatchSpec {
                 job_id: "plural-revise-claude",
                 agent_override: Some(&AgentType::ClaudeCode),
                 dedupe_key: None,
+                connection_id: None,
             },
         ];
 
@@ -1107,6 +1111,7 @@ mod tests {
             job_id: "dispatch-disabled-revise",
             agent_override: Some(&AgentType::Codex),
             dedupe_key: None,
+            connection_id: None,
         }];
         let revised = revise_message_with_dispatch(
             &conn,
@@ -2054,6 +2059,7 @@ mod tests {
             job_id: id,
             agent_override: Some(&AgentType::Ollama),
             dedupe_key: None,
+            connection_id: None,
         };
         for (room, id) in [("first", "j1"), ("second", "j2")] {
             let msg = make_message(&format!("msg-{room}"), MessageRole::User, None);
@@ -3383,11 +3389,13 @@ mod tests {
                 job_id: "plural-codex",
                 agent_override: Some(&AgentType::Codex),
                 dedupe_key: None,
+                connection_id: None,
             },
             UserDispatchSpec {
                 job_id: "plural-claude",
                 agent_override: Some(&AgentType::ClaudeCode),
                 dedupe_key: None,
+                connection_id: None,
             },
         ];
 
@@ -3436,11 +3444,13 @@ mod tests {
                     job_id: "plural-codex-retry",
                     agent_override: Some(&AgentType::Codex),
                     dedupe_key: None,
+                    connection_id: None,
                 },
                 UserDispatchSpec {
                     job_id: "plural-claude-retry",
                     agent_override: Some(&AgentType::ClaudeCode),
                     dedupe_key: None,
+                    connection_id: None,
                 },
             ],
             false,
@@ -3470,6 +3480,7 @@ mod tests {
             job_id: "deferred-job",
             agent_override: None,
             dedupe_key: None,
+            connection_id: None,
         }];
 
         let inserted = insert_user_message_with_pending_dispatches(
@@ -3505,6 +3516,7 @@ mod tests {
                 job_id: "deferred-job-retry",
                 agent_override: None,
                 dedupe_key: None,
+                connection_id: None,
             }],
             false,
         )
@@ -4387,11 +4399,13 @@ mod tests {
                 job_id: "orch-native",
                 agent_override: Some(&AgentType::ClaudeCode),
                 dedupe_key: Some("orch-dispatch:exec-1:0"),
+                connection_id: None,
             },
             UserDispatchSpec {
                 job_id: "peer-native",
                 agent_override: Some(&AgentType::Codex),
                 dedupe_key: None,
+                connection_id: None,
             },
         ];
 
@@ -4460,6 +4474,7 @@ mod tests {
             job_id: "rollback-job",
             agent_override: Some(&AgentType::ClaudeCode),
             dedupe_key: Some("orch-dispatch:exec-2:0"),
+            connection_id: None,
         }];
 
         {
