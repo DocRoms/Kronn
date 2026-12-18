@@ -4822,7 +4822,7 @@ async fn saving_refuses_a_script_outside_the_repository_or_behind_an_escaping_sy
         response
             .error
             .unwrap_or_default()
-            .contains("need a project"),
+            .contains("demandent un projet"),
         "a script needs a carrying repository"
     );
 }
