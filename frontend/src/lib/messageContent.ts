@@ -18,6 +18,32 @@ export function stripAgentHandoff(content: string): string {
   return content.replace(RE_AGENT_HANDOFF, '');
 }
 
+/** KT-2505 — the publication card Kronn posts, never a fence an agent wrote. */
+export function isPublishCardMessage(message: { id: string; kind?: string | null }): boolean {
+  return message.kind === 'orchestration' && message.id.startsWith('kronn-publish:');
+}
+
+/** KT-2505 — the server writes the line above the publication card in the
+ *  room's language; the reader reads it in theirs. */
+export function localizePublishHeading(content: string, t: (key: string) => string): string {
+  return content.replace(/^\*\*[^\n]*\*\*(?=\n|$)/, `**${t('publish.ready')}**`);
+}
+
+const RE_CARD_FENCE = /```kronn-[\w-]+[^\n]*\n[\s\S]*?(?:```|$)/g;
+
+/** KT-2353 — a message as a reply quotes it: its words as its bubble shows
+ *  them, without the fence a card is drawn from or the Markdown emphasis. */
+export function replyExcerpt(
+  message: { id: string; kind?: string | null; content: string },
+  t: (key: string) => string,
+): string {
+  const shown = isPublishCardMessage(message)
+    ? localizePublishHeading(message.content, t)
+    : stripAgentHandoff(message.content);
+  return shown.replace(RE_CARD_FENCE, ' ').replace(/\*\*/g, '')
+    .replace(/\s+/g, ' ').trim().slice(0, 180);
+}
+
 export function isDeletedMessage(content: string): boolean {
   return content.startsWith(DELETED_MESSAGE_MARKER);
 }

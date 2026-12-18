@@ -57,4 +57,33 @@ describe('the message a composer strip names', () => {
     expect(document.querySelector('.disc-reply-composer-preview code')).toHaveTextContent(/^#3f2a9b0c$/);
     expect(document.querySelector('.disc-partial-pending-id')).toHaveTextContent(/^#3f2a9b0c$/);
   });
+
+  it('quotes the card by its title in the reader\'s language, never its fence or the room id', async () => {
+    const room = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+    const posted = {
+      ...card,
+      content: `**Prêt à publier : une PR par dépôt**\n\n\`\`\`kronn-publish\n{"discussion_id":"${room}","version":1}\n\`\`\``,
+    };
+    const english = (key: string, ...args: unknown[]) =>
+      key === 'publish.ready' ? 'Ready to publish: one PR per repository' : t(key, ...args);
+    await act(async () => {
+      render(
+        <ChatInput
+          discussion={disc} agents={[]} sending={false} disabled={false}
+          ttsEnabled={false} ttsState="idle" worktreeError={null}
+          onWorktreeErrorDismiss={vi.fn()} onWorktreeRetry={vi.fn()}
+          availableSkills={[]} availableDirectives={[]}
+          replyTarget={posted} onCancelReply={vi.fn()}
+          onSend={vi.fn()} onStop={vi.fn()} onOrchestrate={vi.fn()}
+          onTtsToggle={vi.fn()} isAgentRestricted={() => false}
+          toast={vi.fn() as never} t={english}
+        />,
+      );
+    });
+    const excerpt = document.querySelector('.disc-reply-composer-preview small');
+    expect(excerpt).toHaveTextContent(/^Ready to publish: one PR per repository$/);
+    for (const raw of ['```', 'kronn-publish', 'discussion_id', room, '**', 'Prêt']) {
+      expect(excerpt?.textContent).not.toContain(raw);
+    }
+  });
 });

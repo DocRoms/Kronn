@@ -40,6 +40,7 @@ import {
 import { quoteMultilinePaste } from '../lib/quoteMultilinePaste';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { messageShortLabel } from '../lib/discussionUiUtils';
+import { replyExcerpt as quoteOf } from '../lib/messageContent';
 import { discussions as discussionsApi, autoTriggersApi, config as configApi } from '../lib/api';
 import type { ExternalApiConnectionView } from '../lib/api';
 import { resolveCatalogTier, matchesCatalogSearch, catalogTargetSearchTerms } from '../lib/modelCatalogSelection';
@@ -299,8 +300,8 @@ export function ChatInput({
     return replyTarget.author_pseudo || t('disc.humanAuthor');
   }, [replyTarget, t]);
   const replyExcerpt = useMemo(
-    () => replyTarget?.content.replace(/\s+/g, ' ').trim().slice(0, 180) ?? '',
-    [replyTarget],
+    () => (replyTarget ? quoteOf(replyTarget, t) : ''),
+    [replyTarget, t],
   );
 
   useEffect(() => {

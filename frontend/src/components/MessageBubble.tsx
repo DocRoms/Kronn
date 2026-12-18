@@ -62,6 +62,8 @@ import {
   splitMessageSeed,
   stripAgentHandoff,
   isDeletedMessage,
+  isPublishCardMessage,
+  localizePublishHeading,
 } from '../lib/messageContent';
 import { localizeDescriptionHeader } from './customApiAiHelperUtils';
 import { parseModelErrorEvent } from '../lib/modelErrorEvent';
@@ -501,16 +503,14 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   );
   const strayToolList = stripped && stripped.tools.length > 0 ? stripped.tools : null;
   const visibleContent = stripped && strayToolList ? stripped.content : fencedContent;
-  // KT-2505 — the line the server writes above the publication card speaks
-  // the room's language, fr or en only: the reader reads it in theirs.
-  const isPublishCard = msg.kind === 'orchestration' && msg.id.startsWith('kronn-publish:');
+  const isPublishCard = isPublishCardMessage(msg);
   // KT-2343: the custom-API helper's description header is written in English
   // for the model; the person reads it in their language. Editing keeps the
   // stored text.
   const shownContent = isUser && customApiHelper
     ? localizeDescriptionHeader(visibleContent, t)
     : isPublishCard
-      ? visibleContent.replace(/^\*\*[^\n]*\*\*(?=\n|$)/, `**${t('publish.ready')}**`)
+      ? localizePublishHeading(visibleContent, t)
       : visibleContent;
   const retryDispatchId = modelError?.retry_dispatch_id ?? null;
   const errorAgentType = msg.agent_type ?? defaultAgent;
