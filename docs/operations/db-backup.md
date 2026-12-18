@@ -244,7 +244,7 @@ previews cannot be expanded. The MCP tool `workflow_run_get` also applies
 its own 1,500-character display budget and uses the same preview fields.
 [src: file: backend/src/state/recent_run_outputs.rs:8-9#MAX_BYTES]
 [src: file: backend/src/workflows/run_effect.rs:282-310#record]
-[src: file: backend/scripts/disc-introspection-mcp.py:8693-8712#output_truncated]
+[src: file: backend/scripts/disc-introspection-mcp.py:8713-8732#output_truncated]
 
 ### Measured on a generated base
 
