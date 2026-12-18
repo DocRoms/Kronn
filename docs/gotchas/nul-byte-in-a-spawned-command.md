@@ -39,7 +39,7 @@ Such a failure is deterministic, so deferring it only repeats it. It was
 classified as a runtime outage and replayed every 30 seconds — 282 identical
 attempts in one report, diagnosing nothing. It is now a hard preflight failure
 that surfaces in the discussion.
-[src: file: backend/src/api/discussions/streaming.rs:1776-1816#agent_start_failure_outcome]
+[src: file: backend/src/api/discussions/streaming.rs:1756-1796#agent_start_failure_outcome]
 [src: url: https://github.com/DocRoms/Kronn/issues/201]
 
 ## Attachment previews and legacy history (KT-633 / issue 208)
@@ -74,7 +74,7 @@ existing hard preflight refusal rather than being silently repaired.
 [src: file: backend/src/api/disc_prompts.rs:187-260#build_synthesis_prompt]
 [src: file: backend/src/api/disc_prompts.rs:387-398#build_agent_prompt]
 [src: file: backend/src/api/disc_prompts.rs:400-420#build_agent_delta_prompt]
-[src: file: backend/src/api/discussions/streaming.rs:3384#build_agent_delta_prompt]
+[src: file: backend/src/api/discussions/streaming.rs:3364#build_agent_delta_prompt]
 [src: file: backend/src/api/discussions/streaming.rs:5005#build_agent_prompt]
 
 The new HTTP regressions use the real Router and SQLite with temporary config

@@ -37,8 +37,8 @@
   [src: file: backend/src/core/power_guard.rs:148-181#PowerLease]
   [src: file: backend/src/api/audit/full.rs:35-96#AuditDropGuard]
   [src: file: backend/src/workflows/runner.rs:1533-1540#_power_lease]
-  [src: file: backend/src/api/discussions/runtime.rs:912#power_lease]
-  [src: file: backend/src/api/discussions/runtime.rs:960-961#power_lease]
+  [src: file: backend/src/api/discussions/runtime.rs:913#power_lease]
+  [src: file: backend/src/api/discussions/runtime.rs:962-963#power_lease]
 - **Residual fix** (macOS : livré, voir *Shipped scope* ; reste Linux/Windows) :
   poser une power assertion pendant tout run actif, la
   relâcher à la fin (et à l'abort) :

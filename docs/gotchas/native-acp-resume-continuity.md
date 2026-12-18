@@ -6,7 +6,7 @@ directory. The discussion layer selects the resume identity and delta together;
 `start_agent_with_config` never independently reloads a rejected identity.
 A first turn, incomplete checkpoint, missing marker or delta without a size
 saving uses the ordinary bounded full prompt and no resume identity.
-[src: file: backend/src/api/discussions/streaming.rs:3277-3409#resume_with_delta_if_possible]
+[src: file: backend/src/api/discussions/streaming.rs:3257-3389#resume_with_delta_if_possible]
 [src: file: backend/src/agents/runner.rs:5278-5282#acp_resume_id]
 
 ## Two boundaries, one completed turn
@@ -27,7 +27,7 @@ summary/pinning indices. It never silently truncates unseen messages: if the
 complete delta is not smaller than the bounded full prompt, resume is declined.
 [src: file: backend/src/api/disc_prompts.rs:400-420#build_agent_delta_prompt]
 [src: file: backend/src/api/disc_prompts.rs:655-660#is_delta]
-[src: file: backend/src/api/discussions/streaming.rs:3206-3228#messages_not_yet_seen]
+[src: file: backend/src/api/discussions/streaming.rs:3186-3208#messages_not_yet_seen]
 [src: file: backend/src/api/discussions/streaming.rs:3188-3231#unseen]
 
 Migration 173 adds the output marker and an active turn identity, without
@@ -89,8 +89,8 @@ Each agent reply records which path its turn took in
 (resume refused by the runtime), with a reason when it did not resume. The
 discussion layer decides `new` and its reason; the runner reports a refused
 resume once the runtime answered it. Runtimes that never resume record nothing.
-[src: file: backend/src/api/discussions/streaming.rs:3277-3409#resume_with_delta_if_possible]
-[src: file: backend/src/api/discussions/streaming.rs:3411-3421#settle_turn_continuity]
+[src: file: backend/src/api/discussions/streaming.rs:3257-3389#resume_with_delta_if_possible]
+[src: file: backend/src/api/discussions/streaming.rs:3391-3401#settle_turn_continuity]
 [src: file: backend/src/agents/runner.rs:6968-6978#resume_refused]
 
 ## Deterministic qualification boundaries

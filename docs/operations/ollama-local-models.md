@@ -169,7 +169,7 @@ or parent-milestone section: a bounded edit has neither.
 `[src: file: backend/src/api/agent_workspace_tools.rs:2235-2252#validate_range_indentation]`
 `[src: file: backend/src/agents/runner.rs:1401-1415#structural_refusal]`
 `[src: file: backend/src/agents/runner.rs:1417-1434#worker_repair_iteration_limit]`
-`[src: file: backend/src/api/orchestration.rs:14177-14188#worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:14509-14520#worker_scope]`
 
 For a pure insertion, do not make the worker reproduce a paragraph inside a
 replacement range. Use one verified anchor line:
@@ -212,8 +212,8 @@ range. When anything outside the range changed, the range was deleted
 entirely, or it grew past 200 lines, the rework is refused with
 `stale range: …; relaunch with a new worker_scope`, naming the launch range
 and the observed change.
-`[src: file: backend/src/api/orchestration.rs:4878-4946#reanchor_worker_scope]`
-`[src: file: backend/src/api/orchestration.rs:4997-5054#reanchor_execution_scope]`
+`[src: file: backend/src/api/orchestration.rs:5210-5278#reanchor_worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:5329-5386#reanchor_execution_scope]`
 `task_exec_status` now exposes `usage.http` — cumulative HTTP traffic, context peak, and per-phase detail — without prompts or arguments.
 
 Native HTTP delivery — and delivery from a spawned host CLI worker that uses
@@ -655,7 +655,7 @@ can select: a 198 KB answer, the full catalogue and a 32,768-token window ended 
    repository path, file list and message when supplied. Each request uses
    its own position in the run's capture, including rejected calls.
    [src: file: backend/src/agents/tools.rs:494-547#HttpToolInputs]
-   [src: file: backend/src/api/discussions/streaming.rs:956-972#http_tool_calls]
+   [src: file: backend/src/api/discussions/streaming.rs:974-990#http_tool_calls]
    A runner refusal records its category separately from execution failures.
    [src: file: backend/src/agents/tools.rs:323-378#commit_failure_reason]
    [src: file: backend/src/agents/tools.rs:380-421#trace_status]

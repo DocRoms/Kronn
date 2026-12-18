@@ -205,7 +205,7 @@ this degrades and continues.
   runs. While an audit of the project shows progress, such an agent is not
   started: its dispatch goes back to the queue with its attempts intact. A
   run clears its progress before it spawns its own validation agent.
-  [src: file: backend/src/api/audit/full.rs:794-796#stop_validation_agents] [src: file: backend/src/api/audit/full.rs:223-258#stop_validation_agents] [src: file: backend/src/api/discussions/runtime.rs:2169-2172#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2169-2172#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2174-2195#progress] [src: file: backend/src/api/audit/full.rs:3898-3901#clear_progress]
+  [src: file: backend/src/api/audit/full.rs:794-796#stop_validation_agents] [src: file: backend/src/api/audit/full.rs:223-258#stop_validation_agents] [src: file: backend/src/api/discussions/runtime.rs:2214-2217#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2214-2217#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2219-2240#progress] [src: file: backend/src/api/audit/full.rs:3898-3901#clear_progress]
 - **Cancel.** A cancel waits for the worker to acknowledge it. Without that
   acknowledgement it answers with an error, and the UI keeps the audit shown,
   marked "cancel pending". It deletes only the validation discussion linked to
@@ -440,7 +440,7 @@ Historical runs without fingerprints require a new audit before signoff.
 [src: file: backend/src/core/audit_documents.rs:11-45#capture]
 [src: file: backend/src/core/audit_documents.rs:51-65#verify]
 [src: file: backend/src/db/discussions.rs:2166-2203#insert_native_agent_message_with_audit_documents]
-[src: file: backend/src/api/discussions/streaming.rs:6230-6269#validation_documents]
+[src: file: backend/src/api/discussions/streaming.rs:6233-6272#validation_documents]
 [src: file: backend/src/db/sql/260_audit_document_fingerprints.sql:1-3#final_doc_fingerprints_json]
 
 The explicit re-anchor action sends `deterministic_only: true`. It returns the

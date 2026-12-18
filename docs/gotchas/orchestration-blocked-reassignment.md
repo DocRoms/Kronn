@@ -20,7 +20,7 @@ a review round, so a redirect here can also be reclaiming an attempt with
 real prior review history, not only a brand-new one. Every other `Blocked`
 reason (`WorkerSessionCommittedElsewhere`, or an `Applying`-origin
 infra/dirty-main hold) still falls through to the refusal.
-[src: file: backend/src/db/orchestration.rs:10716-10731#AwaitingWorkerAcceptance]
+[src: file: backend/src/db/orchestration.rs:10724-10739#AwaitingWorkerAcceptance]
 
 Before doing anything else, the function resumes the checkpoint the ADR §3
 state machine actually allows: `Blocked` clears back ONLY to
@@ -36,8 +36,8 @@ acceptance. A second, sequential reassignment call against the same row loses
 the CAS inside that same `transition_execution` and is refused the ordinary
 way ("not a resumable worker state") rather than silently double-applying —
 this is NOT a test of two simultaneous callers racing each other.
-[src: file: backend/src/db/orchestration.rs:10720-10754#Provisioning]
-[src: file: backend/src/db/orchestration.rs:10840#cancel_live_offers_for_execution]
+[src: file: backend/src/db/orchestration.rs:10728-10762#Provisioning]
+[src: file: backend/src/db/orchestration.rs:10848#cancel_live_offers_for_execution]
 
 The caller decides what Provisioning becomes next, exactly like the initial
 launch: a native worker dispatches straight to `Working` (added to the
@@ -45,8 +45,8 @@ existing `Interrupted | ChangesRequested | Escalated` resume match), while a
 CLI target reuses the pre-existing generic "not-Interrupted → Interrupted,
 then open a fresh `cli_reassignment` offer" path unchanged — no per-status
 branch was needed there.
-[src: file: backend/src/api/orchestration.rs:20958-20970#Provisioning]
-[src: file: backend/src/api/orchestration.rs:21120-21144#cli_reassignment]
+[src: file: backend/src/api/orchestration.rs:21293-21305#Provisioning]
+[src: file: backend/src/api/orchestration.rs:21455-21479#cli_reassignment]
 
 Regression coverage, and exactly what each layer proves:
 
@@ -58,8 +58,8 @@ Regression coverage, and exactly what each layer proves:
   by the code check. This proves the primitive's own state transition and
   CAS; it does NOT exercise either HTTP handler, so removing the API-layer
   branches below would not fail these tests.
-  [src: file: backend/src/db/orchestration_tests.rs:1259-1469#reassignment_resumes_a_blocked_awaiting_cli_acceptance_execution_and_invalidates_the_stale_offer]
-  [src: file: backend/src/db/orchestration_tests.rs:1471-1609#reassignment_refuses_an_applying_origin_blocked_hold_without_mutation]
+  [src: file: backend/src/db/orchestration_tests.rs:1264-1474#reassignment_resumes_a_blocked_awaiting_cli_acceptance_execution_and_invalidates_the_stale_offer]
+  [src: file: backend/src/db/orchestration_tests.rs:1476-1614#reassignment_refuses_an_applying_origin_blocked_hold_without_mutation]
 - API-layer `reassign_native_execution`: drives the SAME fixture through the
   Provisioning→Working dispatch branch, asserting the execution reaches
   `Working` with its sub-discussion/workspace/attempt unchanged, exactly one

@@ -162,7 +162,7 @@ guarantee that arbitrary user content is secret-free.
 [src: file: backend/src/agents/tool_trace.rs:229-293#from_codex]
 [src: file: backend/src/agents/tool_trace.rs:295-370#from_claude_line]
 [src: file: backend/src/agents/tool_trace.rs:372-411#collect]
-[src: file: backend/src/api/discussions/streaming.rs:974-1022#lift_acp_tool_calls]
+[src: file: backend/src/api/discussions/streaming.rs:992-1040#lift_acp_tool_calls]
 
 Native ACP sessions receive Kronn's bridge even when no project is attached.
 The runtime reconstructs the reserved `kronn-internal` entry from its own
