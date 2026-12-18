@@ -6459,7 +6459,10 @@ pub(super) async fn make_agent_stream_inner(
                             stderr_text.clone()
                         }
                     );
-                    if stderr_text.is_empty() {
+                    if let Some(refusal) = process.refusal.get() {
+                        // KT-2451 — a refusal its adapter met at the spawn, in its own words.
+                        full_response = refusal.clone();
+                    } else if stderr_text.is_empty() {
                         // No output at all — likely auth/session issue
                         full_response = format!(
                             "[Agent exited with error] ({})\n\n\
@@ -6489,6 +6492,7 @@ pub(super) async fn make_agent_stream_inner(
                     && !was_interrupted
                     && !validation_redaction_failed
                     && !stopped_by_watchdog
+                    && process.refusal.get().is_none()
                 {
                     let all_output = format!("{}\n{}", full_response, stderr_text);
                     if let Some(hint) = detect_agent_error_hint(&all_output, &agent_type) {
@@ -10910,6 +10914,108 @@ for line in sys.stdin:
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             assert!(!alive(pid), "process {pid} outlived the failed start");
+        }
+    }
+
+    /// KT-2451 — a refusal Claude's adapter meets at its spawn (a NUL byte in an
+    /// argument) is the turn's reply in its own words, never framed as a crash.
+    #[cfg(unix)] // spawns `sh`
+    #[tokio::test]
+    #[serial_test::serial(acp_adapter_env_toggle)]
+    async fn a_refusal_at_claudes_adapter_spawn_is_shown_in_its_own_words() {
+        use axum::response::IntoResponse;
+        use std::sync::Arc;
+
+        let project = tempfile::tempdir().unwrap();
+        let project_path = project.path().to_str().unwrap().to_owned();
+        let work_dir =
+            crate::agents::runner::resolve_agent_work_dir(Some(&project_path), &project_path)
+                .unwrap();
+        let adapter =
+            crate::acp::ClaudeAcpAdapter::new_with_program("sh", Some("m\0".into()), false);
+        let _route = crate::agents::runner::test_acp_routes::route(&work_dir, Arc::new(adapter));
+        let mut config = crate::core::config::default_config();
+        config.agents.claude_code.full_access = true;
+        let _saved = crate::core::config::test_saved_access::set(&AgentType::ClaudeCode, true);
+        let db = Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let project_row: crate::models::Project = serde_json::from_value(serde_json::json!({
+            "id": "proj", "name": "proj", "path": project_path,
+            "repo_url": null, "token_override": null, "ai_config": {"detected": false, "configs": []},
+            "created_at": chrono::Utc::now().to_rfc3339(), "updated_at": chrono::Utc::now().to_rfc3339()
+        }))
+        .unwrap();
+        db.with_conn(move |conn| {
+            crate::db::projects::insert_project(conn, &project_row)?;
+            conn.execute(
+                "INSERT INTO discussions (id, title, agent, language, project_id, created_at, updated_at, awaiting_agent)
+                 VALUES ('refused', 'refused', 'ClaudeCode', 'fr', 'proj', datetime('now'), datetime('now'), 1)",
+                [],
+            )?;
+            let user = crate::models::DiscussionMessage {
+                id: "u1".into(),
+                role: MessageRole::User,
+                channel: crate::models::MessageChannel::Main,
+                content: "bonjour".into(),
+                agent_type: None,
+                timestamp: chrono::Utc::now(),
+                tokens_used: 0,
+                session_tokens_at_message: None,
+                recovered_partial: false,
+                auth_mode: None,
+                model_tier: None,
+                model: None,
+                cost_usd: None,
+                author_pseudo: None,
+                author_avatar_email: None,
+                author_cli_ordinal: None,
+                session_continuity: None,
+                kind: Default::default(),
+                source_msg_id: None,
+                duration_ms: None,
+                lint_report: None,
+                target_agent: None,
+                reply_to_message_id: None,
+            };
+            crate::db::discussions::insert_message(conn, "refused", &user)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let state = crate::AppState::new_defaults(
+            Arc::new(tokio::sync::RwLock::new(config)),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let response = super::make_agent_stream_inner(
+            state,
+            "refused".into(),
+            None,
+            None,
+            None,
+            None,
+            Some(tx),
+        )
+        .await
+        .into_response();
+        let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        let outcome = rx.await.unwrap();
+        let messages = db
+            .with_read_conn(|conn| crate::db::discussions::list_messages(conn, "refused"))
+            .await
+            .unwrap();
+        let shown: Vec<&str> = messages
+            .iter()
+            .map(|message| message.content.as_str())
+            .filter(|content| content.contains("NUL byte"))
+            .collect();
+        assert_eq!(shown.len(), 1, "{outcome:?}: {messages:?}");
+        assert!(shown[0].contains("cannot start"), "{}", shown[0]);
+        let body = String::from_utf8_lossy(&body);
+        for text in [shown[0], body.as_ref()] {
+            assert!(!text.contains("[Agent exited with error]"), "{text}");
         }
     }
 

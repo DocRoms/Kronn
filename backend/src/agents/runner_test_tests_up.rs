@@ -17090,6 +17090,7 @@ async fn agent_process_clears_its_group_after_a_normal_exit() {
             bridge_token: None,
             resume_fallback: None,
             transport: Default::default(),
+            refusal: Default::default(),
         };
         let exit = process.wait().await.expect("leader exits");
         assert!(exit.success);
@@ -17221,6 +17222,7 @@ sleep 3600
         bridge_token: None,
         resume_fallback: None,
         transport: Default::default(),
+        refusal: Default::default(),
     };
 
     // Call the production kill() method
@@ -17305,6 +17307,7 @@ async fn agent_process_exposes_structured_transport_usage() {
         bridge_token: None,
         resume_fallback: None,
         transport: Default::default(),
+        refusal: Default::default(),
     };
 
     assert_eq!(process.reported_token_usage(), Some(8));

@@ -1942,6 +1942,8 @@ pub struct AgentProcess {
     pub resume_fallback: Option<crate::models::SessionContinuityReason>,
     /// KT-1777 — the CLI's own reports that its provider is unreachable.
     pub transport: crate::core::network_outage::TransportSignal,
+    /// KT-2451 — a refusal its adapter met at the spawn, shown in its own words.
+    pub refusal: Arc<std::sync::OnceLock<String>>,
 }
 
 /// Reads an HTTP agent's tool activity from outside its run.
@@ -5879,6 +5881,7 @@ pub async fn start_agent_classified(
         bridge_token: bridge,
         resume_fallback: None,
         transport: Default::default(),
+        refusal: Default::default(),
     })
 }
 
@@ -6823,6 +6826,8 @@ pub async fn run_acp_session(
     let usage = Arc::new(Mutex::new(AgentUsage::default()));
     let transport = crate::core::network_outage::TransportSignal::default();
     let forwarder_transport = transport.clone();
+    let refused = Arc::new(std::sync::OnceLock::new());
+    let task_refused = refused.clone();
     let cancel = parent_cancel
         .map(tokio_util::sync::CancellationToken::child_token)
         .unwrap_or_default();
@@ -7087,6 +7092,7 @@ pub async fn run_acp_session(
                 if let Ok(mut capture) = task_stderr.lock() {
                     capture.push(refusal.clone());
                 }
+                let _ = task_refused.set(refusal.clone());
                 false
             }
             (Err(error), None) => {
@@ -7129,6 +7135,7 @@ pub async fn run_acp_session(
         bridge_token: None,
         resume_fallback: resume_refused,
         transport,
+        refusal: refused,
     })
 }
 
@@ -14116,6 +14123,7 @@ pub async fn start_ollama_http_with_idle(
         bridge_token: None,
         resume_fallback: None,
         transport: Default::default(),
+        refusal: Default::default(),
     })
 }
 
