@@ -25,6 +25,49 @@ fn link(agent: AgentType) -> AgentFallback {
     }
 }
 
+/// A provider probe that records what it was asked and answers `answer`.
+struct FakeProbe {
+    answer: Option<bool>,
+    asked: std::sync::Mutex<Vec<(AgentType, Option<String>)>>,
+}
+
+impl FakeProbe {
+    fn answering(answer: Option<bool>) -> Self {
+        Self {
+            answer,
+            asked: Default::default(),
+        }
+    }
+
+    fn asked(&self) -> Vec<(AgentType, Option<String>)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::workflows::quota_wait::QuotaProbe for FakeProbe {
+    async fn quota_is_back(
+        &self,
+        agent: &AgentType,
+        _project_path: &str,
+        _tokens: &crate::models::TokensConfig,
+        _full_access: bool,
+        model: Option<&str>,
+        _registered: crate::agents::runner::RegisteredProjects,
+    ) -> Option<bool> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((agent.clone(), model.map(str::to_string)));
+        self.answer
+    }
+}
+
+/// A probe with no verdict: the provider is never shown to answer.
+fn silent() -> FakeProbe {
+    FakeProbe::answering(None)
+}
+
 fn everyone() -> Vec<AgentType> {
     vec![
         AgentType::ClaudeCode,
@@ -447,7 +490,7 @@ async fn new_turns_go_straight_to_the_fallback_while_the_agent_cools_down_and_re
     // A new turn while Claude Code is cooling down starts on Codex.
     settle_earlier_dispatches(&state).await;
     let next = running_dispatch(&state, 2).await;
-    let moved = start_on_fallback_among(&state, next, Some(everyone())).await;
+    let moved = start_on_fallback_among(&state, &silent(), next, Some(everyone())).await;
     assert_eq!(moved.agent_override, Some(AgentType::Codex));
     let pinned = pin(&state, "job-2").await.expect("pinned before it runs");
     assert_eq!(pinned.tier, ModelTier::Economy);
@@ -469,7 +512,7 @@ async fn new_turns_go_straight_to_the_fallback_while_the_agent_cools_down_and_re
         .unwrap();
     settle_earlier_dispatches(&state).await;
     let after = running_dispatch(&state, 3).await;
-    let back = start_on_fallback_among(&state, after, Some(everyone())).await;
+    let back = start_on_fallback_among(&state, &silent(), after, Some(everyone())).await;
     assert_eq!(back.agent_override, None, "back on the room's own agent");
     assert!(pin(&state, "job-3").await.is_none());
 }
@@ -478,7 +521,7 @@ async fn new_turns_go_straight_to_the_fallback_while_the_agent_cools_down_and_re
 async fn a_turn_with_no_cooldown_anywhere_starts_where_it_always_did() {
     let state = state_with_chain(link(AgentType::Codex), None).await;
     let job = running_dispatch(&state, 1).await;
-    let same = start_on_fallback_among(&state, job.clone(), Some(everyone())).await;
+    let same = start_on_fallback_among(&state, &silent(), job.clone(), Some(everyone())).await;
     assert_eq!(same.agent_override, job.agent_override);
     assert!(pin(&state, "job-1").await.is_none());
 }
@@ -537,7 +580,7 @@ async fn a_room_refused_for_one_model_cools_that_model_and_not_the_agent() {
     // The room's next Fable turn is served by the fallback, not called again.
     settle_earlier_dispatches(&state).await;
     let next = running_dispatch(&state, 2).await;
-    let moved = start_on_fallback_among(&state, next, Some(everyone())).await;
+    let moved = start_on_fallback_among(&state, &silent(), next, Some(everyone())).await;
     assert_eq!(moved.agent_override, Some(AgentType::Codex));
     assert!(pin(&state, "job-2").await.is_some());
 
@@ -545,9 +588,141 @@ async fn a_room_refused_for_one_model_cools_that_model_and_not_the_agent() {
     room_on_model(&state, "claude-opus-5-5").await;
     settle_earlier_dispatches(&state).await;
     let opus = running_dispatch(&state, 3).await;
-    let same = start_on_fallback_among(&state, opus.clone(), Some(everyone())).await;
+    let same = start_on_fallback_among(&state, &silent(), opus.clone(), Some(everyone())).await;
     assert_eq!(same.agent_override, opus.agent_override);
     assert!(pin(&state, "job-3").await.is_none());
+}
+
+/// Claude Code cooled down on the whole agent until `days` from now.
+async fn agent_cooled_for_days(state: &crate::AppState, days: i64) {
+    state
+        .db
+        .with_conn(move |conn| {
+            let now = chrono::Utc::now();
+            fallback::set_cooldown(
+                conn,
+                &AgentType::ClaudeCode,
+                fallback::Trigger::QuotaExhausted,
+                Some(now + chrono::Duration::days(days)),
+                now,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn cooldown_rows(state: &crate::AppState) -> i64 {
+    state
+        .db
+        .with_read_conn(|conn| {
+            Ok(
+                conn.query_row("SELECT COUNT(*) FROM agent_fallback_cooldowns", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// KT-2506 — the announced reset is three days away, but the provider answers
+/// again: the room's next turn stays on Claude Code and the cooldown goes.
+#[tokio::test]
+async fn a_cooled_room_agent_that_answers_the_probe_keeps_its_turn() {
+    let state = state_with_chain(link(AgentType::Codex), None).await;
+    room_on_model(&state, "claude-kt2506-answers").await;
+    agent_cooled_for_days(&state, 3).await;
+
+    let job = running_dispatch(&state, 1).await;
+    let answering = FakeProbe::answering(Some(true));
+    let started = start_on_fallback_among(&state, &answering, job, Some(everyone())).await;
+
+    assert_eq!(started.agent_override, None, "the turn runs on Claude Code");
+    assert!(pin(&state, "job-1").await.is_none());
+    assert_eq!(
+        answering.asked(),
+        vec![(
+            AgentType::ClaudeCode,
+            Some("claude-kt2506-answers".to_string())
+        )]
+    );
+    assert_eq!(cooldown_rows(&state).await, 0, "the cooldown row is gone");
+    assert!(room_system_lines(&state).await.is_empty());
+}
+
+/// KT-2506 — the provider still refuses: the turn moves as before, and the next
+/// turn within the re-check interval does not ask again.
+#[tokio::test]
+async fn a_cooled_room_agent_that_still_refuses_is_asked_once_per_interval() {
+    let state = state_with_chain(link(AgentType::Codex), None).await;
+    room_on_model(&state, "claude-kt2506-refuses").await;
+    agent_cooled_for_days(&state, 3).await;
+
+    let first = running_dispatch(&state, 1).await;
+    let refusing = FakeProbe::answering(Some(false));
+    let moved = start_on_fallback_among(&state, &refusing, first, Some(everyone())).await;
+    assert_eq!(moved.agent_override, Some(AgentType::Codex));
+    assert_eq!(refusing.asked().len(), 1);
+    assert!(pin(&state, "job-1").await.is_some());
+    let lines = room_system_lines(&state).await;
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("quota exhausted until ")
+                && line.contains("→ continued with Codex")),
+        "{lines:?}"
+    );
+
+    settle_earlier_dispatches(&state).await;
+    let second = running_dispatch(&state, 2).await;
+    let answering = FakeProbe::answering(Some(true));
+    let moved = start_on_fallback_among(&state, &answering, second, Some(everyone())).await;
+    assert_eq!(
+        moved.agent_override,
+        Some(AgentType::Codex),
+        "not asked twice within the interval"
+    );
+    assert!(answering.asked().is_empty());
+    assert!(cooldown(&state, AgentType::ClaudeCode).await.is_some());
+}
+
+/// KT-2506 — a cooldown scoped to the room's model: the probe asks that model,
+/// and its answer clears that row.
+#[tokio::test]
+async fn a_room_cooled_for_its_model_is_probed_on_that_model() {
+    const MODEL: &str = "claude-fable-kt2506";
+    let state = state_with_chain(link(AgentType::Codex), None).await;
+    room_on_model(&state, MODEL).await;
+    state
+        .db
+        .with_conn(|conn| {
+            let now = chrono::Utc::now();
+            fallback::set_scoped_cooldown(
+                conn,
+                &AgentType::ClaudeCode,
+                MODEL,
+                fallback::Trigger::QuotaExhausted,
+                Some(now + chrono::Duration::hours(2)),
+                now,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let job = running_dispatch(&state, 1).await;
+    let answering = FakeProbe::answering(Some(true));
+    let started = start_on_fallback_among(&state, &answering, job, Some(everyone())).await;
+
+    assert_eq!(
+        answering.asked(),
+        vec![(AgentType::ClaudeCode, Some(MODEL.to_string()))]
+    );
+    assert_eq!(started.agent_override, None);
+    assert!(cooldown_for(&state, AgentType::ClaudeCode, MODEL)
+        .await
+        .is_none());
 }
 
 #[tokio::test]
@@ -789,7 +964,7 @@ async fn a_mentioned_turn_moved_off_a_cooling_agent_never_names_the_rooms_model(
         .unwrap();
     let mut next = running_dispatch(&state, 1).await;
     mention_codex(&state, &mut next).await;
-    let moved = start_on_fallback_among(&state, next, Some(everyone())).await;
+    let moved = start_on_fallback_among(&state, &silent(), next, Some(everyone())).await;
     assert_eq!(moved.agent_override, Some(AgentType::GeminiCli));
     let lines = room_system_lines(&state).await;
     assert!(

@@ -434,10 +434,13 @@ Reads, before anything leaves the configured agent:
   [src: file: backend/src/core/agent_fallback.rs:1252].
 - A room turn does the same with the turn's model, computed by `room_turn_model`
   [src: file: backend/src/api/discussions/agent_fallback_start.rs:20].
-- Before a step leaves its agent, the provider is asked once on that model,
-  at most once per `(agent, model)` per re-check interval (`probe_cooled_start`)
-  [src: file: backend/src/workflows/agent_fallback_step.rs:250]. An answer that
-  clears the cooldown lets the step run as configured.
+- Before a step or a room turn (KT-2506) leaves its agent, the provider is
+  asked once on that model, at most once per `(agent, model)` per re-check
+  interval, by one probe both share (`probe_cooled_agent`)
+  [src: file: backend/src/workflows/agent_fallback_step.rs:250]. The probe runs
+  at the access level of the run or of the room. An answer clears the
+  agent-wide row and the row of that model, and the step or turn runs as
+  configured. Another model's row stays.
 - A run waiting on a quota is re-checked on the waiting step's model, never on
   the CLI default [src: file: backend/src/workflows/quota_wait.rs:648].
 
