@@ -54,7 +54,7 @@ does not transfer the previous draft.
 `[src: file: frontend/src/components/MessageBubble.tsx:2237-2253#MarkdownRenderContext]`
 `[src: file: frontend/src/components/MessageBubble.tsx:2263-2335#MarkdownPre]`
 `[src: file: frontend/src/components/MessageBubble.tsx:2351-2356#discussionMdComponents]`
-`[src: file: frontend/src/components/MessageBubble.tsx:2398-2400#renderContext]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2394-2396#renderContext]`
 
 Seven product regressions cover question-store refresh, same-reference and
 repeated equivalent sources, changing citation verdicts in paragraphs/lists,

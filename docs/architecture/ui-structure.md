@@ -483,7 +483,7 @@ saved, the disclosure explicitly says the reason was not recorded.
 `[src: file: backend/src/agents/runner.rs:9515-9525#http_tool_duration]`
 `[src: file: frontend/src/components/ActivityToggle.tsx:6-21#ActivityToggle]`
 `[src: file: frontend/src/components/MessageVariants.tsx:130-185#logsInDetails]`
-`[src: file: frontend/src/components/MessageBubble.tsx:1797-1799#ToolCallsGroup]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1793-1795#ToolCallsGroup]`
 
 When a completed Ollama reply has no recorded tool calls linked to it,
 the footer states that fact (KT-2440). An acknowledgement such as “OK”
@@ -517,7 +517,7 @@ note. The first meaningful line stays visible as a compact summary while the
 full operational payload is collapsed behind “Show details” by default; that
 toggle lives in the fixed card header so expanding it never moves the pointer
 target. `[src: file: backend/src/db/discussions.rs:4009-4085#tombstone_message]`
-`[src: file: frontend/src/components/MessageBubble.tsx:574-586#orchestratorPreview]`
+`[src: file: frontend/src/components/MessageBubble.tsx:570-582#orchestratorPreview]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1074-1086#disc-msg-orchestrator-toggle]`
 
 **Attachment preview:** message attachments and the Assets panel share the

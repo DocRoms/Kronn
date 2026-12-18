@@ -18,7 +18,7 @@ and checks new labels against them. Pairs with
   `node frontend/scripts/i18n-terms.mjs` (or `pnpm run lint:terms` in
   `frontend/`), and the same check in vitest:
   `frontend/src/lib/__tests__/i18n-terms.test.ts`.
-  `[src: file: frontend/scripts/i18n-terms.mjs:273#checkTerms]`
+  `[src: file: frontend/scripts/i18n-terms.mjs:294#checkTerms]`
 - **Plural:** `pluralForm()` in `frontend/src/lib/i18n/plural.ts`, read
   through `tPlural()` or `tp()` from `useT()`.
   `[src: file: frontend/src/lib/i18n/plural.ts:26#pluralForm]`
@@ -85,7 +85,7 @@ enforce these yet.
   form of « subir » (an upload elsewhere), in Spanish; « 创建 » for opening a
   PR, never « 打开 » (opening a file or a dialog elsewhere) or « 发起 », in
   Chinese.
-  `[src: file: frontend/scripts/i18n-terms.mjs:152#findViolations]`
+  `[src: file: frontend/scripts/i18n-terms.mjs:166-168#findViolations]`
 
 For the glossary terms, it fails only on a label that is **new**, **touched**
 (its text changed and it still breaks a rule) or that breaks a rule its
@@ -98,7 +98,7 @@ label or not. A label whose flagged word does not address the reader (the verb
 « tenir », a button that Kronn « vérifie »…, a zh agent prompt) goes in
 `register.<locale>.allowKeys`, its key with the reason; an entry without a
 reason fails the glossary check.
-`[src: file: frontend/scripts/i18n-terms.mjs:273#checkTerms]`
+`[src: file: frontend/scripts/i18n-terms.mjs:294#checkTerms]`
 
 ## Backend French (KT-2148)
 
@@ -134,7 +134,7 @@ or that matches nothing, fails the lint.
 - After a glossary change (a new synonym, a new concept), record the labels it
   now reports with `--update-baseline --accept-new`, and say so in the PR: the
   baseline diff lists them one per line.
-  `[src: file: frontend/scripts/i18n-terms.mjs:248#buildBaseline]`
+  `[src: file: frontend/scripts/i18n-terms.mjs:269#buildBaseline]`
 
 ## Plurals
 
