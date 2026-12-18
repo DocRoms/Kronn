@@ -7081,11 +7081,15 @@ pub async fn run_acp_session(
         let _ = forwarder.await;
         let persistence_error = persistence_error.lock().unwrap().take();
         let mut ok = match (&result, persistence_error.as_ref()) {
-            (_, Some(error)) => {
+            (result, Some(error)) => {
                 let diagnostic = acp_failure_diagnostic("session persistence", error);
                 tracing::error!(agent = %event_agent_label, "{diagnostic}");
                 if let Ok(mut capture) = task_stderr.lock() {
                     capture.push(diagnostic);
+                }
+                // A refusal stays one: settled, shown in its own words.
+                if let Err(crate::acp::AcpError::Refused(refusal)) = result {
+                    let _ = task_refused.set(refusal.clone());
                 }
                 false
             }

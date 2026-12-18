@@ -6443,7 +6443,20 @@ pub(super) async fn make_agent_stream_inner(
                     }
                 }
 
-                if full_response.is_empty() && !success {
+                let refusal = process
+                    .refusal
+                    .get()
+                    .filter(|_| full_response.is_empty() && !success);
+                if let Some(refusal) = refusal {
+                    // KT-2451 — a refusal its adapter met at the spawn, in its own
+                    // words: no crash, and on the live stream too, once.
+                    tracing::warn!("Agent {:?} refused at its spawn: {}", agent_type, refusal);
+                    full_response = refusal.clone();
+                    if !tx.is_closed() {
+                        let chunk = serde_json::json!({ "text": refusal });
+                        let _ = tx.send(AgentStreamEvent::Chunk { data: chunk }).await;
+                    }
+                } else if full_response.is_empty() && !success {
                     tracing::error!(
                         "Agent {:?} exited with error ({}). stderr ({} lines): {}",
                         agent_type,
@@ -6459,10 +6472,7 @@ pub(super) async fn make_agent_stream_inner(
                             stderr_text.clone()
                         }
                     );
-                    if let Some(refusal) = process.refusal.get() {
-                        // KT-2451 — a refusal its adapter met at the spawn, in its own words.
-                        full_response = refusal.clone();
-                    } else if stderr_text.is_empty() {
+                    if stderr_text.is_empty() {
                         // No output at all — likely auth/session issue
                         full_response = format!(
                             "[Agent exited with error] ({})\n\n\
@@ -10918,13 +10928,33 @@ for line in sys.stdin:
     }
 
     /// KT-2451 — a refusal Claude's adapter meets at its spawn (a NUL byte in an
-    /// argument) is the turn's reply in its own words, never framed as a crash.
+    /// argument) is the turn's reply in its own words, never framed as a crash:
+    /// once on the live stream, a warning in the log.
     #[cfg(unix)] // spawns `sh`
     #[tokio::test]
     #[serial_test::serial(acp_adapter_env_toggle)]
     async fn a_refusal_at_claudes_adapter_spawn_is_shown_in_its_own_words() {
         use axum::response::IntoResponse;
         use std::sync::Arc;
+        #[derive(Clone, Default)]
+        struct Sink(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _log = tracing::subscriber::set_default(subscriber);
 
         let project = tempfile::tempdir().unwrap();
         let project_path = project.path().to_str().unwrap().to_owned();
@@ -11017,6 +11047,16 @@ for line in sys.stdin:
         for text in [shown[0], body.as_ref()] {
             assert!(!text.contains("[Agent exited with error]"), "{text}");
         }
+        let streamed = body.matches("NUL byte").count();
+        let log = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        let warned = log
+            .lines()
+            .any(|line| line.contains("WARN") && line.contains("NUL byte"));
+        let crashed = log.contains("exited with error");
+        assert!(
+            streamed == 1 && warned && !crashed,
+            "streamed {streamed}, warned {warned}, logged as a crash {crashed}:\n{body}\n{log}"
+        );
     }
 
     #[test]
