@@ -72,6 +72,55 @@ describe('access sentences outside the room panel (KT-2451)', () => {
     expect(t('en', 'trust.risk.host_access')).toContain("HTTP models keep Kronn's file tools");
   });
 
+  // Every sentence on what an opened project gives names the agents nothing
+  // holds and Codex on a machine with no sandbox, which reads the disk as it is.
+  const EXCEPTIONS = {
+    fr: {
+      'disc.scopeReadAllows': "Lit ce projet : ses tâches, discussions, runs et Artifacts, et ses fichiers en lecture seule (pas ses fichiers .env ni ses identifiants). Un agent en Accès complet, ou Codex sous Docker (sans confinement), n'est retenu que par une consigne ; en dessous de l'Accès complet, Codex sur une machine sans bac à sable lit le disque tel quel, secrets compris, et ne modifie rien.",
+      'disc.scopePlanAllows': "Planifie dans ce projet : crée et modifie ses tâches. Ses fichiers restent en lecture seule (pas ses fichiers .env ni ses identifiants). Un agent en Accès complet, ou Codex sous Docker (sans confinement), n'est retenu que par une consigne ; en dessous de l'Accès complet, Codex sur une machine sans bac à sable lit le disque tel quel, secrets compris, et ne modifie rien.",
+      'disc.scopeCodeAllows': "Planifie et modifie les fichiers de ce projet comme les siens, dans son checkout. Une fois le projet ouvert, sa ligne indique quels agents de cette discussion peuvent le modifier. Ses fichiers .env, réglages de plugins et identifiants restent fermés, ainsi que ses réglages et ses hooks Git et ses réglages d’agents (.claude, .cursor, fichiers d’instructions) ; un agent en Accès complet, ou Codex sous Docker, reçoit seulement la consigne de ne pas y toucher, et en dessous de l'Accès complet, Codex sur une machine sans bac à sable les lit tels quels et ne modifie rien.",
+      'trust.risk.room_scope_read': "Un agent lit les tâches, discussions, runs et Artifacts de vos autres dépôts, et leurs fichiers en lecture seule. Leurs identifiants restent fermés aux agents confinés ; un agent passé seul en Accès complet et Codex sous Docker ne sont retenus que par une consigne, et Codex sur une machine sans bac à sable lit le disque tel quel, secrets compris.",
+      'access.projects.hint': "La discussion travaille dans son projet. Ouvrez-lui d'autres projets en lecture ou en modification ; leurs identifiants et leurs réglages d'API restent fermés aux agents confinés. Un agent en Accès complet, ou Codex sous Docker, n'est retenu que par une consigne ; en dessous de l'Accès complet, Codex sur une machine sans bac à sable lit le disque tel quel, secrets compris, et ne modifie rien. Sur macOS, le shell de Claude Code et de Codex lit aussi les projets non ouverts, secrets masqués ; sous Linux avec bubblewrap, ils lui restent fermés.",
+      'access.projects.agents.codex_sandbox': "le lit, ainsi que tout le disque tel quel, secrets compris, et ne modifie rien : cette machine n'a pas de bac à sable pour Codex en dessous de l'Accès complet.",
+    },
+    en: {
+      'disc.scopeReadAllows': 'Reads this project: its tasks, discussions, runs and Artifacts, and its files read-only (not its .env files or credentials). An agent at Full access, or Codex under Docker (unconfined), is held back by an instruction only; below Full access, Codex on a machine with no sandbox reads the disk as it is, secrets included, and edits nothing.',
+      'disc.scopePlanAllows': 'Plans in this project: creates and edits its tasks. Its files stay read-only (not its .env files or credentials). An agent at Full access, or Codex under Docker (unconfined), is held back by an instruction only; below Full access, Codex on a machine with no sandbox reads the disk as it is, secrets included, and edits nothing.',
+      'disc.scopeCodeAllows': 'Plans and edits this project’s files like its own, in its checkout. Once the project is open, its line says which agents of the discussion can edit it. Its .env files, plugin settings and credentials stay closed, and so do its Git settings and hooks and its agent settings (.claude, .cursor, instruction files); an agent at Full access, or Codex under Docker, is only told to leave them alone, and below Full access, Codex on a machine with no sandbox reads them as they are and edits nothing.',
+      'trust.risk.room_scope_read': "An agent reads your other repositories' tasks, discussions, runs and Artifacts, and their files read-only. Their credentials stay closed to confined agents; an agent raised to Full access on its own and Codex under Docker are held back by an instruction only, and Codex on a machine with no sandbox reads the disk as it is, secrets included.",
+      'access.projects.hint': "The discussion works in its own project. Open other projects to it for reading or for edits; their credentials and API settings stay closed to confined agents. An agent at Full access, or Codex under Docker, is held back by an instruction only; below Full access, Codex on a machine with no sandbox reads the disk as it is, secrets included, and edits nothing. On macOS, Claude Code's and Codex's shell also reads the projects not opened, secrets hidden; on Linux with bubblewrap, they stay closed to it.",
+      'access.projects.agents.codex_sandbox': 'reads it, and the whole disk as it is, secrets included, and edits nothing: this machine has no sandbox for Codex below Full access.',
+    },
+  } as const;
+
+  for (const locale of ['fr', 'en'] as const) {
+    it(`never promises an opened project's secrets stay closed where nothing closes them, in ${locale}`, () => {
+      for (const [key, text] of Object.entries(EXCEPTIONS[locale])) {
+        expect(t(locale, key), key).toBe(text);
+      }
+    });
+  }
+
+  it('names the same exceptions in Spanish and Chinese', () => {
+    for (const locale of [es, zh]) {
+      for (const key of ['disc.scopeReadAllows', 'disc.scopePlanAllows', 'disc.scopeCodeAllows', 'trust.risk.room_scope_read', 'access.projects.hint']) {
+        expect(locale[key], key).toContain('Docker');
+        // The hint names Codex's shell on macOS too.
+        expect((locale[key].match(/Codex/g) ?? []).length, key).toBe(key === 'access.projects.hint' ? 3 : 2);
+      }
+      expect(locale['access.projects.hint']).toContain('bubblewrap');
+    }
+    expect(es['access.projects.agents.codex_sandbox']).toContain('secretos incluidos');
+    expect(zh['access.projects.agents.codex_sandbox']).toContain('包括机密');
+  });
+
+  it("says an HTTP step reaches its own project through Kronn's file tools", () => {
+    expect(t('fr', 'access.panel.introWorkflow')).toContain('un modèle HTTP n\'atteint que son projet, par les outils de fichiers de Kronn.');
+    expect(t('en', 'access.panel.introWorkflow')).toContain("an HTTP model reaches its own project only, through Kronn's file tools.");
+    expect(es['access.panel.introWorkflow']).toContain('con las herramientas de archivos de Kronn.');
+    expect(zh['access.panel.introWorkflow']).toContain('Kronn 的文件工具');
+  });
+
   it('keeps the level names and drops what no longer exists in every locale', () => {
     for (const key of ['access.projects.agents.unconfined', 'access.projects.agents.codex_sandbox', 'wf.blockerReason.native_full_access_required']) {
       expect(es[key], key).not.toMatch(/acceso completo/i);

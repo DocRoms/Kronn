@@ -78,6 +78,7 @@ vi.mock('../../../lib/I18nContext', () => ({
 }));
 
 import { WorkflowWizard } from '../WorkflowWizard';
+import { InContainerContext } from '../../../lib/hostContext';
 import { trust as trustApi } from '../../../lib/api';
 
 // ── Fixtures ────────────────────────────────────────────────────────
@@ -884,6 +885,28 @@ describe('WorkflowWizard — data pipeline forms', () => {
       expect(trustApi.instance).toHaveBeenCalled();
       expect(trustApi.get).not.toHaveBeenCalledWith('workflow', expect.anything());
     });
+  });
+
+  // Under Docker nothing holds Codex below Accès complet: the step says so.
+  it('says a Codex step under Docker runs unconfined below Accès complet', async () => {
+    vi.mocked(trustApi.get).mockResolvedValue({
+      setting: { scope: 'workflow', scope_id: 'wf-1', grants: true },
+      effective: { level: 'standard', source: 'instance', explicit: false },
+      agents: [],
+      instance_level_explicit: false,
+      migration_rows: [],
+    });
+    render(
+      <InContainerContext.Provider value>
+        <WorkflowWizard {...baseProps} installedAgentTypes={['Codex']}
+          editWorkflow={mkWorkflow({ steps: [mkStep({ name: 'agent', agent: 'Codex' }), mkStep({ name: 'later', agent: 'Codex' })] })} />
+      </InContainerContext.Provider>,
+    );
+    fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(screen.getByText('wiz.next'));
+    expect((await screen.findAllByText('access.restricted.codexContainer')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('config.restrictedStep')).toBeNull();
+    vi.mocked(trustApi.get).mockReset().mockResolvedValue(null as never);
   });
 
   // KT-2451 — the link says « Modifier l'accès du workflow » and leads there: the

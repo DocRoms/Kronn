@@ -1444,12 +1444,17 @@ export function NewDiscussionForm({
                 agent => AGENT_LABELS[agent] ?? agent,
                 { codexInContainer },
               )}
-              {' — '}
-              <AppLink
-                className="kr-inline-link"
-                to={settingsSectionPath(TRUST_SETTINGS_SECTION)}
-                onNavigate={() => { dismiss(); onNavigate('settings', { scrollTo: TRUST_SETTINGS_SECTION }); }}
-              >{t('access.restricted.link')}</AppLink>
+              {/* The default access cannot confine Codex under Docker. */}
+              {effectiveLaunchAgents.some(agent => isAgentRestricted(agent)) && (
+                <>
+                  {' — '}
+                  <AppLink
+                    className="kr-inline-link"
+                    to={settingsSectionPath(TRUST_SETTINGS_SECTION)}
+                    onNavigate={() => { dismiss(); onNavigate('settings', { scrollTo: TRUST_SETTINGS_SECTION }); }}
+                  >{t('access.restricted.link')}</AppLink>
+                </>
+              )}
             </span>
           </div>
         )}

@@ -32,7 +32,7 @@ import { MarkdownEditor } from '../MarkdownComposerTools';
 import { buildQuickStartCatalogue, type UnifiedQuickStart } from '../../lib/workflow-quick-start';
 import { parseRepoUrl, buildOldestIssueRequest, inferTrackerSlugFromRepoUrl } from '../../lib/constants';
 import { isNativeAgent, requiresFullAccessToRun } from '../../lib/agentFullAccess';
-import { AGENT_LABELS, ALL_AGENT_TYPES, agentTextColor, isAgentRestricted } from '../../lib/constants';
+import { AGENT_LABELS, ALL_AGENT_TYPES, agentTextColor, codexUnconfinedInContainer, isAgentRestricted } from '../../lib/constants';
 import { agentsSettingsLinkLabel, fullAccessRequiredText } from '../../lib/serverReason';
 import type {
   Project, Workflow, WorkflowTrigger,
@@ -2699,6 +2699,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           : onNavigateSettings ? () => onNavigateSettings() : undefined}
                       >{t('access.restricted.link')}</AppLink>
                     )}
+                  </div>
+                )}
+                {stepRunsAgent(step) && codexUnconfinedInContainer(inContainer, agentAccess, step.agent, workflowAccess) && (
+                  <div className="wf-restricted-warning" data-testid={`wf-wiz-codex-container-${i}`}>
+                    <AlertTriangle size={12} />
+                    <span>{t('access.restricted.codexContainer')}</span>
                   </div>
                 )}
                 {renderAgentBlocks(i)}

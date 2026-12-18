@@ -250,6 +250,17 @@ export function isAgentRestricted(
   return row != null && row.level !== 'full';
 }
 
+/** Codex below Accès complet in a container: its sandbox does not run there,
+ *  so nothing holds it, at any level. */
+export function codexUnconfinedInContainer(
+  inContainer: boolean,
+  agentAccess: AgentsConfig | undefined,
+  agentType: AgentType,
+  access?: TrustScopeView | null,
+): boolean {
+  return inContainer && agentType === 'Codex' && isAgentRestricted(agentAccess, 'Codex', access);
+}
+
 /** Extract org/owner from a project's repo_url for grouping.
  *  Returns the org name (e.g. "acme-org") or a fallback label. */
 export function getProjectGroup(p: { repo_url: string | null }, localLabel = 'Local', otherLabel = 'Other'): string {

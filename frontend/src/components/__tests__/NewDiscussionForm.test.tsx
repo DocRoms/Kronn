@@ -2066,6 +2066,8 @@ describe('NewDiscussionForm — Configuration links open in a new tab', () => {
     );
     await waitFor(() => expect(document.body.textContent).toContain('access.restricted.codexContainer'));
     expect(document.body.textContent).not.toContain('access.restricted.agent');
+    // The default access cannot confine Codex there: no link to it.
+    expect(screen.queryByText('access.restricted.link')).toBeNull();
   });
 
   it('says nothing when the agent runs at Accès complet by default (KT-2103)', async () => {
