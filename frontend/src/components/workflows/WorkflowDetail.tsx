@@ -60,6 +60,7 @@ import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
 import { isStrongDeclined } from '../../lib/strongConfirm';
 import { localizedRefusal } from '../../lib/userError';
 import { Notice } from '../ui/Notice';
+import { formatTenthsOfSecond } from '../../lib/secondsFormat';
 
 
 function ExecutionVariablesInspector({ runId }: { runId: string }) {
@@ -2477,7 +2478,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   {/* Duration for completed */}
                   {completed && completed.duration_ms > 0 && (
                     <span className="text-2xs text-ghost">
-                      {(completed.duration_ms / 1000).toFixed(1)}s
+                      {formatTenthsOfSecond(completed.duration_ms, locale)}
                     </span>
                   )}
 

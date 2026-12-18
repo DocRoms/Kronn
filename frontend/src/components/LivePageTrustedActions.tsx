@@ -98,7 +98,7 @@ export function LivePageTrustedActions({ trusts, onChanged }: LivePageTrustedAct
     return (
       <li key={state.action_id} data-testid={`page-trust-${state.action_ref}`}>
         <span className="live-page-trusted-actions__name">
-          {state.target_name} <code>{state.action_ref}</code>
+          {state.target_name}
         </span>
         {state.active ? (
           <>

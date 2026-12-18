@@ -16,6 +16,7 @@ import { parseForeachEnvelope, isZeroTokenItem } from '../../lib/foreach-envelop
 import { collectSourceWeights, isHeavyOutput, stepOutputBytes } from '../../lib/heavyOutput';
 import { runPossibleSecrets } from '../../lib/docsPossibleSecrets';
 import { useFormatBytes } from '../../hooks/useFormatBytes';
+import { formatTenthsOfSecond } from '../../lib/secondsFormat';
 import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
 import { readableStepOutput, stepOutputPreview } from '../../lib/stepOutputText';
 import { useHeavyOutputThreshold } from '../../hooks/useHeavyOutputThreshold';
@@ -716,6 +717,7 @@ function ProducedBranchesPanel({
 export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel, onResume, onDecide, onNavigateToWorkflow, onNavigateToRun }: RunDetailProps) {
   const { t, tp, locale } = useT();
   const formatBytes = useFormatBytes();
+  const formatSeconds = (ms: number) => formatTenthsOfSecond(ms, locale);
   const heavyOutputKb = useHeavyOutputThreshold();
   const [expandedStep, setExpandedStep] = useState<number | null>(null);
   const statusTimeline = runStatusTimeline(run);
@@ -1003,7 +1005,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                   <span className="text-ghost text-xs" style={{ fontStyle: 'italic' }}>{ws_step.description}</span>
                 )}
                 {completed && completed.duration_ms > 0 && (
-                  <span className="text-ghost text-xs">{(completed.duration_ms / 1000).toFixed(1)}s</span>
+                  <span className="text-ghost text-xs">{formatSeconds(completed.duration_ms)}</span>
                 )}
                 {/* 0.8.2 — Per-step token badge. Surfaces "which step burns
                     the most tokens" at a glance so the operator can spot
@@ -1230,7 +1232,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       unknown rather than borrowing today's workflow config. */}
                   <StepModelBadge sr={sr} t={t} />
                   <span className="text-ghost">
-                    {sr.duration_ms > 0 ? `${(sr.duration_ms / 1000).toFixed(1)}s` : ''}
+                    {sr.duration_ms > 0 ? formatSeconds(sr.duration_ms) : ''}
                   </span>
                   {sr.output_truncated && <StatusBadge size="sm" tone="warning">{t('wf.outputPreviewOnly')}</StatusBadge>}
                   {heavyOutput && <HeavyOutputBadge bytes={outputBytes} />}
@@ -1261,7 +1263,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
 
                 {isExpanded && (
                   <div className="wf-step-output-full">
-                    <AgentProvenanceDetails sr={sr} t={t} />
+                    <AgentProvenanceDetails sr={sr} t={t} locale={locale} />
                     {sr.native_tool_calls && sr.native_tool_calls.length > 0 && (
                       <div className="wf-native-tools" data-testid="wf-native-tools">
                         <span className="wf-native-tools-label">{t('wf.nativeTools')}</span>
@@ -1315,7 +1317,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                                 {it.tokens != null ? it.tokens.toLocaleString(locale) : '—'}
                               </td>
                               <td className="text-ghost" style={{ textAlign: 'right', fontFamily: 'var(--kr-font-mono)' }}>
-                                {it.duration_ms != null ? `${(it.duration_ms / 1000).toFixed(1)}s` : '—'}
+                                {it.duration_ms != null ? formatSeconds(it.duration_ms) : '—'}
                               </td>
                               <td className="text-ghost" style={{ fontFamily: 'var(--kr-font-mono)' }} title={it.child_run_id ?? undefined}>
                                 {it.child_run_id
@@ -1369,9 +1371,9 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
                       );
                     })()}
                     <div className="flex-row gap-6 mt-3 text-xs text-faint">
-                      <span>{t('wf.status')}: <span style={{ color: STATUS_COLORS[sr.status] ?? 'var(--kr-text-faint)' }}>{runStatusLabel(t, routed ? 'Routed' : sr.status)}</span></span>
-                      {sr.duration_ms > 0 && <span>{t('wf.duration')}: {(sr.duration_ms / 1000).toFixed(1)}s</span>}
-                      <span data-testid="wf-step-output-size">{t('wf.heavyOutput.size')}: {formatBytes(outputBytes)}</span>
+                      <span>{t('wf.run.fieldLabel', t('wf.status'))} <span style={{ color: STATUS_COLORS[sr.status] ?? 'var(--kr-text-faint)' }}>{runStatusLabel(t, routed ? 'Routed' : sr.status)}</span></span>
+                      {sr.duration_ms > 0 && <span>{t('wf.run.fieldLabel', t('wf.duration'))} {formatSeconds(sr.duration_ms)}</span>}
+                      <span data-testid="wf-step-output-size">{t('wf.run.fieldLabel', t('wf.heavyOutput.size'))} {formatBytes(outputBytes)}</span>
                       {stepTokensUnknown(sr)
                         ? <span>{t('wf.run.tokensLabel')} {t('wf.stepTokensUnknown')}</span>
                         : (sr.tokens_used ?? 0) > 0 && <span>{t('wf.run.tokensLabel')} {sr.tokens_used}</span>}

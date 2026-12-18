@@ -372,7 +372,7 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
     // per-sub-run metrics columns: real values for a child run…
     const brandRow = screen.getByText('brand-context').closest('tr')!;
     expect(within(brandRow).getByText('750')).toBeInTheDocument();
-    expect(within(brandRow).getByText('45.2s')).toBeInTheDocument();
+    expect(within(brandRow).getByText(/^45[.,]2 s$/)).toBeInTheDocument();
     // …and an em-dash fallback (tokens + duration) for an item with no child run.
     const scssRow = screen.getByText('scss-tokens').closest('tr')!;
     expect(within(scssRow).getAllByText('—').length).toBeGreaterThanOrEqual(2);
