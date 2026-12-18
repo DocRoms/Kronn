@@ -381,7 +381,7 @@ async fn attachments_inside_the_project_are_read_only_even_with_a_valid_receipt(
             assert!(
                 message.contains("est hors de l'espace de travail de cette discussion")
                     || message.contains("laissez-le à l'humain")
-                    || message.contains("read-only"),
+                    || message.contains("en lecture seule"),
                 "{message}"
             );
         }

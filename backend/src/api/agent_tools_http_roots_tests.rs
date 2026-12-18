@@ -154,44 +154,80 @@ async fn a_code_grant_opens_its_project_and_a_read_grant_does_not() {
     assert!(!refused.ok, "{}", refused.content);
 }
 
-/// KT-2513 — a write refused in a project opened read-only says so in the
-/// room's language: the room shows the refusal, and the agent reads it.
+async fn set_discussion(rooms: &Rooms, column: &'static str, value: String) {
+    rooms
+        .state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                &format!("UPDATE discussions SET {column} = ?1 WHERE id = 'room-a'"),
+                [value],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// KT-2513 — every refusal of the file tools reads in the room's language: the
+/// room shows it, and the agent reads it.
 #[tokio::test]
-async fn a_write_refused_in_a_read_only_project_reads_in_the_room_language() {
+async fn the_file_tools_refuse_in_the_room_language() {
     let rooms = rooms().await;
     set_room(&rooms, TrustLevel::Standard, Some(("b", "read"))).await;
     let agent = executor(&rooms);
-    for (language, expected) in [
+    let mode = rooms
+        .state
+        .db
+        .with_read_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT workspace_mode FROM discussions WHERE id = 'room-a'",
+                [],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    for (language, read_only, parent, other_project, worktree) in [
         (
             "fr",
             "est dans un projet ouvert en lecture seule pour vous : seul un accès `code` vous permet de le modifier",
+            "Les chemins parents sont refusés. Réessayez avec le chemin absolu de kronn_retry_path",
+            "refusé : `general` appartient à un autre projet (ou à aucun)",
+            "refusé : le worktree Isolated est introuvable ou n'a pas pu être vérifié",
         ),
         (
             "en",
             "is in a project opened read-only for you: only a `code` grant lets you edit it",
+            "Parent paths are refused. Retry with the absolute path in kronn_retry_path",
+            "refused: `general` belongs to another project (or none)",
+            "refused: the Isolated worktree is missing or could not be verified",
         ),
     ] {
-        rooms
-            .state
-            .db
-            .with_conn(move |conn| {
-                conn.execute(
-                    "UPDATE discussions SET language = ?1 WHERE id = 'room-a'",
-                    [language],
-                )?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        let refused = run(
-            &agent,
-            "write_file",
-            json!({"path": rooms.other.join("src/other.rs"), "content": "x"}),
-        )
-        .await;
-        assert!(!refused.ok, "{}", refused.content);
-        let error = refused.content["error"].as_str().unwrap_or_default();
-        assert!(error.contains(expected), "{language}: {error}");
+        set_discussion(&rooms, "language", language.into()).await;
+        let error = |outcome: ToolOutcome| {
+            assert!(!outcome.ok, "{}", outcome.content);
+            outcome.content["error"].as_str().unwrap_or_default().to_string()
+        };
+        set_room(&rooms, TrustLevel::Standard, None).await;
+        let write = json!({"path": rooms.other.join("src/other.rs"), "content": "x"});
+        let refused = error(run(&agent, "write_file", write).await);
+        assert!(refused.contains(read_only), "{language}: {refused}");
+
+        set_room(&rooms, TrustLevel::Full, None).await;
+        let sibling = run(&agent, "read_file", json!({"path": "../other/src/lib.rs"})).await;
+        assert!(sibling.content["kronn_retry_path"].is_string(), "{}", sibling.content);
+        let refused = error(sibling);
+        assert!(refused.contains(parent), "{language}: {refused}");
+
+        let read = json!({"discussion_id": "general"});
+        let refused = error(run(&agent, "disc_read", read).await);
+        assert!(refused.contains(other_project), "{language}: {refused}");
+
+        set_discussion(&rooms, "workspace_mode", "Isolated".into()).await;
+        let refused = error(run(&agent, "read_file", json!({"path": "src/lib.rs"})).await);
+        assert!(refused.contains(worktree), "{language}: {refused}");
+        set_discussion(&rooms, "workspace_mode", mode.clone()).await;
     }
 }
 

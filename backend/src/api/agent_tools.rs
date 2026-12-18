@@ -3732,22 +3732,28 @@ impl KronnToolExecutor {
     /// Distinguish a lost checkout from an unattached discussion. Only
     /// inspect the room again on the refusal path.
     async fn workspace_refusal(&self) -> String {
+        use crate::core::room_lang::RoomLang;
+        let mut lang = RoomLang::default();
         if let Some(id) = self.disc_id.clone() {
-            let mode = self
+            let room = self
                 .state
                 .db
                 .with_read_conn(move |conn| {
                     Ok(crate::db::discussions::get_discussion(conn, &id)?
-                        .map(|disc| disc.workspace_mode))
+                        .map(|disc| (disc.workspace_mode, RoomLang::from_code(&disc.language))))
                 })
                 .await;
-            if let Ok(Some(mode)) = mode {
+            if let Ok(Some((mode, room_lang))) = room {
+                lang = room_lang;
                 if mode == crate::core::worktree::REVIEW_WORKSPACE_MODE || mode == "Isolated" {
-                    return format!("refused: the {mode} worktree is missing or could not be verified. Restore the worktree or reopen the discussion. The main checkout was not used.");
+                    return match lang {
+                        RoomLang::Fr => format!("refusé : le worktree {mode} est introuvable ou n'a pas pu être vérifié. Restaurez le worktree ou rouvrez la discussion. Le checkout principal n'a pas été utilisé."),
+                        RoomLang::En => format!("refused: the {mode} worktree is missing or could not be verified. Restore the worktree or reopen the discussion. The main checkout was not used."),
+                    };
                 }
             }
         }
-        crate::api::agent_workspace_tools::Refusal::NoWorkspace.message_in(self.room_lang().await)
+        crate::api::agent_workspace_tools::Refusal::NoWorkspace.message_in(lang)
     }
 
     /// KT-2513 — the room's language, for the refusals its tool trace shows.
@@ -3801,26 +3807,34 @@ impl KronnToolExecutor {
                     _ => false,
                 };
                 if here.id != there.id && !same_project {
-                    return Ok(Some((there.title, Vec::new(), false)));
+                    let lang = crate::core::room_lang::RoomLang::from_code(&here.language);
+                    return Ok(Some((there.title, Vec::new(), Some(lang))));
                 }
                 let messages = crate::db::discussions::list_messages(conn, &target_for_db)?;
-                Ok(Some((there.title, messages, true)))
+                Ok(Some((there.title, messages, None)))
             })
             .await;
-        let Ok(Some((title, messages, allowed))) = result else {
+        let Ok(Some((title, messages, refused_in))) = result else {
             return fail(
                 call,
                 format!("discussion `{target}` not found or unreadable"),
             );
         };
-        if !allowed {
+        if let Some(lang) = refused_in {
             return fail(
                 call,
-                format!(
-                    "refused: `{title}` belongs to another project (or none). An agent reads only \
-                     within the project of its own discussion — what you read is sent to whoever \
-                     hosts this model."
-                ),
+                match lang {
+                    crate::core::room_lang::RoomLang::Fr => format!(
+                        "refusé : `{title}` appartient à un autre projet (ou à aucun). Un agent ne \
+                         lit que dans le projet de sa propre discussion — ce que vous lisez est \
+                         envoyé à l'hébergeur de ce modèle."
+                    ),
+                    crate::core::room_lang::RoomLang::En => format!(
+                        "refused: `{title}` belongs to another project (or none). An agent reads only \
+                         within the project of its own discussion — what you read is sent to whoever \
+                         hosts this model."
+                    ),
+                },
             );
         }
         // Keep the tail: the recent exchange is what a reader needs, and the whole
@@ -3954,12 +3968,15 @@ impl KronnToolExecutor {
         };
         let scoped = match roots.scope_call(call) {
             Err(ws::Refusal::OutsideWorkspace(path)) => {
+                let lang = self.room_lang().await;
                 if let Some(retry) = roots.sibling_retry_path(call) {
-                    let mut outcome = fail(call, "Parent paths are refused. Retry with the absolute path in kronn_retry_path. Use absolute paths for other opened projects.");
+                    let mut outcome = fail(call, lang.pick(
+                        "Les chemins parents sont refusés. Réessayez avec le chemin absolu de kronn_retry_path. Utilisez des chemins absolus pour les autres projets ouverts.",
+                        "Parent paths are refused. Retry with the absolute path in kronn_retry_path. Use absolute paths for other opened projects.",
+                    ));
                     outcome.content["kronn_retry_path"] = json!(retry);
                     return outcome;
                 }
-                let lang = self.room_lang().await;
                 return fail(call, ws::Refusal::OutsideWorkspace(path).message_in(lang));
             }
             Err(refusal) => return fail(call, refusal.message_in(self.room_lang().await)),
@@ -3980,7 +3997,10 @@ impl KronnToolExecutor {
             ) {
                 if ws::resolve_in_workspace(&root, path).is_ok_and(|path| path.starts_with(storage))
                 {
-                    return fail(call, "Discussion attachments are read-only; copy the content to a separate workspace file to edit it.");
+                    return fail(call, self.room_lang().await.pick(
+                        "Les pièces jointes de la discussion sont en lecture seule : copiez leur contenu dans un autre fichier de l'espace de travail pour le modifier.",
+                        "Discussion attachments are read-only; copy the content to a separate workspace file to edit it.",
+                    ));
                 }
             }
         }
