@@ -5387,9 +5387,10 @@ export function DiscussionsPage({
 
               <div ref={chatEndRef} />
 
-              {/* The floating jumps ride a zero-height sticky anchor at the end of
-                  the thread: pinned to the thread's own bottom edge, they never
-                  overlap the composer, whatever its height. */}
+              {/* The floating jumps ride a sticky anchor at the end of the
+                  thread: pinned to the thread's own bottom edge, they never
+                  overlap the composer, whatever its height; as tall as the
+                  arrows, it keeps their room below the last message. */}
               <div className="disc-scroll-jump-anchor">
                 {/* Floating "↓ New messages" pill — appears when the user is
                     scrolled up while new content (a new message OR streaming

@@ -1797,7 +1797,7 @@ describe('DiscussionsPage', () => {
     expect(liveReply.compareDocumentPosition(queued) & Node.DOCUMENT_POSITION_FOLLOWING)
       .not.toBe(0);
     // The queue is the chronological tail: only the scroll sentinel and the
-    // jumps' zero-height anchor follow it.
+    // jumps' anchor follow it.
     expect(queued.nextElementSibling?.nextElementSibling).toBe(transcript?.lastElementChild);
     expect(transcript?.lastElementChild).toHaveClass('disc-scroll-jump-anchor');
 

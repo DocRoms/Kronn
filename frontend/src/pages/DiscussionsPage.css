@@ -1644,6 +1644,7 @@ button.disc-contact-open {
   cursor: pointer;
   box-shadow: var(--kr-shadow-md);
   transition: transform 0.15s, box-shadow 0.15s;
+  pointer-events: auto;
 }
 .disc-jump-to-bottom:hover {
   transform: translateX(-50%) translateY(-2px);
@@ -1653,24 +1654,29 @@ button.disc-contact-open {
 /* ── Persistent scroll-top / scroll-bottom arrows ─────────
  * Vertical stack in the bottom-right of the thread. Each arrow is a
  * circular FAB; we use plain Unicode arrows (↑ ↓) so we don't need an
- * extra Lucide import. They and the pill hang from a zero-height anchor
- * stuck to the thread's bottom edge: inside the thread, never over the
- * composer, whatever its height. */
+ * extra Lucide import. They and the pill hang from an anchor stuck to the
+ * thread's bottom edge: inside the thread, never over the composer, whatever
+ * its height. KT-2504: the anchor is as tall as the arrows it holds, so the
+ * end of the thread keeps their room and the last message's actions are never
+ * under them. */
 .disc-scroll-jump-anchor {
   position: sticky;
   bottom: 0;
   z-index: 9;
-  height: 0;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none; /* a tap on its empty part reaches the message under it */
 }
 
 .disc-scroll-jump-stack {
-  position: absolute;
-  right: 0;
-  bottom: var(--kr-space-3);
   display: flex;
   flex-direction: column;
   gap: 8px;
-  pointer-events: none; /* let clicks pass through the gap to the messages */
+  padding-bottom: var(--kr-space-3);
+}
+
+.disc-scroll-jump-stack:empty {
+  display: none;
 }
 
 .disc-scroll-jump-btn {
