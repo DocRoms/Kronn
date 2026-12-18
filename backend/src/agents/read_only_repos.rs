@@ -1475,12 +1475,6 @@ fn plain_branch_name(name: &str) -> bool {
             .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
 }
 
-/// KT-2451 — the Git directory a linked worktree at `root` shares with its main
-/// checkout, which its next `git` obeys (config, hooks).
-pub(crate) fn linked_common_dir(root: &Path) -> Option<PathBuf> {
-    linked_worktree(root).map(|worktree| worktree.common)
-}
-
 fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
     let pointer = std::fs::read_to_string(root.join(".git")).ok()?;
     let target = pointer.trim().strip_prefix("gitdir:")?.trim();

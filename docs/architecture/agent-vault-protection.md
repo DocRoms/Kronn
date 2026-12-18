@@ -254,28 +254,40 @@ A temp directory is writable, so it is no boundary for a project that lies under
 allows, the launch's own roots inside it allowed back, and the folders above it, and above
 each name it closes (`.github` above its instruction files), kept from being renamed or
 cloned (Seatbelt); `bwrap` binds it read-only after the temp binds. A rule names a path, so
-renaming a writable folder above it carries the path away from its rule. Seatbelt denies
-that rename for every folder above a path it rules. `bwrap` cannot: a rename fails only on
-a mount point (a writable root it binds, a path it rules), and nothing renames a folder
-whose parent another user keeps closed to this one (`/private/var/folders/xx` above a
-macOS `$TMPDIR`). So below Accès complet Kronn resolves each path a Codex launch must not
-write name by name, as the kernel does, following every link: a closed or registered
-project, one opened for reading, the own `.git`, the Git directories the work directory's
-`git` obeys (an enclosing repository's, a lane's own and common ones, in every mode), the
-work directory in `read-only` mode. The launch is refused where a name met inside a folder
-it writes is a link, which the agent could replace (a chain of links included), or a
-folder none of the above holds. Every writable root counts, the temp roots included, each
-as it resolves. A path right inside a writable root keeps its own rule: moving it is moving
-the ruled path itself, which both sandboxes refuse
+renaming a writable folder above it carries the path away from its rule. Nothing renames a
+mount point (`bwrap` makes one of each writable root it binds, each path it rules or hides,
+and each folder it pins on the way to a closed name), a name inside a folder a rule closes
+(a lane's Git directory inside the main checkout's read-only `.git`), or a folder whose
+parent another user keeps closed to this one (`/private/var/folders/xx` above a macOS
+`$TMPDIR`). So below Accès complet Kronn resolves each path a Codex launch must not write
+name by name, as the kernel does, following every link: a closed or registered project, one
+opened for reading, the own `.git`, the work directory as given, the `.git` of each folder
+it writes (a temp root or `~/.codex` kept in Git included), and the Git directories `git`
+obeys in each project the launch opens (the work directory, a project opened for editing or
+for reading: an enclosing repository's, a separate or a lane's Git directory, its common
+one), each met as its `gitdir:` spells it, before any `..` in it. The launch is refused
+where a name met inside a folder it writes is a link, which the agent could replace (a
+chain of links included), or a folder none of the above holds; for the work directory only
+a link counts. On Seatbelt that holds for every protected path but the kept ones below:
+Kronn does not lean on the ancestor rules there, so a closed or read project two folders
+down a writable root is refused on both sandboxes, while `bwrap` launches one whose every
+folder on the way is a mount point. Every writable root counts, the temp roots included,
+each as it resolves. A path right inside a writable root keeps its own rule: moving it is
+moving the ruled path itself, which both sandboxes refuse
 (`a_shell_never_moves_a_protected_path_out_of_its_rule`; tests
-`a_protected_path_two_folders_inside_a_writable_root_refuses_the_launch` and
-`a_protected_path_right_inside_a_writable_root_still_launches`). A Git directory in a
-writable root with no rule over it (a lane's, outside a room) is refused wherever it lies.
-The paths Kronn keeps from every agent (its data directory, the other agents' credential
-stores) count the same way under `bwrap`, where a rename above one moves it out of its
-tmpfs and the next launch reads it; Seatbelt's ancestor rules hold their folders, so there
-only a link counts
+`a_protected_path_two_folders_inside_a_writable_root_refuses_the_launch`,
+`a_protected_path_right_inside_a_writable_root_still_launches`,
+`a_git_directory_the_agent_could_swap_or_write_refuses_the_launch`,
+`the_hosts_git_never_obeys_what_a_confined_agent_wrote`,
+`a_name_a_rule_or_a_mount_already_holds_never_refuses_the_launch` and
+`a_shell_never_moves_what_a_rule_or_a_mount_holds`). A Git directory in a writable root
+with no rule over it (a lane's, outside a room) is refused wherever it lies. The paths
+Kronn keeps from every agent (its data directory, the other agents' credential stores)
+count the same way under `bwrap`, where a rename above one moves it out of its tmpfs and
+the next launch reads it; Seatbelt's ancestor rules hold their folders, so there only a
+link counts; one missing from the disk counts only as a dangling link
 (`a_hidden_path_a_rename_could_move_refuses_where_no_rule_holds_its_folders`,
+`a_kept_path_missing_from_the_disk_refuses_nothing_but_a_dangling_link_does`,
 `a_shell_never_moves_hidden_data_out_of_its_rule`). The refusal is in the interface's
 language, names the deepest writable root and says what to do: "refused: « `<path>` » lies
 inside « `<root>` », which this launch may write, where a rename would carry it away from
@@ -289,15 +301,19 @@ retried through `npx`, which would meet it again
 (`a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx`,
 `a_sandbox_refusal_met_by_an_adapter_is_shown_in_its_own_words`). The cost: a repository,
 a lane or a project opened two or more folders inside a temp root (under `/tmp/a/`, or in a
-folder of its own under `$TMPDIR`) no longer starts Codex below Accès complet; one right
-inside `/tmp` or right inside `$TMPDIR` still does
+folder of its own under `$TMPDIR`) no longer starts Codex below Accès complet (on Linux a
+project read or registered there still does: `bwrap` pins each folder on the way); one
+right inside `/tmp` or right inside `$TMPDIR` still does
 (`a_repository_opened_right_inside_a_temp_root_still_launches`,
 `a_shell_never_moves_a_repository_opened_right_inside_a_temp_root`,
-`a_folder_of_another_user_closed_to_this_one_is_never_renamed`). A lane does not: once its
-main checkout lies inside a temp root, even right inside `/tmp`, the lane is refused
-wherever it lies itself, since the Git directory it shares (`/tmp/main/.git`) is two
-folders in. A project merely registered two or more folders inside a temp root refuses
-every confined Codex launch of the instance until it is moved or removed from Kronn. On
+`a_folder_of_another_user_closed_to_this_one_is_never_renamed`). A lane does not when
+Kronn has no rule over its main checkout: once that checkout lies inside a temp root, even
+right inside `/tmp`, and is neither registered nor opened, the lane is refused wherever it
+lies itself, since the Git directory it shares (`/tmp/main/.git`) is two folders in.
+Registered or opened, the checkout's rule closes the folders of its `.git`, and the lane
+launches. On macOS, a project merely registered two or more folders inside a temp root
+refuses every confined Codex launch of the instance until it is moved or removed from
+Kronn. On
 Linux, Kronn's data directory, its backups or a credential store two or more folders
 inside any writable root, not only a temp one, refuses every confined Codex launch there:
 a project opened at the home folder holds `~/.local/share/kronn` and `~/.config/gh`. A

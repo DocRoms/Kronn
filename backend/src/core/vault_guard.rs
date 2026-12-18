@@ -319,31 +319,52 @@ pub enum Nested<'a> {
 /// KT-2451 — refused below Full access: a protected path a rename or a replaced
 /// link could carry away from its rule. Each is resolved as the kernel does, and
 /// every name met inside a folder the launch may write must be a folder neither
-/// sandbox lets a rename move. Seatbelt holds each folder above a ruled path;
-/// `bwrap` only a mount point (a writable root, a path with a rule of its own),
-/// and nothing renames a folder whose parent this user can neither write nor
-/// open to writes. A link met there could be replaced. Protected: a
-/// closed or read project, the `.git` of each writable folder, the Git
-/// directories the work directory's `git` obeys, and the paths Kronn hides
-/// (`kept`); Seatbelt's ancestor rules already hold their folders, not a link.
-/// A Git directory inside a writable root with no rule over it is refused too.
+/// sandbox lets a rename move: one whose folder a rule closes, on Seatbelt each
+/// folder above a ruled path, on `bwrap` (`mounted`: its mount points) only a
+/// mount point, and one whose parent this user can neither write nor open to
+/// writes. A link met there could be replaced. Protected: a closed or read
+/// project, the work directory as given, the Git directories `git` obeys in each
+/// project the launch opens and the `.git` of each writable folder, and the paths
+/// Kronn hides (`kept`); Seatbelt's ancestor rules already hold their folders,
+/// not a link. A Git directory inside a writable root with no rule over it is
+/// refused too.
 fn nested_protected_refusal(
     mode: CodexMode,
     roots: &LaunchRoots,
     kept: &[PathBuf],
-    seatbelt: bool,
+    mounted: Option<&[PathBuf]>,
 ) -> Result<(), String> {
+    let seatbelt = mounted.is_none();
+    // A kept path missing from the disk has no rule to be carried from; a dangling link does.
+    let kept: Vec<&PathBuf> = kept
+        .iter()
+        .filter(|path| std::fs::symlink_metadata(path).is_ok())
+        .collect();
     let writable = codex_writable(mode, roots);
     let mut ruled = codex_write_closed(mode, roots, &writable);
     ruled.extend(codex_read_only_inside(mode, roots));
-    ruled.extend(codex_git_allow_list(mode, roots).0);
-    ruled.extend(kept.iter().cloned());
+    let (sealed, reopened) = codex_git_allow_list(mode, roots);
+    ruled.extend(sealed);
+    ruled.extend(kept.iter().map(|path| path.to_path_buf()));
     let ruled: Vec<PathBuf> = real_paths(ruled)
         .into_iter()
         .filter(|path| path.exists())
         .collect();
+    let reopened = real_paths(reopened);
     let mut pinned = bound_roots(mode, roots);
     pinned.extend(ruled.iter().cloned());
+    pinned.extend(mounted.into_iter().flatten().cloned());
+    // A name whose folder a rule closes, that rule at or below the deepest
+    // writable root holding the name, and no commit path reopened there.
+    let fixed = |name: &Path, root: &Path| {
+        let parent = name.parent().unwrap_or(name);
+        pinned.iter().any(|pin| pin == name)
+            || (ruled
+                .iter()
+                .any(|rule| parent.starts_with(rule) && rule.starts_with(root))
+                && !reopened.iter().any(|open| parent.starts_with(open)))
+            || parent_closed_to_this_user(name)
+    };
     // A room's lane: its Git paths outside its tree are the room's (sealed, reopened).
     let lane_git = match (&roots.room, mode) {
         (Some(room), CodexMode::WorkspaceWrite) => real_paths(room.git_outside.clone()),
@@ -360,43 +381,67 @@ fn nested_protected_refusal(
             .max_by_key(|root| root.components().count())?;
         (!ruled.iter().any(|rule| real.starts_with(rule))).then(|| root.clone())
     };
-    let mut gits: Vec<PathBuf> = Vec::new();
-    let mut protected: Vec<(PathBuf, Option<bool>)> = Vec::new();
+    // (as met, as shown, given, whether a folder met counts, a Git directory)
+    let mut protected: Vec<(PathBuf, PathBuf, Option<bool>, bool, bool)> = Vec::new();
+    let mut guard = |path: PathBuf, given: Option<bool>| {
+        let folders = !seatbelt || given.is_some();
+        protected.push((path.clone(), path, given, folders, false));
+    };
     let mut shown = roots.shown_closed.clone();
     let mut closed = roots.write_closed.clone();
+    // The projects the launch opens: the Git directories `git` obeys in each.
+    let mut opened = vec![roots.work_dir.clone()];
+    opened.extend(roots.shown_closed.iter().cloned());
+    opened.extend(codex_writable_given(mode, roots));
     if let Some(room) = &roots.room {
         closed.extend(room.write_closed.iter().cloned());
         shown.extend(room.shown_closed.iter().cloned());
-        protected.extend(room.git_sealed.iter().map(|git| (git.clone(), Some(true))));
+        opened.extend(room.shown_closed.iter().cloned());
+        room.git_sealed
+            .iter()
+            .for_each(|git| guard(git.clone(), Some(true)));
     }
     if mode == CodexMode::ReadOnly && !is_scratch_dir(&roots.work_dir) {
-        protected.push((roots.work_dir.clone(), Some(true)));
+        guard(roots.work_dir.clone(), Some(true));
     }
-    protected.extend(closed.into_iter().map(|path| (path, Some(false))));
+    closed.into_iter().for_each(|path| guard(path, Some(false)));
+    kept.iter().for_each(|path| guard(path.to_path_buf(), None));
+    // The work directory as given: a link on its way could be replaced.
+    if mode == CodexMode::WorkspaceWrite {
+        let work = roots.work_dir.clone();
+        protected.push((work.clone(), work, Some(true), false, false));
+    }
+    let mut gits: Vec<(PathBuf, PathBuf)> = Vec::new();
     for dir in &with_real_paths(codex_writable_given(mode, roots)) {
         let git = dir.join(".git");
         if std::fs::symlink_metadata(&git).is_ok() {
-            protected.push((git, Some(true)));
-        }
-        if let Some(common) = crate::agents::read_only_repos::linked_common_dir(dir) {
-            gits.push(common);
+            gits.push((git.clone(), git));
         }
     }
-    gits.extend(git_dirs_of(&roots.work_dir));
-    protected.extend(gits.iter().map(|git| (git.clone(), Some(true))));
-    protected.extend(kept.iter().map(|path| (path.clone(), None)));
-    for (path, given) in &protected {
-        let moved = carried_away(path, &writable, &pinned, !seatbelt || given.is_some());
-        let Some(root) = moved.or_else(|| gits.contains(path).then(|| unruled(path)).flatten())
-        else {
+    for dir in &opened {
+        gits.extend(git_dirs_of(dir));
+    }
+    protected.extend(
+        gits.into_iter()
+            .map(|(met, as_resolved)| (met, as_resolved, Some(true), true, true)),
+    );
+    for (met, path, given, folders, git) in &protected {
+        let moved = carried_away(met, &writable, &fixed, *folders);
+        let Some(root) = moved.or_else(|| git.then(|| unruled(path)).flatten()) else {
             continue;
         };
         let real = real_path(path);
+        // As resolved where it lies in that root, else as spelled: a `..` after a
+        // name a rename moves leads elsewhere.
+        let path = if real.starts_with(&root) { path } else { met };
         let named = shown.iter().find(|open| real_path(open) == real);
-        let git_parent = (path.file_name() == Some(".git".as_ref())).then(|| path.parent());
+        let git_parent = (path.file_name() == Some(".git".as_ref()))
+            .then(|| path.parent())
+            .flatten()
+            .filter(|parent| real_path(parent) != root);
         let nested = match (given, named) {
             (None, _) => Nested::Kept(path),
-            (Some(true), _) => Nested::Given(git_parent.flatten().unwrap_or(path)),
+            (Some(true), _) => Nested::Given(git_parent.unwrap_or(path)),
             (Some(false), Some(open)) => Nested::Given(open),
             (Some(false), None) => Nested::NotGiven,
         };
@@ -407,11 +452,11 @@ fn nested_protected_refusal(
 }
 
 /// The deepest writable root holding a name met resolving `path` that a rename
-/// (`folders`) or a replaced link could move, if any.
+/// (`folders`, unless `fixed` in that root) or a replaced link could move, if any.
 fn carried_away(
     path: &Path,
     writable: &[PathBuf],
-    pinned: &[PathBuf],
+    fixed: &dyn Fn(&Path, &Path) -> bool,
     folders: bool,
 ) -> Option<PathBuf> {
     let met = names_met(path);
@@ -421,8 +466,7 @@ fn carried_away(
             .iter()
             .filter(|root| name.starts_with(root) && name != *root)
             .max_by_key(|root| root.components().count())?;
-        let fixed = pinned.contains(name) || parent_closed_to_this_user(name);
-        (*link || (folders && at != last && !fixed)).then(|| root.clone())
+        (*link || (folders && at != last && !fixed(name, root))).then(|| root.clone())
     })
 }
 
@@ -474,7 +518,8 @@ fn names_met(path: &Path) -> Vec<(PathBuf, bool)> {
 
 /// Whether this user can neither write `path`'s folder nor make it writable
 /// (another owner's, closed to this user): nothing renames `path`, whatever
-/// the sandbox.
+/// the sandbox. `names_met` walks from the top down, so this is only asked once
+/// every folder above is fixed.
 fn parent_closed_to_this_user(path: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -501,8 +546,9 @@ fn parent_closed_to_this_user(path: &Path) -> bool {
 
 /// KT-2451 — the Git directories `git` obeys in `dir`, found as it finds them:
 /// the nearest `.git` at or above `dir`, where a `.git` file points, and the
-/// common directory that one names.
-fn git_dirs_of(dir: &Path) -> Vec<PathBuf> {
+/// common directory that one names. Each as spelled, every name on the way met,
+/// and with each `..` resolved, for its rule and its name.
+fn git_dirs_of(dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     let start = real_path(dir);
     let Some(top) = start
         .ancestors()
@@ -510,18 +556,23 @@ fn git_dirs_of(dir: &Path) -> Vec<PathBuf> {
     else {
         return Vec::new();
     };
-    let mut found = vec![top.join(".git")];
-    let git_dir = match std::fs::read_to_string(&found[0]) {
+    let dot_git = top.join(".git");
+    let mut found = vec![(dot_git.clone(), dot_git.clone())];
+    let (spelled, git_dir) = match std::fs::read_to_string(&dot_git) {
         Ok(pointer) => match pointer.trim().strip_prefix("gitdir:") {
-            Some(target) => joined_as_resolved(&top, target.trim()),
+            Some(target) => (
+                top.join(target.trim()),
+                joined_as_resolved(top, target.trim()),
+            ),
             None => return found,
         },
-        Err(_) => found[0].clone(),
+        Err(_) => (dot_git.clone(), dot_git),
     };
     if let Ok(common) = std::fs::read_to_string(git_dir.join("commondir")) {
-        found.push(joined_as_resolved(&git_dir, common.trim()));
+        let common = common.trim();
+        found.push((spelled.join(common), joined_as_resolved(&git_dir, common)));
     }
-    found.push(git_dir);
+    found.push((spelled, git_dir));
     found
 }
 
@@ -794,7 +845,7 @@ pub fn codex_seatbelt_profile(
     roots: &LaunchRoots,
     protected: &[PathBuf],
 ) -> Result<String, String> {
-    nested_protected_refusal(mode, roots, protected, true)?;
+    nested_protected_refusal(mode, roots, protected, None)?;
     let writable = codex_writable(mode, roots);
     let mut profile = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
     profile.push_str("(allow file-write*\n  (subpath \"/dev\")\n");
@@ -892,23 +943,6 @@ pub fn codex_bubblewrap_args(
     roots: &LaunchRoots,
     protected: &[PathBuf],
 ) -> Result<Vec<String>, String> {
-    nested_protected_refusal(mode, roots, protected, false)?;
-    // Own PID namespace and a fresh `/proc`: the host's `/proc` would let
-    // `/proc/<backend pid>/root/<data dir>` walk around the tmpfs.
-    let mut args: Vec<String> = [
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev-bind",
-        "/dev",
-        "/dev",
-        "--unshare-pid",
-        "--proc",
-        "/proc",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect();
     // A linked worktree's Git paths outside its tree stay read-only here: a name
     // Git would obey there (`config.worktree`) cannot be closed before it exists.
     // KT-2451 — every path below as it resolves, once: the depth that orders the
@@ -943,14 +977,12 @@ pub fn codex_bubblewrap_args(
     );
     // `bwrap` binds only what exists: a missing closed path the launch could
     // create (its nearest folder writable) refuses the launch.
-    if let Some(missing) = missing.iter().find(|path| {
+    let missing = missing.iter().find(|path| {
         path.ancestors()
             .skip(1)
             .find(|dir| dir.exists())
             .is_some_and(|dir| writes_at(&rules, dir))
-    }) {
-        return Err(missing_closed_refusal(missing));
-    }
+    });
     // KT-2103 (R1) — a folder that holds a closed name but is no mount point can
     // be renamed with the mount inside it, and the name created again: each
     // folder between a writable root and a closed name is bound onto itself,
@@ -971,14 +1003,39 @@ pub fn codex_bubblewrap_args(
         (a.0.components().count(), &a.0, a.1).cmp(&(b.0.components().count(), &b.0, b.1))
     });
     rules.dedup_by(|later, first| later.0 == first.0);
+    let hidden = codex_hidden(roots, protected, &writable, real_paths);
+    // Each a mount point, which no rename moves.
+    let mounted: Vec<PathBuf> = rules
+        .iter()
+        .map(|(path, _)| path.clone())
+        .chain(hidden.iter().filter(|path| path.exists()).cloned())
+        .collect();
+    nested_protected_refusal(mode, roots, protected, Some(&mounted))?;
+    if let Some(missing) = missing {
+        return Err(missing_closed_refusal(missing));
+    }
+    // Own PID namespace and a fresh `/proc`: the host's `/proc` would let
+    // `/proc/<backend pid>/root/<data dir>` walk around the tmpfs.
+    let mut args: Vec<String> = [
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev-bind",
+        "/dev",
+        "/dev",
+        "--unshare-pid",
+        "--proc",
+        "/proc",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
     for (path, writes) in &rules {
         let text = sandbox_text(path)?.to_string();
         let flag = if *writes { "--bind" } else { "--ro-bind" };
         args.extend([flag.to_string(), text.clone(), text]);
     }
-    args.extend(trust_sandbox::bubblewrap_hide_args(&codex_hidden(
-        roots, protected, &writable, real_paths,
-    ))?);
+    args.extend(trust_sandbox::bubblewrap_hide_args(&hidden)?);
     if let Some(artifacts) = &roots.artifacts {
         args.extend(artifacts.bubblewrap_mounts()?);
     }

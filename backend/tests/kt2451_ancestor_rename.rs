@@ -14,7 +14,7 @@ use kronn::core::vault_guard::{
 };
 use kronn::models::AgentType;
 
-fn git(dir: &Path, args: &[&str]) {
+pub(crate) fn git(dir: &Path, args: &[&str]) {
     let status = kronn::core::cmd::git_cmd()
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
         .args(["-c", "commit.gpgsign=false", "-C"])
@@ -25,7 +25,7 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?} in {}", dir.display());
 }
 
-fn repo(base: &Path, name: &str) -> PathBuf {
+pub(crate) fn repo(base: &Path, name: &str) -> PathBuf {
     let dir = base.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     git(&dir, &["init", "-q"]);
@@ -36,7 +36,7 @@ fn repo(base: &Path, name: &str) -> PathBuf {
 
 /// A folder outside every temp root of the host: what is under it is writable
 /// only where a launch's own roots say so.
-fn outside() -> (tempfile::TempDir, PathBuf) {
+pub(crate) fn outside() -> (tempfile::TempDir, PathBuf) {
     let parent = Path::new(env!("CARGO_TARGET_TMPDIR"));
     std::fs::create_dir_all(parent).unwrap();
     let temp = tempfile::Builder::new().tempdir_in(parent).unwrap();
@@ -45,7 +45,7 @@ fn outside() -> (tempfile::TempDir, PathBuf) {
 }
 
 /// A room launch in `work` that edits `code`, reads `read` and leaves `other`.
-fn room(work: &Path, code: &[&Path], read: &[&Path], other: &[PathBuf]) -> LaunchRoots {
+pub(crate) fn room(work: &Path, code: &[&Path], read: &[&Path], other: &[PathBuf]) -> LaunchRoots {
     let verify = |dir: &&Path| {
         VerifiedCheckout::verify(&AgentType::Codex, work, &dir.display().to_string()).unwrap()
     };
@@ -66,7 +66,7 @@ fn room(work: &Path, code: &[&Path], read: &[&Path], other: &[PathBuf]) -> Launc
 }
 
 /// A launch outside a room in `work` that reads `opened`, `registered` known.
-fn alone(work: &Path, opened: &[PathBuf], registered: &[PathBuf]) -> LaunchRoots {
+pub(crate) fn alone(work: &Path, opened: &[PathBuf], registered: &[PathBuf]) -> LaunchRoots {
     let known = RegisteredProjects::Known(registered.to_vec());
     let hiding = codex_registered_hiding(cfg!(target_os = "linux"), work, opened, &known);
     let sandbox = LaunchSandbox::Codex(CodexMode::WorkspaceWrite);
@@ -87,7 +87,11 @@ fn refusals(roots: &LaunchRoots) -> [Result<(), String>; 2] {
 }
 
 /// [`refusals`] in `mode`, `kept` hidden from the launch.
-fn refusals_in(mode: CodexMode, roots: &LaunchRoots, kept: &[PathBuf]) -> [Result<(), String>; 2] {
+pub(crate) fn refusals_in(
+    mode: CodexMode,
+    roots: &LaunchRoots,
+    kept: &[PathBuf],
+) -> [Result<(), String>; 2] {
     [
         codex_seatbelt_profile(mode, roots, kept).map(|_| ()),
         codex_bubblewrap_args(mode, roots, kept).map(|_| ()),
@@ -102,6 +106,10 @@ struct Nested {
     /// given, whose path never appears.
     named: Option<PathBuf>,
     hidden: PathBuf,
+    /// Whether `bwrap` launches it: each folder on the way is a mount point it
+    /// makes, which no rename moves. `None` where that depends on how the host
+    /// lays out its temp root. Seatbelt refuses every one.
+    bwrap_holds: Option<bool>,
     _keep: Vec<tempfile::TempDir>,
 }
 
@@ -117,6 +125,7 @@ fn nested_launches() -> Vec<Nested> {
             roots: alone(&own, std::slice::from_ref(&read), &[]),
             named: Some(read.clone()),
             hidden: read,
+            bwrap_holds: Some(true),
             _keep: vec![temp],
         });
     }
@@ -131,6 +140,7 @@ fn nested_launches() -> Vec<Nested> {
             roots: room(&own, &[], &[], std::slice::from_ref(&closed)),
             named: None,
             hidden: closed,
+            bwrap_holds: Some(true),
             _keep: vec![temp, shared],
         });
     }
@@ -147,6 +157,7 @@ fn nested_launches() -> Vec<Nested> {
             roots: room(&own, &[], &[&read], &[]),
             named: Some(read.clone()),
             hidden: read,
+            bwrap_holds: None,
             _keep: vec![temp, shared],
         });
     }
@@ -159,6 +170,7 @@ fn nested_launches() -> Vec<Nested> {
             roots: room(&own, &[], &[], &[]),
             named: Some(own.clone()),
             hidden: own.join(".git"),
+            bwrap_holds: Some(false),
             _keep: vec![shared],
         });
     }
@@ -173,6 +185,7 @@ fn nested_launches() -> Vec<Nested> {
             roots: room(&own, &[&code], &[&read], &[]),
             named: Some(read.clone()),
             hidden: read,
+            bwrap_holds: Some(true),
             _keep: vec![temp],
         });
     }
@@ -201,6 +214,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: None,
             hidden: link,
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -222,6 +236,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: Some(main.clone()),
             hidden: main.join(".git"),
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -238,6 +253,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: Some(own.clone()),
             hidden: own.join(".git"),
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -259,6 +275,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: Some(main.clone()),
             hidden: main.join(".git"),
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -281,6 +298,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: Some(main.clone()),
             hidden: main.join(".git"),
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -299,6 +317,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: Some(outer.clone()),
             hidden: outer.join(".git"),
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -318,6 +337,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: None,
             hidden: closed,
+            bwrap_holds: Some(true),
             _keep: vec![temp],
         });
     }
@@ -339,6 +359,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: None,
             hidden: closed,
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -362,6 +383,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: None,
             hidden: closed,
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -379,6 +401,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: Some(code.clone()),
             hidden: code.join(".git"),
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -399,6 +422,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: Some(read.clone()),
             hidden: read,
+            bwrap_holds: Some(true),
             _keep: vec![temp],
         });
     }
@@ -422,6 +446,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: Some(owngit.clone()),
             hidden: owngit,
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
         // A bare repository right inside a temp root, its worktree outside.
@@ -447,6 +472,7 @@ fn nested_launches() -> Vec<Nested> {
             roots,
             named: Some(bare.clone()),
             hidden: bare,
+            bwrap_holds: Some(false),
             _keep: vec![temp],
         });
     }
@@ -454,22 +480,32 @@ fn nested_launches() -> Vec<Nested> {
 }
 
 /// Whether `error` names `path` itself, never only a path inside it.
-fn names(error: &str, path: &Path) -> bool {
+pub(crate) fn names(error: &str, path: &Path) -> bool {
     let path = path.display().to_string();
     error.contains(&path) && !error.contains(&format!("{path}/"))
 }
 
 // The owner's decision: below Full access, such a launch is refused, never
 // confined. The refusal names what the launch was given and nothing else.
+// `bwrap` launches the ones whose every folder on the way it binds onto itself.
 #[test]
 fn a_protected_path_two_folders_inside_a_writable_root_refuses_the_launch() {
     let mut failures = Vec::new();
     for case in nested_launches() {
         let name = format!("{} ({:?})", case.name, case.mode);
-        for refused in refusals_in(case.mode, &case.roots, &[]) {
-            let Err(error) = refused else {
-                failures.push(format!("{name}: launched"));
-                continue;
+        let [seatbelt, bwrap] = refusals_in(case.mode, &case.roots, &[]);
+        for (refused, holds) in [(seatbelt, Some(false)), (bwrap, case.bwrap_holds)] {
+            let error = match (refused, holds) {
+                (Err(error), Some(false)) => error,
+                (Ok(()), Some(false)) => {
+                    failures.push(format!("{name}: launched"));
+                    continue;
+                }
+                (Err(error), Some(true)) => {
+                    failures.push(format!("{name}: bwrap refused: {error}"));
+                    continue;
+                }
+                (_, _) => continue,
             };
             let hidden = case.hidden.display().to_string();
             match &case.named {
@@ -590,7 +626,7 @@ fn sandboxed(roots: &LaunchRoots, script: &str) -> Option<String> {
     ))
 }
 
-fn quoted(path: &Path) -> String {
+pub(crate) fn quoted(path: &Path) -> String {
     format!("'{}'", path.display())
 }
 
@@ -976,7 +1012,12 @@ fn the_refusal_names_the_deepest_writable_root() {
         shared.join("a"),
         PathBuf::from(format!("{}/", deep.display())),
     ];
-    for refused in refusals(&roots) {
+    // `bwrap` binds `team` onto itself, so a kept path stands for it there.
+    let kept = deep.join("k/store");
+    std::fs::create_dir_all(&kept).unwrap();
+    let [seatbelt, _] = refusals(&roots);
+    let [_, bwrap] = refusals_in(CodexMode::WorkspaceWrite, &roots, &[kept]);
+    for refused in [seatbelt, bwrap] {
         let error = refused.unwrap_err();
         assert!(
             error.contains(&format!("« {} »", deep.display())),

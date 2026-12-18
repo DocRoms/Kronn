@@ -127,6 +127,10 @@ mod kt2451_claude_instruction_rules;
 mod kt2451_codex_temp_roots;
 #[path = "kt2451_opencode_full_only.rs"]
 mod kt2451_opencode_full_only;
+#[path = "kt2451_refusal_reach.rs"]
+mod kt2451_refusal_reach;
+#[path = "kt2451_vault_guard_shells.rs"]
+mod kt2451_vault_guard_shells;
 #[path = "kt619_authority_review.rs"]
 mod kt619_authority_review;
 #[path = "kt619_credential_routes.rs"]

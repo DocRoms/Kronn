@@ -21012,8 +21012,8 @@ fn an_unknown_registered_list_refuses_a_confined_codex_launch_on_linux() {
 // KT-2261, KT-2451 — a sandbox refusal at the spawn is settled at once, on the
 // direct route and on Codex's default ACP route (whose adapter spawns at its first
 // prompt). It used to fall back to npx (direct) or show as an agent crash (ACP),
-// and be deferred and retried. Both cases: a read-only work folder two folders
-// inside the temp dir, and a registered list unread.
+// and be deferred and retried. Both cases: a work folder inside a repository in
+// the temp dir, whose Git directory no rule holds, and a registered list unread.
 #[cfg(unix)] // sh scripts put on PATH, made runnable with chmod mode bits
 #[test]
 fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
@@ -21031,6 +21031,11 @@ fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
             for dir in [&bin, &work] {
                 std::fs::create_dir_all(dir).unwrap();
             }
+            let init = crate::core::cmd::git_cmd()
+                .args(["init", "-q"])
+                .arg(root.path())
+                .status();
+            assert!(init.unwrap().success());
             let (calls, ran) = (root.path().join("npx-calls"), root.path().join("ran"));
             let npx = format!(
                 "#!/bin/sh\necho \"$*\" >> '{}'\necho 0.1\n",
