@@ -5,6 +5,7 @@ import { useT } from '../lib/I18nContext';
 import { catalogModelOptions, catalogTierEntry, modelRuntimeTargetId } from '../lib/modelCatalogSelection';
 import type { AgentType, ModelTier, ModelTierConfig, ModelTiersConfig } from '../types/generated';
 import { SearchableSelect } from './SearchableSelect';
+import { Button } from './ui/Button';
 
 interface Props {
   agent: AgentType;
@@ -52,7 +53,7 @@ export function ModelCatalogPicker({
 
   return (
     <div>
-      <div className="flex-row gap-3">
+      <div className="flex-row gap-3 model-catalog-picker-fields">
         <div className="flex-1">
           <label className="wf-label">{t('wiz.model')}</label>
           <SearchableSelect
@@ -75,7 +76,7 @@ export function ModelCatalogPicker({
       </div>
       {catalog.error && <p role="alert" className="text-xs text-ghost">
         {t('modelCatalog.loadError')}{' '}
-        <button type="button" className="wf-icon-btn" disabled={catalog.loading} onClick={catalog.refetch}>{t('modelCatalog.reload')}</button>
+        <Button size="sm" disabled={catalog.loading} onClick={catalog.refetch}>{t('modelCatalog.reload')}</Button>
       </p>}
     </div>
   );

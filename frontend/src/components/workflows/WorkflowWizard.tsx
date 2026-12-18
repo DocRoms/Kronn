@@ -4743,7 +4743,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           </div>
                         )}
                         <label className="wf-label">{t('wiz.agentSettings')}</label>
-                        <div className="flex-row gap-3">
+                        <div className="flex-row gap-3 wf-agent-settings-fields">
                           <div className="flex-1">
                             <ModelCatalogPicker
                               agent={step.agent}

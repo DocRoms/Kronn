@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { cssText, maxWidthBlock } from '../../test/cssBlocks';
 
 const CSS = readFileSync(join(__dirname, '..', '..', 'pages', 'WorkflowsPage.css'), 'utf8');
 
@@ -34,5 +35,14 @@ describe('the Agent step fields at 400 px', () => {
     const picker = readFileSync(join(__dirname, '..', '..', 'components', 'AgentSwitchPicker.css'), 'utf8');
     expect(picker).toMatch(/\n\.kr-agent-switch-custom \{[^}]*\bflex: none;/);
     expect(picker).toMatch(/\n\.kr-agent-switch-name \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/);
+  });
+
+  // At 400 px the model and effort pickers shared a row with the token field:
+  // 67 and 73 px wide, « sonnet » and « Par défaut » could not be read.
+  it('stacks the model, effort and token fields full width on a narrow screen, and only there', () => {
+    const text = cssText(join(__dirname, '..', '..', 'pages', 'WorkflowsPage.css'));
+    const narrow = maxWidthBlock(text, 640);
+    expect(narrow).toMatch(/\.wf-agent-settings-fields,\s*\.wf-agent-settings-fields \.model-catalog-picker-fields\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*stretch;/);
+    expect(text.replace(narrow, ''), 'nothing changes at desktop width').not.toContain('wf-agent-settings-fields');
   });
 });

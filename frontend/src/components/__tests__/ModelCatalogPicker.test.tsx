@@ -120,7 +120,11 @@ describe('CLI catalogue entries', () => {
     list.mockRejectedValueOnce(new Error('offline'));
     const change = await showCli();
     expect(screen.getByRole('alert')).toHaveTextContent('modelCatalog.loadError');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'modelCatalog.reload' })); });
+    // KT-2325 — drawn as the catalogue's other reload buttons, never as bare text.
+    const reload = screen.getByRole('button', { name: 'modelCatalog.reload' });
+    expect(reload).toHaveClass('ui-button');
+    expect(reload).toHaveAttribute('data-size', 'sm');
+    await act(async () => { fireEvent.click(reload); });
     expect(screen.getByRole('combobox', { name: 'wiz.model' })).toHaveValue('configured-model');
     expect(change).not.toHaveBeenCalled();
   });

@@ -1596,6 +1596,14 @@
     flex-basis: 100%;
     margin: 0;
   }
+
+  /* KT-2325 — side by side, the model and effort pickers were too narrow to
+     show their value: the Agent step's settings stack full width. */
+  .wf-agent-settings-fields,
+  .wf-agent-settings-fields .model-catalog-picker-fields {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 /* KT-2325 — a short screen (a phone on its side, at any width, or a low window)

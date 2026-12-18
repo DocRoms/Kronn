@@ -1749,6 +1749,17 @@ describe('WorkflowWizard — step reorder + advanced toggle', () => {
     expect(screen.getByPlaceholderText('wiz.stepPosition:1')).toBeInTheDocument();
   });
 
+  // KT-2325 — the row the narrow-screen rule stacks holds the three agent settings.
+  it('lays the model, effort and token fields in the row that stacks on a narrow screen', () => {
+    toSteps();
+    fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
+    const row = screen.getByLabelText('wiz.maxTokens').closest('.wf-agent-settings-fields') as HTMLElement;
+    expect(row).not.toBeNull();
+    const pickers = within(row).getByRole('combobox', { name: 'wiz.model' }).closest('.model-catalog-picker-fields') as HTMLElement;
+    expect(pickers).not.toBeNull();
+    expect(within(pickers).getByRole('combobox', { name: 'wiz.reasoningEffort' })).toBeInTheDocument();
+  });
+
   it('adds, edits and removes an on_result condition', () => {
     toSteps();
     fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
