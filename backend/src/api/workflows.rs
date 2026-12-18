@@ -1152,25 +1152,25 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         StepType::CollectApiData => {
             let Some(config) = s.collect_api_data.as_ref() else {
                 return Err(format!(
-                    "Step CollectApiData « {} » : `collect_api_data` est obligatoire.",
+                    "Étape Collecter des données « {} » : `collect_api_data` est obligatoire.",
                     s.name
                 ));
             };
             if config.sources.is_empty() {
                 return Err(format!(
-                    "Step CollectApiData « {} » : configurez au moins une source action rapide API ou CLI.",
+                    "Étape Collecter des données « {} » : configurez au moins une source action rapide API ou CLI.",
                     s.name
                 ));
             }
             if config.sources.len() > 50 {
                 return Err(format!(
-                    "Step CollectApiData « {} » : 50 sources maximum.",
+                    "Étape Collecter des données « {} » : 50 sources maximum.",
                     s.name
                 ));
             }
             if matches!(config.concurrent_limit, Some(0 | 21..)) {
                 return Err(format!(
-                    "Step CollectApiData « {} » : la concurrence doit être comprise entre 1 et 20.",
+                    "Étape Collecter des données « {} » : la concurrence doit être comprise entre 1 et 20.",
                     s.name
                 ));
             }
@@ -1183,13 +1183,13 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     })
                 {
                     return Err(format!(
-                        "Step CollectApiData « {} » : alias source invalide `{}`.",
+                        "Étape Collecter des données « {} » : alias source invalide `{}`.",
                         s.name, source.alias
                     ));
                 }
                 if !aliases.insert(alias) {
                     return Err(format!(
-                        "Step CollectApiData « {} » : alias source dupliqué `{alias}`.",
+                        "Étape Collecter des données « {} » : alias source dupliqué `{alias}`.",
                         s.name
                     ));
                 }
@@ -1202,20 +1202,20 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     != 1
                 {
                     return Err(format!(
-                        "Step CollectApiData « {} » : chaque source requiert exactement une action rapide API ou CLI.",
+                        "Étape Collecter des données « {} » : chaque source requiert exactement une action rapide API ou CLI.",
                         s.name
                     ));
                 }
                 if let Some(exec) = &source.quick_exec {
                     if exec.command.trim().is_empty() {
                         return Err(format!(
-                            "Step CollectApiData « {} » : la source `{alias}` requiert la commande de son action rapide CLI.",
+                            "Étape Collecter des données « {} » : la source `{alias}` requiert la commande de son action rapide CLI.",
                             s.name
                         ));
                     }
                     if exec.args.len() > 64 || matches!(exec.timeout_secs, Some(0 | 1801..)) {
                         return Err(format!(
-                            "Step CollectApiData « {} » : configuration d'action rapide CLI invalide pour `{alias}`.",
+                            "Étape Collecter des données « {} » : configuration d'action rapide CLI invalide pour `{alias}`.",
                             s.name
                         ));
                     }
@@ -1397,7 +1397,8 @@ fn validate_sub_workflow_foreach_concurrency(
 /// Helper for `ApiCall` + `BatchApiCall`. `is_batch` adds the
 /// `batch_items_from` requirement on top of the shared API minimum.
 fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), String> {
-    let kind = if is_batch { "BatchApiCall" } else { "ApiCall" };
+    // KT-2326 — the step kind by its interface term (`wiz.stepTypeApiCall`, `wiz.stepTypeBatchApi`).
+    let kind = if is_batch { "API en lot" } else { "API" };
     let has_qa_ref = s
         .quick_api_id
         .as_deref()
@@ -1417,7 +1418,7 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .is_empty()
         {
             return Err(format!(
-                "Step {} « {} » : `api_endpoint_path` est obligatoire (ex. `/rest/api/3/issue/{{{{issue_key}}}}`).",
+                "Étape {} « {} » : `api_endpoint_path` est obligatoire (ex. `/rest/api/3/issue/{{{{issue_key}}}}`).",
                 kind, s.name
             ));
         }
@@ -1429,7 +1430,7 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .unwrap_or(false);
         if !has_plugin {
             return Err(format!(
-                "Step {} « {} » : il faut soit `api_plugin_slug` (registry MCP) soit `quick_api_id` (action rapide API enregistrée).",
+                "Étape {} « {} » : il faut soit `api_plugin_slug` (registry MCP) soit `quick_api_id` (action rapide API enregistrée).",
                 kind, s.name
             ));
         }
@@ -1442,12 +1443,12 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .is_empty()
     {
         return Err(format!(
-            "Step BatchApiCall « {} » : `batch_items_from` est obligatoire (la source d'items à itérer).",
+            "Étape API en lot « {} » : `batch_items_from` est obligatoire (la source d'items à itérer).",
             s.name
         ));
     }
     crate::workflows::api_call_binary::resolve_binary_policy(s)
-        .map_err(|error| format!("Step {} « {} » : {error}", kind, s.name))?;
+        .map_err(|error| format!("Étape {} « {} » : {error}", kind, s.name))?;
     Ok(())
 }
 
@@ -1620,7 +1621,7 @@ fn validate_exec_steps_under(
                     )
                     .map_err(|error| {
                         format!(
-                            "Step CollectApiData « {} », source « {} » : {error}",
+                            "Étape Collecter des données « {} », source « {} » : {error}",
                             s.name, source.alias
                         )
                     })?;
@@ -1630,7 +1631,7 @@ fn validate_exec_steps_under(
                     let cmd = exec.command.trim();
                     if let Err(error) = validate_exec_allowlist(&[cmd.to_string()]) {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : {}",
+                            "Étape Collecter des données « {} », source « {} » : {}",
                             s.name, source.alias, error
                         ));
                     }
@@ -1643,13 +1644,13 @@ fn validate_exec_steps_under(
                     }
                     if !allowlist.iter().any(|allowed| allowed == cmd) {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : binaire `{}` absent de l'allowlist du workflow.",
+                            "Étape Collecter des données « {} », source « {} » : binaire `{}` absent de l'allowlist du workflow.",
                             s.name, source.alias, cmd
                         ));
                     }
                     if exec.args.len() > MAX_ARGS {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : trop d'arguments ({}, max {}).",
+                            "Étape Collecter des données « {} », source « {} » : trop d'arguments ({}, max {}).",
                             s.name,
                             source.alias,
                             exec.args.len(),
@@ -1658,7 +1659,7 @@ fn validate_exec_steps_under(
                     }
                     if matches!(exec.timeout_secs, Some(0 | 1801..)) {
                         return Err(format!(
-                            "Step CollectApiData « {} », source « {} » : timeout hors limites (1-{} s).",
+                            "Étape Collecter des données « {} », source « {} » : timeout hors limites (1-{} s).",
                             s.name, source.alias, MAX_TIMEOUT_SECS
                         ));
                     }
@@ -2162,7 +2163,7 @@ async fn validate_saved_quick_exec_refs(
     for (step_name, alias, id, item) in resolved {
         let Some(item) = item else {
             return Err(format!(
-                "Step CollectApiData « {step_name} », source « {alias} » : action rapide CLI `{id}` introuvable."
+                "Étape Collecter des données « {step_name} », source « {alias} » : action rapide CLI `{id}` introuvable."
             ));
         };
         if item
@@ -2171,12 +2172,12 @@ async fn validate_saved_quick_exec_refs(
             .is_some_and(|quick_exec_project| Some(quick_exec_project) != workflow_project_id)
         {
             return Err(format!(
-                "Step CollectApiData « {step_name} », source « {alias} » : l'action rapide CLI `{id}` appartient à un autre projet."
+                "Étape Collecter des données « {step_name} », source « {alias} » : l'action rapide CLI `{id}` appartient à un autre projet."
             ));
         }
         if !allowlist.iter().any(|allowed| allowed == &item.command) {
             return Err(format!(
-                "Step CollectApiData « {step_name} », source « {alias} » : binaire `{}` de l'action rapide CLI `{id}` absent de l'allowlist du workflow.",
+                "Étape Collecter des données « {step_name} », source « {alias} » : binaire `{}` de l'action rapide CLI `{id}` absent de l'allowlist du workflow.",
                 item.command
             ));
         }
@@ -16779,6 +16780,38 @@ mod tests {
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["error_code"], "export_keep_forbidden", "{body}");
+    }
+
+    /// KT-2326 — a refusal names a collect or API step by its interface term, never its enum.
+    #[test]
+    fn required_fields_name_collect_and_api_steps_by_their_interface_term() {
+        let mut collect = mk_step("collecte", StepType::CollectApiData);
+        collect.collect_api_data = Some(CollectApiDataConfig::default());
+        let api = mk_step("lecture", StepType::ApiCall);
+        let mut batch = mk_step("lot", StepType::BatchApiCall);
+        batch.api_endpoint_path = Some("/items".into());
+        batch.api_plugin_slug = Some("jira".into());
+        for (step, lead) in [
+            (
+                collect,
+                "Étape Collecter des données « collecte » : configurez au moins une source",
+            ),
+            (
+                api,
+                "Étape API « lecture » : `api_endpoint_path` est obligatoire",
+            ),
+            (
+                batch,
+                "Étape API en lot « lot » : `batch_items_from` est obligatoire",
+            ),
+        ] {
+            let error = validate_step_required_fields(&step).expect_err(lead);
+            assert!(error.starts_with(lead), "{error}");
+            assert!(
+                !error.contains("Step ") && !error.contains("ApiCall"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
