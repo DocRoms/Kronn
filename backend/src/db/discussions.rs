@@ -1949,8 +1949,8 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
     let mut jobs = Vec::with_capacity(dispatches.len());
     if !dispatches.is_empty() {
         let empty_chain = Vec::new();
-        let mut claimed_target_positions = vec![false; targets.len()];
-        for dispatch in dispatches {
+        let connections = dispatch_connections(targets, dispatches);
+        for (dispatch, connection_id) in dispatches.iter().zip(connections) {
             // An explicit orchestration key wins; otherwise the historical
             // caller-scoped `peer:` scheme is preserved verbatim.
             let dedupe_key = match dispatch.dedupe_key {
@@ -1960,21 +1960,6 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
                     .map(|agent| format!("peer:{}:{}", msg.id, format_agent_type(agent)))
                     .unwrap_or_else(|| format!("peer:{}", msg.id)),
             };
-            let target_position = targets.iter().enumerate().position(|(index, target)| {
-                if claimed_target_positions[index] {
-                    return false;
-                }
-                match dispatch.agent_override {
-                    Some(agent) => {
-                        target.kind == MessageTargetKind::Agent && &target.agent_type == agent
-                    }
-                    None => target.kind == MessageTargetKind::DiscussionAgent,
-                }
-            });
-            let connection_id = target_position.and_then(|index| {
-                claimed_target_positions[index] = true;
-                targets[index].connection_id.as_deref()
-            });
             // KT-1539 — a burst of live appends wakes the room's agent once:
             // a wake-up already waiting for this responder absorbs this one.
             let job = super::agent_dispatch::enqueue_coalescing_peer_wake(
@@ -1998,6 +1983,50 @@ pub fn insert_message_with_targets_and_dispatches_within_tx(
         set_awaiting_agent(tx, discussion_id, true)?;
     }
     Ok((sort_order, jobs))
+}
+
+/// The connection of each dispatch, read from the turn's typed targets. Targets
+/// are claimed in order, so two `Custom` targets of one turn keep their own.
+fn dispatch_connections<'t>(
+    targets: &'t [MessageTarget],
+    dispatches: &[UserDispatchSpec<'_>],
+) -> Vec<Option<&'t str>> {
+    let mut claimed = vec![false; targets.len()];
+    dispatches
+        .iter()
+        .map(|dispatch| {
+            let position = (0..targets.len()).find(|&index| {
+                let target = &targets[index];
+                !claimed[index]
+                    && match dispatch.agent_override {
+                        Some(agent) => {
+                            target.kind == MessageTargetKind::Agent && &target.agent_type == agent
+                        }
+                        None => target.kind == MessageTargetKind::DiscussionAgent,
+                    }
+            })?;
+            claimed[position] = true;
+            targets[position].connection_id.as_deref()
+        })
+        .collect()
+}
+
+/// KT-2512 — a human turn's punctual target runs on the connection it names;
+/// the principal keeps reading the room's own at launch. Returns the dedupe key
+/// (`{prefix}[:{agent}[:{connection}]]`) and that connection.
+fn human_turn_dispatch<'t>(
+    prefix: &str,
+    dispatch: &UserDispatchSpec<'_>,
+    connection: Option<&'t str>,
+) -> (String, Option<&'t str>) {
+    let Some(agent) = dispatch.agent_override else {
+        return (prefix.to_string(), None);
+    };
+    let agent = format_agent_type(agent);
+    match connection {
+        Some(connection) => (format!("{prefix}:{agent}:{connection}"), Some(connection)),
+        None => (format!("{prefix}:{agent}"), None),
+    }
 }
 
 fn insert_message_with_targets_dispatches_and_cli_author(
@@ -2577,12 +2606,11 @@ fn insert_user_message_with_agent_handoff_inner(
     )?;
     let dispatch_job = if !dispatches.is_empty() {
         let empty_chain = Vec::new();
-        for dispatch in dispatches {
-            let dedupe_key = dispatch
-                .agent_override
-                .map(|agent| format!("message:{}:{}", stored.id, format_agent_type(agent)))
-                .unwrap_or_else(|| format!("message:{}", stored.id));
-            super::agent_dispatch::enqueue(
+        let prefix = format!("message:{}", stored.id);
+        let connections = dispatch_connections(targets, dispatches);
+        for (dispatch, connection) in dispatches.iter().zip(connections) {
+            let (dedupe_key, connection_id) = human_turn_dispatch(&prefix, dispatch, connection);
+            super::agent_dispatch::enqueue_with_connection(
                 &tx,
                 super::agent_dispatch::NewAgentDispatchJob {
                     id: dispatch.job_id,
@@ -2596,6 +2624,7 @@ fn insert_user_message_with_agent_handoff_inner(
                     group_id: None,
                     group_concurrency_limit: None,
                 },
+                connection_id,
             )?;
         }
         set_awaiting_agent(&tx, discussion_id, true)?;
@@ -4395,18 +4424,11 @@ pub fn revise_message_with_dispatch_limits(
         .map_err(anyhow::Error::from)?;
     let mut claimed_dispatch = None;
     let dispatch_job_id = if !request.dispatches.is_empty() {
-        for dispatch in request.dispatches {
-            let dedupe_key = dispatch
-                .agent_override
-                .map(|agent| {
-                    format!(
-                        "revision:{}:{}",
-                        request.idempotency_key,
-                        format_agent_type(agent)
-                    )
-                })
-                .unwrap_or_else(|| format!("revision:{}", request.idempotency_key));
-            crate::db::agent_dispatch::enqueue(
+        let prefix = format!("revision:{}", request.idempotency_key);
+        let connections = dispatch_connections(request.targets, request.dispatches);
+        for (dispatch, connection) in request.dispatches.iter().zip(connections) {
+            let (dedupe_key, connection_id) = human_turn_dispatch(&prefix, dispatch, connection);
+            crate::db::agent_dispatch::enqueue_with_connection(
                 &transaction,
                 crate::db::agent_dispatch::NewAgentDispatchJob {
                     id: dispatch.job_id,
@@ -4420,6 +4442,7 @@ pub fn revise_message_with_dispatch_limits(
                     group_id: None,
                     group_concurrency_limit: None,
                 },
+                connection_id,
             )?;
         }
         claimed_dispatch = crate::db::agent_dispatch::claim_with_limits(

@@ -3007,6 +3007,195 @@ mod tests {
         assert_eq!(counts, (1, 1));
     }
 
+    /// A room led by Ollama, with two OpenRouter connections (`@openrouter`,
+    /// `@router2`) serving the `Custom` agent.
+    async fn ollama_room_with_two_connections(disc: &'static str) -> AppState {
+        let state = make_state_with_disc(disc).await;
+        state
+            .db
+            .with_conn(move |conn| {
+                for (id, alias) in [("conn-router", "openrouter"), ("conn-router-2", "router2")] {
+                    conn.execute(
+                        "INSERT INTO external_api_connections
+                         (id, display_name, mention_alias, endpoint, credential_slug, origin_preset)
+                         VALUES (?1, ?2, ?2, 'https://openrouter.ai/api/v1', ?1, 'open_router')",
+                        rusqlite::params![id, alias],
+                    )?;
+                }
+                crate::db::discussions::update_discussion_agent(conn, disc, &AgentType::Ollama)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        state
+    }
+
+    fn custom_on(connection_id: &str) -> MessageTarget {
+        MessageTarget {
+            connection_id: Some(connection_id.into()),
+            ..MessageTarget::agent(AgentType::Custom)
+        }
+    }
+
+    /// (trigger, agent override, connection) of every dispatch, in queue order.
+    async fn queued_dispatches(state: &AppState) -> Vec<(String, Option<String>, Option<String>)> {
+        state
+            .db
+            .with_conn(|conn| {
+                let mut statement = conn.prepare(
+                    "SELECT trigger_message_id, agent_override_json, connection_id
+                     FROM agent_dispatch_jobs ORDER BY trigger_sort_order, rowid",
+                )?;
+                let rows =
+                    statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await
+            .unwrap()
+    }
+
+    /// KT-2512 — in a room led by Ollama, a Custom connection agent addressed
+    /// as a punctual target or by its @mention answers on its own connection;
+    /// two connections addressed together each keep theirs, and the principal
+    /// still takes the room's own at launch.
+    #[tokio::test]
+    async fn a_connection_agent_addressed_in_a_room_led_by_another_dispatches_on_its_connection() {
+        let disc = "d-connection-target";
+        let state = ollama_room_with_two_connections(disc).await;
+        let turns = [
+            (
+                "3c1b0a52-7a1e-4c55-9d0e-0b8f1d2a5e01",
+                "a punctual target",
+                vec![custom_on("conn-router")],
+            ),
+            (
+                "3c1b0a52-7a1e-4c55-9d0e-0b8f1d2a5e02",
+                "@openrouter what do you think?",
+                vec![],
+            ),
+            (
+                "3c1b0a52-7a1e-4c55-9d0e-0b8f1d2a5e03",
+                "all three of you",
+                vec![
+                    MessageTarget::discussion_agent(AgentType::Ollama),
+                    custom_on("conn-router"),
+                    custom_on("conn-router-2"),
+                ],
+            ),
+        ];
+        for (message_id, content, targets) in turns.clone() {
+            let response = send_message(
+                State(state.clone()),
+                Path(disc.to_string()),
+                Json(SendMessageRequest {
+                    content: content.into(),
+                    channel: MessageChannel::Main,
+                    targets,
+                    target_all: false,
+                    target_agents: vec![],
+                    target_agent: None,
+                    client_message_id: Some(message_id.into()),
+                    defer_dispatch: true,
+                    reply_to_message_id: None,
+                    publication_grant: None,
+                    publication_proof: None,
+                    assistant_secrets: Default::default(),
+                    assistant_description: None,
+                }),
+            )
+            .await;
+            let body = sse_body_to_string(response).await;
+            assert!(body.contains("event: accepted"), "{body}");
+        }
+
+        let custom = || Some("\"Custom\"".to_string());
+        let on = |id: &str| Some(id.to_string());
+        let turn = |index: usize| turns[index].0.to_string();
+        assert_eq!(
+            queued_dispatches(&state).await,
+            vec![
+                (turn(0), custom(), on("conn-router")),
+                (turn(1), custom(), on("conn-router")),
+                (turn(2), None, None),
+                (turn(2), custom(), on("conn-router")),
+                (turn(2), custom(), on("conn-router-2")),
+            ]
+        );
+    }
+
+    /// KT-2512 — an edited turn addressed to a connection agent is resent on
+    /// that connection.
+    #[tokio::test]
+    async fn a_revised_turn_to_a_connection_agent_is_resent_on_its_connection() {
+        let disc = "d-connection-revise";
+        let state = ollama_room_with_two_connections(disc).await;
+        let message_id = "5d2e7c41-0f3a-4b8e-a9d6-1c7e2b4f8a10";
+        let response = send_message(
+            State(state.clone()),
+            Path(disc.to_string()),
+            Json(SendMessageRequest {
+                content: "before".into(),
+                channel: MessageChannel::Main,
+                targets: vec![custom_on("conn-router")],
+                target_all: false,
+                target_agents: vec![],
+                target_agent: None,
+                client_message_id: Some(message_id.into()),
+                defer_dispatch: true,
+                reply_to_message_id: None,
+                publication_grant: None,
+                publication_proof: None,
+                assistant_secrets: Default::default(),
+                assistant_description: None,
+            }),
+        )
+        .await;
+        assert!(sse_body_to_string(response)
+            .await
+            .contains("event: accepted"));
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute("UPDATE agent_dispatch_jobs SET status = 'Failed'", [])?;
+                let revision = crate::db::discussions::list_messages(conn, disc)?[0]
+                    .timestamp
+                    .to_rfc3339();
+                let targets = [custom_on("conn-router-2")];
+                let dispatches = [crate::db::discussions::UserDispatchSpec {
+                    job_id: "j-revised",
+                    agent_override: Some(&AgentType::Custom),
+                    dedupe_key: None,
+                }];
+                crate::db::discussions::revise_message_with_dispatch(
+                    conn,
+                    crate::db::discussions::ReviseMessageParams {
+                        discussion_id: disc,
+                        message_id,
+                        content: "after",
+                        expected_revision: &revision,
+                        idempotency_key: "kt-2512-revision",
+                        targets: &targets,
+                        dispatches: &dispatches,
+                    },
+                )
+                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let resent = queued_dispatches(&state).await;
+        assert_eq!(
+            resent.last(),
+            Some(&(
+                message_id.to_string(),
+                Some("\"Custom\"".to_string()),
+                Some("conn-router-2".to_string())
+            )),
+            "{resent:?}"
+        );
+    }
+
     #[tokio::test]
     async fn a_text_only_message_starts_every_room_agent_it_names() {
         let disc = "d-text-mentions";
