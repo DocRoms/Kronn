@@ -4880,6 +4880,7 @@ async fn a_room_s_agent_reads_its_scope_journal_across_a_handoff() {
                 ScopeAccess::Code,
                 ScopeGrantSource::Link,
                 "romu",
+                &[],
             )
         })
         .await
@@ -6780,6 +6781,7 @@ async fn grant_room_a(
             access,
             kronn::models::discussion_scope::ScopeGrantSource::Link,
             "romu",
+            &[],
         )
     })
     .await

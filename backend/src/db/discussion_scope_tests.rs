@@ -42,6 +42,7 @@ fn full_room_runs_workers_everywhere_without_rewriting_saved_grants() {
             access,
             ScopeGrantSource::Link,
             "human",
+            &[],
         )
         .unwrap();
     }
@@ -52,10 +53,12 @@ fn full_room_runs_workers_everywhere_without_rewriting_saved_grants() {
     for id in ["p2", "p3", "p4"] {
         assert!(runs(id), "{id}");
     }
-    let scope = scope_of(&conn, "room").unwrap().unwrap();
+    let scope = scope_of(&conn, "room", &[]).unwrap().unwrap();
     assert!(scope.requestable.is_empty());
     assert_eq!(scope.full_access_projects.unwrap().len(), 4);
-    let limited = scope_for_caller(&conn, "room", false).unwrap().unwrap();
+    let limited = scope_for_caller(&conn, "room", false, &[])
+        .unwrap()
+        .unwrap();
     assert!(limited.full_access_projects.is_none());
     assert_eq!(limited.requestable, ["p4"]);
     assert!(!runs("not-a-project"));
@@ -63,7 +66,7 @@ fn full_room_runs_workers_everywhere_without_rewriting_saved_grants() {
     assert_eq!(granted_projects(&conn, &room()).unwrap(), before);
     for level in [TrustLevel::Trusted, TrustLevel::Standard] {
         trust(&conn, TrustScope::Room, Some("room"), level);
-        assert!(scope_of(&conn, "room")
+        assert!(scope_of(&conn, "room", &[])
             .unwrap()
             .unwrap()
             .full_access_projects
@@ -84,6 +87,7 @@ fn a_grant_opens_its_project_and_a_revoke_closes_it_for_good() {
         ScopeAccess::Read,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     let granted = granted_projects(&conn, &room()).unwrap();
@@ -99,7 +103,7 @@ fn a_grant_opens_its_project_and_a_revoke_closes_it_for_good() {
         "no un-revoke, no double revoke"
     );
 
-    let scope = scope_of(&conn, "room").unwrap().unwrap();
+    let scope = scope_of(&conn, "room", &[]).unwrap().unwrap();
     assert!(scope.grants.is_empty());
     assert_eq!(
         scope.revoked.len(),
@@ -119,6 +123,7 @@ fn a_new_grant_on_the_same_project_replaces_the_old_one_in_the_journal() {
         ScopeAccess::Read,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     grant(
@@ -128,11 +133,12 @@ fn a_new_grant_on_the_same_project_replaces_the_old_one_in_the_journal() {
         ScopeAccess::Plan,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     let granted = granted_projects(&conn, &room()).unwrap();
     assert!(granted.write.contains("p2") && granted.read.contains("p2"));
-    let scope = scope_of(&conn, "room").unwrap().unwrap();
+    let scope = scope_of(&conn, "room", &[]).unwrap().unwrap();
     assert_eq!(scope.grants.len(), 1);
     assert_eq!(scope.revoked[0].revoked_reason.as_deref(), Some("replaced"));
 }
@@ -152,7 +158,8 @@ fn grants_refuse_the_primary_project_a_general_room_and_an_unknown_project() {
                 project,
                 ScopeAccess::Read,
                 ScopeGrantSource::Link,
-                "romu"
+                "romu",
+                &[]
             )
             .is_err(),
             "{room} {project:?}"
@@ -164,7 +171,8 @@ fn grants_refuse_the_primary_project_a_general_room_and_an_unknown_project() {
         None,
         ScopeAccess::Read,
         ScopeGrantSource::Link,
-        "romu"
+        "romu",
+        &[]
     )
     .is_err());
     assert!(grant(
@@ -173,7 +181,8 @@ fn grants_refuse_the_primary_project_a_general_room_and_an_unknown_project() {
         Some("p2"),
         ScopeAccess::Read,
         ScopeGrantSource::All,
-        "romu"
+        "romu",
+        &[]
     )
     .is_err());
 }
@@ -188,6 +197,7 @@ fn every_project_is_one_wildcard_grant() {
         ScopeAccess::Read,
         ScopeGrantSource::All,
         "romu",
+        &[],
     )
     .unwrap();
     assert_eq!(
@@ -201,11 +211,15 @@ fn every_project_is_one_wildcard_grant() {
         ScopeAccess::Plan,
         ScopeGrantSource::All,
         "romu",
+        &[],
     )
     .unwrap();
     let granted = granted_projects(&conn, &room()).unwrap();
     assert_eq!(granted.all, Some(ScopeAccess::Plan));
-    assert_eq!(scope_of(&conn, "room").unwrap().unwrap().grants.len(), 1);
+    assert_eq!(
+        scope_of(&conn, "room", &[]).unwrap().unwrap().grants.len(),
+        1
+    );
 }
 
 #[test]
@@ -241,11 +255,19 @@ fn a_request_stays_pending_until_a_human_decides() {
         .unwrap(),
         Filed::AlreadyPending(_)
     ));
-    assert!(decide(&conn, "room", &request.id, Some(ScopeAccess::Plan), "romu").is_ok());
+    assert!(decide(
+        &conn,
+        "room",
+        &request.id,
+        Some(ScopeAccess::Plan),
+        "romu",
+        &[]
+    )
+    .is_ok());
     let granted = granted_projects(&conn, &room()).unwrap();
     assert!(granted.write.contains("p2"));
     assert!(
-        decide(&conn, "room", &request.id, None, "romu").is_err(),
+        decide(&conn, "room", &request.id, None, "romu", &[]).is_err(),
         "decided once"
     );
     assert!(matches!(
@@ -278,7 +300,15 @@ fn a_human_may_narrow_a_request_never_widen_it() {
     .unwrap() else {
         panic!()
     };
-    assert!(decide(&conn, "room", &read.id, Some(ScopeAccess::Plan), "romu").is_err());
+    assert!(decide(
+        &conn,
+        "room",
+        &read.id,
+        Some(ScopeAccess::Plan),
+        "romu",
+        &[]
+    )
+    .is_err());
     let Filed::New(write) = file_request(
         &conn,
         "room",
@@ -291,11 +321,18 @@ fn a_human_may_narrow_a_request_never_widen_it() {
     .unwrap() else {
         panic!()
     };
-    let (decided, grant) =
-        decide(&conn, "room", &write.id, Some(ScopeAccess::Read), "romu").unwrap();
+    let (decided, grant) = decide(
+        &conn,
+        "room",
+        &write.id,
+        Some(ScopeAccess::Read),
+        "romu",
+        &[],
+    )
+    .unwrap();
     assert_eq!(decided.granted_access, Some(ScopeAccess::Read));
     assert_eq!(grant.unwrap().access, ScopeAccess::Read);
-    let (declined, none) = decide(&conn, "room", &read.id, None, "romu").unwrap();
+    let (declined, none) = decide(&conn, "room", &read.id, None, "romu", &[]).unwrap();
     assert_eq!(declined.status, ScopeRequestStatus::Declined);
     assert!(none.is_none());
     assert!(!granted_projects(&conn, &room())
@@ -359,7 +396,15 @@ fn a_request_from_another_room_cannot_be_decided_here() {
     .unwrap() else {
         panic!()
     };
-    assert!(decide(&conn, "room", &request.id, Some(ScopeAccess::Read), "romu").is_err());
+    assert!(decide(
+        &conn,
+        "room",
+        &request.id,
+        Some(ScopeAccess::Read),
+        "romu",
+        &[]
+    )
+    .is_err());
 }
 
 #[test]
@@ -391,8 +436,16 @@ fn a_request_for_an_unknown_name_is_filed_like_any_other_and_cannot_be_approved(
         .unwrap(),
         Filed::AlreadyPending(_)
     ));
-    assert!(decide(&conn, "room", &request.id, Some(ScopeAccess::Read), "romu").is_err());
-    assert!(decide(&conn, "room", &request.id, None, "romu").is_ok());
+    assert!(decide(
+        &conn,
+        "room",
+        &request.id,
+        Some(ScopeAccess::Read),
+        "romu",
+        &[]
+    )
+    .is_err());
+    assert!(decide(&conn, "room", &request.id, None, "romu", &[]).is_ok());
 }
 
 #[test]
@@ -430,6 +483,7 @@ fn deleting_the_room_keeps_its_journal() {
         ScopeAccess::Read,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     conn.execute("DELETE FROM discussions WHERE id = 'room'", [])
@@ -454,6 +508,7 @@ fn the_general_grant_is_named_as_the_general_resources_in_the_room() {
         ScopeAccess::Plan,
         ScopeGrantSource::General,
         "romu",
+        &[],
     )
     .unwrap();
     assert!(
@@ -484,7 +539,8 @@ fn the_general_grant_is_named_as_the_general_resources_in_the_room() {
             None,
             ScopeAccess::Plan,
             ScopeGrantSource::General,
-            "romu"
+            "romu",
+            &[]
         )
         .is_err(),
         "a project's room never writes the general resources"
@@ -556,6 +612,7 @@ fn a_room_reaches_the_granted_projects_and_can_ask_for_the_others() {
         ScopeAccess::Read,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     let reach = room_reach(&conn, "room").unwrap();
@@ -571,6 +628,7 @@ fn a_room_reaches_the_granted_projects_and_can_ask_for_the_others() {
         ScopeAccess::Plan,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     assert_eq!(
@@ -578,7 +636,7 @@ fn a_room_reaches_the_granted_projects_and_can_ask_for_the_others() {
         ScopeAccess::Plan
     );
 
-    let current = scope_of(&conn, "room").unwrap().unwrap().grants;
+    let current = scope_of(&conn, "room", &[]).unwrap().unwrap().grants;
     revoke(&conn, "room", &current[0].id, "romu", None).unwrap();
     let reach = room_reach(&conn, "room").unwrap();
     assert!(
@@ -598,6 +656,7 @@ fn every_project_grant_reaches_the_registered_projects_but_the_primary() {
         ScopeAccess::Read,
         ScopeGrantSource::All,
         "romu",
+        &[],
     )
     .unwrap();
     let reach = room_reach(&conn, "room").unwrap();
@@ -616,6 +675,7 @@ fn a_grant_on_a_deleted_project_reaches_nothing_and_a_general_room_reaches_no_pr
         ScopeAccess::Read,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     conn.execute("DELETE FROM projects WHERE id = 'p3'", [])
@@ -652,6 +712,7 @@ fn ask(
         access,
         "needed",
         "@claude",
+        &[],
     )
     .unwrap()
 }
@@ -684,6 +745,7 @@ fn lowering_the_level_revokes_the_scope_grants_it_gave() {
         ScopeAccess::Read,
         ScopeGrantSource::All,
         "romu",
+        &[],
     )
     .unwrap();
     assert!(granted_projects(&conn, &room())
@@ -873,6 +935,7 @@ fn a_name_that_matches_no_project_stays_pending_whatever_the_level() {
         ScopeAccess::Read,
         "x",
         "@claude",
+        &[],
     )
     .unwrap();
     assert!(matches!(filed, Filed::New(_)));
@@ -909,7 +972,8 @@ fn a_trust_level_never_opens_every_project_or_the_general_resources() {
         None,
         ScopeAccess::Code,
         ScopeGrantSource::All,
-        "romu"
+        "romu",
+        &[]
     )
     .is_err());
 }
@@ -945,6 +1009,7 @@ fn write_is_still_read_as_plan_and_plan_is_what_is_stored() {
         ScopeAccess::Plan,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     let stored: String = conn
@@ -1051,6 +1116,7 @@ fn a_code_grant_is_a_planning_grant_that_also_names_the_checkout() {
         ScopeAccess::Code,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     assert_eq!(code.access, ScopeAccess::Code);
@@ -1079,11 +1145,12 @@ fn a_code_grant_is_a_planning_grant_that_also_names_the_checkout() {
         ScopeAccess::Plan,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     let reach = granted_projects(&conn, &room()).unwrap();
     assert!(reach.code.is_empty() && reach.write.contains("p2"));
-    let scope = scope_of(&conn, "room").unwrap().unwrap();
+    let scope = scope_of(&conn, "room", &[]).unwrap().unwrap();
     assert_eq!(scope.revoked.len(), 1);
     assert_eq!(scope.revoked[0].access, ScopeAccess::Code);
     // The strongest grant wins when a room holds an every-project grant too.
@@ -1094,6 +1161,7 @@ fn a_code_grant_is_a_planning_grant_that_also_names_the_checkout() {
         ScopeAccess::Read,
         ScopeGrantSource::All,
         "romu",
+        &[],
     )
     .unwrap();
     grant(
@@ -1103,6 +1171,7 @@ fn a_code_grant_is_a_planning_grant_that_also_names_the_checkout() {
         ScopeAccess::Code,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     let found = room_reach(&conn, "room").unwrap();
@@ -1126,7 +1195,7 @@ fn code_is_never_granted_for_every_project_nor_the_general_resources() {
         ("room", Some("p2"), ScopeGrantSource::All),
     ] {
         assert!(
-            grant(&conn, room, project, ScopeAccess::Code, source, "romu").is_err(),
+            grant(&conn, room, project, ScopeAccess::Code, source, "romu", &[]).is_err(),
             "{room} {project:?} {source:?}"
         );
     }
@@ -1158,7 +1227,15 @@ fn a_code_request_waits_for_a_human_who_may_narrow_it_to_plan() {
         GrantedProjects::default(),
         "a request grants nothing"
     );
-    let (_, granted) = decide(&conn, "room", &request.id, Some(ScopeAccess::Plan), "romu").unwrap();
+    let (_, granted) = decide(
+        &conn,
+        "room",
+        &request.id,
+        Some(ScopeAccess::Plan),
+        "romu",
+        &[],
+    )
+    .unwrap();
     assert_eq!(granted.unwrap().access, ScopeAccess::Plan);
     let reach = granted_projects(&conn, &room()).unwrap();
     assert!(reach.write.contains("p2") && reach.code.is_empty());
@@ -1176,7 +1253,15 @@ fn a_code_request_waits_for_a_human_who_may_narrow_it_to_plan() {
     .unwrap() else {
         panic!("code is not reached yet")
     };
-    let (_, granted) = decide(&conn, "room", &again.id, Some(ScopeAccess::Code), "romu").unwrap();
+    let (_, granted) = decide(
+        &conn,
+        "room",
+        &again.id,
+        Some(ScopeAccess::Code),
+        "romu",
+        &[],
+    )
+    .unwrap();
     assert_eq!(granted.unwrap().access, ScopeAccess::Code);
     assert!(granted_projects(&conn, &room())
         .unwrap()
@@ -1212,7 +1297,15 @@ fn a_plan_request_cannot_be_approved_as_code() {
     .unwrap() else {
         panic!("a new request")
     };
-    assert!(decide(&conn, "room", &request.id, Some(ScopeAccess::Code), "romu").is_err());
+    assert!(decide(
+        &conn,
+        "room",
+        &request.id,
+        Some(ScopeAccess::Code),
+        "romu",
+        &[]
+    )
+    .is_err());
     assert!(granted_projects(&conn, &room()).unwrap().code.is_empty());
 }
 
@@ -1241,7 +1334,11 @@ fn only_the_full_level_grants_a_code_request_and_lowering_it_takes_the_checkout_
     // Lowering the level revokes the grant it gave.
     trust(&conn, TrustScope::Instance, None, TrustLevel::Trusted);
     assert!(granted_projects(&conn, &room()).unwrap().code.is_empty());
-    assert!(scope_of(&conn, "room").unwrap().unwrap().grants.is_empty());
+    assert!(scope_of(&conn, "room", &[])
+        .unwrap()
+        .unwrap()
+        .grants
+        .is_empty());
 }
 
 /// KT-1491 — lowering the level names the room that lost a `code` grant, so the
@@ -1316,6 +1413,7 @@ fn a_request_is_decided_at_the_level_of_the_launch_that_asks() {
             ScopeAccess::Read,
             "needed",
             "@claude",
+            &[],
         )
         .unwrap()
     };
@@ -1354,6 +1452,7 @@ fn a_run_of_a_wider_workflow_does_not_open_a_request_the_room_would_not() {
         ScopeAccess::Read,
         "needed",
         "@claude",
+        &[],
     )
     .unwrap();
     assert!(matches!(filed, Filed::New(_)));
@@ -1381,17 +1480,27 @@ fn code_receipt(room: &str, asked_by: &str, by_trust: bool) -> String {
         ScopeAccess::Code,
         "needed",
         asked_by,
+        &[],
     )
     .unwrap();
     let grant_id = if by_trust {
         assert_eq!(by, Some(TrustLevel::Full));
-        scope_of(&conn, room).unwrap().unwrap().grants[0].id.clone()
+        scope_of(&conn, room, &[]).unwrap().unwrap().grants[0]
+            .id
+            .clone()
     } else {
         let Filed::New(request) = filed else {
             panic!("a new request")
         };
-        let (_, granted) =
-            decide(&conn, room, &request.id, Some(ScopeAccess::Code), "romu").unwrap();
+        let (_, granted) = decide(
+            &conn,
+            room,
+            &request.id,
+            Some(ScopeAccess::Code),
+            "romu",
+            &[],
+        )
+        .unwrap();
         granted.unwrap().id
     };
     conn.query_row(
@@ -1429,13 +1538,22 @@ fn a_request_granted_at_once_tells_an_asker_that_cannot_edit() {
         (AgentType::OpenCode, "@OpenCode"),
     ] {
         let _native = test_saved_access::set(&agent, true);
-        let blocked = trust_grant_next(&conn, "room", ScopeAccess::Code, alias);
+        let blocked = trust_grant_next(&conn, "room", ScopeAccess::Code, alias, &[]);
         assert!(blocked.contains("say so and stop"), "{blocked}");
     }
     // An HTTP model edits through Kronn's tools in a project room, never in one without.
-    let edits = trust_grant_next(&conn, "room", ScopeAccess::Code, "@Ollama");
+    let edits = trust_grant_next(&conn, "room", ScopeAccess::Code, "@Ollama", &[]);
     assert!(edits.ends_with("continue."), "{edits}");
-    let blocked = trust_grant_next(&conn, "general", ScopeAccess::Code, "@Ollama");
+    // KT-2451 — unless its turns run without Kronn's file tools.
+    let held = trust_grant_next(
+        &conn,
+        "room",
+        ScopeAccess::Code,
+        "@Ollama",
+        &[AgentType::Ollama],
+    );
+    assert!(held.contains("you cannot edit this project"), "{held}");
+    let blocked = trust_grant_next(&conn, "general", ScopeAccess::Code, "@Ollama", &[]);
     assert!(
         blocked.contains("you cannot edit this project") && blocked.contains("say so and stop"),
         "{blocked}"
@@ -1445,7 +1563,7 @@ fn a_request_granted_at_once_tells_an_asker_that_cannot_edit() {
         (ScopeAccess::Code, "@ClaudeCode"),
         (ScopeAccess::Code, "@agent"),
     ] {
-        let next = trust_grant_next(&conn, "room", access, asked_by);
+        let next = trust_grant_next(&conn, "room", access, asked_by, &[]);
         assert!(next.ends_with("continue."), "{asked_by}: {next}");
     }
 }
@@ -1510,7 +1628,7 @@ fn a_code_grant_says_when_the_agent_that_asked_cannot_edit_yet() {
         assert!(!code_receipt("room", alias, true).contains(NOTE));
     }
     // A room with no project files no `code` request: its receipt note is read directly.
-    let note = cannot_edit_yet(&connection(), "general", "@Ollama").unwrap_or_default();
+    let note = cannot_edit_yet(&connection(), "general", "@Ollama", &[]).unwrap_or_default();
     assert!(
         note.contains("Ollama cannot edit it yet")
             && note.contains("reaches this room's own project only, or ask an agent that edits it"),
@@ -1543,7 +1661,15 @@ fn only_a_code_grant_answers_the_agent_that_asked() {
         panic!("a new request")
     };
     // Narrowed to plan, nobody edits: there is nothing to warn about.
-    let (_, granted) = decide(&conn, "room", &request.id, Some(ScopeAccess::Plan), "romu").unwrap();
+    let (_, granted) = decide(
+        &conn,
+        "room",
+        &request.id,
+        Some(ScopeAccess::Plan),
+        "romu",
+        &[],
+    )
+    .unwrap();
     let line: String = conn
         .query_row(
             "SELECT content FROM messages WHERE id = ?1",
@@ -1578,7 +1704,7 @@ fn a_code_grant_names_what_each_agent_of_the_room_can_do_with_it() {
     } else {
         CodeEdit::NoSandbox
     };
-    let access = scope_of(&conn, "room").unwrap().unwrap().code_access;
+    let access = scope_of(&conn, "room", &[]).unwrap().unwrap().code_access;
     assert_eq!(
         access
             .iter()
@@ -1598,6 +1724,7 @@ fn a_code_grant_names_what_each_agent_of_the_room_can_do_with_it() {
         ScopeAccess::Code,
         ScopeGrantSource::Link,
         "romu",
+        &[],
     )
     .unwrap();
     let line: String = conn
@@ -1638,6 +1765,7 @@ fn only_a_code_grant_lists_who_edits_it() {
             access,
             ScopeGrantSource::Link,
             "romu",
+            &[],
         )
         .unwrap();
         let line: String = conn
@@ -1663,13 +1791,17 @@ fn a_room_without_a_project_names_no_agent_for_a_code_grant() {
         )
         .unwrap();
     }
-    assert!(scope_of(&conn, "general")
+    assert!(scope_of(&conn, "general", &[])
         .unwrap()
         .unwrap()
         .code_access
         .is_empty());
     assert_eq!(
-        scope_of(&conn, "room").unwrap().unwrap().code_access.len(),
+        scope_of(&conn, "room", &[])
+            .unwrap()
+            .unwrap()
+            .code_access
+            .len(),
         3
     );
 }
@@ -1688,7 +1820,8 @@ fn a_native_agent_not_enabled_is_named_as_such_even_at_full() {
     )
     .unwrap();
     let edit = || {
-        serde_json::to_value(scope_of(&conn, "room").unwrap().unwrap().code_access[0].edit).unwrap()
+        serde_json::to_value(scope_of(&conn, "room", &[]).unwrap().unwrap().code_access[0].edit)
+            .unwrap()
     };
     let off = test_native_enabled::set(&AgentType::GeminiCli, false);
     assert_eq!(edit(), "not_enabled");
@@ -1841,34 +1974,29 @@ fn each_agent_line_follows_its_launch_on_every_host() {
 #[test]
 fn an_http_model_without_file_tools_reaches_no_project() {
     use crate::models::AgentType;
-    let each = |agent, edit, read| RoomAgentCodeAccess { agent, edit, read };
-    let mut access = vec![
-        each(
-            AgentType::Ollama,
-            CodeEdit::Opened,
-            ReadEdit::EveryProjectTools,
-        ),
-        each(AgentType::LiteLlm, CodeEdit::Opened, ReadEdit::Reads),
-        each(
-            AgentType::ClaudeCode,
-            CodeEdit::Unconfined,
-            ReadEdit::EveryProject,
-        ),
-    ];
-    // Only an HTTP model is asked about its tools.
-    without_file_tools(&mut access, |agent| *agent != AgentType::LiteLlm);
+    let conn = connection();
+    conn.execute(
+        "UPDATE discussions SET agent = 'Ollama', participants_json = '[\"LiteLlm\",\"ClaudeCode\"]' \
+         WHERE id = 'room'",
+        [],
+    )
+    .unwrap();
+    let access = |withheld: &[AgentType]| {
+        room_code_access(&conn, "room", withheld)
+            .unwrap()
+            .into_iter()
+            .map(|each| (each.agent, each.edit, each.read))
+            .collect::<Vec<_>>()
+    };
+    let open = access(&[]);
+    assert_ne!(open[0].1, CodeEdit::NoFileTools);
+    // Only an HTTP model is held by its tools.
+    let held = access(&[AgentType::Ollama, AgentType::ClaudeCode]);
     assert_eq!(
-        access,
-        [
-            each(AgentType::Ollama, CodeEdit::NoFileTools, ReadEdit::Reads),
-            each(AgentType::LiteLlm, CodeEdit::Opened, ReadEdit::Reads),
-            each(
-                AgentType::ClaudeCode,
-                CodeEdit::Unconfined,
-                ReadEdit::EveryProject
-            ),
-        ]
+        held[0],
+        (AgentType::Ollama, CodeEdit::NoFileTools, ReadEdit::Reads)
     );
+    assert_eq!(held[1..], open[1..]);
 }
 
 /// KT-2451 — the receipt names what holds each agent and what a human changes.

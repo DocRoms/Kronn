@@ -76,6 +76,7 @@ async fn grant_write(state: &AppState, room: &str, project: &str) {
                 crate::models::discussion_scope::ScopeAccess::Plan,
                 crate::models::discussion_scope::ScopeGrantSource::Link,
                 "human",
+                &[],
             )?;
             Ok(())
         })
@@ -94,6 +95,7 @@ async fn grant_general(state: &AppState) {
                 crate::models::discussion_scope::ScopeAccess::Plan,
                 crate::models::discussion_scope::ScopeGrantSource::General,
                 "human",
+                &[],
             )?;
             Ok(())
         })
@@ -217,6 +219,7 @@ async fn a_room_code_grant_opens_the_checkout_never_the_projects_credentials() {
                 crate::models::discussion_scope::ScopeAccess::Code,
                 crate::models::discussion_scope::ScopeGrantSource::Link,
                 "human",
+                &[],
             )?;
             Ok(())
         })
@@ -560,6 +563,7 @@ async fn a_room_without_a_project_writes_the_general_resources_only_once_a_human
                 crate::models::discussion_scope::ScopeAccess::Plan,
                 crate::models::discussion_scope::ScopeGrantSource::General,
                 "human",
+                &[],
             )
             .is_err())
         })

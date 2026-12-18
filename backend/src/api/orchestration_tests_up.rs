@@ -45350,6 +45350,7 @@ async fn grant_room(
             access,
             crate::models::discussion_scope::ScopeGrantSource::Link,
             "human",
+            &[],
         )?
         .id)
     })
@@ -45866,6 +45867,7 @@ async fn a_room_without_a_project_runs_no_project_s_worker() {
                 ScopeAccess::Code,
                 ScopeGrantSource::Link,
                 "human",
+                &[],
             )
         })
         .await;

@@ -82,6 +82,7 @@ async fn set_room(rooms: &Rooms, level: TrustLevel, grant: Option<(&str, &str)>)
                     },
                     crate::models::discussion_scope::ScopeGrantSource::Link,
                     "human",
+                    &[],
                 )?;
             }
             Ok(())

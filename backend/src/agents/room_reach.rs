@@ -519,12 +519,16 @@ impl RoomReachPlan {
     /// KT-2451 — the plan of a Claude Code launch the access decision restricts
     /// (no system sandbox on the host): no granted checkout is opened, so the
     /// launch keeps the Restricted rules, and its block says so for every grant.
+    /// A project the launch already left out keeps its block: its path stays
+    /// out of the prompt.
     pub fn without_host_sandbox(mut self) -> Self {
         self.no_sandbox = true;
         for entry in &mut self.granted {
-            entry.edit = EditAccess::Blocked(EditBlock::NoSandbox);
-            entry.files = Files::Closed;
             entry.checkout = None;
+            if entry.files != Files::BeyondTheSandbox {
+                entry.edit = EditAccess::Blocked(EditBlock::NoSandbox);
+                entry.files = Files::Closed;
+            }
         }
         self
     }
@@ -894,6 +898,30 @@ mod tests {
             .all(|project| project.checkout == CheckoutState::NotOpenable));
     }
 
+    /// KT-2451 — a project the launch left out keeps the words that withhold
+    /// its path, on a host with no sandbox too.
+    #[test]
+    fn a_launch_with_no_sandbox_never_names_a_project_left_out() {
+        let left_out = PlannedProject {
+            project: reached("p1", "infra", "/srv/infra", ScopeAccess::Code),
+            files: Files::BeyondTheSandbox,
+            edit: EditAccess::Blocked(EditBlock::BeyondTheSandbox),
+            checkout: None,
+        };
+        let held = RoomReachPlan {
+            granted: vec![left_out],
+            ..Default::default()
+        }
+        .without_host_sandbox();
+        let told = held.prompt();
+        assert!(!told.contains("/srv/infra"), "{told}");
+        assert!(
+            told.contains("more projects than your sandbox can protect"),
+            "{told}"
+        );
+        assert!(held.checkouts().is_empty());
+    }
+
     #[test]
     fn full_room_scope_directs_agents_to_the_registry_without_requesting_grants() {
         let plan = RoomReachPlan {
@@ -1203,6 +1231,7 @@ mod tests {
             ScopeAccess::Code,
             ScopeGrantSource::Link,
             "romu",
+            &[],
         )
         .unwrap();
         let policy = turn(&conn).expect("a code grant opens the checkout");
@@ -1221,7 +1250,11 @@ mod tests {
         // Revoked: the next turn, on either route, has no directory for it. A
         // new adapter, so new arguments, is built for every launch.
         revoke(&conn, "room", &granted.id, "romu", None).unwrap();
-        assert!(scope_of(&conn, "room").unwrap().unwrap().grants.is_empty());
+        assert!(scope_of(&conn, "room", &[])
+            .unwrap()
+            .unwrap()
+            .grants
+            .is_empty());
         assert!(
             turn(&conn).is_none(),
             "no code grant, no room policy: nothing is added"
@@ -2886,6 +2919,7 @@ mod tests {
             ScopeAccess::Code,
             ScopeGrantSource::Link,
             "romu",
+            &[],
         )
         .unwrap();
         assert_eq!(granted.access, ScopeAccess::Code);
@@ -2914,7 +2948,7 @@ mod tests {
         let after = turn(&conn);
         assert!(after.checkouts().is_empty());
         assert!(writable_roots(&after).is_empty());
-        let scope = scope_of(&conn, "room").unwrap().unwrap();
+        let scope = scope_of(&conn, "room", &[]).unwrap().unwrap();
         assert!(scope.grants.is_empty() && scope.revoked[0].access == ScopeAccess::Code);
     }
 
@@ -3836,6 +3870,7 @@ mod tests {
             ScopeAccess::Plan,
             ScopeGrantSource::Link,
             "romu",
+            &[],
         )
         .unwrap();
         let during = turn(&conn);
@@ -3854,7 +3889,7 @@ mod tests {
         );
         assert!(!opened(&during).contains(&own));
 
-        let id = scope_of(&conn, "room").unwrap().unwrap().grants[0]
+        let id = scope_of(&conn, "room", &[]).unwrap().unwrap().grants[0]
             .id
             .clone();
         revoke(&conn, "room", &id, "romu", None).unwrap();

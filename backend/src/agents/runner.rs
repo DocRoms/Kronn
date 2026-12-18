@@ -5102,7 +5102,11 @@ pub async fn start_agent_classified(
             config.context_files_prompt
         ));
     }
-    if !config.room_scope_prompt.is_empty() {
+    // The room's block says what file tools reach: a turn without them is told
+    // it has no file access, below (KT-2451).
+    if !config.room_scope_prompt.is_empty()
+        && (http_tools.is_some() || !is_http_chat_agent(config.agent_type))
+    {
         parts.push(config.room_scope_prompt.to_owned());
     }
     // Never describe tools in prose here. Doing so taught the model to

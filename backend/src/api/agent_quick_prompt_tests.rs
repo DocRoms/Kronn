@@ -41,7 +41,7 @@ pub(super) async fn state_with_prompts() -> AppState {
             None,
             crate::models::discussion_scope::ScopeAccess::Plan,
             crate::models::discussion_scope::ScopeGrantSource::General,
-            "human",
+            "human", &[],
         )?;
         Ok(())
     }).await.unwrap();

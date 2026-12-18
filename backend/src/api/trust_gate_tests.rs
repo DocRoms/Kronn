@@ -3004,6 +3004,7 @@ async fn room_running_a_turn_with_a_code_grant_given_by(
                 crate::models::discussion_scope::ScopeAccess::Code,
                 "needed",
                 "@claude",
+                &[],
             )?;
             assert_eq!(by, Some(level), "{level:?} grants the code request");
             Ok(())
