@@ -402,7 +402,61 @@ fn nested_launches() -> Vec<Nested> {
             _keep: vec![temp],
         });
     }
+    for mode in [CodexMode::WorkspaceWrite, CodexMode::ReadOnly] {
+        // A Git directory right inside a temp root, its work folder outside: no
+        // rule holds it, and the host's `git` obeys it.
+        let (temp, base) = outside();
+        let shared = base.join("shared");
+        let own = base.join("own");
+        for dir in [&shared, &own] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let owngit = shared.join("owngit");
+        let separate = owngit.display().to_string();
+        git(&own, &["init", "-q", "--separate-git-dir", &separate]);
+        let mut roots = alone(&own.canonicalize().unwrap(), &[], &[]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode,
+            name: "a separate Git directory right inside a temp root",
+            roots,
+            named: Some(owngit.clone()),
+            hidden: owngit,
+            _keep: vec![temp],
+        });
+        // A bare repository right inside a temp root, its worktree outside.
+        let (temp, base) = outside();
+        let shared = base.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let bare = shared.join("repo.git");
+        let seed = repo(&base, "seed");
+        git(
+            &seed,
+            &["clone", "-q", "--bare", ".", &bare.display().to_string()],
+        );
+        let worktree = base.join("wt");
+        git(
+            &bare,
+            &["worktree", "add", "-q", &worktree.display().to_string()],
+        );
+        let mut roots = alone(&worktree.canonicalize().unwrap(), &[], &[]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode,
+            name: "a bare repository right inside a temp root, its worktree outside",
+            roots,
+            named: Some(bare.clone()),
+            hidden: bare,
+            _keep: vec![temp],
+        });
+    }
     all
+}
+
+/// Whether `error` names `path` itself, never only a path inside it.
+fn names(error: &str, path: &Path) -> bool {
+    let path = path.display().to_string();
+    error.contains(&path) && !error.contains(&format!("{path}/"))
 }
 
 // The owner's decision: below Full access, such a launch is refused, never
@@ -411,18 +465,19 @@ fn nested_launches() -> Vec<Nested> {
 fn a_protected_path_two_folders_inside_a_writable_root_refuses_the_launch() {
     let mut failures = Vec::new();
     for case in nested_launches() {
+        let name = format!("{} ({:?})", case.name, case.mode);
         for refused in refusals_in(case.mode, &case.roots, &[]) {
             let Err(error) = refused else {
-                failures.push(format!("{}: launched", case.name));
+                failures.push(format!("{name}: launched"));
                 continue;
             };
             let hidden = case.hidden.display().to_string();
             match &case.named {
-                Some(path) if !error.contains(&path.display().to_string()) => {
-                    failures.push(format!("{}: {path:?} not named: {error}", case.name))
+                Some(path) if !names(&error, path) => {
+                    failures.push(format!("{name}: {path:?} not named: {error}"))
                 }
                 None if error.contains(&hidden) || error.contains("closed") => {
-                    failures.push(format!("{}: named: {error}", case.name))
+                    failures.push(format!("{name}: named: {error}"))
                 }
                 _ => {}
             }
