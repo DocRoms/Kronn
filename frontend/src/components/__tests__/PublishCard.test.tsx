@@ -211,6 +211,22 @@ describe('PublishCard', () => {
     expect(screen.queryByTestId('publish-card-more')).toBeNull();
   });
 
+  it('says why a repository failed in words, never in the forge tool\'s own text', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [repository('docs-api', 'docs/doc-42'), repository('docs-sdk', 'docs/doc-42')],
+    });
+    mocks.publish.mockResolvedValue([
+      { project_id: 'docs-api', project_name: 'docs-api', branch: 'docs/doc-42', outcome: 'failed', request_url: null, detail: 'forge_cli_missing' },
+      { project_id: 'docs-sdk', project_name: 'docs-sdk', branch: 'docs/doc-42', outcome: 'failed', request_url: null, detail: 'Failed to run gh: No such file or directory (os error 2)' },
+    ]);
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    fireEvent.click(await screen.findByTestId('publish-card-submit'));
+    expect(await screen.findByText('publish.problem.forge_cli_missing')).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to run/)).toBeNull();
+  });
+
   it('says the branches are pushed and their requests still to open where Kronn cannot open them', async () => {
     mocks.publication.mockResolvedValue({
       discussion_id: 'room',

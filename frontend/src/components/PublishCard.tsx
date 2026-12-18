@@ -20,7 +20,8 @@ const keyOf = (repository: { project_id: string; branch: string }) =>
 const PROBLEMS = new Set([
   'unplaced', 'project_missing', 'branch_missing', 'no_default_branch',
   'default_branch', 'nothing_ahead', 'branch_moved', 'no_origin', 'worker_live', 'not_listed',
-  'unsupported_forge',
+  'unsupported_forge', 'push_refused', 'push_failed', 'forge_cli_missing', 'forge_refused',
+  'forge_failed', 'stopped',
 ]);
 
 /** KT-2353 — « Publier N PR »: the branches the room's workers integrated, one
@@ -84,7 +85,8 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
     load();
   };
 
-  const problem = (code: string) => PROBLEMS.has(code) ? t(`publish.problem.${code}`) : code;
+  // A code only: a tool's own text never reaches the card.
+  const problem = (code: string) => PROBLEMS.has(code) ? t(`publish.problem.${code}`) : null;
   const unpublished = results?.filter(result => result.outcome === 'refused' || result.outcome === 'failed').length ?? 0;
   // Publishable repositories the human left out of this round.
   const leftOut = results

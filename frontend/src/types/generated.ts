@@ -9876,7 +9876,8 @@ export type PublishResult = { project_id: string, project_name: string, branch: 
  * `opened`, `already_open` (the detail is then the base branch),
  * `pushed_only` (detail `unsupported_forge`), `refused` (nothing pushed;
  * the detail is then a problem code, or `not_listed`) or `failed` (the
- * detail is the scrubbed error).
+ * detail is then why, as a code: `push_refused`, `push_failed`,
+ * `forge_cli_missing`, `forge_refused`, `forge_failed` or `stopped`).
  */
 outcome: string, request_url: string | null, detail: string, };
 

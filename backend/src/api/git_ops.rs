@@ -2551,6 +2551,51 @@ pub enum ForgeRequest {
     Unsupported { remote: String },
 }
 
+/// Why a branch's PR was not opened (KT-2353): the room words the kind in its
+/// language, the tool's own text stays in the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForgeFailure {
+    /// `gh` or `glab` could not be started: not installed where Kronn looks.
+    Missing(String),
+    /// The forge turned the PR down: authentication or permissions.
+    Refused(String),
+    /// Anything else: a refused name, a stopped CLI, another forge error.
+    Failed(String),
+}
+
+impl ForgeFailure {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Missing(_) => "forge_cli_missing",
+            Self::Refused(_) => "forge_refused",
+            Self::Failed(_) => "forge_failed",
+        }
+    }
+
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::Missing(text) | Self::Refused(text) | Self::Failed(text) => text,
+        }
+    }
+}
+
+/// gh exits 4 when it needs a login; both CLIs relay the API's 401 and 403.
+fn refused_by_forge(code: Option<i32>, stderr: &str) -> bool {
+    let stderr = stderr.to_lowercase();
+    code == Some(4)
+        || [
+            "auth login",
+            "authenticat",
+            "unauthorized",
+            "forbidden",
+            "permission",
+            "credentials",
+            "not accessible",
+        ]
+        .iter()
+        .any(|word| stderr.contains(word))
+}
+
 /// A forge CLI's or git's text as a room may read it: credentials in URLs and
 /// the values of the environment the command ran with are masked (KT-2353).
 pub fn scrub_command_text(text: &str, env: &[(String, String)]) -> String {
@@ -2602,9 +2647,9 @@ pub fn run_create_pr_for_branch(
     head: &str,
     draft: bool,
     github_env: &[(String, String)],
-) -> Result<ForgeRequest, String> {
-    crate::core::lane_git::check_branch_name(base)?;
-    crate::core::lane_git::check_branch_name(head)?;
+) -> Result<ForgeRequest, ForgeFailure> {
+    crate::core::lane_git::check_branch_name(base).map_err(ForgeFailure::Failed)?;
+    crate::core::lane_git::check_branch_name(head).map_err(ForgeFailure::Failed)?;
     let provider = detect_provider(repo_path);
     let remote = crate::core::lane_git::git_or_refuse(repo_path)
         .args(["remote", "get-url", "origin"])
@@ -2628,7 +2673,14 @@ pub fn run_create_pr_for_branch(
     let output = host_cli_command(program, repo_path, github_env)
         .args(args)
         .bounded_output_within(push_timeout())
-        .map_err(|e| forge_error(program, &e))?;
+        .map_err(|e| {
+            let text = forge_error(program, &e);
+            if e.kind() == std::io::ErrorKind::NotFound {
+                ForgeFailure::Missing(text)
+            } else {
+                ForgeFailure::Failed(text)
+            }
+        })?;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     forget_pr_urls(repo_path);
@@ -2644,10 +2696,15 @@ pub fn run_create_pr_for_branch(
                 .or_else(|| request_of_branch(program, repo_path, head, github_env)),
         ));
     }
-    Err(format!(
+    let text = format!(
         "{program} could not open the request: {}",
         scrub_command_text(stderr.trim(), github_env)
-    ))
+    );
+    Err(if refused_by_forge(output.status.code(), &stderr) {
+        ForgeFailure::Refused(text)
+    } else {
+        ForgeFailure::Failed(text)
+    })
 }
 
 /// The URL of the open request whose source branch is `head`, asked to the
