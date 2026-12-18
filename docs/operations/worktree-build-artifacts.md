@@ -174,10 +174,10 @@ real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
 stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:10767-10824#validation_build_path]
-[src: file: backend/src/api/orchestration.rs:10826-10922#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:10606-10623#run_one_validation_with]
-[src: file: backend/src/api/orchestration.rs:11077-11139#run_one_validation_checked_with_runner]
+[src: file: backend/src/api/orchestration.rs:10802-10859#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:10861-10957#validation_metadata_command]
+[src: file: backend/src/api/orchestration.rs:10641-10658#run_one_validation_with]
+[src: file: backend/src/api/orchestration.rs:11112-11174#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
 target or unknown qualification caches. The only automatic reclamation remains
@@ -516,7 +516,7 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_lane_warm.rs:2690-2702#first_build_args]
 [src: file: backend/src/core/project_toolchains.rs:644#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:422-476#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:16318-16367#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:16362-16411#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -1094,9 +1094,9 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2750-2758#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:641-643#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:15650-15655#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:16501-16504#record_toolchain_smoke_check_on]
-[src: file: backend/src/db/orchestration.rs:9324#refusal_for]
+[src: file: backend/src/api/orchestration.rs:15694-15699#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:16545-16548#record_toolchain_smoke_check_on]
+[src: file: backend/src/db/orchestration.rs:9326#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
 
@@ -1315,13 +1315,13 @@ lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1252-1256#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1232-1241#exceeded]
-[src: file: backend/src/api/orchestration.rs:14833-14846#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:20111#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:23586#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:14877-14890#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:20155#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:23630#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2360-2480#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2898-2998#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
-[src: file: backend/src/api/orchestration.rs:4936#WaitExceeded]
+[src: file: backend/src/api/orchestration.rs:4971#WaitExceeded]
 
 **A seed that fails or times out.** Its slot frees and the lanes queued behind
 it take a slot in turn. A lane at the tip finds the failure recorded for that

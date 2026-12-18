@@ -172,9 +172,9 @@ that project. Omit the id for the room's own repository. Copy an available
 `worker` into `task_exec_prepare`, including the exact session id for a CLI.
 A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
-[src: file: backend/src/api/orchestration.rs:22928-22958#target_aware_task_worker_catalogue_for_discussion]
-[src: file: backend/src/api/orchestration.rs:17957-17960#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:27115-27116#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:22972-23002#target_aware_task_worker_catalogue_for_discussion]
+[src: file: backend/src/api/orchestration.rs:18001-18004#worker_static_refusal]
+[src: file: backend/src/api/orchestration.rs:27159-27160#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -273,8 +273,8 @@ attempt history. The execution waits in `ChangesRequested` and the parent
 discussion receives a request to select a worker with Git access through
 `task_exec_reassign`. The hold survives restarts. Choosing another HTTP worker
 is refused for this attempt. A failed validation can still return to the same worker.
-[src: file: backend/src/db/orchestration.rs:11029-11031#awaiting_git_worker]
-[src: file: backend/src/api/orchestration.rs:9717-9869#send_merge_conflict]
+[src: file: backend/src/db/orchestration.rs:11031-11033#awaiting_git_worker]
+[src: file: backend/src/api/orchestration.rs:9752-9904#send_merge_conflict]
 [src: file: backend/src/db/orchestration.rs:6481-6584#commit_integration_rework]
 
 The general HTTP agent can check `git_status` up to 24 times by default, enough to check

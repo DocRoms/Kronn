@@ -114,7 +114,7 @@ card is rendered beside the folded report, visible without opening its details.
 Only a matching row with `source_kind: orchestration` enables that path; an
 orchestrator display label or ordinary notification alone renders no card and
 no false refusal notice.
-[src: file: frontend/src/components/MessageBubble.tsx:2321-2328#ImportantMessageCard]
+[src: file: frontend/src/components/MessageBubble.tsx:2326-2333#ImportantMessageCard]
 [src: file: frontend/src/components/ImportantMessageCard.tsx:36-130#ImportantMessageCard]
 [src: file: frontend/src/components/MessageBubble.tsx:1256-1266#serverEventOnly]
 
@@ -134,7 +134,7 @@ select an existing task from this discussion's plan. This does not create,
 complete or otherwise modify a task. The card's task link resolves a fresh plan
 and opens that exact task; a removed link or unavailable plan is explained
 instead of selecting an unrelated task.
-[src: file: frontend/src/pages/DiscussionsPage.tsx:5526-5550#ImportantMessageForm]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:5527-5551#ImportantMessageForm]
 [src: file: frontend/src/components/ImportantMessageForm.tsx:90-104#taskRef]
 [src: file: frontend/src/pages/DiscussionsPage.tsx:1367-1397#openPlan]
 [src: file: frontend/src/components/DiscussionPlanPanel.tsx:89-94#initialTaskId]

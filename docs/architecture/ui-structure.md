@@ -328,8 +328,8 @@ again in case a checkout changed. If launch fails after creation, the dialog
 reuses the saved campaign on retry and checks whether the discussion has
 reached its CLI limit across repositories.
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:291-312#cli_concurrency_limit]
-[src: file: backend/src/api/orchestration.rs:14226-14241#resolve_launch_target]
-[src: file: backend/src/api/orchestration_tests_up.rs:36767#immediate_campaign_launch_keeps_a_refused_target_editable]
+[src: file: backend/src/api/orchestration.rs:14270-14285#resolve_launch_target]
+[src: file: backend/src/api/orchestration_tests_up.rs:36780#immediate_campaign_launch_keeps_a_refused_target_editable]
 
 ## Discussion inline automation actions
 
@@ -394,9 +394,9 @@ Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
 `[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1993#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4066#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4585#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:5014#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4118#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4637#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:5066#DetailHeader]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. The page passes `loadState` to the list shell, which shows its loader
@@ -422,16 +422,16 @@ resource and collapsed resource categories, while search expands matching
 categories only temporarily.
 `[src: file: frontend/src/lib/automationNavigation.ts:20-33#readAutomationLastVisit]`
 `[src: file: frontend/src/lib/automationNavigation.ts:35-41#writeAutomationLastVisit]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:234-244#readCollapsedAutomationSections]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:243-253#readCollapsedAutomationSections]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:197-206#AUTOMATION_COLLAPSED_STORAGE_KEY]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:3109-3126#unfolded]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:3168-3185#unfolded]`
 Artifacts follows the same contract for its active Artifact and sidebar categories, including a safe
 fallback when a saved Artifact was removed.
 `[src: file: frontend/src/pages/PagesPage.tsx:99#PAGE_NAVIGATION_STORAGE_KEY]`
 `[src: file: frontend/src/pages/PagesPage.tsx:134-143#readPageNavigation]`
 `[src: file: frontend/src/pages/PagesPage.tsx:95-101#PAGE_COLLAPSED_STORAGE_KEY]`
-`[src: file: frontend/src/pages/PagesPage.tsx:452-499#refresh]`
-`[src: file: frontend/src/pages/PagesPage.tsx:976-979#isSectionCollapsed]`
+`[src: file: frontend/src/pages/PagesPage.tsx:484-531#refresh]`
+`[src: file: frontend/src/pages/PagesPage.tsx:1008-1011#isSectionCollapsed]`
 Project detail restores the last valid tab across project switches and falls back to Overview
 when a stale value is found.
 `[src: file: frontend/src/components/ProjectCard.tsx:91-104#readProjectDetailView]`
@@ -483,14 +483,14 @@ saved, the disclosure explicitly says the reason was not recorded.
 `[src: file: backend/src/agents/runner.rs:9515-9525#http_tool_duration]`
 `[src: file: frontend/src/components/ActivityToggle.tsx:6-21#ActivityToggle]`
 `[src: file: frontend/src/components/MessageVariants.tsx:130-185#logsInDetails]`
-`[src: file: frontend/src/components/MessageBubble.tsx:1793-1795#ToolCallsGroup]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1798-1800#ToolCallsGroup]`
 
 When a completed Ollama reply has no recorded tool calls linked to it,
 the footer states that fact (KT-2440). An acknowledgement such as “OK”
 does not prove a file changed. The label is informational, leaves the
 reply untouched and never triggers a retry. Partial replies and imported
 messages without reliable turn metadata are excluded.
-`[src: file: frontend/src/components/MessageBubble.tsx:1518-1528#noRecordedCall]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1523-1533#noRecordedCall]`
 
 **Per-reply cancellation:** every durable pending/running agent response is
 rendered in its source turn as one `AgentWorking` block (queued, running or
@@ -517,7 +517,7 @@ note. The first meaningful line stays visible as a compact summary while the
 full operational payload is collapsed behind “Show details” by default; that
 toggle lives in the fixed card header so expanding it never moves the pointer
 target. `[src: file: backend/src/db/discussions.rs:4009-4085#tombstone_message]`
-`[src: file: frontend/src/components/MessageBubble.tsx:570-582#orchestratorPreview]`
+`[src: file: frontend/src/components/MessageBubble.tsx:575-587#orchestratorPreview]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1074-1086#disc-msg-orchestrator-toggle]`
 
 **Attachment preview:** message attachments and the Assets panel share the
@@ -705,8 +705,8 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:7173-7205#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:8280-8294#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:7235-7267#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:8342-8356#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs:1730-1766#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

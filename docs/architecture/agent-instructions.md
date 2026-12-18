@@ -30,14 +30,14 @@ tools are unchanged.
   that project for that arrival only, while the reader stays on the three
   tabs; the saved filter of the other Automation tabs is left as it was.
 
-[src: file: frontend/src/components/AgentInstructionSheets.tsx:48#InstructionTabs]
-[src: file: frontend/src/components/AgentInstructionSheets.tsx:155#ProfileSheet]
-[src: file: frontend/src/components/AgentInstructionSheets.tsx:259#DirectiveSheet]
+[src: file: frontend/src/components/AgentInstructionSheets.tsx:50#InstructionTabs]
+[src: file: frontend/src/components/AgentInstructionSheets.tsx:160-161#ProfileSheet]
+[src: file: frontend/src/components/AgentInstructionSheets.tsx:268-269#DirectiveSheet]
 [src: file: frontend/src/lib/agentInstructions.ts:20-20#instructionsPath]
 [src: file: frontend/src/lib/agentInstructions.ts:33-33#INSTRUCTION_FAVORITES_STORAGE_KEYS]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2192#toggleSkillAttached]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2200#setProjectDefaultProfile]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2145-2146#handleSaveProfile]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2251#toggleSkillAttached]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2259#setProjectDefaultProfile]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2204-2205#handleSaveProfile]
 [src: file: frontend/src/lib/automationFilters.ts:100-100#UNSCOPED_AUTOMATION_KINDS]
 
 ## What links there
@@ -54,7 +54,7 @@ tools are unchanged.
   keeps the repository's resources and their `.agents/skills` sync.
 
 [src: file: frontend/src/lib/routes.ts:483-486#legacyInstructionTab]
-[src: file: frontend/src/components/ProjectInstructionsPanel.tsx:29#ProjectInstructionsPanel]
+[src: file: frontend/src/components/ProjectInstructionsPanel.tsx:30#ProjectInstructionsPanel]
 [src: file: frontend/src/lib/agentInstructions.ts:93-93#appliedSkills]
 
 ## One picker
@@ -71,4 +71,4 @@ offered skills with `offeredIds`, shown unfolded. A picked skill is never
 flagged before a catalog has arrived. A `securityOf` hook can render a state in a
 skill chip; nothing fills it yet.
 
-[src: file: frontend/src/components/ContextPicker.tsx:87#ContextPicker]
+[src: file: frontend/src/components/ContextPicker.tsx:88#ContextPicker]

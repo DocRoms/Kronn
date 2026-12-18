@@ -235,7 +235,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `[src: file: frontend/src/lib/noticeSlot.ts:64-72#rankNotices]`
   `[src: file: frontend/src/components/NoticeSlot.tsx:25#NoticeSlot]`
   `[src: file: frontend/src/components/ThreadNotices.tsx:44#ThreadNotices]`
-  `[src: file: frontend/src/components/ChatInput.tsx:1596#COMPOSER_NOTICES]`
+  `[src: file: frontend/src/components/ChatInput.tsx:1597#COMPOSER_NOTICES]`
 
 ## Header kinds (KT-1884)
 

@@ -167,8 +167,8 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability.rs:210-212#export_bundle_without]
 [src: file: backend/src/api/artifact_portability/import.rs:505-508#remap_value_counted]
 [src: file: backend/src/api/artifact_portability/import.rs:1015-1018#identical]
-[src: file: frontend/src/components/ExportCitedDialog.tsx:28-36#ExportCitedDialog]
-[src: file: frontend/src/pages/PagesPage.tsx:317-321#artifactRebuild]
+[src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
+[src: file: frontend/src/pages/PagesPage.tsx:324-328#artifactRebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py:8818-8833#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:763-765#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1157-1159#digest]
@@ -217,7 +217,7 @@ same masking applies to a workflow export, a single Quick Prompt export and a
 repository render, except that a render replaces a secret inside free text by a
 `secret://NAME` reference itself and keeps the rest of the text. A field that
 cannot take the marker back fails the export with a message instead.
-[src: file: backend/src/core/export_secrets.rs:4043-4075#redact_as]
+[src: file: backend/src/core/export_secrets.rs:4062-4094#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
 [src: file: backend/src/api/artifact_portability/import.rs:471-475#remap_value]
@@ -262,7 +262,7 @@ Workflow run when that provenance still exists. A publication that changes no
 dataset at all writes no ledger entry (KT-1819), so the timeline lists data
 updates; the "Synced" time next to it is the Artifact's `last_published_at`, which
 every successful publication moves, changed or not.
-`[src: file: frontend/src/pages/PagesPage.tsx:1162-1163#lastRefreshAt]`
+`[src: file: frontend/src/pages/PagesPage.tsx:1194-1195#lastRefreshAt]`
 Every enabled linked Workflow also exposes a compact run
 action in this control; disabled Workflows remain visible but cannot be launched
 until the operator enables them from the Workflow screen.
@@ -361,7 +361,7 @@ shown, and while the library search holds a query, as the project groups do),
 its « … » menu offers **Open in mosaic** and **Delete the folder**. Its
 count is the rows it lists (search applied, archived Artifacts left out).
 [src: file: frontend/src/lib/stepArtifacts.ts:29-43#visibleRunFolders]
-[src: file: frontend/src/pages/PagesPage.tsx:1081-1107#runSections]
+[src: file: frontend/src/pages/PagesPage.tsx:1113-1139#runSections]
 
 **Lifetime.** Deleting one Artifact drops its link (foreign key `ON DELETE
 CASCADE`), and the run view offers the button again. Deleting a run, all the
@@ -370,7 +370,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:9451-9477#delete_run]
+[src: file: backend/src/api/workflows.rs:9513-9539#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -493,7 +493,7 @@ normalization per observation and retain `observed_at` plus
 `workflow_run_id`. `[src: file: frontend/src/lib/live-page-csv.ts:1-106#ExportCell]` The
 export uses a semicolon for French and Spanish UI locales so spreadsheet tools
 configured with those regional separators open columns directly; other locales
-keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:812-836#exportDatasetCsv]`
+keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:844-868#exportDatasetCsv]`
 
 ## Theme and refresh behavior
 
@@ -652,7 +652,7 @@ longer shows any Artifact. In the Artifacts view a publication is followed only 
 the Artifact is shown, and a reload asked for an Artifact the user has since left is
 not made: the first load of the selected Artifact brings it with its panels.
 Whenever the Artifact shown changes, the title and HTML editors close.
-`[src: file: frontend/src/pages/PagesPage.tsx:423-448#loadDetail]`
+`[src: file: frontend/src/pages/PagesPage.tsx:455-480#loadDetail]`
 
 The HTML draft is taken from the Artifact when the editor opens and only the user
 changes it while the editor is open: a reload or a publication updates the
@@ -677,9 +677,9 @@ the HTTP-agent tools, a repository import) is never refused: the last save
 wins, as before.
 `[src: file: backend/src/db/live_pages.rs:569-628#update_live_page_html_from]`
 `[src: file: backend/src/api/live_pages.rs:527-544#update_html_route]`
-`[src: file: frontend/src/pages/PagesPage.tsx:735-745#toggleHtmlEditor]`
-`[src: file: frontend/src/pages/PagesPage.tsx:704-731#persistHtml]`
-`[src: file: frontend/src/pages/PagesPage.tsx:683-700#readConflictingHtml]`
+`[src: file: frontend/src/pages/PagesPage.tsx:767-777#toggleHtmlEditor]`
+`[src: file: frontend/src/pages/PagesPage.tsx:736-763#persistHtml]`
+`[src: file: frontend/src/pages/PagesPage.tsx:715-732#readConflictingHtml]`
 
 ## Dressing the action card (`kronn-action-skin`)
 
@@ -1121,10 +1121,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1235-1258#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:21346-21535#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:22720-22762#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:23016-23064#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:23066-23136#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:21390-21579#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:22764-22806#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:23060-23108#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:23110-23180#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1203,7 +1203,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:6857-6859#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:6919-6921#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1251,7 +1251,7 @@ bridge-token list and the handlers refuse a bridge caller.
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:7116-7312#create_manual_run_admitted]
+[src: file: backend/src/api/workflows.rs:7178-7374#create_manual_run_admitted]
 [src: file: backend/src/workflows/run_pins.rs:81-91#pin_within]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
@@ -1525,7 +1525,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:674-695#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs:1145-1188#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1314-1324#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1356-1366#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example
