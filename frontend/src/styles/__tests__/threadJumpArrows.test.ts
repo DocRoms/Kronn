@@ -41,4 +41,10 @@ describe('the thread\'s jump arrows (KT-2504)', () => {
     expect(own('.disc-scroll-jump-btn').get('pointer-events')).toBe('auto');
     expect(own('.disc-jump-to-bottom').get('pointer-events')).toBe('auto');
   });
+
+  it('rest out of sight and let taps through, unless a keyboard focus is on them', () => {
+    const resting = '.disc-scroll-jump-stack[data-resting="true"]:not(:focus-within)';
+    expect(own(resting).get('opacity')).toBe('0');
+    expect(own(`${resting} .disc-scroll-jump-btn`).get('pointer-events')).toBe('none');
+  });
 });

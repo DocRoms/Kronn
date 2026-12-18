@@ -1673,10 +1673,21 @@ button.disc-contact-open {
   flex-direction: column;
   gap: 8px;
   padding-bottom: var(--kr-space-3);
+  transition: opacity 0.2s;
 }
 
 .disc-scroll-jump-stack:empty {
   display: none;
+}
+
+/* KT-2504 — off the bottom the arrows float over the messages: resting, they
+ * leave a message's actions free; a keyboard focus brings them back. */
+.disc-scroll-jump-stack[data-resting="true"]:not(:focus-within) {
+  opacity: 0;
+}
+
+.disc-scroll-jump-stack[data-resting="true"]:not(:focus-within) .disc-scroll-jump-btn {
+  pointer-events: none;
 }
 
 .disc-scroll-jump-btn {

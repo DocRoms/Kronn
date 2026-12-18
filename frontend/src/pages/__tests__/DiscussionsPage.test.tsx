@@ -286,6 +286,7 @@ import type { ExternalApiConnectionView } from '../../lib/api';
 import type { ToastFn } from '../../hooks/useToast';
 import type { ToastOptions } from '../../hooks/toastTypes';
 import { ApiRequestError } from '../../lib/apiRequestError';
+import { JUMP_ARROWS_REST_MS } from '../../hooks/useJumpArrowsResting';
 
 const noop = () => {};
 
@@ -3986,6 +3987,52 @@ describe('DiscussionsPage', () => {
     // measured when the click happened.
     expect(scrollHeight).toBe(9000);
     expect(container.scrollTop).toBe(9000);
+  });
+
+  // KT-2504 — off the bottom the arrows float over the messages: they rest once
+  // the reader stops scrolling, and stay at the bottom, where they hold their room.
+  it('rests the jump arrows after a scroll off the bottom, never at the bottom', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const messages = Array.from({ length: 30 }, (_, i) => ({
+      id: `m${i}`,
+      role: (i % 2 === 0 ? 'User' : 'Agent') as 'User' | 'Agent',
+      channel: 'main' as const,
+      content: `message ${i}`,
+      agent_type: i % 2 === 0 ? null : ('ClaudeCode' as const),
+      timestamp: '2026-01-01T00:00:00Z',
+      tokens_used: 0,
+      auth_mode: null,
+    }));
+    const disc = { ...makeListDiscussion('d1', messages.length), messages };
+    vi.mocked(discussionsApi.get).mockResolvedValue(disc);
+    try {
+      await wrap(<DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[disc]} configLanguage="fr" agentAccess={null}
+        refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop} toast={toastFn}
+        initialActiveDiscussionId="d1" {...liftedProps()}
+      />);
+      const container = document.querySelector('.disc-messages') as HTMLElement;
+      Object.defineProperty(container, 'scrollHeight', { configurable: true, get: () => 5000 });
+      Object.defineProperty(container, 'clientHeight', { configurable: true, get: () => 800 });
+      const stack = () => document.querySelector('.disc-scroll-jump-stack') as HTMLElement;
+
+      container.scrollTop = 2000;
+      await act(async () => { fireEvent.scroll(container); });
+      expect(stack().dataset.resting).toBe('false');
+      await act(async () => { vi.advanceTimersByTime(JUMP_ARROWS_REST_MS); });
+      expect(stack().dataset.resting).toBe('true');
+
+      container.scrollTop = 1900;
+      await act(async () => { fireEvent.scroll(container); });
+      expect(stack().dataset.resting).toBe('false');
+
+      container.scrollTop = 4200;
+      await act(async () => { fireEvent.scroll(container); });
+      await act(async () => { vi.advanceTimersByTime(JUMP_ARROWS_REST_MS * 2); });
+      expect(stack().dataset.resting).toBe('false');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   const longThread = (id: string, contentFor: (i: number) => string | null = () => null) => {

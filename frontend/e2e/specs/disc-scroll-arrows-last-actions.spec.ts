@@ -175,4 +175,39 @@ for (const width of WIDTHS) {
     await expect(up).toBeVisible();
     await expectActionsWork(page, last, phone, `${width}px, after « Voir les détails »`);
   });
+
+  // Off the bottom the arrows float over the messages: once the reader stops
+  // scrolling they rest, and the « ⋯ » of a message under them can be tapped.
+  if (phone) {
+    test(`a message's « ⋯ » under the floating arrows can be tapped once the reader stops scrolling: ${width}px`, async ({ page }) => {
+      const { thread } = await openRoom(page, width);
+      const down = thread.getByTestId('disc-scroll-to-bottom');
+      const target = thread.locator('[data-message-id]').nth(6).getByTestId('message-actions-menu');
+      await scrollAboveBottom(thread, 1500);
+      await expect(down).toBeVisible();
+      // Bring that « ⋯ » level with the « ↓ » arrow.
+      await expect.poll(async () => {
+        const [menuBox, downBox] = [await target.boundingBox(), await down.boundingBox()];
+        if (!menuBox || !downBox) return Number.POSITIVE_INFINITY;
+        const delta = menuBox.y + menuBox.height / 2 - (downBox.y + downBox.height / 2);
+        if (Math.abs(delta) > 1) await thread.evaluate((el, d) => { el.scrollTop += d; }, delta);
+        return Math.abs(Math.round(delta));
+      }).toBeLessThanOrEqual(1);
+      await thread.evaluate(el => { el.dispatchEvent(new Event('scroll')); });
+      expect(await hitAtCentre(target), `${width}px, while scrolling the « ↓ » arrow covers the « ⋯ »`).not.toBe('self');
+
+      await expect.poll(() => hitAtCentre(target), { timeout: 5_000 }).toBe('self');
+      await target.click();
+      const menu = page.getByRole('menu', { name: /^(Actions du message|Message actions)$/ });
+      await expect(menu.getByRole('menuitem', { name: /^(Répondre|Reply)$/ })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+
+      // The next scroll brings the arrows back (the pointer leaves the « ⋯ »,
+      // whose hover tooltip would lie over them).
+      await page.mouse.move(1, 1);
+      await thread.evaluate(el => { el.scrollTop -= 40; });
+      await expect.poll(() => hitAtCentre(down)).toBe('self');
+    });
+  }
 }

@@ -93,6 +93,7 @@ import { buildBatchTriageRows, buildContinuationDraft, type BatchTriageRow } fro
 import { useT } from '../lib/I18nContext';
 import { useSustainedFlag } from '../hooks/useSustainedFlag';
 import { useKeepBottomOnGrowth } from '../hooks/useKeepBottomOnGrowth';
+import { useJumpArrowsResting } from '../hooks/useJumpArrowsResting';
 import type { AgentIdentityModel } from '../components/ui/agentIdentityKinds';
 import { discussionAgentModel } from '../lib/agentModelResolution';
 import { AGENT_LABELS, isAgentRestricted as isAgentRestrictedUtil, getProjectGroup, isUsable, isRoomAgentDisabled, isBriefingDisc, isBootstrapDisc, isValidationDisc, isHiddenPath } from '../lib/constants';
@@ -1105,6 +1106,8 @@ export function DiscussionsPage({
   // an arrow when the user actually *can* go further in that direction —
   // the buttons stay out of the way on short discussions.
   const [scrolledFromTop, setScrolledFromTop] = useState(false);
+  // KT-2504 — off the bottom they rest once the reader stops scrolling.
+  const [jumpArrowsResting, noteJumpArrowsScroll] = useJumpArrowsResting();
 
   // Persist sidebar collapse state to localStorage
   useEffect(() => {
@@ -2083,7 +2086,8 @@ export function DiscussionsPage({
     // Show the "jump to top" arrow once the user has scrolled past the
     // first viewport. 80 px hysteresis at the top to avoid flicker.
     setScrolledFromTop(el.scrollTop > 80);
-  }, []);
+    noteJumpArrowsScroll(distanceFromBottom);
+  }, [noteJumpArrowsScroll]);
   // KT-2504 — the last message growing (details unfolded, an image loaded)
   // keeps a thread that sat at the bottom at its exact bottom.
   useKeepBottomOnGrowth(messagesContainerRef, loadedActiveDiscussionId, THREAD_AT_BOTTOM_PX);
@@ -5425,7 +5429,11 @@ export function DiscussionsPage({
                  *  "quand on est au début ou à la fin, on doit scroller à
                  *  mort pour aller à l'autre bout, pas moyen d'avoir une
                  *  petite flèche pour y aller direct". */}
-                <div className="disc-scroll-jump-stack" aria-hidden={!scrolledFromTop && stickToBottom}>
+                <div
+                  className="disc-scroll-jump-stack"
+                  aria-hidden={!scrolledFromTop && stickToBottom}
+                  data-resting={jumpArrowsResting}
+                >
                   {scrolledFromTop && (
                     <button
                       type="button"
