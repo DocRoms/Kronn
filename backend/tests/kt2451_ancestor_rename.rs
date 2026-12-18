@@ -343,7 +343,7 @@ fn nested_launches() -> Vec<Nested> {
         });
     }
     {
-        // Two links: an outside one to a temp root, then one inside it.
+        // Three links: two outside ones to a temp root, then one inside it.
         let (temp, base) = outside();
         let own = repo(&base, "own");
         let elsewhere = base.join("elsewhere");
@@ -351,16 +351,34 @@ fn nested_launches() -> Vec<Nested> {
         let shared = base.join("shared");
         std::fs::create_dir_all(&shared).unwrap();
         std::os::unix::fs::symlink(&elsewhere, shared.join("sub")).unwrap();
-        let alias = base.join("alias");
-        std::os::unix::fs::symlink(&shared, &alias).unwrap();
+        let (alias, relay) = (base.join("alias"), base.join("relay"));
+        std::os::unix::fs::symlink(&shared, &relay).unwrap();
+        std::os::unix::fs::symlink(&relay, &alias).unwrap();
         let mut roots = alone(&own, &[], &[alias.join("sub/closed")]);
         roots.temp.push(shared);
         all.push(Nested {
             mode: CodexMode::WorkspaceWrite,
-            name: "a registered project behind a chain of two links, one inside a temp root",
+            name: "a registered project behind a chain of links, the last inside a temp root",
             roots,
             named: None,
             hidden: closed,
+            _keep: vec![temp],
+        });
+    }
+    {
+        // A room's project opened for editing: its `.git` is the room's to keep.
+        let (temp, base) = outside();
+        let own = repo(&base, "own");
+        let shared = base.join("shared");
+        let code = repo(&shared.join("a"), "code");
+        let mut roots = room(&own, &[&code], &[], &[]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
+            name: "a project opened for editing two folders inside a temp root",
+            roots,
+            named: Some(code.clone()),
+            hidden: code.join(".git"),
             _keep: vec![temp],
         });
     }
