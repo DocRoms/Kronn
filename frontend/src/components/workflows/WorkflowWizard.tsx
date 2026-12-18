@@ -13,7 +13,7 @@ import { offeredToProject, repositorySkillsOf } from '../../lib/automationSkills
 import { ContextPicker } from '../ContextPicker';
 import { workflows as workflowsApi, projects as projectsApi, pages as pagesApi, skills as skillsApi, profiles as profilesApi, directives as directivesApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, config as configApi } from '../../lib/api';
 import { ApiCallStepCard, JsonTreeViewer, type ApiPluginOption } from './ApiCallStepCard';
-import { STARTER_TEMPLATES, cloneTemplateSteps } from '../../lib/workflow-templates/chartbeat-top5';
+import { buildStarterTemplates, cloneTemplateSteps, type StarterTemplate } from '../../lib/workflow-templates/chartbeat-top5';
 import { buildV07Presets, type ChildWorkflowPreset } from '../../lib/workflow-templates/v07-presets';
 import { WorkflowQuickStartPicker } from './WorkflowQuickStartPicker';
 import { CopyIdPill } from '../CopyIdPill';
@@ -1027,12 +1027,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   /** Load a starter template (désagentification aha moment). Picks the
    *  first matching config_id from `availableApiPlugins` for the template's
    *  primary plugin — user can still re-select in the wizard after. */
-  const applyStarterTemplate = (templateId: string) => {
-    const template = STARTER_TEMPLATES.find(t => t.id === templateId);
-    if (!template) return;
+  const applyStarterTemplate = (template: StarterTemplate) => {
     const match = availableApiPlugins.find(p => p.server.id === template.primary_plugin_slug);
     const steps = cloneTemplateSteps(template, match?.config.id ?? null);
-    setName(template.title_fr);
+    setName(template.title);
     setSteps(steps);
     setTriggerType('Manual');
     setWizardMode('advanced');
@@ -1046,7 +1044,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const applyQuickStart = (entry: UnifiedQuickStart) => {
     switch (entry.payload.kind) {
       case 'starter':
-        applyStarterTemplate(entry.payload.template.id);
+        applyStarterTemplate(entry.payload.template);
         break;
       case 'project-suggestion':
         applySuggestion(entry.payload.suggestion);
@@ -1844,7 +1842,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           <div className="mt-6">
             <WorkflowQuickStartPicker
               entries={buildQuickStartCatalogue({
-                starters: STARTER_TEMPLATES,
+                starters: buildStarterTemplates(t),
                 suggestions,
                 presets: buildV07Presets(t),
                 ctx: {

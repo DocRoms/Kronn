@@ -29,10 +29,8 @@ function makeStep(name: string): WorkflowStep {
 function makeStarter(overrides: Partial<StarterTemplate> = {}): StarterTemplate {
   return {
     id: 'starter-id',
-    title_fr: 'Démo Chartbeat',
-    title_en: 'Chartbeat demo',
-    description_fr: 'Récupère le top 5 et résume.',
-    description_en: 'Pulls top 5 and summarises.',
+    title: 'Démo Chartbeat',
+    description: 'Récupère le top 5 et résume.',
     primary_plugin_slug: 'mcp-chartbeat',
     steps: [makeStep('fetch'), makeStep('summarize'), makeStep('notify')],
     ...overrides,
@@ -257,7 +255,7 @@ describe('buildQuickStartCatalogue', () => {
 describe('filterQuickStart', () => {
   function fixture(): UnifiedQuickStart[] {
     return buildQuickStartCatalogue({
-      starters: [makeStarter({ id: 's', title_fr: 'Chartbeat top 5' })],
+      starters: [makeStarter({ id: 's', title: 'Chartbeat top 5' })],
       suggestions: [makeSuggestion({ id: 'g', title: 'Triage des issues' })],
       presets: [makePreset({ id: 'auto-dev' })],
       ctx: emptyCtx,

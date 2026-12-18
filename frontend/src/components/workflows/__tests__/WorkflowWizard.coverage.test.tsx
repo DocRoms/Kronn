@@ -359,8 +359,8 @@ describe('WorkflowWizard — QuickStart apply paths', () => {
     await screen.findByText(/wiz\.quickstart\.toggle/);
     // The picker is collapsed by default — expand it via the toggle chip.
     fireEvent.click(screen.getByText(/wiz\.quickstart\.toggle/).closest('button')!);
-    // The starter row title is the template's title_fr.
-    const starter = await screen.findByText('Chartbeat top 5 → Résumé IA → Slack');
+    // KT-2328 — the starter row is written in the interface language, never in French.
+    const starter = await screen.findByText('wiz.starter.chartbeatTop5.title');
     const row = starter.closest('.wf-quickstart-row')!;
     fireEvent.click(row.querySelector('.wf-quickstart-apply-btn')!);
     // Applying jumps to the advanced Steps page.
