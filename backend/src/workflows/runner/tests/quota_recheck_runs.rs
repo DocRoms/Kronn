@@ -2,7 +2,9 @@
 //! announced reset: a bounded re-check of its provider resumes it as soon as
 //! the quota is back, and its refused step can be moved to another agent.
 
-use super::quota_wait_runs::{fixture, restarted, run_until_paused, session_limit, stored};
+use super::quota_wait_runs::{
+    fixture, restarted, run_until_paused, session_limit, stored, Fixture,
+};
 use super::*;
 use crate::models::{AgentType, QuotaParkReason, StepAgentOverride};
 use crate::workflows::quota_wait::{QuotaProbe, QuotaRechecker};
@@ -13,6 +15,7 @@ use std::sync::{Arc, Mutex};
 struct StubProbe {
     verdict: Option<bool>,
     asked: Mutex<Vec<AgentType>>,
+    models: Mutex<Vec<Option<String>>>,
     unconfined: Mutex<Vec<bool>>,
 }
 
@@ -21,12 +24,17 @@ impl StubProbe {
         Arc::new(Self {
             verdict,
             asked: Mutex::new(Vec::new()),
+            models: Mutex::new(Vec::new()),
             unconfined: Mutex::new(Vec::new()),
         })
     }
 
     fn asked(&self) -> Vec<AgentType> {
         self.asked.lock().unwrap().clone()
+    }
+
+    fn models(&self) -> Vec<Option<String>> {
+        self.models.lock().unwrap().clone()
     }
 }
 
@@ -38,11 +46,12 @@ impl QuotaProbe for StubProbe {
         _project_path: &str,
         _tokens: &crate::models::TokensConfig,
         full_access: bool,
-        _model: Option<&str>,
+        model: Option<&str>,
         _registered: crate::agents::runner::RegisteredProjects,
     ) -> Option<bool> {
         self.unconfined.lock().unwrap().push(full_access);
         self.asked.lock().unwrap().push(agent.clone());
+        self.models.lock().unwrap().push(model.map(str::to_string));
         self.verdict
     }
 }
@@ -300,7 +309,7 @@ fn the_refused_step_can_be_moved_to_another_agent_and_the_recheck_asks_that_agen
                 .unwrap();
             assert_eq!(leaf.step.name, "analyse");
             assert_eq!(leaf.step.agent, AgentType::Codex);
-            // The workflow as saved is untouched: the choice belongs to the run.
+            // The run's revision is untouched: the choice belongs to the run.
             assert_eq!(leaf.workflow.steps[1].agent, AgentType::ClaudeCode);
 
             let probe = StubProbe::new(Some(false));
@@ -318,6 +327,128 @@ fn the_refused_step_can_be_moved_to_another_agent_and_the_recheck_asks_that_agen
             assert!(context
                 .get(crate::workflows::step_agents::TRIGGER_CONTEXT_KEY)
                 .is_none());
+        },
+    );
+}
+
+/// KT-2517 — the owner saves `analyse` on another agent while its run waits.
+async fn save_analyse_on(fx: &Fixture, agent: AgentType, model: Option<&str>) {
+    let mut saved = fx.workflow.clone();
+    saved.steps[1].agent = agent;
+    saved.steps[1].agent_settings = model.map(|model| crate::models::AgentSettings {
+        model: Some(model.into()),
+        ..Default::default()
+    });
+    assert!(fx
+        .state
+        .db
+        .with_conn(move |conn| crate::db::workflows::update_workflow(conn, &saved))
+        .await
+        .unwrap());
+}
+
+/// KT-2517 — the run executes its pinned revision, so its wait is re-checked on
+/// that revision's agent and model, whatever the step was saved on since.
+#[test]
+fn a_recheck_asks_the_agent_of_the_revision_the_run_executes_not_the_saved_one() {
+    alone(
+        "a_recheck_asks_the_agent_of_the_revision_the_run_executes_not_the_saved_one",
+        || async {
+            let fx = fixture("recheck-pinned", &session_limit(), 1, THREE_DAYS).await;
+            let paused = run_until_paused(&fx, "run-recheck-pinned").await;
+            let t0 = wake_of(&paused) - Duration::hours(3);
+            save_analyse_on(&fx, AgentType::Codex, Some("saved-model")).await;
+            let state = restarted(&fx.state);
+
+            let probe = StubProbe::new(Some(false));
+            let rechecker = QuotaRechecker::new(probe.clone(), Duration::minutes(20));
+            rechecker.recheck_due(&state, t0).await;
+            let resumed = rechecker
+                .recheck_due(&state, t0 + Duration::minutes(21))
+                .await;
+
+            assert_eq!(probe.asked(), vec![AgentType::ClaudeCode]);
+            assert_eq!(probe.models(), vec![None]);
+            assert!(resumed.is_empty(), "the pinned agent still refuses");
+            let still = stored(&state, "run-recheck-pinned").await;
+            assert_eq!(still.status, RunStatus::WaitingQuota);
+            assert_eq!(fx.prompt_markers(), vec!["prepare", "analyse"]);
+        },
+    );
+}
+
+/// KT-2517 — the agent the saved workflow names is a real switch for a run
+/// still pinned on another one: the choice is stored and re-checked.
+#[test]
+fn switching_to_the_agent_the_saved_workflow_names_moves_the_pinned_step() {
+    alone(
+        "switching_to_the_agent_the_saved_workflow_names_moves_the_pinned_step",
+        || async {
+            let fx = fixture("recheck-pinned-switch", &session_limit(), 1, THREE_DAYS).await;
+            let paused = run_until_paused(&fx, "run-recheck-pinned-switch").await;
+            let t0 = wake_of(&paused) - Duration::hours(3);
+            save_analyse_on(&fx, AgentType::LiteLlm, Some("m-1")).await;
+            let state = restarted(&fx.state);
+            // A declared LiteLLM proxy needs no local binary: launchable anywhere.
+            state.config.write().await.agents.lite_llm.base_url = Some("http://127.0.0.1:9".into());
+
+            let choice = StepAgentOverride {
+                agent: AgentType::LiteLlm,
+                model: Some("m-1".into()),
+                reasoning_effort: None,
+            };
+            let switched = crate::api::workflows::switch_quota_agent_inner(
+                &state,
+                paused.id.clone(),
+                choice.clone(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(switched.step_name, "analyse");
+            let run = stored(&state, "run-recheck-pinned-switch").await;
+            let stored_choice = crate::workflows::step_agents::from_run(&run)
+                .and_then(|choices| choices.get("analyse").cloned());
+            assert_eq!(stored_choice, Some(choice));
+
+            let probe = StubProbe::new(Some(false));
+            let rechecker = QuotaRechecker::new(probe.clone(), Duration::minutes(20));
+            rechecker.recheck_due(&state, t0).await;
+            rechecker
+                .recheck_due(&state, t0 + Duration::minutes(21))
+                .await;
+            assert_eq!(probe.asked(), vec![AgentType::LiteLlm]);
+            assert_eq!(probe.models(), vec![Some("m-1".to_string())]);
+        },
+    );
+}
+
+/// A run started before pinning has no revision of its own: it runs, and is
+/// re-checked on, the workflow as saved.
+#[test]
+fn a_run_without_a_pin_is_rechecked_on_the_saved_workflow() {
+    alone(
+        "a_run_without_a_pin_is_rechecked_on_the_saved_workflow",
+        || async {
+            let fx = fixture("recheck-unpinned", &session_limit(), 1, THREE_DAYS).await;
+            let paused = run_until_paused(&fx, "run-recheck-unpinned").await;
+            let t0 = wake_of(&paused) - Duration::hours(3);
+            let purged = fx
+                .state
+                .db
+                .with_conn(|conn| crate::db::workflow_run_pins::purge(conn, "run-recheck-unpinned"))
+                .await
+                .unwrap();
+            assert!(purged > 0, "the run had a pin");
+            save_analyse_on(&fx, AgentType::Codex, None).await;
+            let state = restarted(&fx.state);
+
+            let probe = StubProbe::new(Some(false));
+            let rechecker = QuotaRechecker::new(probe.clone(), Duration::minutes(20));
+            rechecker.recheck_due(&state, t0).await;
+            rechecker
+                .recheck_due(&state, t0 + Duration::minutes(21))
+                .await;
+            assert_eq!(probe.asked(), vec![AgentType::Codex]);
         },
     );
 }

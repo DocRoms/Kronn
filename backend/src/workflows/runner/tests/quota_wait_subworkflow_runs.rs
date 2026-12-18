@@ -305,6 +305,41 @@ fn a_refusal_two_sub_workflows_deep_waits_the_whole_chain_and_resumes_only_the_l
     });
 }
 
+/// KT-2517 — a mirrored wait is held by the child's pinned step, not by the
+/// child workflow as saved since.
+#[test]
+fn the_waiting_leaf_of_a_child_is_its_pinned_step_not_the_saved_one() {
+    on_big_stack(async {
+        let tree = tree("single-quota-pinned", &session_limit(), 1, 1).await;
+        let child_id = tree.child_workflow_id.clone();
+        tree.state
+            .db
+            .with_conn(move |conn| {
+                let mut saved = crate::db::workflows::get_workflow(conn, &child_id)?
+                    .expect("the child workflow");
+                saved.steps[1].agent = crate::models::AgentType::Codex;
+                crate::db::workflows::update_workflow(conn, &saved)
+            })
+            .await
+            .unwrap();
+
+        let root = stored(&tree.state, &tree.root_id).await;
+        let leaf = tree
+            .state
+            .db
+            .with_conn(move |conn| crate::workflows::quota_wait::waiting_leaf(conn, root))
+            .await
+            .unwrap();
+        assert_eq!(leaf.run.id, tree.leaf().await.id);
+        assert_eq!(leaf.step.name, "review");
+        assert_eq!(leaf.step.agent, crate::models::AgentType::ClaudeCode);
+        assert_eq!(
+            leaf.workflow.steps[1].agent,
+            crate::models::AgentType::ClaudeCode
+        );
+    });
+}
+
 #[test]
 fn a_refusal_without_a_reset_parks_the_chain_until_a_manual_resume() {
     on_big_stack(async {
