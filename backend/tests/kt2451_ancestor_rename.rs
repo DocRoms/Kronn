@@ -10,7 +10,7 @@ use kronn::agents::read_only_repos::{codex_room_launch_hiding, VerifiedCheckout}
 use kronn::agents::runner::{codex_registered_hiding, RegisteredProjects};
 use kronn::core::vault_guard::{
     codex_bubblewrap_args, codex_seatbelt_profile, nested_protected_refusal_in,
-    registered_hidden_for, with_codex_room, CodexMode, LaunchRoots, LaunchSandbox,
+    registered_hidden_for, with_codex_room, CodexMode, LaunchRoots, LaunchSandbox, Nested as Shown,
 };
 use kronn::models::AgentType;
 
@@ -83,15 +83,20 @@ fn alone(work: &Path, opened: &[PathBuf], registered: &[PathBuf]) -> LaunchRoots
 
 /// Both sandboxes' refusal of `roots`, or what they built.
 fn refusals(roots: &LaunchRoots) -> [Result<(), String>; 2] {
-    let mode = CodexMode::WorkspaceWrite;
+    refusals_in(CodexMode::WorkspaceWrite, roots, &[])
+}
+
+/// [`refusals`] in `mode`, `kept` hidden from the launch.
+fn refusals_in(mode: CodexMode, roots: &LaunchRoots, kept: &[PathBuf]) -> [Result<(), String>; 2] {
     [
-        codex_seatbelt_profile(mode, roots, &[]).map(|_| ()),
-        codex_bubblewrap_args(mode, roots, &[]).map(|_| ()),
+        codex_seatbelt_profile(mode, roots, kept).map(|_| ()),
+        codex_bubblewrap_args(mode, roots, kept).map(|_| ()),
     ]
 }
 
 struct Nested {
     name: &'static str,
+    mode: CodexMode,
     roots: LaunchRoots,
     /// The path the refusal names, or `None` for a project the launch was not
     /// given, whose path never appears.
@@ -107,6 +112,7 @@ fn nested_launches() -> Vec<Nested> {
         let own = repo(&base, "own");
         let read = repo(&own.join("vendor"), "ro");
         all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
             name: "a project read two folders inside the own repository",
             roots: alone(&own, std::slice::from_ref(&read), &[]),
             named: Some(read.clone()),
@@ -120,6 +126,7 @@ fn nested_launches() -> Vec<Nested> {
         let shared = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
         let closed = repo(&shared.path().join("team"), "closed");
         all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
             name: "a registered project under /tmp/<dir>/team",
             roots: room(&own, &[], &[], std::slice::from_ref(&closed)),
             named: None,
@@ -135,6 +142,7 @@ fn nested_launches() -> Vec<Nested> {
         let shared = tempfile::tempdir().unwrap();
         let read = repo(shared.path(), "read");
         all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
             name: "a project read under $TMPDIR",
             roots: room(&own, &[], &[&read], &[]),
             named: Some(read.clone()),
@@ -146,6 +154,7 @@ fn nested_launches() -> Vec<Nested> {
         let shared = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
         let own = repo(shared.path(), "own");
         all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
             name: "the own repository under /tmp",
             roots: room(&own, &[], &[], &[]),
             named: Some(own.clone()),
@@ -159,6 +168,7 @@ fn nested_launches() -> Vec<Nested> {
         let code = repo(&base, "code");
         let read = repo(&code.join("vendor"), "ro");
         all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
             name: "a project read two folders inside one opened for editing",
             roots: room(&own, &[&code], &[&read], &[]),
             named: Some(read.clone()),
@@ -182,6 +192,7 @@ fn nested_launches() -> Vec<Nested> {
         let mut roots = room(&own, &[], &[], std::slice::from_ref(&link));
         roots.temp.push(shared);
         all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
             name: if deep {
                 "a registered project spelled by a link two folders inside a temp root"
             } else {
@@ -206,10 +217,170 @@ fn nested_launches() -> Vec<Nested> {
         let mut roots = room(&lane, &[], &[], &[]);
         roots.temp.push(shared);
         all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
             name: "the Git directory a lane shares, two folders inside a temp root",
             roots,
             named: Some(main.clone()),
             hidden: main.join(".git"),
+            _keep: vec![temp],
+        });
+    }
+    {
+        // A launch outside a room has no sealed `.git`: the own one is checked.
+        let (temp, base) = outside();
+        let shared = base.join("shared");
+        let own = repo(&shared.join("a"), "own");
+        let mut roots = alone(&own, &[], &[]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
+            name: "the own repository two folders inside a temp root, outside a room",
+            roots,
+            named: Some(own.clone()),
+            hidden: own.join(".git"),
+            _keep: vec![temp],
+        });
+    }
+    {
+        // Not a writable root, a lane's main checkout can be renamed.
+        let (temp, base) = outside();
+        let shared = base.join("shared");
+        let main = repo(&shared, "main");
+        let lane = base.join("lane");
+        git(
+            &main,
+            &["worktree", "add", "-q", &lane.display().to_string()],
+        );
+        let mut roots = alone(&lane.canonicalize().unwrap(), &[], &[]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
+            name: "the Git directory a lane shares, its main checkout right inside a temp root",
+            roots,
+            named: Some(main.clone()),
+            hidden: main.join(".git"),
+            _keep: vec![temp],
+        });
+    }
+    {
+        // Read-only mode writes no work directory, but its lane's Git directory
+        // under a temp root stays writable through it.
+        let (temp, base) = outside();
+        let shared = base.join("shared");
+        let main = repo(&shared, "main");
+        let lane = base.join("lane");
+        git(
+            &main,
+            &["worktree", "add", "-q", &lane.display().to_string()],
+        );
+        let mut roots = alone(&lane.canonicalize().unwrap(), &[], &[]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode: CodexMode::ReadOnly,
+            name: "the Git directory a read-only lane shares under a temp root",
+            roots,
+            named: Some(main.clone()),
+            hidden: main.join(".git"),
+            _keep: vec![temp],
+        });
+    }
+    {
+        // `git` in a folder of a repository obeys the repository's `.git`.
+        let (temp, base) = outside();
+        let shared = base.join("shared");
+        let outer = repo(&shared, "outer");
+        let work = outer.join("sub");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut roots = alone(&work, &[], &[]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
+            name: "the repository enclosing the work folder, inside a temp root",
+            roots,
+            named: Some(outer.clone()),
+            hidden: outer.join(".git"),
+            _keep: vec![temp],
+        });
+    }
+    {
+        // Spelled through a link outside every root, whose target is two folders in.
+        let (temp, base) = outside();
+        let own = repo(&base, "own");
+        let shared = base.join("shared");
+        let closed = repo(&shared.join("x/a"), "closed");
+        let link = base.join("link");
+        std::os::unix::fs::symlink(shared.join("x"), &link).unwrap();
+        let mut roots = alone(&own, &[], &[link.join("a/closed")]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
+            name: "a registered project spelled through an outside link into a temp root",
+            roots,
+            named: None,
+            hidden: closed,
+            _keep: vec![temp],
+        });
+    }
+    {
+        // A link right inside a temp root, met through a link to that root.
+        let (temp, base) = outside();
+        let own = repo(&base, "own");
+        let closed = repo(&base, "closed");
+        let shared = base.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::os::unix::fs::symlink(&closed, shared.join("reg")).unwrap();
+        let alias = base.join("alias");
+        std::os::unix::fs::symlink(&shared, &alias).unwrap();
+        let mut roots = alone(&own, &[], &[alias.join("reg")]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
+            name: "a registered link right inside a temp root, reached through a linked parent",
+            roots,
+            named: None,
+            hidden: closed,
+            _keep: vec![temp],
+        });
+    }
+    {
+        // Two links: an outside one to a temp root, then one inside it.
+        let (temp, base) = outside();
+        let own = repo(&base, "own");
+        let elsewhere = base.join("elsewhere");
+        let closed = repo(&elsewhere, "closed");
+        let shared = base.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, shared.join("sub")).unwrap();
+        let alias = base.join("alias");
+        std::os::unix::fs::symlink(&shared, &alias).unwrap();
+        let mut roots = alone(&own, &[], &[alias.join("sub/closed")]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
+            name: "a registered project behind a chain of two links, one inside a temp root",
+            roots,
+            named: None,
+            hidden: closed,
+            _keep: vec![temp],
+        });
+    }
+    {
+        // Read under one spelling, registered under another: still the project read.
+        let (temp, base) = outside();
+        let own = repo(&base, "own");
+        let shared = base.join("shared");
+        let read = repo(&shared.join("team"), "read");
+        let alias = base.join("alias");
+        std::os::unix::fs::symlink(&shared, &alias).unwrap();
+        let registered = alias.join("team/read");
+        let mut roots = alone(&own, std::slice::from_ref(&read), &[registered]);
+        roots.temp.push(shared);
+        all.push(Nested {
+            mode: CodexMode::WorkspaceWrite,
+            name: "a project read and registered under another spelling",
+            roots,
+            named: Some(read.clone()),
+            hidden: read,
             _keep: vec![temp],
         });
     }
@@ -222,7 +393,7 @@ fn nested_launches() -> Vec<Nested> {
 fn a_protected_path_two_folders_inside_a_writable_root_refuses_the_launch() {
     let mut failures = Vec::new();
     for case in nested_launches() {
-        for refused in refusals(&case.roots) {
+        for refused in refusals_in(case.mode, &case.roots, &[]) {
             let Err(error) = refused else {
                 failures.push(format!("{}: launched", case.name));
                 continue;
@@ -244,22 +415,33 @@ fn a_protected_path_two_folders_inside_a_writable_root_refuses_the_launch() {
 
 #[test]
 fn the_nested_refusal_is_actionable_in_every_language() {
-    let (path, root) = (Path::new("/tmp/team/own"), Path::new("/tmp"));
-    for (language, full) in [
-        ("en", "Full access"),
-        ("fr", "Accès complet"),
-        ("es", "Acceso total"),
-        ("zh", "完全访问"),
+    // A root given with a trailing slash is named without it.
+    let (path, root) = (Path::new("/tmp/team/own"), Path::new("/tmp/"));
+    for (language, full, kept) in [
+        ("en", "Full access", "Kronn keeps"),
+        ("fr", "Accès complet", "Kronn garde"),
+        ("es", "Acceso total", "Kronn mantiene"),
+        ("zh", "完全访问", "Kronn 对所有代理隐藏"),
     ] {
-        let named = nested_protected_refusal_in(Some(path), root, language);
+        let named = nested_protected_refusal_in(Shown::Given(path), root, language);
         assert!(named.matches("/tmp/team/own").count() == 2, "{named}");
         assert!(named.contains(full), "{named}");
-        let neutral = nested_protected_refusal_in(None, root, language);
+        let neutral = nested_protected_refusal_in(Shown::NotGiven, root, language);
         assert!(
             neutral.contains("/tmp") && !neutral.contains("team"),
             "{neutral}"
         );
         assert!(neutral.contains(full), "{neutral}");
+        // Kronn's data is never called a project it did not give.
+        let data = nested_protected_refusal_in(Shown::Kept(path), root, language);
+        assert!(data.matches("/tmp/team/own").count() == 2, "{data}");
+        assert!(data.contains(kept) && data.contains(full), "{data}");
+        assert_ne!(data, named);
+        for text in [&named, &neutral, &data] {
+            for slashed in ["/tmp/ ", "/tmp/»", "/tmp/」"] {
+                assert!(!text.contains(slashed), "{text}");
+            }
+        }
     }
 }
 
@@ -563,4 +745,198 @@ fn a_missing_project_under_a_linked_temp_root_still_refuses_the_bwrap_launch() {
         refused.as_ref().is_err_and(|error| error.contains("gone")),
         "{refused:?}"
     );
+}
+
+/// A repository opened for writing right inside a temp root, in a room (its own
+/// and a project it edits) and outside one: each is a writable root itself.
+fn right_inside_a_temp_root() -> (Vec<(LaunchRoots, Vec<PathBuf>)>, tempfile::TempDir) {
+    let (temp, base) = outside();
+    let shared = base.join("shared");
+    let own = repo(&shared, "own");
+    let code = repo(&shared, "code");
+    let mut in_room = room(&own, &[&code], &[], &[]);
+    in_room.temp.push(shared.clone());
+    let mut alone_roots = alone(&own, &[], &[]);
+    alone_roots.temp.push(shared);
+    (
+        vec![(in_room, vec![own.clone(), code]), (alone_roots, vec![own])],
+        temp,
+    )
+}
+
+// A writable root is not renamed (a mount point under `bwrap`, its unlink denied
+// under Seatbelt): the `.git` right inside one keeps its rule, so the launch starts.
+#[test]
+fn a_repository_opened_right_inside_a_temp_root_still_launches() {
+    let (launches, _keep) = right_inside_a_temp_root();
+    for (roots, _) in &launches {
+        assert_eq!(refusals(roots), [Ok(()), Ok(())]);
+    }
+}
+
+// The real sandbox: that repository is neither moved nor its `.git` written; its
+// files are.
+#[test]
+#[serial_test::serial]
+fn a_shell_never_moves_a_repository_opened_right_inside_a_temp_root() {
+    let (launches, _keep) = right_inside_a_temp_root();
+    for (roots, repos) in &launches {
+        let mut script = String::new();
+        for (at, repo) in repos.iter().enumerate() {
+            script.push_str(&format!(
+                "echo x >> {r}/f && echo WROTE-{at}; mv {r} {r}.moved 2>/dev/null && echo MOVED-{at}; \
+                 echo x >> {r}/.git/config 2>/dev/null && echo GIT-{at}; ",
+                r = quoted(repo)
+            ));
+        }
+        script.push_str("true");
+        let Some(out) = sandboxed(roots, &script) else {
+            return;
+        };
+        for at in 0..repos.len() {
+            assert!(out.contains(&format!("WROTE-{at}")), "{out}");
+            assert!(!out.contains(&format!("MOVED-{at}")), "{out}");
+            assert!(!out.contains(&format!("GIT-{at}")), "{out}");
+        }
+        assert!(repos.iter().all(|repo| repo.join(".git").is_dir()), "{out}");
+    }
+}
+
+/// Kronn's data two folders inside a temp root, and one reached by a link right
+/// inside it; a launch outside a room in its own repository.
+struct KeptData {
+    roots: LaunchRoots,
+    nested: PathBuf,
+    linked: PathBuf,
+    _keep: tempfile::TempDir,
+}
+
+fn kept_data() -> KeptData {
+    let (temp, base) = outside();
+    let own = repo(&base, "own");
+    let shared = base.join("shared");
+    let nested = shared.join("x/data");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("secret"), "kept\n").unwrap();
+    let real = base.join("data");
+    std::fs::create_dir_all(&real).unwrap();
+    let linked = shared.join("data-link");
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+    let mut roots = alone(&own, &[], &[]);
+    roots.temp.push(shared);
+    KeptData {
+        roots,
+        nested,
+        linked,
+        _keep: temp,
+    }
+}
+
+// What Kronn hides keeps its folders where it is: Seatbelt denies their rename
+// (ancestor rules), `bwrap` cannot, so it refuses. A link right inside a writable
+// root could be replaced under both. The refusal never calls it a project.
+#[test]
+fn a_hidden_path_a_rename_could_move_refuses_where_no_rule_holds_its_folders() {
+    let data = kept_data();
+    let mode = CodexMode::WorkspaceWrite;
+    for (kept, seatbelt_holds) in [(&data.nested, true), (&data.linked, false)] {
+        let [seatbelt, bwrap] = refusals_in(mode, &data.roots, std::slice::from_ref(kept));
+        assert_eq!(seatbelt.is_ok(), seatbelt_holds, "{seatbelt:?}");
+        for refused in [Some(bwrap), (!seatbelt_holds).then_some(seatbelt)]
+            .into_iter()
+            .flatten()
+        {
+            let error = refused.unwrap_err();
+            assert!(error.contains(&kept.display().to_string()), "{error}");
+            assert!(!error.contains("project"), "{error}");
+        }
+    }
+}
+
+// The real Seatbelt: no folder above the hidden data is renamed, so it is
+// neither moved out of its rule nor read.
+#[cfg(target_os = "macos")] // Seatbelt only: `bwrap` refuses this launch (test above)
+#[test]
+#[serial_test::serial]
+fn a_shell_never_moves_hidden_data_out_of_its_rule() {
+    let data = kept_data();
+    let mechanism = kronn::core::task_worker_sandbox::Mechanism::Seatbelt;
+    if let Err(reason) = mechanism.check_usable() {
+        return kronn::core::cmd::skip_without_real_sandbox(&format!(
+            "no sandbox can be applied here ({reason})"
+        ));
+    }
+    let profile = codex_seatbelt_profile(
+        CodexMode::WorkspaceWrite,
+        &data.roots,
+        std::slice::from_ref(&data.nested),
+    )
+    .unwrap();
+    let x = data.nested.parent().unwrap();
+    let moved = x.with_file_name("y");
+    let script = format!(
+        "mv {x} {m} 2>/dev/null && echo MOVED; cat {m}/data/secret {x}/data/secret 2>/dev/null; true",
+        x = quoted(x),
+        m = quoted(&moved)
+    );
+    let output = kronn::core::cmd::sync_tool_cmd(mechanism.launcher())
+        .args(["-p", &profile, "/bin/sh", "-c", &script])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(!out.contains("MOVED") && !out.contains("kept"), "{out}");
+    assert!(data.nested.join("secret").exists());
+}
+
+// The refusal names the deepest writable root holding what could move, as it
+// resolves and without a trailing slash (`$TMPDIR` inside `/private/var/folders`).
+#[test]
+fn the_refusal_names_the_deepest_writable_root() {
+    let (_temp, base) = outside();
+    let own = repo(&base, "own");
+    let shared = base.join("shared");
+    let deep = shared.join("a/b");
+    let read = repo(&deep.join("team"), "read");
+    let mut roots = room(&own, &[], &[&read], &[]);
+    roots.temp = vec![
+        shared.clone(),
+        shared.join("a"),
+        PathBuf::from(format!("{}/", deep.display())),
+    ];
+    for refused in refusals(&roots) {
+        let error = refused.unwrap_err();
+        assert!(
+            error.contains(&format!("« {} »", deep.display())),
+            "{error}"
+        );
+    }
+}
+
+// A folder whose parent belongs to another user, who keeps it closed to this
+// one (`/private/var/folders/xx` above the user's `$TMPDIR` on macOS), is renamed
+// by nothing the launch runs: a path below it launches.
+#[test]
+fn a_folder_of_another_user_closed_to_this_one_is_never_renamed() {
+    use std::os::unix::fs::MetadataExt;
+    let (_temp, base) = outside();
+    let own = repo(&base, "own");
+    let mine = std::fs::metadata(&own).unwrap().uid();
+    if std::fs::metadata("/usr").map_or(true, |usr| usr.uid() == mine) {
+        return eprintln!("`/usr` is this user's: nothing to prove here");
+    }
+    let Some(closed) = std::fs::read_dir("/usr/share")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()))
+    else {
+        return eprintln!("no folder in /usr/share");
+    };
+    let mut roots = alone(&own, &[], &[]);
+    roots.write_closed = vec![closed.clone()];
+    roots.temp = vec![PathBuf::from("/usr")];
+    for built in refusals(&roots) {
+        assert!(built.is_ok(), "{}: {built:?}", closed.display());
+    }
 }
