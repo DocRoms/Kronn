@@ -23,9 +23,9 @@ vi.mock('../../lib/api', async importOriginal => {
 
 import { MessageBubble } from '../MessageBubble';
 
-const card = (kind: MessageKind) => ({
-  id: 'kronn-publish:disc-test:fp', role: 'User', channel: 'main',
-  content: '**Ready to publish: one request per repository**\n\n```kronn-publish\n{"version":1,"discussion_id":"disc-test"}\n```',
+const card = (kind: MessageKind, id = 'kronn-publish:disc-test:fp') => ({
+  id, role: 'User', channel: 'main',
+  content: '**Ready to publish: one PR per repository**\n\n```kronn-publish\n{"version":1,"discussion_id":"disc-test"}\n```',
   agent_type: null, timestamp: new Date().toISOString(), tokens_used: 0, auth_mode: null,
   model_tier: null, author_pseudo: 'Orchestrateur', author_avatar_email: null, kind,
 } as DiscussionMessage);
@@ -52,5 +52,20 @@ describe('the publication card in the thread (KT-2353)', () => {
   it('stays code on a look-alike that is not an orchestration message', () => {
     render(<I18nProvider><MessageBubble {...props} msg={card('standard')} /></I18nProvider>);
     expect(screen.queryByTestId('publish-card')).toBeNull();
+  });
+});
+
+describe('the id pill of a message Kronn composed the id of (KT-2353)', () => {
+  it('shows the head of the card\'s fingerprint, not the « kronn-pu » every card starts with', () => {
+    const id = 'kronn-publish:7c9e6679-7425-40de-944b-e07fc1f90ae7:3f2a9b0c41d7e8a5';
+    render(<I18nProvider><MessageBubble {...props} msg={card('orchestration', id)} /></I18nProvider>);
+    expect(screen.getByText('#3f2a9b0c').closest('button')).toHaveClass('disc-message-id-pill');
+    expect(screen.queryByText('#kronn-pu')).toBeNull();
+  });
+
+  it('keeps the head of a plain message id', () => {
+    const msg = { ...card('standard', '5d1e2f3a-0b4c-4d6e-8f70-9a1b2c3d4e5f'), content: 'Hello' };
+    render(<I18nProvider><MessageBubble {...props} msg={msg} /></I18nProvider>);
+    expect(screen.getByText('#5d1e2f3a')).toBeInTheDocument();
   });
 });

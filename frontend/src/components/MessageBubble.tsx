@@ -3,6 +3,7 @@ import { stripAcpToolMarkers } from '../lib/acpToolMarkers';
 import { shortcutLabel } from '../lib/platformKeys';
 import { PAGE_PATHS, projectPath, settingsSectionPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
+import { messageShortLabel } from '../lib/discussionUiUtils';
 import { queueMarkdownUpgrade } from '../lib/markdownUpgradeQueue';
 import {
   createContext,
@@ -228,11 +229,6 @@ function remarkAgentMentions() {
 // reaches the agent. The UI parses the marker out and renders the
 // seed inside a collapsed `<details>`-style toggle so the user isn't
 // forced to scroll past hundreds of lines of QP JSON + catalog.
-/** Same short-id label used by discussion and workflow header pills. */
-function messageShortLabel(id: string): string {
-  return `#${id.replace(/^scope-grant:/, '').slice(0, 8)}`;
-}
-
 // 0.8.5 — collapsed disclosure for Kronn-internal seed payloads.
 // Mirrors `<details>` semantics with kronn-styled controls. Hidden
 // by default; opens on click. Pre-renders the seed inside a `<pre>`

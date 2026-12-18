@@ -25,3 +25,11 @@ export function unseenBasis(
   }
   return discussion.message_count ?? 0;
 }
+
+/** A composed id (`kronn-publish:<room>:<fingerprint>`) shows its last part
+ *  that tells messages apart, not the kind every such id starts with. */
+export function messageShortLabel(id: string): string {
+  const parts = id.split(':');
+  const own = parts.slice(1).reverse().find(part => part.length >= 8) ?? parts[parts.length - 1];
+  return `#${own.slice(0, 8)}`;
+}

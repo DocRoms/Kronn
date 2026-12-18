@@ -32,7 +32,9 @@
 }
 
 .publish-card__repository[data-blocked] {
-  opacity: 0.7;
+  /* Its unticked box and dashed edge say it is out: never faded, the
+     sentence that says why is read in full contrast. */
+  border-style: dashed;
 }
 
 .publish-card__choice {
@@ -64,8 +66,10 @@
   overflow-wrap: anywhere;
 }
 
-.publish-card__plus { color: var(--kr-success); }
-.publish-card__minus { color: var(--kr-danger); }
+/* The diff counts, in the diff text colours: they hold 4.5:1 on a tinted row,
+   where the status green of a light theme does not. */
+.publish-card__plus { color: var(--kr-diff-added-text); }
+.publish-card__minus { color: var(--kr-diff-removed-text); }
 
 .publish-card__problem,
 .publish-card__error {
@@ -90,7 +94,8 @@
 }
 
 .publish-card__link {
-  color: var(--kr-accent);
+  /* The ink of the accent holds 4.5:1 on the row's tint in every theme. */
+  color: var(--kr-accent-ink);
   font-size: var(--kr-fs-xs);
   overflow-wrap: anywhere;
 }

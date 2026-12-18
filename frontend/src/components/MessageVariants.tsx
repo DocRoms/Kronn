@@ -4,6 +4,7 @@ import type { AgentType } from '../types/generated';
 import type { QueuedMessage } from '../hooks/useMessageQueue';
 import { AGENT_LABELS, agentColor, agentTextColor } from '../lib/constants';
 import { useT } from '../lib/I18nContext';
+import { messageShortLabel } from '../lib/discussionUiUtils';
 import { useLiveRun, type ReplyIds } from '../lib/agentRunProgress';
 import type { AgentIdentityModel, AgentIdentityRole } from './ui/agentIdentityKinds';
 import { ActivityAgentIdentity } from './ActivityAgentIdentity';
@@ -305,7 +306,7 @@ export function QueuedMessages({
           ))}
           {queued.replyToMessageId && (
             <span className="disc-queued-agent">
-              {t('disc.reply')} #{queued.replyToMessageId.slice(0, 8)}
+              {t('disc.reply')} {messageShortLabel(queued.replyToMessageId)}
             </span>
           )}
           <span className="disc-queued-text">{queued.content}</span>

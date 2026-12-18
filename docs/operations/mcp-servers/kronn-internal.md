@@ -1280,8 +1280,11 @@ summaries, and `workflow_run_get` truncates step outputs. `task_list`,
 ## Message references and local context
 
 Every discussion message exposes the same `#xxxxxxxx` header pill as discussions
-and workflows; clicking it copies the full stable message UUID.
-[src: file: frontend/src/components/MessageBubble.tsx:593-602#copyMessageId] [src: file: frontend/src/components/MessageBubble.tsx:229-240#messageShortLabel]
+and workflows; clicking it copies the full stable message UUID. A message whose
+id Kronn composes (`kronn-publish:<room>:<fingerprint>`, `scope-grant:<grant>`)
+shows the head of the id's last part long enough to tell it apart, never the
+kind every such id starts with; the pill still copies the full id.
+[src: file: frontend/src/components/MessageBubble.tsx:593-602#copyMessageId] [src: file: frontend/src/lib/discussionUiUtils.ts:31-35#messageShortLabel]
 `disc_get_message` accepts that UUID, the compact `MSG-xxxxxxxx` reference
 returned by the API, or the existing positive/negative `idx`. Pass `before`
 and/or `after` (0–10) to retrieve only the nearby messages needed for context:
