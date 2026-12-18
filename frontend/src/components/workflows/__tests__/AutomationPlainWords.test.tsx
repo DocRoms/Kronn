@@ -1,8 +1,8 @@
 // KT-2328 — the run view and a Page's trusted actions read in the UI language:
 // no raw field name, no internal button id, no English decimal point.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import type { LivePageActionTrustState, StepResult, WorkflowAgentAttempt, WorkflowRun, WorkflowStep } from '../../../types/generated';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { LivePageActionTrustState, StepResult, Workflow, WorkflowAgentAttempt, WorkflowRun, WorkflowStep } from '../../../types/generated';
 import type { UILocale } from '../../../lib/i18n';
 
 const ui = vi.hoisted(() => ({ locale: 'fr' as UILocale }));
@@ -24,7 +24,9 @@ vi.mock('../../../lib/I18nContext', async () => {
 });
 
 import { t as translate } from '../../../lib/i18n';
+import { workflows as workflowsApi } from '../../../lib/api';
 import { RunDetail } from '../RunDetail';
+import { WorkflowDetail } from '../WorkflowDetail';
 import { LivePageTrustedActions } from '../../LivePageTrustedActions';
 
 const result = (over: Partial<StepResult>): StepResult => ({
@@ -52,6 +54,8 @@ const ENGLISH_SECONDS = /\d\.\ds/;
 describe.each<UILocale>(['fr', 'zh'])('the run view in %s', locale => {
   beforeEach(() => { ui.locale = locale; });
   const seconds = (text: string) => (locale === 'fr' ? text.replace('.', ',') : text);
+  // A non-breaking space keeps « 1,2 » and « s » on one line in a crowded row.
+  const unbroken = (text: string) => seconds(text).replace(' ', '\u00a0');
 
   it('introduces the compensation steps in plain words', () => {
     render(<RunDetail run={run({
@@ -74,10 +78,10 @@ describe.each<UILocale>(['fr', 'zh'])('the run view in %s', locale => {
     const text = document.body.textContent ?? '';
     expect(text).not.toMatch(ENGLISH_SECONDS);
     // The step row, its detail line and the attempt chip.
-    expect(text).toContain(seconds('1.2 s'));
+    expect(text).toContain(unbroken('1.2 s'));
     expect(within(screen.getByTestId('wf-agent-provenance')).getByText(new RegExp(seconds('2.3 s')))).toBeInTheDocument();
     const label = translate(locale, 'wf.duration');
-    expect(text).toContain(locale === 'fr' ? `${label} : 1,2 s` : `${label}：`);
+    expect(text).toContain(locale === 'fr' ? `${label} : 1,2\u00a0s` : `${label}：`);
     expect(text).not.toContain(`${label}: `);
   });
 
@@ -86,7 +90,7 @@ describe.each<UILocale>(['fr', 'zh'])('the run view in %s', locale => {
     render(<RunDetail run={run({ status: 'Running', finished_at: null, step_results: [result({})] })} workflowSteps={steps} onDelete={() => {}} />);
     const text = document.body.textContent ?? '';
     expect(text).not.toMatch(ENGLISH_SECONDS);
-    expect(text).toContain(seconds('1.2 s'));
+    expect(text).toContain(unbroken('1.2 s'));
   });
 });
 
@@ -122,3 +126,44 @@ describe('the compensation labels of the dictionaries', () => {
     }
   });
 });
+
+// The labels of the steps that run after a failure use the wizard's word.
+const COMPENSATION_KEYS = [
+  'wiz.addRollbackStep', 'wiz.removeRollbackStep', 'wiz.undeclaredFailedOutsideRollback',
+  'exp.keepUrls.rollbackStep', 'wf.readinessChildren', 'wf.readinessRollback', 'wf.kindBadge.rollback',
+];
+
+describe('the labels of the compensation steps', () => {
+  it('say compensation, never rollback, in French and Spanish', () => {
+    for (const [locale, word] of [['fr', 'compensation'], ['es', 'compensaci']] as const) {
+      for (const key of COMPENSATION_KEYS) {
+        const label = translate(locale, key);
+        expect(label, `${locale} ${key}`).not.toMatch(/rollback/i);
+        expect(label.toLowerCase(), `${locale} ${key}`).toContain(word);
+      }
+    }
+  });
+});
+
+describe.each<[UILocale, string]>([['fr', '12 tokens — 1,2 s'], ['es', '12 tokens — 1,2 s'], ['zh', '12 token — 1.2 秒']])(
+  'the result of a step test in %s', (locale, expected) => {
+    beforeEach(() => { ui.locale = locale; });
+
+    it('writes its duration with the decimal separator of the UI language', async () => {
+      vi.mocked(workflowsApi.testStepStream).mockImplementation(async (_req, _start, onStepDone, onRunDone) => {
+        onStepDone(result({ step_name: 'analyze', tokens_used: 12, duration_ms: 1234 }));
+        onRunDone({ status: 'Success' });
+      });
+      const step = { name: 'analyze', step_type: { type: 'Agent' }, agent: 'ClaudeCode', prompt_template: 'do', mode: { type: 'Normal' },
+        output_format: { type: 'FreeText' }, mcp_config_ids: [], on_result: [], skill_ids: [], directive_ids: [], profile_ids: [] } as unknown as WorkflowStep;
+      const workflow = { id: `wf-test-${locale}`, name: 'Ticket Autopilot', project_id: null, trigger: { type: 'Manual' }, steps: [step], actions: [],
+        safety: { sandbox: false, max_files: null, max_lines: null, require_approval: false }, workspace_config: null, concurrency_limit: null,
+        enabled: true, created_at: '2026-04-26T12:00:00Z', updated_at: '2026-04-26T12:00:00Z' } as unknown as Workflow;
+      render(<WorkflowDetail workflow={workflow} runs={[]} liveRun={null} onTrigger={() => {}} onRefresh={() => {}} onEdit={() => {}}
+        onDeleteRun={() => {}} onDeleteAllRuns={() => {}} triggering={false} />);
+      fireEvent.click(screen.getByTitle(translate(locale, 'wiz.testStep')));
+      await act(async () => { fireEvent.click(screen.getByText(translate(locale, 'wiz.testRun'))); });
+      expect(screen.getByText(expected)).toBeInTheDocument();
+    });
+  },
+);

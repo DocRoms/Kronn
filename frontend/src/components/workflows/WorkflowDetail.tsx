@@ -60,7 +60,7 @@ import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
 import { isStrongDeclined } from '../../lib/strongConfirm';
 import { localizedRefusal } from '../../lib/userError';
 import { Notice } from '../ui/Notice';
-import { formatTenthsOfSecond } from '../../lib/secondsFormat';
+import { formatTenthsOfSecond, tenthsOfSecond } from '../../lib/secondsFormat';
 
 
 function ExecutionVariablesInspector({ runId }: { runId: string }) {
@@ -475,7 +475,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
    *  compact list instead of another level of cards). Bounds recursion. */
   nested?: boolean;
 }) {
-  const { tp } = useT();
+  const { tp, locale } = useT();
   // The workflow's access decides whether Claude Code or Codex runs confined.
   const { view: workflowAccess } = useAccessLevel({ scope: 'workflow', id: workflowId });
   const isBatch = step.step_type?.type === 'BatchQuickPrompt';
@@ -1252,7 +1252,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                 <span className={`wf-test-status wf-test-status-${testResult.status.toLowerCase()}`}>
                   {runStatusLabel(t, testResult.status)}
                 </span>
-                <span className="text-xs text-muted">{t('wf.detail.testTokens', testResult.tokens_used ?? 0, (testResult.duration_ms / 1000).toFixed(1))}</span>
+                <span className="text-xs text-muted">{t('wf.detail.testTokens', testResult.tokens_used ?? 0, tenthsOfSecond(testResult.duration_ms, locale))}</span>
               </div>
               <pre className="wf-test-output">{testResult.output}</pre>
             </div>
