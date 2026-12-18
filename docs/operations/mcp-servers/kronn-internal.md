@@ -500,12 +500,12 @@ close the task.
 Delivery refuses a commit whose `Signed-off-by`, `Co-Authored-By` or similar
 identity trailer names anyone but the repository's git identity; a CLI worker
 commits with `git commit -s` and never writes such a line by hand.
-`[src: file: backend/src/api/orchestration.rs:12708-12748#validate_delivery_identity_trailers]`
+`[src: file: backend/src/api/orchestration.rs:12766-12806#validate_delivery_identity_trailers]`
 It also refuses a rework that hands back unchanged the delivery its review sent
 back: the same HEAD with the same claims (a reworded summary is not a change; a
 test run again or new Definition of Done evidence is). A delivery reassigned
 unreviewed, or sent back by the integration, may be handed back as it was.
-`[src: file: backend/src/api/orchestration.rs:12586-12612#unchanged_delivery_refusal]`
+`[src: file: backend/src/api/orchestration.rs:12644-12670#unchanged_delivery_refusal]`
 The principal is either a CLI session joined to the room or the room's own
 native agent during its turn. For the latter Kronn injects
 `KRONN_ROOM_AGENT_CONTEXT` (room, provider, running dispatch, trigger message)
@@ -594,7 +594,7 @@ after the worker delivered and the review passed. The contract is served by
 and a task header (reference, title, status, DoD items); the description and
 the history stay in `task_get`.
 `[src: file: backend/src/core/quick_exec.rs:56-72#ALLOWED_BINARIES]` `[src: file: backend/src/core/quick_exec.rs:400-447#check_command_line]`
-`[src: file: backend/src/api/orchestration.rs:18153-18163#validations_refusal]`
+`[src: file: backend/src/api/orchestration.rs:18211-18221#validations_refusal]`
 
 To correct the gates of an execution that already exists, the principal calls
 `task_exec_reassign({task_execution_id, validations, reason})` — `validations`
@@ -612,7 +612,7 @@ because that tool is already the principal's amendment of a live execution:
 principal-only, reason-journaled, room and evidence kept. `task_exec_review` would
 have let a self-reviewing worker weaken its own gates and ties the swap to the
 persisted `ReviewDecision v1`; `task_exec_prepare` is documented as mutation-free.
-`[src: file: backend/src/api/orchestration.rs:21786-21797#ExecutionAmendment]`
+`[src: file: backend/src/api/orchestration.rs:21844-21855#ExecutionAmendment]`
 
 **Review-round limit (KT-1345).** `task_exec_prepare` and `task_exec_launch` take an optional
 `max_review_rounds`: an integer from 1 to 1000, or `"unlimited"` (no cap; a worker looping on a review
@@ -625,7 +625,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:24609-24614#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:24667-24672#extend_execution_review_rounds]`
 
 The worker brief of a worker with a shell says who runs which gates: the worker
 runs the TARGETED tests, the long validations the principal persisted are played
@@ -634,7 +634,7 @@ without ever waiting on a background command (its shell tool cuts a command at
 the per-command cap of Settings > Workers, 60 min by default, and a worker that
 hands the turn back to wait ends without delivering,
 `worker_completed_without_delivery`).
-`[src: file: backend/src/api/orchestration.rs:16933#can_run_shell]`
+`[src: file: backend/src/api/orchestration.rs:16991#can_run_shell]`
 
 `task_exec_status` returns `next_action.tool = task_exec_resume` for an
 integration hold (an Applying-origin checkpoint, a pending integration recovery
@@ -648,8 +648,8 @@ principal may then call
 the parent checkout and recorded SHAs, refuses dirty or unrelated states, and
 returns the existing terminal result when the same successful resume is
 retried. The tool cannot advance provisioning- or review-owned checkpoints.
-[src: file: backend/src/api/orchestration.rs:23484-23600#compact_next_action]
-[src: file: backend/src/api/orchestration.rs:19687-19794#resume_blocked_apply]
+[src: file: backend/src/api/orchestration.rs:23542-23658#compact_next_action]
+[src: file: backend/src/api/orchestration.rs:19745-19852#resume_blocked_apply]
 [src: file: backend/src/api/orchestration.rs:23528-23576#task_exec_resume]
 [src: file: backend/scripts/disc-introspection-mcp.py:6348-6426#call_task_exec_status]
 
@@ -659,23 +659,23 @@ The request waits about 3 s for an answer: a refusal comes back as usual,
 otherwise the outcome is `accepted: the resume goes on in the background`.
 Follow the resume with `task_exec_status`. A client timeout (the MCP bridge
 stops at 120 s) no longer drops the saga mid-validation.
-[src: file: backend/src/api/orchestration.rs:19947-19952#resume_execution_answering_within]
+[src: file: backend/src/api/orchestration.rs:20005-20010#resume_execution_answering_within]
 A resume nobody waits for any more journals its outcome. When it fails or
 panics, the parent room gets one line with the error, `task_exec_status` shows
 it as `last_background_resume`, and the sweep's interruption records it as the
 cause (`background_resume_failed`). The error is redacted once, before it is
 journalled, so all four read the same redacted text (a git error can carry a
 remote URL with its token).
-[src: file: backend/src/api/orchestration.rs:2714-2717#report_background_resume]
-[src: file: backend/src/api/orchestration.rs:2620-2622#last_background_resume]
+[src: file: backend/src/api/orchestration.rs:2772-2775#report_background_resume]
+[src: file: backend/src/api/orchestration.rs:2678-2680#last_background_resume]
 Every integration saga registers as the driver of its execution while it runs.
 [src: file: backend/src/core/integration_drivers.rs:39#drive]
 An execution left in `Integrating`, `Validating` or `Applying` with no driver is
 stranded. A 60 s sweep, `task_exec_status` and the resume itself move it to
 `Interrupted` with a recovery decision from Git, so it becomes resumable without
 a restart. `next_action` never calls it « in progress ».
-[src: file: backend/src/api/orchestration.rs:2527-2531#interrupt_undriven_integration]
-[src: file: backend/src/api/orchestration.rs:2827-2830#start_undriven_integration_sweep]
+[src: file: backend/src/api/orchestration.rs:2585-2589#interrupt_undriven_integration]
+[src: file: backend/src/api/orchestration.rs:2885-2888#start_undriven_integration_sweep]
 
 An approved delivery the integration sends back (a red validation, a merge
 conflict) is not left in `ChangesRequested`. In the same checkpoint the worker
@@ -691,7 +691,7 @@ candidate are not run again. The relaunched worker is stood down first, and the
 call is refused once the worker committed or left changes since the send-back,
 or delivered again (that delivery is reviewed instead). Attempts stay monotonic:
 the re-validation does not rewind the attempt the send-back opened.
-[src: file: backend/src/api/orchestration.rs:9735-9955#send_back] [src: file: backend/src/api/orchestration.rs:19821-19923#revalidate_sent_back_execution]
+[src: file: backend/src/api/orchestration.rs:9793-10013#send_back] [src: file: backend/src/api/orchestration.rs:19879-19981#revalidate_sent_back_execution]
 [src: file: backend/src/db/orchestration.rs:6741-6814#reopen_approval_after_rework]
 
 `task_exec_status({view: "compact"})` returns id, task, status, attempt,
@@ -723,7 +723,7 @@ integration refusal, campaign pause, undelivered worker, terminal state)
 address the joined CLI that last launched, reviewed, resumed or reassigned it
 while that session remains in the room, so its `disc_wait_for_peer` wakes on
 them; without such a session they address the room's configured agent.
-`[src: file: backend/src/api/orchestration.rs:23346-23401#EXEC_WAIT_DEFAULT_SECS]`
+`[src: file: backend/src/api/orchestration.rs:23404-23459#EXEC_WAIT_DEFAULT_SECS]`
 `[src: file: backend/src/db/orchestration.rs:7703-7745#pin_principal_cli_session]`
 
 When the worker identity is not already known, call `agent_list()` first and
@@ -855,9 +855,9 @@ event rows separately persist `actor_session_id` (the CLI session id, or
 of the same provider remain distinguishable in the audit trail.
 `[src: file: backend/scripts/disc-introspection-mcp.py:5860-5875#_task_exec_identity]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5953-5962#_task_exec_principal]`
-`[src: file: backend/src/api/orchestration.rs:21828-21838#principal_cli_is_authorized]`
-`[src: file: backend/src/api/orchestration.rs:22040-22078#room_agent_is_authorized]`
-`[src: file: backend/src/api/agent_tools.rs:4613-4649#native_execution_for_caller]`
+`[src: file: backend/src/api/orchestration.rs:21886-21896#principal_cli_is_authorized]`
+`[src: file: backend/src/api/orchestration.rs:22098-22136#room_agent_is_authorized]`
+`[src: file: backend/src/api/agent_tools.rs:4646-4682#native_execution_for_caller]`
 `[src: file: backend/src/db/sql/136_planning_actor_session.sql:1-5#actor_session_id]`
 
 For a native HTTP worker, the execution id is also server-derived. The executor
@@ -867,7 +867,7 @@ worker schema contains no execution-id field; if a client nevertheless injects
 one, it has no influence. The regression test uses two real concurrent
 executions and forges B's valid id in worker A's call to prove that A remains
 the only target.
-`[src: file: backend/src/api/agent_tools.rs:4651-4673#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:4684-4706#native_worker_execution_for_trusted_dispatch]`
 `[src: file: backend/src/api_tests_tests_up.rs:7802-7941#worker_delivery_ignores_a_forged_valid_execution_id_and_uses_its_dispatch]`
 
 Accepting a CLI worker control offer (`task_exec_accept_worker_offer`) crosses
@@ -886,9 +886,9 @@ to the other executions it coordinates while it works on the accepted execution.
 Both identity values are derived by the trusted bridge and absent from the tool's
 input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
-[src: file: backend/src/api/orchestration.rs:11362-11733#accept_worker_offer_and_attach]
-[src: file: backend/src/api/orchestration.rs:11511-11515#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:24834-24835#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:11420-11791#accept_worker_offer_and_attach]
+[src: file: backend/src/api/orchestration.rs:11569-11573#worker_cli_session_id]
+[src: file: backend/src/api/orchestration.rs:24892-24893#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6482-6528#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -906,7 +906,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:24834-24835#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:24892-24893#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6506-6531#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
@@ -967,7 +967,7 @@ the MCP entry's `env_vars`. Kronn writes a narrow `KRONN_*` allowlist into the
 global Codex config and repeats it as a per-run `-c` override, so the dynamic
 discussion/task capability reaches that run immediately without rewriting
 shared config or leaking unrelated host variables.
-`[src: file: backend/src/agents/runner.rs:15075-15125#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2748-2776#KRONN_INTERNAL_CODEX_ENV_VARS]`
+`[src: file: backend/src/agents/runner.rs:15099-15149#claude_task_worker_mcp_config]` `[src: file: backend/src/agents/runner.rs:2748-2776#KRONN_INTERNAL_CODEX_ENV_VARS]`
 `[src: file: backend/src/api/discussions/streaming.rs:148-233#cli_task_worker_context]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:5965-5997#_spawned_task_worker_context]` `[src: file: backend/scripts/disc-introspection-mcp.py:5995-6008#_spawned_task_worker_mode]`
 
@@ -981,8 +981,8 @@ push option. Project-scoped Workflow Agent steps do not receive it. This keeps a
 local Ollama/LiteLLM/NVIDIA worker capable of producing the clean committed HEAD
 required by `task_exec_deliver` without turning the HTTP tool catalogue into
 arbitrary Git access.
-`[src: file: backend/src/api/agent_workspace_tools.rs:874-881#git_commit_payload] [src: file: backend/src/api/agent_workspace_tools.rs:920-997#git_commit_payload_with_data_dir_lock]`
-`[src: file: backend/src/api/agent_tools.rs:3968-4063#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1621-1632#DISCUSSION_ONLY]`
+`[src: file: backend/src/api/agent_workspace_tools.rs:943-950#git_commit_payload] [src: file: backend/src/api/agent_workspace_tools.rs:989-1066#git_commit_payload_with_data_dir_lock]`
+`[src: file: backend/src/api/agent_tools.rs:3998-4096#git_commit]` `[src: file: backend/src/api/agent_tools.rs:1621-1632#DISCUSSION_ONLY]`
 `[src: file: backend/src/db/orchestration.rs:1376-1408#managed_working_execution_for_workspace]`
 
 ## Rich discussion output
@@ -1029,7 +1029,7 @@ catalogue does not pay for a long manual.
 `[src: file: backend/scripts/disc-introspection-mcp.py:4499-4515#MAX_DISC_APPEND_ATTACHMENTS] [src: file: backend/scripts/disc-introspection-mcp.py:53#MAX_DISC_APPEND_ATTACHMENTS]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4597-4663#_attach_files_to_appended_message]`
 `[src: file: frontend/src/components/MessageAttachments.tsx:114-299#AttachmentThumb]`
-`[src: file: frontend/src/components/DiscussionAssetsPanel.tsx:138-149#filteredFiles] [src: file: frontend/src/components/DiscussionAssetsPanel.tsx:259-275#disc-assets-filters] [src: file: frontend/src/pages/DiscussionsPage.tsx:5709-5721#assets]`
+`[src: file: frontend/src/components/DiscussionAssetsPanel.tsx:138-149#filteredFiles] [src: file: frontend/src/components/DiscussionAssetsPanel.tsx:259-275#disc-assets-filters] [src: file: frontend/src/pages/DiscussionsPage.tsx:5718-5730#assets]`
 
 Agent-library catalogs deliberately stay compact:
 `skills_list` / `profiles_list` / `directives_list` omit their potentially long

@@ -16,9 +16,9 @@ fails when that provider is rate-limited, unavailable, or unhealthy. A quota or
 session-limit refusal is not retried: the run waits for the announced reset on
 the same provider (KT-811), or is parked for a human. The user then has to
 notice the failed run, edit Claude to Codex (for example), and replay it by hand.
-[src: file: backend/src/models/workflows.rs:2120-2126#RetryConfig]
-[src: file: backend/src/workflows/steps.rs:299-305#retry_backoff_unit]
-[src: file: backend/src/workflows/steps.rs:1142-1149#classify]
+[src: file: backend/src/models/workflows.rs:2143-2149#RetryConfig]
+[src: file: backend/src/workflows/steps.rs:315-321#retry_backoff_unit]
+[src: file: backend/src/workflows/steps.rs:1175-1182#classify]
 [src: user: 2026-08-10: unattended workflow steps should continue on an
 explicit fallback and make the switch visible]
 
@@ -55,7 +55,7 @@ Kronn already has the useful abstraction needed for routing: `ModelTier` plus a
 per-agent `ModelTierConfig`. Concrete models are resolved independently for
 Claude, Codex, Gemini, Copilot, Ollama, and LiteLLM. An explicit per-step model
 currently wins over the tier. [src: file: backend/src/models/setup.rs:2175-2221#ModelTier]
-[src: file: backend/src/agents/runner.rs:3776-3810#resolve_model_flag]
+[src: file: backend/src/agents/runner.rs:3778-3812#resolve_model_flag]
 
 Consequently, a fallback target must be represented as:
 
@@ -119,7 +119,7 @@ The execution boundary currently exposes strings for start failures and only
 three coarse discussion outcomes (`Finished { success }`, `PreflightFailed`,
 `RuntimeUnavailable`). The richer rate-limit/auth/server detection is a
 presentation helper that scans raw output after execution; it is not a routing
-contract. [src: file: backend/src/agents/runner.rs:4525-4526#start_agent_with_config]
+contract. [src: file: backend/src/agents/runner.rs:4625-4626#start_agent_with_config]
 [src: file: backend/src/api/discussions/streaming.rs:1740-1745#AgentExecutionOutcome]
 [src: file: backend/src/api/discussions/orchestration.rs:1338-1478#detect_agent_error_hint]
 
@@ -164,15 +164,15 @@ must use the typed value. Unknown errors are not fallback-eligible.
 Kronn already has an Ollama `TypedSchema` quality escalation that retries on
 Claude after local validation and repair fail. That behavior is adjacent, but
 semantically different from availability fallback and should eventually use an
-explicit escalation policy rather than be folded into this router. [src: file: backend/src/workflows/steps.rs:1288-1378#escalation_step]
+explicit escalation policy rather than be folded into this router. [src: file: backend/src/workflows/steps.rs:1321-1411#escalation_step]
 
 ## Workflow replay and continuation safety
 
 This is the hardest part. An Agent step can modify the worktree or call tools
 before a provider error. The current executor streams output and tool markers,
 then only returns success or a string error; it does not produce a durable
-effect boundary suitable for safe cross-agent replay. [src: file: backend/src/workflows/steps.rs:1922-1934#drive_agent_to_output]
-[src: file: backend/src/workflows/steps.rs:1619-1651#run_agent_with_timeout]
+effect boundary suitable for safe cross-agent replay. [src: file: backend/src/workflows/steps.rs:1955-1967#drive_agent_to_output]
+[src: file: backend/src/workflows/steps.rs:1652-1684#run_agent_with_timeout]
 
 The router must distinguish these cases:
 
@@ -249,15 +249,15 @@ The current spawn audit found these distinct Kronn-owned paths:
 
 | Current spawn path | What it covers |
 |---|---|
-| Discussion streaming | Normal replies, manual/forced runs, durable dispatch, and Quick Prompt / Batch Quick Prompt child discussions. HTTP tools are attached here, on workflow Agent steps and on audit steps. [src: file: backend/src/api/discussions/streaming.rs:5553-5597#native_http_tools] |
+| Discussion streaming | Normal replies, manual/forced runs, durable dispatch, and Quick Prompt / Batch Quick Prompt child discussions. HTTP tools are attached here, on workflow Agent steps and on audit steps. [src: file: backend/src/api/discussions/streaming.rs:5554-5598#native_http_tools] |
 | Debate pre-summary | Compresses the shared context before debate. [src: file: backend/src/api/discussions/orchestration.rs:629-725#ToolFreeSummary] |
 | Debate participants | Starts every participant/round independently. [src: file: backend/src/api/discussions/orchestration.rs:803-1020#start_agent_with_config] |
 | Debate final synthesis | Starts the primary synthesis agent. [src: file: backend/src/api/discussions/orchestration.rs:966-1123#synthesis_external_http] |
 | Automatic discussion summary | None any more: removed in 0.13.0, a summary only exists on demand. [src: file: backend/src/models/discussions.rs:551-575#SummaryStrategy] |
 | Explicit discussion summary | User-triggered summary path. [src: file: backend/src/api/disc_introspection.rs:732-931#generate_summary_on_demand] |
-| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:465-749#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2212-2455#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4314-4406#execute_step] |
-| Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:327-380#audit_tier] [src: file: backend/src/api/audit/full.rs:1931-1945#start] |
-| Drift audit | Reasoning-tier partial audit. [src: file: backend/src/api/audit/drift.rs:496-519#audit_tier] [src: file: backend/src/api/audit/drift.rs:1140-1150#start] |
+| Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:465-749#run_agent_with_timeout] [src: file: backend/src/workflows/steps.rs:2262-2503#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4314-4406#execute_step] |
+| Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:327-380#audit_tier] [src: file: backend/src/api/audit/full.rs:1933-1947#start] |
+| Drift audit | Reasoning-tier partial audit. [src: file: backend/src/api/audit/drift.rs:496-519#audit_tier] [src: file: backend/src/api/audit/drift.rs:1142-1152#start] |
 
 Audits still refuse Vibe, which has no file tools Kronn can scope to the
 project; every HTTP provider is admitted since KT-924 and KT-980, a `Custom`
@@ -281,7 +281,7 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 `DiscussionMessage` already persists the actual `agent_type`, `model_tier`, and
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
 Run Detail renders them. [src: file: backend/src/models/discussions.rs:360-408#DiscussionMessage]
-[src: file: backend/src/models/workflows.rs:2688-2701#step_agent]
+[src: file: backend/src/models/workflows.rs:2711-2724#step_agent]
 [src: file: frontend/src/components/workflows/RunDetail.tsx:1225-1232#StepModelBadge]
 
 Workflow Agent steps also keep a per-attempt trail (`StepResult.agent_provenance`:
@@ -290,8 +290,8 @@ resolved model, success, duration and `cost_usd`), and `step_agent`/`step_model`
 are stamped from the selected attempt, else the last one. That trail has no
 fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
-[src: file: backend/src/models/workflows.rs:2450-2529#WorkflowAgentProvenance]
-[src: file: backend/src/workflows/steps.rs:1761-1785#WorkflowAgentAttempt]
+[src: file: backend/src/models/workflows.rs:2473-2552#WorkflowAgentProvenance]
+[src: file: backend/src/workflows/steps.rs:1794-1818#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/runner.rs:5552-5574#selected_attempt]
 
 Persist an `AgentAttempt` record (table or versioned run JSON) with:
@@ -328,7 +328,7 @@ Required UI:
 Workflow runs persist token totals (`WorkflowRun.tokens_used`) and each Agent
 attempt carries its own `cost_usd`, but there is no run-level cost total. Exact
 cross-provider cost display therefore needs additive persistence of that total,
-not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2237-2246#tokens_used] [src: file: backend/src/models/workflows.rs:2562-2567#cost_usd]
+not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2260-2269#tokens_used] [src: file: backend/src/models/workflows.rs:2585-2590#cost_usd]
 
 The current workflow budget also increments once per logical Agent step, even
 though retry, repair, escalation, or debate can perform more model invocations.

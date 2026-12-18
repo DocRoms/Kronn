@@ -195,7 +195,7 @@ Writes are separate tools with narrow schemas. Lists are compact by default and
 full content is returned only for an explicitly requested task.
 `task_update_dod(task_id, dod_id, completed)` is the preferred narrow write for
 checkbox progress. Delta timestamps are compared numerically as RFC3339
-instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:3254-3302#task_changes]` Agents are
+instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:3262-3310#task_changes]` Agents are
 taught this contract in the same prompt/instruction layer that advertises the
 discussion-history tools `disc_meta`, `disc_get_message` and `disc_summarize`:
 the delayed history notice also lists the Planning reads and says how to write (a direct `task_create`, or a `kronn-plan-action` proposal). `[src: file: backend/src/api/disc_prompts.rs:569-599#introspection_notice]`
@@ -221,8 +221,8 @@ Runtime parity is capability-based:
 - Vibe runs without MCP to avoid its stdio hang. It therefore emits a durable
   `kronn-plan-action` proposal for human validation instead of pretending that
   a direct task write succeeded.
-  `[src: file: backend/src/api/agent_tools.rs:2324-2578#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2618-2675#task_create]` `[src: file: backend/src/api/agent_tools.rs:4537-4544#actor]`
-  `[src: file: backend/src/api/agent_tools.rs:5631-5658#unwrap_api_compact_task]`
+  `[src: file: backend/src/api/agent_tools.rs:2324-2578#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2618-2675#task_create]` `[src: file: backend/src/api/agent_tools.rs:4570-4577#actor]`
+  `[src: file: backend/src/api/agent_tools.rs:5664-5691#unwrap_api_compact_task]`
   `[src: file: backend/src/api/disc_prompts.rs:278-287#agent_has_native_planning]`
 
 The first release is local-only. Actor/audit metadata must still distinguish

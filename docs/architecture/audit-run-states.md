@@ -17,12 +17,12 @@ reads "running" once the run has stopped.
 
 Sources:
 
-- The lease is the single gate of every launch. [src: file: backend/src/api/audit/full.rs:444-451#try_acquire_lease]
+- The lease is the single gate of every launch. [src: file: backend/src/api/audit/full.rs:445-452#try_acquire_lease]
 - The row is inserted `Running`. [src: file: backend/src/db/audit_runs.rs:17-19#insert_running]
-- The drift baseline is written before the terminal write, and only by a Full run; a baseline failure keeps the run `Interrupted`. [src: file: backend/src/api/audit/full.rs:3474-3480#baseline_ok] [src: file: backend/src/api/audit/full.rs:3779-3784#baseline_ok] [src: file: backend/src/api/audit/full.rs:4537-4543#should_write_full_baseline]
-- `Completed` or `Interrupted`, with the validation discussion, is one transaction. [src: file: backend/src/api/audit/full.rs:4242-4248#write_terminal_state]
+- The drift baseline is written before the terminal write, and only by a Full run; a baseline failure keeps the run `Interrupted`. [src: file: backend/src/api/audit/full.rs:3476-3482#baseline_ok] [src: file: backend/src/api/audit/full.rs:3781-3786#baseline_ok] [src: file: backend/src/api/audit/full.rs:4539-4545#should_write_full_baseline]
+- `Completed` or `Interrupted`, with the validation discussion, is one transaction. [src: file: backend/src/api/audit/full.rs:4244-4250#write_terminal_state]
 - `Interrupted` only moves a `Running` row. [src: file: backend/src/db/audit_runs.rs:893-900#mark_interrupted]
-- The worker marks a cancel before it acknowledges it. [src: file: backend/src/api/audit/full.rs:1424-1476#mark_cancelled_at_step] [src: file: backend/src/db/audit_runs.rs:184-213#mark_cancelled_at_step]
+- The worker marks a cancel before it acknowledges it. [src: file: backend/src/api/audit/full.rs:1425-1477#mark_cancelled_at_step] [src: file: backend/src/db/audit_runs.rs:184-213#mark_cancelled_at_step]
 - At boot, every `Running` row is a zombie and becomes `Interrupted`. [src: file: backend/src/db/audit_runs.rs:1778-1785#reconcile_stale_runs] [src: file: backend/src/db/audit_runs.rs:910-941#reconcile_stale_runs]
 - A run is resumable when it is the project's latest, `Interrupted`, with at least one done step. [src: file: backend/src/db/audit_runs.rs:1006-1008#latest_resumable]
 
@@ -108,7 +108,7 @@ this degrades and continues.
   gate: it demotes where it fails a step for the citations left on its target,
   that is the enforce gate (enforce mode) and the stale-target check of a
   revalidation.
-  [src: file: backend/src/api/audit/full.rs:2708-2710#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1611#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1667#demote_last_attempt]
+  [src: file: backend/src/api/audit/full.rs:2710-2712#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1613#demote_last_attempt] [src: file: backend/src/api/audit/drift.rs:1669#demote_last_attempt]
 
 ## Recovering from failed steps
 
@@ -135,7 +135,7 @@ this degrades and continues.
   `redo_steps` runs it again. The final documentary gate still judges the
   document, so a blocker left in it ends the run `Interrupted` until the
   document is fixed.
-  [src: file: backend/src/api/audit/full.rs:636-639#documentary_recovery]
+  [src: file: backend/src/api/audit/full.rs:637-640#documentary_recovery]
 - **A blocker the documents held before the run never fails it** (KT-1353). A
   fresh Full run records the blocking diagnostics of the committed documents as
   *pre-existing* in the blame ledger (`.kronn/audit/document-blame.json`, step
@@ -148,7 +148,7 @@ this degrades and continues.
   bring it, so the blocker stays pre-existing. Only a step *handed* the blocker
   to fix is charged with it afterwards (`release`), and is then retried and
   redone like any other.
-  [src: file: backend/src/api/audit/document_repair.rs:190-196#seed_preexisting] [src: file: backend/src/api/audit/document_repair.rs:262-265#release] [src: file: backend/src/api/audit/full.rs:3352#split_preexisting]
+  [src: file: backend/src/api/audit/document_repair.rs:190-196#seed_preexisting] [src: file: backend/src/api/audit/document_repair.rs:262-265#release] [src: file: backend/src/api/audit/full.rs:3354#split_preexisting]
 - **The exemption is the run's, not the ledger's** (KT-1353). The ledger stores
   the content hash of each pre-existing blocker's document as the run last left
   it (`seal`, after every step and after the final gate's own write). The
@@ -205,7 +205,7 @@ this degrades and continues.
   runs. While an audit of the project shows progress, such an agent is not
   started: its dispatch goes back to the queue with its attempts intact. A
   run clears its progress before it spawns its own validation agent.
-  [src: file: backend/src/api/audit/full.rs:794-796#stop_validation_agents] [src: file: backend/src/api/audit/full.rs:223-258#stop_validation_agents] [src: file: backend/src/api/discussions/runtime.rs:2214-2217#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2214-2217#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2219-2240#progress] [src: file: backend/src/api/audit/full.rs:3898-3901#clear_progress]
+  [src: file: backend/src/api/audit/full.rs:795-797#stop_validation_agents] [src: file: backend/src/api/audit/full.rs:223-258#stop_validation_agents] [src: file: backend/src/api/discussions/runtime.rs:2214-2217#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2214-2217#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2219-2240#progress] [src: file: backend/src/api/audit/full.rs:3900-3903#clear_progress]
 - **Cancel.** A cancel waits for the worker to acknowledge it. Without that
   acknowledgement it answers with an error, and the UI keeps the audit shown,
   marked "cancel pending". It deletes only the validation discussion linked to
@@ -222,7 +222,7 @@ this degrades and continues.
   step is accepted. The refusal names the
   run, so a bridge agent knows what to resume. A partial run, which the Full
   launch cannot resume, never refuses a launch.
-  [src: file: backend/src/api/audit/full.rs:577-583#fresh_launch_refusal] [src: file: backend/src/api/audit/full.rs:4365-4395#fresh_launch_refusal] [src: file: backend/src/api/audit/drift.rs:599-606#fresh_launch_refusal]
+  [src: file: backend/src/api/audit/full.rs:578-584#fresh_launch_refusal] [src: file: backend/src/api/audit/full.rs:4365-4395#fresh_launch_refusal] [src: file: backend/src/api/audit/drift.rs:599-606#fresh_launch_refusal]
 - **The existing docs are never injected again.** The template is installed
   only into an empty AI doc folder, decided from its content rather than the
   displayed status; Kronn's own docs only get the template files they lack.
@@ -233,7 +233,7 @@ this degrades and continues.
   re-verification prompt (KT-1132). A documented repository that never had the
   template v2 merge is offered that merge before its first launch from the
   card (KT-1181), and never before a resume.
-  [src: file: backend/src/api/audit/full.rs:914-926#template_installed] [src: file: backend/src/api/audit/full.rs:413-444#sse_refusal] [src: file: backend/src/api/audit/full.rs:1578#reverifies_target]
+  [src: file: backend/src/api/audit/full.rs:914-926#template_installed] [src: file: backend/src/api/audit/full.rs:413-444#sse_refusal] [src: file: backend/src/api/audit/full.rs:1579#reverifies_target]
 - **Unknown is not "nothing to resume".** When the card cannot read whether a
   run is resumable, it says so and offers "Retry". Every launch button stays
   disabled until it knows. A step retried alone never falls back to a whole
@@ -298,7 +298,7 @@ timeline and a stale document's viewer. It has no lifecycle of its own.
   write to human-validated text applies the correction and marks that text
   “to reconfirm”; it does not silently replace the human decision.
   [src: file: backend/src/api/audit/drift.rs:459-487#briefing_notes]
-  [src: file: backend/src/api/audit/drift.rs:1377-1385#mark_validated_doc_writes]
+  [src: file: backend/src/api/audit/drift.rs:1379-1387#mark_validated_doc_writes]
 - **One explanation, three doors.** The header summary and primary action, the
   timeline's doc-state block and launch entry, and the banner of a stale
   document all open the same dialog: why the sections are stale, each doc
@@ -342,7 +342,7 @@ sections.
   unchanged step re-verified its section. The drift baseline is merged for
   the done steps, whatever the run's status, after the terminal commit. A
   failed step's section stays stale.
-  [src: file: backend/src/api/audit/drift.rs:2034-2042#done_steps] [src: file: backend/src/api/audit/drift.rs:2381-2389#compute_merged_baseline]
+  [src: file: backend/src/api/audit/drift.rs:2034-2042#done_steps] [src: file: backend/src/api/audit/drift.rs:2383-2391#compute_merged_baseline]
 - **Status.** Without a failed step the run is `Completed`. The SSE `done`
   reads `complete` when a step rewrote its target, `no_change` when none did.
   With a failed step it is `Interrupted`.
@@ -352,7 +352,7 @@ sections.
   validate gate still refuses that run. A run that rewrote nothing, every
   step unchanged or stopped before its first write, restores the
   `validated_at` it revoked at launch, and then opens no discussion.
-  [src: file: backend/src/api/audit/drift.rs:2070-2076#restore_validation_if_untouched] [src: file: backend/src/api/audit/drift.rs:2118#pending_validation] [src: file: backend/src/api/audit/drift.rs:2454-2469#Interrupted]
+  [src: file: backend/src/api/audit/drift.rs:2072-2078#restore_validation_if_untouched] [src: file: backend/src/api/audit/drift.rs:2120#pending_validation] [src: file: backend/src/api/audit/drift.rs:2454-2469#Interrupted]
 - **Citations.** A section with recorded citations is judged by them. A
   normal refresh re-fingerprints both rewritten and re-verified unchanged
   sections after the terminal commit; failed sections keep their previous
@@ -439,14 +439,14 @@ committed provenance nor a matching timestamp replaces this local proof.
 Historical runs without fingerprints require a new audit before signoff.
 [src: file: backend/src/core/audit_documents.rs:11-45#capture]
 [src: file: backend/src/core/audit_documents.rs:51-65#verify]
-[src: file: backend/src/db/discussions.rs:2166-2203#insert_native_agent_message_with_audit_documents]
+[src: file: backend/src/db/discussions.rs:2202-2239#insert_native_agent_message_with_audit_documents]
 [src: file: backend/src/api/discussions/streaming.rs:6233-6272#validation_documents]
 [src: file: backend/src/db/sql/260_audit_document_fingerprints.sql:1-3#final_doc_fingerprints_json]
 
 The explicit re-anchor action sends `deterministic_only: true`. It returns the
 remaining plan without launching an agent, even when other sections still need
 agent work; retry retains this mode. A later general fix is a separate choice.
-[src: file: backend/src/api/audit/revalidate.rs:752-754#deterministic_only]
+[src: file: backend/src/api/audit/revalidate.rs:763-765#deterministic_only]
 [src: file: frontend/src/components/RevalidateAudit.tsx:157-168#deterministicOnlyRef] [src: file: frontend/src/components/RevalidateAudit.tsx:216-223#deterministicOnlyRef]
 
 Local TD decisions and deterministic citation repairs advance this proof only

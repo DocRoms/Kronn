@@ -30,7 +30,7 @@ project's run. A missing version remains unknown.
 [src: file: backend/src/agents/runner.rs:5715-5750#record_npx_fallback]
 [src: file: backend/src/agents/provenance.rs:7-19#AgentRuntimeProvenance]
 [src: file: backend/src/agents/provenance.rs:23-34#record_npx_fallback]
-[src: file: backend/src/models/workflows.rs:2537-2571#WorkflowAgentAttempt]
+[src: file: backend/src/models/workflows.rs:2560-2594#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/steps.rs:1817-1838#npx_fallback_command]
 [src: file: backend/src/workflows/template.rs:224-265#set_step_provenance]
 [src: file: backend/src/agents/mod.rs:45-46#RUNTIME_CACHE]

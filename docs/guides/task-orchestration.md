@@ -235,9 +235,9 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:16973-16974#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:17005-17028#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:13877-13901#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration.rs:17031-17032#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:17063-17086#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:13935-13959#publish_accepted_delivery_or_warn]
 [src: file: backend/src/api/orchestration_tests_up.rs:26233-26343#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
@@ -247,10 +247,10 @@ guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
 [src: file: backend/src/models/setup.rs:1254-1265#agent_handoff_paid_limit]
-[src: file: backend/src/db/discussions.rs:2025-2026#MAX_AGENT_HANDOFF_DEPTH]
-[src: file: backend/src/db/discussions.rs:2031-2066#agent_handoff_root]
-[src: file: backend/src/db/discussions.rs:2262-2302#cli_mention_targets]
-[src: file: backend/src/db/discussions.rs:2330-2373#already_scheduled]
+[src: file: backend/src/db/discussions.rs:2061-2062#MAX_AGENT_HANDOFF_DEPTH]
+[src: file: backend/src/db/discussions.rs:2067-2102#agent_handoff_root]
+[src: file: backend/src/db/discussions.rs:2298-2338#cli_mention_targets]
+[src: file: backend/src/db/discussions.rs:2366-2409#already_scheduled]
 
 ### Warming, queueing and which clock applies
 
@@ -281,8 +281,8 @@ deadline is 6 hours by default and is set host-wide with
 `KRONN_TASK_QUEUE_TIMEOUT_SECS` (a positive number of seconds; an unusable value
 falls back to the default). It counts from the creation of the queued dispatch.
 A resumed execution queues a new dispatch and gets its own deadline.
-[src: file: backend/src/db/orchestration.rs:9728-9731#DEFAULT_QUEUE_TIMEOUT_SECS]
-[src: file: backend/src/db/orchestration.rs:9739-9741#queue_wait_reported]
+[src: file: backend/src/db/orchestration.rs:9731-9734#DEFAULT_QUEUE_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:9742-9744#queue_wait_reported]
 
 ### Highlight a message without changing the task
 
@@ -411,7 +411,7 @@ A doc or a cited file with unstaged changes defers the re-anchoring
 (`doc_citations.reanchor_deferred`) rather than sweeping work in progress; the
 next commit re-anchors. A commit that finishes a merge keeps the merge's own
 settlement above.
-[src: file: backend/src/api/agent_workspace_tools.rs:1078-1105#git_commit_payload_reanchoring_docs]
+[src: file: backend/src/api/agent_workspace_tools.rs:1147-1174#git_commit_payload_reanchoring_docs]
 [src: file: backend/src/core/docs_citations/merge.rs:669-681#reanchor_branch_leaving_unplaced]
 
 ### Who a bridge token can be
@@ -638,7 +638,7 @@ Before publishing, Kronn checks each repository for a push destination named
 `origin`. A missing destination leaves the branch integrated locally. The card
 shows which repository needs a destination and keeps the others selectable.
 Configure `origin` in that repository and reload the page to retry.
-[src: file: backend/src/api/publication.rs:180-190#no_origin]
+[src: file: backend/src/api/publication.rs:201-211#no_origin]
 
 An awaiting-merge task is **satisfied** as a blocker: the next task of the
 campaign builds on that branch, so it launches (preflight, launch boundary and
@@ -723,7 +723,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:21109#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:21167#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the

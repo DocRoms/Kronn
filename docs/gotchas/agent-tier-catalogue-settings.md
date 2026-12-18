@@ -185,9 +185,9 @@ and an explicit error; typing within an open palette does not refetch.
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:215-217#AgentPickerTierChoices]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:126#lastChecked]
-[src: file: frontend/src/components/ChatInput.tsx:551#useModelCatalogSnapshot]
-[src: file: frontend/src/components/ChatInput.tsx:775-785#mentionTierResolution]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:209#useModelCatalogSnapshot]
+[src: file: frontend/src/components/ChatInput.tsx:572#useModelCatalogSnapshot]
+[src: file: frontend/src/components/ChatInput.tsx:796-806#mentionTierResolution]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:210#useModelCatalogSnapshot]
 
 Untouched principal insertion preserves its saved model override and does not
 write a tier preference. Explicit tier choices resolve their own configuration.
@@ -218,7 +218,7 @@ explicitly unverified. A joined CLI's results never inherit a native catalogue
 tier. Canonical alias prefixes rank before additional substring matches, so
 typing `@co` still highlights Codex before a Claude Code substring result.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:75-84#matchesCatalogSearch]
-[src: file: frontend/src/components/ChatInput.tsx:786-803#mentionMatchesQuery]
+[src: file: frontend/src/components/ChatInput.tsx:807-824#mentionMatchesQuery]
 [src: file: frontend/src/components/NewDiscussionForm.tsx:244-247#matchingMentionTargets]
 [src: file: frontend/src/lib/mention-autocomplete.ts:7-10#mentionMatchRank]
 
@@ -291,7 +291,7 @@ the configured named targets. Their selectors display the saved explicit model
 and pass the selected immutable connection instead of carrying an old one via
 an object spread. Component tests inspect the actual update payloads and exact
 connection callback; these are not live workflow/provider executions.
-[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1410-1452#StepAgentSwitcher]
+[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1416-1458#StepAgentSwitcher]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:1166-1216#explicit]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowDetail.steps.test.tsx:475-517#onChangeStepAgent]
 

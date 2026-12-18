@@ -58,7 +58,7 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   agents its steps launch (the run is on the bridge token). A room that merely
   edits a workflow never takes that workflow's level: an agent in a room with no
   level, editing a Full workflow, gets no approval from it.
-  [src: file: backend/src/api/workflows.rs:2937-2952#approve_exec_steps_by_trust]
+  [src: file: backend/src/api/workflows.rs:3053-3068#approve_exec_steps_by_trust]
 - **Storage**: `trust_settings` (one row per scope, no row = inherit), the journal
   `trust_audit_log` (migrations 278 to 282, 306 and 312), and two marks on the objects a
   level approved: `quick_execs.approved_by_trust` and the step field
@@ -230,7 +230,7 @@ reaches the route and is refused for want of a code (see below).
   directory or a parent as a volume is refused, `argv_reaches_protected`; every
   source is compared as written **and** with its symlinks resolved, so a worktree
   link to the data directory is caught).
-  [src: file: backend/src/api/orchestration.rs:10606-10629#launch_for_reach]
+  [src: file: backend/src/api/orchestration.rs:10664-10687#launch_for_reach]
 - A human's approval is not marked and runs as before. A mark survives only on the
   very lines a level approved: an edit of the line, or a request that forges the
   mark, drops it (`mark_line_writers`, `update_as_in`).
@@ -265,7 +265,7 @@ does not approve it, and it waits for a human activation as under Standard
 [src: file: backend/src/api/quick_execs.rs:155]. A line a level approved while
 the sandbox was active is refused at run time once it is gone, on every path that
 runs a saved Quick Exec (`/run`, CollectApiData, readiness, background jobs)
-[src: file: backend/src/core/inline_code.rs:400#saved_quick_exec_waiting]; a
+[src: file: backend/src/core/inline_code.rs:405#saved_quick_exec_waiting]; a
 human activation makes it usable again. See
 [agent-secret-boundary.md §4.6b](../design/agent-secret-boundary.md). What changes
 otherwise is what the human is told. `GET /api/trust`

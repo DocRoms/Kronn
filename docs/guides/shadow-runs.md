@@ -84,7 +84,7 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:3468#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/api/workflows.rs:3584#AGENT_SHADOW_REFUSAL]
 [src: file: backend/src/workflows/shadow.rs:1135-1137#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
@@ -241,7 +241,7 @@ a discussion preview holds. The Artifact shows what the execution wrote at that
 time.
 [src: file: backend/src/api/step_artifacts.rs:200-208#redact_agent_output_ahead]
 [src: file: backend/src/core/redact.rs:4559-4608#redact_agent_output]
-[src: file: backend/src/db/discussions.rs:3288-3297#mask_agent_output]
+[src: file: backend/src/db/discussions.rs:3323-3332#mask_agent_output]
 It lives in the
 Artifact library like any other, in a folder of its run (see
 [the Artifacts architecture](../architecture/live-pages.md#run-folders-kt-1990)).
@@ -413,7 +413,7 @@ loads and the one each of its shadows tests.
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
 [src: file: backend/src/workflows/shadow.rs:1197#promote]
-[src: file: backend/src/api/workflows.rs:3389-3393#promote_shadow]
+[src: file: backend/src/api/workflows.rs:3505-3509#promote_shadow]
 
 ## From the workflow-level shadow
 

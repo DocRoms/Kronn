@@ -12,7 +12,7 @@ click it to mention the object to an agent.
 - Artifact: the same slot holds a `CopyIdPill`.
   [src: file: frontend/src/pages/PagesPage.tsx:1502#CopyIdPill]
 - Workflow: `.wf-id-pill` in the same slot of `WorkflowDetail`.
-  [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2000#wf-id-pill]
+  [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2006#wf-id-pill]
 
 The required `copyable-ids` guided-tour step therefore opens nothing: the anchor
 is already on screen, and `revealCopyableIds` only brings the latest message id

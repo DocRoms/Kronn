@@ -23,7 +23,7 @@ waits for an explicit model (KT-2508).
 [src: file: frontend/src/components/ModelCatalogPicker.tsx:40-44#fallback]
 On the backend, an untiered Ollama worker with no chosen model keeps the room's
 model on the same endpoint, through a campaign too.
-[src: file: backend/src/api/orchestration.rs:14767-14781#worker_model]
+[src: file: backend/src/api/orchestration.rs:14825-14839#worker_model]
 
 The launch dialog must let picker-owned Escape handling finish first: the model
 picker prevents the event, while the agent picker’s portal is recognised before

@@ -7,7 +7,7 @@ directory. The discussion layer selects the resume identity and delta together;
 A first turn, incomplete checkpoint, missing marker or delta without a size
 saving uses the ordinary bounded full prompt and no resume identity.
 [src: file: backend/src/api/discussions/streaming.rs:3257-3389#resume_with_delta_if_possible]
-[src: file: backend/src/agents/runner.rs:5278-5282#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:5394-5398#acp_resume_id]
 
 ## Two boundaries, one completed turn
 
@@ -39,15 +39,15 @@ an interrupted/failed turn or rolled-back write leaves no completed proof.
 [src: file: backend/src/db/sql/173_acp_completed_turn_checkpoint.sql:1-9]
 [src: file: backend/src/db/acp_runtime_sessions.rs:110-195#begin_turn]
 [src: file: backend/src/db/discussions.rs:2187-2211#insert_native_agent_message_with_checkpoint]
-[src: file: backend/src/db/discussions.rs:2226-2234#checkpoint]
-[src: file: backend/src/db/discussions.rs:2481-2484#complete_turn]
+[src: file: backend/src/db/discussions.rs:2262-2270#checkpoint]
+[src: file: backend/src/db/discussions.rs:2517-2520#complete_turn]
 
 Claude CLI-print retains its separate `claude_cli_print_v1` identity. Its init
 event and final response share the same per-turn store; ACP adapter identities
 are never tested against a CLI-print conversation file. The direct CLI retires
 old progress before spawning, even if the next init event never arrives; a
 database failure there prevents the spawn rather than leaving a stale frontier.
-[src: file: backend/src/agents/runner.rs:3009-3016#CLI_PRINT_RUNTIME]
+[src: file: backend/src/agents/runner.rs:3011-3018#CLI_PRINT_RUNTIME]
 [src: file: backend/src/agents/runner.rs:3023-3078#prepare_cli_print_turn]
 [src: file: backend/src/agents/runner.rs:3023-3032#prepare_cli_print_turn]
 [src: file: backend/src/api/discussions/streaming.rs:3304-3316#acp_delta]
@@ -69,8 +69,8 @@ The safe fresh-session fallback is restricted to absent resume capability or a
 positively identified missing session before a prompt is sent. Authentication,
 timeouts and ambiguous transport errors fail visibly. Prompt, cancellation and
 persistence failures are not followed by an automatic fresh-session replay.
-[src: file: backend/src/agents/runner.rs:6467-6523#resume_refused]
-[src: file: backend/src/agents/runner.rs:6981-7046#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:6621-6677#resume_refused]
+[src: file: backend/src/agents/runner.rs:7151-7216#acp_failure_diagnostic]
 
 OpenCode v1.18.27 defines a structured missing-session error using code -32602,
 the exact message `session not found: <id>` and `data.sessionId`. The transport
@@ -80,8 +80,8 @@ fallback. Unstructured upstream failures remain ambiguous rather than being
 guessed from a 404 or free text.
 [Pinned OpenCode error contract](https://github.com/anomalyco/opencode/blob/v1.18.27/packages/opencode/src/acp/error.ts)
 [src: file: backend/src/acp.rs:143-148#PendingRequest]
-[src: file: backend/src/acp.rs:1277-1285#missing_session_id]
-[src: file: backend/src/acp.rs:1329-1333#JSON_RPC_INVALID_PARAMS]
+[src: file: backend/src/acp.rs:1294-1302#missing_session_id]
+[src: file: backend/src/acp.rs:1346-1350#JSON_RPC_INVALID_PARAMS]
 [src: file: backend/src/acp.rs:1349-1385#classify_response_error]
 
 Each agent reply records which path its turn took in
@@ -91,7 +91,7 @@ discussion layer decides `new` and its reason; the runner reports a refused
 resume once the runtime answered it. Runtimes that never resume record nothing.
 [src: file: backend/src/api/discussions/streaming.rs:3257-3389#resume_with_delta_if_possible]
 [src: file: backend/src/api/discussions/streaming.rs:3391-3401#settle_turn_continuity]
-[src: file: backend/src/agents/runner.rs:6968-6978#resume_refused]
+[src: file: backend/src/agents/runner.rs:7137-7148#resume_refused]
 
 ## Deterministic qualification boundaries
 
@@ -109,10 +109,10 @@ Additional tests cover scope isolation, stale turn/session events, incomplete
 legacy progress and atomic response/checkpoint rollback. Existing ACP fixtures
 cover capability absence, missing sessions, ambiguous errors, cancellation and
 redacted prompt/persistence failures.
-[src: file: backend/src/api/discussions/streaming.rs:10136-10467#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
+[src: file: backend/src/api/discussions/streaming.rs:10151-10487#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 [src: file: backend/src/db/acp_runtime_sessions.rs:402-531#completed_checkpoint_is_scoped_and_a_new_turn_invalidates_it_before_prompt]
-[src: file: backend/src/agents/runner.rs:17479-17580#cli_print_checkpoint_requires_the_same_turn_store_and_is_retired_before_init]
-[src: file: backend/src/agents/runner.rs:17637-17841#run_acp_session_uses_resume_and_keeps_the_existing_fallback]
+[src: file: backend/src/agents/runner.rs:17735-17836#cli_print_checkpoint_requires_the_same_turn_store_and_is_retired_before_init]
+[src: file: backend/src/agents/runner.rs:17893-18097#run_acp_session_uses_resume_and_keeps_the_existing_fallback]
 
 These tests do not launch a live provider or qualify real model behavior.
 Kronn normalizes ACP token counts but does not yet normalize optional cumulative

@@ -439,7 +439,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/setup.rs:2995#validate_saved],
     and to a workflow's Exec command, setup command, allowlist entries and
     inline CollectApiData source commands, which all pass the allowlist rule
-    [src: file: backend/src/api/workflows.rs:317#wrapper_command_refusal].
+    [src: file: backend/src/api/workflows.rs:325#wrapper_command_refusal].
   - **A level never approves a line whose argument names a program** (round
     12). Some programs run another one named by a later argument: a
     subcommand or an option (`npm exec curl`, `pnpm dlx x`, `uv tool run x`,
@@ -560,7 +560,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/core/argv_roles.rs:276-280#is_runtime_client]. One
     approved before the rule is held at run, its approval withdrawn with one
     journal row, by the same path as an argument program; a saved line is
-    listed as waiting for a human [src: file: backend/src/core/inline_code.rs:425#level_never_approves],
+    listed as waiting for a human [src: file: backend/src/core/inline_code.rs:430#level_never_approves],
     and readiness flags a step with the `level_never_approves` reason, « a
     human must activate it » [src: file: backend/src/workflows/readiness.rs:977#step_level_refusal_reason].
     A human can still activate one: on the workflow page, « Approuver » on
@@ -568,7 +568,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     a read never returns, so the human's approval replaces the level's mark
     and a later revoke leaves it alone, as `/activate` does for a Quick Exec;
     a save that echoes or omits the mark keeps it the level's
-    [src: file: backend/src/api/workflows.rs:2830#human_replaces]. Since round
+    [src: file: backend/src/api/workflows.rs:2946#human_replaces]. Since round
     17 every human approval of a step asks for the strong proof `/activate`
     asks, as any human approval of a Quick Exec does (KT-1496), whoever wrote
     its lines, since a token-less caller on this machine counts as a human: a
@@ -576,11 +576,11 @@ the user, outside the vault sandbox, with its output returned to the model.
     list (same name, same lines). The tick of a waiting step, a re-approve
     after a revoke, a rename or copy, a move to the other list, a changed line
     and the replacement of a level's mark (round 15) all give one
-    [src: file: backend/src/api/workflows.rs:4063-4072#approval_needs_proof]. It
+    [src: file: backend/src/api/workflows.rs:4179-4188#approval_needs_proof]. It
     holds through `PUT /api/workflows/{id}`, the step PATCH, `POST
     /api/workflows` and the wizard's `POST /api/workflows/bundle/human` alike
     (all conditional routes)
-    [src: file: backend/src/api/workflows.rs:3102-3104#creates_an_approval]; an
+    [src: file: backend/src/api/workflows.rs:3218-3220#creates_an_approval]; an
     echo save of an approved step, a revoke and an edit without the tick ask
     nothing. A deleted step added back, or an imported one (an import drops
     every approval it carries), is its saver's: its lines are a human's, as
@@ -588,7 +588,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     with run values waits for an approval that asks for the proof. A rename
     or a move to the other list leaves the agent's lines the agent's: an unchanged line is matched by its
     identity in any stored step of either list, not only by the step's name
-    [src: file: backend/src/api/workflows.rs:4128-4130#agent_line_in]. A save is
+    [src: file: backend/src/api/workflows.rs:4244-4246#agent_line_in]. A save is
     refused without the proof from any in-process caller too (an in-process
     create is one of Kronn's own templates, which carry no approval); at the
     write, the approvals are checked against the workflow as stored then, after
@@ -597,10 +597,10 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:4739#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:4855#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
-    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4139-4142#as_proof_refusal].
+    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4255-4258#as_proof_refusal].
     A runtime client no list knows is a residual, as an unlisted launcher is.
   - **Runtime channels** (KT-2295, owner decision of 8 December 2026). A
     client refused by name leaves the daemon itself reachable, so everything a
@@ -682,12 +682,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     absent from every bridge token). Off, Trusted no longer widens a validation
     to Docker and Full access runs it with the runtimes closed; a human who
     opened Docker to the project keeps it under Full access
-    [src: file: backend/src/api/orchestration.rs:10068#of_run]. A validation
+    [src: file: backend/src/api/orchestration.rs:10126#of_run]. A validation
     that needed Docker is recognised as before, by the runtime's refusal at the
     end of its output (KT-1433), Podman's « Cannot connect to Podman » too,
     and is held with a message that names the setting and where to turn it on,
     never sent back to the worker
-    [src: file: backend/src/api/orchestration.rs:10278-10280#DOCKER_HELD_FIX]. It is
+    [src: file: backend/src/api/orchestration.rs:10336-10338#DOCKER_HELD_FIX]. It is
     held only where a sandbox closed Docker: the lane's for a Trusted
     validation, which the vault protection does not turn off, and for Full
     access the level's, which it does. With no sandbox on the host, neither
@@ -739,7 +739,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/quick_execs.rs:94#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
     until edited »), so the agent can fix it with `qe_update` (round 14)
-    [src: file: backend/src/api/agent_tools.rs:5410-5411#stale],
+    [src: file: backend/src/api/agent_tools.rs:5443-5444#stale],
     and readiness reports it as a command to edit, not an approval to give
     [src: file: backend/src/workflows/readiness.rs:19-21#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
@@ -767,15 +767,15 @@ the user, outside the vault sandbox, with its output returned to the model.
     leaves it out of « Tout activer ». Round 13: `GET /unsafe-steps` leaves out
     the findings of a stale phase too, so the editor never offers
     « Approuver » for a line the run refuses all the same
-    [src: file: backend/src/api/workflows.rs:2508-2513#unsafe_steps_of]; a
+    [src: file: backend/src/api/workflows.rs:2624-2629#unsafe_steps_of]; a
     background job refuses a stale saved line first, and the list of lines an
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
-    [src: file: backend/src/api/agent_jobs.rs:434#stale_quick_exec_refusal]
-    [src: file: backend/src/api/agent_tools.rs:5410#stale_quick_exec_refusal].
+    [src: file: backend/src/api/agent_jobs.rs:435#stale_quick_exec_refusal]
+    [src: file: backend/src/api/agent_tools.rs:5443#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
-    another program than the binary compared [src: file: backend/src/api/workflows.rs:291-296#FORBIDDEN].
+    another program than the binary compared [src: file: backend/src/api/workflows.rs:299-304#FORBIDDEN].
   - **A backup restore.** An archive this instance did not seal drops every
     approval and keeps the file's agent mark, as every other import does: a
     static agent line comes back the agent's and waiting, never a human's
@@ -800,9 +800,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     skips a step whose command, setup command or inline CollectApiData source
     runs a binary blocked in the workflow's project: the step waits for a human
     [src: file: backend/src/db/quick_execs.rs:203#step_commands]
-    [src: file: backend/src/api/workflows.rs:2999#step_block]. The level never
+    [src: file: backend/src/api/workflows.rs:3115#step_block]. The level never
     approves a step of a workflow with no project, as it never approves a
-    global line [src: file: backend/src/api/workflows.rs:2988#is_none_or].
+    global line [src: file: backend/src/api/workflows.rs:3104#is_none_or].
     Recording a block also takes back the level's approval of such steps in
     the project's workflows [src: file: backend/src/db/quick_execs.rs:289#list_workflows],
     and the run checks the block again for a step or an inline source only a
@@ -835,7 +835,7 @@ the user, outside the vault sandbox, with its output returned to the model.
 - Run a line it saved and nobody approved. The run, a workflow's CollectApiData
   source, readiness, the pending-approvals list and a background job all apply
   one rule: an agent's unapproved line waits, static or not
-  [src: file: backend/src/core/inline_code.rs:345#quick_exec_approval_needed].
+  [src: file: backend/src/core/inline_code.rs:350#quick_exec_approval_needed].
   The run refuses it before resolving any value or starting the program, with
   the « en attente d'activation » message [src: file: backend/src/api/quick_execs.rs:1232#saved_quick_exec_waiting].
 - Get a level's approval with no sandbox (owner decision, 2026-12-03). When
@@ -844,7 +844,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   not approve the agent's line: it waits for a human, as under Standard. A line
   a level approved while the sandbox was active is refused on every path above
   once the sandbox is gone, and a human activation makes it usable again
-  [src: file: backend/src/core/inline_code.rs:400#saved_quick_exec_waiting].
+  [src: file: backend/src/core/inline_code.rs:405#saved_quick_exec_waiting].
   The Trust panel says so (`trust.effect.quick_exec_line`). The other KT-1492
   approvals are unchanged.
 - Swap what an activation covers. The human activates one **execution**: a
