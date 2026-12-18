@@ -26,6 +26,8 @@ const BACKEND_PREFIXES = [
   // KT-1017 — inline-code refusals are long and carry the fix: keep them whole.
   'Quick Exec',
   'Action rapide CLI',
+  // KT-2328 — a step's refusal names its kind as the wizard does (« Étape Exec « … » »).
+  'Étape',
   'Step Exec',
   'Recovery failed',
   'Discussion',

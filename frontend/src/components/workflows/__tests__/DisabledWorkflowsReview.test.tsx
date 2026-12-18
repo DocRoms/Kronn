@@ -93,7 +93,7 @@ describe('DisabledWorkflowsReview (KT-2324)', () => {
     api.autoDisabled.mockResolvedValue([paused]);
     api.get.mockResolvedValue({ id: 'wf-fan', workspace_config: null });
     api.update.mockRejectedValue(new ApiRequestError(
-      'Step SubWorkflow « review_each » runs a foreach…', 'sub_workflow_foreach_needs_worktree',
+      'Étape Sous-workflow « review_each » : sa boucle foreach lit un fichier du worktree…', 'sub_workflow_foreach_needs_worktree',
       { error_params: { step: 'review_each' } },
     ));
     render(<DisabledWorkflowsReview workflowIds={['wf-fan']} banner={count => `banner ${count}`} />);

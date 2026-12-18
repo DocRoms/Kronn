@@ -1686,6 +1686,29 @@ impl StepType {
         }
     }
 
+    /// The step kind as the French interface names it (`wiz.stepType*` in fr.ts),
+    /// for the server's messages about a step.
+    pub fn interface_term(&self) -> &'static str {
+        match self {
+            StepType::Agent => "Agent",
+            StepType::ApiCall => "API",
+            StepType::BatchQuickPrompt => "Quick Prompt en lot",
+            StepType::Notify => "Notification",
+            StepType::Gate => "Validation humaine",
+            StepType::Exec => "Exec",
+            StepType::BatchApiCall => "API en lot",
+            StepType::JsonData => "JSON",
+            StepType::CollectApiData => "Collecter des données",
+            StepType::TransformData => "Transformer les données",
+            StepType::PublishPageData => "Mettre à jour un Artifact",
+            StepType::SubWorkflow => "Sous-workflow",
+            StepType::TriggerWorkflow => "Déclencher un workflow",
+            StepType::DelegateSubtasks => "Déléguer les sous-tâches",
+            StepType::TaskBoard => "Tableau de tâches",
+            StepType::Decide => "Décision (IA)",
+        }
+    }
+
     /// The names of [`StepType::ALL`].
     pub fn names() -> Vec<&'static str> {
         Self::ALL.iter().map(StepType::name).collect()

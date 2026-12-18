@@ -5,7 +5,7 @@
 //! One classifier serves the save-time validator, the run-time refusal and
 //! the per-workflow report, so the three can never disagree.
 
-use crate::models::{UnsafeExecStep, WorkflowStep};
+use crate::models::{StepType, UnsafeExecStep, WorkflowStep};
 
 /// Shells whose `-c` argument is a script.
 const SHELLS: &[&str] = &[
@@ -261,7 +261,12 @@ pub fn validation_error(
     args: &[String],
     trust: impl Into<Trust>,
 ) -> Option<String> {
-    refusal(&format!("Step Exec « {step} »"), cmd, args, &trust.into())
+    refusal(
+        &format!("Étape {} « {step} »", StepType::Exec.interface_term()),
+        cmd,
+        args,
+        &trust.into(),
+    )
 }
 
 /// Save-time refusal for a Quick Exec, with the same rule, message and
@@ -595,7 +600,11 @@ pub fn classify_step(step: &WorkflowStep, on_failure: bool) -> Vec<UnsafeExecSte
             (InlineFinding::UnmodelledProgram(program, path), _) => (
                 None,
                 Some(approval_message(
-                    &format!("Step Exec « {} »", step.name),
+                    &format!(
+                        "Étape {} « {} »",
+                        StepType::Exec.interface_term(),
+                        step.name
+                    ),
                     program,
                     path,
                     trust.agent_written,
@@ -644,7 +653,11 @@ pub fn classify_step(step: &WorkflowStep, on_failure: bool) -> Vec<UnsafeExecSte
                     let unmodelled = stdin_unmodelled_program(command, &step.exec_args, &trust);
                     let manual_fix = match &unmodelled {
                         Some(program) => approval_message(
-                            &format!("Step Exec « {} » (stdin)", step.name),
+                            &format!(
+                                "Étape {} « {} » (stdin)",
+                                StepType::Exec.interface_term(),
+                                step.name
+                            ),
                             program,
                             placeholder.trim_start_matches("{{").trim_end_matches("}}"),
                             trust.agent_written,
@@ -711,16 +724,20 @@ pub fn stdin_validation_error(
             return None;
         }
         return Some(unmodelled_message(
-            &format!("Step Exec « {step} » (stdin)"),
+            &format!(
+                "Étape {} « {step} » (stdin)",
+                StepType::Exec.interface_term()
+            ),
             &program,
             path.trim_start_matches("{{").trim_end_matches("}}"),
         ));
     }
     Some(format!(
-        "Step Exec « {step} » : `{cmd}` lit son programme sur stdin, et `exec_stdin` y place \
+        "Étape {} « {step} » : `{cmd}` lit son programme sur stdin, et `exec_stdin` y place \
          `{path}` — la valeur serait exécutée. Donnez le code au programme (script ou code inline \
          sans valeur) et passez la valeur en argument séparé, ou faites lire stdin par un code qui \
-         la traite comme des données (`[\"-c\", \"import sys; print(sys.stdin.read())\"]`)."
+         la traite comme des données (`[\"-c\", \"import sys; print(sys.stdin.read())\"]`).",
+        StepType::Exec.interface_term()
     ))
 }
 

@@ -965,6 +965,35 @@ fn api_error_code_strings_are_stable_snake_case() {
     assert_eq!(Internal.as_str(), "internal");
 }
 
+/// KT-2328 — the server names a step kind as the wizard does: each term is the
+/// kind's French label in fr.ts.
+#[test]
+fn every_step_kind_reads_as_the_wizard_names_it() {
+    let fr = include_str!("../../../frontend/src/lib/i18n/locales/fr.ts");
+    for kind in StepType::ALL {
+        let key = match kind {
+            StepType::Agent => "wiz.stepTypeAgent",
+            StepType::ApiCall => "wiz.stepTypeApiCall",
+            StepType::BatchQuickPrompt => "wiz.stepTypeBatchQP",
+            StepType::Notify => "wiz.stepTypeNotify",
+            StepType::Gate => "wiz.stepTypeGate",
+            StepType::Exec => "wiz.stepTypeExec",
+            StepType::BatchApiCall => "wiz.stepTypeBatchApi",
+            StepType::JsonData => "wiz.stepTypeJsonData",
+            StepType::CollectApiData => "wiz.stepTypeCollectApiData",
+            StepType::TransformData => "wiz.stepTypeTransformData",
+            StepType::PublishPageData => "wiz.stepTypePublishPage",
+            StepType::SubWorkflow => "wiz.stepTypeSubWorkflow",
+            StepType::TriggerWorkflow => "wiz.stepTypeTriggerWorkflow",
+            StepType::DelegateSubtasks => "wiz.stepTypeDelegateSubtasks",
+            StepType::TaskBoard => "wiz.stepTypeTaskBoard",
+            StepType::Decide => "wiz.stepTypeDecide",
+        };
+        let entry = format!("'{key}': '{}',", kind.interface_term());
+        assert!(fr.contains(&entry), "fr.ts has no {entry}");
+    }
+}
+
 /// KT-2270 — every batch refusal code has its sentence in the interface's table
 /// (`CODED_REFUSALS`): the code union is not exported to TypeScript. So do the
 /// install, enrolment and local-or-token refusals of KT-2332/2334, and the commit

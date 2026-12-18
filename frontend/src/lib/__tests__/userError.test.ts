@@ -13,6 +13,8 @@ describe('userError', () => {
         + 'dans du code, une valeur peut toujours être exécutée (heredoc, eval, guillemets), même filtrée par `|sh`. '
         + 'passe la valeur en argument séparé après le script… Arguments proposés : ["-c","import sys\\nprint(sys.argv[1])","{{ticket}}"]';
       expect(userError(new Error(refusal))).toBe(refusal);
+      expect(userError(refusal.replace('Action rapide CLI', 'Étape Exec'))).toBe(refusal.replace('Action rapide CLI', 'Étape Exec'));
+      // A server from before KT-2328 still names it « Step Exec ».
       expect(userError(refusal.replace('Action rapide CLI', 'Step Exec'))).toBe(refusal.replace('Action rapide CLI', 'Step Exec'));
       // A server from before the rename still names it « Quick Exec ».
       expect(userError(refusal.replace('Action rapide CLI', 'Quick Exec'))).toBe(refusal.replace('Action rapide CLI', 'Quick Exec'));
@@ -267,7 +269,7 @@ describe('localizedRefusal (KT-2270)', () => {
     ['bootstrap_agent_disabled', 'Codex is disabled.', { agent: 'Codex' }, 'Codex'],
     ['bootstrap_agent_no_api_key', 'Codex has no API key.', { agent: 'Codex' }, 'Codex'],
     ['bootstrap_agent_not_signed_in', 'Codex is not signed in.', { agent: 'Codex' }, 'Codex'],
-    ['sub_workflow_foreach_needs_worktree', 'Step SubWorkflow « review_each » runs a foreach', { step: 'review_each' }, 'review_each'],
+    ['sub_workflow_foreach_needs_worktree', 'Étape Sous-workflow « review_each » : sa boucle foreach lit un fichier du worktree', { step: 'review_each' }, 'review_each'],
     // KT-2332 — a run value not revealed, and a Quick Exec block lifted already.
     ['snapshot_key_unavailable', 'Snapshot key unavailable', {}, null],
     ['variable_unavailable', 'Variable unavailable or expired', {}, null],
