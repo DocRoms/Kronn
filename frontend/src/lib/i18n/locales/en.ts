@@ -1,10 +1,10 @@
 import type { TranslationDict } from '../../i18n';
 
 const en: TranslationDict = {
-  "publish.state.pushed": "Branches pushed, requests to open",
-  "publish.summaryPushed.one": "{0} branch pushed, its request is still to open on the forge",
-  "publish.summaryPushed.other": "{0} branches pushed, their requests are still to open on the forge",
-  "publish.problem.unsupported_forge": "The forge is neither GitHub nor GitLab: open the request there.",
+  "publish.state.pushed": "Branches pushed, PRs to open",
+  "publish.summaryPushed.one": "{0} branch pushed, its PR is still to open on the forge",
+  "publish.summaryPushed.other": "{0} branches pushed, their PRs are still to open on the forge",
+  "publish.problem.unsupported_forge": "The forge is neither GitHub nor GitLab: open the PR there.",
   "publish.more": "Publish the other repositories",
   "publish.problem.not_listed": "This repository is no longer in the publication: reload the card.",
   "publish.problem.worker_live": "A worker of this discussion is still working in this repository.",
@@ -34,7 +34,7 @@ const en: TranslationDict = {
   "publish.files.one": "{0} file",
   "publish.files.other": "{0} files",
   "publish.existing": "PR already open",
-  "publish.otherForge": "unsupported forge: the branch is pushed, the PR is yours to open there",
+  "publish.otherForge": "unsupported forge: the branch will be pushed, the PR is yours to open there",
   "publish.draft": "Open the PRs as drafts",
   "publish.action": "Publish",
   "publish.state.done": "Published",

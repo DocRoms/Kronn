@@ -27,7 +27,7 @@ const terms = termsRaw as {
   hashLabel: (text: string) => string;
   compileGlossary: (g: unknown) => unknown;
   validateGlossary: (g: unknown) => string[];
-  findViolations: (compiled: unknown, locale: string, text: string) => string[];
+  findViolations: (compiled: unknown, locale: string, text: string, key?: string) => string[];
   buildBaseline: (args: { dictionaries: Dicts; glossary: unknown; previous?: Baseline; acceptNew?: boolean }) => Baseline;
   checkTerms: (args: { dictionaries: Dicts; glossary: unknown; baseline: Baseline }) => Report;
   serializeBaseline: (b: Baseline) => string;
@@ -324,5 +324,71 @@ describe('the shipped locales', () => {
   it('records the count per cluster that the baseline holds', () => {
     const recount = terms.buildBaseline({ dictionaries: dictionaries as Dicts, glossary, previous: baselineJson as Baseline });
     expect(recount.counts).toEqual((baselineJson as Baseline).counts);
+  });
+});
+
+describe('a concept that holds for some keys only (KT-2353)', () => {
+  const scoped = (keys: unknown) => ({
+    version: 1,
+    concepts: [{ id: 'x', keys, terms: { en: 'PR', fr: 'PR', es: 'PR', zh: 'PR' }, synonyms: { en: ['requests?'] } }],
+  });
+
+  it('reports its synonyms in a listed key or a listed prefix.* family, nowhere else', () => {
+    const compiledScoped = terms.compileGlossary(scoped(['publish.*', 'git.prTitle']));
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'publish.state.pushed')).toEqual(['term:x:requests?']);
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'git.prTitle')).toEqual(['term:x:requests?']);
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'git.prTitleHint')).toEqual([]);
+    expect(terms.findViolations(compiledScoped, 'en', 'The request failed', 'api.error')).toEqual([]);
+    expect(terms.findViolations(compiledScoped, 'en', 'The request failed')).toEqual([]);
+  });
+
+  it('rejects keys that are not a non-empty list of keys', () => {
+    for (const keys of ['publish.*', [], [' ']]) {
+      expect(terms.validateGlossary(scoped(keys)).join('\n'), JSON.stringify(keys)).toMatch(/concept 'x': keys must be/);
+    }
+    expect(terms.validateGlossary(scoped(['publish.*']))).toEqual([]);
+  });
+});
+
+describe('the publication card names each thing one way (KT-2353)', () => {
+  const check = (locale: 'en' | 'es' | 'zh', key: string, text: string) => terms.checkTerms({
+    dictionaries: { ...(dictionaries as Dicts), [locale]: { ...(dictionaries[locale] as Record<string, string>), [key]: text } },
+    glossary,
+    baseline: baselineJson as Baseline,
+  }).failures;
+
+  it('fails once « request » sits beside « PR » in English, « subir » beside « enviar » in Spanish, « 打开 » beside « 创建 » in Chinese', () => {
+    expect(check('en', 'publish.state.pushed', 'Branches pushed, requests to open')).toEqual([
+      { locale: 'en', key: 'publish.state.pushed', reason: 'new', violations: ['term:pull-request:requests?'] },
+    ]);
+    expect(check('es', 'publish.outcome.pushed_only', 'Rama subida, sin PR')).toEqual([
+      { locale: 'es', key: 'publish.outcome.pushed_only', reason: 'new', violations: ['term:push:sub(?:ir|e|en|ida|idas|ido|idos|iendo)'] },
+    ]);
+    expect(check('zh', 'publish.outcome.pushed_only', '分支已推送，未打开 PR')).toEqual([
+      { locale: 'zh', key: 'publish.outcome.pushed_only', reason: 'new', violations: ['term:open-pr:打开'] },
+    ]);
+    // The same words stay free outside the card.
+    expect(check('en', 'publish.state.pushed', 'Branches pushed, PRs to open')).toEqual([]);
+    expect(violations('zh', '打开文件')).toEqual([]);
+  });
+
+  it('says, before publishing, that the branch will be pushed, as fr, es and zh do', () => {
+    expect(dictionaries.en['publish.otherForge']).toMatch(/the branch will be pushed/);
+  });
+
+  // es.ts says « tú » (« tu »/« tus » ~230 times, « usted » 5): the card does too.
+  it('speaks to the reader in « tú » in Spanish, as the rest of es.ts does', () => {
+    const usted = /(?<!\p{L})(?:abra|recargue|configúrelo|configúrela|vuelva|elija|pulse|introduzca|seleccione|usted)(?!\p{L})/iu;
+    const formal = Object.entries(dictionaries.es as Record<string, string>)
+      .filter(([key, text]) => key.startsWith('publish.') && usted.test(text))
+      .map(([key]) => key);
+    expect(formal).toEqual([]);
+  });
+
+  it('leaves no English in the zh audit notice shown on the same screen', () => {
+    const notice = (dictionaries.zh as Record<string, string>)['audit.unauditedWarning'];
+    // The agents' names in brackets are names; « AI » is the term zh uses.
+    expect(notice.replace(/（[^）]*）/g, '').match(/[A-Za-z]{2,}/g)).toEqual(['AI']);
+    expect(notice).toContain('所有代理');
   });
 });

@@ -109,6 +109,14 @@ function matchesOutside(re, text, ranges) {
   return false;
 }
 
+// A concept may hold for some labels only: its `keys` lists exact keys and
+// `prefix.*` families. A rule without keys holds for every label.
+function holdsFor(rule, key) {
+  if (!rule.keys) return true;
+  return key !== undefined && rule.keys.some(entry =>
+    entry.endsWith('.*') ? key.startsWith(entry.slice(0, -1)) : key === entry);
+}
+
 // ── Glossary ─────────────────────────────────────────────────────────────
 export function compileGlossary(glossary) {
   const rules = Object.fromEntries(LOCALES.map(locale => [locale, []]));
@@ -121,6 +129,7 @@ export function compileGlossary(glossary) {
           source,
           re: synonymRegex(locale, source),
           allow: concept.allow?.[locale] ?? [],
+          keys: concept.keys,
         });
       }
     }
@@ -148,11 +157,13 @@ export function compileGlossary(glossary) {
   return rules;
 }
 
-/** Rule ids broken by one label, in glossary order. */
-export function findViolations(compiled, locale, text) {
+/** Rule ids broken by one label, in glossary order. A rule scoped to some
+ *  keys is checked only when `key` is one of them. */
+export function findViolations(compiled, locale, text, key) {
   const prose = stripNonProse(text);
   const found = [];
   for (const rule of compiled[locale] ?? []) {
+    if (!holdsFor(rule, key)) continue;
     if (matchesOutside(rule.re, prose, allowedRanges(prose, rule.allow))) found.push(rule.id);
   }
   return found;
@@ -175,6 +186,10 @@ export function validateGlossary(glossary) {
     if (!concept.id) errors.push('a concept has no id');
     if (ids.has(concept.id)) errors.push(`concept '${concept.id}' is declared twice`);
     ids.add(concept.id);
+    if (concept.keys !== undefined
+      && (!Array.isArray(concept.keys) || !concept.keys.length || concept.keys.some(k => typeof k !== 'string' || !k.trim()))) {
+      errors.push(`concept '${concept.id}': keys must be a non-empty list of keys or 'prefix.*' families`);
+    }
     for (const locale of LOCALES) {
       if (!concept.terms?.[locale]) errors.push(`concept '${concept.id}': no term for ${locale}`);
       for (const source of concept.synonyms?.[locale] ?? []) {
@@ -253,7 +268,7 @@ export function buildBaseline({ dictionaries, glossary, previous, acceptNew = fa
     for (const [key, text] of Object.entries(dictionaries[locale] ?? {})) {
       const hash = hashLabel(text);
       // The register has no baseline: « vous » and « 您 » everywhere are owner decisions.
-      let found = findViolations(compiled, locale, text).filter(id => !isRegisterRule(id));
+      let found = findViolations(compiled, locale, text, key).filter(id => !isRegisterRule(id));
       if (!acceptNew) {
         const before = previous?.labels?.[locale]?.[key];
         found = before && before[0] === hash ? found.filter(id => before.includes(id)) : [];
@@ -279,7 +294,7 @@ export function checkTerms({ dictionaries, glossary, baseline }) {
     const recorded = baseline?.labels?.[locale] ?? {};
     const allowKeys = glossary.register?.[locale]?.allowKeys ?? {};
     for (const [key, text] of Object.entries(dict)) {
-      const found = findViolations(compiled, locale, text)
+      const found = findViolations(compiled, locale, text, key)
         .filter(id => !(isRegisterRule(id) && key in allowKeys));
       if (!found.length) continue;
       const before = recorded[key];
@@ -294,7 +309,7 @@ export function checkTerms({ dictionaries, glossary, baseline }) {
       }
     }
     for (const key of Object.keys(recorded)) {
-      if (!(key in dict) || findViolations(compiled, locale, dict[key]).length === 0) {
+      if (!(key in dict) || findViolations(compiled, locale, dict[key], key).length === 0) {
         resolved.push(`${locale} ${key}`);
       }
     }

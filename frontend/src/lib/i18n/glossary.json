@@ -55,7 +55,7 @@
         "es": ["conversaci(?:ón|ones)", "rooms?", "salas?"],
         "zh": ["对话", "会话", "房间"]
       },
-      "allow": { "zh": ["对话框", "CLI 会话"] }
+      "allow": { "zh": ["对话框", "CLI 会话", "会话重置"] }
     },
     {
       "id": "main-agent",
@@ -307,6 +307,30 @@
       "decided": "proposed",
       "terms": { "en": "sandbox", "fr": "bac à sable", "es": "sandbox", "zh": "沙箱" },
       "synonyms": { "en": [], "fr": ["sandbox(?:es)?"], "es": [], "zh": ["沙盒"] }
+    },
+    {
+      "id": "pull-request",
+      "meaning": "What the publication card opens on a forge for each pushed branch (KT-2353): « PR » in every locale, as its button says, a GitLab merge request included. Elsewhere « request » is an HTTP request: the rule holds for the card's keys only.",
+      "decided": "proposed",
+      "keys": ["publish.*"],
+      "terms": { "en": "PR", "fr": "PR", "es": "PR", "zh": "PR" },
+      "synonyms": { "en": ["requests?"], "fr": [], "es": [], "zh": [] }
+    },
+    {
+      "id": "push",
+      "meaning": "Sending a branch to its remote, in the publication card (KT-2353). es « subir » is also an upload elsewhere: the rule holds for the card's keys only.",
+      "decided": "proposed",
+      "keys": ["publish.*"],
+      "terms": { "en": "push", "fr": "pousser", "es": "enviar", "zh": "推送" },
+      "synonyms": { "en": [], "fr": [], "es": ["sub(?:ir|e|en|ida|idas|ido|idos|iendo)"], "zh": [] }
+    },
+    {
+      "id": "open-pr",
+      "meaning": "Opening a PR on the forge, in the publication card (KT-2353): zh 创建, never 打开 (a file or a dialog elsewhere) nor 发起.",
+      "decided": "proposed",
+      "keys": ["publish.*"],
+      "terms": { "en": "open", "fr": "ouvrir", "es": "abrir", "zh": "创建" },
+      "synonyms": { "en": [], "fr": [], "es": [], "zh": ["打开", "发起"] }
     }
   ],
   "homonyms": [

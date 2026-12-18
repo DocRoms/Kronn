@@ -73,7 +73,14 @@ enforce these yet.
   phrases; a match that overlaps one is not reported. The tab names
   « Automatisation », « Automation », « Automatización » and « serveur MCP »,
   « MCP kronn-internal »… are there, and « CLI 会话 » (a CLI session, not a
-  discussion; KT-1936).
+  discussion; KT-1936) and « 会话重置 » (a session reset; KT-2353).
+- **A concept scoped to some labels:** a concept with `keys` (exact keys and
+  `prefix.*` families, as the homonyms list them) is checked in those labels
+  only, for a word that means something else elsewhere. The publication card
+  (`publish.*`, KT-2353) says « PR », never « request » (an HTTP request
+  elsewhere), in English; « enviar » for the push, never « subir » (an upload
+  elsewhere), in Spanish; « 创建 » for opening a PR, never « 打开 » (opening a
+  file or a dialog elsewhere) or « 发起 », in Chinese.
   `[src: file: frontend/scripts/i18n-terms.mjs:152#findViolations]`
 
 For the glossary terms, it fails only on a label that is **new**, **touched**

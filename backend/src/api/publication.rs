@@ -396,14 +396,14 @@ fn result_line(lang: RoomLang, result: &PublishResult) -> String {
     let detail = result.detail.as_str();
     let what = match (result.outcome.as_str(), lang) {
         ("opened", RoomLang::Fr) => format!("PR ouverte vers `{detail}`"),
-        ("opened", RoomLang::En) => format!("request opened into `{detail}`"),
+        ("opened", RoomLang::En) => format!("PR opened into `{detail}`"),
         ("already_open", RoomLang::Fr) => format!("PR déjà ouverte vers `{detail}`"),
-        ("already_open", RoomLang::En) => format!("request already open into `{detail}`"),
+        ("already_open", RoomLang::En) => format!("PR already open into `{detail}`"),
         ("pushed_only", RoomLang::Fr) => {
             "branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur elle".into()
         }
         ("pushed_only", RoomLang::En) => {
-            "branch pushed; the forge is neither GitHub nor GitLab, open the request there".into()
+            "branch pushed; the forge is neither GitHub nor GitLab, open the PR there".into()
         }
         ("refused", RoomLang::Fr) => format!("non publiée (`{detail}`)"),
         ("refused", RoomLang::En) => format!("not published (`{detail}`)"),
@@ -415,9 +415,19 @@ fn result_line(lang: RoomLang, result: &PublishResult) -> String {
         .as_deref()
         .map(|url| format!(" — {url}"))
         .unwrap_or_default();
+    // A space before the colon is French typography only.
+    let colon = lang.pick(" :", ":");
     format!(
-        "- **{}** `{}` : {what}{link}",
+        "- **{}** `{}`{colon} {what}{link}",
         result.project_name, result.branch
+    )
+}
+
+/// The line above the card: « PR », as the card itself says.
+fn card_heading(lang: RoomLang) -> &'static str {
+    lang.pick(
+        "Prêt à publier : une PR par dépôt",
+        "Ready to publish: one PR per repository",
     )
 }
 
@@ -668,10 +678,7 @@ pub fn post_publish_card(conn: &rusqlite::Connection, discussion_id: &str) -> an
     let lang = RoomLang::from_code(&room.language);
     let content = format!(
         "**{}**\n\n```kronn-publish\n{}\n```",
-        lang.pick(
-            "Prêt à publier : une PR par dépôt",
-            "Ready to publish: one request per repository"
-        ),
+        card_heading(lang),
         serde_json::json!({"version": 1, "discussion_id": discussion_id})
     );
     crate::db::discussions::insert_message(

@@ -153,7 +153,7 @@
         "凭证": 10
       },
       "discussion": {
-        "会话": 30,
+        "会话": 29,
         "对话": 58,
         "房间": 9
       },
@@ -1588,7 +1588,6 @@
       "apiCallLogs.source.agent_broker": ["95a782b5","term:agent:智能体"],
       "apiCallLogs.subtitle": ["4c22dec0","term:agent:智能体"],
       "audit.runningMcpFilterBanner": ["ed9cf219","term:plugin:MCPs?"],
-      "audit.unauditedWarning": ["3aced8d5","term:discussion:会话"],
       "audit.unauditedWarningWithBriefing": ["e69bcf62","term:discussion:会话"],
       "auditTimeline.activity.category.Mcp": ["5e1c1439","term:plugin:MCPs?"],
       "auditTimeline.activity.category.Think": ["9193c813","term:task:规划"],

@@ -276,3 +276,49 @@ fn a_task_whose_commit_left_the_branch_stops_the_publication() {
     group.tasks.push(lost);
     assert_eq!(describe(&group).problem.as_deref(), Some("branch_moved"));
 }
+
+fn published(outcome: &str, request_url: Option<&str>, detail: &str) -> PublishResult {
+    PublishResult {
+        project_id: "project-1".into(),
+        project_name: "docs-api".into(),
+        branch: "docs/doc-42".into(),
+        outcome: outcome.into(),
+        request_url: request_url.map(str::to_owned),
+        detail: detail.into(),
+    }
+}
+
+#[test]
+fn a_result_line_puts_a_space_before_its_colon_in_french_only() {
+    let pushed = published("pushed_only", None, "unsupported_forge");
+    assert_eq!(
+        result_line(RoomLang::En, &pushed),
+        "- **docs-api** `docs/doc-42`: branch pushed; the forge is neither GitHub nor GitLab, open the PR there"
+    );
+    assert_eq!(
+        result_line(RoomLang::Fr, &pushed),
+        "- **docs-api** `docs/doc-42` : branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur elle"
+    );
+}
+
+#[test]
+fn the_english_room_text_names_the_pr_as_the_card_does() {
+    let url = Some("https://github.com/o/docs-api/pull/7");
+    for outcome in ["opened", "already_open", "pushed_only", "refused", "failed"] {
+        let line = result_line(RoomLang::En, &published(outcome, url, "main"));
+        assert!(!line.to_lowercase().contains("request"), "{line}");
+        assert!(!line.contains(" :"), "{line}");
+    }
+    assert_eq!(
+        result_line(RoomLang::En, &published("opened", url, "main")),
+        "- **docs-api** `docs/doc-42`: PR opened into `main` — https://github.com/o/docs-api/pull/7"
+    );
+    assert_eq!(
+        card_heading(RoomLang::En),
+        "Ready to publish: one PR per repository"
+    );
+    assert_eq!(
+        card_heading(RoomLang::Fr),
+        "Prêt à publier : une PR par dépôt"
+    );
+}
