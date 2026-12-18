@@ -85,6 +85,9 @@ pub struct RoomReachPlan {
     pub native_limited: bool,
     /// An HTTP agent whose file tools open the room's roots (not at full access).
     pub http_limited: bool,
+    /// KT-2451 — Claude Code on a host with no system sandbox: the launch is
+    /// restricted to Kronn's tools, whatever the grants.
+    pub no_sandbox: bool,
 }
 
 use crate::models::discussion_scope::is_native_agent as is_native;
@@ -373,6 +376,7 @@ pub fn plan_with(
         native: is_native(agent),
         native_limited: is_native(agent) && !full_access && codex_confined,
         http_limited: is_http(agent) && !full_access && codex_confined,
+        no_sandbox: false,
     }
 }
 
@@ -462,9 +466,9 @@ impl PlannedProject {
                     format!("files: {path} (open for you, read-only: never edit it)")
                 }
                 Files::CodexDefault => format!(
-                    "files: {path} (readable: with its full access off, Codex reads the disk \
-                     as it is, this project included, and edits nothing, its own project \
-                     included; never edit it)"
+                    "files: {path} (readable: with no sandbox on this host, Codex reads the \
+                     disk as it is below Full access, this project included, and edits \
+                     nothing, its own project included; never edit it)"
                 ),
                 Files::Unrestricted => format!(
                     "files: {path} (never edit it: only a code grant opens a project's files \
@@ -476,16 +480,15 @@ impl PlannedProject {
                 Files::BeyondTheSandbox => BEYOND_THE_SANDBOX.to_string(),
             },
             Blocked(EditBlock::CodexSandbox) => format!(
-                "files: {path} (readable, not editable in this run: with its full access off, \
-                 Codex reads the disk as it is and edits nothing, its own project included. To \
-                 edit it, a human enables Settings › Agents and models › Codex › Full access, or asks \
-                 another agent. {NO_COPY})"
+                "files: {path} (readable, not editable in this run: this host has no sandbox \
+                 for Codex, so below Full access it reads the disk as it is and edits nothing, \
+                 its own project included. To edit it, a human raises Codex's level in the \
+                 room's Access panel, or asks another agent. {NO_COPY})"
             ),
-            Blocked(EditBlock::NativeBroker) => format!(
-                "files: {path} (not editable by you in this run: Kronn's permission broker holds \
-                 your runtime to this room's own project here; never open its `.env*`, \
-                 `.mcp.json` or MCP configs; another agent can edit it (Claude Code, or Codex \
-                 with full access). {NO_COPY})"
+            Blocked(EditBlock::NoSandbox) => format!(
+                "files: {path} (not opened for you in this run: this host has no system \
+                 sandbox, so below Full access you have Kronn's tools only; a human can raise \
+                 your level in the room's Access panel, or ask another agent. {NO_COPY})"
             ),
             Blocked(EditBlock::FullLevelRequired) => format!(
                 "files: {path} (not editable in this run: a native agent starts only with \
@@ -493,8 +496,8 @@ impl PlannedProject {
             ),
             Blocked(EditBlock::HttpTools) => format!(
                 "files: {path} (not opened for you in this run: your file tools reach this \
-                 room's own project only, whatever the grant; another agent can edit it \
-                 (Claude Code, or Codex with full access). {NO_COPY})"
+                 room's own project only, whatever the grant; another agent of the room may \
+                 edit it. {NO_COPY})"
             ),
             Blocked(EditBlock::HooksAtRoot) => format!(
                 "files: {path} (open for you, read-only: never edit it. The code grant is not \
@@ -513,6 +516,17 @@ impl PlannedProject {
 }
 
 impl RoomReachPlan {
+    /// KT-2451 — the block of a Claude Code launch the access decision restricts
+    /// (no system sandbox on the host): it edits no project, whatever the grant.
+    /// Only the words change: what the launch opens is decided elsewhere.
+    pub fn without_host_sandbox(mut self) -> Self {
+        self.no_sandbox = true;
+        for entry in &mut self.granted {
+            entry.edit = EditAccess::Blocked(EditBlock::NoSandbox);
+        }
+        self
+    }
+
     /// The validated checkouts to hand to the launch: read-only roots, and the
     /// writable ones of a `code` grant (`VerifiedCheckout::is_writable`).
     /// Those the launch leaves out come too, marked closed
@@ -578,6 +592,7 @@ impl RoomReachPlan {
             && !self.own_hooks_at_root
             && self.own_not_closable_yet.is_empty()
             && !self.native
+            && !self.no_sandbox
         {
             return String::new();
         }
@@ -627,6 +642,12 @@ impl RoomReachPlan {
                  `code`, read the others listed, and nothing else; an absolute path works only \
                  inside those. They never open Kronn's data, secret files, Git hooks and \
                  config, agent settings or instruction files.\n",
+            );
+        }
+        if self.no_sandbox {
+            out.push_str(
+                "\nThis host has no system sandbox: below Full access you run with Kronn's \
+                 tools only and edit no file, your own project included.\n",
             );
         }
         if self.own_hooks_at_root {
@@ -835,6 +856,36 @@ mod tests {
     use crate::agents::read_only_repos::{
         ReadOnlyRepos, ROOM_SETTINGS_MAX_BYTES, SETTINGS_INLINE_MAX_BYTES,
     };
+
+    /// KT-2451 — a Claude Code the host cannot sandbox edits no project: its
+    /// block says so for every grant instead of opening the checkout in words.
+    #[test]
+    fn a_launch_with_no_sandbox_is_told_it_edits_no_project() {
+        let reach = RoomReach {
+            granted: vec![
+                reached("p1", "infra", "/srv/infra", ScopeAccess::Code),
+                reached("p2", "docs", "/srv/docs", ScopeAccess::Read),
+            ],
+            requestable: vec![],
+        };
+        let held = plan(&AgentType::ClaudeCode, None, false, reach).without_host_sandbox();
+        let told = held.prompt();
+        assert!(
+            told.contains("This host has no system sandbox: below Full access you run with Kronn's tools only"),
+            "{told}"
+        );
+        assert_eq!(
+            told.matches("not opened for you in this run: this host has no system sandbox")
+                .count(),
+            2,
+            "{told}"
+        );
+        assert!(!told.contains("writable"), "{told}");
+        assert!(held
+            .granted
+            .iter()
+            .all(|entry| entry.edit == EditAccess::Blocked(EditBlock::NoSandbox)));
+    }
 
     #[test]
     fn full_room_scope_directs_agents_to_the_registry_without_requesting_grants() {
@@ -1250,10 +1301,12 @@ mod tests {
             .granted
             .iter()
             .all(|entry| entry.files == Files::CodexDefault));
-        // It is told which setting stops it, and not to work on a copy instead.
+        // It is told what stops it and what a human changes, and not to work on a
+        // copy instead (KT-2451: the per-agent switch is gone).
         let told = codex.prompt();
         assert!(
-            told.contains("Settings › Agents and models › Codex › Full access")
+            told.contains("raises Codex's level in the room's Access panel")
+                && !told.contains("› Full access")
                 && told.contains(NO_COPY),
             "{told}"
         );

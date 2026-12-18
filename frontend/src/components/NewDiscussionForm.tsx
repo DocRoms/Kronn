@@ -23,6 +23,7 @@ import type { ExternalApiConnectionView } from '../lib/api';
 import type { Project, AgentDetection, AgentReadiness, AgentType, AgentsConfig, Skill, AgentProfile, Directive, MessageTarget, ModelTier, ModelTierConfig, TrustLevel } from '../types/generated';
 import { isNativeAgent, requiresFullAccessToRun } from '../lib/agentFullAccess';
 import { restrictedAgentsText } from '../lib/accessRows';
+import { useInContainer } from '../lib/hostContext';
 import { AGENT_LABELS, AGENT_MENTIONS, MODEL_TIER_ICONS, isAgentRestricted as isAgentRestrictedUtil, isUsable, isHiddenPath, RTK_APPLICABLE, isRtkActive } from '../lib/constants';
 import { resolveCatalogTier, matchesCatalogSearch, catalogTargetSearchTerms } from '../lib/modelCatalogSelection';
 import { agentsSettingsLinkLabel, fullAccessRequiredText, serverReasonText } from '../lib/serverReason';
@@ -301,15 +302,22 @@ export function NewDiscussionForm({
     ? defaultAccess?.agents.filter(row => effectiveLaunchAgents.includes(row.agent)
       && row.level !== defaultAccess.effective.level) ?? []
     : [];
+  const inContainer = useInContainer();
   const isAgentRestricted = (agentType: AgentType): boolean => {
     // A native agent not yet enabled has its own warning above.
     if (requiresFullAccessToRun(agentAccess, agentType)) return false;
+    // KT-2451 — nothing holds Codex in a container: its own line says so.
+    if (inContainer && agentType === 'Codex') return false;
     if (accessLevel !== 'inherit'
       && (agentType === 'ClaudeCode' || agentType === 'Codex' || isNativeAgent(agentType))) {
       return accessLevel !== 'full';
     }
     return isAgentRestrictedUtil(agentAccess ?? undefined, agentType, defaultAccess);
   };
+  const codexInContainer = inContainer && launchAgentNow && effectiveLaunchAgents.includes('Codex')
+    && (accessLevel !== 'inherit'
+      ? accessLevel !== 'full'
+      : isAgentRestrictedUtil(agentAccess ?? undefined, 'Codex', defaultAccess));
 
   // ─── Effects ─────────────────────────────────────────────────────────────
 
@@ -1425,7 +1433,8 @@ export function NewDiscussionForm({
           </div>
         )}
 
-        {entryMode === 'conversation' && launchAgentNow && effectiveLaunchAgents.some(agent => isAgentRestricted(agent)) && (
+        {entryMode === 'conversation' && launchAgentNow
+          && (effectiveLaunchAgents.some(agent => isAgentRestricted(agent)) || codexInContainer) && (
           <div className="disc-restricted-warn">
             <AlertTriangle size={11} style={{ color: 'var(--kr-warning)', flexShrink: 0 }} />
             <span className="disc-restricted-warn-text">
@@ -1433,6 +1442,7 @@ export function NewDiscussionForm({
                 t,
                 effectiveLaunchAgents.filter(agent => isAgentRestricted(agent)),
                 agent => AGENT_LABELS[agent] ?? agent,
+                { codexInContainer },
               )}
               {' — '}
               <AppLink

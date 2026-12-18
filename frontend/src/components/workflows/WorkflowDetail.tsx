@@ -19,6 +19,7 @@ import { workflows as workflowsApi, quickPrompts as quickPromptsApi, skills as s
 import type { BatchPreview, ExecutionVariableMetadata } from '../../lib/api';
 import { isNativeAgent, requiresFullAccessToRun } from '../../lib/agentFullAccess';
 import { AGENT_LABELS, isAgentRestricted } from '../../lib/constants';
+import { useInContainer } from '../../lib/hostContext';
 import { fullAccessRequiredText } from '../../lib/serverReason';
 import { extractLikelyOutput } from '../../lib/extractLikelyOutput';
 import { DecisionModelPicker } from '../DecisionModelPicker';
@@ -478,6 +479,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
   const { tp, locale } = useT();
   // The workflow's access decides whether Claude Code or Codex runs confined.
   const { view: workflowAccess } = useAccessLevel({ scope: 'workflow', id: workflowId });
+  const inContainer = useInContainer();
   const isBatch = step.step_type?.type === 'BatchQuickPrompt';
   const isApi = step.step_type?.type === 'ApiCall';
   const isNotify = step.step_type?.type === 'Notify';
@@ -901,7 +903,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             <AlertTriangle size={10} />
             {fullAccessRequiredText(t, AGENT_LABELS[step.agent] ?? step.agent)}
           </span>
-        ) : isAgentLike && isAgentRestricted(agentAccess ?? undefined, step.agent, workflowAccess) && (
+        ) : isAgentLike && isAgentRestricted(agentAccess ?? undefined, step.agent, workflowAccess, inContainer) && (
           <span className="flex-row gap-1 text-xs text-warning" data-testid="step-restricted">
             <AlertTriangle size={10} />
             {isNativeAgent(step.agent)

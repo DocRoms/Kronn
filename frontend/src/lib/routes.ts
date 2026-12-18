@@ -95,6 +95,10 @@ export function pluginPath(configId: string): string {
 /** KT-2333 — the Plugins page filtered on the project this parameter names. */
 export const PLUGINS_PROJECT_PARAM = 'project';
 
+/** KT-2451 — a room's « Accès › Niveau » control, where an agent held below
+ *  Accès complet is raised: an agent line's link scrolls to it. */
+export const ACCESS_LEVEL_ANCHOR = 'access-panel-level';
+
 /** The Plugins page, filtered on a project when one is given. */
 export function pluginsPath(projectId?: string | null): string {
   return projectId

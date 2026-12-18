@@ -230,13 +230,16 @@ export const agentTextColor = (
  * shows it: a native agent until it is enabled, and below Accès complet
  * (KT-2451: refused there); Claude Code and Codex below Accès complet in the
  * scope that `access` resolves (a room, or the default access). Without that
- * view, no level is claimed. HTTP agents have no host access to hold back.
+ * view, no level is claimed. HTTP agents have no host access to hold back, and
+ * nothing holds Codex in a container (KT-2451: its sandbox does not run there).
  */
 export function isAgentRestricted(
   agentAccess: AgentsConfig | undefined,
   agentType: AgentType,
   access?: TrustScopeView | null,
+  inContainer = false,
 ): boolean {
+  if (inContainer && agentType === 'Codex') return false;
   const row = agentLevel(access, agentType);
   if (isNativeAgent(agentType)) {
     const key = ACCESS_AGENT_KEYS[agentType];

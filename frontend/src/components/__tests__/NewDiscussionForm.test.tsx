@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { NewDiscussionForm } from '../NewDiscussionForm';
+import { InContainerContext } from '../../lib/hostContext';
 import type { Project, AgentDetection, AgentReadiness, AgentType, AgentsConfig } from '../../types/generated';
 import { loadDraft, NEW_DISCUSSION_DRAFT_ID } from '../../lib/chat-drafts';
 import type { ExternalApiConnectionView } from '../../lib/api';
@@ -2046,6 +2047,25 @@ describe('NewDiscussionForm — Configuration links open in a new tab', () => {
     fireEvent.click(link);
     expect(onClose).toHaveBeenCalledOnce();
     expect(onNavigate).toHaveBeenCalledWith('settings', { scrollTo: 'settings-trust' });
+  });
+
+  it('says Codex under Docker runs unconfined, never that it runs confined (KT-2451)', async () => {
+    render(
+      <InContainerContext.Provider value>
+        <NewDiscussionForm
+          projects={[]}
+          agents={[CODEX_AGENT]}
+          configLanguage="fr"
+          agentAccess={{ codex: { full_access: false } } as unknown as AgentsConfig}
+          onSubmit={vi.fn()}
+          onClose={vi.fn()}
+          onNavigate={vi.fn()}
+          t={(key: string) => key}
+        />
+      </InContainerContext.Provider>,
+    );
+    await waitFor(() => expect(document.body.textContent).toContain('access.restricted.codexContainer'));
+    expect(document.body.textContent).not.toContain('access.restricted.agent');
   });
 
   it('says nothing when the agent runs at Accès complet by default (KT-2103)', async () => {

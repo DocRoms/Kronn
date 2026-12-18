@@ -40,6 +40,8 @@ describe('AccessPanel', () => {
     const projects = await within(panel).findByTestId('disc-scope-section');
     expect(control.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(trustApi.get).toHaveBeenCalledWith('room', 'd-1');
+    // KT-2451 — an agent line's « Accès › Niveau » link leads to this section.
+    expect(panel.querySelector('#access-panel-level')?.contains(control)).toBe(true);
     // The journal of every access change sits under both sections.
     const journal = within(panel).getByTestId('access-panel-journal');
     expect(journal.getAttribute('href')).toContain('settings-trust');

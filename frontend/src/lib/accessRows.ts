@@ -65,13 +65,20 @@ export function someAgentFull(view: View): boolean {
 type T = (key: string, ...args: (string | number)[]) => string;
 
 /** KT-2451 — the warning for agents held below Accès complet: Kronn refuses a
- *  native agent there instead of running it confined. */
-export function restrictedAgentsText(t: T, agents: readonly AgentType[], label: (agent: AgentType) => string): string {
+ *  native agent there instead of running it confined. Codex under Docker is
+ *  held by nothing (`codexInContainer`): the warning says so instead. */
+export function restrictedAgentsText(
+  t: T,
+  agents: readonly AgentType[],
+  label: (agent: AgentType) => string,
+  { codexInContainer = false }: { codexInContainer?: boolean } = {},
+): string {
   const confined = agents.filter(agent => !isNativeAgent(agent));
   const refused = agents.filter(isNativeAgent);
   return [
     confined.length > 0 ? t('access.restricted.agent', confined.map(label).join(', ')) : '',
     refused.length > 0 ? t('access.restricted.nativeRefused', refused.map(label).join(', ')) : '',
+    codexInContainer ? t('access.restricted.codexContainer') : '',
   ].filter(Boolean).join(' ');
 }
 

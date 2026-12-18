@@ -4778,14 +4778,22 @@ pub(super) async fn make_agent_stream_inner(
                     runner::resolve_agent_work_dir(workspace_path.as_deref(), &project_path).ok();
                 // The block states what the process really runs with (KT-2102);
                 // the launch below still receives the stored switch.
-                crate::agents::room_reach::plan_as_launched_with(
+                let plan = crate::agents::room_reach::plan_as_launched_with(
                     &agent_type,
                     work_dir.as_deref(),
                     full_access,
                     crate::core::env::is_docker(),
                     codex_confined,
                     reach,
-                )
+                );
+                // KT-2451 — a restricted Claude Code edits no project: its block says so.
+                if agent_type == crate::models::AgentType::ClaudeCode
+                    && own_confinement == Some(crate::core::access::Confinement::Restricted)
+                {
+                    plan.without_host_sandbox()
+                } else {
+                    plan
+                }
             }
             Err(error) => {
                 tracing::warn!(

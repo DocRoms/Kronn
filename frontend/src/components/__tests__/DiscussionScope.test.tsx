@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { expectOnePrimary } from '../../test/onePrimary';
-import type { CodeEdit, DiscussionScope, DiscussionProjectGrant, DiscussionScopeRequest, Project, TrustLevel } from '../../types/generated';
+import type { CodeEdit, DiscussionScope, ReadEdit, DiscussionProjectGrant, DiscussionScopeRequest, Project, TrustLevel } from '../../types/generated';
 import en from '../../lib/i18n/locales/en';
 import es from '../../lib/i18n/locales/es';
 import fr from '../../lib/i18n/locales/fr';
@@ -288,10 +288,10 @@ describe('DiscussionScopeSection', () => {
         grant({ id: 'g-read', project_id: 'p2', access: 'read' }),
       ],
       code_access: [
-        { agent: 'ClaudeCode', edit: 'opened' },
-        { agent: 'Codex', edit: 'codex_sandbox' },
-        { agent: 'GeminiCli', edit: 'full_level_required' },
-        { agent: 'OpenCode', edit: 'full_level_required' },
+        { agent: 'ClaudeCode', edit: 'opened', read: 'reads' },
+        { agent: 'Codex', edit: 'codex_sandbox', read: 'reads' },
+        { agent: 'GeminiCli', edit: 'full_level_required', read: 'reads' },
+        { agent: 'OpenCode', edit: 'full_level_required', read: 'reads' },
       ],
     }));
     renderSection();
@@ -303,21 +303,27 @@ describe('DiscussionScopeSection', () => {
     expect(within(agents).getByTestId('disc-scope-agent-ClaudeCode').dataset.edit).toBe('opened');
     const codex = within(agents).getByTestId('disc-scope-agent-Codex');
     expect(codex.textContent).toContain('access.projects.agents.codex_sandbox');
-    const settings = within(codex).getByRole('link', { name: 'access.projects.agents.openSettings:Codex' });
-    expect(settings.getAttribute('href')).toContain('settings-agent-config');
+    // KT-2451 — Codex is raised by the room's level, not by a setting.
+    const level = within(codex).getByRole('link', { name: 'access.projects.agents.openLevel' });
+    expect(level.getAttribute('href')).toBe('#access-panel-level');
     // KT-2451 — a native agent below Accès complet is never launched: its line says so.
     for (const agent of ['GeminiCli', 'OpenCode']) {
       expect(within(agents).getByTestId(`disc-scope-agent-${agent}`).textContent).toContain('access.projects.agents.full_level_required');
     }
     // Every line the server can send is written in every locale.
     const edits: Record<CodeEdit, true> = {
-      opened: true, unconfined: true, codex_sandbox: true, native_broker: true, http_tools: true, full_level_required: true,
+      opened: true, unconfined: true, codex_sandbox: true, http_tools: true, full_level_required: true,
+      no_sandbox: true, not_enabled: true, no_file_tools: true,
+    };
+    const reads: Record<Exclude<ReadEdit, 'reads'>, true> = {
+      every_project: true, every_project_tools: true, container: true, unconfined: true,
     };
     for (const locale of [en, es, fr, zh]) {
       for (const edit of Object.keys(edits)) expect(locale[`access.projects.agents.${edit}`], edit).toBeTruthy();
+      for (const read of Object.keys(reads)) expect(locale[`access.projects.readEdit.${read}`], read).toBeTruthy();
     }
-    // Only Codex's line points at a setting.
-    expect(within(agents).getAllByRole('link')).toHaveLength(1);
+    // Each agent held below Accès complet points at the level.
+    expect(within(agents).getAllByRole('link')).toHaveLength(3);
     // A read line names nobody: no agent edits it.
     expect(within(screen.getByTestId('disc-scope-grant-g-read')).queryByTestId('disc-scope-agents')).toBeNull();
   });
@@ -325,7 +331,7 @@ describe('DiscussionScopeSection', () => {
   it('says in red when no agent of the room can edit a Modification project, and stays closed when all can', async () => {
     api.scope.mockResolvedValue(scope({
       grants: [grant({ id: 'g-code', project_id: 'p3', access: 'code' })],
-      code_access: [{ agent: 'Ollama', edit: 'http_tools' }],
+      code_access: [{ agent: 'Ollama', edit: 'http_tools', read: 'reads' }],
     }));
     const { unmount } = renderSection();
     const none = await screen.findByTestId('disc-scope-agents');
@@ -334,7 +340,7 @@ describe('DiscussionScopeSection', () => {
 
     api.scope.mockResolvedValue(scope({
       grants: [grant({ id: 'g-code', project_id: 'p3', access: 'code' })],
-      code_access: [{ agent: 'ClaudeCode', edit: 'opened' }, { agent: 'Codex', edit: 'unconfined' }],
+      code_access: [{ agent: 'ClaudeCode', edit: 'opened', read: 'reads' }, { agent: 'Codex', edit: 'unconfined', read: 'reads' }],
     }));
     renderSection();
     const all = await screen.findByTestId('disc-scope-agents') as HTMLDetailsElement;

@@ -2,6 +2,8 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import type { FocusEvent } from 'react';
 import { MAX_VALIDATION_CEILING_SECS } from '../../lib/validationCeiling';
 import { AppLink } from '../AppLink';
+import { useInContainer } from '../../lib/hostContext';
+import { TRUST_SETTINGS_SECTION } from '../TrustLevel';
 import { newTabClickProps } from '../../lib/newTabNavigation';
 import { PAGE_PATHS, livePagePath, settingsSectionPath } from '../../lib/routes';
 import { AGENT_SETTINGS_ANCHOR, agentBlockText, isDefaultStepName, stepAgentBlocks, type AgentLaunchState, type StepAgentBlock } from '../../lib/agentLaunch';
@@ -31,7 +33,7 @@ import { buildQuickStartCatalogue, type UnifiedQuickStart } from '../../lib/work
 import { parseRepoUrl, buildOldestIssueRequest, inferTrackerSlugFromRepoUrl } from '../../lib/constants';
 import { isNativeAgent, requiresFullAccessToRun } from '../../lib/agentFullAccess';
 import { AGENT_LABELS, ALL_AGENT_TYPES, agentTextColor, isAgentRestricted } from '../../lib/constants';
-import { fullAccessRequiredText } from '../../lib/serverReason';
+import { agentsSettingsLinkLabel, fullAccessRequiredText } from '../../lib/serverReason';
 import type {
   Project, Workflow, WorkflowTrigger,
   WorkflowStep, AgentType, WorkflowSafety,
@@ -430,6 +432,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const { t, tp } = useT();
   const { confirm: confirmAction, dialog: confirmDialog } = useConfirm();
   // The access a step runs under: the workflow's once saved, the default before.
+  const inContainer = useInContainer();
   const { view: workflowAccess } = useAccessLevel(
     editWorkflow?.id ? { scope: 'workflow', id: editWorkflow.id } : { scope: 'instance' },
   );
@@ -2669,7 +2672,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     {hasShadowBlock(step) && renderStepFallback(step, i)}
                   </div>
                 )}
-                {stepRunsAgent(step) && (isAgentRestricted(agentAccess, step.agent, workflowAccess) || requiresFullAccessToRun(agentAccess, step.agent)) && (
+                {stepRunsAgent(step) && (isAgentRestricted(agentAccess, step.agent, workflowAccess, inContainer) || requiresFullAccessToRun(agentAccess, step.agent)) && (
                   <div className="wf-restricted-warning">
                     <AlertTriangle size={12} />
                     <span>{requiresFullAccessToRun(agentAccess, step.agent)
@@ -2677,9 +2680,25 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       : isNativeAgent(step.agent)
                         ? t('access.restricted.nativeRefused', AGENT_LABELS[step.agent] ?? step.agent)
                         : t('config.restrictedStep')}</span>
-                    <AppLink className="kr-inline-link" style={{ marginLeft: 4 }} to={PAGE_PATHS.settings}
-                      onNavigate={onNavigateSettings ? () => onNavigateSettings() : undefined}
-                    >{t('config.restrictedAgentLink')}</AppLink>
+                    {requiresFullAccessToRun(agentAccess, step.agent) ? (
+                      <AppLink className="kr-inline-link" style={{ marginLeft: 4 }} to={PAGE_PATHS.settings}
+                        onNavigate={onNavigateSettings ? () => onNavigateSettings() : undefined}
+                      >{agentsSettingsLinkLabel(t)}</AppLink>
+                    ) : editWorkflow?.id ? (
+                      // KT-2451 — a saved workflow's access is set in its summary.
+                      !focusedStepOnly && (
+                        <button type="button" className="kr-inline-link" style={{ marginLeft: 4 }}
+                          onClick={() => setWizardStep(WIZARD_STEPS.length - 1)}
+                        >{t('config.restrictedAgentLink')}</button>
+                      )
+                    ) : (
+                      // A draft follows the default access until it is saved.
+                      <AppLink className="kr-inline-link" style={{ marginLeft: 4 }} to={settingsSectionPath(TRUST_SETTINGS_SECTION)}
+                        onNavigate={onNavigateSettingsAnchor
+                          ? () => onNavigateSettingsAnchor(TRUST_SETTINGS_SECTION)
+                          : onNavigateSettings ? () => onNavigateSettings() : undefined}
+                      >{t('access.restricted.link')}</AppLink>
+                    )}
                   </div>
                 )}
                 {renderAgentBlocks(i)}

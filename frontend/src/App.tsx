@@ -17,6 +17,7 @@ import { ApiRequestError } from './lib/apiRequestError';
 import { armBootScreen } from './lib/bootScreen';
 import { legacyHashToPath } from './lib/legacyRoutes';
 import type { AppOutletContext } from './lib/appContext';
+import { InContainerContext } from './lib/hostContext';
 import './App.css';
 import { isStrongDeclined } from './lib/strongConfirm';
 
@@ -209,5 +210,9 @@ export function App() {
   }
 
   // Setup complete → whatever the address names, with the means to start over.
-  return <Outlet context={outletContext} />;
+  return (
+    <InContainerContext.Provider value={inDocker}>
+      <Outlet context={outletContext} />
+    </InContainerContext.Provider>
+  );
 }

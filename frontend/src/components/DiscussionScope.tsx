@@ -2,7 +2,7 @@
 // opened to it (Lecture or Modification), the grants from before (tasks only,
 // every project, the general resources) as removable lines, the agents'
 // requests, and the header chip that shows the access in force.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import { Link, useInRouterContext } from 'react-router';
 import { Globe2, Link2, ShieldCheck } from 'lucide-react';
 import { discussions as discussionsApi } from '../lib/api';
@@ -10,7 +10,7 @@ import { userError } from '../lib/userError';
 import { useT } from '../lib/I18nContext';
 import { formatResourceDate } from '../lib/formatResourceDate';
 import { AGENT_LABELS } from '../lib/constants';
-import { settingsSectionPath } from '../lib/routes';
+import { ACCESS_LEVEL_ANCHOR, settingsSectionPath } from '../lib/routes';
 import { ACCESS_LEVEL_CHANGED, accessLevelTone, useAccessLevel } from '../hooks/useAccessLevel';
 import type { ToastFn } from '../hooks/useToast';
 import type {
@@ -136,13 +136,35 @@ export function DiscussionAccessChip({ discussionId, open = false, onOpen }: { d
 
 const edits = (access: RoomAgentCodeAccess) => access.edit === 'opened' || access.edit === 'unconfined';
 
-/** Agent settings, where its full access is switched on. A plain link outside
- *  the app's router (a test, an embed). */
+/** Agent settings, where a native agent is enabled. A plain link outside the
+ *  app's router (a test, an embed). */
 function AgentSettingsLink({ children }: { children: string }) {
   const path = settingsSectionPath('settings-agent-config');
   return useInRouterContext()
     ? <Link className="disc-scope-agent-link" to={path}>{children}</Link>
     : <a className="disc-scope-agent-link" href={path}>{children}</a>;
+}
+
+function LevelLink({ children }: { children: string }) {
+  const follow = (event: MouseEvent<HTMLAnchorElement>) => {
+    const target = document.getElementById(ACCESS_LEVEL_ANCHOR);
+    if (!target) return;
+    event.preventDefault();
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    target.querySelector<HTMLElement>('button, select, input')?.focus({ preventScroll: true });
+  };
+  return <a className="disc-scope-agent-link" href={`#${ACCESS_LEVEL_ANCHOR}`} onClick={follow}>{children}</a>;
+}
+
+/** What a human changes so the agent edits: its level, or its activation. */
+function AgentRemedy({ edit, label, t }: { edit: RoomAgentCodeAccess['edit']; label: string; t: T }) {
+  if (edit === 'codex_sandbox' || edit === 'no_sandbox' || edit === 'full_level_required') {
+    return <>{' '}<LevelLink>{t('access.projects.agents.openLevel')}</LevelLink></>;
+  }
+  if (edit === 'not_enabled') {
+    return <>{' '}<AgentSettingsLink>{t('access.projects.agents.openSettings', label)}</AgentSettingsLink></>;
+  }
+  return null;
 }
 
 /** KT-2102 — what a project opened in Modification gives each agent of the
@@ -166,15 +188,27 @@ function CodeAccess({ access, t }: { access: RoomAgentCodeAccess[]; t: T }) {
               <span className="disc-scope-agent-dot" aria-hidden="true" />
               <span>
                 <strong>{label}</strong>{' '}{t(`access.projects.agents.${edit}`)}
-                {edit === 'codex_sandbox' && (
-                  <>{' '}<AgentSettingsLink>{t('access.projects.agents.openSettings', label)}</AgentSettingsLink></>
-                )}
+                <AgentRemedy edit={edit} label={label} t={t} />
               </span>
             </li>
           );
         })}
       </ul>
     </details>
+  );
+}
+
+/** KT-2451 — a project opened in Lecture (or for its tasks) is still edited by
+ *  an agent nothing holds: at Accès complet, or Codex under Docker. */
+function ReadAccess({ access, t }: { access: RoomAgentCodeAccess[]; t: T }) {
+  const writers = access.filter(each => each.read !== 'reads');
+  if (writers.length === 0) return null;
+  return (
+    <ul className="disc-scope-reason disc-scope-read-agents" data-testid="disc-scope-read-agents">
+      {writers.map(({ agent, read }) => (
+        <li key={agent} data-read={read}>{t(`access.projects.readEdit.${read}`, AGENT_LABELS[agent] ?? agent)}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -213,6 +247,7 @@ function GrantLine({
         {t('access.projects.remove')}
       </Button>
       {code && <CodeAccess access={codeAccess} t={t} />}
+      {!code && !isGeneral(grant) && <ReadAccess access={codeAccess} t={t} />}
     </li>
   );
 }
@@ -329,7 +364,8 @@ export function DiscussionScopeSection({
           key={grant.id}
           grant={grant}
           projects={projects}
-          codeAccess={scope?.code_access ?? []}
+          // KT-2451 — a room without a project launches no agent on another project.
+          codeAccess={primaryProjectId ? scope?.code_access ?? [] : []}
           busy={busy}
           t={t}
           onRemove={() => remove(grant)}

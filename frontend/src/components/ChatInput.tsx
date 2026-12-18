@@ -97,6 +97,7 @@ function debateRestrictedText(
   t: ChatInputProps['t'],
   held: readonly AgentType[],
   requiresEnable?: (type: AgentType) => boolean,
+  codexInContainer = false,
 ): string {
   const names = (agents: readonly AgentType[]) => agents.map(agent => AGENT_LABELS[agent] ?? agent).join(', ');
   const disabled = held.filter(agent => isNativeAgent(agent) && requiresEnable?.(agent));
@@ -105,6 +106,8 @@ function debateRestrictedText(
     disabled.length > 0 ? fullAccessRequiredText(t, names(disabled)) : '',
     refused.length > 0 ? t('access.restricted.nativeRefused', names(refused)) : '',
     held.some(agent => !isNativeAgent(agent)) ? t('access.restricted.debate') : '',
+    // KT-2451 — nothing holds Codex in a container, at any level.
+    codexInContainer ? t('access.restricted.codexContainer') : '',
   ].filter(Boolean).join(' ');
 }
 
@@ -168,6 +171,8 @@ export interface ChatInputProps {
   isAgentRestricted: (type: AgentType) => boolean;
   /** A native agent that runs only once enabled (KT-2103). */
   requiresEnable?: (type: AgentType) => boolean;
+  /** KT-2451 — Codex below Accès complet in a container: nothing holds it. */
+  codexUnconfinedInContainer?: boolean;
   contextFiles?: ContextFile[];
   onUploadFiles?: (files: File[]) => void;
   onDeleteContextFile?: (fileId: string) => void;
@@ -225,6 +230,7 @@ export function ChatInput({
   onWorktreeRetry,
   isAgentRestricted,
   requiresEnable,
+  codexUnconfinedInContainer = false,
   contextFiles = [],
   onUploadFiles,
   onDeleteContextFile,
@@ -720,6 +726,7 @@ export function ChatInput({
   const setEditorPreview = useCallback((on: boolean) => editorControls.current?.setPreview(on), []);
   const toggleWritingHelp = useCallback(() => editorControls.current?.toggleHelp(), []);
   const [debateAgents, setDebateAgents] = useState<AgentType[]>([]);
+  const debateCodexUnconfined = codexUnconfinedInContainer && debateAgents.includes('Codex');
   const [debateRounds, setDebateRounds] = useState(2);
   const [debateSkillIds, setDebateSkillIds] = useState<string[]>(DEBATE_SKILL_IDS);
   const [debateDirectiveIds, setDebateDirectiveIds] = useState<string[]>([]);
@@ -2416,11 +2423,11 @@ export function ChatInput({
                   />
                 </div>
               )}
-              {debateAgents.some(a => isAgentRestricted(a)) && (
+              {(debateAgents.some(a => isAgentRestricted(a)) || debateCodexUnconfined) && (
                 <div className="disc-restricted-warn" style={{ marginTop: 8, marginBottom: 0 }}>
                   <AlertTriangle size={10} className="text-warning flex-shrink-0" />
                   <span className="disc-restricted-warn-text">
-                    {debateRestrictedText(t, debateAgents.filter(a => isAgentRestricted(a)), requiresEnable)}
+                    {debateRestrictedText(t, debateAgents.filter(a => isAgentRestricted(a)), requiresEnable, debateCodexUnconfined)}
                   </span>
                 </div>
               )}

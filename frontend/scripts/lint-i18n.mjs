@@ -211,7 +211,8 @@ const PLAIN_COUNT_ALLOWLIST = [
     'qeBlock.note', 'qeBlock.confirm', 'wf.qeApprove',
     'exp.cited.broughtBack', 'projects.contextAudit.history.restoreConfirm', 'readiness.reason.full_access_required',
     'readiness.reason.login_unverified', 'access.agent.setLevel', 'wf.shadow.rows.mergeTip', 'fallback.loop',
-    'access.agent.fullOnly', 'access.restricted.nativeRefused',
+    'access.agent.fullOnly', 'access.restricted.nativeRefused', 'access.projects.readEdit.every_project',
+    'access.projects.readEdit.every_project_tools', 'access.projects.readEdit.container', 'access.projects.readEdit.unconfined',
   ]],
   ['no counted noun: "{0} in progress" follows the number with a word that ends in "s"', [
     'activity.bell.labelRunning',

@@ -8,10 +8,11 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
+use crate::core::access::{Confinement, EffectiveAccess, Reason};
 use crate::models::discussion_scope::{
     edit_access_with, CheckoutState, CodeEdit, DiscussionProjectGrant, DiscussionScope,
-    DiscussionScopeRequest, RoomAgentCodeAccess, ScopeAccess, ScopeGrantSource, ScopeRequestStatus,
-    WorkflowScope, WorkflowScopeEntry,
+    DiscussionScopeRequest, ReadEdit, RoomAgentCodeAccess, ScopeAccess, ScopeGrantSource,
+    ScopeRequestStatus, WorkflowScope, WorkflowScopeEntry,
 };
 use crate::models::AgentType;
 
@@ -419,23 +420,99 @@ fn room_agents(conn: &Connection, discussion_id: &str) -> Result<Vec<AgentType>>
 }
 
 /// KT-2102 — what a project opened in `code` gives each agent of the room at
-/// its next launch, decided as its scope block decides it.
+/// its next launch, decided as its scope block decides it. A room without a
+/// project opens no other project: it lists nobody (KT-2451).
 pub fn room_code_access(
     conn: &Connection,
     discussion_id: &str,
 ) -> Result<Vec<RoomAgentCodeAccess>> {
+    if !matches!(primary_project(conn, discussion_id)?, Some(Some(_))) {
+        return Ok(Vec::new());
+    }
     Ok(room_agents(conn, discussion_id)?
         .into_iter()
         .map(|agent| {
-            let edit = code_edit(conn, discussion_id, &agent);
-            RoomAgentCodeAccess { agent, edit }
+            let (edit, read) = match project_launch(conn, discussion_id, &agent) {
+                Some(access) => (
+                    code_edit_under(&agent, &access),
+                    read_edit_under(&agent, &access),
+                ),
+                None => (unread_code_edit(&agent), ReadEdit::Reads),
+            };
+            RoomAgentCodeAccess { agent, edit, read }
         })
         .collect())
 }
 
+/// KT-2451 — an HTTP model of `access` whose turns run without Kronn's file
+/// tools (switched off, or a model listed without tools) reaches no project.
+pub fn without_file_tools(
+    access: &mut [RoomAgentCodeAccess],
+    no_tools: impl Fn(&AgentType) -> bool,
+) {
+    for each in access.iter_mut().filter(|each| is_http_agent(&each.agent)) {
+        if no_tools(&each.agent) {
+            each.edit = CodeEdit::NoFileTools;
+            each.read = ReadEdit::Reads;
+        }
+    }
+}
+
+fn is_http_agent(agent: &AgentType) -> bool {
+    matches!(
+        agent,
+        AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom
+    )
+}
+
 /// A checkout is looked at by a launch only: asked before one, it is openable.
 fn code_edit(conn: &Connection, discussion_id: &str, agent: &AgentType) -> CodeEdit {
-    let (full_access, confined) = launch_confinement(conn, discussion_id, agent);
+    if matches!(primary_project(conn, discussion_id), Ok(Some(Some(_)))) {
+        return match project_launch(conn, discussion_id, agent) {
+            Some(access) => code_edit_under(agent, &access),
+            None => unread_code_edit(agent),
+        };
+    }
+    // A project-less room has no profile to open a grant with: only its level lifts it.
+    let native = crate::models::discussion_scope::is_native_agent(agent);
+    let switch_on = crate::core::config::saved_full_access(agent) && !native;
+    let lifted = !native
+        && !is_http_agent(agent)
+        && crate::core::access_launch::room_level(conn, discussion_id, agent, switch_on)
+            .is_ok_and(|level| level.0 == crate::models::TrustLevel::Full);
+    edit_access_with(
+        agent,
+        lifted,
+        false,
+        ScopeAccess::Code,
+        CheckoutState::Openable,
+    )
+    .into()
+}
+
+/// A level that cannot be read launches at Standard with no profile.
+fn unread_code_edit(agent: &AgentType) -> CodeEdit {
+    edit_access_with(
+        agent,
+        false,
+        false,
+        ScopeAccess::Code,
+        CheckoutState::Openable,
+    )
+    .into()
+}
+
+/// KT-2451 — what a `code` grant gives `agent` under the decision of its launch:
+/// a native agent that is not enabled is never launched, and Claude Code with
+/// no system sandbox runs with Kronn's tools only.
+fn code_edit_under(agent: &AgentType, access: &EffectiveAccess) -> CodeEdit {
+    if access.launchable == Err(Reason::NativeNotEnabled) {
+        return CodeEdit::NotEnabled;
+    }
+    if *agent == AgentType::ClaudeCode && access.confinement == Confinement::Restricted {
+        return CodeEdit::NoSandbox;
+    }
+    let (full_access, confined) = flags_of(access);
     edit_access_with(
         agent,
         full_access,
@@ -446,20 +523,55 @@ fn code_edit(conn: &Connection, discussion_id: &str, agent: &AgentType) -> CodeE
     .into()
 }
 
+/// KT-2451 — what a project opened in `read` gives `agent` under its launch: at
+/// Accès complet every registered project, and nothing holds an unconfined one.
+fn read_edit_under(agent: &AgentType, access: &EffectiveAccess) -> ReadEdit {
+    if access.launchable.is_err() {
+        return ReadEdit::Reads;
+    }
+    if access.every_project {
+        return if is_http_agent(agent) {
+            ReadEdit::EveryProjectTools
+        } else {
+            ReadEdit::EveryProject
+        };
+    }
+    if access.confinement != Confinement::None {
+        return ReadEdit::Reads;
+    }
+    if access
+        .reasons
+        .contains(&Reason::CodexSandboxUnavailableInContainer)
+    {
+        ReadEdit::Container
+    } else {
+        ReadEdit::Unconfined
+    }
+}
+
 /// Why an agent cannot edit a `code` grant as it runs now, and what to do.
 fn cannot_edit_because(agent: &AgentType, edit: CodeEdit) -> Option<String> {
     let label = crate::agents::runner::agent_settings_label(agent);
     match edit {
         CodeEdit::Opened | CodeEdit::Unconfined => None,
-        CodeEdit::CodexSandbox => Some(format!(
-            "its full access is off; enable Settings › Agents and models › {label} › Full access"
-        )),
-        CodeEdit::NativeBroker | CodeEdit::HttpTools => {
-            Some("it reaches this room's own project only".to_string())
-        }
+        CodeEdit::CodexSandbox => Some(
+            "this host has no sandbox for it, so it edits nothing below Full access; raise its \
+             level in the room's Access panel"
+                .to_string(),
+        ),
+        CodeEdit::HttpTools => Some("it reaches this room's own project only".to_string()),
         CodeEdit::FullLevelRequired => {
             Some("Kronn cannot confine its shell, so it starts only with Full access; raise the room's level".to_string())
         }
+        CodeEdit::NoSandbox => Some(
+            "this host has no sandbox, so below Full access it has Kronn's tools only; raise \
+             its level in the room's Access panel"
+                .to_string(),
+        ),
+        CodeEdit::NotEnabled => Some(format!(
+            "it is not enabled; a human enables it in Settings › Agents and models › {label}"
+        )),
+        CodeEdit::NoFileTools => Some("its model uses no file tools".to_string()),
     }
 }
 
@@ -587,53 +699,48 @@ fn asker(asked_by: &str) -> Option<AgentType> {
     crate::db::discussions::parse_agent_type(asked_by.strip_prefix('@')?).ok()
 }
 
-/// KT-2103 — what the next launch of `agent` in the room runs with: the level of
-/// (room, agent) decided as for a turn (the switch lifts only where no human set
-/// a level; a native agent's switch is its enable). Unconfined, and whether an
-/// engine profile (Kronn's Codex profile, the broker, the file tools) carries it.
-/// An unreadable level is a confined launch with no profile.
+/// KT-2103 — what the next launch of `agent` in a room with a project runs
+/// with, over its own repository: the level of (room, agent) decided as for a
+/// turn (the switch lifts only where no human set a level; a native agent's
+/// switch is its enable). `None` when the level cannot be read.
 /// (`api::discussions::streaming` decides a turn the same way.)
-fn launch_confinement(
+fn project_launch(
     conn: &Connection,
     discussion_id: &str,
-    agent: &crate::models::AgentType,
-) -> (bool, bool) {
-    use crate::core::access::{Confinement, ProjectInput, ProjectKind};
+    agent: &AgentType,
+) -> Option<EffectiveAccess> {
     let native = crate::models::discussion_scope::is_native_agent(agent);
     let switch_on = crate::core::config::saved_full_access(agent) && !native;
-    let Ok(level) = crate::core::access_launch::room_level(conn, discussion_id, agent, switch_on)
-    else {
-        return (false, false);
-    };
-    // A project-less room has no profile to open a grant with: only its level lifts it.
-    let has_project = crate::db::discussions::get_discussion(conn, discussion_id)
+    crate::core::access_launch::room_level(conn, discussion_id, agent, switch_on)
         .ok()
-        .flatten()
-        .is_some_and(|discussion| discussion.project_id.is_some());
-    if !has_project {
-        let lifted = !native
-            && !matches!(
-                agent,
-                crate::models::AgentType::Ollama
-                    | crate::models::AgentType::LiteLlm
-                    | crate::models::AgentType::Nvidia
-                    | crate::models::AgentType::Custom
-            )
-            && level.0 == crate::models::TrustLevel::Full;
-        return (lifted, false);
-    }
+        .map(|level| launch_of(agent, level))
+}
+
+fn launch_of(
+    agent: &AgentType,
+    level: (
+        crate::models::TrustLevel,
+        crate::core::access::AccessSource,
+        crate::models::TrustLevel,
+    ),
+) -> EffectiveAccess {
+    use crate::core::access::{ProjectInput, ProjectKind};
     let own = ProjectInput {
         project_id: None,
         kind: ProjectKind::Own,
         checkout: CheckoutState::Openable,
         overlaps_kronn_data: false,
     };
-    let access = crate::core::access_launch::discussion_access(
+    crate::core::access_launch::discussion_access(
         agent,
         level,
         crate::core::config::saved_native_enabled(agent),
         &[own],
-    );
+    )
+}
+
+/// Unconfined, and whether an engine profile carries the launch.
+fn flags_of(access: &EffectiveAccess) -> (bool, bool) {
     (
         access.confinement == Confinement::None,
         matches!(

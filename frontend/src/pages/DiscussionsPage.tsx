@@ -96,6 +96,7 @@ import { useKeepBottomOnGrowth } from '../hooks/useKeepBottomOnGrowth';
 import { useJumpArrowsResting } from '../hooks/useJumpArrowsResting';
 import type { AgentIdentityModel } from '../components/ui/agentIdentityKinds';
 import { discussionAgentModel } from '../lib/agentModelResolution';
+import { useInContainer } from '../lib/hostContext';
 import { AGENT_LABELS, isAgentRestricted as isAgentRestrictedUtil, getProjectGroup, isUsable, isRoomAgentDisabled, isBriefingDisc, isBootstrapDisc, isValidationDisc, isHiddenPath } from '../lib/constants';
 import type { ToastFn } from '../hooks/useToast';
 import {
@@ -1618,8 +1619,10 @@ export function DiscussionsPage({
 
   // ─── Agent access helpers (shared from constants.ts) ─────────────────────
   // KT-2103 — held back at this room's level, as the access line reads it.
+  const inContainer = useInContainer();
   const isAgentRestricted = useCallback((agentType: AgentType): boolean =>
-    isAgentRestrictedUtil(agentAccess ?? undefined, agentType, roomAccess), [agentAccess, roomAccess]);
+    isAgentRestrictedUtil(agentAccess ?? undefined, agentType, roomAccess, inContainer), [agentAccess, roomAccess, inContainer]);
+  const codexUnconfinedInContainer = inContainer && isAgentRestrictedUtil(agentAccess ?? undefined, 'Codex', roomAccess);
   const requiresEnable = useCallback((agentType: AgentType): boolean =>
     requiresFullAccessToRun(agentAccess, agentType), [agentAccess]);
 
@@ -5538,6 +5541,7 @@ export function DiscussionsPage({
               onWorktreeRetry={handleWorktreeRetry}
               isAgentRestricted={isAgentRestricted}
               requiresEnable={requiresEnable}
+              codexUnconfinedInContainer={codexUnconfinedInContainer}
               contextFiles={pendingContextFiles}
               onUploadFiles={handleUploadFiles}
               onDeleteContextFile={handleDeleteContextFile}

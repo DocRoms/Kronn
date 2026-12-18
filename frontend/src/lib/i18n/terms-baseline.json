@@ -5,7 +5,7 @@
     "en": {
       "discussion": {
         "conversations?": 36,
-        "rooms?": 13
+        "rooms?": 11
       },
       "plugin": {
         "MCPs?": 59
@@ -21,11 +21,11 @@
         "executions?": 34
       },
       "settings": {
-        "configs?": 51,
+        "configs?": 50,
         "configurations?": 46
       },
       "task": {
-        "planning": 13
+        "planning": 12
       },
       "workflow": {
         "automations?": 13
@@ -36,11 +36,11 @@
     },
     "fr": {
       "credentials": {
-        "credentials?": 15
+        "credentials?": 12
       },
       "discussion": {
         "conversations?": 40,
-        "rooms?": 9
+        "rooms?": 7
       },
       "gate-step": {
         "gates?": 2
@@ -72,7 +72,7 @@
         "sandbox(?:es)?": 3
       },
       "settings": {
-        "configs?": 46,
+        "configs?": 45,
         "configurations?": 49
       },
       "step": {
@@ -95,7 +95,7 @@
       "discussion": {
         "conversaci(?:ón|ones)": 128,
         "rooms?": 1,
-        "salas?": 11
+        "salas?": 9
       },
       "gate-step": {
         "gates?": 2
@@ -123,13 +123,13 @@
       },
       "settings": {
         "configs?": 35,
-        "configuraci(?:ón|ones)": 66
+        "configuraci(?:ón|ones)": 65
       },
       "step": {
         "steps?": 5
       },
       "task": {
-        "planificaci(?:ón|ones)": 15
+        "planificaci(?:ón|ones)": 14
       },
       "workflow": {
         "automatizaci(?:ón|ones)": 13,
@@ -141,15 +141,15 @@
     },
     "zh": {
       "agent": {
-        "智能体": 155
+        "智能体": 154
       },
       "credentials": {
         "凭证": 10
       },
       "discussion": {
-        "会话": 29,
+        "会话": 28,
         "对话": 58,
-        "房间": 9
+        "房间": 8
       },
       "plugin": {
         "MCPs?": 51
@@ -168,7 +168,7 @@
         "配置": 173
       },
       "task": {
-        "规划": 17
+        "规划": 16
       },
       "worktree": {
         "worktrees?": 38,
@@ -236,7 +236,6 @@
       "disc.inviteHandoffFullHint": ["1fb8d949","term:discussion:rooms?"],
       "disc.launchAgentNowHint": ["b86dd7b3","term:discussion:rooms?"],
       "disc.portability.exportHint": ["95c9edfe","term:discussion:conversations?"],
-      "disc.scopeReadAllows": ["9a4ed6b3","term:discussion:rooms?"],
       "disc.session.reason.no_stored_id": ["9b9788ac","term:discussion:conversations?"],
       "disc.session.reason.session_expired": ["e5e8b2b3","term:discussion:conversations?"],
       "disc.session.reason.store_unavailable": ["2bb1fb08","term:discussion:conversations?"],
@@ -427,7 +426,6 @@
       "trust.panel.reachable.kronnApi": ["cc80da8b","term:quick-action:Quick Execs?","term:plugin:MCPs?"],
       "trust.panel.vaultOff": ["2d2efcc5","term:settings:configs?","term:settings:configurations?"],
       "trust.panel.vaultUnavailable": ["da185181","term:settings:configurations?"],
-      "trust.risk.room_scope_read": ["a03c98b1","term:discussion:rooms?"],
       "trust.vault.active": ["2b70407d","term:settings:configurations?"],
       "trust.vault.off": ["40d098eb","term:settings:configs?"],
       "variables.optionValue": ["10bf29e4","term:run:executions?"],
@@ -453,7 +451,6 @@
       "wf.runBatchChip.other": ["ffbed84f","term:discussion:conversations?"],
       "wf.scopeAllHint": ["5e777b31","term:settings:configs?"],
       "wf.scopeAllWriteWarning": ["a32e9c9b","term:settings:configs?"],
-      "wf.scopeHint": ["712e94af","term:task:planning","term:settings:configs?"],
       "wf.shadow.compare.nothingDiffers": ["10f13bb5","term:run:executions?"],
       "wf.shadow.compare.promptWritten": ["94fdd10b","term:run:executions?"],
       "wf.shadow.compare.stepAria": ["5e32f5c1","term:run:executions?"],
@@ -599,8 +596,6 @@
       "disc.portability.exportHint": ["2ec78032","term:discussion:conversations?"],
       "disc.running": ["f1993a64","term:run:exécutions?"],
       "disc.scopePlan": ["4b19bd0a","term:task:planification"],
-      "disc.scopePlanAllows": ["64dfe7c6","term:credentials:credentials?"],
-      "disc.scopeReadAllows": ["78bfabca","term:discussion:rooms?","term:credentials:credentials?"],
       "disc.session.reason.no_stored_id": ["d8268766","term:discussion:conversations?"],
       "disc.session.reason.session_expired": ["062f125c","term:discussion:conversations?"],
       "disc.session.reason.store_unavailable": ["a7389492","term:discussion:conversations?"],
@@ -829,7 +824,6 @@
       "trust.panel.reachable.kronnApi": ["7d1ca0c4","term:quick-action:Quick Execs?","term:plugin:MCPs?"],
       "trust.panel.vaultOff": ["2c887e10","term:settings:configs?","term:settings:configurations?"],
       "trust.panel.vaultUnavailable": ["b4ac46dd","term:settings:configurations?"],
-      "trust.risk.room_scope_read": ["e8e7c4eb","term:discussion:rooms?"],
       "trust.vault.active": ["2a12a0dd","term:settings:configurations?"],
       "trust.vault.off": ["7ff72f3d","term:settings:configurations?"],
       "variables.sourceKronnContextHint": ["2782fb36","term:run:lancements?"],
@@ -880,7 +874,6 @@
       "wf.safetyWarning.sandbox_outside_container": ["dccd4c6d","term:run:exécutions?","term:sandbox:sandbox(?:es)?"],
       "wf.scopeAllHint": ["0340b7d2","term:settings:configs?","term:credentials:credentials?"],
       "wf.scopeAllWriteWarning": ["eabee014","term:settings:configs?","term:credentials:credentials?"],
-      "wf.scopeHint": ["51fd75ef","term:settings:configs?","term:credentials:credentials?"],
       "wf.shadow.compare.nothingDiffers": ["15e58c4c","term:run:exécutions?"],
       "wf.shadow.compare.promptWritten": ["b23692bb","term:run:exécutions?"],
       "wf.shadow.compare.stepAria": ["34e7f995","term:run:exécutions?"],
@@ -1061,7 +1054,6 @@
       "disc.routingHelpDiscussionAgent": ["5217a8bb","term:discussion:conversaci(?:ón|ones)"],
       "disc.routingNativeTier": ["375c6362","term:discussion:conversaci(?:ón|ones)"],
       "disc.scopePlan": ["821697af","term:task:planificaci(?:ón|ones)"],
-      "disc.scopeReadAllows": ["4bb1e805","term:discussion:salas?"],
       "disc.session.reason.no_stored_id": ["a48de2e0","term:discussion:conversaci(?:ón|ones)"],
       "disc.session.reason.session_expired": ["59da3d3f","term:discussion:conversaci(?:ón|ones)"],
       "disc.session.reason.store_unavailable": ["c8394229","term:discussion:conversaci(?:ón|ones)"],
@@ -1277,7 +1269,6 @@
       "trust.panel.reachable.kronnApi": ["c1c23178","term:quick-action:Quick Execs?","term:plugin:MCPs?"],
       "trust.panel.vaultOff": ["c09d10f6","term:settings:configuraci(?:ón|ones)"],
       "trust.panel.vaultUnavailable": ["387eefdd","term:settings:configuraci(?:ón|ones)"],
-      "trust.risk.room_scope_read": ["b0a16819","term:discussion:salas?"],
       "trust.vault.active": ["8f3b40d3","term:settings:configuraci(?:ón|ones)"],
       "trust.vault.off": ["283c9f87","term:settings:configuraci(?:ón|ones)"],
       "usage.infoScope": ["adf69a18","term:discussion:conversaci(?:ón|ones)"],
@@ -1319,7 +1310,6 @@
       "wf.runDone": ["af8d6b71","term:run:runs?"],
       "wf.scopeAllHint": ["01c4924b","term:settings:configuraci(?:ón|ones)"],
       "wf.scopeAllWriteWarning": ["ba9976f0","term:settings:configuraci(?:ón|ones)"],
-      "wf.scopeHint": ["fe546302","term:task:planificaci(?:ón|ones)","term:settings:configuraci(?:ón|ones)"],
       "wf.shadow.entryTitleOn": ["aa68dcda","term:settings:configuraci(?:ón|ones)"],
       "wf.shadow.sharedWorkdir": ["20990326","term:discussion:rooms?"],
       "wf.tokensTotal": ["8b5cc46d","term:run:runs?"],
@@ -1460,7 +1450,6 @@
       "config.outputLanguageInfoCli": ["ff39c0d5","term:agent:智能体"],
       "config.outputLanguageInfoNewDiscussions": ["3a3a732f","term:agent:智能体"],
       "config.preferencesHint": ["9c89298a","term:agent:智能体"],
-      "config.restrictedStep": ["02acc350","term:agent:智能体"],
       "config.rtk.activateAll": ["053a638c","term:agent:智能体"],
       "config.rtk.activateNoTarget": ["2491054e","term:settings:配置"],
       "config.rtk.badgeMissing": ["b700304c","term:settings:配置"],
@@ -1540,8 +1529,6 @@
       "disc.routingHelpDiscussionAgent": ["8c51db49","term:settings:配置"],
       "disc.routingHelpDiscussionAgentDisabled": ["00e53618","term:settings:配置"],
       "disc.scopePlan": ["677f8f8f","term:task:规划"],
-      "disc.scopePlanAllows": ["e84df4d2","term:task:规划"],
-      "disc.scopeReadAllows": ["c8d098e9","term:discussion:房间"],
       "disc.session.boundTooltip": ["c2d6fab6","term:discussion:会话"],
       "disc.session.copy": ["ffe030aa","term:discussion:会话"],
       "disc.session.fallbackHint": ["8ce17708","term:discussion:会话"],
@@ -1850,7 +1837,6 @@
       "trust.panel.closed.kronnData": ["4d33524e","term:settings:配置"],
       "trust.panel.vaultOff": ["1baa5486","term:settings:配置"],
       "trust.panel.vaultUnavailable": ["5c9fbb80","term:settings:配置"],
-      "trust.risk.host_access": ["9a635dfe","term:discussion:会话"],
       "trust.vault.active": ["48d1ee16","term:agent:智能体","term:settings:配置"],
       "trust.vault.off": ["22f34b12","term:agent:智能体","term:settings:配置"],
       "trust.vault.unavailable": ["b12e5b43","term:agent:智能体"],

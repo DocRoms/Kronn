@@ -266,6 +266,15 @@ describe('constants', () => {
       expect(isAgentRestricted(access, 'ClaudeCode', codexFull)).toBe(true);
     });
 
+    // KT-2451 — Codex's sandbox does not run in a container: nothing holds it there.
+    it('never calls Codex under Docker held back, at any level', () => {
+      for (const level of ['standard', 'trusted', 'full'] as const) {
+        expect(isAgentRestricted(access, 'Codex', view(level), true)).toBe(false);
+      }
+      expect(isAgentRestricted(access, 'ClaudeCode', view('standard'), true)).toBe(true);
+      expect(isAgentRestricted(access, 'Codex', view('standard'), false)).toBe(true);
+    });
+
     it('claims nothing for Claude Code or Codex before the level is read', () => {
       expect(isAgentRestricted(access, 'ClaudeCode')).toBe(false);
       expect(isAgentRestricted(access, 'ClaudeCode', null)).toBe(false);

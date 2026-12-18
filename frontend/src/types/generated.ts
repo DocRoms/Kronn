@@ -2808,7 +2808,7 @@ export type CloneProjectResponse = { project_id: string, discussion_id: string |
 /**
  * [`EditAccess`] on the wire, for one agent of the room and a `code` grant.
  */
-export type CodeEdit = "opened" | "unconfined" | "codex_sandbox" | "native_broker" | "http_tools" | "full_level_required";
+export type CodeEdit = "opened" | "unconfined" | "codex_sandbox" | "http_tools" | "full_level_required" | "no_sandbox" | "not_enabled" | "no_file_tools";
 
 export type CollectApiDataConfig = { sources: Array<CollectApiDataSource>,
 /**
@@ -10195,6 +10195,12 @@ attempt: number, parked?: QuotaParkReason | null,
  */
 detail?: string | null, };
 
+/**
+ * KT-2451 — what a project opened in `read` gives one agent of the room: a
+ * launch nothing confines edits it whatever the grant says.
+ */
+export type ReadEdit = "reads" | "every_project" | "every_project_tools" | "container" | "unconfined";
+
 export type RecentMessagePreview = { sort_order: number, role: string, agent_type: string | null, timestamp: string,
 /**
  * Body trimmed to 400 chars so the response stays small. The
@@ -11001,7 +11007,11 @@ project_id?: string | null,
  */
 all?: boolean, };
 
-export type RoomAgentCodeAccess = { agent: AgentType, edit: CodeEdit, };
+export type RoomAgentCodeAccess = { agent: AgentType, edit: CodeEdit,
+/**
+ * What a project opened in `read` gives it.
+ */
+read: ReadEdit, };
 
 /**
  * KT-2353 — what a room has to publish.

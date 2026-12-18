@@ -1409,6 +1409,13 @@ fn codex_edits_at_standard() -> bool {
     host.in_container || (host.sandbox_available && !host.windows_or_wsl)
 }
 
+/// Whether Claude Code at Standard edits a `code` grant on this host: its
+/// sandbox carries it; with none it runs with Kronn's tools only (KT-2451).
+fn claude_edits_at_standard() -> bool {
+    let host = crate::core::access_launch::host_facts();
+    host.sandbox_available && !host.windows_or_wsl
+}
+
 /// The reply of a request granted at once: an asker that cannot edit the project it was
 /// just granted is told so, and told not to work on a copy.
 #[test]
@@ -1455,7 +1462,7 @@ fn a_code_grant_says_when_the_agent_that_asked_cannot_edit_yet() {
     if !codex_edits {
         assert!(
             line.contains("Codex cannot edit it yet")
-                && line.contains("Settings › Agents and models › Codex › Full access"),
+                && line.contains("raise its level in the room's Access panel"),
             "{line}"
         );
     }
@@ -1566,6 +1573,11 @@ fn a_code_grant_names_what_each_agent_of_the_room_can_do_with_it() {
     } else {
         CodeEdit::CodexSandbox
     };
+    let claude = if claude_edits_at_standard() {
+        CodeEdit::Opened
+    } else {
+        CodeEdit::NoSandbox
+    };
     let access = scope_of(&conn, "room").unwrap().unwrap().code_access;
     assert_eq!(
         access
@@ -1573,7 +1585,7 @@ fn a_code_grant_names_what_each_agent_of_the_room_can_do_with_it() {
             .map(|each| (each.agent.clone(), each.edit))
             .collect::<Vec<_>>(),
         [
-            (AgentType::ClaudeCode, CodeEdit::Opened),
+            (AgentType::ClaudeCode, claude),
             (AgentType::Codex, codex),
             // Kronn's file tools open what the room grants.
             (AgentType::Ollama, CodeEdit::Opened),
@@ -1595,27 +1607,22 @@ fn a_code_grant_names_what_each_agent_of_the_room_can_do_with_it() {
             |row| row.get(0),
         )
         .unwrap();
+    let claude_line = if claude == CodeEdit::Opened {
+        "Claude Code yes".to_owned()
+    } else {
+        "Claude Code no, this host has no sandbox, so below Full access it has Kronn's tools only; raise its level in the room's Access panel".to_owned()
+    };
     let codex_line = if codex == CodeEdit::Opened {
         "Codex yes".to_owned()
     } else {
-        "Codex no, its full access is off; enable Settings › Agents and models › Codex › Full access".to_owned()
+        "Codex no, this host has no sandbox for it, so it edits nothing below Full access; raise its level in the room's Access panel".to_owned()
     };
     assert!(
         line.contains(&format!(
-            "Who edits it now: Claude Code yes; {codex_line}; Ollama yes"
+            "Who edits it now: {claude_line}; {codex_line}; Ollama yes"
         )) && line.ends_with(']')
             && line.matches(']').count() == 1,
         "{line}"
-    );
-    // A room without a project opens no grant to an HTTP model: it says so.
-    conn.execute(
-        "UPDATE discussions SET participants_json = '[\"Ollama\"]', agent = 'Ollama' WHERE id = 'general'",
-        [],
-    )
-    .unwrap();
-    assert_eq!(
-        scope_of(&conn, "general").unwrap().unwrap().code_access[0].edit,
-        CodeEdit::HttpTools
     );
 }
 
@@ -1642,4 +1649,239 @@ fn only_a_code_grant_lists_who_edits_it() {
             .unwrap();
         assert!(!line.contains("Who edits it now"), "{line}");
     }
+}
+
+/// KT-2451 — a room without a project opens no other project: the panel names
+/// no agent under a grant from before, `needsProject` says why.
+#[test]
+fn a_room_without_a_project_names_no_agent_for_a_code_grant() {
+    let conn = connection();
+    for room in ["room", "general"] {
+        conn.execute(
+            "UPDATE discussions SET agent = 'ClaudeCode', participants_json = ?2 WHERE id = ?1",
+            [room, r#"["ClaudeCode","GeminiCli","Ollama"]"#],
+        )
+        .unwrap();
+    }
+    assert!(scope_of(&conn, "general")
+        .unwrap()
+        .unwrap()
+        .code_access
+        .is_empty());
+    assert_eq!(
+        scope_of(&conn, "room").unwrap().unwrap().code_access.len(),
+        3
+    );
+}
+
+/// KT-2451 — a native agent that is not enabled is never launched, whatever the
+/// room's level: its line says so, not that it needs Accès complet.
+#[test]
+fn a_native_agent_not_enabled_is_named_as_such_even_at_full() {
+    use crate::core::config::test_native_enabled;
+    use crate::models::{AgentType, TrustLevel, TrustScope};
+    let conn = connection();
+    trust(&conn, TrustScope::Room, Some("room"), TrustLevel::Full);
+    conn.execute(
+        "UPDATE discussions SET agent = 'GeminiCli', participants_json = '[]' WHERE id = 'room'",
+        [],
+    )
+    .unwrap();
+    let edit = || {
+        serde_json::to_value(scope_of(&conn, "room").unwrap().unwrap().code_access[0].edit).unwrap()
+    };
+    let off = test_native_enabled::set(&AgentType::GeminiCli, false);
+    assert_eq!(edit(), "not_enabled");
+    drop(off);
+    let _on = test_native_enabled::set(&AgentType::GeminiCli, true);
+    assert_eq!(edit(), "unconfined");
+}
+
+/// KT-2451 — the remedy names what exists: the room's level, never the removed
+/// per-agent « Accès complet » switch.
+#[test]
+fn a_codex_held_by_the_host_is_told_to_raise_its_level() {
+    let why = cannot_edit_because(&crate::models::AgentType::Codex, CodeEdit::CodexSandbox)
+        .unwrap_or_default();
+    assert!(
+        why.contains("raise its level in the room's Access panel")
+            && !why.contains("› Full access"),
+        "{why}"
+    );
+}
+
+/// KT-2451 — each agent's line follows the decision of its launch, on every
+/// host: what a `code` grant gives it, and what a `read` grant lets it edit.
+#[test]
+fn each_agent_line_follows_its_launch_on_every_host() {
+    use crate::core::access::{
+        effective_access, AccessInput, AccessSource, HostFacts, LaunchKind, ProjectInput,
+        ProjectKind,
+    };
+    use crate::models::{AgentType, TrustLevel, TrustScope};
+    const SANDBOX: HostFacts = HostFacts {
+        in_container: false,
+        sandbox_available: true,
+        windows_or_wsl: false,
+    };
+    const NO_SANDBOX: HostFacts = HostFacts {
+        in_container: false,
+        sandbox_available: false,
+        windows_or_wsl: false,
+    };
+    const WINDOWS: HostFacts = HostFacts {
+        in_container: false,
+        sandbox_available: false,
+        windows_or_wsl: true,
+    };
+    const DOCKER: HostFacts = HostFacts {
+        in_container: true,
+        sandbox_available: false,
+        windows_or_wsl: false,
+    };
+    let own = [ProjectInput {
+        project_id: None,
+        kind: ProjectKind::Own,
+        checkout: CheckoutState::Openable,
+        overlaps_kronn_data: false,
+    }];
+    let line_with = |agent: AgentType, level, host, enabled, migrated| {
+        let access = effective_access(&AccessInput {
+            agent: &agent,
+            launch: LaunchKind::Discussion,
+            level,
+            source: AccessSource {
+                scope: TrustScope::Room,
+                id: None,
+                agent_exception: migrated,
+                migrated,
+            },
+            reach_level: level,
+            host,
+            native_enabled: enabled,
+            http_tools_enabled: true,
+            read_policy: false,
+            projects: &own,
+        });
+        (
+            code_edit_under(&agent, &access),
+            read_edit_under(&agent, &access),
+        )
+    };
+    let line = |agent, level, host, enabled| line_with(agent, level, host, enabled, false);
+    use TrustLevel::{Full, Standard, Trusted};
+    // Claude Code with no system sandbox runs with Kronn's tools only.
+    for host in [NO_SANDBOX, WINDOWS] {
+        for level in [Standard, Trusted] {
+            assert_eq!(
+                line(AgentType::ClaudeCode, level, host, false),
+                (CodeEdit::NoSandbox, ReadEdit::Reads),
+                "{host:?} {level:?}"
+            );
+        }
+    }
+    assert_eq!(
+        line(AgentType::ClaudeCode, Standard, SANDBOX, false),
+        (CodeEdit::Opened, ReadEdit::Reads)
+    );
+    // At Accès complet an agent edits every project, a read grant included.
+    for host in [SANDBOX, NO_SANDBOX, DOCKER] {
+        for agent in [AgentType::ClaudeCode, AgentType::Codex] {
+            assert_eq!(
+                line(agent.clone(), Full, host, false),
+                (CodeEdit::Unconfined, ReadEdit::EveryProject),
+                "{agent:?} {host:?}"
+            );
+        }
+    }
+    // Codex with no sandbox reads only; under Docker nothing confines it.
+    assert_eq!(
+        line(AgentType::Codex, Standard, NO_SANDBOX, false),
+        (CodeEdit::CodexSandbox, ReadEdit::Reads)
+    );
+    for level in [Standard, Trusted] {
+        assert_eq!(
+            line(AgentType::Codex, level, DOCKER, false),
+            (CodeEdit::Unconfined, ReadEdit::Container)
+        );
+    }
+    // A native agent not enabled is never launched, whatever its level.
+    for level in [Standard, Trusted, Full] {
+        assert_eq!(
+            line(AgentType::GeminiCli, level, SANDBOX, false),
+            (CodeEdit::NotEnabled, ReadEdit::Reads)
+        );
+    }
+    assert_eq!(
+        line(AgentType::GeminiCli, Trusted, SANDBOX, true),
+        (CodeEdit::FullLevelRequired, ReadEdit::Reads)
+    );
+    assert_eq!(
+        line(AgentType::GeminiCli, Full, SANDBOX, true),
+        (CodeEdit::Unconfined, ReadEdit::EveryProject)
+    );
+    // An HTTP model's file tools edit every project at Full, never their secrets.
+    assert_eq!(
+        line(AgentType::Ollama, Full, SANDBOX, false),
+        (CodeEdit::Opened, ReadEdit::EveryProjectTools)
+    );
+    assert_eq!(
+        line(AgentType::Ollama, Standard, SANDBOX, false),
+        (CodeEdit::Opened, ReadEdit::Reads)
+    );
+    // The old switch lifts the confinement, never the reach.
+    assert_eq!(
+        line_with(AgentType::ClaudeCode, Full, SANDBOX, false, true),
+        (CodeEdit::Unconfined, ReadEdit::Unconfined)
+    );
+}
+
+/// KT-2451 — an HTTP model whose turns run without Kronn's file tools reaches
+/// no project, whatever the level.
+#[test]
+fn an_http_model_without_file_tools_reaches_no_project() {
+    use crate::models::AgentType;
+    let each = |agent, edit, read| RoomAgentCodeAccess { agent, edit, read };
+    let mut access = vec![
+        each(
+            AgentType::Ollama,
+            CodeEdit::Opened,
+            ReadEdit::EveryProjectTools,
+        ),
+        each(AgentType::LiteLlm, CodeEdit::Opened, ReadEdit::Reads),
+        each(
+            AgentType::ClaudeCode,
+            CodeEdit::Unconfined,
+            ReadEdit::EveryProject,
+        ),
+    ];
+    // Only an HTTP model is asked about its tools.
+    without_file_tools(&mut access, |agent| *agent != AgentType::LiteLlm);
+    assert_eq!(
+        access,
+        [
+            each(AgentType::Ollama, CodeEdit::NoFileTools, ReadEdit::Reads),
+            each(AgentType::LiteLlm, CodeEdit::Opened, ReadEdit::Reads),
+            each(
+                AgentType::ClaudeCode,
+                CodeEdit::Unconfined,
+                ReadEdit::EveryProject
+            ),
+        ]
+    );
+}
+
+/// KT-2451 — the receipt names what holds each agent and what a human changes.
+#[test]
+fn a_receipt_names_what_holds_each_agent() {
+    use crate::models::AgentType;
+    let why = |agent: AgentType, edit| cannot_edit_because(&agent, edit).unwrap_or_default();
+    assert!(why(AgentType::GeminiCli, CodeEdit::NotEnabled)
+        .contains("not enabled; a human enables it in Settings › Agents and models › Gemini CLI"));
+    let held = why(AgentType::ClaudeCode, CodeEdit::NoSandbox);
+    assert!(
+        held.contains("no sandbox") && held.contains("Kronn's tools only"),
+        "{held}"
+    );
+    assert!(why(AgentType::Ollama, CodeEdit::NoFileTools).contains("no file tools"));
 }

@@ -92,13 +92,13 @@ pub enum EditBlock {
     /// Codex that Kronn's profile does not carry (no sandbox on the host, or
     /// the plain default): its own sandbox writes no project.
     CodexSandbox,
-    /// A native ACP runtime whose launch has no access decision: its permission
-    /// broker holds the session's own project only (KT-2103).
-    NativeBroker,
     /// An HTTP model: its file tools reach the room's own project only.
     HttpTools,
-    /// KT-2451 — OpenCode below Accès complet: Kronn never launches it.
+    /// KT-2451 — a native agent below Accès complet: Kronn never launches it.
     FullLevelRequired,
+    /// KT-2451 — Claude Code on a host with no system sandbox: below Accès
+    /// complet it runs with Kronn's tools only.
+    NoSandbox,
     /// [`CheckoutState::HooksAtRoot`].
     HooksAtRoot,
     /// [`CheckoutState::NotOpenable`].
@@ -359,12 +359,17 @@ pub enum CodeEdit {
     Unconfined,
     /// Codex without Kronn's profile: its own sandbox writes no project.
     CodexSandbox,
-    /// A native runtime without an access decision: its own project only.
-    NativeBroker,
     /// An HTTP model in a room whose tools reach its own project only.
     HttpTools,
-    /// KT-2451 — OpenCode below Accès complet: never launched.
+    /// KT-2451 — a native agent below Accès complet: never launched.
     FullLevelRequired,
+    /// KT-2451 — Claude Code on a host with no system sandbox: below Accès
+    /// complet it runs with Kronn's tools only and edits no project.
+    NoSandbox,
+    /// KT-2451 — a native agent that is not enabled: never launched.
+    NotEnabled,
+    /// KT-2451 — an HTTP model whose turns run without Kronn's file tools.
+    NoFileTools,
 }
 
 impl CodeEdit {
@@ -379,9 +384,9 @@ impl From<EditAccess> for CodeEdit {
             EditAccess::Opened => Self::Opened,
             EditAccess::Unconfined => Self::Unconfined,
             EditAccess::Blocked(EditBlock::CodexSandbox) => Self::CodexSandbox,
-            EditAccess::Blocked(EditBlock::NativeBroker) => Self::NativeBroker,
             EditAccess::Blocked(EditBlock::HttpTools) => Self::HttpTools,
             EditAccess::Blocked(EditBlock::FullLevelRequired) => Self::FullLevelRequired,
+            EditAccess::Blocked(EditBlock::NoSandbox) => Self::NoSandbox,
             // Checkout states are found by a launch, and a `code` grant is never
             // blocked by its level: asked with an openable checkout, neither occurs.
             EditAccess::Blocked(
@@ -394,11 +399,37 @@ impl From<EditAccess> for CodeEdit {
     }
 }
 
+/// KT-2451 — what a project opened in `read` gives one agent of the room: a
+/// launch nothing confines edits it whatever the grant says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ReadEdit {
+    /// It reads the project only.
+    #[default]
+    Reads,
+    /// Accès complet: it edits every registered project, this one included,
+    /// and only an instruction keeps it off their credentials.
+    EveryProject,
+    /// Accès complet for an HTTP model: its file tools edit every registered
+    /// project, and still refuse their credentials.
+    EveryProjectTools,
+    /// Codex under Docker below Accès complet: its sandbox does not run in the
+    /// container, so « Lecture » is an instruction only.
+    Container,
+    /// The old full-access switch: nothing confines it, « Lecture » is an
+    /// instruction only.
+    Unconfined,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RoomAgentCodeAccess {
     pub agent: AgentType,
     pub edit: CodeEdit,
+    /// What a project opened in `read` gives it.
+    #[serde(default)]
+    pub read: ReadEdit,
 }
 
 // `AgentType` has no `Eq` of its own; its equality is total all the same.

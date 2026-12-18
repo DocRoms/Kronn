@@ -886,7 +886,9 @@ describe('WorkflowWizard — data pipeline forms', () => {
     });
   });
 
-  it('links a restricted agent step to the Configuration address, followed in the app on a plain click only', async () => {
+  // KT-2451 — the link says « Modifier l'accès du workflow » and leads there: the
+  // summary's access control of a saved workflow, the default access of a draft.
+  it('links a restricted agent step of a saved workflow to its access control', async () => {
     vi.mocked(trustApi.get).mockResolvedValue({
       setting: { scope: 'workflow', scope_id: 'wf-1', grants: true },
       effective: { level: 'standard', source: 'instance', explicit: false },
@@ -905,17 +907,27 @@ describe('WorkflowWizard — data pipeline forms', () => {
     fireEvent.click(screen.getByText('wiz.next'));
 
     const link = (await screen.findAllByText('config.restrictedAgentLink'))[0];
-    expect(link.tagName).toBe('A');
-    expect(link).toHaveAttribute('href', '/config');
-
-    const modified = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
-    link.dispatchEvent(modified);
-    expect(modified.defaultPrevented).toBe(false);
-    expect(onNavigateSettings).not.toHaveBeenCalled();
-
+    expect(link.tagName).toBe('BUTTON');
     fireEvent.click(link);
-    expect(onNavigateSettings).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId('wf-wiz-access')).toBeInTheDocument();
+    expect(onNavigateSettings).not.toHaveBeenCalled();
     vi.mocked(trustApi.get).mockReset().mockResolvedValue(null as never);
+  });
+
+  it('links a restricted agent step of a draft to the default access it follows', async () => {
+    vi.mocked(trustApi.instance).mockResolvedValue({
+      setting: { scope: 'instance', grants: true },
+      effective: { level: 'standard', source: 'instance', explicit: true },
+      agents: [],
+      instance_level_explicit: true,
+      migration_rows: [],
+    } as never);
+    toSteps([mkStep({ name: 'agent' }), mkStep({ name: 'later' })], { id: '' });
+    const link = (await screen.findAllByText('access.restricted.link'))[0];
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAttribute('href', '/config/security#settings-trust');
+    expect(screen.queryByText('config.restrictedAgentLink')).toBeNull();
+    vi.mocked(trustApi.instance).mockReset().mockResolvedValue(null as never);
   });
 
   it('explains where reusable Quick Prompts are created', () => {

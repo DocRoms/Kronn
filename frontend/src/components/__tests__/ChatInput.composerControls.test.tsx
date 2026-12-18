@@ -213,6 +213,24 @@ describe('the debate warning', () => {
     expect(warning).toContain('access.restricted.debate');
     expect(warning).not.toContain('Gemini CLI|');
   });
+
+  it('says Codex under Docker runs unconfined below Accès complet, and nothing at Accès complet', async () => {
+    const agent = (agent_type: string) => ({ agent_type, installed: true, runtime_available: false, enabled: true }) as AgentDetection;
+    await mount({
+      agents: ['ClaudeCode', 'Codex'].map(agent),
+      isAgentRestricted: () => false,
+      codexUnconfinedInContainer: true,
+    });
+    fireEvent.click(moreItem('disc.more.debate')!);
+    const warning = document.querySelector('.disc-debate-popover .disc-restricted-warn-text')?.textContent ?? '';
+    expect(warning).toContain('access.restricted.codexContainer');
+    expect(warning).not.toContain('access.restricted.debate');
+    cleanup();
+
+    await mount({ agents: ['ClaudeCode', 'Codex'].map(agent), isAgentRestricted: () => false });
+    fireEvent.click(moreItem('disc.more.debate')!);
+    expect(document.querySelector('.disc-debate-popover .disc-restricted-warn-text')).toBeNull();
+  });
 });
 
 describe('the composer at 400 px', () => {

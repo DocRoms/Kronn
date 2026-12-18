@@ -15,7 +15,7 @@ use crate::models::discussion_scope::{
     RevokeWorkflowScopeRequest, ScopeAccess, ScopeGrantSource, SetWorkflowScopeRequest,
     WorkflowScope, ALL_PROJECTS_WRITE_CONFIRMATION, GENERAL_WRITE_CONFIRMATION,
 };
-use crate::models::{ApiErrorCode, ApiResponse};
+use crate::models::{AgentType, ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 type Reply<T> = (StatusCode, Json<ApiResponse<T>>);
@@ -66,6 +66,7 @@ pub async fn get_scope(
     caller: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
 ) -> Reply<DiscussionScope> {
     let allow_full = caller.is_none_or(|caller| caller.full_access);
+    let room = discussion_id.clone();
     match state
         .db
         .with_read_conn(move |conn| {
@@ -73,10 +74,116 @@ pub async fn get_scope(
         })
         .await
     {
-        Ok(Some(scope)) => (StatusCode::OK, Json(ApiResponse::ok(scope))),
+        Ok(Some(mut scope)) => {
+            let http: Vec<AgentType> = scope
+                .code_access
+                .iter()
+                .map(|each| each.agent.clone())
+                .filter(crate::agents::runner::is_http_chat_agent)
+                .collect();
+            let withheld = agents_without_file_tools(&state, &room, http).await;
+            discussion_scope::without_file_tools(&mut scope.code_access, |agent| {
+                withheld.contains(agent)
+            });
+            (StatusCode::OK, Json(ApiResponse::ok(scope)))
+        }
         Ok(None) => failure(ScopeError::NotFound("discussion not found".into()).into()),
         Err(error) => failure(error),
     }
+}
+
+/// KT-2451 — the HTTP agents of the room whose turns run without Kronn's file
+/// tools, decided as a turn decides it (`runner::gate_http_tools`): the
+/// operator's switch for the agent or for the room's connection, and what the
+/// catalogue says of the model the turn runs. An unreadable room withholds none.
+async fn agents_without_file_tools(
+    state: &AppState,
+    discussion_id: &str,
+    agents: Vec<AgentType>,
+) -> Vec<AgentType> {
+    if agents.is_empty() {
+        return agents;
+    }
+    let id = discussion_id.to_owned();
+    let Ok(Some((own_agent, model, tier, connection))) = state
+        .db
+        .with_read_conn(move |conn| {
+            use rusqlite::OptionalExtension;
+            let row = conn
+                .query_row(
+                    "SELECT agent, model, model_tier, connection_id FROM discussions WHERE id = ?1",
+                    [&id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((agent, model, tier, connection_id)) = row else {
+                return Ok(None);
+            };
+            let connection = match connection_id {
+                Some(connection_id) => {
+                    crate::db::external_api_connections::get(conn, &connection_id)?
+                }
+                None => None,
+            };
+            Ok(Some((agent, model, tier, connection)))
+        })
+        .await
+    else {
+        return Vec::new();
+    };
+    let own_agent = crate::db::discussions::parse_agent_type(&own_agent).ok();
+    let tier = match tier.as_deref() {
+        Some("economy") => crate::models::ModelTier::Economy,
+        Some("reasoning") => crate::models::ModelTier::Reasoning,
+        _ => crate::models::ModelTier::Default,
+    };
+    let (endpoints, tiers) = {
+        let config = state.config.read().await;
+        (
+            crate::models::setup::HttpEndpoints::from_agents(&config.agents),
+            config.agents.model_tiers.clone(),
+        )
+    };
+    agents
+        .into_iter()
+        .filter(|agent| {
+            // The room's exact model and connection belong to its own agent only.
+            let own = own_agent.as_ref() == Some(agent);
+            let connection = connection.as_ref().filter(|connection| {
+                own && connection.endpoint.is_some()
+                    && crate::db::external_api_connections::target_for_connection(connection)
+                        .agent_type
+                        == *agent
+            });
+            let setting = match connection {
+                Some(connection) => connection.tools_enabled,
+                None => endpoints.tools_setting_for(agent),
+            };
+            let exact = model.clone().filter(|_| own).or_else(|| {
+                connection.and_then(|connection| {
+                    crate::http_transport::connection_tier_model(connection, tier)
+                })
+            });
+            let model = crate::agents::runner::effective_model_flag(
+                exact.as_deref(),
+                agent,
+                tier,
+                Some(&tiers),
+            );
+            let catalogue = model
+                .as_deref()
+                .and_then(|model| crate::core::model_catalog::model_tool_support(agent, model));
+            crate::http_transport::http_tools_verdict(agent, setting, catalogue)
+                != crate::http_transport::HttpToolsVerdict::Attach
+        })
+        .collect()
 }
 
 /// POST /api/discussions/{id}/scope/grants — a project, or every project.
