@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   launch: vi.fn(),
   campaign: vi.fn(),
   catalog: vi.fn(),
+  refreshCatalog: vi.fn(),
   workers: vi.fn(),
   gitBranches: vi.fn(),
   rustRoots: vi.fn(),
@@ -24,7 +25,7 @@ vi.mock('../../lib/api', () => buildApiMock({
     launch: mocks.launch as never,
     campaign: mocks.campaign as never,
   },
-  modelCatalogApi: { list: mocks.catalog as never },
+  modelCatalogApi: { list: mocks.catalog as never, refresh: mocks.refreshCatalog as never },
   config: { getWorkers: mocks.workers as never },
   projects: { gitBranches: mocks.gitBranches as never, laneWarmRustRoots: mocks.rustRoots as never },
 }));
@@ -284,6 +285,24 @@ describe('TaskLaunchDialog', () => {
     expect(mocks.launch).toHaveBeenCalledWith('campaign-1', 'KT-323', expect.objectContaining({
       worker: expect.objectContaining({ model: 'installed-model' }),
     }));
+  });
+
+  // KT-2508 — a fresh install: nothing refreshed the Ollama catalogue yet, its seeded default still reads as listed.
+  it('refreshes a never-refreshed Ollama catalogue on opening and marks a default Ollama lacks', async () => {
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama] });
+    const seeded = ollamaCatalogue({ id: 'qwen3:8b', tier: 'default', available: true });
+    seeded.targets[0] = { ...seeded.targets[0], stale: true, live_refresh_ok: false };
+    mocks.catalog.mockResolvedValue(seeded);
+    mocks.refreshCatalog.mockResolvedValue(ollamaCatalogue(
+      { id: 'qwen3:8b', tier: 'default', available: false },
+      { id: 'installed-model', tier: null, available: true },
+    ).targets[0]);
+    renderDialog({ defaultAgent: 'Ollama' });
+    const model = screen.getByRole('combobox', { name: 'wiz.model' });
+    await waitFor(() => expect(model).toHaveAttribute('placeholder', 'qwen3:8b — modelCatalog.unavailable'));
+    expect(mocks.refreshCatalog).toHaveBeenCalledWith({ runtime_target_id: 'agent:ollama', agent_type: 'Ollama', force: false });
+    expect(await screen.findByText('orch.config.chooseModel')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'orch.launch' })).toBeDisabled();
   });
 
   it('defaults an Ollama worker to the Ollama room\'s own model and launches that model', async () => {
