@@ -550,6 +550,7 @@ pub fn refusal_message(start: &RefusedStart<'_>, content: String) -> DiscussionM
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Failure,
         model: start.model.clone(),
         lint_report: None,

@@ -62,6 +62,7 @@ mod tests {
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -4831,5 +4832,117 @@ mod tests {
             get_discussion(&conn, &room).unwrap().unwrap().title,
             "Chat — Ali (partagée par Bob (local A))"
         );
+    }
+
+    /// KT-2526 — a message carries the access its own turn ran with, so its badge
+    /// does not follow the room's level of today; no record, or an unreadable
+    /// one, sends nothing and the UI falls back to the room.
+    #[test]
+    fn the_message_read_path_returns_the_access_its_turn_ran_with() {
+        use crate::core::access::{AccessRecord, Confinement};
+        use serde_json::json;
+        let conn = test_conn();
+        insert_discussion(&conn, &make_discussion("d-access")).unwrap();
+        let record = |level, origin: &str| AccessRecord {
+            level,
+            confinement: Confinement::None,
+            origin: origin.into(),
+            reasons: Vec::new(),
+        };
+        let stored = [
+            ("turn-full", Some(record("full", "room:d-access"))),
+            (
+                "turn-migrated",
+                Some(record("full", "instance+agent+migrated")),
+            ),
+            (
+                "turn-switch",
+                Some(AccessRecord::without_decision(true, false)),
+            ),
+            ("turn-standard", Some(record("standard", "room:d-access"))),
+            (
+                "turn-worker",
+                Some(AccessRecord::without_decision(false, true)),
+            ),
+            ("turn-none", None),
+        ];
+        for (id, access) in &stored {
+            insert_message(
+                &conn,
+                "d-access",
+                &make_message(id, MessageRole::Agent, Some(AgentType::ClaudeCode)),
+            )
+            .unwrap();
+            if let Some(access) = access {
+                let json = serde_json::to_string(access).unwrap();
+                record_message_access(&conn, id, &json).unwrap();
+            }
+        }
+        for (id, raw) in [
+            ("turn-garbled", "{\"level\":\"full\""),
+            (
+                "turn-unknown-level",
+                "{\"level\":\"root\",\"origin\":\"room\"}",
+            ),
+        ] {
+            insert_message(
+                &conn,
+                "d-access",
+                &make_message(id, MessageRole::Agent, Some(AgentType::ClaudeCode)),
+            )
+            .unwrap();
+            record_message_access(&conn, id, raw).unwrap();
+        }
+        insert_message(
+            &conn,
+            "d-access",
+            &make_message("turn-blob", MessageRole::Agent, Some(AgentType::Codex)),
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE messages SET access = x'00ff' WHERE id = 'turn-blob'",
+            [],
+        )
+        .unwrap();
+        insert_message(
+            &conn,
+            "d-access",
+            &make_message("human", MessageRole::User, None),
+        )
+        .unwrap();
+
+        let loaded = get_discussion(&conn, "d-access").unwrap().unwrap();
+        let wire = serde_json::to_value(&loaded).unwrap();
+        let access = |id: &str| {
+            wire["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|message| message["id"] == id)
+                .unwrap_or_else(|| panic!("{id} is listed"))
+                .get("access")
+                .cloned()
+        };
+        assert_eq!(access("turn-full"), Some(json!({"level": "full"})));
+        assert_eq!(
+            access("turn-migrated"),
+            Some(json!({"level": "full", "migrated": true}))
+        );
+        assert_eq!(
+            access("turn-switch"),
+            Some(json!({"level": "full"})),
+            "a launch with no level decision may follow a project-less room's level"
+        );
+        assert_eq!(access("turn-standard"), Some(json!({"level": "standard"})));
+        assert_eq!(access("turn-worker"), Some(json!({"level": "standard"})));
+        for id in [
+            "turn-none",
+            "turn-garbled",
+            "turn-unknown-level",
+            "turn-blob",
+            "human",
+        ] {
+            assert_eq!(access(id), None, "{id} falls back to the room's level");
+        }
     }
 }

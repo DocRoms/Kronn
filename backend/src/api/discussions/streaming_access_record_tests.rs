@@ -160,6 +160,7 @@ async fn run_turn(level: TrustLevel, room: Room) -> crate::AppState {
             author_avatar_email: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             source_msg_id: None,
             duration_ms: None,

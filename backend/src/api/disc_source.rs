@@ -912,6 +912,7 @@ pub async fn disc_append(
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             // Only a live single Agent append carries a report (loop runs once).
@@ -2260,6 +2261,7 @@ mod tests {
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
+                    access: None,
                     kind: Default::default(),
                 };
                 crate::db::discussions::insert_message(conn, "d-lint", &user)?;
@@ -2453,6 +2455,7 @@ mod tests {
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
+                    access: None,
                     kind: Default::default(),
                 };
                 let cursor = crate::db::discussions::insert_message(conn, "d-lint", &old)?;

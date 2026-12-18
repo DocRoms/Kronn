@@ -1697,6 +1697,7 @@ fn activity_watchdog_interrupts_a_silent_dispatched_worker_and_settles_its_dispa
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
         model: None,
         lint_report: None,
@@ -6437,6 +6438,7 @@ fn requested_changes_publish_a_steering_card_beside_the_findings() {
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
     };
     let worker_target = MessageTarget::discussion_agent(AgentType::ClaudeCode);
@@ -6690,6 +6692,7 @@ fn a_replayed_campaign_gate_publishes_nothing_and_breaks_no_transition() {
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
     };
     crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
@@ -6956,6 +6959,7 @@ fn a_park_card_never_aborts_the_transition_that_triggers_it() {
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
     };
     crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(

@@ -17922,6 +17922,7 @@ pub fn orchestrator_message(id: String, content: String) -> DiscussionMessage {
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     }
 }
@@ -17982,6 +17983,7 @@ pub fn build_control_offer_message(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     }
 }

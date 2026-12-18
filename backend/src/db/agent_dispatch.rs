@@ -3451,6 +3451,7 @@ mod tests {
             reply_to_message_id: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
         }
     }

@@ -4938,6 +4938,11 @@ author_cli_ordinal?: number | null,
  */
 session_continuity?: SessionContinuity | null,
 /**
+ * KT-2526 — the access this turn ran with (`messages.access`): its badge
+ * must not follow the room's level of today. `None`: no record, or unreadable.
+ */
+access?: MessageAccess | null,
+/**
  * KT-1330 — who this message speaks for. `Orchestration` marks what the
  * orchestrator posts into a room (review requests, delivery summaries,
  * terminal events, bounces, timeouts…) so the UI can fold a campaign
@@ -7737,6 +7742,16 @@ export type MessageAcceptedReceipt = { message_id: string, sort_order: number, d
  * placed differs from the one sent (something in it was masked).
  */
 description_masked?: boolean, };
+
+/**
+ * KT-2526 — what an agent turn's access badge reads from the record its launch stored.
+ */
+export type MessageAccess = { level: TrustLevel,
+/**
+ * The old per-agent switch set the level: shown « sans confinement (ancien
+ * réglage) », never Accès complet.
+ */
+migrated?: boolean, };
 
 /**
  * Lean attachment descriptor surfaced to agents via `disc_get_message`. The

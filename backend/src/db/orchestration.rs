@@ -1479,6 +1479,7 @@ pub fn announce_campaign_rules(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     crate::db::discussions::insert_message(tx, discussion_id, &message)?;
@@ -4705,6 +4706,7 @@ fn announce_validation_timeout(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
@@ -4915,6 +4917,7 @@ fn announce_integration_refusal(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
@@ -5115,6 +5118,7 @@ pub fn post_docker_elevation_card(conn: &Connection, exec_id: &str) -> Result<()
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     // The message and its card together, or the message and the reason its
@@ -7409,6 +7413,7 @@ fn publish_campaign_park_card(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let target = match anchor_exec {
@@ -7671,6 +7676,7 @@ fn publish_campaign_gate_card(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
@@ -7952,6 +7958,7 @@ fn notify_principal_of_terminal(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];
@@ -8074,6 +8081,7 @@ fn return_cli_worker_to_origin(
         recovered_partial: false,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let child_message = message(
@@ -10193,6 +10201,7 @@ fn notify_principal_of_timeout(
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: crate::models::MessageKind::Orchestration,
     };
     let targets = [principal_notice_target(conn, exec_id, principal.agent)?];

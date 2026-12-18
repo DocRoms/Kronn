@@ -457,6 +457,10 @@ pub struct DiscussionMessage {
     /// started a new one, and why. `None` for runtimes that never resume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_continuity: Option<SessionContinuity>,
+    /// KT-2526 — the access this turn ran with (`messages.access`): its badge
+    /// must not follow the room's level of today. `None`: no record, or unreadable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<MessageAccess>,
     /// KT-1330 — who this message speaks for. `Orchestration` marks what the
     /// orchestrator posts into a room (review requests, delivery summaries,
     /// terminal events, bounces, timeouts…) so the UI can fold a campaign
@@ -465,6 +469,17 @@ pub struct DiscussionMessage {
     /// message. Skipped on the wire while `Standard`.
     #[serde(default, skip_serializing_if = "MessageKind::is_standard")]
     pub kind: MessageKind,
+}
+
+/// KT-2526 — what an agent turn's access badge reads from the record its launch stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MessageAccess {
+    pub level: super::TrustLevel,
+    /// The old per-agent switch set the level: shown « sans confinement (ancien
+    /// réglage) », never Accès complet.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub migrated: bool,
 }
 
 impl DiscussionMessage {

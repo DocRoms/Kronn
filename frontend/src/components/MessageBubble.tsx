@@ -302,7 +302,8 @@ export interface MessageBubbleProps {
   language: string;
   sending: boolean;
   editingText: string;
-  /** KT-2103 — the agent's access level in force in this room is Accès complet. */
+  /** KT-2103 — the agent's access level in force in this room is Accès complet.
+   *  KT-2526 — read only for a message with no access record of its own. */
   hasFullAccess: boolean;
   /** That level comes from a migrated row of the old switch: it reads
    *  « sans confinement (ancien réglage) », never « Accès complet ». */
@@ -444,6 +445,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     }
   }, [editingText, isEditing]);
   const isUser = msg.role === 'User';
+  // KT-2526 — a turn shows the access it ran with; one with no record follows the room's level now.
+  const turnAccess = msg.access ?? (hasFullAccess ? { level: 'full' as const, migrated: fullAccessMigrated } : null);
   const isOrchestrator = isUser && msg.author_pseudo === 'Orchestrateur' && !fromPeer && !originUnknown;
   // Named targets win; otherwise the destination the server resolved for an
   // ordinary turn. Both are MessageTarget, so one renderer covers the two and
@@ -1609,9 +1612,9 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                 <GitBranch size={8} /> {laneCount} {t('disc.lintLane')}
               </button>
             )}
-            {msg.role === 'Agent' && hasFullAccess && (
-              <span className="disc-full-access-badge" data-testid="msg-access-badge" data-migrated={fullAccessMigrated || undefined}>
-                <AlertTriangle size={8} /> {fullAccessMigrated ? t('access.agent.migrated') : t('trust.level.full')}
+            {msg.role === 'Agent' && turnAccess?.level === 'full' && (
+              <span className="disc-full-access-badge" data-testid="msg-access-badge" data-migrated={turnAccess.migrated || undefined}>
+                <AlertTriangle size={8} /> {turnAccess.migrated ? t('access.agent.migrated') : t('trust.level.full')}
               </span>
             )}
             {/* KT-1871 — the model is written once, in the header; the icon is

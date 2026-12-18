@@ -652,7 +652,9 @@ In plain words: one level decides how an agent is held in, whoever starts it.
   level decision (a task worker, an HTTP agent with no project) stores the old switch or the
   worker lane as its origin. A Claude Code or Codex turn in a project-less room runs unconfined
   only when the room's level is Accès complet; one whose work directory overlaps Kronn's data
-  never does.
+  never does. The message API sends the level and whether the old switch set it
+  (`DiscussionMessage.access`): a reply's badge shows its own turn, not the room's level of
+  today (KT-2526).
 - **No system sandbox.** A Claude Code room turn on a host without one (Restricted) still
   passes the CLI's own rules: the project's settings are not loaded, and the own repository's
   secrets, hooks, hook managers and agent settings are denied to its file tools. It opens no

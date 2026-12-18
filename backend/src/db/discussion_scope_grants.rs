@@ -82,6 +82,7 @@ pub fn receipt(
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         model: None,
         lint_report: None,
         id: receipt_id,

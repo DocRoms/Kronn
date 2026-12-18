@@ -323,6 +323,7 @@ pub fn reconcile_awaiting_agents(conn: &Connection) -> Result<Vec<String>> {
                 reply_to_message_id: None,
                 author_cli_ordinal: None,
                 session_continuity: None,
+                access: None,
                 kind: Default::default(),
             };
             // If the notice can't be persisted, KEEP awaiting_agent=1 so the
@@ -448,6 +449,7 @@ pub fn recover_partial_responses(conn: &Connection) -> Result<Vec<String>> {
             reply_to_message_id: trigger_message_id,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
         };
         let recovery_result = (|| -> Result<()> {
@@ -2890,6 +2892,23 @@ fn resolve_message_kind(stored: Option<String>, id: &str) -> crate::models::Mess
     crate::models::MessageKind::resolve(stored.as_deref(), id)
 }
 
+/// KT-2526 — the access record a turn's launch stored, as its badge reads it.
+/// An unreadable one is unknown: the UI then shows the room's level.
+fn parse_message_access(raw: Option<String>) -> Option<MessageAccess> {
+    #[derive(serde::Deserialize)]
+    struct Stored {
+        level: TrustLevel,
+        #[serde(default)]
+        origin: String,
+    }
+    let stored: Stored = serde_json::from_str(&raw?).ok()?;
+    // `EffectiveAccess::record` marks a level the old switch set, as the room view's `migrated`.
+    Some(MessageAccess {
+        level: stored.level,
+        migrated: stored.origin.ends_with("+migrated"),
+    })
+}
+
 /// An unreadable value is unknown, never a reason to drop the message.
 fn parse_session_continuity(raw: Option<String>) -> Option<crate::models::SessionContinuity> {
     raw.and_then(|value| serde_json::from_str(&value).ok())
@@ -2959,6 +2978,7 @@ fn list_all_messages(
                     .unwrap_or(false),
                 author_cli_ordinal: row.get::<_, Option<i64>>(17).unwrap_or(None),
                 session_continuity: parse_session_continuity(row.get(18)?),
+                access: None,
                 kind,
             },
         ))
@@ -3001,7 +3021,7 @@ pub fn list_messages(conn: &Connection, discussion_id: &str) -> Result<Vec<Discu
                         SELECT 1 FROM workflow_step_room_sessions step_session
                          WHERE step_session.session_pk = mca.cli_session_id
                     )) AS author_cli_ordinal,
-                session_continuity, kind
+                session_continuity, kind, access
          FROM messages WHERE discussion_id = ?1
          ORDER BY sort_order, timestamp"
     )?;
@@ -3050,6 +3070,7 @@ pub fn list_messages(conn: &Connection, discussion_id: &str) -> Result<Vec<Discu
                     .unwrap_or(false),
                 author_cli_ordinal: row.get::<_, Option<i64>>(20).unwrap_or(None),
                 session_continuity: parse_session_continuity(row.get(21)?),
+                access: parse_message_access(row.get(23).unwrap_or(None)),
                 kind,
             })
         })?
@@ -3093,6 +3114,7 @@ pub fn list_notes(
                     session_tokens_at_message: None,
                     author_cli_ordinal: None,
                     session_continuity: None,
+                    access: None,
                     kind: Default::default(),
                     id: row.get(1)?,
                     role: parse_role(&role),
