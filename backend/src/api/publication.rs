@@ -331,13 +331,15 @@ fn result_of(
 }
 
 /// Push the commit the human read to its branch and open the branch's
-/// request. Blocking (git, forge CLI). Every text it returns is scrubbed.
+/// request. Blocking (git, forge CLI). Every text it returns is scrubbed, and
+/// says why it failed in the room's language.
 fn publish_one(
     group: &Group,
     described: &PublicationRepository,
     room_title: &str,
     draft: bool,
     github_env: &[(String, String)],
+    lang: RoomLang,
 ) -> PublishResult {
     let result = |outcome: &str, request_url: Option<String>, detail: String| {
         result_of(group, outcome, request_url, detail)
@@ -361,13 +363,13 @@ fn publish_one(
     match crate::api::git_ops::run_git_push_branch_at(repo, github_env, &group.branch, Some(tip)) {
         Ok(push) if push.success => {}
         Ok(push) => {
-            return result(
-                "failed",
-                None,
-                format!("push refused: {}", scrub(&push.message)),
-            )
+            let why = lang.pick("poussée refusée :", "push refused:");
+            return result("failed", None, format!("{why} {}", scrub(&push.message)));
         }
-        Err(error) => return result("failed", None, format!("push failed: {}", scrub(&error))),
+        Err(error) => {
+            let why = lang.pick("poussée impossible :", "push failed:");
+            return result("failed", None, format!("{why} {}", scrub(&error)));
+        }
     }
     match crate::api::git_ops::run_create_pr_for_branch(
         repo,
@@ -388,7 +390,10 @@ fn publish_one(
         Ok(crate::api::git_ops::ForgeRequest::Unsupported { .. }) => {
             result("pushed_only", None, "unsupported_forge".into())
         }
-        Err(error) => result("failed", None, format!("branch pushed; {}", scrub(&error))),
+        Err(error) => {
+            let why = lang.pick("branche poussée ;", "branch pushed;");
+            result("failed", None, format!("{why} {}", scrub(&error)))
+        }
     }
 }
 
@@ -400,7 +405,8 @@ fn result_line(lang: RoomLang, result: &PublishResult) -> String {
         ("already_open", RoomLang::Fr) => format!("PR déjà ouverte vers `{detail}`"),
         ("already_open", RoomLang::En) => format!("PR already open against `{detail}`"),
         ("pushed_only", RoomLang::Fr) => {
-            "branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur elle".into()
+            "branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur cette forge"
+                .into()
         }
         ("pushed_only", RoomLang::En) => {
             "branch pushed; the forge is neither GitHub nor GitLab, open the PR there".into()
@@ -579,7 +585,7 @@ async fn run_publication(
             );
             let draft = request.draft;
             tokio::task::spawn_blocking(move || {
-                publish_one(&group, &repository, &title, draft, &github_env)
+                publish_one(&group, &repository, &title, draft, &github_env, lang)
             })
             .await
         };
@@ -589,7 +595,10 @@ async fn run_publication(
                 group,
                 "failed",
                 None,
-                format!("publication stopped: {error}"),
+                format!(
+                    "{} {error}",
+                    lang.pick("publication interrompue :", "publication stopped:")
+                ),
             ),
         };
         if let Some(url) = published.request_url.clone() {

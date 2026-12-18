@@ -56,21 +56,28 @@ function fill(value: string, tokens: ThemeTokens): Rgba {
 
 type Ground = [string, Rgba];
 
+/** One layer over another as the browser paints it: each channel to a byte.
+ *  Unrounded, matrix's error text read 4.50 on a pending card's row; painted, 4.49. */
+function over(top: Rgba, under: Rgba): Rgba {
+  const { r, g, b } = composite(top, under);
+  return { r: Math.round(r), g: Math.round(g), b: Math.round(b), a: 1 };
+}
+
 function cards(tokens: ThemeTokens): Ground[] {
   const thread = themeColor(tokens, '--kr-bg-surface')!;
-  const bubble = composite(fill(must(BUBBLE, 'background'), tokens), thread);
+  const bubble = over(fill(must(BUBBLE, 'background'), tokens), thread);
   // The card's own rule wins over ThreadCard's; its image lies over its colour.
-  let pending = composite(fill(declared(CARD_PENDING, 'background-color') ?? must(PENDING, 'background-color'), tokens), bubble);
+  let pending = over(fill(declared(CARD_PENDING, 'background-color') ?? must(PENDING, 'background-color'), tokens), bubble);
   const tint = declared(CARD_PENDING, 'background-image');
-  if (tint) pending = composite(fill(tint, tokens), pending);
+  if (tint) pending = over(fill(tint, tokens), pending);
   return [
     ['pending card', pending],
-    ['settled card', composite(fill(must('.ui-thread-card', 'background-color'), tokens), bubble)],
+    ['settled card', over(fill(must('.ui-thread-card', 'background-color'), tokens), bubble)],
   ];
 }
 
 const rows = (tokens: ThemeTokens): Ground[] => cards(tokens).map(([name, card]) =>
-  [`row of a ${name}`, composite(paint('.publish-card__repository', 'background', tokens), card)]);
+  [`row of a ${name}`, over(paint('.publish-card__repository', 'background', tokens), card)]);
 
 function misses(selectors: string[], grounds: (tokens: ThemeTokens) => Ground[]): string[] {
   const out: string[] = [];

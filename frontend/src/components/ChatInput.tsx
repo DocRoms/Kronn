@@ -39,6 +39,7 @@ import {
 } from '../lib/discussionRoutingPreferences';
 import { quoteMultilinePaste } from '../lib/quoteMultilinePaste';
 import { formatRelativeTime } from '../lib/relativeTime';
+import { messageShortLabel } from '../lib/discussionUiUtils';
 import { discussions as discussionsApi, autoTriggersApi, config as configApi } from '../lib/api';
 import type { ExternalApiConnectionView } from '../lib/api';
 import { resolveCatalogTier, matchesCatalogSearch, catalogTargetSearchTerms } from '../lib/modelCatalogSelection';
@@ -1746,7 +1747,7 @@ export function ChatInput({
             <div className="disc-reply-composer-copy">
               <span>
                 {t('disc.replyingTo', replyAuthor)}
-                <code>#{replyTarget.id.slice(0, 8)}</code>
+                <code>{messageShortLabel(replyTarget.id)}</code>
               </span>
               <small>{replyExcerpt}</small>
             </div>
@@ -1775,7 +1776,7 @@ export function ChatInput({
                   than none, since the user would go looking for it. */}
               {partialPendingMessageId && (
                 <code className="disc-partial-pending-id">
-                  {' '}#{partialPendingMessageId.slice(0, 8)}
+                  {' '}{messageShortLabel(partialPendingMessageId)}
                 </code>
               )}
             </span>

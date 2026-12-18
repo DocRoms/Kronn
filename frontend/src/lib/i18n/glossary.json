@@ -310,7 +310,7 @@
     },
     {
       "id": "pull-request",
-      "meaning": "What the publication card opens on a forge for each pushed branch (KT-2353): « PR » in every locale, as its button says, a GitLab merge request included. Elsewhere « request » is an HTTP request: the rule holds for the card's keys only.",
+      "meaning": "What the publication card opens on a forge for each pushed branch (KT-2353): « PR » in every locale, as the card's heading, intro, draft checkbox and outcomes say (its button says « Publish »), a GitLab merge request included. Elsewhere « request » is an HTTP request: the rule holds for the card's keys only.",
       "decided": "proposed",
       "keys": ["publish.*", "strongConfirm.do.publishRequests"],
       "terms": { "en": "PR", "fr": "PR", "es": "PR", "zh": "PR" },
@@ -318,11 +318,11 @@
     },
     {
       "id": "push",
-      "meaning": "Sending a branch to its remote, in the publication card (KT-2353). es « subir » is also an upload elsewhere: the rule holds for the card's keys only, every form of the verb (« se subirá », « Súbela »), never a compound (« subagente », « subtarea »).",
+      "meaning": "Sending a branch to its remote, in the publication card (KT-2353). es « subir » is also an upload elsewhere: the rule holds for the card's keys only, every form of the verb, enclitics included (« se subirá », « Súbela », « subírsela », « subíos »), never a compound (« subagente », « subtarea »).",
       "decided": "proposed",
       "keys": ["publish.*", "strongConfirm.do.publishRequests"],
       "terms": { "en": "push", "fr": "pousser", "es": "enviar", "zh": "推送" },
-      "synonyms": { "en": [], "fr": [], "es": ["s[uú]b(?:ir(?:é|ás|á|emos|éis|án|ía|ías|íamos|íais|ían)?|i[eé]ndo|id[oa]s?|id|o|es?|en|imos|ís|í|iste|ió|isteis|ieron|ía|ías|íamos|íais|ían|as?|amos|áis|an|ier(?:a|as|ais|an)|iéramos|ies(?:e|es|eis|en)|iésemos)(?:l[aeo]s?|me|nos|te|se)?"], "zh": [] }
+      "synonyms": { "en": [], "fr": [], "es": ["s[uú]b(?:[ií]r(?:é|ás|á|emos|éis|án|ía|ías|íamos|íais|ían)?|i[eé]ndo|id[oa]s?|id|o|es?|en|imos|ís|í|iste|ió|isteis|ieron|ía|ías|íamos|íais|ían|as?|amos|áis|an|ier(?:a|as|ais|an)|iéramos|ies(?:e|es|eis|en)|iésemos)(?:l[aeo]s?|me|nos|os|te|se){0,2}"], "zh": [] }
     },
     {
       "id": "open-pr",

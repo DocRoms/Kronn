@@ -625,8 +625,10 @@
 
   --kr-success: #00ff41;
   --kr-success-rgb: 0, 255, 65;
-  --kr-error: #ff3860;
-  --kr-error-rgb: 255, 56, 96;
+  /* A step above #ff3860 (4.49:1 as painted), so error text holds 4.5:1 on a
+     pending card's row over the surface too (KT-2353). */
+  --kr-error: #ff4066;
+  --kr-error-rgb: 255, 64, 102;
   --kr-error-soft: rgba(255, 56, 96, 0.95);
   --kr-warning: #ffcc00;
   --kr-warning-rgb: 255, 204, 0;

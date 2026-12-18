@@ -4,7 +4,7 @@ const fr: TranslationDict = {
   "publish.state.pushed": "Branches poussées, PR à ouvrir",
   "publish.summaryPushed.one": "{0} branche poussée, sa PR reste à ouvrir sur la forge",
   "publish.summaryPushed.other": "{0} branches poussées, leurs PR restent à ouvrir sur la forge",
-  "publish.problem.unsupported_forge": "La forge n'est ni GitHub ni GitLab : ouvrez la PR sur elle.",
+  "publish.problem.unsupported_forge": "La forge n'est ni GitHub ni GitLab : ouvrez la PR sur cette forge.",
   "publish.more": "Publier les autres dépôts",
   "publish.problem.not_listed": "Ce dépôt ne figure plus dans la publication : rechargez la carte.",
   "publish.problem.worker_live": "Un worker de cette discussion travaille encore dans ce dépôt.",

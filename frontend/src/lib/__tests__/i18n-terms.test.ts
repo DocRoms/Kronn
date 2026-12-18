@@ -396,6 +396,8 @@ describe('the publication card names each thing one way (KT-2353)', () => {
     for (const text of [
       'la rama se sube', 'Rama subida', 'Kronn sube las ramas', 'la rama se subirá', 'se subió la rama',
       'suba la rama', 'Súbela', 'subirlas', 'subiendo las ramas', 'si se subiera', 'subimos', 'suben',
+      // An accent the enclitics bring, two enclitics, the « os » one.
+      'subírsela', 'subírtelo', 'subiéndoselo', 'subíos', 'subiros', 'súbemela',
     ]) expect(inCard(text), text).toEqual([`term:push:${SUBIR}`]);
     for (const text of ['un subagente', 'la subtarea', 'una subasta', 'el subíndice', 'Kronn envía las ramas']) {
       expect(inCard(text), text).toEqual([]);
@@ -411,6 +413,12 @@ describe('the publication card names each thing one way (KT-2353)', () => {
       { locale: 'en', key, reason: 'new', violations: ['term:pull-request:requests?'] },
     ]);
     expect(dictionaries.en[key]).toMatch(/selected branches/);
+  });
+
+  it('names the forge to open the PR on, never « elle »', () => {
+    expect(dictionaries.fr['publish.problem.unsupported_forge']).toMatch(/ouvrez la PR sur cette forge\.$/);
+    expect(dictionaries.es['publish.problem.unsupported_forge']).toMatch(/abre la PR en esa forja\.$/);
+    expect(dictionaries.zh['publish.problem.unsupported_forge']).toMatch(/请在该平台上创建 PR。$/);
   });
 
   it('says, before publishing, that the branch will be pushed, as fr, es and zh do', () => {

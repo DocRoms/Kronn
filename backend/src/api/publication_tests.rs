@@ -107,7 +107,7 @@ fn a_repository_without_origin_is_not_offered_for_publication() {
     let described = describe(&group);
     assert_eq!(described.problem.as_deref(), Some("no_origin"));
     assert_eq!((described.commits_ahead, described.files_changed), (1, 1));
-    let refused = publish_one(&group, &described, "Room", false, &[]);
+    let refused = publish_one(&group, &described, "Room", false, &[], RoomLang::En);
     assert_eq!(refused.outcome, "refused");
     assert_eq!(refused.detail, "no_origin");
     git(repo.path(), &["remote", "rename", "upstream", "origin"]);
@@ -119,7 +119,7 @@ fn an_unsupported_forge_gets_the_branch_pushed_and_no_request() {
     let (repo, origin) = repository_with_branch();
     let group = group_of(repo.path(), "docs/kt-1", None);
     let described = describe(&group);
-    let result = publish_one(&group, &described, "Room", false, &[]);
+    let result = publish_one(&group, &described, "Room", false, &[], RoomLang::En);
     assert_eq!(
         (result.outcome.as_str(), result.detail.as_str()),
         ("pushed_only", "unsupported_forge")
@@ -143,7 +143,7 @@ fn only_a_request_kronn_recorded_shows_and_the_forge_still_decides() {
     let described = describe(&group);
     assert_eq!(described.request_url.as_deref(), Some(url.as_str()));
     // A recorded request never skips the forge: it says whether one is open.
-    let result = publish_one(&group, &described, "Room", false, &[]);
+    let result = publish_one(&group, &described, "Room", false, &[], RoomLang::En);
     assert_eq!(result.outcome, "pushed_only");
     let odd = describe(&group_of(
         repo.path(),
@@ -168,7 +168,7 @@ fn a_branch_that_moved_since_its_integration_is_not_pushed() {
     let described = describe(&group);
     assert_eq!(described.problem.as_deref(), Some("branch_moved"));
     assert_eq!(
-        publish_one(&group, &described, "Room", false, &[]).outcome,
+        publish_one(&group, &described, "Room", false, &[], RoomLang::En).outcome,
         "refused"
     );
     let pushed = crate::core::cmd::git_cmd()
@@ -194,7 +194,7 @@ fn a_repository_with_a_problem_is_never_pushed() {
     let (repo, origin) = repository_with_branch();
     let group = group_of(repo.path(), "main", None);
     let described = describe(&group);
-    let result = publish_one(&group, &described, "Room", false, &[]);
+    let result = publish_one(&group, &described, "Room", false, &[], RoomLang::En);
     assert_eq!(result.outcome, "refused");
     let log = crate::core::cmd::git_cmd()
         .args(["rev-list", "--count", "--all"])
@@ -297,7 +297,47 @@ fn a_result_line_puts_a_space_before_its_colon_in_french_only() {
     );
     assert_eq!(
         result_line(RoomLang::Fr, &pushed),
-        "- **docs-api** `docs/doc-42` : branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur elle"
+        "- **docs-api** `docs/doc-42` : branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur cette forge"
+    );
+}
+
+#[test]
+fn a_french_room_reads_why_a_publication_failed_in_french() {
+    let (repo, _origin) = repository_with_branch();
+    let group = group_of(repo.path(), "docs/kt-1", None);
+    let described = describe(&group);
+    // Pushed, then no PR: the base is not a name Kronn passes to git.
+    let mut unopened = described.clone();
+    unopened.base = Some("main..x".into());
+    // Never pushed: the tip is not a commit id.
+    let mut unpushed = described.clone();
+    unpushed.tip = Some("abc".into());
+    for (described, fr, en) in [
+        (&unopened, "branche poussée ; ", "branch pushed; "),
+        (&unpushed, "poussée impossible : ", "push failed: "),
+    ] {
+        let failed = publish_one(&group, described, "Room", false, &[], RoomLang::Fr);
+        assert_eq!(failed.outcome, "failed");
+        assert!(failed.detail.starts_with(fr), "{}", failed.detail);
+        assert!(
+            result_line(RoomLang::Fr, &failed).contains(&format!("échec : {fr}")),
+            "{}",
+            result_line(RoomLang::Fr, &failed)
+        );
+        let failed = publish_one(&group, described, "Room", false, &[], RoomLang::En);
+        assert!(failed.detail.starts_with(en), "{}", failed.detail);
+    }
+    // The remote turns the push down.
+    let missing = repo.path().join("missing-origin");
+    git(
+        repo.path(),
+        &["remote", "set-url", "origin", missing.to_str().unwrap()],
+    );
+    let refused = publish_one(&group, &described, "Room", false, &[], RoomLang::Fr);
+    assert!(
+        refused.detail.starts_with("poussée refusée : "),
+        "{}",
+        refused.detail
     );
 }
 

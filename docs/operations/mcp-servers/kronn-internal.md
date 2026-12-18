@@ -1282,8 +1282,11 @@ summaries, and `workflow_run_get` truncates step outputs. `task_list`,
 Every discussion message exposes the same `#xxxxxxxx` header pill as discussions
 and workflows; clicking it copies the full stable message UUID. A message whose
 id Kronn composes (`kronn-publish:<room>:<fingerprint>`, `scope-grant:<grant>`)
-shows the head of the id's last part long enough to tell it apart, never the
-kind every such id starts with; the pill still copies the full id.
+shows the head of the id's last part long enough to tell it apart (an
+all-letter fingerprint included), never the kind every such id starts with; an
+id made of short parts only (`delivery-summary:exec-1:0`) shows them whole. The
+reply composer names the replied message the same way; the pill still copies
+the full id.
 [src: file: frontend/src/components/MessageBubble.tsx:593-602#copyMessageId] [src: file: frontend/src/lib/discussionUiUtils.ts:31-37#messageShortLabel]
 `disc_get_message` accepts that UUID, the compact `MSG-xxxxxxxx` reference
 returned by the API, or the existing positive/negative `idx`. Pass `before`

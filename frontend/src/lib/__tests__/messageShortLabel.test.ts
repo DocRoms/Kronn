@@ -27,4 +27,12 @@ describe('messageShortLabel', () => {
     expect(messageShortLabel('kronn-note:abcdefghij:short')).toBe('#abcdefgh');
     expect(messageShortLabel('kronn-note:ab')).toBe('#ab');
   });
+
+  it('reads an all-letter fingerprint as the card\'s own part, not the room before it', () => {
+    expect(messageShortLabel('kronn-publish:7c9e6679-7425-40de-944b-e07fc1f90ae7:abcdefabcdefabcd')).toBe('#abcdefab');
+  });
+
+  it('shows a composed id of short parts whole, not its last digit', () => {
+    expect(messageShortLabel('delivery-summary:exec-1:0')).toBe('#exec-1:0');
+  });
 });
