@@ -10929,7 +10929,8 @@ for line in sys.stdin:
 
     /// KT-2451 — a refusal Claude's adapter meets at its spawn (a NUL byte in an
     /// argument) is the turn's reply in its own words, never framed as a crash:
-    /// once on the live stream, a warning in the log.
+    /// once on the live stream, a warning in the log, and stored as streamed,
+    /// though its words match an error hint (the program's folder).
     #[cfg(unix)] // spawns `sh`
     #[tokio::test]
     #[serial_test::serial(acp_adapter_env_toggle)]
@@ -10961,8 +10962,15 @@ for line in sys.stdin:
         let work_dir =
             crate::agents::runner::resolve_agent_work_dir(Some(&project_path), &project_path)
                 .unwrap();
-        let adapter =
-            crate::acp::ClaudeAcpAdapter::new_with_program("sh", Some("m\0".into()), false);
+        let bin = tempfile::tempdir().unwrap();
+        let program = bin.path().join("unauthorized/sh");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::copy("/bin/sh", &program).unwrap();
+        let adapter = crate::acp::ClaudeAcpAdapter::new_with_program(
+            program.to_str().unwrap(),
+            Some("m\0".into()),
+            false,
+        );
         let _route = crate::agents::runner::test_acp_routes::route(&work_dir, Arc::new(adapter));
         let mut config = crate::core::config::default_config();
         config.agents.claude_code.full_access = true;
@@ -11047,6 +11055,14 @@ for line in sys.stdin:
         for text in [shown[0], body.as_ref()] {
             assert!(!text.contains("[Agent exited with error]"), "{text}");
         }
+        let hinted = super::detect_agent_error_hint(shown[0], &AgentType::ClaudeCode);
+        assert!(hinted.is_some(), "{}", shown[0]);
+        let chunk = serde_json::json!({ "text": shown[0] }).to_string();
+        assert!(
+            body.contains(&chunk),
+            "stored {:?}, streamed:\n{body}",
+            shown[0]
+        );
         let streamed = body.matches("NUL byte").count();
         let log = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
         let warned = log
