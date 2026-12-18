@@ -76,11 +76,15 @@ enforce these yet.
   discussion; KT-1936) and « 会话重置 » (a session reset; KT-2353).
 - **A concept scoped to some labels:** a concept with `keys` (exact keys and
   `prefix.*` families, as the homonyms list them) is checked in those labels
-  only, for a word that means something else elsewhere. The publication card
-  (`publish.*`, KT-2353) says « PR », never « request » (an HTTP request
-  elsewhere), in English; « enviar » for the push, never « subir » (an upload
-  elsewhere), in Spanish; « 创建 » for opening a PR, never « 打开 » (opening a
-  file or a dialog elsewhere) or « 发起 », in Chinese.
+  only, for a word that means something else elsewhere. A `*` anywhere but in
+  a final `.*` is refused, and an entry that names no key of `en.ts` fails the
+  check: either would switch the concept off without a word. The publication
+  card (`publish.*` and the code dialog its button opens,
+  `strongConfirm.do.publishRequests`, KT-2353) says « PR », never « request »
+  (an HTTP request elsewhere), in English; « enviar » for the push, never any
+  form of « subir » (an upload elsewhere), in Spanish; « 创建 » for opening a
+  PR, never « 打开 » (opening a file or a dialog elsewhere) or « 发起 », in
+  Chinese.
   `[src: file: frontend/scripts/i18n-terms.mjs:152#findViolations]`
 
 For the glossary terms, it fails only on a label that is **new**, **touched**

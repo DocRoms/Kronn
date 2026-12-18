@@ -4,6 +4,13 @@
   max-width: 720px;
 }
 
+/* The pending tint lies on the surface, as a settled card does: through a
+   translucent tint, the orchestrator bubble's violet put its error text under 4.5:1. */
+.ui-thread-card.publish-card[data-state="pending"] {
+  background-color: var(--kr-bg-surface);
+  background-image: linear-gradient(rgba(var(--kr-warning-rgb), 0.06), rgba(var(--kr-warning-rgb), 0.06));
+}
+
 .publish-card__intro,
 .publish-card__empty {
   margin: 0 0 var(--kr-sp-2);

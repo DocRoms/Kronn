@@ -1,8 +1,8 @@
 // KT-2353 — the « Publier N PR » card reads at WCAG AA (4.5:1) in every theme.
 // The light capture measured the insertion count at 4.32:1: the status green
 // on a row of a pending card. Grounds are composed as the browser paints them:
-// the row's tint over the card's, over the thread's surface (`.disc-chat-area`).
-// The bubble's own tint is not counted, as in the capture.
+// the row's tint over the card, over the orchestrator bubble the card is posted
+// in, at its strongest violet stop, over the thread's surface (`.disc-chat-area`).
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -14,10 +14,13 @@ import {
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const THEMES = loadThemes(SRC);
-const RULES = [
-  ...cssRules(readFileSync(join(SRC, 'components', 'ui', 'ThreadCard.css'), 'utf8')),
-  ...cssRules(readFileSync(join(SRC, 'components', 'PublishCard.css'), 'utf8')),
-];
+const read = (...path: string[]) => cssRules(readFileSync(join(SRC, ...path), 'utf8'));
+const CARD_RULES = read('components', 'PublishCard.css');
+const RULES = [...read('pages', 'DiscussionsPage.css'), ...read('components', 'ui', 'ThreadCard.css'), ...CARD_RULES];
+
+const BUBBLE = '.disc-msg-bubble[data-role="orchestrator"]';
+const PENDING = '.ui-thread-card[data-state="pending"]';
+const CARD_PENDING = '.ui-thread-card.publish-card[data-state="pending"]';
 
 /** The last value of `prop` in the rules written exactly as `selector`. */
 function declared(selector: string, prop: string): string | null {
@@ -29,20 +32,40 @@ function declared(selector: string, prop: string): string | null {
   return value;
 }
 
-function paint(selector: string, prop: string, tokens: ThemeTokens): Rgba {
+function must(selector: string, prop: string): string {
   const value = declared(selector, prop);
-  const color = value && parseColor(resolveValue(value, tokens));
-  if (!color) throw new Error(`${selector} ${prop} is ${value ?? 'not declared'}, not a colour`);
+  if (!value) throw new Error(`${selector} declares no ${prop}`);
+  return value;
+}
+
+function paint(selector: string, prop: string, tokens: ThemeTokens): Rgba {
+  const value = must(selector, prop);
+  const color = parseColor(resolveValue(value, tokens));
+  if (!color) throw new Error(`${selector} ${prop} is ${value}, not a colour`);
   return color;
+}
+
+/** The colour a background paints; a gradient at its strongest stop. */
+function fill(value: string, tokens: ThemeTokens): Rgba {
+  const stops = (resolveValue(value, tokens).match(/rgba?\([^()]*\)|#[0-9a-f]{3,8}\b/gi) ?? [])
+    .map(parseColor)
+    .filter((stop): stop is Rgba => stop !== null);
+  if (!stops.length) throw new Error(`${value} paints no colour`);
+  return stops.reduce((strongest, stop) => (stop.a > strongest.a ? stop : strongest));
 }
 
 type Ground = [string, Rgba];
 
 function cards(tokens: ThemeTokens): Ground[] {
   const thread = themeColor(tokens, '--kr-bg-surface')!;
+  const bubble = composite(fill(must(BUBBLE, 'background'), tokens), thread);
+  // The card's own rule wins over ThreadCard's; its image lies over its colour.
+  let pending = composite(fill(declared(CARD_PENDING, 'background-color') ?? must(PENDING, 'background-color'), tokens), bubble);
+  const tint = declared(CARD_PENDING, 'background-image');
+  if (tint) pending = composite(fill(tint, tokens), pending);
   return [
-    ['pending card', composite(paint('.ui-thread-card[data-state="pending"]', 'background-color', tokens), thread)],
-    ['settled card', composite(paint('.ui-thread-card', 'background-color', tokens), thread)],
+    ['pending card', pending],
+    ['settled card', composite(fill(must('.ui-thread-card', 'background-color'), tokens), bubble)],
   ];
 }
 
@@ -87,7 +110,14 @@ describe('publication card contrast (KT-2353)', () => {
     ], cards)).toEqual([]);
   });
 
-  it('marks a blocked row without fading the sentence that says why', () => {
-    expect(declared('.publish-card__repository[data-blocked]', 'opacity')).toBeNull();
+  it('measures under the bubble at its strongest violet stop', () => {
+    expect(fill(must(BUBBLE, 'background'), THEMES.get('dark')!).a).toBe(0.1);
+  });
+
+  it('fades no text of the card: a blocked row says why in full contrast', () => {
+    const fading = CARD_RULES.flatMap(rule => declarations(rule.body)
+      .filter(([name, value]) => name === 'opacity' || (name === 'filter' && /opacity/.test(value)))
+      .map(([name, value]) => `${rule.selector} ${name}: ${value}`));
+    expect(fading).toEqual([]);
   });
 });

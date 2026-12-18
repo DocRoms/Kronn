@@ -396,9 +396,9 @@ fn result_line(lang: RoomLang, result: &PublishResult) -> String {
     let detail = result.detail.as_str();
     let what = match (result.outcome.as_str(), lang) {
         ("opened", RoomLang::Fr) => format!("PR ouverte vers `{detail}`"),
-        ("opened", RoomLang::En) => format!("PR opened into `{detail}`"),
+        ("opened", RoomLang::En) => format!("PR opened against `{detail}`"),
         ("already_open", RoomLang::Fr) => format!("PR déjà ouverte vers `{detail}`"),
-        ("already_open", RoomLang::En) => format!("PR already open into `{detail}`"),
+        ("already_open", RoomLang::En) => format!("PR already open against `{detail}`"),
         ("pushed_only", RoomLang::Fr) => {
             "branche poussée ; la forge n'est ni GitHub ni GitLab, ouvrez la PR sur elle".into()
         }

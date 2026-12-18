@@ -16,4 +16,15 @@ describe('messageShortLabel', () => {
     // An attempt number is too short to tell: the execution it belongs to does.
     expect(messageShortLabel('delivery-summary:9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b:2')).toBe('#9e8d7c6b');
   });
+
+  it('skips a state word for the id before it', () => {
+    expect(messageShortLabel('orch-principal-terminal:9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b:Cancelled')).toBe('#9e8d7c6b');
+    expect(messageShortLabel('orch-campaign-gate:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d:9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b:awaiting:1'))
+      .toBe('#9e8d7c6b');
+  });
+
+  it('keeps the last long part when no part carries a digit', () => {
+    expect(messageShortLabel('kronn-note:abcdefghij:short')).toBe('#abcdefgh');
+    expect(messageShortLabel('kronn-note:ab')).toBe('#ab');
+  });
 });

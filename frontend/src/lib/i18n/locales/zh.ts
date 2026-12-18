@@ -9668,7 +9668,7 @@ const zh: TranslationDict = {
   "strongConfirm.do.quickExecActivateBatch": "启用由代理编写的多个 CLI 快捷操作",
   "strongConfirm.do.quickExecApprove": "保存已批准的 CLI 快捷操作",
   "strongConfirm.do.repositoryApprove": "为{0}批准仓库资源",
-  "strongConfirm.do.publishRequests": "推送选中的分支并发起 PR",
+  "strongConfirm.do.publishRequests": "推送选中的分支并创建 PR",
   "strongConfirm.do.workflowApprove": "保存含已批准步骤的工作流",
   "strongConfirm.do.credentialEnrol": "创建发布凭据",
   "strongConfirm.do.credentialRevoke": "撤销发布凭据",

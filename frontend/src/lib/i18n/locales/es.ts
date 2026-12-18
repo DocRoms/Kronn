@@ -4,7 +4,7 @@ const es: TranslationDict = {
   "publish.state.pushed": "Ramas enviadas, PR por abrir",
   "publish.summaryPushed.one": "{0} rama enviada, su PR queda por abrir en la forja",
   "publish.summaryPushed.other": "{0} ramas enviadas, sus PR quedan por abrir en la forja",
-  "publish.problem.unsupported_forge": "La forja no es GitHub ni GitLab: abre la PR en ella.",
+  "publish.problem.unsupported_forge": "La forja no es GitHub ni GitLab: abre la PR en esa forja.",
   "publish.more": "Publicar los demás repositorios",
   "publish.problem.not_listed": "Este repositorio ya no figura en la publicación: recarga la tarjeta.",
   "publish.problem.worker_live": "Un worker de esta discusión sigue trabajando en este repositorio.",

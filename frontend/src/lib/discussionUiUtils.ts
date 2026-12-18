@@ -27,9 +27,11 @@ export function unseenBasis(
 }
 
 /** A composed id (`kronn-publish:<room>:<fingerprint>`) shows its last part
- *  that tells messages apart, not the kind every such id starts with. */
+ *  that reads as an id (8+ characters, a digit), not a kind or a state word. */
 export function messageShortLabel(id: string): string {
-  const parts = id.split(':');
-  const own = parts.slice(1).reverse().find(part => part.length >= 8) ?? parts[parts.length - 1];
+  const parts = id.split(':').slice(1).reverse();
+  const own = parts.find(part => part.length >= 8 && /\d/.test(part))
+    ?? parts.find(part => part.length >= 8)
+    ?? id.slice(id.lastIndexOf(':') + 1);
   return `#${own.slice(0, 8)}`;
 }

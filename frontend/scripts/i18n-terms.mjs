@@ -111,11 +111,17 @@ function matchesOutside(re, text, ranges) {
 
 // A concept may hold for some labels only: its `keys` lists exact keys and
 // `prefix.*` families. A rule without keys holds for every label.
+function keyMatches(entry, key) {
+  return entry.endsWith('.*') ? key.startsWith(entry.slice(0, -1)) : key === entry;
+}
+
 function holdsFor(rule, key) {
   if (!rule.keys) return true;
-  return key !== undefined && rule.keys.some(entry =>
-    entry.endsWith('.*') ? key.startsWith(entry.slice(0, -1)) : key === entry);
+  return key !== undefined && rule.keys.some(entry => keyMatches(entry, key));
 }
+
+// An exact key, or a family written `prefix.*`: a `*` anywhere else matches nothing.
+const KEY_ENTRY = /^[^\s*]+(?:\.\*)?$/;
 
 // ── Glossary ─────────────────────────────────────────────────────────────
 export function compileGlossary(glossary) {
@@ -187,7 +193,7 @@ export function validateGlossary(glossary) {
     if (ids.has(concept.id)) errors.push(`concept '${concept.id}' is declared twice`);
     ids.add(concept.id);
     if (concept.keys !== undefined
-      && (!Array.isArray(concept.keys) || !concept.keys.length || concept.keys.some(k => typeof k !== 'string' || !k.trim()))) {
+      && (!Array.isArray(concept.keys) || !concept.keys.length || concept.keys.some(k => typeof k !== 'string' || !KEY_ENTRY.test(k)))) {
       errors.push(`concept '${concept.id}': keys must be a non-empty list of keys or 'prefix.*' families`);
     }
     for (const locale of LOCALES) {
@@ -289,6 +295,15 @@ export function checkTerms({ dictionaries, glossary, baseline }) {
   const compiled = compileGlossary(glossary);
   const failures = [];
   const resolved = [];
+  // A `keys` entry that names no label switches its concept off without a word.
+  const labels = Object.keys(dictionaries.en ?? {});
+  for (const concept of glossary.concepts ?? []) {
+    for (const entry of concept.keys ?? []) {
+      if (!labels.some(key => keyMatches(entry, key))) {
+        failures.push({ locale: 'en', key: entry, reason: 'unknown-key', violations: [`keys:${concept.id}`] });
+      }
+    }
+  }
   for (const locale of LOCALES) {
     const dict = dictionaries[locale] ?? {};
     const recorded = baseline?.labels?.[locale] ?? {};
@@ -343,10 +358,12 @@ export function serializeBaseline(baseline) {
 export function formatReport({ failures, resolved }) {
   const out = [];
   for (const f of failures) out.push(`${f.locale} '${f.key}' (${f.reason}): ${f.violations.join(', ')}`);
-  if (failures.length) {
+  const unknown = failures.filter(f => f.reason === 'unknown-key').length;
+  if (unknown) out.push('', `${unknown} "keys" entr(y/ies) of ${GLOSSARY_PATH} name no key of en.ts: the concept checks nothing there.`);
+  if (failures.length > unknown) {
     out.push(
       '',
-      `${failures.length} label(s) use a synonym of a term of ${GLOSSARY_PATH}, « tu » in French or « 你 » in Chinese.`,
+      `${failures.length - unknown} label(s) use a synonym of a term of ${GLOSSARY_PATH}, « tu » in French or « 你 » in Chinese.`,
       'Use the glossary term (or « vous », « 您 »). If the word means something else in this label, add the exact phrase',
       `to the concept's "allow" list, or the key and its reason to register.<locale>.allowKeys. Rules: ${DOC_PATH}`,
     );

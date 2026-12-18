@@ -311,7 +311,7 @@ fn the_english_room_text_names_the_pr_as_the_card_does() {
     }
     assert_eq!(
         result_line(RoomLang::En, &published("opened", url, "main")),
-        "- **docs-api** `docs/doc-42`: PR opened into `main` — https://github.com/o/docs-api/pull/7"
+        "- **docs-api** `docs/doc-42`: PR opened against `main` — https://github.com/o/docs-api/pull/7"
     );
     assert_eq!(
         card_heading(RoomLang::En),

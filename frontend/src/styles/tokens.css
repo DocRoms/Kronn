@@ -731,7 +731,7 @@
   --kr-success: #34d399;
   --kr-success-rgb: 52, 211, 153;
   /* A step above #ff4d6a (4.3:1), so error text holds 4.5:1 on a pending
-     card's tint too (KT-2353). */
+     card's tint over the surface too (KT-2353). */
   --kr-error: #ff5a75;
   --kr-error-rgb: 255, 90, 117;
   --kr-error-soft: #ff9aa9;

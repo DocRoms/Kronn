@@ -18,7 +18,7 @@ type Baseline = {
   counts: Record<string, Record<string, Record<string, number>>>;
   labels: Record<string, Record<string, string[]>>;
 };
-type Failure = { locale: string; key: string; reason: 'new' | 'touched' | 'new-violation' | 'register'; violations: string[] };
+type Failure = { locale: string; key: string; reason: 'new' | 'touched' | 'new-violation' | 'register' | 'unknown-key'; violations: string[] };
 type Report = { failures: Failure[]; resolved: string[]; counts: Baseline['counts'] };
 type Glossary = typeof glossaryJson;
 
@@ -342,15 +342,34 @@ describe('a concept that holds for some keys only (KT-2353)', () => {
     expect(terms.findViolations(compiledScoped, 'en', 'The request failed')).toEqual([]);
   });
 
-  it('rejects keys that are not a non-empty list of keys', () => {
-    for (const keys of ['publish.*', [], [' ']]) {
+  it('ends a family at its dot: publish.* holds for publish.x, never for publisher.x', () => {
+    const compiledScoped = terms.compileGlossary(scoped(['publish.*']));
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'publish.x')).toEqual(['term:x:requests?']);
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'publisher.x')).toEqual([]);
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'publish')).toEqual([]);
+  });
+
+  it('rejects keys that are not a non-empty list of keys or prefix.* families', () => {
+    for (const keys of ['publish.*', [], [' '], ['publish*'], ['pub*.x'], ['publish.**']]) {
       expect(terms.validateGlossary(scoped(keys)).join('\n'), JSON.stringify(keys)).toMatch(/concept 'x': keys must be/);
     }
-    expect(terms.validateGlossary(scoped(['publish.*']))).toEqual([]);
+    expect(terms.validateGlossary(scoped(['publish.*', 'git.prTitle']))).toEqual([]);
+  });
+
+  it('fails on a keys entry that names no label, which would switch the concept off', () => {
+    const dicts: Dicts = { en: { 'publish.title': 'A PR' }, fr: {}, es: {}, zh: {} };
+    const empty = terms.buildBaseline({ dictionaries: dicts, glossary: scoped(['publish.*']), acceptNew: true });
+    const failures = (keys: string[]) => terms.checkTerms({ dictionaries: dicts, glossary: scoped(keys), baseline: empty }).failures;
+    expect(failures(['publish.*'])).toEqual([]);
+    expect(failures(['pubish.*', 'publish.titl'])).toEqual([
+      { locale: 'en', key: 'pubish.*', reason: 'unknown-key', violations: ['keys:x'] },
+      { locale: 'en', key: 'publish.titl', reason: 'unknown-key', violations: ['keys:x'] },
+    ]);
   });
 });
 
 describe('the publication card names each thing one way (KT-2353)', () => {
+  const SUBIR = glossary.concepts.find(c => c.id === 'push')!.synonyms.es[0];
   const check = (locale: 'en' | 'es' | 'zh', key: string, text: string) => terms.checkTerms({
     dictionaries: { ...(dictionaries as Dicts), [locale]: { ...(dictionaries[locale] as Record<string, string>), [key]: text } },
     glossary,
@@ -362,7 +381,7 @@ describe('the publication card names each thing one way (KT-2353)', () => {
       { locale: 'en', key: 'publish.state.pushed', reason: 'new', violations: ['term:pull-request:requests?'] },
     ]);
     expect(check('es', 'publish.outcome.pushed_only', 'Rama subida, sin PR')).toEqual([
-      { locale: 'es', key: 'publish.outcome.pushed_only', reason: 'new', violations: ['term:push:sub(?:ir|e|en|ida|idas|ido|idos|iendo)'] },
+      { locale: 'es', key: 'publish.outcome.pushed_only', reason: 'new', violations: [`term:push:${SUBIR}`] },
     ]);
     expect(check('zh', 'publish.outcome.pushed_only', '分支已推送，未打开 PR')).toEqual([
       { locale: 'zh', key: 'publish.outcome.pushed_only', reason: 'new', violations: ['term:open-pr:打开'] },
@@ -370,6 +389,28 @@ describe('the publication card names each thing one way (KT-2353)', () => {
     // The same words stay free outside the card.
     expect(check('en', 'publish.state.pushed', 'Branches pushed, PRs to open')).toEqual([]);
     expect(violations('zh', '打开文件')).toEqual([]);
+  });
+
+  it('reports every form of « subir » in the card, never a compound', () => {
+    const inCard = (text: string) => terms.findViolations(compiled, 'es', text, 'publish.otherForge');
+    for (const text of [
+      'la rama se sube', 'Rama subida', 'Kronn sube las ramas', 'la rama se subirá', 'se subió la rama',
+      'suba la rama', 'Súbela', 'subirlas', 'subiendo las ramas', 'si se subiera', 'subimos', 'suben',
+    ]) expect(inCard(text), text).toEqual([`term:push:${SUBIR}`]);
+    for (const text of ['un subagente', 'la subtarea', 'una subasta', 'el subíndice', 'Kronn envía las ramas']) {
+      expect(inCard(text), text).toEqual([]);
+    }
+  });
+
+  it('holds in the code dialog the Publish button opens, too', () => {
+    const key = 'strongConfirm.do.publishRequests';
+    expect(check('zh', key, '推送选中的分支并发起 PR')).toEqual([
+      { locale: 'zh', key, reason: 'new', violations: ['term:open-pr:发起'] },
+    ]);
+    expect(check('en', key, 'Push the branches and open their requests')).toEqual([
+      { locale: 'en', key, reason: 'new', violations: ['term:pull-request:requests?'] },
+    ]);
+    expect(dictionaries.en[key]).toMatch(/selected branches/);
   });
 
   it('says, before publishing, that the branch will be pushed, as fr, es and zh do', () => {
