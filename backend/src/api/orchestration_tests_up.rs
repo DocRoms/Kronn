@@ -46192,6 +46192,86 @@ async fn a_reloaded_publication_shows_what_was_already_published() {
     );
 }
 
+/// KT-2353 — the POST records the PR the forge opened at the tip it pushed,
+/// and a reload reads it published. A `gh` stand-in answers on the POST's own
+/// blocking thread; the origin's host never resolves.
+#[cfg(unix)] // stands in a #!/bin/sh script for the gh CLI, made executable through unix mode bits
+#[test]
+fn the_post_records_the_pr_at_the_tip_it_pushed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let room = runtime.block_on(publishable_room());
+    let state = runtime.block_on(async { state_for(&room.db) });
+    let github = "https://github.com.invalid/o/docs-sdk.git";
+    let rewrite = format!("url.{}.pushInsteadOf", room.origin.path().display());
+    git(room.repo.path(), &["remote", "set-url", "origin", github]);
+    git(room.repo.path(), &["config", &rewrite, github]);
+    let url = "https://github.com.invalid/o/docs-sdk/pull/7";
+    let bin = tempfile::tempdir().unwrap();
+    let gh = format!("echo {url}");
+    let path = crate::core::child_env::probe::path_with_git(bin.path(), &[("gh", gh.as_str())]);
+    let home = room.repo.path().display().to_string();
+    let request = crate::models::PublishRequest {
+        repositories: vec![crate::models::PublishTarget {
+            project_id: "proj-b".into(),
+            branch: "docs/kt".into(),
+            tip: room.tip.clone(),
+        }],
+        draft: false,
+    };
+    let results = crate::core::child_env::with_parent_env(
+        &[("PATH", path.as_str()), ("HOME", home.as_str())],
+        || {
+            runtime.block_on(crate::api::publication::publish(
+                axum::extract::State(state.clone()),
+                axum::extract::Path("room-a".to_string()),
+                axum::Json(request),
+            ))
+        },
+    )
+    .0
+    .data
+    .expect("results");
+    assert_eq!(
+        (
+            results[0].outcome.as_str(),
+            results[0].request_url.as_deref()
+        ),
+        ("opened", Some(url))
+    );
+
+    let recorded = runtime
+        .block_on(room.db.with_read_conn(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT json_extract(changes_json, '$.sha') FROM planning_task_events
+                  WHERE action = 'request_published'",
+            )?;
+            let tips = statement
+                .query_map([], |row| row.get::<_, Option<String>>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(tips)
+        }))
+        .unwrap();
+    assert_eq!(recorded, vec![Some(room.tip.clone())]);
+    let reloaded = runtime
+        .block_on(crate::api::publication::get_publication(
+            axum::extract::State(state),
+            axum::extract::Path("room-a".to_string()),
+        ))
+        .0
+        .data
+        .expect("publication");
+    let [repository] = reloaded.repositories.as_slice() else {
+        panic!("one repository: {:?}", reloaded.repositories);
+    };
+    assert!(
+        repository.published && repository.request_number == Some(7),
+        "{repository:?}"
+    );
+}
+
 /// KT-2427: the installed model pinned to the room must reach the child
 /// before dispatch. A tier or a different worker has its own selection.
 #[tokio::test]

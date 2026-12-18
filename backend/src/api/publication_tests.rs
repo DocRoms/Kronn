@@ -380,31 +380,13 @@ fn the_english_room_text_names_the_pr_as_the_card_does() {
 }
 
 /// `repository_with_branch`'s repository as a GitHub one: its origin reads as
-/// github.com while its pushes still reach the local bare repository.
+/// github.com, on a host that never resolves, while its pushes still reach the
+/// local bare repository.
 fn on_github(repo: &std::path::Path, origin: &std::path::Path) {
-    let github = "https://github.com/o/docs.git";
+    let github = "https://github.com.invalid/o/docs.git";
     git(repo, &["remote", "set-url", "origin", github]);
     let rewrite = format!("url.{}.pushInsteadOf", origin.display());
     git(repo, &["config", &rewrite, github]);
-}
-
-/// A PATH holding git only, plus a `gh` stand-in running `script` when given.
-#[cfg(unix)]
-fn forge_path(script: Option<&str>) -> (tempfile::TempDir, String) {
-    use std::os::unix::fs::PermissionsExt;
-    let bin = tempfile::tempdir().unwrap();
-    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join("git"))
-        .find(|path| path.is_file())
-        .expect("git on PATH");
-    std::os::unix::fs::symlink(git, bin.path().join("git")).unwrap();
-    if let Some(script) = script {
-        let gh = bin.path().join("gh");
-        std::fs::write(&gh, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let path = bin.path().display().to_string();
-    (bin, path)
 }
 
 #[cfg(unix)]
@@ -413,7 +395,9 @@ fn publish_with_forge(
     described: &PublicationRepository,
     script: Option<&str>,
 ) -> PublishResult {
-    let (_bin, path) = forge_path(script);
+    let bin = tempfile::tempdir().unwrap();
+    let gh: Vec<(&str, &str)> = script.map(|script| ("gh", script)).into_iter().collect();
+    let path = crate::core::child_env::probe::path_with_git(bin.path(), &gh);
     let home = group.repo.as_ref().unwrap().display().to_string();
     crate::core::child_env::with_parent_env(&[("PATH", &path), ("HOME", &home)], || {
         publish_one(group, described, "Room", false, &[])

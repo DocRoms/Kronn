@@ -687,7 +687,7 @@ async fn run_publication(
                 room_title.clone(),
             );
             let draft = request.draft;
-            tokio::task::spawn_blocking(move || {
+            crate::core::child_env::spawn_blocking(move || {
                 publish_one(&group, &repository, &title, draft, &github_env)
             })
             .await
