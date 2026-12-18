@@ -24,6 +24,7 @@ const fr: TranslationDict = {
   "publish.state.failed": "Rien n'a été publié",
   "publish.problem.no_origin": "Aucune destination Git « origin » pour ce dépôt. Configurez-la, puis rechargez la page.",
   "publish.heading": "Publication des branches",
+  "publish.ready": "Prêt à publier : une PR par dépôt",
   "publish.title.one": "{0} branche sélectionnée",
   "publish.title.other": "{0} branches sélectionnées",
   "publish.intro": "Kronn pousse les branches cochées. Sur GitHub et GitLab, il ouvre aussi une PR vers la branche par défaut.",

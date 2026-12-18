@@ -423,7 +423,8 @@ fn result_line(lang: RoomLang, result: &PublishResult) -> String {
     )
 }
 
-/// The line above the card: « PR », as the card itself says.
+/// The line above the card, as agents read it: « PR », as the card itself
+/// says. The screen shows it in the reader's language (KT-2505).
 fn card_heading(lang: RoomLang) -> &'static str {
     lang.pick(
         "Prêt à publier : une PR par dépôt",

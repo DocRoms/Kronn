@@ -8,6 +8,9 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 import type { DiscussionMessage, MessageKind } from '../../types/generated';
 import en from '../../lib/i18n/locales/en';
+import es from '../../lib/i18n/locales/es';
+import fr from '../../lib/i18n/locales/fr';
+import zh from '../../lib/i18n/locales/zh';
 import type * as ApiModule from '../../lib/api';
 
 vi.mock('../../lib/api', async importOriginal => {
@@ -67,5 +70,33 @@ describe('the id pill of a message Kronn composed the id of (KT-2353)', () => {
     const msg = { ...card('standard', '5d1e2f3a-0b4c-4d6e-8f70-9a1b2c3d4e5f'), content: 'Hello' };
     render(<I18nProvider><MessageBubble {...props} msg={msg} /></I18nProvider>);
     expect(screen.getByText('#5d1e2f3a')).toBeInTheDocument();
+  });
+});
+
+describe('the line above the card (KT-2505)', () => {
+  const inLocale = (dictionary: Record<string, string>) => (key: string) => dictionary[key] ?? key;
+  const written = (heading: string, kind: MessageKind = 'orchestration') => ({
+    ...card(kind), content: card(kind).content.replace('Ready to publish: one PR per repository', heading),
+  });
+
+  it('reads in the reader\'s language, whatever language the room wrote it in', () => {
+    for (const [dictionary, heading, expected] of [
+      [es, 'Ready to publish: one PR per repository', 'Listo para publicar: una PR por repositorio'],
+      [zh, 'Prêt à publier : une PR par dépôt', '准备发布：每个仓库一个 PR'],
+      [fr, 'Ready to publish: one PR per repository', 'Prêt à publier : une PR par dépôt'],
+      [en, 'Prêt à publier : une PR par dépôt', 'Ready to publish: one PR per repository'],
+    ] as const) {
+      const { unmount } = render(
+        <I18nProvider><MessageBubble {...props} t={inLocale(dictionary)} msg={written(heading)} /></I18nProvider>,
+      );
+      expect(screen.getByText(expected)).toBeInTheDocument();
+      if (heading !== expected) expect(screen.queryByText(heading)).toBeNull();
+      unmount();
+    }
+  });
+
+  it('leaves a look-alike\'s own words as written', () => {
+    render(<I18nProvider><MessageBubble {...props} t={inLocale(es)} msg={written('Ready to publish: one PR per repository', 'standard')} /></I18nProvider>);
+    expect(screen.getByText('Ready to publish: one PR per repository')).toBeInTheDocument();
   });
 });

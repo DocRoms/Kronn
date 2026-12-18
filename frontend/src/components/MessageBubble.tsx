@@ -501,12 +501,17 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   );
   const strayToolList = stripped && stripped.tools.length > 0 ? stripped.tools : null;
   const visibleContent = stripped && strayToolList ? stripped.content : fencedContent;
+  // KT-2505 — the line the server writes above the publication card speaks
+  // the room's language, fr or en only: the reader reads it in theirs.
+  const isPublishCard = msg.kind === 'orchestration' && msg.id.startsWith('kronn-publish:');
   // KT-2343: the custom-API helper's description header is written in English
   // for the model; the person reads it in their language. Editing keeps the
   // stored text.
   const shownContent = isUser && customApiHelper
     ? localizeDescriptionHeader(visibleContent, t)
-    : visibleContent;
+    : isPublishCard
+      ? visibleContent.replace(/^\*\*[^\n]*\*\*(?=\n|$)/, `**${t('publish.ready')}**`)
+      : visibleContent;
   const retryDispatchId = modelError?.retry_dispatch_id ?? null;
   const errorAgentType = msg.agent_type ?? defaultAgent;
   const agentType = msg.agent_type ?? defaultAgent;
@@ -574,7 +579,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     if (!isOrchestrator) return '';
     // A settled escalation says so, not "human intervention required".
     if (quotaResumed) return t('disc.orchestratorQuotaResumed');
-    const firstLine = visibleContent
+    const firstLine = shownContent
       .split('\n')
       .map(line => line.trim())
       .find(Boolean)
@@ -584,7 +589,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       .trim() ?? '';
     const compact = firstLine || t('disc.orchestratorUpdate');
     return compact.length > 140 ? `${compact.slice(0, 137).trimEnd()}…` : compact;
-  }, [isOrchestrator, quotaResumed, t, visibleContent]);
+  }, [isOrchestrator, quotaResumed, t, shownContent]);
 
   useEffect(() => () => {
     if (messageIdResetTimer.current) clearTimeout(messageIdResetTimer.current);

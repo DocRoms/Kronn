@@ -24,6 +24,7 @@ const es: TranslationDict = {
   "publish.state.failed": "No se publicó nada",
   "publish.problem.no_origin": "El repositorio no tiene un destino de envío Git «origin». Configúralo y vuelve a cargar la página.",
   "publish.heading": "Publicación de ramas",
+  "publish.ready": "Listo para publicar: una PR por repositorio",
   "publish.title.one": "{0} rama seleccionada",
   "publish.title.other": "{0} ramas seleccionadas",
   "publish.intro": "Kronn envía las ramas seleccionadas. En GitHub y GitLab también abre una PR hacia la rama por defecto.",

@@ -24,6 +24,7 @@ const zh: TranslationDict = {
   "publish.state.failed": "未发布任何内容",
   "publish.problem.no_origin": "此仓库没有名为 “origin” 的 Git 推送目标。请添加后重新加载页面。",
   "publish.heading": "发布分支",
+  "publish.ready": "准备发布：每个仓库一个 PR",
   "publish.title.one": "已选择 {0} 个分支",
   "publish.title.other": "已选择 {0} 个分支",
   "publish.intro": "Kronn 会推送选中的分支。在 GitHub 和 GitLab 上，还会针对默认分支创建 PR。",
