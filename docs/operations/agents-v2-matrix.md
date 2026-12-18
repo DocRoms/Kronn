@@ -174,8 +174,8 @@ successful run. The runner tests exercise this path with a fake ACP transport
 for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
-[src: file: backend/src/agents/runner.rs:7151#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:17838-17839#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:7155#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:17842-17843#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2988-3525#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)
@@ -230,6 +230,6 @@ only on an actual target/tier change, distinguishes an absent connection from
 explicit null, and preserves historical message models. Isolated API tests
 cover this path, not provider inference or a new browser qualification.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
-[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1445#currentConnectionId]
+[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1450#currentConnectionId]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1616#agentSettingsForSelection]
 [src: file: backend/tests/discussion_target_model.rs:98-219#changing_agent_clears_the_previous_explicit_model]

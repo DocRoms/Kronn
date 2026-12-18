@@ -163,8 +163,8 @@ including projects added later and those with a saved read or planning grant.
 Returning to Standard or Trusted restores the saved permissions on the next
 check. A worker still runs in the checkout assigned to its task.
 [src: file: backend/src/db/discussion_scope.rs:137#room_runs_workers_on]
-[src: file: backend/src/db/discussion_scope.rs:345#scope_for_caller]
-[src: file: backend/src/api/agent_tools_http_roots_tests.rs:256#full_access_temporarily_supersedes_a_read_grant]
+[src: file: backend/src/db/discussion_scope.rs:350#scope_for_caller]
+[src: file: backend/src/api/agent_tools_http_roots_tests.rs:257#full_access_temporarily_supersedes_a_read_grant]
 
 For a task in another repository, pass its `project_id` to `agent_list`.
 Kronn checks the room's current code access before checking workers against
@@ -206,7 +206,7 @@ implementation detail:
   When other projects are granted, the HTTP prompt identifies the primary project as
   `.` and lists the additional grants separately. Full access still excludes the primary
   project's main checkout from an isolated discussion's additional roots
-  [src: file: backend/src/agents/room_reach.rs:749-815#http_room_access].
+  [src: file: backend/src/agents/room_reach.rs:753-819#http_room_access].
 - **Network**: `web_fetch` refuses private and loopback addresses before any request
   [src: file: backend/src/api/agent_workspace_tools.rs:495-523#check_fetch_url], times out at 20s
   [src: file: backend/src/api/agent_workspace_tools.rs:46-48#FETCH_TIMEOUT_SECS], and caps the body at 256 KB
@@ -355,7 +355,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:11174#apply_http]
+[src: file: backend/src/agents/runner.rs:11178#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -573,7 +573,7 @@ response>, "excerpt": "<start of the original>", "note": "…"}`, with the large
 excerpt that keeps the envelope inside the budget once embedded in `messages`. An
 envelope shortened again keeps the original size it reports. Content that is not
 JSON keeps the plain cut and its note
-[src: file: backend/src/agents/runner.rs:9052-9059#truncated_json_envelope]
+[src: file: backend/src/agents/runner.rs:9056-9063#truncated_json_envelope]
 [src: file: backend/src/agents/runner_test_tests_up.rs:3762-3765#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
 
 What this does not show: how often a model writes the extract it is shown, or

@@ -393,7 +393,7 @@ long-lived right pane so their internal scroll areas remain stable.
 Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2001#DetailHeader]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2006#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:4118#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:4637#DetailHeader]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:5066#DetailHeader]`

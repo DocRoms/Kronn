@@ -47,9 +47,9 @@ with a resume hint, and `full_access` cannot override their worker policy.
 The common process launcher supplies delivery context and worktree-local
 temporary files. It removes inherited worker context from ordinary turns and
 the permissive container marker from workers.
-[src: file: backend/src/agents/runner.rs:6052-6080#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs:6056-6084#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4317-4335#task_worker_route_policy]
-[src: file: backend/src/agents/runner.rs:5398#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:5402#acp_resume_id]
 [src: file: backend/src/agents/runner.rs:16539-16549#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:335-446#worker]
 
@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:14171-14174#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:14175-14178#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:5887]
 [src: file: backend/src/agents/runner.rs:5991]
 [src: file: backend/src/api/discussions/streaming.rs:4862]
@@ -189,8 +189,8 @@ When the adapter route is taken, the backend logs an `info`-level line
 (`"Starting shared ACP adapter session…"`) naming the agent and worker mode;
 the direct compatibility override is also logged. The actual route is visible
 in the logs without inspecting code.
-[src: file: backend/src/agents/runner.rs:5377-5381#acp_route]
-[src: file: backend/src/agents/runner.rs:5460-5467#AdaptedAcp]
+[src: file: backend/src/agents/runner.rs:5381-5385#acp_route]
+[src: file: backend/src/agents/runner.rs:5464-5471#AdaptedAcp]
 
 Every permission decision — live, for a native ACP agent's
 `session/request_permission`, or the adapters' static pre-session policy — is

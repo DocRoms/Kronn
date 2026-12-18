@@ -305,7 +305,7 @@ This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3685-3690#is_http_chat_agent]
 [src: file: backend/src/agents/runner.rs:10702-10723#start_ollama_http_with_idle]
 [src: file: backend/src/agents/runner.rs:15343-15356#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:15677-15682#Ollama]
+[src: file: backend/src/agents/runner.rs:15681-15686#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -513,7 +513,7 @@ the model has been loaded at two different windows, the cache cost measured on
 the server replaces the computed one in the formula of KT-943 (and, off Apple
 Silicon, the 70 %-of-memory rule: what is left of 70 % of memory after the
 weights, over that cost)
-[src: file: backend/src/agents/runner.rs:7943-7963#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:7970-7986#RAM_SHARE_FOR_MODEL].
+[src: file: backend/src/agents/runner.rs:7947-7967#kv_bytes_per_token_from_samples] [src: file: backend/src/agents/runner.rs:7970-7986#RAM_SHARE_FOR_MODEL].
 
 So the 32K ceiling is a worker's and not a discussion's, and a discussion on this
 Mac is at the ceiling resolved above — the model's whole 262,144 when its
@@ -855,7 +855,7 @@ where Ollama runs. [src: file: backend/src/api/ollama_health.rs:35-57#fetch_serv
    9428 of 9500 prompt tokens on a second turn). Older MLX servers lack
    prompt-prefix reuse (ollama/ollama#17829), which is not what a suggestion
    should steer a user to.
-   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8259-8263#mlx_prefix_cache_reused]
+   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8263-8267#mlx_prefix_cache_reused]
 
 When it is, the `-mlx` builds are listed first with an "Optimized for Mac" mark,
 then the portable list. Everywhere else the list is exactly the portable one.
