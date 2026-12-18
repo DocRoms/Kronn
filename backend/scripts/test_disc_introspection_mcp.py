@@ -8162,6 +8162,36 @@ class LivePageToolTests(unittest.TestCase):
             },
         )
 
+    def test_page_datasets_sent_as_json_text_are_sent_as_their_value(self):
+        rows = [{"ville": "A", "valeur": 42}]
+        with mock.patch.object(
+            self.mod, "_http", return_value=self._env({"id": "ds-1"}),
+        ) as http:
+            self.mod.call_page_add_dataset({
+                "page_id": "p1",
+                "name": "mesures",
+                "kind": "snapshot",
+                "initial": json.dumps(rows),
+                "schema": '{"type": "object"}',
+            })
+        self.assertEqual(http.call_args.args[2]["initial"], rows)
+        self.assertEqual(http.call_args.args[2]["schema"], {"type": "object"})
+        with mock.patch.object(self.mod, "_current_project_id", return_value="project-1"), \
+             mock.patch.object(self.mod, "_disc_id", return_value="disc-1"), \
+             mock.patch.object(self.mod, "_agent_type_for_session", return_value="Ollama"), \
+             mock.patch.object(self.mod, "_http", return_value=self._env({"id": "page-1"})) as http:
+            self.mod.call_page_create({
+                "title": "T",
+                "html": "<h1>T</h1>",
+                "datasets": [
+                    {"name": "mesures", "kind": "snapshot", "initial": json.dumps(rows)},
+                    {"name": "note", "kind": "snapshot", "initial": "[pas du JSON"},
+                ],
+            })
+        sent = http.call_args.args[2]["datasets"]
+        self.assertEqual(sent[0]["initial"], rows)
+        self.assertEqual(sent[1]["initial"], "[pas du JSON")
+
     def test_page_add_dataset_requires_page_id_name_and_a_valid_kind(self):
         with self.assertRaisesRegex(RuntimeError, "page_id"):
             self.mod.call_page_add_dataset({"name": "auto_reviews", "kind": "snapshot"})

@@ -8049,6 +8049,25 @@ def call_page_get(args):
 _AUTO_PAGE_CREATES = {}
 
 
+def _unwrap_dataset_json_text(dataset):
+    """A dataset's `initial` or `schema` sent as the JSON text of an object or
+    array is unwrapped: stored as such, the Artifact would receive a string."""
+    if not isinstance(dataset, dict):
+        return dataset
+    out = dict(dataset)
+    for field in ("initial", "schema"):
+        text = out.get(field)
+        if not isinstance(text, str):
+            continue
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(parsed, (dict, list)):
+            out[field] = parsed
+    return out
+
+
 def call_page_create(args):
     """Create the Page destination before a PublishPageData workflow step."""
     title = args.get("title")
@@ -8064,7 +8083,7 @@ def call_page_create(args):
     body = {
         "title": title,
         "html": html,
-        "datasets": datasets,
+        "datasets": [_unwrap_dataset_json_text(dataset) for dataset in datasets],
     }
     for field in ("slug", "project_id", "discussion_id"):
         if field in args:
@@ -8167,6 +8186,7 @@ def call_page_add_dataset(args):
     for field in ("initial", "schema", "max_points", "max_age_days"):
         if field in args:
             body[field] = args[field]
+    body = _unwrap_dataset_json_text(body)
     return _unwrap(_http("POST", f"/api/pages/{encoded}/datasets", body))
 
 
@@ -10704,7 +10724,10 @@ TOOL_MANUALS = {
         "A bound discussion supplies project scope and is linked as the origin. A host CLI "
         "may omit discussion_id and create a standalone Artifact. The returned id is the exact "
         "PublishPageData.page_publish.page_id. HTML reads the initial value from "
-        "window.KronnPageData and listens for the `kronn:page-data` CustomEvent."
+        "window.KronnPageData and listens for the `kronn:page-data` CustomEvent, whose detail "
+        "is the same object: each declared dataset is `datasets.<name>`: `current` holds a "
+        "snapshot or collection value, `points` the time-series observations as "
+        "`{observed_at, value}`."
         "\n\n" + _PAGE_HTML_CONTRACT
     ),
     "page_update_html": (

@@ -41,6 +41,22 @@ pub(super) fn declarations() -> Vec<Value> {
     ].into_iter().map(|(name,description,properties,required)| json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required}}})).collect()
 }
 
+/// A model may send a dataset's `initial` or `schema` as the JSON text of an
+/// object or array; stored as such, the Artifact would receive a string.
+fn unwrap_dataset_json_text(dataset: &mut Value) {
+    for field in ["initial", "schema"] {
+        let parsed = match dataset.get(field) {
+            Some(Value::String(text)) => serde_json::from_str::<Value>(text)
+                .ok()
+                .filter(|value| value.is_object() || value.is_array()),
+            _ => None,
+        };
+        if let Some(parsed) = parsed {
+            dataset[field] = parsed;
+        }
+    }
+}
+
 fn page_selector(arguments: &Value) -> Result<String, &'static str> {
     arguments
         .get("page_id")
@@ -228,6 +244,9 @@ impl KronnToolExecutor {
                         }
                     }
                 }
+                if let Some(datasets) = body["datasets"].as_array_mut() {
+                    datasets.iter_mut().for_each(unwrap_dataset_json_text);
+                }
                 body["created_by_agent"] = json!(self
                     .actor_type
                     .as_ref()
@@ -376,13 +395,15 @@ impl KronnToolExecutor {
                         }
                     }
                     _ => {
-                        let dataset: CreateLivePageDataset =
-                            match serde_json::from_value(call.arguments.clone()) {
-                                Ok(dataset) => dataset,
-                                Err(error) => {
-                                    return fail(call, format!("Invalid Artifact dataset: {error}"))
-                                }
-                            };
+                        let mut arguments = call.arguments.clone();
+                        unwrap_dataset_json_text(&mut arguments);
+                        let dataset: CreateLivePageDataset = match serde_json::from_value(arguments)
+                        {
+                            Ok(dataset) => dataset,
+                            Err(error) => {
+                                return fail(call, format!("Invalid Artifact dataset: {error}"))
+                            }
+                        };
                         let Json(response) =
                             live_pages::add_dataset(state, Path(id), Json(dataset)).await;
                         unwrap_api(call, response.success, response.data, response.error)
@@ -405,6 +426,6 @@ macro_rules! artifact_manual {
     };
 }
 
-pub(super) const CREATE_MANUAL: &str = artifact_manual!("Before composing, read the workflow guide: tool_manual({tool: \"workflow-architect\"}), then the sections you need. Artifact HTML is a complete self-contained document rendered without network access. Declare snapshot, time_series or collection datasets; an empty array creates standalone HTML. initial values support mock design; max_points and max_age_days bound retention. Missing project/discussion bindings inherit the current scope; explicit bindings follow the MCP contract. Artifacts are shared destinations. Use the returned id in PublishPageData.page_publish.page_id. Read data from window.KronnPageData and the kronn:page-data CustomEvent. Inline action buttons follow the page_update_html manual.");
+pub(super) const CREATE_MANUAL: &str = artifact_manual!("Before composing, read the workflow guide: tool_manual({tool: \"workflow-architect\"}), then the sections you need. Artifact HTML is a complete self-contained document rendered without network access. Declare snapshot, time_series or collection datasets; an empty array creates standalone HTML. initial values support mock design; max_points and max_age_days bound retention. Missing project/discussion bindings inherit the current scope; explicit bindings follow the MCP contract. Artifacts are shared destinations. Use the returned id in PublishPageData.page_publish.page_id. Read data from window.KronnPageData and the kronn:page-data CustomEvent, whose detail is the same object: each declared dataset is `datasets.<name>`: `current` holds a snapshot or collection value, `points` the time-series observations as `{observed_at, value}`. Inline action buttons follow the page_update_html manual.");
 
 pub(super) const UPDATE_MANUAL: &str = artifact_manual!("Replace the whole HTML document; datasets and publication history survive. Keep stable data-action-id and data-kronn-action references across revisions to preserve launch history. An inline action pairs a visible data-kronn-action=\"stable-ref\" element with an inert <script type=\"application/kronn-action\" data-action-id=\"stable-ref\"> JSON block. References are 1–256 URL-safe [A-Za-z0-9._~-] characters. JSON: {kind,target_id,project_id?,values?}; kind is quick_prompt, quick_api, quick_exec or workflow. Discover real target ids first. Artifact values may use provenance dynamic_binding and source_ref <page.title>, <page.dataset.summary.owner> or <page.dataset.tickets.find(key).id>. data-kronn-bindings is a JSON selector map keyed by variable name, one button per row sharing one block. A user_input value with source_ref starts from the row and stays editable. Never embed secrets or resolved environment values. The sandbox emits intentions; only the native card's explicit human launch executes them. Style data-kronn-action-state (launching, running, succeeded, failed, preflight_failed); data-kronn-action-launch identifies the latest launch. A running row cannot launch twice; clicking it reopens its run. Other clicks offer a fresh attempt with prior history available. A Quick Prompt succeeds once its agent answers. To dress the native card, add one <script type=\"application/json\" kronn-action-skin> block of tokens (colours, radius, border-width, font) with optional light and dark overrides; Kronn drops any token that fails contrast and never lets the Page change a label or the Launch button.");

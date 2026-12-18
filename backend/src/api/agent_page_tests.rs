@@ -667,3 +667,42 @@ fn artifact_links_reach_http_tools_and_the_rendering_agent() {
         assert!(manual["manual"].as_str().unwrap().contains(rule), "{name}");
     }
 }
+
+#[tokio::test]
+async fn a_dataset_sent_as_json_text_is_stored_as_its_value() {
+    let state = super::super::quick_prompt_tests::state_with_prompts().await;
+    let executor =
+        KronnToolExecutor::arc(state, Some("general".into()), AgentType::Ollama, None, None);
+    let rows = json!([{"ville":"A","valeur":42}]);
+    let mut request = page();
+    request["datasets"] = json!([
+        {"name":"mesures","kind":"snapshot","initial":rows.to_string(),
+         "schema":"{\"type\":\"object\"}"},
+        {"name":"note","kind":"snapshot","initial":"[pas du JSON"},
+    ]);
+    let created = call(executor.as_ref(), "page_create", request).await;
+    assert!(created.ok, "{}", created.content);
+    let id = created.content["id"].as_str().unwrap().to_owned();
+    let added = call(
+        executor.as_ref(),
+        "page_add_dataset",
+        json!({"page_id":id,"name":"villes","kind":"collection","initial":rows.to_string()}),
+    )
+    .await;
+    assert!(added.ok, "{}", added.content);
+    let read = call(executor.as_ref(), "page_get", json!({"page_id":id})).await;
+    let dataset = |name: &str| {
+        read.content["datasets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|dataset| dataset["name"] == name)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(dataset("mesures")["current"], rows);
+    assert_eq!(dataset("mesures")["schema"], json!({"type":"object"}));
+    assert_eq!(dataset("villes")["current"], rows);
+    // A string that is not the JSON of an object or array stays a string.
+    assert_eq!(dataset("note")["current"], json!("[pas du JSON"));
+}

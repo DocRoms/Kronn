@@ -1601,6 +1601,13 @@ returns a `kronn_notice` asking the agent to optimize the Artifact. Artifacts ar
 `KRONN:BUNDLE_READY` category in this vertical, so an agent must never emit a
 placeholder Artifact id or claim that a workflow bundle will create one.
 
+A dataset's `initial` or `schema` that an agent sends as the JSON text of an
+object or array is stored as that value, by `page_create` and `page_add_dataset`
+in the native tools and the bridge alike; any other string stays a string. Stored
+as text, a model's double-encoded rows would reach the Artifact as one string.
+[src: file: backend/src/api/agent_page_tools.rs:46-58#unwrap_dataset_json_text]
+[src: file: backend/scripts/disc-introspection-mcp.py:8052-8068#_unwrap_dataset_json_text]
+
 ## Scope sequence
 
 1. Persistence, publication operations and provenance.
