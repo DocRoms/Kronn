@@ -362,52 +362,121 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    /// The refusal in English, for a caller that has no room.
     pub fn message(&self) -> String {
-        match self {
-            Refusal::UnsupportedScheme(url) => format!(
-                "refused: only http and https URLs can be fetched (got `{url}`). \
-                 Local files are read with read_file, inside the workspace."
+        self.message_in(crate::core::room_lang::RoomLang::En)
+    }
+
+    /// KT-2513 — the refusal in the room's language: the room's tool trace shows
+    /// it, and the agent reads it.
+    pub fn message_in(&self, lang: crate::core::room_lang::RoomLang) -> String {
+        let (fr, en) = match self {
+            Refusal::UnsupportedScheme(url) => (
+                format!(
+                    "refusé : seules les URL http et https peuvent être récupérées (reçu `{url}`). \
+                     Les fichiers locaux se lisent avec read_file, dans l'espace de travail."
+                ),
+                format!(
+                    "refused: only http and https URLs can be fetched (got `{url}`). \
+                     Local files are read with read_file, inside the workspace."
+                ),
             ),
-            Refusal::PrivateAddress(host) => format!(
-                "refused: `{host}` resolves to a private or loopback address. \
-                 Kronn issues this request from the server, so an internal host \
-                 would be reachable that you could not reach yourself."
+            Refusal::PrivateAddress(host) => (
+                format!(
+                    "refusé : `{host}` pointe vers une adresse privée ou locale. Kronn émet \
+                     cette requête depuis le serveur : elle atteindrait un hôte interne que \
+                     vous ne pourriez pas atteindre vous-même."
+                ),
+                format!(
+                    "refused: `{host}` resolves to a private or loopback address. \
+                     Kronn issues this request from the server, so an internal host \
+                     would be reachable that you could not reach yourself."
+                ),
             ),
-            Refusal::OutsideWorkspace(path) => format!(
-                "refused: `{path}` is outside this discussion's workspace. \
-                 Paths are relative to the workspace root; `..` and absolute \
-                 paths cannot leave it."
+            Refusal::OutsideWorkspace(path) => (
+                format!(
+                    "refusé : `{path}` est hors de l'espace de travail de cette discussion. \
+                     Les chemins sont relatifs à sa racine ; `..` et les chemins absolus ne \
+                     peuvent pas en sortir."
+                ),
+                format!(
+                    "refused: `{path}` is outside this discussion's workspace. \
+                     Paths are relative to the workspace root; `..` and absolute \
+                     paths cannot leave it."
+                ),
             ),
-            Refusal::ProtectedGitPointer(path) => format!(
-                "refused: `{path}` is the repository pointer of this worktree. Kronn runs git \
-                 in it for you (task_exec_commit, git_commit…); it is never written by a worker."
+            Refusal::ProtectedGitPointer(path) => (
+                format!(
+                    "refusé : `{path}` est le pointeur de dépôt de ce worktree. Kronn y lance git \
+                     pour vous (task_exec_commit, git_commit…) ; aucun worker ne l'écrit."
+                ),
+                format!(
+                    "refused: `{path}` is the repository pointer of this worktree. Kronn runs git \
+                     in it for you (task_exec_commit, git_commit…); it is never written by a worker."
+                ),
             ),
-            Refusal::OutsideRoots(path) => format!(
-                "refused: `{path}` is outside the projects this room opens for you. Paths are \
-                 relative to your project; an absolute path works only inside a project granted \
-                 to the room (call `room_scope` to ask for one)."
+            Refusal::OutsideRoots(path) => (
+                format!(
+                    "refusé : `{path}` est hors des projets que cette discussion vous ouvre. Les \
+                     chemins sont relatifs à votre projet ; un chemin absolu ne fonctionne que \
+                     dans un projet accordé à la discussion (appelez `room_scope` pour en \
+                     demander un)."
+                ),
+                format!(
+                    "refused: `{path}` is outside the projects this room opens for you. Paths are \
+                     relative to your project; an absolute path works only inside a project granted \
+                     to the room (call `room_scope` to ask for one)."
+                ),
             ),
-            Refusal::ReadOnlyRoot(path) => format!(
-                "refused: `{path}` is in a project opened read-only for you: only a `code` \
-                 grant lets you edit it. Request it via `room_scope` (project, access=code, reason)."
+            Refusal::ReadOnlyRoot(path) => (
+                format!(
+                    "refusé : `{path}` est dans un projet ouvert en lecture seule pour vous : seul \
+                     un accès `code` vous permet de le modifier. Demandez-le via `room_scope` \
+                     (project, access=code, reason)."
+                ),
+                format!(
+                    "refused: `{path}` is in a project opened read-only for you: only a `code` \
+                     grant lets you edit it. Request it via `room_scope` (project, access=code, reason)."
+                ),
             ),
-            Refusal::SecretFile(path) => format!(
-                "refused: `{path}` holds credentials: it is never read or written through \
-                 these tools."
+            Refusal::SecretFile(path) => (
+                format!(
+                    "refusé : `{path}` contient des identifiants : ces outils ne le lisent ni ne \
+                     l'écrivent jamais."
+                ),
+                format!(
+                    "refused: `{path}` holds credentials: it is never read or written through \
+                     these tools."
+                ),
             ),
-            Refusal::KronnData(path) => {
-                format!("refused: `{path}` is Kronn's own data, closed to every agent.")
-            }
-            Refusal::ClosedPath(path) => format!(
-                "refused: `{path}` is read by Git, a hook manager, an editor or an agent \
-                 outside this tool (hooks, Git config, agent settings, instruction files): \
-                 leave it to the human."
+            Refusal::KronnData(path) => (
+                format!("refusé : `{path}` fait partie des données de Kronn, fermées à tout agent."),
+                format!("refused: `{path}` is Kronn's own data, closed to every agent."),
             ),
-            Refusal::NoWorkspace => "refused: this discussion is not attached to any \
+            Refusal::ClosedPath(path) => (
+                format!(
+                    "refusé : `{path}` est lu par Git, un gestionnaire de hooks, un éditeur ou un \
+                     agent en dehors de cet outil (hooks, configuration Git, réglages d'agent, \
+                     fichiers d'instructions) : laissez-le à l'humain."
+                ),
+                format!(
+                    "refused: `{path}` is read by Git, a hook manager, an editor or an agent \
+                     outside this tool (hooks, Git config, agent settings, instruction files): \
+                     leave it to the human."
+                ),
+            ),
+            Refusal::NoWorkspace => (
+                "refusé : cette discussion n'est rattachée à aucun dossier — ni projet ni \
+                 espace de travail —, il n'y a donc rien à lire ni à écrire. Rattachez-la à un \
+                 projet pour lui en donner un."
+                    .to_string(),
+                "refused: this discussion is not attached to any \
                  directory — it has no project and no workspace — so there is nothing to \
                  read from or write to. Attach it to a project to give it one."
-                .to_string(),
-        }
+                    .to_string(),
+            ),
+        };
+        lang.pick(&fr, &en).to_string()
     }
 }
 

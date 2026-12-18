@@ -458,7 +458,9 @@ roots, read at every call so a lowered level applies at once (`HttpRoots`,
 absolute path works only inside an opened root, and only a `code` root is written. At Accès
 complet every registered project is a root, and never anything else. The refusals are the
 broker's (Kronn's data, secret files, the closed names of `write_is_closed`, instruction files
-except at Accès complet), and `search_text` skips secret files. A workflow step, an audit and a
+except at Accès complet), and `search_text` skips secret files. A refusal reads in the room's
+language, French or English (`Refusal::message_in`, KT-2513): the room's tool trace shows it,
+and the agent reads it. A workflow step, an audit and a
 task worker room keep the single root, held by the same rules as a room's own root
 (`roots::single_root`): secret files and links to them, the closed names of
 `write_is_closed` (Git hooks and config, hook managers, `.envrc`, agent settings, a nested

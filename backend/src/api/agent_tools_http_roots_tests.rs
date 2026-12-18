@@ -154,6 +154,47 @@ async fn a_code_grant_opens_its_project_and_a_read_grant_does_not() {
     assert!(!refused.ok, "{}", refused.content);
 }
 
+/// KT-2513 — a write refused in a project opened read-only says so in the
+/// room's language: the room shows the refusal, and the agent reads it.
+#[tokio::test]
+async fn a_write_refused_in_a_read_only_project_reads_in_the_room_language() {
+    let rooms = rooms().await;
+    set_room(&rooms, TrustLevel::Standard, Some(("b", "read"))).await;
+    let agent = executor(&rooms);
+    for (language, expected) in [
+        (
+            "fr",
+            "est dans un projet ouvert en lecture seule pour vous : seul un accès `code` vous permet de le modifier",
+        ),
+        (
+            "en",
+            "is in a project opened read-only for you: only a `code` grant lets you edit it",
+        ),
+    ] {
+        rooms
+            .state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "UPDATE discussions SET language = ?1 WHERE id = 'room-a'",
+                    [language],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let refused = run(
+            &agent,
+            "write_file",
+            json!({"path": rooms.other.join("src/other.rs"), "content": "x"}),
+        )
+        .await;
+        assert!(!refused.ok, "{}", refused.content);
+        let error = refused.content["error"].as_str().unwrap_or_default();
+        assert!(error.contains(expected), "{language}: {error}");
+    }
+}
+
 #[tokio::test]
 async fn full_access_reaches_every_registered_project_and_lowering_applies_at_once() {
     let rooms = rooms().await;

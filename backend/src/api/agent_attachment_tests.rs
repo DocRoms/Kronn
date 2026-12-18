@@ -231,14 +231,15 @@ async fn nothing_else_outside_the_workspace_becomes_readable() {
     let state = state_with_attachments(&storage).await;
 
     // Next to the attachment, but not one of this room's: refused. Since KT-2103
-    // the single root scopes the call first, with a room's wording.
+    // the single root scopes the call first, with a room's wording, in the
+    // room's language (KT-2513): these rooms read French, the default.
     for requested in [storage.secret.as_str(), "/etc/hosts", "../secret.txt"] {
         let result = read(&state, "ws-room", json!({ "path": requested })).await;
         assert!(!result.ok, "{requested} must stay refused");
         let message = result.content.to_string();
         assert!(
-            message.contains("outside this discussion's workspace")
-                || message.contains("outside the projects this room opens for you"),
+            message.contains("est hors de l'espace de travail de cette discussion")
+                || message.contains("est hors des projets que cette discussion vous ouvre"),
             "{requested}: {}",
             result.content
         );
@@ -250,7 +251,7 @@ async fn nothing_else_outside_the_workspace_becomes_readable() {
         result
             .content
             .to_string()
-            .contains("not attached to any directory"),
+            .contains("n'est rattachée à aucun dossier"),
         "{}",
         result.content
     );
@@ -375,10 +376,11 @@ async fn attachments_inside_the_project_are_read_only_even_with_a_valid_receipt(
             }).await;
             assert!(!outcome.ok, "{name}");
             let message = outcome.content.to_string();
-            // KT-2103: the single root closes Kronn's own `.kronn` like a room's root.
+            // KT-2103: the single root closes Kronn's own `.kronn` like a room's
+            // root, said in the room's language (French here, KT-2513).
             assert!(
-                message.contains("outside this discussion's workspace")
-                    || message.contains("leave it to the human")
+                message.contains("est hors de l'espace de travail de cette discussion")
+                    || message.contains("laissez-le à l'humain")
                     || message.contains("read-only"),
                 "{message}"
             );

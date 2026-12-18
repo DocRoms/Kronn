@@ -3747,7 +3747,19 @@ impl KronnToolExecutor {
                 }
             }
         }
-        crate::api::agent_workspace_tools::Refusal::NoWorkspace.message()
+        crate::api::agent_workspace_tools::Refusal::NoWorkspace.message_in(self.room_lang().await)
+    }
+
+    /// KT-2513 — the room's language, for the refusals its tool trace shows.
+    async fn room_lang(&self) -> crate::core::room_lang::RoomLang {
+        let Some(id) = self.disc_id.clone() else {
+            return Default::default();
+        };
+        self.state
+            .db
+            .with_read_conn(move |conn| Ok(crate::db::discussions::room_lang(conn, &id)))
+            .await
+            .unwrap_or_default()
     }
 
     /// KT-340 — read another discussion of the SAME project.
@@ -3909,7 +3921,7 @@ impl KronnToolExecutor {
                 return fail(call, "missing required field `url`");
             };
             return match ws::check_fetch_url(url).await {
-                Err(refusal) => fail(call, refusal.message()),
+                Err(refusal) => fail(call, refusal.message_in(self.room_lang().await)),
                 Ok(validated) => match ws::fetch_text(validated).await {
                     Ok(payload) => ok(call, payload),
                     Err(message) => fail(call, message),
@@ -3947,9 +3959,10 @@ impl KronnToolExecutor {
                     outcome.content["kronn_retry_path"] = json!(retry);
                     return outcome;
                 }
-                return fail(call, ws::Refusal::OutsideWorkspace(path).message());
+                let lang = self.room_lang().await;
+                return fail(call, ws::Refusal::OutsideWorkspace(path).message_in(lang));
             }
-            Err(refusal) => return fail(call, refusal.message()),
+            Err(refusal) => return fail(call, refusal.message_in(self.room_lang().await)),
             Ok(scoped) => scoped,
         };
         let original = call;
