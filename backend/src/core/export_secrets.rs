@@ -4149,15 +4149,18 @@ fn shown_keep(offered: &str, url: &str) -> String {
     format!("{offered}#{}", lower_hex(&Sha256::digest(url.as_bytes())))
 }
 
-/// The key of the tags of `keep` entries: 32 random bytes, drawn once per process.
+/// The key of the tags of `keep` entries, drawn once per process.
 fn keep_key() -> &'static [u8; 64] {
     static KEY: std::sync::OnceLock<[u8; 64]> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| {
-        let mut key = [0u8; 64];
-        key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-        key[16..32].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-        key
-    })
+    KEY.get_or_init(draw_key)
+}
+
+/// 32 random bytes, zero-padded to the HMAC block.
+fn draw_key() -> [u8; 64] {
+    let mut key = [0u8; 64];
+    key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    key[16..32].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    key
 }
 
 /// HMAC-SHA256 (RFC 2104) of `parts`, one after the other, under `key`.

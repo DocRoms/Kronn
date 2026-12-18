@@ -776,8 +776,11 @@ fn the_tag_of_a_keep_entry_cannot_confirm_a_guess() {
         entry,
         notify_url_keep("wf-1.steps.1.notify_config.url", url)
     );
-    // The key is drawn, not a constant anyone could rebuild: not the zero key.
+    // The key is drawn, not a constant anyone could rebuild: not the zero
+    // key, and two draws differ.
     assert_ne!(keep_key()[..32], [0; 32]);
+    assert_ne!(draw_key(), draw_key());
+    assert_eq!(draw_key()[32..], [0; 32]);
     let zero = hmac_sha256(&[0; 64], &[place.as_bytes(), &[0], url.as_bytes()]);
     assert_ne!(tag, lower_hex(&zero[..8]));
 }
