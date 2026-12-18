@@ -2115,19 +2115,14 @@ fn settle_watchdog_escalation(
         },
         &actor,
     )?;
-    let (fr, en) = match survivors {
-        Some(survivors) => {
-            let lane = watchdog_stall_lane(conn, room).unwrap_or_else(|error| {
-                tracing::warn!(dispatch_job_id = %job_id, "stalled worker's lane not read: {error:#}");
-                None
-            });
-            watchdog_stall_notice(job_id, survivors, lane)
-        }
-        None => (
-            format!("**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider, puis relancez ou réaffectez explicitement."),
-            format!("**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider, then explicitly retry or reassign."),
-        ),
-    };
+    let stall = survivors.map(|survivors| {
+        let lane = watchdog_stall_lane(conn, room).unwrap_or_else(|error| {
+            tracing::warn!(dispatch_job_id = %job_id, "stalled worker's lane not read: {error:#}");
+            None
+        });
+        (survivors, lane)
+    });
+    let (fr, en) = stall_notice(job_id, stall.clone(), true);
     post_watchdog_notice(conn, job_id, |conn| {
         let lang = crate::db::discussions::room_lang(conn, room);
         let notice = orchestrator_message(
@@ -2148,45 +2143,17 @@ fn settle_watchdog_escalation(
             &parked.execution_id,
             parent.agent,
         )?;
-        let (execution, task) = (&parked.execution_id, &parked.task_id);
-        let lang = RoomLang::from_code(&parent.language);
-        let stop_first = survivors.is_some();
-        // KT-2115 item 29 — the same bound as `compact_next_action`.
-        let ends = parked.undelivered_in_a_row;
-        let no_more_resume = ends >= 2;
-        let parked_line = match lang {
-            RoomLang::Fr => {
-                let stop = if stop_first {
-                    " Arrêtez d'abord les processus ci-dessus : tant qu'ils vivent, Kronn retient toute relance."
-                } else {
-                    ""
-                };
-                let next = if no_more_resume {
-                    format!(" Ce worker a fini {ends} fois de suite sans livrer depuis sa dernière livraison ou réaffectation : ne la reprenez plus. Réaffectez-la (`task_exec_reassign`, dont le champ `reason` dit au nouveau worker ce qui a bloqué) ou annulez-la (`task_exec_cancel`).")
-                } else {
-                    " Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."
-                        .to_string()
-                };
-                format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`.{stop}{next}")
-            }
-            RoomLang::En => {
-                let stop = if stop_first {
-                    " Stop the processes above first: while they live, Kronn holds any relaunch."
-                } else {
-                    ""
-                };
-                let next = if no_more_resume {
-                    format!(" This worker ended {ends} times in a row without delivering since its last delivery or reassignment: do not resume it again. Reassign it (`task_exec_reassign`, whose `reason` tells the new worker what blocked it) or cancel it (`task_exec_cancel`).")
-                } else {
-                    " Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`)."
-                        .to_string()
-                };
-                format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`.{stop}{next}")
-            }
-        };
+        let execution = &parked.execution_id;
         let message = orchestrator_message(
             format!("orch-worker-stalled:{execution}:{job_id}"),
-            format!("{}\n\n{parked_line}", lang.pick(&fr, &en)),
+            parked_stall_notice(
+                RoomLang::from_code(&parent.language),
+                job_id,
+                stall,
+                execution,
+                &parked.task_id,
+                parked.undelivered_in_a_row,
+            ),
         );
         crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
             conn,
@@ -2199,6 +2166,82 @@ fn settle_watchdog_escalation(
         Ok(())
     })?;
     Ok(batch_run)
+}
+
+/// KT-2118 — the processes a stall left, and their worker's lane (worktree, branch).
+type StallLeft<'a> = (&'a [u32], Option<(String, String)>);
+
+/// KT-2118 — the room's notice of an escalated dispatch (fr, en). Without
+/// `retry` it does not end on « retry or reassign »: a parked line that forbids
+/// the resume follows it.
+fn stall_notice(job_id: &str, stall: Option<StallLeft<'_>>, retry: bool) -> (String, String) {
+    let (fr_end, en_end) = stall_notice_end(retry);
+    match stall {
+        Some((survivors, lane)) => watchdog_stall_notice(job_id, survivors, lane, retry),
+        None => (
+            format!("**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de processus vivant après son unique relance automatique. Kronn ne le relancera plus à l'aveugle. Vérifiez le provider{fr_end}"),
+            format!("**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no live process left after its single automatic retry. Kronn will not blindly retry it again. Check the provider{en_end}"),
+        ),
+    }
+}
+
+/// KT-2118 — the last words of a stall notice (fr, en).
+fn stall_notice_end(retry: bool) -> (&'static str, &'static str) {
+    if retry {
+        (
+            ", puis relancez ou réaffectez explicitement.",
+            ", then explicitly retry or reassign.",
+        )
+    } else {
+        (".", ".")
+    }
+}
+
+/// KT-2118 — the principal's notice of an execution the watchdog parked: the
+/// room's notice, then what to do with the execution after `ends` undelivered
+/// ends in a row.
+fn parked_stall_notice(
+    lang: RoomLang,
+    job_id: &str,
+    stall: Option<StallLeft<'_>>,
+    execution: &str,
+    task: &str,
+    ends: u32,
+) -> String {
+    let stop_first = stall.is_some();
+    // KT-2115 item 29 — the same bound as `compact_next_action`.
+    let no_more_resume = ends >= 2;
+    let (fr, en) = stall_notice(job_id, stall, !no_more_resume);
+    let parked_line = match lang {
+        RoomLang::Fr => {
+            let stop = if stop_first {
+                " Arrêtez d'abord les processus ci-dessus : tant qu'ils vivent, Kronn retient toute relance."
+            } else {
+                ""
+            };
+            let next = if no_more_resume {
+                format!(" Ce worker a fini {ends} fois de suite sans livrer depuis sa dernière livraison ou réaffectation : ne la reprenez plus. Réaffectez-la (`task_exec_reassign`, dont le champ `reason` dit au nouveau worker ce qui a bloqué) ou annulez-la (`task_exec_cancel`).")
+            } else {
+                " Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."
+                    .to_string()
+            };
+            format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`.{stop}{next}")
+        }
+        RoomLang::En => {
+            let stop = if stop_first {
+                " Stop the processes above first: while they live, Kronn holds any relaunch."
+            } else {
+                ""
+            };
+            let next = if no_more_resume {
+                format!(" This worker ended {ends} times in a row without delivering since its last delivery or reassignment: do not resume it again. Reassign it (`task_exec_reassign`, whose `reason` tells the new worker what blocked it) or cancel it (`task_exec_cancel`).")
+            } else {
+                " Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`).".to_string()
+            };
+            format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`.{stop}{next}")
+        }
+    };
+    format!("{}\n\n{parked_line}", lang.pick(&fr, &en))
 }
 
 /// KT-2118 — a notice is best effort: one that cannot be posted is rolled back
@@ -2246,11 +2289,14 @@ fn watchdog_stall_lane(
 
 /// KT-2118 — the notice (French, English) of a dead dispatch escalated with
 /// processes left: which ones, in which lane, and how to find and stop them.
+/// `retry` as in `stall_notice`.
 pub fn watchdog_stall_notice(
     job_id: &str,
     survivors: &[u32],
     lane: Option<(String, String)>,
+    retry: bool,
 ) -> (String, String) {
+    let (fr_end, en_end) = stall_notice_end(retry);
     let (fr_lane, en_lane) = match lane {
         Some((path, branch)) => (
             format!(" dans le worktree `{path}` (branche `{branch}`)"),
@@ -2275,10 +2321,10 @@ pub fn watchdog_stall_notice(
     let tag = format!("{}={job_id}", crate::core::dispatch_reaper::DISPATCH_ENV);
     (
         format!(
-            "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de flux, mais après {WATCHDOG_STOP_PASSES} arrêts Kronn ne peut pas vérifier que les processus lancés par son worker{fr_lane} sont arrêtés. {fr_left} Ils portent `{tag}` dans leur environnement : `ps ewwax | grep {job_id}` les liste. Kronn ne relancera pas ce dispatch. Arrêtez ces processus, au besoin avec d'autres droits, puis relancez ou réaffectez explicitement."
+            "**Intervention humaine requise — agent bloqué**\n\nLe dispatch `{job_id}` n'a plus de flux, mais après {WATCHDOG_STOP_PASSES} arrêts Kronn ne peut pas vérifier que les processus lancés par son worker{fr_lane} sont arrêtés. {fr_left} Ils portent `{tag}` dans leur environnement : `ps ewwax | grep {job_id}` les liste. Kronn ne relancera pas ce dispatch. Arrêtez ces processus, au besoin avec d'autres droits{fr_end}"
         ),
         format!(
-            "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no stream left, but after {WATCHDOG_STOP_PASSES} stops Kronn cannot verify that the processes its worker started{en_lane} are gone. {en_left} They carry `{tag}` in their environment: `ps ewwax | grep {job_id}` lists them. Kronn will not retry this dispatch. Stop those processes, with other rights if need be, then explicitly retry or reassign."
+            "**Human intervention required — agent stalled**\n\nDispatch `{job_id}` has no stream left, but after {WATCHDOG_STOP_PASSES} stops Kronn cannot verify that the processes its worker started{en_lane} are gone. {en_left} They carry `{tag}` in their environment: `ps ewwax | grep {job_id}` lists them. Kronn will not retry this dispatch. Stop those processes, with other rights if need be{en_end}"
         ),
     )
 }
@@ -25931,7 +25977,7 @@ pub mod tests {
     #[test]
     fn a_stall_with_processes_left_names_them_and_their_lane() {
         let lane = Some(("/w/kt-1".to_string(), "kronn/kt-1".to_string()));
-        let (fr, en) = watchdog_stall_notice("j-1", &[4242, 4243], lane);
+        let (fr, en) = watchdog_stall_notice("j-1", &[4242, 4243], lane, true);
         for (notice, alive) in [
             (&fr, "en vie après SIGKILL : "),
             (&en, "alive after SIGKILL: "),
@@ -25947,7 +25993,7 @@ pub mod tests {
                 assert!(notice.contains(expected), "{expected} missing: {notice}");
             }
         }
-        let (fr, en) = watchdog_stall_notice("j-1", &[], None);
+        let (fr, en) = watchdog_stall_notice("j-1", &[], None, true);
         assert!(
             fr.contains("son worker sont arrêtés. Kronn n'a pas pu tous les relever."),
             "{fr}"
@@ -25956,6 +26002,50 @@ pub mod tests {
             en.contains("its worker started are gone. Kronn could not list them all."),
             "{en}"
         );
+    }
+
+    // KT-2118 — past two undelivered ends the principal is told not to resume
+    // the execution: the stall notice above that line no longer asks for a retry.
+    #[test]
+    fn a_parked_notice_never_asks_for_the_retry_it_forbids() {
+        let lane = Some(("/w/kt-1".to_string(), "kronn/kt-1".to_string()));
+        let left: &[u32] = &[4242];
+        for (stall, fr_end, en_end) in [
+            (None, "Vérifiez le provider.", "Check the provider."),
+            (
+                Some((left, lane)),
+                "au besoin avec d'autres droits.",
+                "with other rights if need be.",
+            ),
+        ] {
+            for (lang, end, retry, resume, forbid) in [
+                (
+                    RoomLang::Fr,
+                    fr_end,
+                    "relancez ou réaffectez explicitement",
+                    "Reprenez-la (`task_exec_resume`)",
+                    "ne la reprenez plus",
+                ),
+                (
+                    RoomLang::En,
+                    en_end,
+                    "explicitly retry or reassign",
+                    "Resume it (`task_exec_resume`)",
+                    "do not resume it again",
+                ),
+            ] {
+                let once = parked_stall_notice(lang, "j-1", stall.clone(), "e-1", "t-1", 1);
+                assert!(
+                    once.contains(retry) && once.contains(resume) && !once.contains(forbid),
+                    "{once}"
+                );
+                let twice = parked_stall_notice(lang, "j-1", stall.clone(), "e-1", "t-1", 2);
+                assert!(
+                    twice.contains(forbid) && twice.contains(end) && !twice.contains(retry),
+                    "{twice}"
+                );
+            }
+        }
     }
 
     // KT-2280 — the delivery identity check logs the mirror's error: it never

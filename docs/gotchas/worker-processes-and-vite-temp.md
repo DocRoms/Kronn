@@ -94,9 +94,11 @@ What is taken, and what is not:
   left` when its stop left some) and its principal told; with processes left,
   its next action and the principal's notice say to stop them first, since
   they hold any relaunch, and both say to reassign rather than resume after two
-  undelivered ends in a row. The notices are best effort: one that cannot be
-  posted never rolls the settlement back, but an error that ended the whole
-  transaction (a full disk) fails the escalation, so no notice commits alone.
+  undelivered ends in a row; the principal's notice then drops the room
+  notice's closing « retry or reassign », so it never contradicts itself. The
+  notices are best effort: one that cannot be posted never rolls the settlement
+  back, but an error that ended the whole transaction (a full disk) fails the
+  escalation, so no notice commits alone.
   A scan or an escalation that fails keeps the stops
   counted. A launch given up beside a previous session fails
   with the kind `previous_worker_session_alive`, which its notice reads
