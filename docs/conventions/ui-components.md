@@ -235,7 +235,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `[src: file: frontend/src/lib/noticeSlot.ts:64-72#rankNotices]`
   `[src: file: frontend/src/components/NoticeSlot.tsx:25#NoticeSlot]`
   `[src: file: frontend/src/components/ThreadNotices.tsx:44#ThreadNotices]`
-  `[src: file: frontend/src/components/ChatInput.tsx:1618#COMPOSER_NOTICES]`
+  `[src: file: frontend/src/components/ChatInput.tsx:1625#COMPOSER_NOTICES]`
 
 ## Header kinds (KT-1884)
 
@@ -498,7 +498,7 @@ list; a hint drawn inside a label is matched with it, never shown), its folds
 and the anchors inside it: it is the single source of the list, the
 section links, the redirects of the old `/config#…` anchors and the search.
 A new section, a moved one or a new setting starts there.
-`[src: file: frontend/src/lib/routes.ts:181-186#SETTINGS_SECTIONS]`
+`[src: file: frontend/src/lib/routes.ts:185-190#SETTINGS_SECTIONS]`
 
 - **The list** (`SettingsNav`, a `nav` named « Pages des réglages ») —
   `SearchField` on top, then the five sub-pages with their section count, the
@@ -692,7 +692,7 @@ native one) or a joined CLI session.
 `[src: file: frontend/src/components/ParticipantsStrip.tsx:48#ParticipantsStrip]`
 `[src: file: frontend/src/components/HeaderScrollLine.tsx:28#HeaderScrollLine]`
 `[src: file: frontend/src/components/ChatHeader.tsx:314-318#DiscussionAccessChip]`
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2015-2019#WorkflowAccessChip]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2017-2021#WorkflowAccessChip]`
 `[src: file: frontend/src/lib/stripOverflow.ts:5#measureStripOverflow]`
 `[src: file: frontend/src/lib/stripOverflow.ts:15#measureChipsOutOfView]`
 `[src: file: frontend/src/components/DiscParticipantsHeader.tsx:125-128#participantRole]`

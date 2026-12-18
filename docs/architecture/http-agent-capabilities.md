@@ -162,8 +162,8 @@ At Full access, `room_scope()` lists registered project ids and names under
 including projects added later and those with a saved read or planning grant.
 Returning to Standard or Trusted restores the saved permissions on the next
 check. A worker still runs in the checkout assigned to its task.
-[src: file: backend/src/db/discussion_scope.rs:136#room_runs_workers_on]
-[src: file: backend/src/db/discussion_scope.rs:344#scope_for_caller]
+[src: file: backend/src/db/discussion_scope.rs:137#room_runs_workers_on]
+[src: file: backend/src/db/discussion_scope.rs:345#scope_for_caller]
 [src: file: backend/src/api/agent_tools_http_roots_tests.rs:256#full_access_temporarily_supersedes_a_read_grant]
 
 For a task in another repository, pass its `project_id` to `agent_list`.
@@ -206,7 +206,7 @@ implementation detail:
   When other projects are granted, the HTTP prompt identifies the primary project as
   `.` and lists the additional grants separately. Full access still excludes the primary
   project's main checkout from an isolated discussion's additional roots
-  [src: file: backend/src/agents/room_reach.rs:728-794#http_room_access].
+  [src: file: backend/src/agents/room_reach.rs:749-815#http_room_access].
 - **Network**: `web_fetch` refuses private and loopback addresses before any request
   [src: file: backend/src/api/agent_workspace_tools.rs:495-523#check_fetch_url], times out at 20s
   [src: file: backend/src/api/agent_workspace_tools.rs:46-48#FETCH_TIMEOUT_SECS], and caps the body at 256 KB

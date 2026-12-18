@@ -30,13 +30,13 @@ alone does not establish a user-visible duration.
    key. [src: file: backend/src/db/sql/082_message_sequence.sql:14-15#idx_messages_discussion_sort_order_unique]
 4. The frontend polls `GET /api/discussions/{id}/poll` on active-discussion
    changes, immediately and then every five seconds.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1164-1172#fetchActive]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:986-1019#reloadDiscussion]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1165-1173#fetchActive]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:987-1020#reloadDiscussion]
    The server builds the complete detail on every poll and omits it only when
    its revision matches the one the client holds; a changed response replaces
    that discussion's cached detail object.
    [src: file: backend/src/api/discussions/crud.rs:214-244#poll]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:957-958#reconcileLoadedDiscussion]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:958-959#reconcileLoadedDiscussion]
 5. The detail response also queries all message targets belonging to the
    discussion and groups them in a map.
    [src: file: backend/src/db/discussions.rs:3529-3573#list_discussion_message_targets]
@@ -52,7 +52,7 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:4058-4078#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4227-4286#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4230-4289#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
@@ -79,10 +79,10 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/components/MessageBubble.tsx:2191-2198#MAX_MARKDOWN_CHARS]
 5. The active-detail change also triggers an effect that filters the complete
    array to mark the discussion seen.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2016-2030#markDiscussionSeen]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2019-2033#markDiscussionSeen]
    The code-count refresh
    effect is similarly keyed to the message-array length.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2171-2198#setPendingFilesCount]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2174-2201#setPendingFilesCount]
 
 ### Scrolling and streaming
 
@@ -93,14 +93,14 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:2171-2185#lastSettledDiscIdRef]
 2. For streaming content while stuck to the bottom, the page calls
    `scrollIntoView` no more often than once per 250 ms.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2059-2074#lastScrollRef]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2062-2077#lastScrollRef]
 3. Incoming stream chunks are buffered and flush at most once per animation
    frame into the discussion streaming map.
    [src: file: frontend/src/hooks/useRafBatchedStream.ts:20-49#useRafBatchedStream]
    The active streaming text is
    deferred before being passed to the streaming reply renderer.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1582-1588#deferredStreamingText]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1580-1588#deferredStreamingText]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1583-1589#deferredStreamingText]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1581-1589#deferredStreamingText]
 
 ## Findings and priorities
 

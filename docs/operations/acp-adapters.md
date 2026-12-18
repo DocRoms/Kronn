@@ -266,13 +266,13 @@ project path never reuses that identifier.
   saved message without launching an agent.
   [src: file: frontend/src/components/NewDiscussionForm.tsx:1380-1408#new-disc-access]
   [src: file: frontend/src/components/AccessLevel.tsx:384-410#NewRoomAccessGate]
-  [src: file: frontend/src/pages/DiscussionsPage.tsx:2594-2622#launchNewDiscussion]
+  [src: file: frontend/src/pages/DiscussionsPage.tsx:2597-2625#launchNewDiscussion]
 - **Activity per response.** Live logs belong to the stream that started
   them. Saved calls link to their agent message. For older traces linked to a
   user prompt, the history attaches them only when that prompt has one
   response. Unattributed calls remain in a separate disclosure. An MCP call
   can finish while the service it contacted rejected the request.
-  [src: file: backend/src/api/discussions/streaming.rs:7538-7565#saved_tool_call]
+  [src: file: backend/src/api/discussions/streaming.rs:7546-7573#saved_tool_call]
   [src: file: frontend/src/lib/discussionMessageGrouping.ts:54-112#groupMessagesWithToolFold]
   [src: file: frontend/src/components/ToolCallsGroup.tsx:52-93#ToolCallsGroup]
   [src: file: frontend/src/hooks/useTurnLogs.ts:7-29#useTurnLogs]

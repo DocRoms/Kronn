@@ -53,7 +53,7 @@ tools are unchanged.
   « Gérer » to the management place filtered on the project. « Dans le dépôt »
   keeps the repository's resources and their `.agents/skills` sync.
 
-[src: file: frontend/src/lib/routes.ts:483-486#legacyInstructionTab]
+[src: file: frontend/src/lib/routes.ts:487-490#legacyInstructionTab]
 [src: file: frontend/src/components/ProjectInstructionsPanel.tsx:30#ProjectInstructionsPanel]
 [src: file: frontend/src/lib/agentInstructions.ts:93-93#appliedSkills]
 

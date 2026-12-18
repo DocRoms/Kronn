@@ -287,8 +287,8 @@ The workflow wizard flags references already missing from the saved catalogue,
 including old deletions or imported workflows. It waits for a successful
 catalogue read and clears the warning when the reference is replaced or removed.
 The warning identifies the step and missing id and remains visible across wizard
-stages. [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1641-1654#missingQuickApis]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1641-1652#missingQuickApis]
+stages. [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1644-1657#missingQuickApis]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1644-1655#missingQuickApis]
 
 ## Run-anchored time templates
 

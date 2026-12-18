@@ -18,8 +18,8 @@ component when that table changed. The arbitration card was below this
 component, so changing its identity remounted the form instead of updating props.
 The form's draft, selection and in-flight guard are local state/refs.
 [src: commit: 6503ecd14af145a5f668e1afd845b6f839abc7ef]
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:986-1001#reloadDiscussion]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:957-958#reconcileLoadedDiscussion]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:987-1002#reloadDiscussion]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:958-959#reconcileLoadedDiscussion]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1324-1334#sources]`
 `[src: file: frontend/src/components/DiscussionQuestionCard.tsx:100-114]`
 

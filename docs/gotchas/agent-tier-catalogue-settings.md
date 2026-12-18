@@ -185,9 +185,9 @@ and an explicit error; typing within an open palette does not refetch.
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:215-217#AgentPickerTierChoices]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:126#lastChecked]
-[src: file: frontend/src/components/ChatInput.tsx:572#useModelCatalogSnapshot]
-[src: file: frontend/src/components/ChatInput.tsx:796-806#mentionTierResolution]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:210#useModelCatalogSnapshot]
+[src: file: frontend/src/components/ChatInput.tsx:578#useModelCatalogSnapshot]
+[src: file: frontend/src/components/ChatInput.tsx:803-813#mentionTierResolution]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:211#useModelCatalogSnapshot]
 
 Untouched principal insertion preserves its saved model override and does not
 write a tier preference. Explicit tier choices resolve their own configuration.
@@ -198,8 +198,8 @@ keep their exact session and stable ordinal, expose no model tier, and do not
 change native preferences. New-discussion submissions retain the immutable
 connection and explicitly selected tier.
 [src: file: frontend/src/lib/mentionTierSelection.ts:6-16#nextMentionTierIndex]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:533-539#applyMentionSuggestion]
-[src: file: frontend/src/components/NewDiscussionForm.tsx:676-683#initialTargets]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:541-547#applyMentionSuggestion]
+[src: file: frontend/src/components/NewDiscussionForm.tsx:684-691#initialTargets]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:192-200#untouched]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:176-187#persists]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:246-273#cli_ordinal]
@@ -218,7 +218,7 @@ explicitly unverified. A joined CLI's results never inherit a native catalogue
 tier. Canonical alias prefixes rank before additional substring matches, so
 typing `@co` still highlights Codex before a Claude Code substring result.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:75-84#matchesCatalogSearch]
-[src: file: frontend/src/components/ChatInput.tsx:807-824#mentionMatchesQuery]
+[src: file: frontend/src/components/ChatInput.tsx:814-831#mentionMatchesQuery]
 [src: file: frontend/src/components/NewDiscussionForm.tsx:244-247#matchingMentionTargets]
 [src: file: frontend/src/lib/mention-autocomplete.ts:7-10#mentionMatchRank]
 
@@ -262,7 +262,7 @@ supplies availability, provenance and reasoning modes for the exact runtime.
 Operators can enter an unknown ID explicitly. Unavailable entries stay
 disabled and a saved reasoning mode absent from the catalogue stays visible.
 [src: file: frontend/src/components/ModelCatalogPicker.tsx:21-71#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4745-4760#ModelCatalogPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4764-4779#ModelCatalogPicker]
 
 The regressions exercise the actual form payload, explicit unknown Unicode IDs,
 reload failures, namespace switching, disabled entries and per-model reasoning.
@@ -305,7 +305,7 @@ configuration. The callback updates only the compensation step, not the main
 pipeline. Search, exact connection namespaces, provenance and unavailable tiers
 therefore share the existing picker behavior.
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:457-486#renderAgentTierPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5231-5234#updateRb]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5250-5253#updateRb]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:457-461#renderAgentTierPicker]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:1040-1104#recover]
 
