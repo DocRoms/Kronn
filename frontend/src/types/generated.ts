@@ -9811,7 +9811,16 @@ tip: string | null,
 /**
  * The request Kronn opened for this branch earlier, if any.
  */
-request_url: string | null, tasks: Array<PublicationTask>,
+request_url: string | null,
+/**
+ * That request's number, read from its address.
+ */
+request_number: number | null,
+/**
+ * Nothing is left to publish at the branch's tip: Kronn recorded its
+ * request at this tip, or, on a forge without requests, origin holds it.
+ */
+published: boolean, tasks: Array<PublicationTask>,
 /**
  * Why it cannot be published now, as a code: `unplaced`,
  * `project_missing`, `branch_missing`, `no_default_branch`,

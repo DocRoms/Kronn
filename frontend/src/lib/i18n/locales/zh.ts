@@ -41,6 +41,7 @@ const zh: TranslationDict = {
   "publish.files.one": "{0} 个文件",
   "publish.files.other": "{0} 个文件",
   "publish.existing": "PR 已存在",
+  "publish.otherForgePushed": "不支持的代码托管平台：分支已推送，PR 需要您在该平台上创建",
   "publish.otherForge": "不支持的代码托管平台：分支会被推送，PR 需要您在该平台上创建",
   "publish.draft": "以草稿形式创建 PR",
   "publish.action": "发布",

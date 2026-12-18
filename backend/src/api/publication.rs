@@ -81,6 +81,14 @@ fn fingerprint(tasks: &[RoomAwaitingMerge]) -> String {
         .collect()
 }
 
+/// The number a request's address ends with (`…/pull/7`, `…/-/merge_requests/12`).
+fn request_number(url: &str) -> Option<u32> {
+    let (_, tail) = url
+        .rsplit_once("/pull/")
+        .or_else(|| url.rsplit_once("/merge_requests/"))?;
+    tail.split(['/', '?', '#']).next()?.parse().ok()
+}
+
 /// What one group gives on the card, read from its repository.
 fn describe(group: &Group) -> PublicationRepository {
     let mut described = PublicationRepository {
@@ -100,6 +108,8 @@ fn describe(group: &Group) -> PublicationRepository {
             .iter()
             .filter_map(|task| task.published_url.clone())
             .find(|url| url.starts_with("https://")),
+        request_number: None,
+        published: false,
         tasks: group
             .tasks
             .iter()
@@ -156,6 +166,17 @@ fn describe(group: &Group) -> PublicationRepository {
     }
     .into();
     described.pushed = local_tip.is_some() && local_tip == remote_tip;
+    described.request_number = described.request_url.as_deref().and_then(request_number);
+    // A push with the project's token leaves origin's tracking ref behind: a
+    // request counts at the tip it was recorded at, whatever that ref says.
+    described.published = local_tip.is_some()
+        && if described.provider == "other" {
+            described.pushed
+        } else {
+            group.tasks.iter().any(|task| {
+                task.published_url.is_some() && task.published_sha.as_ref() == local_tip.as_ref()
+            })
+        };
     // The branch must stand where one of the room's integrations left it:
     // a commit added since then is not what the workers delivered. A branch
     // another room's workers also integrate into reads as moved here: what
@@ -638,7 +659,7 @@ async fn run_publication(
                 "PR"
             }
             .to_string();
-            let branch = group.branch.clone();
+            let (branch, sha) = (group.branch.clone(), target.tip.clone());
             let recorded = state
                 .db
                 .with_conn(move |conn| {
@@ -651,7 +672,7 @@ async fn run_publication(
                     };
                     for task in &tasks {
                         crate::db::planning::record_published_request(
-                            conn, task, &label, &url, &branch, &actor,
+                            conn, task, &label, &url, &branch, &sha, &actor,
                         )?;
                     }
                     Ok(())

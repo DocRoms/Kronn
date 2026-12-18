@@ -41,6 +41,7 @@ const en: TranslationDict = {
   "publish.files.one": "{0} file",
   "publish.files.other": "{0} files",
   "publish.existing": "PR already open",
+  "publish.otherForgePushed": "unsupported forge: the branch is pushed, the PR is yours to open there",
   "publish.otherForge": "unsupported forge: the branch will be pushed, the PR is yours to open there",
   "publish.draft": "Open the PRs as drafts",
   "publish.action": "Publish",

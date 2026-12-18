@@ -356,6 +356,11 @@ pub struct PublicationRepository {
     pub tip: Option<String>,
     /// The request Kronn opened for this branch earlier, if any.
     pub request_url: Option<String>,
+    /// That request's number, read from its address.
+    pub request_number: Option<u32>,
+    /// Nothing is left to publish at the branch's tip: Kronn recorded its
+    /// request at this tip, or, on a forge without requests, origin holds it.
+    pub published: bool,
     pub tasks: Vec<PublicationTask>,
     /// Why it cannot be published now, as a code: `unplaced`,
     /// `project_missing`, `branch_missing`, `no_default_branch`,

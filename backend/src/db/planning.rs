@@ -2422,6 +2422,8 @@ pub struct RoomAwaitingMerge {
     pub project_id: Option<String>,
     /// The request Kronn itself opened for it, if any (never a link an agent wrote).
     pub published_url: Option<String>,
+    /// The tip that request was published at.
+    pub published_sha: Option<String>,
 }
 
 /// KT-2353 — the tasks this room's own workers integrated and that await a
@@ -2439,7 +2441,7 @@ pub fn room_awaiting_merge(
                   WHERE te.task_id = t.id AND te.integrated_sha = t.awaiting_merge_sha
                     AND te.parent_discussion_id = ?1
                   ORDER BY te.updated_at DESC LIMIT 1),
-                (SELECT json_extract(e.changes_json, '$.url') FROM planning_task_events e
+                (SELECT e.changes_json FROM planning_task_events e
                   WHERE e.task_id = t.id AND e.action = 'request_published'
                     AND json_extract(e.changes_json, '$.branch') = t.awaiting_merge_branch
                   ORDER BY e.created_at DESC LIMIT 1)
@@ -2463,10 +2465,14 @@ pub fn room_awaiting_merge(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut tasks = Vec::with_capacity(rows.len());
-    for (id, branch, sha, project_id, published_url) in rows {
+    for (id, branch, sha, project_id, published) in rows {
         let Some(detail) = get_task(conn, &id)? else {
             continue;
         };
+        let published: serde_json::Value = published
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        let field = |name: &str| published.get(name)?.as_str().map(str::to_owned);
         tasks.push(RoomAwaitingMerge {
             task_id: id,
             reference: detail.summary.reference.clone(),
@@ -2474,7 +2480,8 @@ pub fn room_awaiting_merge(
             branch,
             sha,
             project_id,
-            published_url,
+            published_url: field("url"),
+            published_sha: field("sha"),
         });
     }
     Ok(tasks)
@@ -2489,6 +2496,7 @@ pub fn record_published_request(
     label: &str,
     url: &str,
     branch: &str,
+    sha: &str,
     actor: &PlanningActor,
 ) -> Result<()> {
     let transaction = NestableTx::begin(conn)?;
@@ -2514,7 +2522,7 @@ pub fn record_published_request(
         task_id,
         "request_published",
         actor,
-        serde_json::json!({"label": label, "url": url, "branch": branch}),
+        serde_json::json!({"label": label, "url": url, "branch": branch, "sha": sha}),
     )?;
     transaction.commit()?;
     Ok(())

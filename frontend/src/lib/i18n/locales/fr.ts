@@ -41,6 +41,7 @@ const fr: TranslationDict = {
   "publish.files.one": "{0} fichier",
   "publish.files.other": "{0} fichiers",
   "publish.existing": "PR déjà ouverte",
+  "publish.otherForgePushed": "forge non gérée : la branche est poussée, la PR reste à ouvrir sur la forge",
   "publish.otherForge": "forge non gérée : la branche sera poussée, la PR reste à ouvrir sur la forge",
   "publish.draft": "Ouvrir les PR en brouillon",
   "publish.action": "Publier",

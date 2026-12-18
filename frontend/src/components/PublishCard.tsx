@@ -43,9 +43,9 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
         if (isCancelled()) return;
         setPublication(next);
         setError('');
-        // A repository whose request Kronn already opened starts unticked.
+        // A repository already published at its tip starts unticked.
         setKept(new Set(next.repositories
-          .filter(repository => !repository.problem && !repository.request_url)
+          .filter(repository => !repository.problem && !repository.published)
           .map(keyOf)));
       })
       .catch(cause => { if (!isCancelled()) setError(userError(cause)); });
@@ -59,6 +59,9 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
 
   const superseded = publication !== null && publication.fingerprint !== cardFingerprint;
   const repositories = superseded ? [] : publication?.repositories ?? [];
+  // After a reload, what was published reads from the room's publication alone.
+  const allPublished = !results && repositories.length > 0
+    && repositories.every(repository => !repository.problem && repository.published);
   const chosen = repositories.filter(repository => !repository.problem && repository.tip && kept.has(keyOf(repository)));
   const toggle = (repository: PublicationRepository) => setKept(current => {
     const next = new Set(current);
@@ -90,13 +93,15 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
   const unpublished = results?.filter(result => result.outcome === 'refused' || result.outcome === 'failed').length ?? 0;
   // Publishable repositories the human left out of this round.
   const leftOut = results
-    ? repositories.filter(repository => !repository.problem && !repository.request_url
+    ? repositories.filter(repository => !repository.problem && !repository.published
       && !results.some(result => keyOf(result) === keyOf(repository))).length
     : 0;
   // Pushed where Kronn cannot open the request: the human still has to.
-  const pushedOnly = results?.filter(result => result.outcome === 'pushed_only').length ?? 0;
-  const opened = results?.filter(result => result.request_url?.startsWith('https://')).length ?? 0;
-  const resultState = !results ? undefined
+  const pushedOnly = results?.filter(result => result.outcome === 'pushed_only').length
+    ?? (allPublished ? repositories.filter(repository => !repository.request_url).length : 0);
+  const opened = results?.filter(result => result.request_url?.startsWith('https://')).length
+    ?? (allPublished ? repositories.filter(repository => repository.request_url).length : 0);
+  const resultState = !results ? (allPublished ? (pushedOnly > 0 ? 'pushed' : 'done') : undefined)
     : unpublished === 0 ? (pushedOnly > 0 ? 'pushed' : 'done')
       : unpublished === results.length ? 'failed' : 'partial';
   return (
@@ -111,7 +116,7 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
           : repositories.length ? 'pending' : undefined}
       stateLabel={superseded ? t('publish.state.superseded') : resultState ? t(`publish.state.${resultState}`) : undefined}
       summary={superseded ? t('publish.superseded')
-        : results ? [
+        : resultState ? [
           opened > 0 || pushedOnly === 0 ? tp('publish.summary', opened) : null,
           pushedOnly > 0 ? tp('publish.summaryPushed', pushedOnly) : null,
         ].filter(Boolean).join(' · ') : undefined}
@@ -119,7 +124,7 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
       primary={superseded ? undefined
         : results ? (unpublished > 0 ? { label: t('publish.retry'), onClick: retry, testId: 'publish-card-retry' }
           : leftOut > 0 ? { label: t('publish.more'), onClick: retry, testId: 'publish-card-more' } : undefined)
-          : repositories.length ? {
+          : repositories.length && (!allPublished || chosen.length > 0) ? {
             label: t('publish.action'),
             onClick: publish,
             disabled: chosen.length === 0,
@@ -178,8 +183,18 @@ export function PublishCard({ discussionId, cardFingerprint }: Props) {
                     {tp('publish.files', repository.files_changed)}
                     <span className="publish-card__plus"> +{repository.insertions}</span>
                     <span className="publish-card__minus"> −{repository.deletions}</span>
-                    {repository.request_url ? <> · {t('publish.existing')}</> : null}
-                    {repository.provider === 'other' && !repository.problem ? <> · {t('publish.otherForge')}</> : null}
+                    {repository.request_url?.startsWith('https://') ? (
+                      <>
+                        {' · '}{t('publish.existing')}{' '}
+                        <a className="publish-card__link" href={repository.request_url} target="_blank" rel="noreferrer">
+                          {repository.request_number
+                            ? `${repository.provider === 'gitlab' ? '!' : '#'}${repository.request_number}`
+                            : repository.request_url}
+                        </a>
+                      </>
+                    ) : null}
+                    {repository.provider === 'other' && !repository.problem
+                      ? <> · {t(repository.published ? 'publish.otherForgePushed' : 'publish.otherForge')}</> : null}
                   </span>
                   {repository.tasks.length ? (
                     <small className="publish-card__tasks">

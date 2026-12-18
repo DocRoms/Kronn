@@ -45949,8 +45949,18 @@ async fn the_publish_card_waits_for_the_rooms_last_worker_and_is_posted_once_per
     assert_eq!(cards().await, 2, "a new integrated commit asks again");
 }
 
-#[tokio::test]
-async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
+/// A room whose finished worker integrated its one task into `docs/kt` of
+/// `proj-b`, one commit ahead of `main`; its bare origin lacks the branch.
+struct PublishableRoom {
+    db: std::sync::Arc<Database>,
+    repo: tempfile::TempDir,
+    origin: tempfile::TempDir,
+    _other: tempfile::TempDir,
+    task: String,
+    tip: String,
+}
+
+async fn publishable_room() -> PublishableRoom {
     use crate::models::discussion_scope::ScopeAccess;
     let (repo_a, repo_b) = (init_repo(), init_repo());
     let origin = tempfile::tempdir().unwrap();
@@ -45983,23 +45993,41 @@ async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
     );
     git(repo_b.path(), &["checkout", "-q", "main"]);
     let tip = git_rev(repo_b.path(), "docs/kt");
-    let integrated = tip.clone();
+    integrate_at(&db, &task, &tip).await;
+    PublishableRoom {
+        db,
+        repo: repo_b,
+        origin,
+        _other: repo_a,
+        task,
+        tip,
+    }
+}
+
+/// The room's task, integrated into `docs/kt` at `sha` by its finished worker.
+async fn integrate_at(db: &Database, task: &str, sha: &str) {
+    let (task, sha) = (task.to_owned(), sha.to_owned());
     db.with_conn(move |conn| {
         let id = crate::db::planning::lookup_task_id(conn, &task)?.expect("task");
         conn.execute(
             "UPDATE planning_tasks SET status = 'in_progress',
                 awaiting_merge_branch = 'docs/kt', awaiting_merge_sha = ?2 WHERE id = ?1",
-            rusqlite::params![id, integrated],
+            rusqlite::params![id, sha],
         )?;
         conn.execute(
             "UPDATE task_executions SET status = 'Done', integrated_sha = ?2 WHERE task_id = ?1",
-            rusqlite::params![id, integrated],
+            rusqlite::params![id, sha],
         )?;
         Ok(())
     })
     .await
     .unwrap();
+}
 
+#[tokio::test]
+async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
+    let room = publishable_room().await;
+    let (db, tip) = (room.db.clone(), room.tip.clone());
     let state = state_for(&db);
     let publication = crate::api::publication::get_publication(
         axum::extract::State(state.clone()),
@@ -46063,6 +46091,105 @@ async fn a_room_publishes_only_what_its_worker_integrated_at_the_tip_read() {
         .await
         .unwrap();
     assert_eq!(posted, 1);
+}
+
+/// KT-2353 — a reload reads what was published from the GET alone: on a forge
+/// without PRs the branch on origin, else the PR recorded at the tip. A branch
+/// that moved since is offered again, its PR still shown.
+#[tokio::test]
+async fn a_reloaded_publication_shows_what_was_already_published() {
+    let room = publishable_room().await;
+    let state = state_for(&room.db);
+    let reload = || {
+        let state = state.clone();
+        async move {
+            let publication = crate::api::publication::get_publication(
+                axum::extract::State(state),
+                axum::extract::Path("room-a".to_string()),
+            )
+            .await
+            .0
+            .data
+            .expect("publication");
+            let [repository] = <[_; 1]>::try_from(publication.repositories).expect("one");
+            repository
+        }
+    };
+    assert!(!reload().await.published);
+
+    let results = crate::api::publication::publish(
+        axum::extract::State(state.clone()),
+        axum::extract::Path("room-a".to_string()),
+        axum::Json(crate::models::PublishRequest {
+            repositories: vec![crate::models::PublishTarget {
+                project_id: "proj-b".into(),
+                branch: "docs/kt".into(),
+                tip: room.tip.clone(),
+            }],
+            draft: false,
+        }),
+    )
+    .await
+    .0
+    .data
+    .expect("results");
+    assert_eq!(results[0].outcome, "pushed_only");
+    let pushed = reload().await;
+    assert!(pushed.pushed && pushed.published, "{pushed:?}");
+
+    // Seen as GitHub, the branch on origin is not enough: its PR is left.
+    let github = "https://github.com/o/docs-sdk.git";
+    let rewrite = format!("url.{}.pushInsteadOf", room.origin.path().display());
+    git(room.repo.path(), &["remote", "set-url", "origin", github]);
+    git(room.repo.path(), &["config", &rewrite, github]);
+    let unopened = reload().await;
+    assert_eq!(
+        (unopened.provider.as_str(), unopened.published),
+        ("github", false)
+    );
+
+    // The PR the POST records once the forge opened it.
+    let url = "https://github.com/o/docs-sdk/pull/7";
+    let (task, tip) = (room.task.clone(), room.tip.clone());
+    room.db
+        .with_conn(move |conn| {
+            let id = crate::db::planning::lookup_task_id(conn, &task)?.expect("task");
+            crate::db::planning::record_published_request(
+                conn,
+                &id,
+                "PR",
+                url,
+                "docs/kt",
+                &tip,
+                &test_actor(),
+            )
+        })
+        .await
+        .unwrap();
+    let opened = reload().await;
+    assert_eq!(
+        (
+            opened.request_url.as_deref(),
+            opened.request_number,
+            opened.published
+        ),
+        (Some(url), Some(7), true)
+    );
+
+    // A new integration moves the branch.
+    git(room.repo.path(), &["checkout", "-q", "docs/kt"]);
+    std::fs::write(room.repo.path().join("API.md"), "the endpoint, revised\n").unwrap();
+    git(
+        room.repo.path(),
+        &["commit", "-q", "-am", "revise the endpoint"],
+    );
+    git(room.repo.path(), &["checkout", "-q", "main"]);
+    integrate_at(&room.db, &room.task, &git_rev(room.repo.path(), "docs/kt")).await;
+    let moved = reload().await;
+    assert_eq!(
+        (moved.request_url.as_deref(), moved.published, moved.problem),
+        (Some(url), false, None)
+    );
 }
 
 /// KT-2427: the installed model pinned to the room must reach the child

@@ -34,6 +34,8 @@ const repository = (project_id: string, branch: string, problem: string | null =
   pushed: false,
   tip: `tip-${project_id}`,
   request_url: null,
+  request_number: null,
+  published: false,
   tasks: [{ reference: 'KT-1', title: 'Document the endpoint' }],
   problem,
 });
@@ -172,7 +174,7 @@ describe('PublishCard', () => {
       discussion_id: 'room',
       fingerprint: 'fp',
       repositories: [
-        { ...repository('docs-api', 'docs/doc-42'), request_url: 'https://github.com/o/docs-api/pull/7' },
+        { ...repository('docs-api', 'docs/doc-42'), request_url: 'https://github.com/o/docs-api/pull/7', published: true },
         repository('docs-sdk', 'docs/doc-42'),
         repository('docs-site', 'docs/doc-42'),
       ],
@@ -198,7 +200,7 @@ describe('PublishCard', () => {
       discussion_id: 'room',
       fingerprint: 'fp',
       repositories: [
-        { ...repository('docs-api', 'docs/doc-42'), request_url: 'https://github.com/o/docs-api/pull/7' },
+        { ...repository('docs-api', 'docs/doc-42'), request_url: 'https://github.com/o/docs-api/pull/7', published: true },
         repository('docs-sdk', 'docs/doc-42'),
       ],
     });
@@ -225,6 +227,42 @@ describe('PublishCard', () => {
     fireEvent.click(await screen.findByTestId('publish-card-submit'));
     expect(await screen.findByText('publish.problem.forge_cli_missing')).toBeInTheDocument();
     expect(screen.queryByText(/Failed to run/)).toBeNull();
+  });
+
+  it('shows what was already published from the publication alone, as after a reload', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [
+        {
+          ...repository('docs-api', 'docs/doc-42'), pushed: true, published: true,
+          request_url: 'https://github.com/o/docs-api/pull/7', request_number: 7,
+        },
+        { ...repository('docs-sdk', 'docs/doc-42'), provider: 'other', pushed: true, published: true },
+      ],
+    });
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    expect(await screen.findByRole('link', { name: '#7' })).toHaveAttribute('href', 'https://github.com/o/docs-api/pull/7');
+    for (const box of screen.getAllByRole('checkbox', { name: /docs-/ })) expect(box).not.toBeChecked();
+    expect(screen.getByText(/publish\.otherForgePushed/)).toBeInTheDocument();
+    expect(screen.getByText('publish.state.pushed')).toBeInTheDocument();
+    expect(screen.queryByTestId('publish-card-submit')).toBeNull();
+    expect(mocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('offers a repository again once its branch moved since its publication', async () => {
+    mocks.publication.mockResolvedValue({
+      discussion_id: 'room',
+      fingerprint: 'fp',
+      repositories: [{
+        ...repository('docs-api', 'docs/doc-42'),
+        request_url: 'https://github.com/o/docs-api/pull/7', request_number: 7,
+      }],
+    });
+    render(<PublishCard discussionId="room" cardFingerprint="fp" />);
+    expect(await screen.findByRole('link', { name: '#7' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /docs-api/ })).toBeChecked();
+    expect(screen.getByTestId('publish-card-submit')).toBeEnabled();
   });
 
   it('says the branches are pushed and their requests still to open where Kronn cannot open them', async () => {

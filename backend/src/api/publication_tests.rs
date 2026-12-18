@@ -78,6 +78,7 @@ fn group_of(repo: &std::path::Path, branch: &str, published_url: Option<String>)
             sha: tip_of(repo, branch),
             project_id: Some("proj-docs".into()),
             published_url,
+            published_sha: None,
         }],
         problem: None,
     }

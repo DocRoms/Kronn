@@ -41,6 +41,7 @@ const es: TranslationDict = {
   "publish.files.one": "{0} archivo",
   "publish.files.other": "{0} archivos",
   "publish.existing": "PR ya abierta",
+  "publish.otherForgePushed": "forja no compatible: la rama está enviada, la PR queda por abrir en la forja",
   "publish.otherForge": "forja no compatible: la rama se enviará, la PR queda por abrir en la forja",
   "publish.draft": "Abrir las PR como borrador",
   "publish.action": "Publicar",
