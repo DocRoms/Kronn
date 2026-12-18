@@ -52,5 +52,8 @@ export function useTaskWorkers(
     sessions, native, needsModel, target: needsModel ? undefined : selected?.worker,
     needsCli: blocked?.worker.kind === 'agent' && blocked.reasons.some(reason => reason.code === 'worker_capability'),
     reason: blocked?.reasons[0]?.detail,
+    /** The same reason's code and the agent it names, for the reasons the interface words itself. */
+    reasonCode: blocked?.reasons[0]?.code,
+    reasonAgent: blocked?.label,
   };
 }

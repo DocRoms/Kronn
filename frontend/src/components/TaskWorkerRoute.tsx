@@ -8,8 +8,16 @@ interface Props {
   disabled: boolean;
 }
 
+/** Worker reasons the interface words itself (KT-2328); another shows the server's English detail. */
+const WORKER_REASON_KEYS: Readonly<Record<string, string>> = {
+  not_configured: 'orch.workerReason.notConfigured',
+};
+
 export function TaskWorkerRoute({ workers, session, onChange, disabled }: Props) {
   const { t } = useT();
+  const code = workers.reasonCode;
+  const reason = code && Object.hasOwn(WORKER_REASON_KEYS, code)
+    ? t(WORKER_REASON_KEYS[code], workers.reasonAgent ?? '') : workers.reason;
   if (workers.loading) return <span role="status">{t('common.loading')}</span>;
   const missing = session !== null && !workers.target;
   const choose = workers.sessions.length > 0 || (missing && workers.native);
@@ -41,7 +49,7 @@ export function TaskWorkerRoute({ workers, session, onChange, disabled }: Props)
       {!choose && !workers.needsModel && (
         <span role="status">
           {workers.error || (missing ? t('orch.config.sessionGone') : workers.needsCli
-            ? t('orch.config.joinCli') : workers.reason || t('orch.config.noWorker'))}
+            ? t('orch.config.joinCli') : reason || t('orch.config.noWorker'))}
         </span>
       )}
       <button type="button" className="btn btn-ghost btn-sm" disabled={disabled} onClick={workers.refresh}>

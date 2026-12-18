@@ -5995,6 +5995,7 @@ const zh: TranslationDict = {
   "orch.config.pickSession": "选择 CLI 会话",
   "orch.config.joinCli": "要将任务分配给此代理，请先让其 CLI 会话加入讨论，然后刷新列表。",
   "orch.config.noWorker": "此代理没有可用的工作实例。",
+  "orch.workerReason.notConfigured": "{0} 未安装在本机上，也没有为其设置 HTTP 连接。",
   "orch.config.refreshWorkers": "刷新工作实例",
   "orch.config.chooseModel": "默认模型不可用，请选择其他模型。",
   "orch.config.cliLimit": "此讨论中所有仓库的并发 CLI 工作进程数已达到上限（{0}）。请等待一个进程结束后重试。",

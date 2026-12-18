@@ -6050,6 +6050,7 @@ const fr: TranslationDict = {
   'orch.config.pickSession': 'Choisir une session',
   'orch.config.joinCli': 'Pour confier une tâche à cet agent, faites rejoindre sa session CLI à la discussion puis actualisez la liste.',
   'orch.config.noWorker': 'Aucun worker disponible pour cet agent.',
+  'orch.workerReason.notConfigured': '{0} n’est pas installé sur cette machine et aucune connexion HTTP n’est configurée pour lui.',
   'orch.config.refreshWorkers': 'Actualiser les workers',
   'orch.config.chooseModel': 'Le modèle par défaut est indisponible. Choisissez un autre modèle.',
   'orch.config.cliLimit': 'La discussion a atteint sa limite de workers CLI simultanés ({0}), tous dépôts confondus. Attendez qu’un worker se libère, puis réessayez.',

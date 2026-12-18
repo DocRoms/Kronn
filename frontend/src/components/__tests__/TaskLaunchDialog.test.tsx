@@ -305,6 +305,18 @@ describe('TaskLaunchDialog', () => {
     expect(screen.getByRole('button', { name: 'orch.launch' })).toBeDisabled();
   });
 
+  // KT-2328 — an agent neither installed nor reachable over HTTP: the reason in the interface language.
+  it('words a worker with no runtime itself, never the server\'s English detail', async () => {
+    mocks.workerCatalogue.mockResolvedValue({ workers: [codex, {
+      ...workerRow({ kind: 'agent', agent_type: 'ClaudeCode' }, false),
+      reasons: [{ code: 'not_configured', detail: 'No runnable host runtime or configured HTTP transport is available.' }],
+    }] });
+    renderDialog({ defaultAgent: 'ClaudeCode' });
+    expect(await screen.findByText('orch.workerReason.notConfigured')).toBeInTheDocument();
+    expect(screen.queryByText(/No runnable host runtime/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'orch.launch' })).toBeDisabled();
+  });
+
   it('defaults an Ollama worker to the Ollama room\'s own model and launches that model', async () => {
     mocks.workerCatalogue.mockResolvedValue({ workers: [codex, ollama] });
     mocks.catalog.mockResolvedValue(ollamaCatalogue(

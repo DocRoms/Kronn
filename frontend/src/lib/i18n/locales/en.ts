@@ -6039,6 +6039,7 @@ const en: TranslationDict = {
   'orch.config.pickSession': 'Choose a session',
   'orch.config.joinCli': 'To assign a task to this agent, join its CLI session to the discussion and refresh the list.',
   'orch.config.noWorker': 'No worker available for this agent.',
+  'orch.workerReason.notConfigured': '{0} is not installed on this machine, and no HTTP connection is configured for it.',
   'orch.config.refreshWorkers': 'Refresh workers',
   'orch.config.chooseModel': 'The default model is unavailable. Choose another model.',
   'orch.config.cliLimit': 'This discussion has reached its limit of concurrent CLI workers ({0}) across all repositories. Wait for a worker to finish, then try again.',

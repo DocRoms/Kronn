@@ -6028,6 +6028,7 @@ const es: TranslationDict = {
   'orch.config.pickSession': 'Elige una sesión',
   'orch.config.joinCli': 'Para asignar una tarea a este agente, une su sesión CLI a la discusión y actualiza la lista.',
   'orch.config.noWorker': 'No hay trabajadores disponibles para este agente.',
+  'orch.workerReason.notConfigured': '{0} no está instalado en esta máquina y no hay ninguna conexión HTTP configurada para él.',
   'orch.config.refreshWorkers': 'Actualizar trabajadores',
   'orch.config.chooseModel': 'El modelo predeterminado no está disponible. Elige otro modelo.',
   'orch.config.cliLimit': 'Se ha alcanzado el límite de trabajadores CLI simultáneos ({0}) entre todos los repositorios de esta discusión. Espera a que termine uno y vuelve a intentarlo.',
