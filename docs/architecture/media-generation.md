@@ -215,7 +215,7 @@ across a generation error, and the same idempotency key is retained for an
 explicit identical retry; the UI never automatically repeats an ambiguous
 billable request. `[src: file: frontend/src/components/NewDiscussionForm.tsx:431-450#createMediaDiscussion]`
 `[src: file: frontend/src/components/MediaGenerateForm.tsx:479-536#submit]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:2631-2650#handleCreateMediaDiscussion]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:2635-2654#handleCreateMediaDiscussion]`
 
 ## What a model accepts, read rather than assumed
 
