@@ -254,32 +254,51 @@ A temp directory is writable, so it is no boundary for a project that lies under
 allows, the launch's own roots inside it allowed back, and the folders above it, and above
 each name it closes (`.github` above its instruction files), kept from being renamed or
 cloned (Seatbelt); `bwrap` binds it read-only after the temp binds. A rule names a path, so
-renaming a writable folder above it carries the path away from its rule: Seatbelt denies
-that rename for the folders above, `bwrap` cannot (a rename fails only on the mount point
-itself), and nothing above the own `.git` or a lane's common Git directory is denied at all.
-So below Accès complet a Codex launch is refused where a path it must not write (a closed or
-registered project, one opened for reading, the own `.git`, the Git directory a lane shares,
-the work directory in `read-only` mode) lies two or more folders inside a folder it writes:
-every writable root counts, the temp roots included, each as spelled and as it resolves, and
-a link right inside one counts too, since the agent could replace the link. A path right
-inside a writable root keeps its own rule: moving it is moving the ruled path itself, which
-both sandboxes refuse (`a_shell_never_moves_a_protected_path_out_of_its_rule`; tests
+renaming a writable folder above it carries the path away from its rule. Seatbelt denies
+that rename for every folder above a path it rules. `bwrap` cannot: a rename fails only on
+a mount point (a writable root it binds, a path it rules), and nothing renames a folder
+whose parent another user keeps closed to this one (`/private/var/folders/xx` above a
+macOS `$TMPDIR`). So below Accès complet Kronn resolves each path a Codex launch must not
+write name by name, as the kernel does, following every link: a closed or registered
+project, one opened for reading, the own `.git`, the Git directories the work directory's
+`git` obeys (an enclosing repository's, a lane's own and common ones, in every mode), the
+work directory in `read-only` mode. The launch is refused where a name met inside a folder
+it writes is a link, which the agent could replace (a chain of links included), or a
+folder none of the above holds. Every writable root counts, the temp roots included, each
+as it resolves. A path right inside a writable root keeps its own rule: moving it is moving
+the ruled path itself, which both sandboxes refuse
+(`a_shell_never_moves_a_protected_path_out_of_its_rule`; tests
 `a_protected_path_two_folders_inside_a_writable_root_refuses_the_launch` and
-`a_protected_path_right_inside_a_writable_root_still_launches`). The refusal is in the
-interface's language and says what to do: "refused: « `<path>` » lies inside « `<root>` »,
-which this launch may write, where a rename would carry it away from its rule. Move
-« `<path>` » out of « `<root>` », or raise this launch to Full access"; a project the launch
-was not given is never named ("a project registered in Kronn that this launch was not given
-lies inside « `<root>` »…"). It settles the turn at once: never deferred, nor retried
-through `npx`, which would meet it again
-(`a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx`). The consequence: a repository, a lane or a project opened
-under `$TMPDIR` (on macOS, inside `/private/var/folders`) or two folders down in `/tmp`
-no longer starts Codex below Accès complet, and a project merely registered there refuses
-every confined Codex launch of the instance until it is moved or removed from Kronn; a demo
-or a recette made there needs a folder outside the temp roots, right inside `/tmp`, or Accès
-complet. A registered project nested
-in the work directory or in an opened project is walked with it, never closed: a monorepo
-is unaffected.
+`a_protected_path_right_inside_a_writable_root_still_launches`). A Git directory in a
+writable root with no rule over it (a lane's, outside a room) is refused wherever it lies.
+The paths Kronn keeps from every agent (its data directory, the other agents' credential
+stores) count the same way under `bwrap`, where a rename above one moves it out of its
+tmpfs and the next launch reads it; Seatbelt's ancestor rules hold their folders, so there
+only a link counts
+(`a_hidden_path_a_rename_could_move_refuses_where_no_rule_holds_its_folders`,
+`a_shell_never_moves_hidden_data_out_of_its_rule`). The refusal is in the interface's
+language, names the deepest writable root and says what to do: "refused: « `<path>` » lies
+inside « `<root>` », which this launch may write, where a rename would carry it away from
+its rule. Move « `<path>` » out of « `<root>` », or raise this launch to Full access"
+(`the_refusal_names_the_deepest_writable_root`); a project the launch was not given is
+never named ("a project registered in Kronn that this launch was not given lies inside
+« `<root>` »…"), and a kept path is named as Kronn's, never as a project. It settles the
+turn at once, on the direct route and on Codex's ACP route alike (its adapter spawns at the
+first prompt, so the refusal is checked before the session starts): never deferred, nor
+retried through `npx`, which would meet it again
+(`a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx`,
+`a_sandbox_refusal_met_by_an_adapter_is_shown_in_its_own_words`). The cost: a repository,
+a lane or a project opened two or more folders inside a temp root (under `/tmp/a/`, or in a
+folder of its own under `$TMPDIR`) no longer starts Codex below Accès complet; one right
+inside `/tmp` or right inside `$TMPDIR` still does
+(`a_repository_opened_right_inside_a_temp_root_still_launches`,
+`a_shell_never_moves_a_repository_opened_right_inside_a_temp_root`,
+`a_folder_of_another_user_closed_to_this_one_is_never_renamed`). A project merely
+registered two or more folders inside a temp root refuses every confined Codex launch of
+the instance until it is moved or removed from Kronn, and so does, on Linux, a data
+directory there. A demo or a recette made there needs a folder right inside a temp root,
+one outside them, or Accès complet. A registered project nested in the work directory or in
+an opened project is walked with it, never closed: a monorepo is unaffected.
 
 `bwrap` binds every folder once, shallow first, since a bind replaces what was mounted below
 it: where two rules meet, the deepest decides and read-only wins a tie, so a project read
