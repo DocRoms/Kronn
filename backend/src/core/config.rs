@@ -402,9 +402,17 @@ pub fn saved_ui_language() -> String {
         }
         return "en".into();
     }
-    config_path()
+    config_path().map_or_else(
+        |_| crate::models::setup::default_ui_language(),
+        |path| saved_ui_language_at(&path),
+    )
+}
+
+/// [`saved_ui_language`] from the config file at `path`; the interface's
+/// default when the file or its key is missing.
+pub fn saved_ui_language_at(path: &std::path::Path) -> String {
+    std::fs::read_to_string(path)
         .ok()
-        .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|content| saved_ui_language_in(&content))
         .unwrap_or_else(crate::models::setup::default_ui_language)
 }
@@ -1784,6 +1792,28 @@ full_access = true
             "[agents.open_code]\nfull_access = \"yes\"\n",
             &AgentType::OpenCode
         ));
+    }
+    #[test]
+    fn the_saved_ui_language_is_read_from_the_file_with_the_default_as_fallback() {
+        let default = crate::models::setup::default_ui_language();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert_eq!(saved_ui_language_at(&path), default);
+        std::fs::write(&path, "ui_language = \"fr\"\n[server]\nport = 3140\n").unwrap();
+        assert_eq!(saved_ui_language_at(&path), "fr");
+        std::fs::write(&path, "[server]\nport = 3140\n").unwrap();
+        assert_eq!(saved_ui_language_at(&path), default);
+        assert_eq!(saved_ui_language_in("ui_language = 3\n"), None);
+        assert_eq!(saved_ui_language_in("not toml ["), None);
+    }
+    #[test]
+    fn a_test_reads_english_unless_it_states_a_language() {
+        assert_eq!(saved_ui_language(), "en");
+        {
+            let _french = test_ui_language::set("fr");
+            assert_eq!(saved_ui_language(), "fr");
+        }
+        assert_eq!(saved_ui_language(), "en");
     }
     #[test]
     fn the_saved_prompt_ceiling_is_read_without_guessing() {
