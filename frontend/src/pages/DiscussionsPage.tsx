@@ -92,6 +92,7 @@ import { triggerDownload } from '../lib/downloadBlob';
 import { buildBatchTriageRows, buildContinuationDraft, type BatchTriageRow } from '../lib/batchTriage';
 import { useT } from '../lib/I18nContext';
 import { useSustainedFlag } from '../hooks/useSustainedFlag';
+import { useKeepBottomOnGrowth } from '../hooks/useKeepBottomOnGrowth';
 import type { AgentIdentityModel } from '../components/ui/agentIdentityKinds';
 import { discussionAgentModel } from '../lib/agentModelResolution';
 import { AGENT_LABELS, isAgentRestricted as isAgentRestrictedUtil, getProjectGroup, isUsable, isRoomAgentDisabled, isBriefingDisc, isBootstrapDisc, isValidationDisc, isHiddenPath } from '../lib/constants';
@@ -163,6 +164,8 @@ type InterruptedStreamState = {
 const MEDIA_JOBS_RELIST_DEBOUNCE_MS = 250;
 // How long a WebSocket reconnect lasts before the banner says so (#220).
 const REALTIME_BANNER_DELAY_MS = 3000;
+// How far above its bottom the thread still counts as « at the bottom ».
+const THREAD_AT_BOTTOM_PX = 80;
 
 function newClientMessageId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -2067,18 +2070,21 @@ export function DiscussionsPage({
   const stickToBottomRef = useRef(stickToBottom);
   useEffect(() => { stickToBottomRef.current = stickToBottom; }, [stickToBottom]);
   // Update stickToBottom whenever the user scrolls inside the messages
-  // container. Threshold = 80px from bottom counts as "still at bottom".
+  // container. Threshold = THREAD_AT_BOTTOM_PX from bottom counts as "still at bottom".
   const handleMessagesScroll = useCallback(() => {
     const el = messagesContainerRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = distanceFromBottom < 80;
+    const atBottom = distanceFromBottom < THREAD_AT_BOTTOM_PX;
     setStickToBottom(atBottom);
     if (atBottom) setHasNewWhileScrolledUp(false);
     // Show the "jump to top" arrow once the user has scrolled past the
     // first viewport. 80 px hysteresis at the top to avoid flicker.
     setScrolledFromTop(el.scrollTop > 80);
   }, []);
+  // KT-2504 — the last message growing (details unfolded, an image loaded)
+  // keeps a thread that sat at the bottom at its exact bottom.
+  useKeepBottomOnGrowth(messagesContainerRef, loadedActiveDiscussionId, THREAD_AT_BOTTOM_PX);
   // Jump to the real last message in ONE click. A single `scrollIntoView`
   // aims at the height measured when it fires; on a long discussion the list
   // is still growing under it (lazy markdown, mermaid, media, plan blocks), so
