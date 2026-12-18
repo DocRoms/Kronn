@@ -2248,21 +2248,33 @@ fn parked_stall_notice(
 /// alone, and the settlement it reports still commits. An error that ended the
 /// whole transaction (a full disk) fails the escalation instead, retried at the
 /// next pass: a later notice would otherwise commit alone, on a state never written.
+/// So does a notice whose rollback fails with the transaction still open: the
+/// escalation's COMMIT would keep what it wrote.
 fn post_watchdog_notice(
     conn: &rusqlite::Connection,
     job_id: &str,
     post: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    let posted = conn
-        .execute_batch("SAVEPOINT watchdog_notice")
-        .map_err(anyhow::Error::from)
-        .and_then(|()| match post(conn) {
-            Ok(()) => Ok(conn.execute_batch("RELEASE watchdog_notice")?),
+    let posted: anyhow::Result<()> = match conn.execute_batch("SAVEPOINT watchdog_notice") {
+        Err(error) => Err(error.into()),
+        Ok(()) => match post(conn) {
+            Ok(()) => conn
+                .execute_batch("RELEASE watchdog_notice")
+                .map_err(anyhow::Error::from),
             Err(error) => {
-                let _ = conn.execute_batch("ROLLBACK TO watchdog_notice; RELEASE watchdog_notice");
-                Err(error)
+                let rollback =
+                    conn.execute_batch("ROLLBACK TO watchdog_notice; RELEASE watchdog_notice");
+                match rollback {
+                    Err(rollback) if !conn.is_autocommit() => {
+                        return Err(anyhow::Error::from(rollback).context(format!(
+                            "a stall notice could not be rolled back: {error:#}"
+                        )));
+                    }
+                    _ => Err(error),
+                }
             }
-        });
+        },
+    };
     match posted {
         Ok(()) => Ok(()),
         Err(error) if conn.is_autocommit() => {
@@ -26046,6 +26058,38 @@ pub mod tests {
                 );
             }
         }
+    }
+
+    // KT-2118 — a notice whose rollback fails while the escalation's
+    // transaction is still open fails the escalation: the outer COMMIT would
+    // otherwise keep the half-written notice.
+    #[test]
+    fn a_notice_that_cannot_be_rolled_back_fails_the_escalation() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE notices (body TEXT); BEGIN")
+            .unwrap();
+        // A notice that fails is rolled back alone; the escalation goes on.
+        post_watchdog_notice(&conn, "j-1", |conn| {
+            conn.execute("INSERT INTO notices VALUES ('rolled back')", [])?;
+            anyhow::bail!("injected notice failure")
+        })
+        .unwrap();
+        // Its savepoint gone, the half-written notice cannot be rolled back.
+        let failed = post_watchdog_notice(&conn, "j-1", |conn| {
+            conn.execute("INSERT INTO notices VALUES ('half')", [])?;
+            conn.execute_batch("RELEASE watchdog_notice")?;
+            anyhow::bail!("injected notice failure")
+        });
+        assert!(failed.is_err(), "the escalation must not commit it");
+        assert!(!conn.is_autocommit());
+        let rolled_back: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM notices WHERE body = 'rolled back'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rolled_back, 0);
     }
 
     // KT-2280 — the delivery identity check logs the mirror's error: it never
