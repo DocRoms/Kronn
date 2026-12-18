@@ -2136,7 +2136,7 @@ fn settle_watchdog_escalation(
         );
         crate::db::discussions::insert_message(conn, room, &notice)?;
         Ok(())
-    });
+    })?;
     let Some(parked) = parked else {
         return Ok(batch_run);
     };
@@ -2150,11 +2150,39 @@ fn settle_watchdog_escalation(
         )?;
         let (execution, task) = (&parked.execution_id, &parked.task_id);
         let lang = RoomLang::from_code(&parent.language);
-        let parked_line = match (lang, survivors.is_some()) {
-            (RoomLang::Fr, false) => format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`. Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."),
-            (RoomLang::Fr, true) => format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`. Arrêtez d'abord les processus ci-dessus : tant qu'ils vivent, Kronn retient toute relance. Puis reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."),
-            (RoomLang::En, false) => format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`. Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`)."),
-            (RoomLang::En, true) => format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`. Stop the processes above first: while they live, Kronn holds any relaunch. Then resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`)."),
+        let stop_first = survivors.is_some();
+        // KT-2115 item 29 — the same bound as `compact_next_action`.
+        let ends = parked.undelivered_in_a_row;
+        let no_more_resume = ends >= 2;
+        let parked_line = match lang {
+            RoomLang::Fr => {
+                let stop = if stop_first {
+                    " Arrêtez d'abord les processus ci-dessus : tant qu'ils vivent, Kronn retient toute relance."
+                } else {
+                    ""
+                };
+                let next = if no_more_resume {
+                    format!(" Ce worker a fini {ends} fois de suite sans livrer depuis sa dernière livraison ou réaffectation : ne la reprenez plus. Réaffectez-la (`task_exec_reassign`, dont le champ `reason` dit au nouveau worker ce qui a bloqué) ou annulez-la (`task_exec_cancel`).")
+                } else {
+                    " Reprenez-la (`task_exec_resume`) ou réaffectez-la (`task_exec_reassign`)."
+                        .to_string()
+                };
+                format!("L'exécution `{execution}` de la tâche `{task}` est maintenant `Interrupted` au lieu de rester faussement `Working`.{stop}{next}")
+            }
+            RoomLang::En => {
+                let stop = if stop_first {
+                    " Stop the processes above first: while they live, Kronn holds any relaunch."
+                } else {
+                    ""
+                };
+                let next = if no_more_resume {
+                    format!(" This worker ended {ends} times in a row without delivering since its last delivery or reassignment: do not resume it again. Reassign it (`task_exec_reassign`, whose `reason` tells the new worker what blocked it) or cancel it (`task_exec_cancel`).")
+                } else {
+                    " Resume it (`task_exec_resume`) or reassign it (`task_exec_reassign`)."
+                        .to_string()
+                };
+                format!("Execution `{execution}` of task `{task}` is now `Interrupted` instead of staying falsely `Working`.{stop}{next}")
+            }
         };
         let message = orchestrator_message(
             format!("orch-worker-stalled:{execution}:{job_id}"),
@@ -2169,17 +2197,19 @@ fn settle_watchdog_escalation(
             None,
         )?;
         Ok(())
-    });
+    })?;
     Ok(batch_run)
 }
 
 /// KT-2118 — a notice is best effort: one that cannot be posted is rolled back
-/// alone, never the settlement it reports (that would be retried at every pass).
+/// alone, and the settlement it reports still commits. An error that ended the
+/// whole transaction (a full disk) fails the escalation instead, retried at the
+/// next pass: a later notice would otherwise commit alone, on a state never written.
 fn post_watchdog_notice(
     conn: &rusqlite::Connection,
     job_id: &str,
     post: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<()>,
-) {
+) -> anyhow::Result<()> {
     let posted = conn
         .execute_batch("SAVEPOINT watchdog_notice")
         .map_err(anyhow::Error::from)
@@ -2190,8 +2220,15 @@ fn post_watchdog_notice(
                 Err(error)
             }
         });
-    if let Err(error) = posted {
-        tracing::warn!(dispatch_job_id = %job_id, "watchdog stall notice not posted: {error:#}");
+    match posted {
+        Ok(()) => Ok(()),
+        Err(error) if conn.is_autocommit() => {
+            Err(error.context("a stall notice ended the escalation's transaction"))
+        }
+        Err(error) => {
+            tracing::warn!(dispatch_job_id = %job_id, "watchdog stall notice not posted: {error:#}");
+            Ok(())
+        }
     }
 }
 

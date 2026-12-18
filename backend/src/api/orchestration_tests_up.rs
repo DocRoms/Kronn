@@ -40998,50 +40998,99 @@ async fn a_batch_child_the_watchdog_escalates_is_settled_like_a_failed_one() {
     );
 }
 
-/// KT-2118 — an escalation whose notices cannot be posted is still settled:
-/// a notice is never the reason the watchdog retries forever.
-#[tokio::test]
-async fn an_escalation_whose_notices_cannot_be_posted_is_still_settled() {
-    let repo = init_repo();
-    let db = Arc::new(Database::open_in_memory().unwrap());
-    let (_task, _parent, child, exec_id) = attached_cli_worker(&db, repo.path()).await;
-    let dispatch = ghost_dispatch("mute");
+/// KT-2118 — a CLI worker whose dispatch the watchdog requeued once, and which
+/// ran and died again: (execution, dispatch).
+async fn stalled_after_its_requeue(db: &Database, repo: &Path, label: &str) -> (String, String) {
+    let (_task, _parent, child, exec_id) = attached_cli_worker(db, repo).await;
+    let dispatch = ghost_dispatch(label);
     ghost_launch(
-        &db,
+        db,
         &dispatch,
         &exec_id,
         crate::core::dispatch_reaper::instance_id(),
         None,
     )
     .await;
-    {
-        let (dispatch, exec) = (dispatch.clone(), exec_id.clone());
-        db.with_conn(move |conn| {
-            conn.execute(
-                "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
-                 VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9000)",
-                rusqlite::params![format!("m-{dispatch}"), child],
-            )?;
-            conn.execute(
-                "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
-                     trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
-                     watchdog_redispatches, available_at, agent_started_at, created_at, \
-                     updated_at) \
-                 VALUES (?1, ?2, ?3, 9000, ?1, '[]', 'Running', 1, '2026-11-26T00:00:00Z', \
-                     '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
-                rusqlite::params![dispatch, child, format!("m-{dispatch}")],
-            )?;
-            crate::db::orchestration::attach_execution_dispatch(conn, &exec, &dispatch)?;
-            conn.execute_batch(
-                "CREATE TRIGGER mute_notices BEFORE INSERT ON messages \
-                 WHEN NEW.id LIKE 'agent-dispatch-watchdog:%' OR NEW.id LIKE 'orch-worker-stalled:%' \
-                 BEGIN SELECT RAISE(ABORT, 'injected'); END",
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    }
+    let (job, exec) = (dispatch.clone(), exec_id.clone());
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT INTO messages (id, discussion_id, role, content, timestamp, sort_order) \
+             VALUES (?1, ?2, 'User', 'go', '2026-11-26T00:00:00Z', 9000)",
+            rusqlite::params![format!("m-{job}"), child],
+        )?;
+        conn.execute(
+            "INSERT INTO agent_dispatch_jobs (id, discussion_id, trigger_message_id, \
+                 trigger_sort_order, dedupe_key, chain_prompt_ids_json, status, \
+                 watchdog_redispatches, available_at, agent_started_at, created_at, \
+                 updated_at) \
+             VALUES (?1, ?2, ?3, 9000, ?1, '[]', 'Running', 1, '2026-11-26T00:00:00Z', \
+                 '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')",
+            rusqlite::params![job, child, format!("m-{job}")],
+        )?;
+        crate::db::orchestration::attach_execution_dispatch(conn, &exec, &job)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    (exec_id, dispatch)
+}
+
+/// KT-2118 — the stall notices posted: (in the worker's room, to the principal).
+async fn stall_notices(db: &Database) -> (i64, i64) {
+    db.with_conn(|conn| {
+        let count = |pattern: &str| -> rusqlite::Result<i64> {
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE id LIKE ?1",
+                [pattern],
+                |row| row.get(0),
+            )
+        };
+        Ok((
+            count("agent-dispatch-watchdog:%")?,
+            count("orch-worker-stalled:%")?,
+        ))
+    })
+    .await
+    .unwrap()
+}
+
+/// KT-2118 — the principal's stall notice, and the next action of its execution.
+async fn stall_notice_and_next_action(db: &Database, exec_id: &str) -> (String, CompactNextAction) {
+    let exec_id = exec_id.to_string();
+    db.with_conn(move |conn| {
+        let notice: String = conn.query_row(
+            "SELECT content FROM messages WHERE id LIKE 'orch-worker-stalled:%'",
+            [],
+            |row| row.get(0),
+        )?;
+        let next = compact_next_action(&execution_detail(conn, &exec_id)?);
+        Ok((notice, next.expect("a next action")))
+    })
+    .await
+    .unwrap()
+}
+
+fn says_stop_first(notice: &str) -> bool {
+    notice.contains("Arrêtez d'abord les processus ci-dessus")
+        || notice.contains("Stop the processes above first")
+}
+
+/// KT-2118 — an escalation whose notices cannot be posted is still settled:
+/// a notice is never the reason the watchdog retries forever.
+#[tokio::test]
+async fn an_escalation_whose_notices_cannot_be_posted_is_still_settled() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (exec_id, dispatch) = stalled_after_its_requeue(&db, repo.path(), "mute").await;
+    db.with_conn(|conn| {
+        Ok(conn.execute_batch(
+            "CREATE TRIGGER mute_notices BEFORE INSERT ON messages \
+             WHEN NEW.id LIKE 'agent-dispatch-watchdog:%' OR NEW.id LIKE 'orch-worker-stalled:%' \
+             BEGIN SELECT RAISE(ABORT, 'injected'); END",
+        )?)
+    })
+    .await
+    .unwrap();
     let state = AppState::new_defaults(
         Arc::new(RwLock::new(crate::core::config::default_config())),
         db.clone(),
@@ -41050,30 +41099,152 @@ async fn an_escalation_whose_notices_cannot_be_posted_is_still_settled() {
     let mut passes = std::collections::HashMap::new();
     requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
 
-    let escalated = dispatch_of(&db, dispatch.clone()).await;
-    let notices: i64 = db
-        .with_conn(|conn| {
-            Ok(conn.query_row(
-                "SELECT COUNT(*) FROM messages \
-                 WHERE id LIKE 'agent-dispatch-watchdog:%' OR id LIKE 'orch-worker-stalled:%'",
-                [],
-                |row| row.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
     assert_eq!(
         (
-            escalated.status,
+            dispatch_of(&db, dispatch.clone()).await.status,
             exec_of(&db, &exec_id).await.status,
-            notices
+            stall_notices(&db).await
         ),
         (
             crate::db::agent_dispatch::DispatchStatus::Failed,
             TaskExecutionStatus::Interrupted,
-            0
+            (0, 0)
         )
     );
+}
+
+/// KT-2118 — a notice error that ends the whole transaction (a full disk) fails
+/// the escalation: no notice is committed alone, and the next pass settles it
+/// all. With no process left, nothing tells to stop processes.
+#[tokio::test]
+async fn a_notice_error_that_ends_the_transaction_posts_nothing_alone() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (exec_id, dispatch) = stalled_after_its_requeue(&db, repo.path(), "full").await;
+    db.with_conn(|conn| {
+        Ok(conn.execute_batch(
+            "CREATE TRIGGER end_transaction BEFORE INSERT ON messages \
+             WHEN NEW.id LIKE 'agent-dispatch-watchdog:%' \
+             BEGIN SELECT RAISE(ROLLBACK, 'injected'); END",
+        )?)
+    })
+    .await
+    .unwrap();
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(crate::core::config::default_config())),
+        db.clone(),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let mut passes = std::collections::HashMap::new();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+    assert_eq!(
+        (
+            dispatch_of(&db, dispatch.clone()).await.status,
+            exec_of(&db, &exec_id).await.status,
+            stall_notices(&db).await
+        ),
+        (
+            crate::db::agent_dispatch::DispatchStatus::Running,
+            TaskExecutionStatus::Working,
+            (0, 0)
+        )
+    );
+
+    db.with_conn(|conn| Ok(conn.execute_batch("DROP TRIGGER end_transaction")?))
+        .await
+        .unwrap();
+    requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing).await;
+    let reason = ghost_events(&db, &exec_id, "transition")
+        .await
+        .into_iter()
+        .find(|changes| changes["dispatch_job_id"] == dispatch.as_str())
+        .map(|changes| changes["reason"].clone());
+    let (notice, next) = stall_notice_and_next_action(&db, &exec_id).await;
+    assert_eq!(
+        (
+            dispatch_of(&db, dispatch.clone()).await.status,
+            exec_of(&db, &exec_id).await.status,
+            stall_notices(&db).await,
+            reason,
+            next.reason.contains("stop them first"),
+            says_stop_first(&notice),
+        ),
+        (
+            crate::db::agent_dispatch::DispatchStatus::Failed,
+            TaskExecutionStatus::Interrupted,
+            (1, 1),
+            Some(serde_json::json!(
+                crate::db::orchestration::WORKER_STALLED_REASON
+            )),
+            false,
+            false,
+        ),
+        "{notice}"
+    );
+}
+
+/// KT-2118 — after two undelivered ends in a row, the principal's stall notice
+/// says to reassign, as the next action does, processes left or not.
+#[tokio::test]
+async fn a_stall_after_two_undelivered_ends_tells_the_principal_to_reassign() {
+    for processes_left in [false, true] {
+        let repo = init_repo();
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let (exec_id, dispatch) = stalled_after_its_requeue(&db, repo.path(), "ends").await;
+        let exec = exec_id.clone();
+        db.with_conn(move |conn| {
+            for end in 1..=2 {
+                conn.execute(
+                    "INSERT INTO task_execution_events (id, task_execution_id, action, \
+                         from_status, to_status, actor_kind, changes_json, created_at) \
+                     VALUES (?1, ?2, 'transition', 'Working', 'Interrupted', 'system', ?3, \
+                         '2026-11-26T00:00:00Z')",
+                    rusqlite::params![
+                        format!("ev-end-{end}-{exec}"),
+                        exec,
+                        serde_json::json!({
+                            "reason": "worker_failed_without_delivery",
+                            "dispatch_job_id": format!("d-end-{end}"),
+                        })
+                        .to_string()
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let state = AppState::new_defaults(
+            Arc::new(RwLock::new(crate::core::config::default_config())),
+            db.clone(),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let mut passes = std::collections::HashMap::new();
+        if processes_left {
+            passes.insert(dispatch.clone(), WATCHDOG_STOP_PASSES - 1);
+            requeue_dead_dispatches_with(
+                &state,
+                &mut passes,
+                ghost_agent_gone,
+                ghost_reap_a_survivor,
+            )
+            .await;
+        } else {
+            requeue_dead_dispatches_with(&state, &mut passes, ghost_agent_gone, ghost_reap_nothing)
+                .await;
+        }
+        let (notice, next) = stall_notice_and_next_action(&db, &exec_id).await;
+        assert_eq!(
+            (
+                next.tool,
+                notice.contains("`task_exec_reassign`"),
+                notice.contains("`task_exec_resume`"),
+                says_stop_first(&notice),
+            ),
+            (Some("task_exec_reassign"), true, false, processes_left),
+            "{notice}"
+        );
+    }
 }
 
 /// KT-2021 — the agent a previous backend left for a dispatch is killed by the
