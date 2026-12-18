@@ -38,7 +38,7 @@ test.describe('Workflow wizard — preset cards', () => {
     // `page.getByText` (the title sits in a `<span>`, not a button).
     await expect(page.getByText(/Pipeline de PR avec validation humaine|PR pipeline with human Gate/i)).toBeVisible();
     await expect(page.getByText(/Déploiement avec rollback|Deployment with rollback/i)).toBeVisible();
-    await expect(page.getByText(/Feature \/ Epic Planner/i)).toBeVisible();
+    await expect(page.getByText(/Planificateur de feature \/ epic|Feature \/ Epic Planner/i)).toBeVisible();
   });
 
   test('Ticket Autopilot preset is the latest add (0.7+)', async ({ page }) => {
