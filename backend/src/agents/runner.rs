@@ -4721,7 +4721,7 @@ pub async fn start_agent_classified(
         let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
             .map_err(StartFailure::unavailable)?;
         let checkouts = config.room_checkouts.to_vec();
-        let registered = registered_for_launch(config.access).map_err(StartFailure::unavailable)?;
+        let registered = registered_for_launch(config.access).map_err(StartFailure::refused)?;
         Some(
             tokio::task::spawn_blocking(move || {
                 super::read_only_repos::codex_room_launch_hiding(&work_dir, &checkouts, &registered)
@@ -4771,7 +4771,7 @@ pub async fn start_agent_classified(
             .map_err(StartFailure::unavailable)?;
         let agent_type = config.agent_type.clone();
         let checkouts = config.room_checkouts.to_vec();
-        let registered = registered_for_launch(config.access).map_err(StartFailure::unavailable)?;
+        let registered = registered_for_launch(config.access).map_err(StartFailure::refused)?;
         Some(
             tokio::task::spawn_blocking(move || {
                 super::read_only_repos::ReadOnlyRepos::resolve_room_confined_hiding(
@@ -5511,8 +5511,7 @@ pub async fn start_agent_classified(
                 // KT-2273 — the rules are built first: a path no rule spells
                 // refuses the worker before any process starts.
                 let args =
-                    adapter_task_worker_args(config.agent_type, &work_dir, config.project_path)
-                        .map_err(StartFailure::unavailable)?;
+                    adapter_task_worker_args(config.agent_type, &work_dir, config.project_path)?;
                 if *config.agent_type == AgentType::ClaudeCode {
                     probe_claude_task_worker_auth(
                         "claude",
@@ -5528,7 +5527,7 @@ pub async fn start_agent_classified(
                     .as_ref()
                     .map(|policy| adapter_launch_args(config.agent_type, &work_dir, policy))
                     .transpose()
-                    .map_err(StartFailure::unavailable)?
+                    .map_err(StartFailure::refused)?
             };
             let launch = AdapterLaunchOptions {
                 worker_context: config.task_worker_context.cloned(),
@@ -5587,12 +5586,13 @@ pub async fn start_agent_classified(
             // conversation starts with the task, not with a room's history.
             (!task_worker).then_some(config.cli_resume_id).flatten(),
         )
-        .map_err(StartFailure::unavailable)?;
+        // KT-2273 — settled by the launch's paths, as the adapter's are.
+        .map_err(StartFailure::refused)?;
 
     if let Some(policy) = &launch_policy {
         policy
             .apply(config.agent_type, &work_dir, &mut args)
-            .map_err(StartFailure::unavailable)?;
+            .map_err(StartFailure::refused)?;
     }
     if *config.agent_type == AgentType::ClaudeCode {
         hold_claude_setting_sources(
@@ -6056,14 +6056,17 @@ pub struct AdapterLaunchOptions {
 
 /// Reuse the authoritative direct worker policy, including its isolated MCP
 /// registry. Only remove its empty prompt: the adapter writes the real prompt
-/// to stdin and adds its own streaming/session protocol flags.
+/// to stdin and adds its own streaming/session protocol flags. KT-2273 — rules
+/// no path spells are a refusal; the bridge and the MCP file may be back later.
 fn adapter_task_worker_args(
     agent: &AgentType,
     work_dir: &Path,
     project_path: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, StartFailure> {
     if *agent == AgentType::Codex && codex_task_worker_mcp_override().is_none() {
-        return Err("Codex task worker delivery bridge is unavailable".into());
+        return Err(StartFailure::unavailable(
+            "Codex task worker delivery bridge is unavailable",
+        ));
     }
     let (_, _, mut args, _, _, _) = agent_command_with_task_worker_policy(
         agent,
@@ -6075,10 +6078,12 @@ fn adapter_task_worker_args(
         true,
         Some(work_dir),
         None,
-    )?;
+    )
+    .map_err(StartFailure::refused)?;
     if *agent == AgentType::ClaudeCode {
         let root = crate::core::scanner::resolve_host_path(project_path);
-        insert_claude_mcp_config(&mut args, claude_task_worker_mcp_config(&root)?, true);
+        let config = claude_task_worker_mcp_config(&root).map_err(StartFailure::unavailable)?;
+        insert_claude_mcp_config(&mut args, config, true);
     }
     args.pop();
     Ok(args)
@@ -14786,10 +14791,11 @@ async fn run_claude_task_worker_auth_probe(
         .await
 }
 
-/// Settled by the host's platform: a later try on it meets the same refusal.
+/// Not settled by the host: `npx` may resolve inside WSL, where the sandbox is,
+/// so the direct route still tries it.
 pub fn claude_task_worker_platform_check(windows: bool, via_wsl: bool) -> Result<(), StartFailure> {
     if windows && !via_wsl {
-        return Err(StartFailure::refused(
+        return Err(StartFailure::unavailable(
             "Claude task workers require a sandbox, which Claude does not support on native Windows. \
              Use a worker on a supported isolated runtime; ordinary Claude discussions remain available.",
         ));
@@ -16666,7 +16672,7 @@ pub fn try_spawn_granted(
 }
 
 /// What decides a launch's confinement, beside its command.
-pub(crate) struct ConfinedLaunch<'a> {
+pub struct ConfinedLaunch<'a> {
     pub binary: &'a str,
     pub npx_package: Option<&'a str>,
     pub args: &'a [String],
@@ -16754,9 +16760,11 @@ fn confined_invocation(
 /// The sandbox refusal a spawn of `binary` with `launch` would meet, checked
 /// before anything starts (an ACP adapter spawns at its first prompt). `None`
 /// when it would be confined, run as it is, or not found.
-pub(crate) fn spawn_refusal(launch: ConfinedLaunch<'_>, work_dir: &Path) -> Option<String> {
+pub fn spawn_refusal(mut launch: ConfinedLaunch<'_>, work_dir: &Path) -> Option<String> {
     let (cmd_name, cmd_args, via_wsl) =
         resolve_agent_invocation(launch.binary, launch.npx_package, launch.args).ok()?;
+    // As the spawn reads it: a package resolved to `npx` writes its cache.
+    launch.npx = launch.npx_package.is_some() && cmd_name != launch.binary;
     if via_wsl || agent_runs_in_wsl(&cmd_name, via_wsl) {
         return None;
     }

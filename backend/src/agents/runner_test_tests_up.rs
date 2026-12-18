@@ -11404,7 +11404,7 @@ async fn a_claude_task_worker_whose_lane_holds_an_unspellable_git_never_spawns()
         for adapter in ["0", "1"] {
             crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CLAUDE", adapter);
             let before = spawned();
-            let result = start_agent_with_config(AgentStartConfig {
+            let result = start_agent_classified(AgentStartConfig {
                 task_worker_context: Some(&worker),
                 work_dir: Some(worktree.to_str().unwrap()),
                 ..AgentStartConfig::new(
@@ -11418,10 +11418,18 @@ async fn a_claude_task_worker_whose_lane_holds_an_unspellable_git_never_spawns()
             .await;
             let error = result.err().expect("an unspellable lane path is refused");
             assert!(
-                error.contains(&crate::agents::read_only_repos::shown(
-                    &worktree.join(&name)
-                )),
+                error
+                    .message
+                    .contains(&crate::agents::read_only_repos::shown(
+                        &worktree.join(&name)
+                    )),
                 "{name:?}, adapter {adapter}: {error}"
+            );
+            // Settled by the lane's paths: never retried, never deferred.
+            assert_eq!(
+                error.kind,
+                StartFailureKind::Refused,
+                "{name:?}, adapter {adapter}"
             );
             assert_eq!(
                 spawned(),
@@ -13511,13 +13519,14 @@ fn claude_workers_report_unsupported_windows_sandbox_without_relaxing_policy() {
     assert!(crate::agents::runner::claude_task_worker_platform_check(false, false).is_ok());
 }
 
-// KT-2451 — settled by the host: a refusal at its source, which the direct route
-// never retries through npx and the turn never defers to meet it again.
+// KT-2451 — not settled by the host: npx may resolve inside WSL, where the
+// sandbox is, so the direct route still tries it.
 #[test]
-fn a_claude_worker_on_native_windows_is_a_refusal_never_retried() {
+fn a_claude_worker_on_native_windows_still_tries_npx_inside_wsl() {
     let failure = crate::agents::runner::claude_task_worker_platform_check(true, false)
         .expect_err("native Windows cannot satisfy the required sandbox");
-    assert_eq!(failure.kind, StartFailureKind::Refused, "{failure}");
+    assert_eq!(failure.kind, StartFailureKind::Unavailable, "{failure}");
+    assert!(crate::agents::runner::claude_task_worker_platform_check(true, true).is_ok());
 }
 
 // KT-2451 — an argument over the single-argument limit is settled by the launch's

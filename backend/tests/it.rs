@@ -129,6 +129,8 @@ mod kt2451_codex_temp_roots;
 mod kt2451_opencode_full_only;
 #[path = "kt2451_refusal_reach.rs"]
 mod kt2451_refusal_reach;
+#[path = "kt2451_typed_refusals.rs"]
+mod kt2451_typed_refusals;
 #[path = "kt2451_vault_guard_shells.rs"]
 mod kt2451_vault_guard_shells;
 #[path = "kt619_authority_review.rs"]
