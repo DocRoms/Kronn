@@ -28,4 +28,11 @@ describe('the Agent step fields at 400 px', () => {
     const picker = readFileSync(join(__dirname, '..', '..', 'components', 'AgentSwitchPicker.css'), 'utf8');
     expect(picker).toMatch(/\.kr-agent-switch\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%/);
   });
+
+  // The shadow editor's trigger cut « Personnalisé » to « Perso… » at 400 px.
+  it('keeps the custom chip whole in a narrow agent picker, the name cut instead', () => {
+    const picker = readFileSync(join(__dirname, '..', '..', 'components', 'AgentSwitchPicker.css'), 'utf8');
+    expect(picker).toMatch(/\n\.kr-agent-switch-custom \{[^}]*\bflex: none;/);
+    expect(picker).toMatch(/\n\.kr-agent-switch-name \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/);
+  });
 });

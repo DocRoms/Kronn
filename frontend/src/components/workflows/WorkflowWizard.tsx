@@ -1741,7 +1741,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 <span className="wf-wizard-progress-index" aria-hidden="true">
                   {!isEdit && i < wizardStep ? <Check size={12} /> : i + 1}
                 </span>
-                <span>{label}</span>
+                <span className="wf-wizard-progress-name">{label}</span>
               </button>
               {!isSimple && i === 2 && wizardStep === 2 && (
                 <div className="wf-wizard-step-outline" aria-label={t('wiz.steps')}>
@@ -4784,7 +4784,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         agreement, instead of a successive re-run loop. */}
                     {(!step.step_type || step.step_type.type === 'Agent') && (
                       <div className="mb-5">
-                        <label className="wf-label flex-row gap-2" style={{ alignItems: 'center' }}>
+                        <label className="wf-checkbox-label">
                           <input
                             type="checkbox"
                             checked={!!step.multi_agent_review}
@@ -4799,7 +4799,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                                 : null,
                             })}
                           />
-                          {t('wiz.multiReview.toggle')}
+                          <span>{t('wiz.multiReview.toggle')}</span>
                         </label>
                         {multiAgentReview && (
                           <div className="wf-subpanel mt-2" style={{ borderLeft: '2px solid var(--kr-accent-border)', paddingLeft: 'var(--kr-sp-3)' }}>

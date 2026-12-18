@@ -585,6 +585,19 @@ describe('WorkflowWizard — simple mode task (KT-2325)', () => {
     expect(css).toMatch(/\n\.wf-trigger-btn \{\s*flex: 1 1 7\.5rem;/);
   });
 
+  // At 400 px the five steps' words overflowed the row: « Réglages » was cut at its edge.
+  it('keeps only the current step\'s words on a phone upright, the others named for assistive technology (KT-2325)', () => {
+    const rule = rulesUnder('(max-width: 639px) and (orientation: portrait)');
+    const hidden = rule(".wf-wizard-progress-step:not([data-active='true']) .wf-wizard-progress-name");
+    expect(hidden.get('clip-path')).toBe('inset(50%)');
+    expect(hidden.get('position')).toBe('absolute');
+    expect(rule('.wf-wizard-progress-step').get('position')).toBe('relative');
+    renderWizard();
+    const steps = document.querySelectorAll('.wf-wizard-progress-step');
+    expect(steps.length).toBeGreaterThan(1);
+    expect(document.querySelectorAll('.wf-wizard-progress-step .wf-wizard-progress-name')).toHaveLength(steps.length);
+  });
+
   // KT-2328 — « ilimitado » read « ilimitadc » in a 90px field beside the spin buttons.
   it('sizes the security limits to their longest placeholder in every locale', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
@@ -1017,6 +1030,16 @@ describe('WorkflowWizard — step list handlers', () => {
     expect(updateMock.mock.calls[0][1].steps[0].multi_agent_review).toMatchObject({
       reviewer_agent: 'Codex', reviewer_tier: 'reasoning', debate_prompt: 'Review the result.', max_rounds: 3,
     });
+  });
+
+  // KT-2325 — `.wf-label` set the row to `display: block`: the box sat flush against the emoji.
+  it('spaces the multi-agent review box from its label like the wizard\'s other checkboxes', () => {
+    toStepsPage([mkStep(), mkStep({ name: 'beta' })]);
+    fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
+    const label = screen.getByText('wiz.multiReview.toggle').closest('label')!;
+    expect(label).toHaveClass('wf-checkbox-label');
+    expect(label).not.toHaveClass('wf-label');
+    expect(label.querySelector('input[type="checkbox"]')).not.toBeNull();
   });
 
   it('uses reasoning for a newly enabled review and preserves the other review settings', async () => {

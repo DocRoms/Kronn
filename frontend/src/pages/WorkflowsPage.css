@@ -1719,13 +1719,21 @@
   }
 
   .wf-wizard-nav-left .wf-wizard-nav-label,
-  .wf-wizard-nav-actions > .wf-next-btn:not(:last-child) .wf-wizard-nav-label {
+  .wf-wizard-nav-actions > .wf-next-btn:not(:last-child) .wf-wizard-nav-label,
+  .wf-wizard-progress-step:not([data-active='true']) .wf-wizard-progress-name {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+
+  /* KT-2325 — the step navigation fits the width the same way: only the
+     current step keeps its words, the others their number (named for
+     assistive technology all the same). */
+  .wf-wizard-progress-step {
+    position: relative;
   }
 }
 
