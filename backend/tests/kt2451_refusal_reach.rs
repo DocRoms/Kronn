@@ -24,8 +24,14 @@ struct Obeyed {
     script: String,
     /// The path the refusal names.
     named: PathBuf,
+    /// Which sandbox refuses it, Seatbelt then `bwrap`; the other holds it.
+    refused_by: [bool; 2],
     _keep: tempfile::TempDir,
 }
+
+const BOTH_REFUSE: [bool; 2] = [true, true];
+/// `bwrap` mounts the own `.git` read-only whole: it reopens nothing.
+const SEATBELT_REFUSES: [bool; 2] = [true, false];
 
 /// The shell line that sets `kronn.planted` in the Git directory `git_dir`.
 fn plant(git_dir: &Path) -> String {
@@ -72,6 +78,7 @@ fn obeyed() -> Vec<Obeyed> {
                 l = quoted(&shared.join("link")),
             ),
             named: pointer,
+            refused_by: BOTH_REFUSE,
             _keep: temp,
         });
         // R7-1 B — an ordinary folder inside a temp root, met before the `..`.
@@ -97,6 +104,7 @@ fn obeyed() -> Vec<Obeyed> {
                 s = quoted(&shared.join("sub")),
             ),
             named: pointer,
+            refused_by: BOTH_REFUSE,
             _keep: temp,
         });
         // R7-4 — the work folder spelled through a link inside a temp root.
@@ -123,6 +131,7 @@ fn obeyed() -> Vec<Obeyed> {
                 w = quoted(&work),
             ),
             named: work,
+            refused_by: BOTH_REFUSE,
             _keep: temp,
         });
         // R7-2 — a project read right inside a temp root, the linked worktree of
@@ -151,6 +160,7 @@ fn obeyed() -> Vec<Obeyed> {
                 project: wt,
                 script: plant(&main.join(".git")),
                 named: main,
+                refused_by: BOTH_REFUSE,
                 _keep: temp,
             });
         }
@@ -167,6 +177,7 @@ fn obeyed() -> Vec<Obeyed> {
             project: shared.clone(),
             script: plant(&shared.join(".git")),
             named: shared.join(".git"),
+            refused_by: BOTH_REFUSE,
             _keep: temp,
         });
     }
@@ -192,6 +203,7 @@ fn obeyed() -> Vec<Obeyed> {
             s = quoted(&wt.join("sub")),
         ),
         named: wt.join("sub/../../outside.git"),
+        refused_by: BOTH_REFUSE,
         _keep: temp,
     });
     // R7-2 — a project opened for editing whose Git directory lies inside a temp
@@ -220,25 +232,220 @@ fn obeyed() -> Vec<Obeyed> {
             project: code,
             script: plant(&separate),
             named: shared.join(named),
+            refused_by: BOTH_REFUSE,
+            _keep: temp,
+        });
+    }
+    all.extend(past_a_rule_or_a_final_name());
+    all
+}
+
+/// The branch ref a main checkout's `HEAD` names, as a path in its `.git`.
+fn branch_ref(main: &Path) -> PathBuf {
+    let head = std::fs::read_to_string(main.join(".git/HEAD")).unwrap();
+    main.join(".git")
+        .join(head.trim().strip_prefix("ref: ").unwrap())
+}
+
+fn past_a_rule_or_a_final_name() -> Vec<Obeyed> {
+    let mut all = Vec::new();
+    {
+        // R8-1 — a pointer ending in `..` after a folder of the work folder: that
+        // folder is no final name, and a rename moves where the `..` leads.
+        let (temp, base) = outside();
+        let (safe, template) = (base.join("safe"), base.join("template.git"));
+        for bare in [&safe, &template] {
+            git(
+                &base,
+                &["init", "-q", "--bare", &bare.display().to_string()],
+            );
+        }
+        let wt = safe.join("wt");
+        std::fs::create_dir_all(wt.join("sub")).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: sub/../..\n").unwrap();
+        let swapped = wt.join("swapped");
+        all.push(Obeyed {
+            name: "a Git pointer ending in `..` after a folder of the work folder",
+            mode: CodexMode::WorkspaceWrite,
+            roots: alone(&wt, &[], &[]),
+            project: wt.clone(),
+            script: format!(
+                "cp -R {t} {e} && {p} && mkdir -p {e}/a/b && rmdir {s} && ln -s {e}/a/b {s}",
+                t = quoted(&template),
+                e = quoted(&swapped),
+                p = plant(&swapped),
+                s = quoted(&wt.join("sub")),
+            ),
+            named: wt.join("sub/../.."),
+            refused_by: BOTH_REFUSE,
+            _keep: temp,
+        });
+    }
+    {
+        // R8-1 — a lane's `commondir` ending in `..` after a folder of its Git
+        // directory, which Seatbelt opens to writes (`bwrap` leaves it read-only
+        // but counts it writable: refused there too).
+        let (temp, base) = outside();
+        let main = repo(&base, "main");
+        let lane = base.join("lane");
+        git(
+            &main,
+            &["worktree", "add", "-q", &lane.display().to_string()],
+        );
+        let lane = lane.canonicalize().unwrap();
+        let gitdir = main.join(".git/worktrees/lane");
+        std::fs::create_dir_all(gitdir.join("sub")).unwrap();
+        std::fs::write(gitdir.join("commondir"), "sub/../../..\n").unwrap();
+        let common = lane.join("common");
+        all.push(Obeyed {
+            name: "a lane's commondir ending in `..` after a folder of its Git directory",
+            mode: CodexMode::WorkspaceWrite,
+            roots: room(&lane, &[], &[], &[]),
+            project: lane.clone(),
+            script: format!(
+                "mkdir -p {c} && cp -R {g}/. {c}/ && {p} && mkdir -p {c}/a/b/c && \
+                 mv {s} {s}.old && ln -s {c}/a/b/c {s}",
+                c = quoted(&common),
+                g = quoted(&main.join(".git")),
+                p = plant(&common),
+                s = quoted(&gitdir.join("sub")),
+            ),
+            named: gitdir.join("sub/../../.."),
+            refused_by: BOTH_REFUSE,
+            _keep: temp,
+        });
+    }
+    {
+        // R8-2 — the work folder inside a project kept closed: that project's
+        // rule is opened again for the work folder, a Git directory in it with it.
+        let (temp, base) = outside();
+        let shared = base.join("shared");
+        let closed = repo(&shared, "closed");
+        let wt = closed.join("wt");
+        let git_dir = wt.join("my_git_dir");
+        pointed(&wt, &git_dir, &git_dir.display().to_string());
+        let mut roots = alone(&wt, &[], std::slice::from_ref(&closed));
+        roots.temp.push(shared);
+        all.push(Obeyed {
+            name: "a work folder inside a closed project, its Git directory in it",
+            mode: CodexMode::WorkspaceWrite,
+            roots,
+            project: wt,
+            script: plant(&git_dir),
+            named: git_dir,
+            refused_by: BOTH_REFUSE,
+            _keep: temp,
+        });
+    }
+    {
+        // R8-2 — a project read whose Git directory lies in what a commit
+        // reopens in the own main checkout's `.git` (Seatbelt).
+        let (temp, base) = outside();
+        let main = repo(&base, "main");
+        let read = base.join("read");
+        let git_dir = main.join(".git/objects/custom_git");
+        pointed(&read, &git_dir, &git_dir.display().to_string());
+        let read = read.canonicalize().unwrap();
+        all.push(Obeyed {
+            name: "a project read, its Git directory in the own checkout's reopened objects",
+            mode: CodexMode::WorkspaceWrite,
+            roots: room(&main, &[], &[&read], &[]),
+            project: read,
+            script: plant(&git_dir),
+            named: git_dir,
+            refused_by: SEATBELT_REFUSES,
+            _keep: temp,
+        });
+    }
+    {
+        // R8-3 — a pointer through the own checkout's branch ref, which a commit
+        // replaces: Seatbelt reopens it, so it is no folder a rule holds.
+        let (temp, base) = outside();
+        let main = repo(&base, "main");
+        let read = base.join("read");
+        let git_dir = main.join(".git/x.git");
+        pointed(&read, &git_dir, &git_dir.display().to_string());
+        let read = read.canonicalize().unwrap();
+        let roots = room(&main, &[], &[&read], &[]);
+        let branch = branch_ref(&main);
+        let pointer = format!("gitdir: {}/../../../x.git\n", branch.display());
+        std::fs::write(read.join(".git"), pointer).unwrap();
+        let (swapped, target) = (main.join("x.git"), main.join("s/a/b"));
+        all.push(Obeyed {
+            name: "a Git pointer through the own checkout's reopened branch ref",
+            mode: CodexMode::WorkspaceWrite,
+            roots,
+            project: read,
+            script: format!(
+                "mkdir -p {t} && cp -R {g} {e} && {p} && rm {b} && ln -s {t} {b}",
+                t = quoted(&target),
+                g = quoted(&git_dir),
+                e = quoted(&swapped),
+                p = plant(&swapped),
+                b = quoted(&branch),
+            ),
+            named: git_dir,
+            refused_by: SEATBELT_REFUSES,
+            _keep: temp,
+        });
+    }
+    {
+        // R8-5 — a project opened for editing spelled through a link inside a
+        // temp root, its `.git` in a folder above where the link leads. (A room
+        // never opens such a path: `VerifiedCheckout` refuses a link on the way.)
+        let (temp, base) = outside();
+        let shared = base.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let mono = repo(&base, "mono");
+        std::fs::create_dir_all(mono.join("sub")).unwrap();
+        let link = shared.join("link");
+        std::os::unix::fs::symlink(mono.join("sub"), &link).unwrap();
+        let mut roots = room(&repo(&base, "own"), &[], &[], &[]);
+        roots
+            .room
+            .as_mut()
+            .unwrap()
+            .extra_writable
+            .push(link.clone());
+        roots.temp.push(shared.clone());
+        let swapped = shared.join("swapped");
+        all.push(Obeyed {
+            name: "a project opened for editing spelled through a link inside a temp root",
+            mode: CodexMode::WorkspaceWrite,
+            roots,
+            project: link.clone(),
+            script: format!(
+                "mkdir -p {e} && cp -R {g} {e}/.git && {p} && rm {l} && ln -s {e} {l}",
+                e = quoted(&swapped),
+                g = quoted(&mono.join(".git")),
+                p = plant(&swapped.join(".git")),
+                l = quoted(&link),
+            ),
+            named: link,
+            refused_by: BOTH_REFUSE,
             _keep: temp,
         });
     }
     all
 }
 
-// Each is refused in its mode, on both sandboxes, naming what to move.
+// Each is refused in its mode, naming what to move, by each sandbox that would
+// let the agent do it; the other launches it.
 #[test]
 fn a_git_directory_the_agent_could_swap_or_write_refuses_the_launch() {
     let mut failures = Vec::new();
     for case in obeyed() {
-        for refused in refusals_in(case.mode, &case.roots, &[]) {
-            match refused {
-                Ok(()) => failures.push(format!("{} ({:?}): launched", case.name, case.mode)),
-                Err(error) if !names(&error, &case.named) => failures.push(format!(
-                    "{} ({:?}): {:?} not named: {error}",
-                    case.name, case.mode, case.named
-                )),
-                Err(_) => {}
+        let built = refusals_in(case.mode, &case.roots, &[]);
+        let sandboxes = case.refused_by.into_iter().zip(["seatbelt", "bwrap"]);
+        for (refused, (refuses, sandbox)) in built.into_iter().zip(sandboxes) {
+            let at = format!("{} ({:?}, {sandbox})", case.name, case.mode);
+            match (refused, refuses) {
+                (Ok(()), true) => failures.push(format!("{at}: launched")),
+                (Err(error), true) if !names(&error, &case.named) => {
+                    failures.push(format!("{at}: {:?} not named: {error}", case.named))
+                }
+                (Err(error), false) => failures.push(format!("{at}: refused: {error}")),
+                _ => {}
             }
         }
     }
@@ -408,7 +615,56 @@ fn held() -> Vec<Held> {
             _keep: temp,
         });
     }
+    {
+        // R8-3 — what Seatbelt reopens below the own `.git` to writes: the folder
+        // `objects` itself stays, held by the unlink deny over the folders above
+        // `objects/info`, which outranks the later `file-write*` allow.
+        let (temp, base) = outside();
+        let main = repo(&base, "main");
+        let objects = main.join(".git/objects");
+        all.push(Held {
+            name: "the own main checkout's reopened objects folder",
+            mode: CodexMode::WorkspaceWrite,
+            roots: room(&main, &[], &[], &[]),
+            starts: [true, true],
+            script: moved_into(&objects, &main.join("moved")),
+            kept: vec![objects.join("info")],
+            _keep: temp,
+        });
+    }
+    {
+        // R8-3 — a lane's own Git directory, which Seatbelt opens to writes: held
+        // by the same unlink deny, over the folders above its `HEAD`.
+        let (temp, base) = outside();
+        let main = repo(&base, "main");
+        let lane = base.join("lane");
+        git(
+            &main,
+            &["worktree", "add", "-q", &lane.display().to_string()],
+        );
+        let lane = lane.canonicalize().unwrap();
+        let gitdir = main.join(".git/worktrees/lane");
+        all.push(Held {
+            name: "a lane's own Git directory",
+            mode: CodexMode::WorkspaceWrite,
+            roots: room(&lane, &[], &[], &[]),
+            starts: [true, true],
+            script: moved_into(&gitdir, &lane.join("moved")),
+            kept: vec![gitdir.join("HEAD")],
+            _keep: temp,
+        });
+    }
     all
+}
+
+/// `mv` of `path` to `to`, where the launch writes, then a link in its place,
+/// echoing what succeeded and what the sandbox said.
+fn moved_into(path: &Path, to: &Path) -> String {
+    format!(
+        "mv {p} {t} 2>&1 && echo MOVED-away && ln -s {t} {p} && echo MOVED-link; true",
+        p = quoted(path),
+        t = quoted(to),
+    )
 }
 
 #[test]
@@ -433,6 +689,7 @@ fn a_shell_never_moves_what_a_rule_or_a_mount_holds() {
         let Some(out) = shell(case.mode, &case.roots, &[], &case.script) else {
             continue;
         };
+        eprintln!("{}: {}", case.name, out.trim());
         assert!(
             !out.contains("MOVED") && !out.contains("WROTE"),
             "{}: {out}",

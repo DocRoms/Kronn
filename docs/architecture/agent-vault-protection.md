@@ -256,18 +256,22 @@ each name it closes (`.github` above its instruction files), kept from being ren
 cloned (Seatbelt); `bwrap` binds it read-only after the temp binds. A rule names a path, so
 renaming a writable folder above it carries the path away from its rule. Nothing renames a
 mount point (`bwrap` makes one of each writable root it binds, each path it rules or hides,
-and each folder it pins on the way to a closed name), a name inside a folder a rule closes
-(a lane's Git directory inside the main checkout's read-only `.git`), or a folder whose
+and each folder it pins on the way to a closed name), a name a rule closes (a lane's Git
+directory inside the main checkout's read-only `.git`), counted only from a rule at or below
+the deepest writable root holding it (one above is opened again for that root) and, on
+Seatbelt, which checks a rename on the name itself, never inside a path a commit reopens (a
+branch ref, `objects`), or a folder whose
 parent another user keeps closed to this one (`/private/var/folders/xx` above a macOS
 `$TMPDIR`). So below Accès complet Kronn resolves each path a Codex launch must not write
 name by name, as the kernel does, following every link: a closed or registered project, one
-opened for reading, the own `.git`, the work directory as given, the `.git` of each folder
+opened for reading, the own `.git`, each project it writes as given, the `.git` of each folder
 it writes (a temp root or `~/.codex` kept in Git included), and the Git directories `git`
 obeys in each project the launch opens (the work directory, a project opened for editing or
 for reading: an enclosing repository's, a separate or a lane's Git directory, its common
-one), each met as its `gitdir:` spells it, before any `..` in it. The launch is refused
+one), each met as its `gitdir:` spells it, before any `..` in it (a name a `..` then
+leaves is a folder on the way, not the path's own). The launch is refused
 where a name met inside a folder it writes is a link, which the agent could replace (a
-chain of links included), or a folder none of the above holds; for the work directory only
+chain of links included), or a folder none of the above holds; for a project it writes only
 a link counts. On Seatbelt that holds for every protected path but the kept ones below:
 Kronn does not lean on the ancestor rules there, so a closed or read project two folders
 down a writable root is refused on both sandboxes, while `bwrap` launches one whose every
@@ -281,7 +285,8 @@ moving the ruled path itself, which both sandboxes refuse
 `the_hosts_git_never_obeys_what_a_confined_agent_wrote`,
 `a_name_a_rule_or_a_mount_already_holds_never_refuses_the_launch` and
 `a_shell_never_moves_what_a_rule_or_a_mount_holds`). A Git directory in a writable root
-with no rule over it (a lane's, outside a room) is refused wherever it lies. The paths
+that no rule holds that way (a lane's outside a room, one inside a work directory nested in
+a closed project, one in the `objects` Seatbelt reopens) is refused wherever it lies. The paths
 Kronn keeps from every agent (its data directory, the other agents' credential stores)
 count the same way under `bwrap`, where a rename above one moves it out of its tmpfs and
 the next launch reads it; Seatbelt's ancestor rules hold their folders, so there only a

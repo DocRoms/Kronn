@@ -318,16 +318,17 @@ pub enum Nested<'a> {
 
 /// KT-2451 — refused below Full access: a protected path a rename or a replaced
 /// link could carry away from its rule. Each is resolved as the kernel does, and
-/// every name met inside a folder the launch may write must be a folder neither
-/// sandbox lets a rename move: one whose folder a rule closes, on Seatbelt each
-/// folder above a ruled path, on `bwrap` (`mounted`: its mount points) only a
-/// mount point, and one whose parent this user can neither write nor open to
-/// writes. A link met there could be replaced. Protected: a closed or read
-/// project, the work directory as given, the Git directories `git` obeys in each
-/// project the launch opens and the `.git` of each writable folder, and the paths
-/// Kronn hides (`kept`); Seatbelt's ancestor rules already hold their folders,
-/// not a link. A Git directory inside a writable root with no rule over it is
-/// refused too.
+/// every name met on the way inside a folder the launch may write must be one
+/// neither sandbox lets a rename move: one a rule holds (Seatbelt checks a rename
+/// on the name itself, so never one a commit reopens), a writable root (on
+/// Seatbelt held by the unlink deny over each folder above a ruled path), on
+/// `bwrap` (`mounted`) a mount point, and one whose parent this user can neither
+/// write nor open to writes. A link met there could be replaced. Protected: a
+/// closed or read project, each project the launch writes as given, the Git
+/// directories `git` obeys in each project the launch opens and the `.git` of
+/// each writable folder, and the paths Kronn hides (`kept`); Seatbelt's ancestor
+/// rules already hold their folders, not a link. A Git directory inside a
+/// writable root no rule holds is refused too.
 fn nested_protected_refusal(
     mode: CodexMode,
     roots: &LaunchRoots,
@@ -350,20 +351,29 @@ fn nested_protected_refusal(
         .into_iter()
         .filter(|path| path.exists())
         .collect();
-    let reopened = real_paths(reopened);
+    // `bwrap` mounts the own `.git` read-only whole: it reopens nothing.
+    let reopened = if seatbelt {
+        real_paths(reopened)
+    } else {
+        Vec::new()
+    };
     let mut pinned = bound_roots(mode, roots);
     pinned.extend(ruled.iter().cloned());
     pinned.extend(mounted.into_iter().flatten().cloned());
-    // A name whose folder a rule closes, that rule at or below the deepest
-    // writable root holding the name, and no commit path reopened there.
+    // A rule over `path` at or below `root`, the deepest writable root holding it
+    // (one above is opened again there), and no commit path reopened over `path`
+    // unless a rule inside that one closes it again.
+    let held = |path: &Path, root: &Path| {
+        ruled.iter().any(|rule| {
+            path.starts_with(rule)
+                && rule.starts_with(root)
+                && !reopened
+                    .iter()
+                    .any(|open| path.starts_with(open) && !rule.starts_with(open))
+        })
+    };
     let fixed = |name: &Path, root: &Path| {
-        let parent = name.parent().unwrap_or(name);
-        pinned.iter().any(|pin| pin == name)
-            || (ruled
-                .iter()
-                .any(|rule| parent.starts_with(rule) && rule.starts_with(root))
-                && !reopened.iter().any(|open| parent.starts_with(open)))
-            || parent_closed_to_this_user(name)
+        pinned.iter().any(|pin| pin == name) || held(name, root) || parent_closed_to_this_user(name)
     };
     // A room's lane: its Git paths outside its tree are the room's (sealed, reopened).
     let lane_git = match (&roots.room, mode) {
@@ -379,7 +389,7 @@ fn nested_protected_refusal(
             .iter()
             .filter(|root| real.starts_with(root))
             .max_by_key(|root| root.components().count())?;
-        (!ruled.iter().any(|rule| real.starts_with(rule))).then(|| root.clone())
+        (!held(&real, root)).then(|| root.clone())
     };
     // (as met, as shown, given, whether a folder met counts, a Git directory)
     let mut protected: Vec<(PathBuf, PathBuf, Option<bool>, bool, bool)> = Vec::new();
@@ -406,20 +416,28 @@ fn nested_protected_refusal(
     }
     closed.into_iter().for_each(|path| guard(path, Some(false)));
     kept.iter().for_each(|path| guard(path.to_path_buf(), None));
-    // The work directory as given: a link on its way could be replaced.
+    // Each project the launch writes, as given: a link on its way could be replaced.
     if mode == CodexMode::WorkspaceWrite {
-        let work = roots.work_dir.clone();
-        protected.push((work.clone(), work, Some(true), false, false));
-    }
-    let mut gits: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for dir in &with_real_paths(codex_writable_given(mode, roots)) {
-        let git = dir.join(".git");
-        if std::fs::symlink_metadata(&git).is_ok() {
-            gits.push((git.clone(), git));
+        let mut given = vec![&roots.work_dir];
+        if let Some(room) = &roots.room {
+            let projects = room.extra_writable.iter();
+            given.extend(projects.filter(|dir| !room.git_outside.contains(dir)));
+        }
+        for dir in given {
+            protected.push((dir.clone(), dir.clone(), Some(true), false, false));
         }
     }
-    for dir in &opened {
-        gits.extend(git_dirs_of(dir));
+    let own = with_real_paths(codex_writable_given(mode, roots))
+        .into_iter()
+        .map(|dir| dir.join(".git"))
+        .filter(|git| std::fs::symlink_metadata(git).is_ok())
+        .map(|git| (git.clone(), git));
+    // Each once: a `.git` folder is also its own Git directory.
+    let mut gits: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for git in own.chain(opened.iter().flat_map(|dir| git_dirs_of(dir))) {
+        if !gits.contains(&git) {
+            gits.push(git);
+        }
     }
     protected.extend(
         gits.into_iter()
@@ -453,32 +471,36 @@ fn nested_protected_refusal(
 
 /// The deepest writable root holding a name met resolving `path` that a rename
 /// (`folders`, unless `fixed` in that root) or a replaced link could move, if any.
+/// The last name is the path's own only if no `..` left it.
 fn carried_away(
     path: &Path,
     writable: &[PathBuf],
     fixed: &dyn Fn(&Path, &Path) -> bool,
     folders: bool,
 ) -> Option<PathBuf> {
-    let met = names_met(path);
+    let (met, left) = names_met(path);
     let last = met.len().checked_sub(1)?;
     met.iter().enumerate().find_map(|(at, (name, link))| {
         let root = writable
             .iter()
             .filter(|root| name.starts_with(root) && name != *root)
             .max_by_key(|root| root.components().count())?;
-        (*link || (folders && at != last && !fixed(name, root))).then(|| root.clone())
+        let on_the_way = at != last || left;
+        (*link || (folders && on_the_way && !fixed(name, root))).then(|| root.clone())
     })
 }
 
 /// Every name met resolving `path` as the kernel does, at the folder it lies in
-/// once resolved, and whether it is a link (followed, 40 at most). A missing name
-/// ends the resolution: the rest is met as spelled.
-fn names_met(path: &Path) -> Vec<(PathBuf, bool)> {
+/// once resolved, and whether it is a link (followed, 40 at most), then whether a
+/// `..` came after the last one. A missing name ends the resolution: the rest is
+/// met as spelled.
+fn names_met(path: &Path) -> (Vec<(PathBuf, bool)>, bool) {
     fn walk(
         mut at: PathBuf,
         path: &Path,
         met: &mut Vec<(PathBuf, bool)>,
         hops: &mut u8,
+        left: &mut bool,
     ) -> PathBuf {
         let mut missing = false;
         for part in path.components() {
@@ -486,6 +508,7 @@ fn names_met(path: &Path) -> Vec<(PathBuf, bool)> {
                 std::path::Component::RootDir => at = PathBuf::from("/"),
                 std::path::Component::ParentDir => {
                     at.pop();
+                    *left = true;
                 }
                 std::path::Component::Normal(name) => {
                     let next = at.join(name);
@@ -494,6 +517,7 @@ fn names_met(path: &Path) -> Vec<(PathBuf, bool)> {
                         .as_ref()
                         .is_some_and(|meta| meta.file_type().is_symlink());
                     met.push((next.clone(), link));
+                    *left = false;
                     missing = meta.is_none();
                     match std::fs::read_link(&next)
                         .ok()
@@ -501,7 +525,7 @@ fn names_met(path: &Path) -> Vec<(PathBuf, bool)> {
                     {
                         Some(target) => {
                             *hops += 1;
-                            at = walk(at, &target, met, hops);
+                            at = walk(at, &target, met, hops, left);
                         }
                         None => at = next,
                     }
@@ -511,9 +535,9 @@ fn names_met(path: &Path) -> Vec<(PathBuf, bool)> {
         }
         at
     }
-    let mut met = Vec::new();
-    walk(PathBuf::from("/"), path, &mut met, &mut 0);
-    met
+    let (mut met, mut left) = (Vec::new(), false);
+    walk(PathBuf::from("/"), path, &mut met, &mut 0, &mut left);
+    (met, left)
 }
 
 /// Whether this user can neither write `path`'s folder nor make it writable
