@@ -30,23 +30,37 @@ overrides it.
 
 Behaviour:
 
-- **Localhost requests** (`127.0.0.1`, `::1`, Docker bridge
-  `172.16.0.0/12`): bypass auth — the user is at the same host.
+- **Localhost requests** bypass auth — the user is at the same host.
+  Natively, a loopback peer (`127.0.0.1`, `::1`). In Docker, the `X-Real-IP`
+  nginx sets, alone: any private or loopback address behind the default
+  loopback publish (only this host reaches it, through a Docker gateway),
+  loopback only behind a wider one (`net_expose::caller_is_local`, KT-2332).
+  The header is believed only once, and only from a private or loopback
+  socket peer, as nginx's is. **Residual:** any peer that reaches the backend
+  from a private address (another container on the compose network, a LAN peer
+  under `network_mode: host`, a compose override that publishes 3140 directly,
+  a LAN host routing straight to the container) can set the header itself: it
+  then counts as this machine, and needs no token. Only `auth_strict_localhost`
+  (or a declared proxy) removes that; on the WebSocket, the flag does so only
+  with auth on.
 - **Remote requests** (Tailscale, LAN, public): require
   `Authorization: Bearer <auth_token>`.
 - **Health endpoint** `/api/health`: never requires auth (Docker
   healthcheck path).
-- **WebSocket** `/api/ws`: handled by the WS handshake's contact check (invite
-  code and per-contact pairing secret), not the middleware.
+- **WebSocket** `/api/ws`: checked in the handshake, not by the middleware.
+  The owner's UI is admitted with the token, or as a caller the local rule
+  above admits (see the strict-localhost section below for what withdraws it);
+  a P2P peer by its contact check (invite code and per-contact pairing secret).
 - **P2P routes answered before the gate** (`/api/disc/claim-by-token`,
   `/api/disc/fetch-file`, `/api/contacts/pair`): no bearer token; the first two
   need a contact's pairing secret, the third a live pairing code. See
   [P2P contact pairing](../architecture/p2p-contact-pairing.md).
 
 The token can be rotated at any time from `Settings → Auth`. The
-endpoint is `POST /api/config/auth-token/regenerate` — localhost
-access only, so a leaked token holder can't rotate it without first
-landing on the box.
+endpoint is `POST /api/config/auth-token/regenerate`, a destructive route:
+it needs a caller the local rule admits, or the token. Once an authenticator
+is enrolled it also asks for the code, so a leaked token alone cannot rotate
+it.
 
 ## Plain HTTP on the LAN: refused unless TLS is carried elsewhere
 
@@ -69,29 +83,46 @@ answering.
 
 ### Reaching a Kronn that runs inside WSL (contacts / P2P)
 
-A native Kronn inside WSL2 in the default NAT mode advertises the VM's
-internal address (`172.x`), which no other machine can route to. A contact
-added from another machine stays `pending`: the check is reachability only
-(`GET {peer}/api/health`), so an unreachable address is never accepted. Two
-ways out:
+A native Kronn inside WSL2 listens on `127.0.0.1` inside the VM, like any Linux
+install, and its pairing code names that address until a TLS proxy is
+declared. Another machine reaches it only through such a proxy:
 
-1. **Tailscale (recommended).** Install it on both machines (inside WSL or on
-   the Windows host), let the peer use the tailnet address, and put
-   `tailscale serve --bg 3140` in front as described above. The address is
-   stable across NAT, LAN and WSL, and it is the one `network-info` is built to
-   advertise.
-2. **Windows `netsh interface portproxy`.** Forward a port of the Windows host
-   to the VM (`netsh interface portproxy add v4tov4 listenport=3140
-   listenaddress=0.0.0.0 connectport=3140 connectaddress=<WSL address>`), open
-   that port in Windows Firewall, then give the peer the Windows host's LAN
-   address. The WSL address changes at each `wsl --shutdown`, so the rule has to
-   be refreshed. The exposure rules above still apply: turn on "Allow
-   connections from other devices" (Settings › Identity), keep authentication
-   on, and declare the TLS proxy.
+1. **Tailscale inside the distribution (recommended).** Install Tailscale in the
+   WSL distribution, run `tailscale serve --bg 3140` there, and declare
+   `https://<wsl-machine>.<tailnet>.ts.net` in Settings › Identity › « TLS proxy
+   in front of Kronn ». The pairing code then starts with `kronns:` and names
+   that address; Kronn still listens on loopback only.
+2. **Not the VM address.** In the default NAT mode the `172.x` address is not
+   routable from other machines, and a Windows `netsh interface portproxy` rule
+   to it reaches nothing: Kronn does not listen on it.
 
-This paragraph assumes the default NAT mode; the mirrored mode that
-[windows-wsl-agents.md](windows-wsl-agents.md) describes was not tried for
-contacts.
+Tailscale on the Windows host (forwarding through WSL's localhost forwarding)
+and the mirrored mode that [windows-wsl-agents.md](windows-wsl-agents.md)
+describes were not tried for contacts. See the
+[contacts guide](../guides/contacts-and-shared-discussions.md#kronn-inside-wsl).
+
+### Contacts: plain `kronn:` is loopback only
+
+A plain `kronn:` code is dialled, and paired with, only when it names a
+loopback address (127.0.0.0/8, `::1`, `localhost`). Between machines the
+pairing request carries the pairing secrets and the link carries the rooms:
+in clear, anyone on the path reads them, can pair in a peer's place and forge
+its messages. So between machines `kronns:` (a declared TLS proxy) is
+required, on both the side that adds and the side that is dialled:
+
+- adding a plain code on the network is refused (`contact_plain_address`), with
+  the fix: declare a TLS proxy and use its `kronns:` code;
+- the peer's `pair` route refuses a plain address on the network the same way;
+- a stored contact with such an address is not dialled, and the sidebar says
+  why and what fixes it.
+
+The contacts setting is independent of API authentication. It leaves the API boot checks in place.
+
+**Opt-in:** `KRONN_ALLOW_PLAIN_CONTACTS=1` keeps plain `kronn:` on the LAN as in
+0.15.3. Each such contact then shows « unencrypted » in the sidebar: its
+messages can be read and forged on the network. Logic:
+`backend/src/db/contacts.rs` (`dialable_base_url`, `plain_to_network`,
+`contact_transport`).
 
 ### What each runtime does
 
@@ -137,8 +168,9 @@ Behind a declared proxy:
   Settings (and unset the variable) first.
 - **Recovery behind a proxy needs a proof read at the machine.** While auth is
   locked (the stored token cannot be decrypted), the recovery routes
-  (`/api/config/recovery/*`, `auth-token/regenerate`) are normally open to a
-  loopback caller. Behind a proxy every caller is loopback, so they also need the
+  (`/api/config/recovery/*`, `auth-token/regenerate`, and `/api/trust/grants`,
+  where the locked screen buys the new token's grant with the authenticator
+  code when one is enrolled) are normally open to a loopback caller. Behind a proxy every caller is loopback, so they also need the
   `X-Kronn-Local-Proof` header, set to the content of the `local-proof` file in
   the Kronn data directory (owner-only, minted when a proxy is declared; a
   file shorter than 32 characters is never accepted and is re-minted). The
@@ -198,6 +230,18 @@ the token in their requests. The setup wizard already provisions one
 on first boot, and the Tauri build reads it from the same
 `config.toml` — so most users won't notice a difference.
 
+With auth **off**, the flag (or a declared TLS proxy) still withdraws the local
+trust: nobody is local any more. A destructive route then needs the token, and
+so does a strong-confirmation code: from a caller without the token, even the
+owner at the machine, a code is refused with `401` and
+`local_or_token_required` before it is checked (KT-2332), so send the token
+with it. Reads stay open with auth off, to any caller that reaches the port, and
+so does the live event bus (`/api/ws`) to a caller the local rule admits: the
+flag applies to the WebSocket only when auth is on. A declared proxy still
+refuses the bus without the token, auth on or off. The bus is receive-only and
+carries the data those reads serve, so the owner's UI keeps its live updates
+without the token.
+
 ## What changes when in-process TLS ships
 
 The transport guard above *reduced* the old `TD-20260314-no-tls` debt entry
@@ -214,7 +258,7 @@ threat model it mitigated (HTTP-on-loopback) goes away. The plan:
    `false` keep the old behaviour; everyone else gets the strict
    path.
 3. **Two minor versions later**, remove the bypass code entirely
-   (`is_local_ip` becomes dead code; ditto the `auth_strict_localhost`
+   (`net_expose::caller_is_local` becomes dead code; ditto the `auth_strict_localhost`
    flag). Auth becomes Bearer-only.
 
 This is a slow, graceful deprecation — not a flag day. The migration
@@ -260,14 +304,19 @@ Same-origin, so `img-src 'self'` covers them with no CSP change. See
 
 ## Test surface
 
-Auth is regression-tested in `backend/src/lib.rs::auth_tests`:
+Auth is regression-tested in `backend/src/lib.rs::auth_tests` and the
+unit tests of `backend/src/core/net_expose.rs::caller_is_local`:
 
-- IPv4 + IPv6 loopback recognised as local
-- `"localhost"` string explicitly rejected (defensive against
-  forged `X-Real-IP`)
-- Docker bridge `172.16-31` accepted
-- Tailscale, LAN, public IPs rejected
-- Malformed strings fail-closed (require auth)
+- IPv4, IPv6 and IPv4-mapped loopback recognised as local
+- natively, the Docker bridge range, LAN, Tailscale and public peers rejected
+- in Docker, `X-Real-IP` decides alone: private or loopback behind a
+  loopback publish, loopback only behind a wider one, never the socket
+  address (nginx's own) instead
+- in Docker, `X-Real-IP` from a public socket peer, from a request with no
+  socket address, or sent twice is not local
+- the WebSocket applies `auth_strict_localhost` only with auth on
+  (`api::ws` `strict_localhost_applies_to_the_bus_only_with_auth_on`)
+- `"localhost"` and malformed strings fail-closed (require auth)
 
 When you flip `auth_strict_localhost`, all of these still pass — the
 flag wraps the bypass in a single `if !strict_localhost` block, so
@@ -276,7 +325,7 @@ the predicate behaviour is unchanged.
 ## Related files
 
 - `backend/src/lib.rs:auth_middleware` — gate
-- `backend/src/lib.rs:is_local_ip` — IP classifier
+- `backend/src/core/net_expose.rs:caller_is_local` — who is this machine
 - `backend/src/api/setup.rs:regenerate_auth_token` — rotation endpoint
 - `frontend/src/pages/SettingsPage.tsx:1240-1275` — Settings UI
 - `.docker/nginx.conf` — CSP + security headers (gateway, Docker mode)

@@ -28,7 +28,7 @@ separator, and `kronn:spec` is only Kronn's own format URL. Section and handoff
 markers carry a free value: chained, they could still spell words, so they are
 skipped only in text Kronn wrote (its builtin skills) and reported as
 `html.comment` in any other.
-[src: file: backend/src/core/l0_scan.rs:1162-1192#is_kronn_marker]
+[src: file: backend/src/core/l0_scan.rs:1206-1236#is_kronn_marker]
 
 ## States and severity
 
@@ -63,7 +63,7 @@ bridge token) give the rule, the place and the depth with `payload_withheld:
 true`. Otherwise the scanner would decode a hidden instruction into clean text
 for the very model it is meant to protect. A person reads the payload on the
 Plugins page or the skill page.
-[src: file: backend/src/api/security_scan.rs:669-671#withhold_payloads]
+[src: file: backend/src/api/security_scan.rs:687-689#withhold_payloads]
 
 ## Limits
 
@@ -91,7 +91,7 @@ found) instead of being skipped silently.
 Kronn itself connects to an MCP server in one place: the connection check of
 the Plugins page (one plugin, or "test all"). After the handshake that check now
 asks `tools/list`, over stdio or streamable HTTP, and records the answer.
-[src: file: backend/src/api/mcps.rs:360-406#probe_plugin]
+[src: file: backend/src/api/mcps.rs:1334-1380#probe_plugin]
 
 The tools are sorted by name and written as canonical JSON (sorted keys), then
 hashed with sha256. The first answer of a connection is the pin. A later answer
@@ -125,7 +125,7 @@ A custom skill is hashed and scanned per stored version: the subject is
 file of its folder (symlinks are not followed and make the report incomplete).
 `GET /api/skills/security` lists every status, `GET /api/skills/{id}/security`
 (optionally `?version=N`) returns one, and `skill_get` carries it in `security`.
-[src: file: backend/src/api/security_scan.rs:988-996#skill_status]
+[src: file: backend/src/api/security_scan.rs:1021-1029#skill_status]
 
 ## Threat model
 

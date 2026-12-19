@@ -29,7 +29,7 @@ by script.
 What the code does today:
 
 - Workflows, QP, QA, QE and pages are SQLite rows with instance UUIDs and one
-  optional `project_id` [src: file: backend/src/models/workflows.rs:113-118#Workflow].
+  optional `project_id` [src: file: backend/src/models/workflows.rs:133-138#Workflow].
 - Skills, directives and profiles are Markdown files under the config
   directory, with an id derived from the name when they are created
   (`custom-<slug>`). Updating one rewrites the same file in place and
@@ -46,7 +46,7 @@ What the code does today:
 - `.kronn/` is the runtime directory (worktrees, MCP backups, ownership
   ledgers, temporary files), kept out of `git status` through the repository's
   local `info/exclude`, never through its `.gitignore`
-  [src: file: backend/src/core/mcp_scanner.rs:3722-3729#ensure_local_exclude]
+  [src: file: backend/src/core/mcp_scanner.rs:4527-4536#ensure_local_exclude]
   [src: file: backend/src/core/native_files.rs:17-20#LEDGER_PATH].
 - Secrets are masked on export by `core/export_secrets.rs`.
 
@@ -150,7 +150,7 @@ isolates the run in that project's worktree (KT-851):
 - `project_scope` declares it: `{"type":"All"}` or
   `{"type":"Projects","project_ids":[…]}`; the home project (`project_id`)
   is always served. Without it, nothing changes
-  [src: file: backend/src/models/workflows.rs:496-517#WorkflowProjectScope].
+  [src: file: backend/src/models/workflows.rs:516-537#WorkflowProjectScope].
 - Manual launch: the request's `project_id`, refused when not served; else
   the launching discussion's or page's project when served; else the home
   project. Cron: one run per served project. Tracker: the served project
@@ -159,7 +159,7 @@ isolates the run in that project's worktree (KT-851):
   [src: file: backend/src/workflows/project_scope.rs:15-60#resolve_run_project]
   [src: file: backend/src/workflows/project_scope.rs:62-81#scheduled_projects]
   [src: file: backend/src/workflows/project_scope.rs:83-128#tracker_project]
-  [src: file: backend/src/workflows/mod.rs:326-336#tracker_project].
+  [src: file: backend/src/workflows/mod.rs:333-343#tracker_project].
 - The run records its project (`workflow_runs.project_id`, KT-1015) and runs
   in that project's checkout or worktree, with its environment. A
   multi-project sub-workflow follows its parent run's project when it serves
@@ -210,7 +210,7 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:127-134#validate_files]
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
-[src: file: backend/src/api/workflows.rs:1825-1897#pin_exec_script_files]
+[src: file: backend/src/api/workflows.rs:2065-2144#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1573-1610#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:254-300#approved_script_child].
 
@@ -331,9 +331,9 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:5641-5668#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs:6000-6027#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
-  already does [src: file: backend/src/api/artifact_portability/import.rs:408-447#remap_html].
+  already does [src: file: backend/src/api/artifact_portability/import.rs:430-469#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,
   `prompt`, `skill`, `plugin`, `artifact`): the run's project first, then the
   global scope; in each scope the identity table, then the slug publication
@@ -469,8 +469,8 @@ Branch `archive/feat-0.13.0-portable-prototype-20260830`.
   [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts:17-23#rememberProjectRepositoryResourcesTab].
 - The Overview shows the linked MCP count and companion repositories, and owns
   the project deletion controls [src: file: frontend/src/components/ProjectCard.tsx:735-739#projMcps]
-  [src: file: frontend/src/components/ProjectCard.tsx:2452-2467#ProjectLinkedRepos]
-  [src: file: frontend/src/components/ProjectCard.tsx:785-833#handleDeleteProject].
+  [src: file: frontend/src/components/ProjectCard.tsx:2484-2499#ProjectLinkedRepos]
+  [src: file: frontend/src/components/ProjectCard.tsx:793-841#handleDeleteProject].
 - **Automations and Artifacts pages**: grouped by project; everything not
   linked to a project goes into « Général ».
 - Simple and fast first: the listing reads existing rows and a cheap hash

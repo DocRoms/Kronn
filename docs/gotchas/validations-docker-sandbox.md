@@ -15,16 +15,19 @@ itself is stopped.
 - A validation that fails because of its environment (Docker unreachable or
   closed, a launch the sandbox refused) is not sent back to the worker: the
   execution is held with a card naming the fix, and its approval stays.
-  [src: file: backend/src/api/orchestration.rs:9747-9829#environment_cause]
+  [src: file: backend/src/api/orchestration.rs:10234-10316#environment_cause]
 - When the sandbox kept Docker closed, Kronn also posts an elevation card:
   refuse, allow for this discussion, or allow for the project. An answer that
-  allows records the grant and resumes the integration on its own. Only a
-  message Kronn posted counts, and no agent token can answer it.
-  [src: file: backend/src/db/orchestration.rs:4895-4950#record_docker_elevation]
+  allows records the grant and resumes the integration on its own. It comes
+  from this machine or carries the API token, even with auth off, and with an
+  authenticator enrolled it asks for the code first; a refusal needs neither
+  (KT-2332). Only a message Kronn posted counts, and no agent token can answer
+  it, even with a code.
+  [src: file: backend/src/db/orchestration.rs:5168-5223#record_docker_elevation]
 - A project's validations reach is a human setting, in the project's settings:
   sandbox only (default), Docker allowed (the sandbox plus the resolved Docker
   socket, nothing else), or full access (no sandbox, behind a warning).
-  [src: file: backend/src/models/projects.rs:173-181#ValidationsAccess]
+  [src: file: backend/src/models/projects.rs:201-209#ValidationsAccess]
 - A trust level does not open Docker on its own (KT-2295). In the same place,
   « Docker for the validations a trust level runs » (off by default, human
   only) lets Trusted open Docker to the validations it runs, and Full access
@@ -32,19 +35,19 @@ itself is stopped.
   Kronn's data folder (keys, database) into a container. With it off, a
   validation a level ran that needed Docker is held with a message naming the
   setting, and no elevation card is posted.
-  [src: file: backend/src/api/orchestration.rs:9556#of_run]
-  [src: file: backend/src/api/orchestration.rs:9758-9760#DOCKER_HELD_FIX]
+  [src: file: backend/src/api/orchestration.rs:10126#of_run]
+  [src: file: backend/src/api/orchestration.rs:10336-10338#DOCKER_HELD_FIX]
 - The reach changes the sandbox, never where a validation builds (KT-2024):
   at every reach the command gets the environment of its lane (its build and
   data directories, ports and build budget), whatever target directory the
   Kronn process itself was started with. What exists only because the sandbox
   refuses something (the offline switch, caches moved out of the home) is
   left out of a validation that runs without it.
-  [src: file: backend/src/api/orchestration.rs:10135-10158#launch_for_reach]
+  [src: file: backend/src/api/orchestration.rs:10664-10687#launch_for_reach]
 - The socket comes from `DOCKER_HOST` (Unix only), then `docker context
   inspect`, then the known OrbStack, Docker Desktop, Colima and `/var/run`
   paths. A TCP endpoint is refused.
-  [src: file: backend/src/core/task_worker_sandbox.rs:769-785#host_docker_socket]
+  [src: file: backend/src/core/task_worker_sandbox.rs:820-836#host_docker_socket]
 
 The Docker socket carries the host's rights: allow it only for a project whose
 validations you trust.
@@ -55,7 +58,7 @@ On macOS a validation cannot connect to `127.0.0.1`, including to a server it
 started itself (a wiremock, a supertest app, a Python stub). The Seatbelt
 profile denies every outbound connection, loopback included; it only lets a
 loopback port be bound and accepted on.
-[src: file: backend/src/core/task_worker_sandbox.rs:376-396#seatbelt_profile]
+[src: file: backend/src/core/task_worker_sandbox.rs:400-420#seatbelt_profile]
 The reason: the Kronn API, Ollama and a local database all listen on loopback,
 and Seatbelt cannot limit loopback to the ports the validation bound itself.
 The boundary stays (owner decision, 2026-11-23). Inside the profile a Python
@@ -67,7 +70,7 @@ Linux and in CI, then fails at integration on macOS. Such a test belongs in CI
 or in the worker's run, not in a macOS validation gate. On Linux, bubblewrap
 gives the sandbox its own network namespace (`--unshare-net`), with a private
 loopback, so the same test passes there.
-[src: file: backend/src/core/task_worker_sandbox.rs:474-516#bubblewrap_args_hiding]
+[src: file: backend/src/core/task_worker_sandbox.rs:502-544#bubblewrap_args_hiding]
 
 Kronn's own autoCode dry runs, which call a loopback stub, probe a loopback
 connect once and skip with an explicit message where it is refused.

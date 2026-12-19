@@ -123,7 +123,7 @@ Kronn/
 │       │   ├── native_files.rs # Native SKILL.md + agent file sync. Writes skills to .claude/skills/, .agents/skills/, .gemini/skills/. Profiles to .claude/agents/, .gemini/agents/, .codex/agents/. Additive sync for discussions, full cleanup at startup.
 │       │   ├── docs_sidecar.rs # Kronn Docs sidecar manager (0.5.1) — prefers the desktop-bundled executable, falls back to the Docker/dev Python venv, reads "KRONN_DOCS_READY <port>", and exposes handle() → base_url for the proxy.
 │       │   ├── tailscale.rs   # Network & VPN auto-detection (Tailscale, VPN, LAN IPs). KRONN_HOST_IPS env for Docker. Used for multi-user invite codes.
-│       │   ├── ws_client.rs   # WebSocket client manager: outbound connections to contacts with exponential backoff. Auto-reconnects.
+│       │   ├── ws_client.rs   # WebSocket client manager: outbound connections to contacts with exponential backoff; sends nothing before the listener proves the pairing (nonce-bound handshake, KT-2369). Auto-reconnects.
 │       │   ├── crypto.rs       # AES-256-GCM encryption for MCP secrets
 │       │   ├── skills.rs      # Skills loader: builtin (embedded .md) + custom (~/.config/kronn/skills/). Frontmatter parsing, build_skills_prompt()
 │       │   ├── skill_versions.rs # Custom skill version history (KT-1434): a full copy per change under skills/.versions/<slug>/<n>.md, read, restore
