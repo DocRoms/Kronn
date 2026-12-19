@@ -1,7 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { ArtifactImportPreview, ArtifactImportResult, ConnectionImportNeed, ConnectionImportNote } from '../../types/generated';
 import { ArtifactImportDialog } from '../ArtifactImportDialog';
+import { expectOnePrimary } from '../../test/onePrimary';
 import { resetEmbedAllowedOriginsForTests, useEmbedAllowedOrigins } from '../../hooks/useEmbedAllowedOrigins';
 
 /** What an open Page would draw from: the shared allowed-sites store. */
@@ -73,6 +76,42 @@ describe('ArtifactImportDialog', () => {
       expect(screen.getByText('team.kronn-artifact.json')).toBeInTheDocument();
       expect(screen.queryByText('pages.import.noFile')).toBeNull();
     });
+  });
+
+  // KT-2452 (review) — the file input is hidden; the focus opens on a visible control.
+  it('opens with the focus on its visible file button, inside the dialog', () => {
+    render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused).toBe(screen.getByRole('button', { name: 'pages.import.chooseFile' }));
+    expect(focused.hidden).toBe(false);
+    expect(screen.getByRole('dialog')).toContainElement(focused);
+  });
+
+  it('wraps Tab and Shift+Tab between its first and last enabled controls', () => {
+    render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+    const first = screen.getByRole('button', { name: 'common.close' });
+    const last = screen.getByRole('button', { name: 'common.cancel' });
+    act(() => last.focus());
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+  });
+
+  // KT-2452 — the callers pass their callbacks inline and re-render while it is open.
+  it('keeps the focus where it is when the parent re-renders, and closes with the latest callback', () => {
+    const first = vi.fn();
+    const view = render(<ArtifactImportDialog onClose={first} onImported={vi.fn()} />);
+    const project = screen.getByLabelText('pages.import.project');
+    act(() => project.focus());
+
+    const latest = vi.fn();
+    view.rerender(<ArtifactImportDialog onClose={latest} onImported={vi.fn()} />);
+    expect(document.activeElement).toBe(project);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
   });
 
   describe('external content', () => {
@@ -194,7 +233,8 @@ describe('ArtifactImportDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
     const note = await screen.findByTestId('import-redacted-fields');
     expect(note).toHaveTextContent('imp.redactedTitle');
-    expect(note).toHaveTextContent('imp.redactedKind.quick_exec « Collector » : args.1');
+    expect(note).toHaveTextContent('imp.redactedKind.quick_exec « Collector » : imp.redactedField.arg');
+    expect(within(note).getByTitle('args.1')).toBeInTheDocument();
     expect(mocks.commit).not.toHaveBeenCalled();
   });
 
@@ -269,7 +309,7 @@ describe('ArtifactImportDialog', () => {
     act(() => { button.click(); button.click(); });
     await waitFor(() => expect(imported).toHaveBeenCalledWith(result.artifact));
     expect(mocks.commit).toHaveBeenCalledTimes(1);
-    expect(mocks.commit).toHaveBeenCalledWith({ content, project_id: null, choices: [], approved_quick_exec_ids: [], preview_digest: 'digest-1', allow_embed_origins: [], skill_choices: [], connection_choices: [] });
+    expect(mocks.commit).toHaveBeenCalledWith({ content, project_id: null, choices: [], approved_quick_exec_ids: [], preview_digest: 'digest-1', allow_embed_origins: [], skill_choices: [], connection_choices: [], names: [] });
   });
 
   it('requires a new preview after changing a dependency choice', async () => {
@@ -465,7 +505,12 @@ describe('ArtifactImportDialog', () => {
       expect(link).toHaveAttribute('href', '/plugins');
       expect(link).toHaveAttribute('target', '_blank');
       mocks.preview.mockResolvedValue({ ...preview, connections: [{ ...atlassian, candidates: [{ id: 'cfg-j', label: 'Jira' }], preselected: 'cfg-j' }] });
-      act(() => { window.dispatchEvent(new Event('focus')); });
+      // KT-2364 — the dialog listens from an effect that can run after the block
+      // is found; a focus before it is not a return, so come back until it reads.
+      await waitFor(() => {
+        window.dispatchEvent(new Event('focus'));
+        expect(mocks.preview).toHaveBeenCalledTimes(2);
+      });
       await waitFor(() => expect(within(row('e5bfefc5-jira')).getByRole('combobox')).toHaveValue('cfg-j'));
       expect(mocks.preview).toHaveBeenCalledTimes(2);
       expect(screen.getByRole('button', { name: 'pages.import.confirm' })).toBeEnabled();
@@ -474,8 +519,12 @@ describe('ArtifactImportDialog', () => {
     it('stops refreshing the preview once a partial import is done', async () => {
       mocks.commit.mockResolvedValue({ ...result, allowed_embed_origins: [], not_allowed_embed_origins: ['https://player.example.com'] });
       await open([atlassian]);
+      const unlisten = vi.spyOn(window, 'removeEventListener');
       fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirmWithSetup' }));
       await screen.findByTestId('import-embed-not-allowed');
+      // The listener goes in an effect that can run after the notice is found.
+      await waitFor(() => expect(unlisten).toHaveBeenCalledWith('focus', expect.any(Function)));
+      unlisten.mockRestore();
       act(() => { window.dispatchEvent(new Event('focus')); });
       expect(mocks.preview).toHaveBeenCalledTimes(1);
     });
@@ -679,5 +728,95 @@ describe('KT-2202 — a bundle read from a repository', () => {
     fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
     await waitFor(() => expect(mocks.preview).toHaveBeenCalledTimes(2));
     expect(mocks.preview.mock.calls[1][0].bundle_origin).toEqual(origin);
+  });
+
+  describe('same-name resources (KT-2324)', () => {
+    const beside: ArtifactImportPreview = {
+      ...preview,
+      title: 'Ma Todo',
+      entries: [
+        { kind: 'artifact', source_id: 'a', name: 'Ma Todo', disposition: 'create', existing_id: null, reason: 'root', suggested_name: 'Ma Todo (2)' },
+        { kind: 'workflow', source_id: 'wf-add', name: 'Ma Todo — ajouter', disposition: 'create', existing_id: 'wf-add', reason: 'retargeted', suggested_name: 'Ma Todo — ajouter (2)' },
+        { kind: 'quick_api', source_id: 'qa', name: 'Metrics', disposition: 'reuse', existing_id: 'qa', reason: 'identical' },
+      ],
+    };
+
+    it('warns before the import and imports under the offered name, or the one typed', async () => {
+      mocks.preview.mockResolvedValue(beside);
+      const onImported = vi.fn();
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={onImported} />);
+      await inspect();
+      expect(screen.getByTestId('import-names-taken')).toHaveTextContent('pages.import.namesTaken:2');
+      const rows = screen.getAllByTestId('import-rename');
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toHaveTextContent('pages.import.nameTaken.artifact');
+      expect(rows[1]).toHaveTextContent('pages.import.nameTaken.workflow');
+      const pageName = within(rows[0]).getByRole('textbox', { name: 'pages.import.importAs' });
+      expect(pageName).toHaveValue('Ma Todo (2)');
+      fireEvent.change(pageName, { target: { value: '  Ma Todo perso  ' } });
+      // A name changes no reviewed decision: no new preview is needed.
+      const confirm = screen.getByRole('button', { name: 'pages.import.confirm' });
+      expect(confirm).toBeEnabled();
+      fireEvent.click(confirm);
+      await waitFor(() => expect(onImported).toHaveBeenCalled());
+      expect(mocks.commit).toHaveBeenCalledWith(expect.objectContaining({
+        names: [
+          { kind: 'artifact', source_id: 'a', name: 'Ma Todo perso' },
+          { kind: 'workflow', source_id: 'wf-add', name: 'Ma Todo — ajouter (2)' },
+        ],
+      }));
+    });
+
+    it('a cleared name falls back to the free name offered, never the taken one', async () => {
+      mocks.preview.mockResolvedValue(beside);
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      await inspect();
+      fireEvent.change(within(screen.getAllByTestId('import-rename')[1]).getByRole('textbox'), { target: { value: '   ' } });
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirm' }));
+      await waitFor(() => expect(mocks.commit).toHaveBeenCalled());
+      expect(mocks.commit.mock.calls[0][0].names).toContainEqual({ kind: 'workflow', source_id: 'wf-add', name: 'Ma Todo — ajouter (2)' });
+    });
+
+    it('sends no name when nothing local bears the file\'s names', async () => {
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      await inspect();
+      expect(screen.queryByTestId('import-names-taken')).toBeNull();
+      expect(screen.queryByTestId('import-rename')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.confirm' }));
+      await waitFor(() => expect(mocks.commit).toHaveBeenCalled());
+      expect(mocks.commit.mock.calls[0][0].names).toEqual([]);
+    });
+  });
+
+  describe('wording and layout (KT-2324)', () => {
+    it('explains the per-row choice with the labels of its options', async () => {
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      await inspect();
+      expect(screen.getByTestId('import-choice-hint')).toHaveTextContent(
+        'pages.import.choiceHint:pages.import.automatic,pages.import.createCopy,pages.import.reuseLocal',
+      );
+    });
+
+    it('makes the import the one primary action once a fresh preview allows it', async () => {
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      await chooseFile();
+      expectOnePrimary('pages.import.preview');
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+      await screen.findByRole('button', { name: 'pages.import.confirm' });
+      expect(expectOnePrimary('pages.import.confirm')).toBeEnabled();
+      // A changed choice needs a new check first: the check is the main action again.
+      fireEvent.change(screen.getByRole('combobox', { name: 'pages.import.choice:Metrics' }), { target: { value: 'create' } });
+      expectOnePrimary('pages.import.preview');
+      expect(screen.getByRole('button', { name: 'pages.import.confirm' })).toBeDisabled();
+    });
+
+    it('keeps the confirm button in the dialog footer, which the stylesheet pins in view', async () => {
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      await inspect();
+      const confirm = screen.getByRole('button', { name: 'pages.import.confirm' });
+      expect(confirm.closest('footer')?.parentElement).toBe(screen.getByRole('dialog'));
+      const css = readFileSync(resolve(__dirname, '../ArtifactImportDialog.css'), 'utf8');
+      expect(css).toMatch(/\.artifact-import-dialog footer \{[^}]*position: sticky;[^}]*bottom: -24px/);
+    });
   });
 });

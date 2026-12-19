@@ -3,6 +3,7 @@ import { KeyRound, RefreshCw, ShieldAlert } from 'lucide-react';
 import { projects as projectsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 import type { ProjectGithubConnection } from '../../types/generated';
 import {
   dismissGithubNotice,
@@ -37,24 +38,50 @@ export function GithubConnectDialog({
   const scope = connection.scope;
   const broad = !!scope?.verified && scope.broad;
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const lastControl = useRef<HTMLElement | null>(null);
+  // KT-2452 — the row passes `onCancel` inline: Escape reads the latest one, so
+  // a row render (busy, error) never re-runs the open effect and moves the focus.
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
+
+  // Busy disables the controls, and a browser drops the focus of a disabled one to
+  // the body: the dialog holds it while busy, then gives it back to the last control
+  // used, or the first. A focused control inside the dialog is never moved.
   useEffect(() => {
-    firstRef.current?.focus();
+    const root = dialogRef.current;
+    if (!root) return;
+    const usable = (el: Element | null): el is HTMLElement =>
+      !!el && el !== root && root.contains(el) && !el.matches(':disabled');
+    if (usable(document.activeElement)) return;
+    if (busy) {
+      if (document.activeElement !== root) root.focus();
+      return;
+    }
+    const firstEnabled = root.querySelector('button:not(:disabled), input:not(:disabled):not([hidden])');
+    ([lastControl.current, firstRef.current, firstEnabled].find(usable) ?? root).focus();
+  }, [busy]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancel();
+      if (event.key === 'Escape') onCancelRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  }, []);
 
   return (
     <div className="gh-dialog-backdrop" onClick={onCancel}>
       <div
+        ref={dialogRef}
         className="gh-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
         data-testid="github-connect-dialog"
         onClick={event => event.stopPropagation()}
+        onFocus={event => { if (event.target !== event.currentTarget) lastControl.current = event.target; }}
       >
         <h3 id={titleId}>{t('github.dialog.title')}</h3>
         <p className="gh-dialog-risk" role="note">
@@ -138,14 +165,16 @@ function TurnOffDialog({
   const { t } = useT();
   const titleId = useId();
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
   useEffect(() => {
     confirmRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancel();
+      if (event.key === 'Escape') onCancelRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  }, []);
   return (
     <div className="gh-dialog-backdrop" onClick={onCancel}>
       <div
@@ -191,12 +220,14 @@ export function ProjectGithubRow({ projectId, enabled }: { projectId: string; en
 
   const run = useCallback(async (action: () => Promise<ProjectGithubConnection>) => {
     setBusy(true);
+    // An earlier refusal is not the answer to this try.
+    setError(null);
     try {
       setConnection(await action());
-      setError(null);
       return true;
     } catch (err) {
-      setError(String(err instanceof Error ? err.message : err));
+      // KT-2332: a closed code dialog changes nothing and reports nothing.
+      if (!isStrongDeclined(err)) setError(String(err instanceof Error ? err.message : err));
       return false;
     } finally {
       setBusy(false);

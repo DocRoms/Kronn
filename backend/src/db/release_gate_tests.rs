@@ -58,6 +58,7 @@ fn message(id: &str, role: MessageRole, agent: Option<AgentType>) -> DiscussionM
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
     }
 }
@@ -193,6 +194,7 @@ fn revise_dispatch_survives_restart() {
         job_id: "jr1",
         agent_override: None,
         dedupe_key: None,
+        connection_id: None,
     }];
     discussions::revise_message_with_dispatch(
         &conn,

@@ -8,7 +8,7 @@ import { useConfirm } from '../ui/useConfirm';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import type { BackupFile, BackupInventory, DatabaseDiskReport, RetentionHold, RetentionProgress } from '../../types/generated';
-import { formatBytes } from '../../lib/weightFormat';
+import { useFormatBytes } from '../../hooks/useFormatBytes';
 import { formatResourceDate } from '../../lib/formatResourceDate';
 import type { ToastFn } from '../../hooks/useToast';
 import { useT } from '../../lib/I18nContext';
@@ -42,6 +42,7 @@ interface DatabaseProps {
 }
 
 export function DiskDatabase({ database, busy, reload, toast, t }: DatabaseProps) {
+  const formatBytes = useFormatBytes();
   const [starting, setStarting] = useState(false);
   const { confirm, dialog } = useConfirm();
   const tp = usePlural(t);
@@ -216,6 +217,7 @@ export function DiskBackups({ backups, busy, setBusy, reload, toast, t }: Backup
   const { confirm, dialog } = useConfirm();
   const tp = usePlural(t);
   const { locale } = useT();
+  const formatBytes = useFormatBytes();
   const dateLabel = (iso: string | null) => formatResourceDate(iso ?? undefined, locale);
 
   const purge = async (files: BackupFile[], title: string, message: string, confirmLabel: string) => {

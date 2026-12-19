@@ -281,10 +281,34 @@ describe('ExternalApiSection', () => {
     expect(within(tierGroup).getByText('nvidia/ultra')).toBeInTheDocument();
     expect(within(nvidiaCard).getByText('https://integrate.api.nvidia.com').closest('.set-ext-api-conn-endpoint-row'))
       .toBeInTheDocument();
-    // KT-1925 — "Add a connection" is a Button with its icon, not a bespoke tile.
-    expect(screen.getByTestId('ext-api-add-connection')).toHaveClass('ui-button');
-    expect(screen.getByTestId('ext-api-add-connection').querySelector('.ui-button-icon'))
-      .toBeInTheDocument();
+    const add = screen.getByRole('tab', { name: 'common.add' });
+    expect(screen.getAllByRole('tab').at(-1)).toBe(add);
+    fireEvent.click(screen.getByRole('tab', { name: 'Groq' }));
+    expect(nvidiaCard).not.toBeVisible();
+    expect(screen.getByRole('group', { name: 'Groq' })).toBeVisible();
+    fireEvent.click(add);
+    fireEvent.change(screen.getByTestId('ext-api-display-name'), { target: { value: 'New provider' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'NVIDIA' }));
+    expect(screen.getByTestId('ext-api-display-name')).not.toBeVisible();
+    fireEvent.click(add);
+    expect(screen.getByTestId('ext-api-display-name')).toHaveValue('New provider');
+  });
+
+  it('keeps an unsaved connection in its own draft until the user agrees to discard it', async () => {
+    listMock.mockResolvedValue([conn({ id: 'existing', display_name: 'Existing' })]);
+    renderSection();
+    const add = await screen.findByRole('tab', { name: 'common.add' });
+    fireEvent.click(add);
+    fireEvent.change(screen.getByTestId('ext-api-display-name'), { target: { value: 'New connection' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Existing' }));
+    await chooseCardMenuItem('ext-api-edit-existing');
+    await dismissConfirm();
+    fireEvent.click(add);
+    expect(screen.getByTestId('ext-api-display-name')).toHaveValue('New connection');
+    fireEvent.click(screen.getByRole('tab', { name: 'Existing' }));
+    await chooseCardMenuItem('ext-api-edit-existing');
+    await acceptConfirm();
+    await waitFor(() => expect(screen.getByTestId('ext-api-display-name')).toHaveValue('Existing'));
   });
 
   it('pre-fills the endpoint from the chosen preset (DoD 1)', async () => {

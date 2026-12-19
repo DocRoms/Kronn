@@ -20,6 +20,8 @@ import type {
 import { TdMarkdown } from './TdMarkdown';
 import { TdProgressBar } from './TdProgressBar';
 import { TdTalkPanel } from './TdTalkPanel';
+import { StatusBadge } from './ui/StatusBadge';
+import type { StatusTone } from './ui/statusTones';
 import './TechDebt.css';
 
 const SourceCodeViewer = lazy(() => import('./SourceCodeViewer').then(m => ({ default: m.SourceCodeViewer })));
@@ -37,6 +39,15 @@ export interface TechDebtReviewProps {
   onNavigate: (page: string) => void;
 }
 
+const REVIEW_TONES: Record<TdReviewItem['state'], StatusTone> = {
+  pending: 'neutral', confirmed: 'success', accepted_decision: 'info', deferred: 'warning', rejected: 'neutral',
+};
+
+function ReviewStatus({ state }: { state: TdReviewItem['state'] }) {
+  const { t } = useT();
+  return <StatusBadge size="sm" tone={REVIEW_TONES[state]}>{t(`techDebt.state.${state}`)}</StatusBadge>;
+}
+
 interface TdRowProps {
   item: TdReviewItem;
   current: boolean;
@@ -46,7 +57,7 @@ interface TdRowProps {
 }
 
 const TdRow = memo(function TdRow({ item, current, checked, onSelect, onToggle }: TdRowProps) {
-  const { t, tp } = useT();
+  const { tp } = useT();
   return (
     <li className="td-row" data-current={current ? 'true' : 'false'} data-testid={`td-row-${item.id}`}>
       <input
@@ -63,11 +74,13 @@ const TdRow = memo(function TdRow({ item, current, checked, onSelect, onToggle }
         onClick={() => onSelect(item.id)}
         title={item.title}
       >
-        <span className="td-sev-dot" data-severity={item.severity} aria-hidden="true" />
-        <span className="td-row-id">{shortTdId(item.id)}</span>
-        <span className="td-row-title">{item.title}</span>
+        <span className="td-row-name">
+          <span className="td-sev-dot" data-severity={item.severity} aria-hidden="true" />
+          <span className="td-row-id">{shortTdId(item.id)}</span>
+          <span className="td-row-title">{item.title}</span>
+        </span>
         <span className="td-chip">{item.area}</span>
-        <span className="td-pill" data-state={item.state}>{t(`techDebt.state.${item.state}`)}</span>
+        <ReviewStatus state={item.state} />
         {item.talk_count > 0 && (
           <span className="td-row-talk" title={tp('techDebt.talkCount', item.talk_count)}>
             <MessageSquare size={11} aria-label={tp('techDebt.talkCount', item.talk_count)} />
@@ -373,7 +386,7 @@ export function TechDebtReview({
                 <div className="td-detail-top">
                   <span className="td-sev-dot" data-severity={current.severity} aria-hidden="true" />
                   <code>{current.id}</code>
-                  <span className="td-pill" data-state={current.state}>{t(`techDebt.state.${current.state}`)}</span>
+                  <ReviewStatus state={current.state} />
                   {position >= 0 && (
                     <span className="td-detail-pos">{position + 1} / {visible.length}</span>
                   )}

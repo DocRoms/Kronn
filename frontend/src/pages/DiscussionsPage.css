@@ -3,7 +3,8 @@
 /* ── Layout shell ─────────────────────────────────────── */
 .disc-root {
   display: flex;
-  height: calc(100vh - 56px);
+  /* KT-2394 — under the bar, as tall as it publishes on every screen. */
+  height: calc(100vh - var(--app-bar-h, 56px));
   margin: -24px -20px;
   overflow: hidden;
 }
@@ -19,10 +20,11 @@
   resize: horizontal;
 }
 
-/* KT-1888 — drawer layer, like the shell's mobile list: its dialogs show above it. */
+/* KT-1888 — drawer layer, like the shell's mobile list: its dialogs show above it.
+   KT-2320 — it starts under the app bar, so the sections stay one tap away. */
 .disc-sidebar[data-mobile="true"] {
   position: fixed;
-  inset: 0;
+  inset: var(--app-bar-h, 0px) 0 0;
   z-index: var(--kr-z-drawer);
   width: 100%;
   min-width: 0;
@@ -45,9 +47,11 @@
 
 .disc-sidebar-footer {
   display: flex;
+  /* KT-2329 — a long hint puts the shortcuts on a line of their own instead of cutting them. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 8px;
   min-height: 34px;
   padding: 7px 12px;
   border-top: 1px solid var(--kr-border-light);
@@ -57,9 +61,14 @@
   white-space: nowrap;
 }
 
-.disc-sidebar-footer > span:last-child {
+.disc-sidebar-footer > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.disc-sidebar-footer > span:last-child {
+  margin-left: auto;
 }
 
 .disc-sidebar-footer kbd {
@@ -459,11 +468,12 @@
 
 .disc-contact-add-input {
   flex: 1;
-  background: var(--kr-bg-hover);
+  min-width: 0;
+  background: var(--kr-bg-input);
   border: 1px solid var(--kr-border-medium);
   border-radius: var(--kr-r-sm);
   padding: 4px 8px;
-  color: var(--kr-text-on-dark);
+  color: var(--kr-text-primary);
   font-size: var(--kr-fs-sm);
   outline: none;
   font-family: monospace;
@@ -500,7 +510,7 @@
   display: flex;
   align-items: center;
   gap: var(--kr-sp-4);
-  padding: 6px 14px 6px 28px;
+  padding: var(--kr-sp-3) var(--kr-sp-7) var(--kr-sp-3) calc(var(--kr-sp-10) + var(--kr-sp-2));
   font-size: var(--kr-fs-base);
   color: var(--kr-text-secondary);
   cursor: default;
@@ -623,6 +633,16 @@ button.disc-contact-open {
   color: var(--kr-text-ghost);
 }
 
+/* KT-2369 — a plain link beyond this machine: readable and forgeable. */
+.disc-contact-insecure {
+  color: var(--kr-error);
+  background: rgba(var(--kr-error-rgb), 0.1);
+}
+
+.disc-contact-insecure-hint {
+  color: var(--kr-error);
+}
+
 .disc-contact-del-btn {
   background: none;
   border: none;
@@ -631,6 +651,39 @@ button.disc-contact-open {
   padding: 0;
   display: flex;
   align-items: center;
+}
+
+/* KT-2370 — a hint under a contact row, aligned with the row's text. */
+.disc-contact-hint {
+  padding: 0 var(--kr-sp-7) var(--kr-sp-3) calc(var(--kr-sp-10) + var(--kr-sp-2));
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-muted);
+}
+
+.disc-contact-giveback {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  padding: var(--kr-sp-1) var(--kr-sp-3);
+  border: 1px solid var(--kr-border);
+  border-radius: var(--kr-r-sm);
+  background: none;
+  color: var(--kr-accent-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.disc-contact-giveback:focus-visible {
+  outline: 2px solid var(--kr-accent);
+  outline-offset: 2px;
+}
+
+.disc-giveback-list {
+  margin: var(--kr-sp-3) 0 0;
+  padding-left: var(--kr-sp-8);
+  max-height: 12em;
+  overflow-y: auto;
 }
 
 /* ── Empty state ──────────────────────────────────────── */
@@ -1591,6 +1644,7 @@ button.disc-contact-open {
   cursor: pointer;
   box-shadow: var(--kr-shadow-md);
   transition: transform 0.15s, box-shadow 0.15s;
+  pointer-events: auto;
 }
 .disc-jump-to-bottom:hover {
   transform: translateX(-50%) translateY(-2px);
@@ -1600,24 +1654,40 @@ button.disc-contact-open {
 /* ── Persistent scroll-top / scroll-bottom arrows ─────────
  * Vertical stack in the bottom-right of the thread. Each arrow is a
  * circular FAB; we use plain Unicode arrows (↑ ↓) so we don't need an
- * extra Lucide import. They and the pill hang from a zero-height anchor
- * stuck to the thread's bottom edge: inside the thread, never over the
- * composer, whatever its height. */
+ * extra Lucide import. They and the pill hang from an anchor stuck to the
+ * thread's bottom edge: inside the thread, never over the composer, whatever
+ * its height. KT-2504: the anchor is as tall as the arrows it holds, so the
+ * end of the thread keeps their room and the last message's actions are never
+ * under them. */
 .disc-scroll-jump-anchor {
   position: sticky;
   bottom: 0;
   z-index: 9;
-  height: 0;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none; /* a tap on its empty part reaches the message under it */
 }
 
 .disc-scroll-jump-stack {
-  position: absolute;
-  right: 0;
-  bottom: var(--kr-space-3);
   display: flex;
   flex-direction: column;
   gap: 8px;
-  pointer-events: none; /* let clicks pass through the gap to the messages */
+  padding-bottom: var(--kr-space-3);
+  transition: opacity 0.2s;
+}
+
+.disc-scroll-jump-stack:empty {
+  display: none;
+}
+
+/* KT-2504 — off the bottom the arrows float over the messages: resting, they
+ * leave a message's actions free; a keyboard focus brings them back. */
+.disc-scroll-jump-stack[data-resting="true"]:not(:focus-within) {
+  opacity: 0;
+}
+
+.disc-scroll-jump-stack[data-resting="true"]:not(:focus-within) .disc-scroll-jump-btn {
+  pointer-events: none;
 }
 
 .disc-scroll-jump-btn {
@@ -1918,6 +1988,50 @@ button.disc-contact-open {
 
 .disc-msg-row[data-role="deleted"][data-former-role="user"] {
   justify-content: flex-end;
+}
+
+/* KT-2371 — a contact's message in a shared discussion: on the other side,
+   in its own colour, so it never reads as one written here. */
+.disc-msg-row[data-role="user"][data-origin="peer"] {
+  justify-content: flex-start;
+}
+
+.disc-msg-row[data-origin="peer"] .disc-msg-bubble[data-role="user"] {
+  background: rgba(var(--kr-success-rgb), 0.1);
+  border-color: rgba(var(--kr-success-rgb), 0.26);
+  border-left-color: var(--kr-success);
+}
+
+.disc-msg-author-kind[data-kind="peer"] {
+  color: var(--kr-success);
+}
+
+/* KT-2369 — a message that did not reach a member of a shared discussion. */
+.disc-msg-undelivered {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: var(--kr-radius-sm);
+  background: rgba(var(--kr-warning-rgb), 0.1);
+  color: var(--kr-warning);
+  font-size: var(--kr-fs-xs);
+}
+
+.disc-msg-undelivered svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.disc-msg-undelivered > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.disc-msg-undelivered small {
+  color: var(--kr-text-secondary);
 }
 
 .disc-msg-row[data-role="deleted"]:not([data-former-role="user"]) {
@@ -2303,9 +2417,19 @@ button.disc-contact-open {
   background: var(--kr-bg-subtle);
 }
 
+.disc-msg-routing-target[data-kind="contact"] {
+  border-color: rgba(var(--kr-success-rgb), 0.26);
+  background: rgba(var(--kr-success-rgb), 0.08);
+}
+
 .disc-msg-routing-tier {
   color: var(--kr-text-tertiary);
   font-weight: 500;
+}
+
+.disc-msg-tool-evidence {
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-fs-xs);
 }
 
 .disc-msg-token-count {
@@ -3399,14 +3523,44 @@ button.disc-contact-open {
   font-size: 13px;
 }
 
-.disc-text-preview-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
+.disc-text-preview > [role="note"] {
   color: var(--kr-text-muted);
 }
+
+.disc-text-preview-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+}
+
+.disc-text-preview-tabs .ui-tab-panel {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--kr-border-light);
+  border-radius: var(--kr-r-sm);
+  background: var(--kr-bg-base);
+}
+
+.disc-text-preview-tabs .ui-tab-panel > :is(.rr-markdown, .disc-text-preview-content) {
+  min-height: 100%;
+  max-height: none;
+  padding: var(--kr-space-3);
+  overflow: visible;
+  border: 0;
+  background: transparent;
+}
+
+.disc-text-preview-tabs .rr-markdown {
+  font-size: var(--kr-type-lg);
+}
+
+.disc-text-preview-tabs .rr-markdown h1 { font-size: var(--kr-type-2xl); }
+.disc-text-preview-tabs .rr-markdown h2 { font-size: var(--kr-type-xl); }
+.disc-text-preview-tabs .rr-markdown h3 { font-size: var(--kr-type-lg); }
 
 .disc-text-preview-download {
   display: inline-flex;
@@ -4551,6 +4705,23 @@ button.disc-contact-open {
 }
 
 /* ── Restricted agent warning ─────────────────────────── */
+.disc-new-access {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+}
+
+.disc-new-access .disc-form-label {
+  margin-bottom: 0;
+}
+
+.disc-new-access small {
+  grid-column: 2;
+  color: var(--kr-text-secondary);
+}
+
 .disc-restricted-warn {
   margin-bottom: 12px;
   padding: 8px 10px;
@@ -4855,8 +5026,8 @@ button.disc-contact-open {
 @media (max-width: 820px) {
   .disc-new-overlay {
     align-items: stretch;
-    height: calc(100dvh - 52px);
-    max-height: calc(100dvh - 52px);
+    height: calc(100dvh - var(--app-bar-h, 52px));
+    max-height: calc(100dvh - var(--app-bar-h, 52px));
     overflow: hidden;
     padding: 0;
   }
@@ -4864,7 +5035,7 @@ button.disc-contact-open {
   .disc-new-card {
     width: 100%;
     height: 100%;
-    max-height: calc(100dvh - 52px);
+    max-height: calc(100dvh - var(--app-bar-h, 52px));
     border: 0;
     border-radius: 0;
   }
@@ -4887,6 +5058,21 @@ button.disc-contact-open {
 
   .disc-create-btn {
     width: 100%;
+  }
+}
+
+/* KT-2398 — on a phone the list is a fixed drawer under the app bar: the panel
+   over it takes the same box, so no part of the list shows around it. */
+@media (max-width: 767px) {
+  .disc-new-overlay {
+    position: fixed;
+    inset: var(--app-bar-h, 0px) 0 0;
+    height: auto;
+    max-height: none;
+  }
+
+  .disc-new-card {
+    max-height: none;
   }
 }
 
@@ -5395,6 +5581,20 @@ button.disc-contact-open {
 
 .disc-model-error-content > p {
   margin: 0;
+}
+
+/* ── Context raise stepper on an oversized-prompt card ─── */
+.disc-context-raise {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-3);
+  margin-top: var(--kr-sp-4);
+  flex-wrap: wrap;
+}
+
+.disc-context-raise-value {
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-secondary);
 }
 
 .disc-model-error-content details {

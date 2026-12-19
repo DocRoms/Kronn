@@ -59,6 +59,7 @@ import { RepositoryResourceRow, type RowMenuAction } from './RepositoryResourceR
 import { RepositoryResourceTransfer, type TransferChoice } from './RepositoryResourceTransfer';
 import { RepositorySkillMigration } from './RepositorySkillMigration';
 import './ProjectRepositoryResourcesPanel.css';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 interface Props {
   projectId: string;
@@ -193,7 +194,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       applyResult(await projectsApi.repositoryResources(targetProjectId));
       return true;
     } catch (reason) {
-      setActionError(userError(reason));
+      if (!isStrongDeclined(reason)) setActionError(userError(reason));
       try {
         applyResult(await projectsApi.repositoryResources(targetProjectId));
       } catch {

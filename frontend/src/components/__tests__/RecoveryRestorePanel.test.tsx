@@ -94,6 +94,21 @@ describe('RecoveryRestorePanel', () => {
     expect(onRestored).toHaveBeenCalled();
   });
 
+  // KT-2355 — made readable, but no program can receive its env: named, never approved silently.
+  it('names each plugin a re-encryption could not approve', async () => {
+    config.getRecoveryStatus.mockResolvedValue({ key_locked: false });
+    config.reencryptImported.mockResolvedValue({ rewritten: 2, already_current: 0, untouched: 0, invalid_env: ['Plugin "Acme": ACME_TOKEN'] });
+    const tt = (k: string, ...a: (string | number)[]) => a.length ? `${k}:${a.join(',')}` : k;
+    render(<RecoveryRestorePanel toast={toast} t={tt} onRestored={onRestored} />);
+    await waitFor(() => expect(screen.getByText('mcp.recovery.reencryptCta')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('recovery-restore-cta'));
+    fireEvent.change(screen.getByTestId('recovery-restore-passphrase'), { target: { value: 'old pass' } });
+    await waitFor(() => expect((screen.getByTestId('recovery-restore-submit') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('recovery-restore-submit'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('mcp.recovery.reencrypted.other:2', 'success'));
+    expect(toast).toHaveBeenCalledWith('mcp.recovery.invalidEnv.one:1,Plugin "Acme": ACME_TOKEN', 'error');
+  });
+
   it('counts rows put back from locked-secrets files and names those files (CF-05)', async () => {
     config.getRecoveryStatus.mockResolvedValue({ key_locked: false });
     config.reencryptImported.mockResolvedValue({ rewritten: 0, already_current: 1, untouched: 0, restored_from_files: 3 });

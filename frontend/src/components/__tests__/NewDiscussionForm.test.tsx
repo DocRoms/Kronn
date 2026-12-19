@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { NewDiscussionForm } from '../NewDiscussionForm';
+import { InContainerContext } from '../../lib/hostContext';
 import type { Project, AgentDetection, AgentReadiness, AgentType, AgentsConfig } from '../../types/generated';
 import { loadDraft, NEW_DISCUSSION_DRAFT_ID } from '../../lib/chat-drafts';
 import type { ExternalApiConnectionView } from '../../lib/api';
@@ -1589,6 +1590,26 @@ describe('NewDiscussionForm — native agents need to be enabled', () => {
     expect(document.querySelector('.disc-create-btn')).not.toBeDisabled();
   });
 
+  // KT-2451 — enabled, a native agent below Accès complet is refused, never run confined.
+  it('says Kronn does not launch an enabled native agent below Full access, not that it runs confined', async () => {
+    render(
+      <NewDiscussionForm
+        projects={[]}
+        agents={[{ ...AGENT, name: 'Gemini CLI', agent_type: 'GeminiCli', path: '/usr/bin/gemini' }]}
+        configLanguage="fr"
+        agentAccess={{ gemini_cli: { full_access: false, native_enabled: true } } as unknown as AgentsConfig}
+        onSubmit={vi.fn()}
+        onClose={vi.fn()}
+        onNavigate={vi.fn()}
+        t={(key: string, ...args: unknown[]) => (args.length ? `${key}:${args.join('|')}` : key)}
+      />,
+    );
+    const link = await screen.findByText('access.restricted.link');
+    expect(link.parentElement?.textContent).toContain('access.restricted.nativeRefused:Gemini CLI');
+    expect(link.parentElement?.textContent).not.toContain('access.restricted.agent');
+    expect(screen.queryByTestId('full-access-required')).toBeNull();
+  });
+
   it('launches OpenCode once the old switch is on (it counts as an enable)', () => {
     renderWith(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'disc.prompt' }), {
@@ -1656,6 +1677,24 @@ describe('NewDiscussionForm — pre-launch agent check (KT-1107)', () => {
 
   afterEach(async () => {
     (await readinessMock()).mockReset().mockResolvedValue([]);
+  });
+
+  it('shows inherited access and carries an explicit choice only for this new discussion', async () => {
+    const api = await import('../../lib/api');
+    vi.mocked(api.trust.instance).mockResolvedValueOnce({
+      setting: { scope: 'instance', level: 'full' }, effective: { level: 'full', source: 'instance', explicit: true }, agents: [],
+    } as never);
+    (await readinessMock()).mockResolvedValue(ALL_READY());
+    const { onSubmit } = renderTwoAgents();
+    const picker = await screen.findByRole('combobox', { name: 'access.title' });
+    expect(picker).toHaveValue('inherit');
+    await waitFor(() => expect(picker.querySelector('option[value="inherit"]')).toHaveTextContent('trust.level.full'));
+    fireEvent.change(picker, { target: { value: 'standard' } });
+    // The form's own level holds them, not the default access: no link to it.
+    await waitFor(() => expect(document.querySelector('.disc-restricted-warn')).not.toBeNull());
+    expect(screen.queryByText('access.restricted.link')).toBeNull();
+    await clickCreate();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ accessLevel: 'standard' })));
   });
 
   it('launches nothing while an agent is not ready, and shows each state with its reason', async () => {
@@ -2010,6 +2049,27 @@ describe('NewDiscussionForm — Configuration links open in a new tab', () => {
     fireEvent.click(link);
     expect(onClose).toHaveBeenCalledOnce();
     expect(onNavigate).toHaveBeenCalledWith('settings', { scrollTo: 'settings-trust' });
+  });
+
+  it('says Codex under Docker runs unconfined, never that it runs confined (KT-2451)', async () => {
+    render(
+      <InContainerContext.Provider value>
+        <NewDiscussionForm
+          projects={[]}
+          agents={[CODEX_AGENT]}
+          configLanguage="fr"
+          agentAccess={{ codex: { full_access: false } } as unknown as AgentsConfig}
+          onSubmit={vi.fn()}
+          onClose={vi.fn()}
+          onNavigate={vi.fn()}
+          t={(key: string) => key}
+        />
+      </InContainerContext.Provider>,
+    );
+    await waitFor(() => expect(document.body.textContent).toContain('access.restricted.codexContainer'));
+    expect(document.body.textContent).not.toContain('access.restricted.agent');
+    // The default access cannot confine Codex there: no link to it.
+    expect(screen.queryByText('access.restricted.link')).toBeNull();
   });
 
   it('says nothing when the agent runs at Accès complet by default (KT-2103)', async () => {

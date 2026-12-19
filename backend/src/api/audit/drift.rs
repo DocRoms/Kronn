@@ -260,8 +260,9 @@ pub async fn partial_audit(
     partial_audit_opened(state, id, req, None).await
 }
 
-/// [`partial_audit`] launched by an agent: the refresh, and the validation
-/// room it opens, are held to `opener`'s level.
+/// [`partial_audit`] launched by an agent: each step of the refresh, and the
+/// validation room it opens, are held to `opener`'s level (its room's or run's,
+/// else Standard).
 pub async fn partial_audit_opened(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -523,6 +524,7 @@ pub async fn run_partial_pipeline(
         &state,
         &agent_type,
         connection_id.as_deref(),
+        opener.as_ref(),
     )
     .await
     {
@@ -2136,6 +2138,7 @@ pub async fn run_partial_pipeline(
                 session_tokens_at_message: None,
                 author_cli_ordinal: None,
                 session_continuity: None,
+                access: None,
                 kind: Default::default(),
                 model: None, lint_report: None,
                 id: uuid::Uuid::new_v4().to_string(),
@@ -2607,6 +2610,7 @@ mod partial_finalize_tests {
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,

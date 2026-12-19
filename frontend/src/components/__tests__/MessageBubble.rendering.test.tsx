@@ -37,6 +37,8 @@ vi.mock('../../lib/api', async () => {
       getServerConfig: vi.fn().mockResolvedValue({ pseudo: null, avatar_email: null }),
       getAgentAccess: vi.fn().mockResolvedValue(null),
     },
+    // KT-2448 — avatars come from the backend; `null` = Gravatar unreachable.
+    contacts: { ...(real as { contacts: object }).contacts, gravatar: vi.fn().mockResolvedValue(null) },
   };
 });
 
@@ -48,7 +50,7 @@ import {
 import { parseModelErrorEvent } from '../../lib/modelErrorEvent';
 import { MODEL_TIER_ICONS } from '../../lib/constants';
 import { DELETED_MESSAGE_MARKER } from '../../lib/messageContent';
-import { config as configApi } from '../../lib/api';
+import { config as configApi, contacts as contactsApi } from '../../lib/api';
 import type { DiscussionMessage, MessageRole } from '../../types/generated';
 
 function makeMessage(overrides: Partial<DiscussionMessage> = {}): DiscussionMessage {
@@ -111,6 +113,23 @@ function renderBubble(
 }
 
 describe('MessageBubble — role-based bubble variant', () => {
+  it('opens saved activity below the reply and all its footer actions', () => {
+    const tool = makeMessage({ id: 'tool', role: 'System', content: '[agent-native: Bash({"command":"pwd"})]' });
+    const { container } = renderBubble(makeMessage({ tokens_used: 42 }), { toolMessages: [tool] });
+    const footer = container.querySelector('.disc-msg-footer')!;
+    const group = screen.getByTestId('tool-calls-group');
+    const toggle = within(group).getByRole('button');
+    expect(footer.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle).toHaveClass('agent-working-details-toggle');
+    fireEvent.click(toggle);
+    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect(panel).toHaveTextContent('pwd');
+    expect(toggle.nextElementSibling).toBe(panel);
+    expect(container.querySelector('.disc-msg-bubble')?.lastElementChild).toBe(group);
+    fireEvent.click(toggle);
+    expect(screen.queryByText('pwd')).toBeNull();
+  });
+
   it('tags a User message bubble with data-role="user"', () => {
     const { container } = renderBubble(makeMessage({ role: 'User', content: 'hi' }));
     const bubble = container.querySelector('.disc-msg-bubble');
@@ -338,15 +357,27 @@ describe('MessageBubble — author pseudo / avatar (User)', () => {
     expect(container).toHaveTextContent('garde @inconnu et @codex littéraux');
   });
 
-  it('renders gravatar <img> when author_avatar_email is set', () => {
+  it('renders the avatar the backend loaded when author_avatar_email is set', async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:peer-alpha');
+    (contactsApi.gravatar as ReturnType<typeof vi.fn>).mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
     const { container } = renderBubble(
       makeMessage({ role: 'User', content: 'hello', author_pseudo: 'PeerAlpha', author_avatar_email: 'peer@example.com' }),
     );
-    const img = container.querySelector('img.disc-msg-author-avatar') as HTMLImageElement | null;
-    expect(img).not.toBeNull();
-    expect(img?.getAttribute('src')).toContain('gravatar.com');
+    await waitFor(() => expect(container.querySelector('img.disc-msg-author-avatar')).not.toBeNull());
+    expect(container.querySelector('img.disc-msg-author-avatar')?.getAttribute('src')).toBe('blob:peer-alpha');
+    expect(container.querySelector('.disc-msg-author-initials')).toBeNull();
     // Name still rendered alongside the avatar.
     expect(screen.getByText('PeerAlpha')).toBeInTheDocument();
+  });
+
+  it('keeps the initials when the author avatar cannot load', async () => {
+    const { container } = renderBubble(
+      makeMessage({ role: 'User', content: 'hello', author_pseudo: 'PeerCharlie', author_avatar_email: 'charlie@example.test' }),
+    );
+    await waitFor(() => expect(contactsApi.gravatar).toHaveBeenCalledWith(expect.stringMatching(/^[0-9a-f]{64}$/), 20));
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector('img.disc-msg-author-avatar')).toBeNull();
+    expect(container.querySelector('.disc-msg-author-initials')?.textContent).toBe('PE');
   });
 
   it('renders 2-letter uppercased initials when only author_pseudo is set', () => {
@@ -568,13 +599,14 @@ describe('MessageBubble — @user carries the real human identity', () => {
   });
 
   it('shows the Gravatar when an avatar e-mail is configured', async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:mention');
+    (contactsApi.gravatar as ReturnType<typeof vi.fn>).mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }));
     const { container } = await renderWithIdentity({
       pseudo: 'Romu - mac',
       avatar_email: 'romu@example.com',
     });
-    const img = container.querySelector<HTMLImageElement>('img.disc-user-mention-avatar');
-    expect(img).not.toBeNull();
-    expect(img?.getAttribute('src')).toContain('gravatar.com');
+    await waitFor(() => expect(container.querySelector('img.disc-user-mention-avatar')).not.toBeNull());
+    expect(container.querySelector('img.disc-user-mention-avatar')?.getAttribute('src')).toBe('blob:mention');
   });
 
   it('falls back to the canonical @user when no identity is configured', async () => {
@@ -1175,9 +1207,112 @@ describe('MessageBubble — inline CTAs', () => {
     expect(screen.queryByText('disc.retryAgent')).not.toBeInTheDocument();
   });
 
+  it('offers no model change on a start no model would lift, and keeps its retry', () => {
+    const onRetryAgentDispatch = vi.fn();
+    const card = {
+      kind: 'agent_error', status: null, summary: 'refused', detail: 'over the data folder',
+      tier: 'default', retry_dispatch_id: 'job-level', retried: false,
+    };
+    const content = '[kronn:agent-error]\n' + JSON.stringify({ ...card, model_change: false });
+    renderBubble(makeMessage({ role: 'System', content, agent_type: 'ClaudeCode' }), {
+      onRetryAgentDispatch,
+    });
+
+    expect(screen.queryByText('disc.changeTierModel')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('disc.retryAgent'));
+    expect(onRetryAgentDispatch).toHaveBeenCalledWith('job-level', 'ClaudeCode');
+    // A card stored before the field existed keeps the model change.
+    expect(parseModelErrorEvent('[kronn:agent-error]\n' + JSON.stringify(card))?.model_change).toBe(true);
+  });
+
   it('rejects malformed model-error events instead of hiding their raw content', () => {
     expect(parseModelErrorEvent('[kronn:model-error]\n{"status":404}')).toBeNull();
     expect(parseModelErrorEvent('ordinary system error')).toBeNull();
+  });
+
+  it('parses the structured context of an oversized-prompt card and ignores a malformed one', () => {
+    const base = {
+      kind: 'agent_error', status: null, summary: 's', detail: 'd', tier: 'default',
+    };
+    const withContext = parseModelErrorEvent('[kronn:agent-error]\n' + JSON.stringify({
+      ...base,
+      context: {
+        model: 'qwen3:8b', window_tokens: 8_192, model_limit: null, origin: 'model_override',
+      },
+    }));
+    expect(withContext?.context).toEqual({
+      model: 'qwen3:8b', window_tokens: 8_192, model_limit: null, origin: 'model_override',
+    });
+    // A malformed context must not discard the card itself.
+    const malformed = parseModelErrorEvent('[kronn:agent-error]\n' + JSON.stringify({
+      ...base,
+      context: { model: 'qwen3:8b', window_tokens: -1, origin: 'model_override' },
+    }));
+    expect(malformed).not.toBeNull();
+    expect(malformed?.context).toBeNull();
+  });
+
+  it.each([[2047, null], [1048576, null], [8192, 8192]])(
+    'keeps the card without a raise action for window %s and limit %s',
+    (window_tokens, model_limit) => {
+      const card = parseModelErrorEvent('[kronn:agent-error]\n' + JSON.stringify({
+        kind: 'agent_error', status: null, summary: 'too long', detail: 'details', tier: 'default',
+        context: { model: 'qwen3:8b', window_tokens, model_limit, origin: 'model_override' },
+      }));
+      expect(card?.context).toBeNull();
+    },
+  );
+
+  it('offers the context raise stepper on an Ollama oversized-prompt card', () => {
+    const content = '[kronn:agent-error]\n' + JSON.stringify({
+      kind: 'agent_error',
+      status: null,
+      summary: '« qwen3.8:27b-mlx » a refusé la requête (prompt trop long).',
+      detail: 'prompt is about 20093 tokens but the context window is 12272',
+      tier: 'default',
+      retry_dispatch_id: 'job-ctx',
+      retried: false,
+      context: {
+        model: 'qwen3.8:27b-mlx',
+        window_tokens: 12_272,
+        model_limit: 1_048_576,
+        origin: 'model_estimate',
+      },
+    });
+    renderBubble(makeMessage({
+      role: 'System',
+      content,
+      agent_type: 'Ollama',
+      model: 'qwen3.8:27b-mlx',
+      model_tier: 'default',
+    }));
+
+    expect(screen.getByTestId('disc-model-error-content')).toBeInTheDocument();
+    expect(screen.getByTestId('disc-context-raise')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['LiteLlm', 'qwen3:8b'],
+    ['Ollama', 'a-different-model'],
+  ] as const)('does not change another model from a %s card for %s', (agent_type, model) => {
+    const content = '[kronn:agent-error]\n' + JSON.stringify({
+      kind: 'agent_error', status: null, summary: 'too long', detail: 'details', tier: 'default',
+      context: { model: 'qwen3:8b', window_tokens: 8192, model_limit: null, origin: 'model_override' },
+    });
+    renderBubble(makeMessage({ role: 'System', content, agent_type, model }));
+    expect(screen.getByTestId('disc-model-error-content')).toBeInTheDocument();
+    expect(screen.queryByTestId('disc-context-raise')).not.toBeInTheDocument();
+  });
+
+  it('leaves a card without a raisable context free of the stepper', () => {
+    const content = '[kronn:agent-error]\n' + JSON.stringify({
+      kind: 'agent_error', status: null, summary: 'unreachable', detail: 'vpn',
+      tier: 'default', retry_dispatch_id: null, retried: false,
+    });
+    renderBubble(makeMessage({ role: 'System', content, agent_type: 'Ollama' }));
+
+    expect(screen.getByTestId('disc-model-error-content')).toBeInTheDocument();
+    expect(screen.queryByTestId('disc-context-raise')).not.toBeInTheDocument();
   });
 
   it('upgrades a legacy raw LiteLLM 404 into the same compact CTA', () => {

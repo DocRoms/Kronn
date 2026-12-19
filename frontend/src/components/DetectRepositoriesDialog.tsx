@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { EyeOff, Loader2, X } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { userError } from '../lib/userError';
 import { Button } from './ui/Button';
 import type { DetectedRepo } from '../types/generated';
@@ -26,6 +27,8 @@ export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepo
   const [error, setError] = useState<string | null>(null);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   const [adding, setAdding] = useState(false);
+  // Focus enters the dialog on open, so Escape reaches it (KT-2335).
+  const dialogRef = useDialogFocus<HTMLDivElement>({ onEscape: () => { if (!adding) onClose(); } });
 
   useEffect(() => {
     let alive = true;
@@ -88,13 +91,13 @@ export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepo
   return (
     <div className="dash-modal-overlay" onClick={() => !adding && onClose()}>
       <div
+        ref={dialogRef}
         className="dash-modal detect-repos"
         role="dialog"
         aria-modal="true"
         aria-labelledby="detect-repos-title"
         data-testid="detect-repos"
         onClick={e => e.stopPropagation()}
-        onKeyDown={e => { if (e.key === 'Escape' && !adding) onClose(); }}
       >
         <div className="dash-modal-header">
           <h3 id="detect-repos-title" className="dash-modal-title">{t('projects.detect.title')}</h3>

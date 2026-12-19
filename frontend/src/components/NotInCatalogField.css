@@ -1,0 +1,21 @@
+/* KT-2325 — the field, then why its value is marked. */
+.not-in-catalog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.not-in-catalog-field > p {
+  margin: 0;
+}
+
+.not-in-catalog-field > .searchable-select .searchable-select-control input {
+  text-overflow: ellipsis;
+}
+
+/* The setting beside the model stays level with the field, not with its hint. */
+.fbr-line:has(> .fbr-model > .not-in-catalog-field) {
+  align-items: flex-start;
+}

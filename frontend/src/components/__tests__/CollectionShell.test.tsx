@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Archive, Trash2 } from 'lucide-react';
 import { CollectionShell, type CollectionAction } from '../CollectionShell';
 import { useObjectPins } from '../../hooks/useObjectPins';
+import { useCollectionSidebarOpen } from '../../hooks/usePersistentSidebarOpen';
 import { useWidePanel } from '../../lib/widePanel';
 import { expectOnePrimary } from '../../test/onePrimary';
 
@@ -108,6 +109,25 @@ describe('CollectionShell', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('keeps its « … » menu and its filters above the window\'s bottom, scrolling inside (KT-2394)', () => {
+    // 568×320: both open 147px down, under the drawer's one row.
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 147, bottom: 181, left: 0, right: 240, width: 240, height: 34, x: 0, y: 147, toJSON: () => ({}) });
+    const height = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 320 });
+    try {
+      render(<Fixture />);
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+      expect(screen.getByRole('menu', { name: 'More actions' }).style.maxHeight).toBe('165px');
+      fireEvent.keyDown(window, { key: 'Escape' });
+      fireEvent.click(screen.getByRole('button', { name: 'collection.filters' }));
+      expect(screen.getByRole('dialog', { name: 'collection.filters' }).style.maxHeight).toBe('165px');
+      expect(collectionShellCss).toMatch(/\.collection-shell-menu, \.collection-shell-filter-panel \{ overflow-y: auto; overscroll-behavior: contain; \}/);
+    } finally {
+      if (height) Object.defineProperty(window, 'innerHeight', height);
+      rect.mockRestore();
+    }
   });
 
   it('filters, favorites, and renders the shared empty state', () => {
@@ -667,6 +687,60 @@ describe('CollectionShell — empty states (KT-1897)', () => {
     rerender(<EmptyFixture list={[]} loadState="failed" />);
     expect(screen.queryByText('common.loading')).toBeNull();
     expect(document.querySelector('.ui-empty-state')).toBeNull();
+  });
+});
+
+// KT-2320 — the shell as the pages hold it: on a phone the list is a drawer
+// over the item, so an address that names one opens on it.
+describe('CollectionShell — a phone opens on the item an address names', () => {
+  function RoutedFixture({ selectedId, sidebarOnly = false }: { selectedId: string | null; sidebarOnly?: boolean }) {
+    const [sidebarOpen, setSidebarOpen] = useCollectionSidebarOpen(true, selectedId);
+    return <CollectionShell<Item> empty={EMPTY} sidebarOnly={sidebarOnly}
+      ariaLabel="Routed collection" title="Things" items={items} getId={item => item.id} getLabel={item => item.name}
+      persistence={{ query: '', onQueryChange: () => {}, favoritesOnly: false, onFavoritesOnlyChange: () => {} }}
+      selectedId={selectedId} onSelect={() => {}}
+      isMobile sidebarOpen={sidebarOpen} onSidebarOpenChange={setSidebarOpen} labels={labels}
+      slots={{ renderDetail: item => <p>Detail: {item?.name ?? 'none'}</p> }}
+    />;
+  }
+  const list = () => screen.queryByRole('complementary', { name: 'Routed collection' });
+
+  it('opens a deep link on its item, the list closed behind the opener', () => {
+    render(<RoutedFixture selectedId="two" />);
+    expect(list()).toBeNull();
+    expect(screen.getByText('Detail: Two')).toBeInTheDocument();
+    const opener = screen.getByRole('button', { name: 'Open collection' });
+    expect(opener).toHaveClass('collection-shell-open');
+    fireEvent.click(opener);
+    expect(list()).toBeInTheDocument();
+  });
+
+  it('opens the bare address on the list, the only way to pick an item on a phone', () => {
+    render(<RoutedFixture selectedId={null} />);
+    expect(list()).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open collection' })).toBeNull();
+  });
+
+  it('closes the open list when a link or Back names another item', () => {
+    const view = render(<RoutedFixture selectedId="one" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open collection' }));
+    view.rerender(<RoutedFixture selectedId="one" />);
+    expect(list()).toBeInTheDocument();
+
+    view.rerender(<RoutedFixture selectedId="two" />);
+    expect(list()).toBeNull();
+    expect(screen.getByText('Detail: Two')).toBeInTheDocument();
+  });
+
+  it('gives a sidebar-only page the same opener on a phone, not the desktop rail', () => {
+    render(<RoutedFixture selectedId="one" sidebarOnly />);
+    expect(list()).toBeNull();
+    const opener = screen.getByRole('button', { name: 'Open collection' });
+    expect(opener).toHaveClass('collection-shell-open');
+    expect(opener).toHaveAttribute('data-sidebar-only', 'true');
+    expect(opener).not.toHaveClass('collection-shell-sidebar-rail');
+    fireEvent.click(opener);
+    expect(list()).toBeInTheDocument();
   });
 });
 

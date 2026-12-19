@@ -8,6 +8,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { KeyRound, Lock, RotateCw, ShieldOff, Copy, Check } from 'lucide-react';
 import { publicationCredentials as api } from '../../lib/api';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 import type { GrantRole, HumanCredential } from '../../types/generated';
 import './PublicationCredentials.css';
 import type { ToastFn } from '../../hooks/useToast';
@@ -96,8 +97,9 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
         setMinted({ label: created.credential.label, secret: created.secret });
         setLabel('');
         await load(authority.trim());
-      } catch {
-        toast(t('settings.credentials.enrolFailed'), 'error');
+      } catch (error) {
+        // KT-2332: a closed code dialog enrols nothing and reports nothing.
+        if (!isStrongDeclined(error)) toast(t('settings.credentials.enrolFailed'), 'error');
       }
     });
   };
@@ -110,8 +112,8 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
         await api.revoke(authority.trim(), credential.id, reason || '—');
         await load(authority.trim());
         toast(t('settings.credentials.revoked', credential.label), 'success');
-      } catch {
-        toast(t('settings.credentials.revokeFailed'), 'error');
+      } catch (error) {
+        if (!isStrongDeclined(error)) toast(t('settings.credentials.revokeFailed'), 'error');
       }
     });
   };
@@ -122,7 +124,9 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
         const secret = await api.rotate(authority.trim(), credential.id);
         setMinted({ label: credential.label, secret });
         await load(authority.trim());
-      } catch {
+      } catch (error) {
+        // A closed code dialog replaced nothing: the secret shown is still current.
+        if (isStrongDeclined(error)) return;
         // The displayed secret may already be the one that was replaced, and a
         // stale secret shown as current is worse than none at all.
         setMinted(null);
@@ -153,8 +157,8 @@ export function PublicationCredentialsSection({ toast, t }: Props) {
         setCredentials(null);
         setAuthority('');
         setMinted(null);
-      } catch {
-        toast(t('settings.credentials.rotateAdminFailed'), 'error');
+      } catch (error) {
+        if (!isStrongDeclined(error)) toast(t('settings.credentials.rotateAdminFailed'), 'error');
       }
     });
   };

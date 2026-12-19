@@ -3,8 +3,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { FolderInput, Loader2, ShieldAlert, Sparkles, Trash2 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
 import { userError } from '../lib/userError';
-import { formatBytes } from '../lib/live-page-weight';
+import { useFormatBytes } from '../hooks/useFormatBytes';
 import type { LaneSeedCandidate, LaneSeedSecretFinding, ProjectLaneSeeds } from '../types/generated';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 interface Props {
   projectId: string;
@@ -20,6 +21,7 @@ interface Held {
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((path, i) => path === b[i]);
 
 export function ProjectLaneSeedsSetting({ projectId, t }: Props) {
+  const formatBytes = useFormatBytes();
   const [state, setState] = useState<ProjectLaneSeeds | null>(null);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -53,7 +55,7 @@ export function ProjectLaneSeedsSetting({ projectId, t }: Props) {
         setDraft('');
       }
     } catch (e) {
-      setError(userError(e));
+      if (!isStrongDeclined(e)) setError(userError(e));
     } finally {
       setSaving(false);
     }

@@ -139,7 +139,7 @@ async function quickExecRefusal(page: Page, command: string, args: string[]) {
   await page.goto('/workflows/qe');
   await settle(page);
   await page.getByRole('button', { name: /Créer ou importer|Create or import/ }).first().click();
-  await page.getByRole('button', { name: /Nouveau Quick Exec|New Quick Exec/ }).first().click();
+  await page.getByRole('button', { name: /Nouvelle action rapide CLI|New CLI quick action/ }).first().click();
   const form = page.locator('section.qe-form');
   await expect(form).toBeVisible();
   await form.locator('label.qe-form-wide input').first().fill(`r12 ${command}`);
@@ -169,13 +169,13 @@ async function editorRefusal(page: Page, workflowId: string, tab: RegExp, change
 
 const EDITOR_CHANGES: Record<EditorCase, [RegExp, (page: Page) => Promise<void>]> = {
   'allowlist-nice': [/Config/, async page => {
-    await page.getByLabel(/Allowlist Exec/).fill('date, nice');
+    await page.getByLabel(/Binaires autorisés pour Exec|Exec allowlist/).fill('date, nice');
   }],
   'exec-timeout': [/Steps|Étapes/, async page => {
     await page.getByRole('textbox', { name: /^(Binaire|Binary)$/ }).first().fill('timeout');
   }],
   'setup-nice': [/Steps|Étapes/, async page => {
-    await page.getByRole('textbox', { name: /^Setup command$/ }).fill('nice');
+    await page.getByRole('textbox', { name: /^Commande de préparation$/ }).fill('nice');
   }],
   'source-nice': [/Steps|Étapes/, async page => {
     await page.getByRole('textbox', { name: /^(Binaire|Binary)$/ }).first().fill('nice');

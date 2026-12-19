@@ -9,6 +9,11 @@
   z-index: var(--kr-z-modal);
 }
 
+/* Opened from another dialog (the add-project one): above it. */
+.folder-picker-overlay[data-nested='true'] {
+  z-index: var(--kr-z-modal-nested);
+}
+
 .folder-picker {
   background: var(--kr-bg-surface);
   border: 1px solid var(--kr-border);
@@ -154,4 +159,6 @@
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-sm);
   margin-right: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

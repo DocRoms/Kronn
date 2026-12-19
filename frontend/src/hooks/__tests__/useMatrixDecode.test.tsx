@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { StrictMode } from 'react';
 import { render, act } from '@testing-library/react';
 import { useMatrixDecode } from '../useMatrixDecode';
 
@@ -13,6 +14,17 @@ describe('useMatrixDecode', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('finishes the first decode after StrictMode replays the effect', () => {
+    const title = 'Compare agents · ClaudeCode';
+    const { getByTestId } = render(
+      <StrictMode><TestHarness text={title} active /></StrictMode>,
+    );
+    expect(getByTestId('out').textContent).not.toBe(title);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(getByTestId('out').textContent).toBe(title);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('returns target verbatim when inactive', () => {

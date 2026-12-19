@@ -1,9 +1,12 @@
+import { useEffect, useId } from 'react';
 import { useModelCatalogSnapshot } from '../hooks/useModelCatalogSnapshot';
 import { modelForAgentTier } from '../lib/constants';
 import { useT } from '../lib/I18nContext';
-import { catalogModelOptions, catalogTierEntry, modelRuntimeTargetId } from '../lib/modelCatalogSelection';
+import { catalogModelOptions, catalogTierEntry, modelRuntimeTargetId, notInCatalogLabel } from '../lib/modelCatalogSelection';
 import type { AgentType, ModelTier, ModelTierConfig, ModelTiersConfig } from '../types/generated';
-import { SearchableSelect } from './SearchableSelect';
+import { NotInCatalogHint } from './NotInCatalogField';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect';
+import { Button } from './ui/Button';
 
 interface Props {
   agent: AgentType;
@@ -16,12 +19,16 @@ interface Props {
   reasoningEffort?: string;
   onReasoningChange?: (mode: string) => void;
   disabled?: boolean;
+  /** KT-2508 — the model an empty field runs, when the caller resolves it. */
+  defaultModel?: string;
+  /** KT-2508 — whether the empty field's default is a model the runtime lacks. */
+  onDefaultMissing?: (missing: boolean) => void;
 }
 
 /** CLI refreshes do not select a model or probe an HTTP connection. */
 export function ModelCatalogPicker({
   agent, connectionId, value, onChange, tier = 'default', modelTiers, targetModelTiers,
-  reasoningEffort = '', onReasoningChange, disabled = false,
+  reasoningEffort = '', onReasoningChange, disabled = false, defaultModel, onDefaultMissing,
 }: Props) {
   const { t } = useT();
   const runtime = modelRuntimeTargetId(agent, connectionId);
@@ -32,26 +39,41 @@ export function ModelCatalogPicker({
   const http = Boolean(connectionId) || ['Ollama', 'LiteLlm', 'Nvidia'].includes(agent);
   const configured = targetModelTiers?.[tier] || (http ? targetModelTiers?.default : null)
     || (connectionId ? '' : modelForAgentTier(agent, tier, modelTiers, ''));
-  const effective = catalogTierEntry(target, tier, value || configured, http);
+  const fallback = catalogTierEntry(target, tier, defaultModel || configured, http);
+  const effective = value ? catalogTierEntry(target, tier, value, http) : fallback;
+  // KT-2508 — a default the runtime lacks is shown to replace, never offered.
+  const missing = fallback?.availability === 'unavailable';
+  useEffect(() => { onDefaultMissing?.(missing); }, [missing, onDefaultMissing]);
+  // KT-2325 — a saved value the catalog lacks: the field shows it with a short
+  // marker that fits, the explanation stays visible under the field.
   const modelOptions = catalogModelOptions(target, value, t, () => '');
-  const modes = [...new Set(effective?.reasoning_modes ?? [])].map(mode => ({
+  const modelMissing = modelOptions.some(option => option.notInCatalog);
+  const modes: SearchableSelectOption[] = [...new Set(effective?.reasoning_modes ?? [])].map(mode => ({
     value: mode, label: mode, disabled: effective?.availability === 'unavailable',
   }));
-  if (reasoningEffort && !modes.some(mode => mode.value === reasoningEffort)) {
-    modes.push({ value: reasoningEffort, label: `${reasoningEffort} — ${t('modelCatalog.notInCatalog')}`, disabled: true });
+  const effortMissing = Boolean(reasoningEffort) && !modes.some(mode => mode.value === reasoningEffort);
+  if (effortMissing) {
+    modes.push({ value: reasoningEffort, label: notInCatalogLabel(reasoningEffort),
+      description: t('modelCatalog.notInCatalog'), disabled: true });
   }
+  const hintId = useId();
+  const hint = (id: string) => <NotInCatalogHint id={id} t={t} />;
 
   return (
     <div>
-      <div className="flex-row gap-3">
+      <div className="flex-row gap-3 model-catalog-picker-fields">
         <div className="flex-1">
           <label className="wf-label">{t('wiz.model')}</label>
           <SearchableSelect
             value={value} options={modelOptions} onChange={onChange} disabled={disabled}
-            label={t('wiz.model')} placeholder={effective?.model_id || configured || t('config.defaultModel')}
+            label={t('wiz.model')} placeholder={missing && fallback
+              ? `${fallback.model_id} — ${t('modelCatalog.unavailable')}`
+              : fallback?.model_id || defaultModel || configured || t('config.defaultModel')}
             emptyLabel={t('modelCatalog.empty')} clearLabel={t('config.defaultModel')}
             allowCustomValue customValueHint={t('modelCatalog.notInCatalog')}
+            describedBy={modelMissing ? `${hintId}-model` : undefined}
           />
+          {modelMissing && hint(`${hintId}-model`)}
         </div>
         {onReasoningChange && <div className="flex-1">
           <label className="wf-label">{t('wiz.reasoningEffort')}</label>
@@ -59,12 +81,14 @@ export function ModelCatalogPicker({
             value={reasoningEffort} options={modes} onChange={onReasoningChange} disabled={disabled}
             label={t('wiz.reasoningEffort')} placeholder={effective?.default_reasoning_mode || t('config.defaultModel')}
             emptyLabel={t('modelCatalog.empty')} clearLabel={t('config.defaultModel')}
+            describedBy={effortMissing ? `${hintId}-effort` : undefined}
           />
+          {effortMissing && hint(`${hintId}-effort`)}
         </div>}
       </div>
       {catalog.error && <p role="alert" className="text-xs text-ghost">
         {t('modelCatalog.loadError')}{' '}
-        <button type="button" className="wf-icon-btn" disabled={catalog.loading} onClick={catalog.refetch}>{t('modelCatalog.reload')}</button>
+        <Button size="sm" disabled={catalog.loading} onClick={catalog.refetch}>{t('modelCatalog.reload')}</Button>
       </p>}
     </div>
   );

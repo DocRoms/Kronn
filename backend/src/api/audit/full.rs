@@ -279,8 +279,8 @@ pub async fn full_audit(
     full_audit_opened(state, id, req, None).await
 }
 
-/// [`full_audit`] launched by an agent: the audit, and the validation room it
-/// opens, are held to `opener`'s level.
+/// [`full_audit`] launched by an agent: each step, and the validation room it
+/// opens, are held to `opener`'s level (its room's or run's, else Standard).
 pub async fn full_audit_opened(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -395,6 +395,7 @@ pub async fn full_audit_opened(
         &state,
         &agent_type,
         requested_connection_id.as_deref(),
+        opener.as_ref(),
     )
     .await
     {
@@ -1795,6 +1796,7 @@ pub async fn full_audit_opened(
                         project_id: project_id.clone(),
                         tokens: tokens.clone(),
                         step_target: analysis_step.target_file.to_string(),
+                        opener: opener.clone(),
                     };
                     let outcome = super::cross_audit::run_cross_step(
                         &runner, &project_path, agents,
@@ -3704,6 +3706,7 @@ pub async fn full_audit_opened(
             session_tokens_at_message: None,
             author_cli_ordinal: None,
             session_continuity: None,
+            access: None,
             kind: Default::default(),
             model: None,
             lint_report: None,
@@ -4793,17 +4796,32 @@ pub async fn cancel_audit(
                 pid,
                 project_id
             );
-            // Kill the process tree: first try killing the process group, then the process itself
-            let _ = crate::core::cmd::sync_tool_cmd("kill")
-                .args(["-9", &format!("-{}", pid)]) // negative PID = process group
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-            let _ = crate::core::cmd::sync_tool_cmd("kill")
-                .args(["-9", &pid.to_string()])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            // The agent leads a group of its own (setpgid at spawn): the group
+            // goes, then the process itself. By kill(2), never a `kill`
+            // program (KT-2378).
+            #[cfg(unix)]
+            {
+                crate::core::cmd::kill_group(pid);
+                // SAFETY: getpid(2) only reads this process's id.
+                let own = unsafe { libc::getpid() };
+                if let Some(pid) = libc::pid_t::try_from(pid)
+                    .ok()
+                    .filter(|pid| *pid > 1 && *pid != own)
+                {
+                    // SAFETY: a plain signal to the agent's process.
+                    unsafe {
+                        libc::kill(pid, libc::SIGKILL);
+                    }
+                }
+            }
+            // Windows has no `kill`: the tree goes as a run's own stop ends it (KT-2396).
+            #[cfg(windows)]
+            {
+                let _ = crate::core::cmd::taskkill_tree(pid)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
         }
     }
 

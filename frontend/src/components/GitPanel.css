@@ -5,9 +5,9 @@
   width: var(--kr-panel-w);
 }
 
-.git-panel[data-expanded="true"] {
-  width: min(1040px, calc(100vw - 320px));
-  max-width: 100%;
+/* KT-2327 — expanded, it asks the side panel for more room (SidePanelShell.css). */
+.side-panel-shell-body:has(> .git-panel[data-expanded="true"]) {
+  --side-panel-view-w: min(1040px, calc(100vw - 320px));
 }
 
 .git-header {

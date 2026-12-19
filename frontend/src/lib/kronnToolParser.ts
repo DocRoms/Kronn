@@ -22,8 +22,7 @@
 //   - `MessageBubble.tsx` — renders ONE call as a yellow badge inline
 //     (only the kronn-internal branch ; agent-native goes through the
 //     grouping path only).
-//   - `ToolCallsGroup.tsx` (0.8.6 phase 4) — groups N consecutive calls
-//     into TWO sub-banners (Kronn-MCP vs Native) above the agent reply.
+//   - `ToolCallsGroup.tsx` — filters recorded calls within each reply.
 //
 // Centralising the regex here means both consumers stay in sync if a
 // backend format change ships in a future release.
@@ -88,8 +87,7 @@ export function isKronnToolMessage(content: string): boolean {
 
 /** Aggregate a list of tool calls into per-tool counts, sorted by
  *  descending count then ascending name (deterministic across renders).
- *  Used by the collapsible banner's compact summary line :
- *  `qa_run ×5, api_call ×2, mcp_list ×1`. */
+ *  Used by the tool filter in a reply's details. */
 export function groupToolCallsByName(
   calls: KronnToolCall[],
 ): Array<{ name: string; count: number }> {

@@ -78,13 +78,15 @@ export function externalAgentTargets(
     }));
 }
 
-/** Resolve the durable connection identity from message routing metadata.
- * This deliberately does not parse the discussion title: titles are editable
- * user content, while MessageTarget.connection_id is the execution contract. */
+/** Resolve the durable connection identity: the discussion's own connection
+ * (the one its next turn runs on, KT-2453), else message routing metadata for
+ * a discussion saved without one. This deliberately does not parse the title:
+ * titles are editable user content, while connection ids are the execution contract. */
 export function discussionConnectionId(
   discussion: DiscussionWithMessageTargets,
 ): string | null {
   if (discussion.agent !== 'Custom') return null;
+  if (discussion.connection_id) return discussion.connection_id;
 
   const targetsForMessage = (messageId: string): MessageTarget[] =>
     discussion.message_targets?.[messageId] ?? [];

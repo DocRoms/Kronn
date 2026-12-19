@@ -2,11 +2,13 @@
 // exists but cannot be decrypted. Every route but the recovery ones is refused
 // (and those only to a caller on this machine), so this screen is the way back:
 // restore the key, or — when the key is fine and only the token row is
-// unreadable — set a new token.
+// unreadable — set a new token. With an authenticator enrolled that asks for
+// its code, through the dialog and a grant like any protected call (KT-2332).
 import { useEffect, useState } from 'react';
 import { useT } from '../lib/I18nContext';
 import { config as configApi } from '../lib/api';
 import { ApiRequestError } from '../lib/apiRequestError';
+import { isStrongDeclined } from '../lib/strongConfirm';
 import type { ToastFn } from '../hooks/useToast';
 import { RecoveryRestorePanel } from './RecoveryRestorePanel';
 import { StartNewKeyPanel } from './StartNewKeyPanel';
@@ -64,7 +66,8 @@ export function AuthLockedScreen({ onRestored }: AuthLockedScreenProps) {
     try {
       setNewToken(await configApi.regenerateAuthToken());
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), 'error');
+      // A closed code dialog is the owner changing their mind, not a failure.
+      if (!isStrongDeclined(e)) toast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
       setBusy(false);
     }

@@ -112,6 +112,28 @@ describe('Automation › « Consignes des agents » (KT-1924)', () => {
     expect(onSelectionChange).toHaveBeenCalledWith(expect.objectContaining({ tab: 'directives' }), expect.anything());
   });
 
+  // KT-2328 — a built-in ships its English name: the French screens read it by its id.
+  it('shows a built-in profile and directive in French, a conflict by its name', async () => {
+    mockProfilesApi.list.mockResolvedValue([
+      profile({ id: 'qa-engineer', name: 'QA Engineer', persona_name: 'Sam', role: 'QA Engineer', is_builtin: true }),
+    ]);
+    mockDirectivesApi.list.mockResolvedValue([
+      directive({ id: 'token-saver', name: 'Token Saver', description: 'Minimize token usage with concise, focused responses', is_builtin: true, conflicts: ['verbose'] }),
+    ]);
+    await wrap(page({ selection: selection('profiles', 'qa-engineer') }));
+    expect(screen.getAllByText('Sam · Ingénieur qualité').length).toBeGreaterThan(0);
+    expect(within(screen.getByTestId('profile-sheet')).getByTestId('profile-identity')).toHaveTextContent('Ingénieur qualité · Ingénieur qualité (QA)');
+    expect(document.body.textContent).not.toContain('QA Engineer');
+    cleanup();
+
+    await wrap(page({ selection: selection('directives', 'token-saver') }));
+    const sheet = screen.getByTestId('directive-sheet');
+    expect(within(sheet).getByRole('heading', { level: 2, name: 'Économie de tokens' })).toBeInTheDocument();
+    expect(sheet).toHaveTextContent('Réduit les tokens consommés par des réponses concises et ciblées');
+    expect(within(within(sheet).getByTestId('directive-conflicts')).getByText('Détaillé')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Token Saver|Minimize token usage/);
+  });
+
   it('reads a profile in place, and makes it the default of a project from its sheet', async () => {
     mockProjectsApi.setDefaultProfile.mockResolvedValue(undefined);
     await wrap(page({ selection: selection('profiles', 'custom-kai') }));
@@ -207,6 +229,18 @@ describe('Automation › « Consignes des agents » (KT-1924)', () => {
     fireEvent.change(within(directiveForm).getByRole('textbox', { name: 'Contenu (system prompt) *' }), { target: { value: 'Réponds en français.' } });
     await act(async () => { fireEvent.click(within(directiveForm).getByRole('button', { name: /Créer une directive personnalisée/ })); });
     expect(mockDirectivesApi.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'French', content: 'Réponds en français.' }));
+  });
+
+  // KT-2326 — on these tabs « Créer avec l’IA » described a Quick Exec.
+  it('offers to create a workflow with the AI from the profile and directive tabs', async () => {
+    for (const tab of ['profiles', 'directives'] as const) {
+      await wrap(page({ selection: selection(tab), onNavigateDiscussion: vi.fn() }));
+      await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: AUTOMATION_ACTIONS })[0]); });
+      const ai = screen.getByRole('button', { name: /Créer avec l.IA/ });
+      expect(ai, tab).toHaveTextContent('l\'IA vous génère le workflow complet');
+      expect(ai, tab).not.toHaveTextContent(/Quick Exec|action rapide/);
+      cleanup();
+    }
   });
 
   it('edits a custom directive, and leaves a built-in one read-only', async () => {

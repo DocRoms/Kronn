@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { AgentProfile } from '../types/generated';
+import { useT } from '../lib/I18nContext';
+import { profileText } from '../lib/builtinInstructions';
 
 interface ProfileTooltipProps {
   profile: AgentProfile;
@@ -50,6 +52,8 @@ export function ProfileTooltip({
   maxPromptChars = 800,
   openDelayMs = 300,
 }: ProfileTooltipProps) {
+  const { t } = useT();
+  const shown = profileText(profile, t);
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLSpanElement>(null);
@@ -205,10 +209,10 @@ export function ProfileTooltip({
             <span style={{ fontSize: 18, lineHeight: 1 }}>{profile.avatar}</span>
             <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
               <span style={{ fontWeight: 600, color: profile.color }}>
-                {profile.persona_name || profile.name}
+                {profile.persona_name || shown.name}
               </span>
               <span style={{ fontSize: 'var(--kr-fs-xs)', color: 'var(--kr-text-muted)' }}>
-                {profile.role}
+                {shown.role}
               </span>
             </div>
           </div>

@@ -631,7 +631,7 @@
 /* ── Ollama card (v0.4.0) ─────────────────────────────── */
 
 .set-ollama-card {
-  padding: var(--kr-sp-6) var(--kr-sp-8);
+  min-width: 0;
 }
 
 .set-ollama-header {
@@ -639,7 +639,7 @@
 }
 
 .set-ollama-body {
-  padding-left: var(--kr-sp-9);
+  min-width: 0;
 }
 
 .set-ollama-wizard {
@@ -2262,35 +2262,25 @@
   border-bottom: 1px solid var(--kr-border-ghost);
 }
 
-/* Two columns, like the external connections: a CLI agent says roughly what a
-   connection says, and had the whole width to say it.
-   Each column is its own stack rather than a grid track. In a grid, a row is
-   as tall as its tallest card, so a short card left a hole beside a tall one —
-   and expanding either pushed BOTH columns down. Here a card only ever moves
-   the cards under it, in its own column. CSS multi-column would also close the
-   holes, but it re-balances on expand and cards jump between columns. */
-.set-agent-mode-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: var(--kr-sp-4);
-  padding: var(--kr-sp-5);
+/* The same tab strip for command-line agents, local models and HTTP connections. */
+.set-agent-tabs > .ui-tabs-list {
+  flex-wrap: wrap;
+  padding-inline: var(--kr-sp-4);
 }
 
-.set-agent-mode-col {
-  display: flex;
+.set-agent-tabs > .ui-tabs-list .ui-tab {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.set-agent-mode-content,
+.set-ollama-download {
   min-width: 0;
-  flex-direction: column;
-  gap: var(--kr-sp-4);
+  padding: var(--kr-sp-4);
 }
 
-@media (max-width: 900px) {
-  .set-agent-mode-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* KT-2337 — no CLI ready yet: one sentence where the cards would be. */
+/* KT-2337 — guidance before the first CLI install. */
 .set-agent-none-ready {
   margin: 0 var(--kr-sp-5) var(--kr-sp-4);
   padding: var(--kr-sp-3) var(--kr-sp-4);
@@ -2301,48 +2291,11 @@
 }
 
 /* KT-2337 — the CLIs that are not on this machine: one compact line each. */
-.set-agent-install-list {
-  margin: 0 var(--kr-sp-5) var(--kr-sp-5);
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-md);
-  background: var(--kr-bg-subtle);
-}
-.set-agent-install-list > summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--kr-sp-1) var(--kr-sp-2);
-  padding: var(--kr-sp-3) var(--kr-sp-4);
-  cursor: pointer;
-  color: var(--kr-text-primary);
-  font-size: var(--kr-fs-sm);
-}
-.set-agent-install-list > summary::-webkit-details-marker {
-  display: none;
-}
-.set-agent-install-list > summary {
-  list-style: none;
-}
-.set-agent-install-chevron {
-  align-self: center;
-  color: var(--kr-text-muted);
-  transition: transform var(--kr-duration-fast) ease;
-}
-.set-agent-install-list[open] .set-agent-install-chevron {
-  transform: rotate(90deg);
-}
 .set-agent-install-hint {
   margin: 0;
   padding: 0 var(--kr-sp-4) var(--kr-sp-3);
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-xs);
-}
-.set-agent-install-count {
-  padding: 0 var(--kr-sp-2);
-  border-radius: var(--kr-r-full);
-  background: var(--kr-bg-hover);
-  color: var(--kr-text-secondary);
-  font-size: var(--kr-fs-2xs);
 }
 .set-agent-install-list > ul {
   margin: 0;
@@ -2356,6 +2309,9 @@
   align-items: center;
   gap: var(--kr-sp-2) var(--kr-sp-4);
   padding: var(--kr-sp-2) var(--kr-sp-4);
+}
+.set-agent-install-refusal {
+  grid-column: 1 / -1;
 }
 .set-agent-install-row + .set-agent-install-row {
   border-top: 1px solid var(--kr-border-ghost);
@@ -2400,12 +2356,6 @@
     grid-row: 1;
     grid-column: 2;
   }
-}
-
-/* The grid owns the spacing now; the row keeping its own bottom margin left a
-   ragged gap between the two columns. */
-.set-agent-mode-grid .set-agent-row {
-  margin-bottom: 0;
 }
 
 /* The name IS the mention-colour control: one chip, said once. */
@@ -2456,23 +2406,9 @@
 
 .set-agent-row {
   --agent-color: var(--kr-accent);
-  margin-bottom: var(--kr-sp-5);
-  overflow: hidden;
-  border: 1px solid var(--kr-border-soft);
-  border-left: 3px solid var(--agent-color);
-  border-radius: var(--kr-r-lg);
-  background: var(--kr-bg-raised);
-  box-shadow: var(--kr-shadow-sm);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+  min-width: 0;
 }
-/* A ContextHelp panel is `position: absolute`, so the row's `overflow: hidden`
-   (which is what makes the border-radius clip its content) was silently cutting
-   it off — the "Observed cost estimate" help was unreadable inside an agent row.
-   The panel is only mounted while open, so lifting the clip on `:has()` keeps the
-   rounded corners in every other state instead of trading one bug for another. */
-/* External API connections use the same layered card language as CLI agents:
-   one calm library surface, one accented card per provider, then compact inner
-   surfaces for endpoint and model tiers. */
+
 .set-external-api-heading {
   display: flex;
   align-items: flex-start;
@@ -2631,13 +2567,6 @@
   font-size: var(--kr-fs-xs);
 }
 
-.set-ext-api-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--kr-sp-4);
-  padding: var(--kr-sp-5);
-}
-
 .set-ext-api-loading {
   display: flex;
   justify-content: center;
@@ -2651,24 +2580,11 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  border: 1px solid var(--kr-border-soft);
-  border-left: 3px solid var(--ext-api-color);
-  border-radius: var(--kr-r-lg);
-  background: var(--kr-bg-raised);
-  box-shadow: var(--kr-shadow-sm);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
 .set-ext-api-conn[data-preset='lite_llm'] { --ext-api-color: var(--kr-accent); }
 .set-ext-api-conn[data-preset='nvidia'] { --ext-api-color: var(--kr-success); }
 .set-ext-api-conn[data-preset='open_router'] { --ext-api-color: #6366f1; }
-
-.set-ext-api-conn:hover {
-  border-color: color-mix(in srgb, var(--ext-api-color) 30%, var(--kr-border-soft));
-  border-left-color: var(--ext-api-color);
-  box-shadow: var(--kr-shadow-md);
-  transform: translateY(-1px);
-}
 
 .set-ext-api-form {
   display: flex;
@@ -2676,10 +2592,6 @@
   flex-direction: column;
   gap: var(--kr-sp-5);
   padding: var(--kr-sp-5);
-  border: 1px solid color-mix(in srgb, var(--kr-accent) 28%, var(--kr-border-soft));
-  border-radius: var(--kr-r-lg);
-  background: var(--kr-bg-raised);
-  box-shadow: var(--kr-shadow-sm);
 }
 
 /* KT-1925 — a CardHeader now (layout from .ui-header): the card's band only. */
@@ -3121,15 +3033,6 @@
   background: transparent;
 }
 
-/* KT-1925 — "Add a connection" is a neutral Button: only its place in the
-   grid (a full-width, dashed slot under the cards) is drawn here. */
-.set-ext-api-section .set-ext-api-add {
-  grid-column: 1 / -1;
-  width: 100%;
-  min-height: 58px;
-  border-style: dashed;
-}
-
 .set-ext-api-empty {
   grid-column: 1 / -1;
   margin: 0;
@@ -3141,7 +3044,6 @@
 }
 
 @media (max-width: 900px) {
-  .set-ext-api-list,
   .set-ext-api-fields {
     grid-template-columns: 1fr;
   }
@@ -3149,7 +3051,6 @@
 
 @media (max-width: 620px) {
   .set-external-api-heading,
-  .set-ext-api-list,
   .set-ext-api-form {
     padding: var(--kr-sp-4);
   }
@@ -3175,10 +3076,6 @@
   }
 }
 
-.set-agent-row:has(.kr-context-help-panel) {
-  overflow: visible;
-}
-
 /* Searchable model menus are absolutely positioned. Lift both the clipping
    and the stacking context only while one is open, so the menu can cross the
    rounded agent card and render above the following cards. */
@@ -3194,15 +3091,6 @@
   overflow: visible;
 }
 
-.set-agent-row:hover {
-  border-color: color-mix(in srgb, var(--agent-color) 28%, var(--kr-border-soft));
-  box-shadow: var(--kr-shadow-md);
-  transform: translateY(-1px);
-}
-
-/* KT-1925 — a CardHeader (title, status, one action, « … »): its layout is
-   .ui-header's; the card keeps its band and its padding. Half a column wide,
-   the badges wrap under the name rather than push the actions out. */
 .set-agent-card-header.ui-card-header {
   align-items: flex-start;
   min-height: 58px;
@@ -3406,23 +3294,6 @@
   display: none;
 }
 
-/* Keeps the action column aligned on a card without a configure button: the
-   footprint of a small IconButton, drawn as nothing. */
-.set-agent-configure-slot {
-  display: inline-block;
-  flex-shrink: 0;
-  width: var(--kr-control-h-sm);
-  height: var(--kr-control-h-sm);
-  visibility: hidden;
-}
-
-@media (pointer: coarse) {
-  .set-agent-configure-slot {
-    width: var(--kr-control-h-touch);
-    height: var(--kr-control-h-touch);
-  }
-}
-
 .set-agent-panel {
   min-width: 0;
   padding: var(--kr-sp-4) var(--kr-sp-5);
@@ -3484,16 +3355,6 @@
 
 .set-agent-panel-auth .set-key-row {
   padding-left: 0;
-}
-
-.set-agent-row-ollama .set-ollama-card {
-  padding: var(--kr-sp-5) var(--kr-sp-6) var(--kr-sp-6);
-  background:
-    linear-gradient(
-      100deg,
-      color-mix(in srgb, var(--agent-color) 10%, transparent),
-      transparent 45%
-    );
 }
 
 /* KT-1925 — the concurrency field, out of the header (one action there). */
@@ -3675,29 +3536,6 @@
 .set-compression-details-toggle:hover {
   background: var(--kr-bg-hover);
   color: var(--kr-text-primary);
-}
-
-.set-usage-view-tabs {
-  display: inline-flex;
-  margin-left: auto;
-  border: 1px solid var(--kr-border-soft);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.set-usage-view-tabs .set-compression-details-toggle {
-  margin-left: 0;
-  border: 0;
-  border-radius: 0;
-}
-
-.set-usage-view-tabs .set-compression-details-toggle + .set-compression-details-toggle {
-  border-left: 1px solid var(--kr-border-soft);
-}
-
-.set-usage-view-tabs .set-compression-details-toggle[data-active="true"] {
-  background: rgba(var(--kr-accent-rgb), 0.1);
-  color: var(--kr-accent);
 }
 
 .set-compression-details {
@@ -4464,6 +4302,9 @@
 
 .set-expose-warn > svg {
   color: var(--kr-warning);
+  /* KT-2335 — the icon sits inline before its text: a gap, never glued to it. */
+  margin-right: var(--kr-sp-2);
+  vertical-align: -2px;
 }
 
 /* P2 — the what3words example link in the mnemonic tip. Theme-aware via
@@ -4473,6 +4314,13 @@
 .set-recovery-tip-link,
 .set-recovery-tip-link:visited {
   color: var(--kr-accent);
+  text-decoration: underline;
+}
+
+/* A link to a guide inside a hint: the card's accent, never the browser's blue. */
+.set-guide-link,
+.set-guide-link:visited {
+  color: var(--kr-accent-text);
   text-decoration: underline;
 }
 
@@ -4873,7 +4721,6 @@
 
 /* ── Usage section ─────────────────────────────────────── */
 
-/* Toggle group (tokens/cost, filter) */
 /* 0.8.7 — usage (ccusage) detail table. */
 .usage-table {
   width: 100%;
@@ -4963,65 +4810,85 @@
   color: var(--kr-warning);
 }
 
-.set-usage-toggle-group {
-  display: inline-flex;
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-sm);
-  overflow: hidden;
+.usage-report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--kr-space-3);
+  min-width: 0;
+  color: var(--kr-text-primary);
+  font-size: var(--kr-type-md);
 }
 
-.set-usage-toggle-btn {
-  padding: 3px 8px;
-  font-size: var(--kr-fs-xs);
-  font-family: inherit;
-  background: transparent;
-  color: var(--kr-text-muted);
-  border: none;
-  border-right: 1px solid var(--kr-border-light);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  transition: background 0.15s, color 0.15s;
-}
+.usage-toolbar .ui-tabs-header { flex-wrap: nowrap; align-items: flex-start; }
+.usage-toolbar .ui-tabs-list { min-width: 0; flex-wrap: wrap; }
+/* Leave the toolbar and both footers in place while results are loading. */
+.usage-report[aria-busy="true"] { grid-template-rows: auto 1fr auto auto; }
+.usage-report summary { cursor: pointer; color: var(--kr-text-primary); }
+.usage-coverage > summary { font-weight: var(--kr-weight-medium); }
+.usage-source details[open] { flex-basis: 100%; }
+.usage-source details > div { margin-top: var(--kr-space-1); }
+.usage-context > span:first-child { flex: 0 1 auto; min-width: 0; }
 
-.set-usage-toggle-btn:last-child { border-right: none; }
-.set-usage-toggle-btn[data-active="true"] {
-  background: rgba(var(--kr-accent-rgb), 0.1);
-  color: var(--kr-accent);
-}
-
-.set-usage-filters {
+.usage-context,
+.usage-actions,
+.usage-source {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--kr-sp-3);
-  margin-top: var(--kr-sp-4);
+  gap: var(--kr-space-2);
 }
 
-.set-usage-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  color: var(--kr-text-faint);
-  font-size: var(--kr-fs-xs);
+.usage-context { flex-wrap: nowrap; }
+
+.usage-context,
+.usage-source {
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-type-sm);
+  padding-top: var(--kr-space-2);
 }
 
-.set-usage-filter select {
-  max-width: 240px;
-  padding: 4px 26px 4px 8px;
-  border: 1px solid var(--kr-border-light);
-  border-radius: var(--kr-r-sm);
-  background: var(--kr-bg-surface);
-  color: var(--kr-text-primary);
-  font: inherit;
-  cursor: pointer;
+.usage-controls,
+.usage-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--kr-space-3);
 }
 
-.set-usage-filter select:focus-visible {
-  outline: 2px solid rgba(var(--kr-accent-rgb), 0.35);
-  outline-offset: 1px;
+.usage-period { max-width: 24rem; }
+.usage-spend {
+  display: grid;
+  gap: var(--kr-space-3);
+  padding-bottom: var(--kr-space-3);
+  border-bottom: 1px solid var(--kr-border-light);
 }
+
+.usage-providers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--kr-space-3);
+  margin: 0;
+}
+
+.usage-providers dt,
+.usage-providers dd span {
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-type-sm);
+}
+
+.usage-providers dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--kr-space-2);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-controls > * { min-width: 0; }
+.usage-figures { font-variant-numeric: tabular-nums; }
+.usage-figures .ui-stat-value { overflow-wrap: anywhere; }
+.usage-source { border-top: 1px solid var(--kr-border-light); }
+.usage-detail { overflow-x: auto; }
 
 .set-usage-analysis {
   margin: var(--kr-sp-4) 0 var(--kr-sp-5);
@@ -5825,26 +5692,7 @@
 }
 
 /* The download block folds like the other accordions of the page. */
-.set-ollama-download-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--kr-sp-3);
-  font-size: var(--kr-fs-sm);
-  font-weight: 700;
-  color: var(--kr-text-primary);
-  cursor: pointer;
-  list-style: none;
-}
 
-.set-ollama-download-summary::-webkit-details-marker { display: none; }
-.set-ollama-download[open] > .set-ollama-download-summary { margin-bottom: var(--kr-sp-4); }
-
-.set-ollama-download-meta {
-  margin-left: auto;
-  font-size: var(--kr-fs-2xs);
-  font-weight: 400;
-  color: var(--kr-text-muted);
-}
 
 /* What the official library says about an installed model. Same pill as the
  * hardware tiers; only an available update is loud. */
@@ -5885,7 +5733,6 @@
   }
 
   .set-nav {
-    top: 52px;
     flex-direction: row;
     max-height: none;
     margin-bottom: var(--kr-sp-6);

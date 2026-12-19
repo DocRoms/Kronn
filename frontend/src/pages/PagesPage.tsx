@@ -7,13 +7,15 @@ import {
   PanelsTopLeft, RotateCcw, Save, Star, Table2, Trash2, Upload, Workflow, X,
 } from 'lucide-react';
 import type {
-  LivePage, LivePageDatasetUsage, LivePageDetail, LivePageDiscussionLink, LivePagePublication,
+  LivePage, LivePageDatasetKind, LivePageDatasetUsage, LivePageDetail, LivePageDiscussionLink, LivePagePublication,
   LivePageRevision, LivePageRevisionSummary, LivePageWorkflowLink, Project, StepArtifactFolder, StepArtifactLink,
 } from '../types/generated';
 import { artifactRowLabel, folderLabel, visibleRunFolders } from '../lib/stepArtifacts';
 import { docs as docsApi, pages as pagesApi, workflows as workflowsApi } from '../lib/api';
 import { datasetRecords, recordsToRows } from '../lib/live-page-csv';
-import { formatBytes, pageHtmlWeight } from '../lib/live-page-weight';
+import { pageHtmlWeight } from '../lib/live-page-weight';
+import { useFormatBytes } from '../hooks/useFormatBytes';
+import { runStatusLabel } from '../lib/automationLabels';
 import { replayQueue } from '../lib/live-page-replay';
 import { HtmlWeightBadge } from '../components/HtmlWeightBadge';
 import { DatasetWeightBadge } from '../components/DatasetWeightBadge';
@@ -38,7 +40,7 @@ import { ExportCitedDialog } from '../components/ExportCitedDialog';
 import { citedIn } from '../lib/exportReport';
 import type { CitedObject, WorkflowSummary } from '../types/generated';
 import { triggerDownload } from '../lib/downloadBlob';
-import { exportRedactionNotice } from '../lib/redactedFields';
+import { exportKeeping, exportRedactionNotice, type NotifyUrlChoice } from '../lib/redactedFields';
 import { standaloneDiscussionMessageUrl } from '../lib/live-page-navigation';
 import { AppLink } from '../components/AppLink';
 import { CopyIdPill } from '../components/CopyIdPill';
@@ -47,6 +49,7 @@ import { LivePageDatasetControls, LivePageDatasetUsageLine } from '../components
 import { RunStatusCard } from '../components/RunStatusCard';
 import { LivePageActionOverlay } from '../components/LivePageActionOverlay';
 import { LivePageTrustedActions } from '../components/LivePageTrustedActions';
+import { DisabledWorkflowsReview } from '../components/workflows/DisabledWorkflowsReview';
 import { LivePageResources } from '../components/LivePageResources';
 import { DefaultTodoOffer } from '../components/DefaultTodoOffer';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
@@ -58,7 +61,7 @@ import { CollectionShell, type CollectionSectionsContext } from '../components/C
 import type { CollectionRowModel } from '../components/CollectionRow';
 import type { CollectionSection } from '../components/CollectionSection';
 import { useToast } from '../hooks/useToast';
-import { getProjectGroup } from '../lib/constants';
+import { getProjectGroup, SMART_SECTIONS_MIN_ITEMS } from '../lib/constants';
 import { HtmlCodeEditor, HtmlRevisionDiff } from '../components/HtmlCodeEditor';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
@@ -76,7 +79,7 @@ import { useLivePageDataPush } from '../hooks/useLivePageDataPush';
 import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import type { LivePageGateRequest } from '../lib/live-page-runs';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
-import { userError } from '../lib/userError';
+import { localizedRefusal, userError } from '../lib/userError';
 import { ApiRequestError } from '../lib/apiRequestError';
 import { useCollectionView } from '../hooks/useCollectionView';
 import {
@@ -87,6 +90,7 @@ import {
 } from '../lib/live-page-navigation';
 import '../components/DiscussionToolPanel.css';
 import './DiscussionsPage.css';
+import { configRefusalText, runFailureText, workflowLaunchRefusal } from '../lib/agentLaunch';
 import './PagesPage.css';
 
 type ArtifactPanelTab = 'sync' | 'details';
@@ -102,7 +106,8 @@ interface PageNavigationPreference {
 // The last launch of a linked workflow, from this tab: what the side panel
 // shows per workflow, so "run all" reports each one on its own.
 interface WorkflowRun {
-  state: 'running' | 'success' | 'error';
+  /** `lost`: the connection broke, not the run (KT-2386). */
+  state: 'running' | 'success' | 'error' | 'lost';
   message?: string;
   card: RunStatusCardModel;
 }
@@ -115,6 +120,12 @@ interface HtmlConflict {
 }
 
 /** The revision a refused HTML save says the Page has now, when the answer names one. */
+const DATASET_KIND_KEYS: Record<LivePageDatasetKind, string> = {
+  snapshot: 'pages.datasetKind.snapshot',
+  time_series: 'pages.datasetKind.timeSeries',
+  collection: 'pages.datasetKind.collection',
+};
+
 function conflictingRevision(refusal: ApiRequestError): string | null {
   const named = (refusal.body as { current_revision_id?: unknown } | undefined)?.current_revision_id;
   return typeof named === 'string' ? named : null;
@@ -225,18 +236,24 @@ export function PagesPage({
   onNavigateDiscussion,
 }: PagesPageProps) {
   const { locale, t, tp } = useT();
+  const formatBytes = useFormatBytes();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const isMobile = useIsMobile();
   const [initialPageNavigation] = useState(readPageNavigation);
   const [pages, setPages] = useState<LivePage[]>([]);
   // KT-1990 — the Artifacts made from the executions of a run's steps, one folder per run.
   const [runFolders, setRunFolders] = useState<StepArtifactFolder[]>([]);
+  // KT-2320 — on a phone an address that names no Page opens the list: neither
+  // the last Page seen nor the first one is opened in its place.
   const [selectedId, setSelectedId] = useState<string | null>(
-    selectedPageId ?? initialSelectedPageId ?? initialPageNavigation.resourceId,
+    selectedPageId ?? initialSelectedPageId ?? (isMobile ? null : initialPageNavigation.resourceId),
   );
+  const isMobileRef = useRef(isMobile);
+  // Read by the list refresh, which a passive effect starts: set before any of them runs.
+  useLayoutEffect(() => { isMobileRef.current = isMobile; }, [isMobile]);
   const [detail, setDetail] = useState<LivePageDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:pages:sidebarCollapsed', isMobile);
+  const [sidebarOpen, setSidebarOpen] = usePersistentSidebarOpen('kronn:pages:sidebarCollapsed', isMobile, selectedId);
   const [error, setError] = useState<string | null>(null);
   const [linkedWorkflows, setLinkedWorkflows] = useState<LivePageWorkflowLink[]>([]);
   const [recentPublications, setRecentPublications] = useState<LivePagePublication[]>([]);
@@ -292,8 +309,16 @@ export function PagesPage({
   const closeImport = useCallback(() => setImportOpen(false), []);
   const openImport = useCallback(() => setImportOpen(true), []);
   const artifactExportInFlight = useRef(false);
-  type ArtifactExportFile = { pageId: string; filename: string; blob: Blob };
-  const [pendingArtifactExport, setPendingArtifactExport] = useState<(ArtifactExportFile & { cited: CitedObject[]; excluded: string[] }) | null>(null);
+  const { toast, ToastContainer } = useToast();
+  type ArtifactExportFile = { pageId: string; title: string; filename: string; blob: Blob };
+  type PendingArtifactExport = ArtifactExportFile & {
+    cited: CitedObject[]; excluded: string[]; urls: NotifyUrlChoice[]; kept: string[];
+    /** The URLs masked that no row offers (a Gate's). */
+    alsoMasked: number;
+    /** KT-2329 — a URL to keep changed meanwhile: this bundle masks it. */
+    notice: string | null;
+  };
+  const [pendingArtifactExport, setPendingArtifactExport] = useState<PendingArtifactExport | null>(null);
   const [pendingArtifactBusy, setPendingArtifactBusy] = useState(false);
   const [pendingArtifactError, setPendingArtifactError] = useState<string | null>(null);
   // KT-2206 — the latest rebuild of the summary's file: an older answer, or
@@ -305,8 +330,33 @@ export function PagesPage({
     setPendingArtifactError(null);
     setPendingArtifactExport(null);
   };
-  const finishArtifactExport = async ({ pageId, filename, blob }: ArtifactExportFile) => {
+  // The bundle as a file. KT-2329 — built with every notify URL masked, then
+  // keeping the ones the user chose that it still holds.
+  const buildArtifactExport = (pageId: string, excluded: string[], kept: string[]) => exportKeeping(async keep => {
+    const bundle = await pagesApi.exportArtifact(pageId, excluded, keep);
+    return { blob: new Blob([JSON.stringify(bundle)], { type: 'application/json' }) };
+  }, kept);
+  // A row removed or put back, a URL kept or not: the bundle is built again,
+  // and the summary describes the file that downloads.
+  const rebuildArtifactExport = async (pending: PendingArtifactExport, excluded: string[], keep: string[]) => {
+    const request = ++artifactRebuild.current;
+    setPendingArtifactBusy(true);
+    setPendingArtifactError(null);
+    try {
+      const { file, text, urls, kept, changed, alsoMasked } = await buildArtifactExport(pending.pageId, excluded, keep);
+      if (request !== artifactRebuild.current) return;
+      const notice = changed && localizedRefusal(changed, t, tp, locale);
+      setPendingArtifactExport({ ...pending, blob: file.blob, cited: citedIn(text), excluded, urls, kept, alsoMasked, notice });
+    } catch (cause) {
+      if (request === artifactRebuild.current) setPendingArtifactError(localizedRefusal(cause, t, tp, locale));
+    } finally {
+      if (request === artifactRebuild.current) setPendingArtifactBusy(false);
+    }
+  };
+  const finishArtifactExport = async ({ pageId, title, filename, blob }: ArtifactExportFile) => {
     triggerDownload(filename, blob);
+    // KT-2324 — the download says it happened, as a workflow export does.
+    toast(t('pages.exportDone', title), 'success');
     const notice = await exportRedactionNotice(blob, t, tp);
     if (notice) setExportNotice({ pageId, text: notice });
   };
@@ -316,14 +366,16 @@ export function PagesPage({
     // Only the latest export's answer opens the summary or downloads.
     const request = ++artifactRebuild.current;
     try {
-      const bundle = await pagesApi.exportArtifact(detail.id);
+      const { file, text, urls, alsoMasked } = await buildArtifactExport(detail.id, [], []);
       if (request !== artifactRebuild.current) return;
-      const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
-      const pending = { pageId: detail.id, filename: `${detail.slug}.kronn-artifact.json`, blob };
+      const pending = { pageId: detail.id, title: detail.title, filename: `${detail.slug}.kronn-artifact.json`, blob: file.blob };
       setError(null);
-      // What the steps cite by id is summed up before the file leaves.
-      const cited = citedIn(bundle);
-      if (cited.length > 0) setPendingArtifactExport({ ...pending, cited, excluded: [] });
+      // What the steps cite by id, and the notify URLs the bundle masks, are
+      // summed up before the file leaves.
+      const cited = citedIn(text);
+      if (cited.length > 0 || urls.length > 0) {
+        setPendingArtifactExport({ ...pending, cited, excluded: [], urls, kept: [], alsoMasked, notice: null });
+      }
       else await finishArtifactExport(pending);
     } catch (cause) { if (request === artifactRebuild.current) setError(userError(cause)); }
     finally { artifactExportInFlight.current = false; setExportBusy(null); }
@@ -346,6 +398,7 @@ export function PagesPage({
     moveAnchor: movePageActionAnchor,
     handleChanged: handlePageActionChanged,
     reload: reloadPageActions,
+    actions: pageOffers,
   } = useLivePageActions(() => setError(t('disc.action.unavailablePageAction')));
   const [bridgeChannel] = useState(channelId);
   const selectedIdRef = useRef(selectedId);
@@ -450,15 +503,17 @@ export function PagesPage({
       // The user may have opened another Page while the library was read.
       const moved = selectedIdRef.current !== selectedAtStart;
       const candidate = selectedOverride === undefined || moved ? selectedIdRef.current : selectedOverride;
+      const fallback = isMobileRef.current ? null : list.find(page => !page.archived)?.id ?? list[0]?.id;
       const target = requested
         ?? (candidate && list.some(page => page.id === candidate) ? candidate : null)
-        ?? list.find(page => !page.archived)?.id
-        ?? list[0]?.id
+        ?? fallback
         ?? null;
       choosePage(target);
       if (target) {
         await loadDetail(target, incremental);
       } else {
+        // A phone whose Page is gone shows the list, not an empty pane; a list the person closed stays closed.
+        if (isMobileRef.current && selectedAtStart !== null) setSidebarOpen(true);
         detailReads.leave();
         pageLoads.leave();
         closeEditors();
@@ -480,7 +535,7 @@ export function PagesPage({
     } finally {
       setLoading(false);
     }
-  }, [choosePage, closeEditors, detailReads, loadDetail, pageLoads, putDetail, reloadPageActions]);
+  }, [choosePage, closeEditors, detailReads, loadDetail, pageLoads, putDetail, reloadPageActions, setSidebarOpen]);
 
   // The mount effect and the timer call `refresh` through a ref: depending
   // on it directly would run them again each time it is rebuilt.
@@ -576,11 +631,19 @@ export function PagesPage({
           patchWorkflowRun(workflow.id, run => ({
             ...run,
             state: success ? 'success' : 'error',
-            message: success ? t('pages.workflowRunSuccess') : t('pages.workflowRunFailed', result.status),
+            message: success ? t('pages.workflowRunSuccess') : t('pages.workflowRunFailed', runStatusLabel(t, result.status)),
           }));
           reloadLaunchPage();
         },
-        message => {
+        (error, refusal, lost) => {
+          if (lost) {
+            // The connection broke, not the run: never shown as failed; the message says if Kronn confirmed it.
+            patchWorkflowRun(workflow.id, run => ({ ...run, state: 'lost', message: error }));
+            reloadLaunchPage();
+            return;
+          }
+          const message = workflowLaunchRefusal(t, error) ?? configRefusalText(t, refusal?.code, refusal?.params)
+            ?? runFailureText(t, error) ?? error;
           patchWorkflowRun(workflow.id, run => ({
             state: 'error',
             message,
@@ -599,6 +662,19 @@ export function PagesPage({
       workflowLocksRef.current.delete(workflow.id);
     }
   }, [loadDetail, patchWorkflowRun, t]);
+
+  // KT-2324 — the workflows an Artifact runs: those that publish to it and those its actions launch.
+  const pageWorkflowIds = useMemo(() => [...new Set([
+    ...linkedWorkflows.map(workflow => workflow.id),
+    ...pageOffers.filter(action => action.kind === 'workflow').map(action => action.target_id),
+  ])], [linkedWorkflows, pageOffers]);
+  // Once enabled, the Page's buttons and approvals read the workflows again.
+  const refreshPageWorkflows = (pageId: string) => {
+    void reloadPageActionTrusts();
+    void pagesApi.workflows(pageId)
+      .then(links => { if (selectedIdRef.current === pageId) setLinkedWorkflows(links); })
+      .catch(() => { /* the next reload of the Page reads them */ });
+  };
 
   // What the button label counts and what a click replays: one definition
   // (`replayQueue`), so the count never promises a run the click skips.
@@ -755,9 +831,14 @@ export function PagesPage({
   }, [bridgeChannel, detail, t]);
 
   const selectedDataset = detail?.datasets.find(dataset => dataset.id === selectedDatasetId) ?? null;
-  const selectedDatasetRecords = useMemo(
+  const selectedDatasetAllRecords = useMemo(
     () => selectedDataset ? datasetRecords(selectedDataset) : [],
     [selectedDataset],
+  );
+  // A board's column markers (`sentinel: true`) are the page's bookkeeping, not its data.
+  const selectedDatasetRecords = useMemo(
+    () => selectedDatasetAllRecords.filter(record => record.sentinel !== true),
+    [selectedDatasetAllRecords],
   );
 
   const exportDatasetCsv = useCallback(async () => {
@@ -938,7 +1019,6 @@ export function PagesPage({
   }, []);
 
   // ─── The list: row data and sections, the shell draws them (KT-1893) ───
-  const { toast, ToastContainer } = useToast();
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
   const getPageId = useCallback((page: LivePage) => page.id, []);
   const getPagePath = useCallback((page: LivePage) => livePagePath(page.id), []);
@@ -1023,7 +1103,9 @@ export function PagesPage({
     const visibleIds = new Set(visibleItems.map(page => page.id));
     const folders = selectionMode ? [] : visibleRunFolders(runFolders, pagesById, page => visibleIds.has(page.id));
     const loose = active.filter(page => selectionMode || !runFolderPageIds.has(page.id));
-    const recent = selectionMode ? [] : loose.filter(page => !page.pinned).sort(byMostRecentlyUpdated).slice(0, 10);
+    // As in Projects and Discussions: a recent section only on a large collection (KT-2335).
+    const smart = !selectionMode && pages.length >= SMART_SECTIONS_MIN_ITEMS;
+    const recent = !smart ? [] : loose.filter(page => !page.pinned).sort(byMostRecentlyUpdated).slice(0, 10);
     const archived = visibleItems.filter(page => page.archived);
     const toggle = (id: string) => () => toggleSection(id);
 
@@ -1111,6 +1193,9 @@ export function PagesPage({
   const latestPublication = recentPublications[0] ?? null;
   // A refresh that changes nothing is not journaled: the Page's own date still moves.
   const lastRefreshAt = detail?.last_published_at ?? latestPublication?.published_at ?? null;
+  // KT-2425 — a standalone document has no first run to wait for.
+  // Linked workflows stay accessible from Details even before one is added.
+  const showSync = Boolean(lastRefreshAt || linkedWorkflows.length || detail?.datasets.length);
   const totalDatasetSize = detail?.datasets.reduce(
     (total, dataset) => total + dataset.data_size_bytes,
     0,
@@ -1229,7 +1314,7 @@ export function PagesPage({
     </a>
   );
   // Sync opens the side panel's sync tab, so it stays a toggle button.
-  const syncAction = (
+  const syncAction = showSync && (
     <Button
       key="sync"
       variant={syncByHand ? 'primary' : 'neutral'}
@@ -1416,33 +1501,36 @@ export function PagesPage({
               )}
               idChip={<CopyIdPill id={detail.id} title={t('pages.copyId', detail.title)} className="live-pages-id-pill" />}
               status={<>
-                <span
-                  className="live-pages-sync-fresh"
-                  data-testid="live-page-sync-freshness"
-                  data-state={lastRefreshAt ? 'synced' : 'waiting'}
-                >
-                  <StatusBadge tone={lastRefreshAt ? 'success' : 'neutral'}>
-                    {lastRefreshAt
-                      ? `${t('pages.refreshSynced')} · ${formatRelativeTime(lastRefreshAt, locale)}`
-                      : t('pages.refreshWaiting')}
-                  </StatusBadge>
-                </span>
+                {showSync && (
+                  <span
+                    className="live-pages-sync-fresh"
+                    data-testid="live-page-sync-freshness"
+                    data-state={lastRefreshAt ? 'synced' : 'waiting'}
+                  >
+                    <StatusBadge tone={lastRefreshAt ? 'success' : 'neutral'}>
+                      {lastRefreshAt
+                        ? `${t('pages.refreshSynced')} · ${formatRelativeTime(lastRefreshAt, locale)}`
+                        : t('pages.refreshWaiting')}
+                    </StatusBadge>
+                  </span>
+                )}
                 {detail.archived && <StatusBadge tone="neutral" icon={<Archive />}>{t('pages.archived')}</StatusBadge>}
               </>}
               description={(
                 <>
-                  <button
-                    type="button"
-                    className="live-pages-dataset-trigger"
-                    onClick={() => setSelectedDatasetId(selectedDataset?.id ?? detail.datasets[0]?.id ?? null)}
-                    disabled={detail.datasets.length === 0}
-                    title={t('pages.datasetStorageTitle', formatBytes(totalDatasetSize))}
-                    aria-label={t('pages.datasetStorage')}
-                  >
-                    <span>{tp('pages.datasetCount', detail.datasets.length)}</span>
-                    <span className="live-pages-data-size"><Database size={11} /> {formatBytes(totalDatasetSize)}</span>
-                    <ChevronDown size={11} />
-                  </button>
+                  {detail.datasets.length > 0 && (
+                    <button
+                      type="button"
+                      className="live-pages-dataset-trigger"
+                      onClick={() => setSelectedDatasetId(selectedDataset?.id ?? detail.datasets[0]?.id ?? null)}
+                      title={t('pages.datasetStorageTitle', formatBytes(totalDatasetSize))}
+                      aria-label={t('pages.datasetStorage')}
+                    >
+                      <span>{tp('pages.datasetCount', detail.datasets.length)}</span>
+                      <span className="live-pages-data-size"><Database size={11} /> {formatBytes(totalDatasetSize)}</span>
+                      <ChevronDown size={11} />
+                    </button>
+                  )}
                   {/* A heavy Page is a warning, not a figure: it stays on the row. */}
                   {pageHtmlWeight(detail.html_size_bytes) !== 'ok' && (
                     <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
@@ -1502,6 +1590,13 @@ export function PagesPage({
               }}
             />
             <div className="live-pages-relations">
+              {/* KT-2324 — an imported Artifact's workflows arrive disabled: said before any action fails. */}
+              <DisabledWorkflowsReview
+                key={detail.id}
+                workflowIds={pageWorkflowIds}
+                banner={count => tp('pages.disabledWorkflows.banner', count)}
+                onEnabled={() => refreshPageWorkflows(detail.id)}
+              />
               <LivePageTrustedActions trusts={pageActionTrusts} onChanged={reloadPageActionTrusts} />
               <LivePageResources pageId={detail.id} onNavigateWorkflow={onNavigateWorkflow ? workflowId => onNavigateWorkflow(workflowId) : undefined} />
               {linkedDiscussions.length > 0 && (
@@ -1536,9 +1631,9 @@ export function PagesPage({
                         <option key={dataset.id} value={dataset.id}>{dataset.name} · {formatBytes(dataset.data_size_bytes)}</option>
                       ))}
                     </select>
-                    <span>{selectedDataset.kind}</span>
+                    <span>{t(DATASET_KIND_KEYS[selectedDataset.kind])}</span>
                   </div>
-                  <div>
+                  <div className="live-pages-dataset-actions">
                     <button type="button" onClick={() => void exportDatasetCsv()} disabled={datasetExportBusy || selectedDatasetRecords.length === 0}><Table2 size={13} />CSV</button>
                     <button type="button" onClick={exportDatasetJson}><Braces size={13} />JSON</button>
                     <button type="button" onClick={() => setSelectedDatasetId(null)} aria-label={t('pages.closeDataset')}><X size={13} /></button>
@@ -1552,7 +1647,9 @@ export function PagesPage({
                     </table>
                     {selectedDatasetRecords.length > 100 && <small>{t('pages.datasetPreviewLimit', selectedDatasetRecords.length)}</small>}
                   </div>
-                ) : <pre>{JSON.stringify(selectedDataset.current, null, 2)}</pre>}
+                ) : selectedDatasetAllRecords.length > 0
+                  ? <p className="live-pages-dataset-empty">{t('pages.datasetNoRows')}</p>
+                  : <pre>{JSON.stringify(selectedDataset.current, null, 2)}</pre>}
                 <LivePageDatasetUsageLine dataset={selectedDataset} usage={datasetUsage.find(item => item.name === selectedDataset.name)} />
                 <LivePageDatasetControls
                   key={`${selectedDataset.id}:${selectedDataset.max_points}:${selectedDataset.max_age_days ?? ''}`}
@@ -1694,11 +1791,11 @@ export function PagesPage({
           tabTestIdPrefix="live-page-panel-tab-"
           panels={{
             details: {
-              label: t('pages.headerDetails'),
+              label: t('pages.panelRail.info'),
               icon: <Info size={18} />,
               render: () => (
             <div className="disc-tool-panel-body live-pages-details-body">
-              <section className="live-pages-details-section" aria-label={t('pages.headerDetails')}>
+              <section className="live-pages-details-section" aria-label={t('pages.panelRail.info')}>
                 <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
                 <div className="live-pages-revision">
                   <Activity size={13} /> {t('pages.revisionSummary', detail.data_revision, detail.revision.revision)}
@@ -1716,8 +1813,7 @@ export function PagesPage({
               ),
             },
             sync: {
-              label: t('pages.panelRail.sync'),
-              description: t('pages.syncAction'),
+              label: t('pages.linkedWorkflows'),
               icon: <History size={18} />,
               render: () => (
           <div className="disc-tool-panel-body live-pages-sync-body">
@@ -1791,7 +1887,7 @@ export function PagesPage({
                             >
                               {run.state === 'success'
                                 ? <CheckCircle2 size={11} aria-hidden="true" />
-                                : <X size={11} aria-hidden="true" />}
+                                : run.state === 'error' && <X size={11} aria-hidden="true" />}
                               {run.message}
                             </small>
                           ) : run ? (
@@ -1916,25 +2012,13 @@ export function PagesPage({
           excluded={pendingArtifactExport.excluded}
           busy={pendingArtifactBusy}
           error={pendingArtifactError}
+          notice={pendingArtifactExport.notice}
+          urls={pendingArtifactExport.urls}
+          kept={pendingArtifactExport.kept}
+          alsoMasked={pendingArtifactExport.alsoMasked}
           onCancel={closeArtifactSummary}
-          onChange={async excluded => {
-            // A row removed or put back: the bundle is built again, and the
-            // summary describes the file that downloads.
-            const pending = pendingArtifactExport;
-            const request = ++artifactRebuild.current;
-            setPendingArtifactBusy(true);
-            setPendingArtifactError(null);
-            try {
-              const bundle = await pagesApi.exportArtifact(pending.pageId, excluded);
-              if (request !== artifactRebuild.current) return;
-              const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
-              setPendingArtifactExport({ ...pending, blob, cited: citedIn(bundle), excluded });
-            } catch (cause) {
-              if (request === artifactRebuild.current) setPendingArtifactError(userError(cause));
-            } finally {
-              if (request === artifactRebuild.current) setPendingArtifactBusy(false);
-            }
-          }}
+          onChange={excluded => void rebuildArtifactExport(pendingArtifactExport, excluded, pendingArtifactExport.kept)}
+          onKeep={kept => void rebuildArtifactExport(pendingArtifactExport, pendingArtifactExport.excluded, kept)}
           onDownload={() => {
             const pending = pendingArtifactExport;
             closeArtifactSummary();

@@ -88,9 +88,6 @@
       "colour": 1,
       "breakpoint": 1
     },
-    "components/ContextHelp.css": {
-      "breakpoint": 1
-    },
     "components/CopyIdPill.css": {
       "font-size": 1,
       "radius": 1
@@ -154,7 +151,7 @@
       "breakpoint": 1
     },
     "components/LivePageActionOverlay.css": {
-      "font-size": 2,
+      "font-size": 1,
       "radius": 1
     },
     "components/LivePageResources.css": {
@@ -227,12 +224,10 @@
       "breakpoint": 1
     },
     "components/TechDebt.css": {
-      "radius": 8,
+      "radius": 7,
       "breakpoint": 1
     },
     "components/TrustLevel.css": {
-      "font-size": 2,
-      "radius": 3,
       "colour": 1
     },
     "components/VersionHistory.css": {
@@ -302,12 +297,12 @@
     },
     "pages/SettingsPage.css": {
       "font-size": 12,
-      "radius": 29,
+      "radius": 28,
       "colour": 7,
-      "breakpoint": 11
+      "breakpoint": 10
     },
     "pages/SetupWizard.css": {
-      "font-size": 4,
+      "font-size": 3,
       "radius": 3
     },
     "pages/StandaloneDiscussionMosaic.css": {

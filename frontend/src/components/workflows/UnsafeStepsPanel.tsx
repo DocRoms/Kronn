@@ -14,8 +14,11 @@ import { groupQuickExecBlockers } from '../../lib/pendingQuickExecs';
 import { ActivateAllQuickExecs, ReadVariables, type PendingActivation } from '../QuickExecActivation';
 import { activationRequest, isAgentCode } from '../../lib/quickExecActivation';
 import { blockerReasonKey } from '../../lib/blockerReason';
+import { localizedRefusal } from '../../lib/userError';
+import { useConfirm } from '../ui/useConfirm';
 import '../QuickExecActivation.css';
-import type { QuickExec, UnsafeExecStep, Workflow, WorkflowBlocker, WorkflowReadiness } from '../../types/generated';
+import type { DisabledSubWorkflow, QuickExec, UnsafeExecStep, Workflow, WorkflowBlocker, WorkflowReadiness } from '../../types/generated';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface UnsafeStepsPanelProps {
   workflow: Workflow;
@@ -24,6 +27,8 @@ interface UnsafeStepsPanelProps {
   onApprove?: (issue: ApprovedStep) => Promise<void>;
   /** A Quick Exec was activated here: the page re-reads what still waits. */
   onActivated?: () => void;
+  /** Opens the workflow's project setting, for a foreach that needs a project. */
+  onAttachProject?: () => void;
 }
 
 /** The step a human approves: its name and chain are all the approval reads. */
@@ -38,6 +43,20 @@ const quickExecLine = (execs: QuickExec[], id: string) => {
   return exec ? commandLine(exec.command, exec.args) : '';
 };
 
+/** KT-2339 — a SubWorkflow foreach in a workflow that runs in no worktree. */
+export const FOREACH_NEEDS_WORKTREE = 'sub_workflow_foreach_needs_worktree';
+/** The same, in a workflow with no project: a project is the fix, never isolation. */
+const FOREACH_NEEDS_PROJECT = 'sub_workflow_foreach_needs_project';
+/** A step that runs a disabled sub-workflow. */
+const CHILD_DISABLED = 'sub_workflow_child_disabled';
+
+/** A sentence written for the human, for the reasons whose message is written for an agent. */
+const OWN_EXPLANATION: Readonly<Record<string, string>> = {
+  [FOREACH_NEEDS_WORKTREE]: 'wf.foreachWorktree.explain',
+  [FOREACH_NEEDS_PROJECT]: 'wf.foreachWorktree.explainNoProject',
+  [CHILD_DISABLED]: 'wf.childDisabled.explain',
+};
+
 /** KT-2212 — a stored command the save rules now refuse (`STALE_COMMAND_REASON`). */
 const isStale = (blocker: WorkflowBlocker) => blocker.reason === 'stale_command';
 
@@ -48,8 +67,9 @@ const phaseLabel = (issue: UnsafeExecStep, t: (key: string, ...args: (string | n
   return '';
 };
 
-export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated }: UnsafeStepsPanelProps) {
-  const { t, tp } = useT();
+export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, onAttachProject }: UnsafeStepsPanelProps) {
+  const { t, tp, locale } = useT();
+  const { confirm, dialog } = useConfirm();
   const [found, setFound] = useState<UnsafeExecStep[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [applying, setApplying] = useState<string | null>(null);
@@ -113,15 +133,56 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated }: 
       setReload(value => value + 1);
       onActivated?.();
     } catch (error) {
-      setApproveError(error instanceof Error ? error.message : String(error));
+      if (!isStrongDeclined(error)) setApproveError(error instanceof Error ? error.message : String(error));
       setReload(value => value + 1);
     } finally {
       setApplying(null);
     }
   };
 
-  // Blockers that live in another workflow of the chain, grouped by workflow.
-  const elsewhere = new Map<string, { name: string; total: number; human: number }>();
+  // KT-2339 — the setting that fixes a foreach without a worktree, set in one click.
+  const requireIsolation = async () => {
+    if (applying) return;
+    setApplying('isolation');
+    setApproveError(null);
+    try {
+      await workflowsApi.update(workflow.id, {
+        workspace_config: { ...(workflow.workspace_config ?? { hooks: {} }), require_isolation: true },
+      });
+      onActivated?.();
+    } catch (error) {
+      if (!isStrongDeclined(error)) setApproveError(localizedRefusal(error, t, tp, locale));
+    } finally {
+      setApplying(null);
+      setReload(value => value + 1);
+    }
+  };
+
+  // KT-2339 — the disabled sub-workflow a step runs, enabled once the person confirms.
+  const enableChild = async (child: DisabledSubWorkflow) => {
+    if (applying) return;
+    const yes = await confirm({
+      title: t('wf.childDisabled.confirm', child.name),
+      confirmLabel: t('wf.childDisabled.enable'),
+      tone: 'primary',
+    });
+    if (!yes) return;
+    setApplying(`child:${child.id}`);
+    setApproveError(null);
+    try {
+      await workflowsApi.reenable([child.id]);
+      onActivated?.();
+    } catch (error) {
+      if (!isStrongDeclined(error)) setApproveError(localizedRefusal(error, t, tp, locale));
+    } finally {
+      setApplying(null);
+      setReload(value => value + 1);
+    }
+  };
+
+  // Blockers that live in another workflow of the chain, grouped by workflow;
+  // a disabled sub-workflow is counted apart, as the list and the wizard show it.
+  const elsewhere = new Map<string, { name: string; total: number; human: number; disabled: number }>();
   // This workflow's blockers the unsafe-line list does not already show
   // (unpinned scripts, allowlist, destructive or missing config).
   const shown = (blocker: WorkflowBlocker) => issues.some(issue =>
@@ -135,9 +196,10 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated }: 
       if (!shown(blocker)) local.push(blocker);
       continue;
     }
-    const entry = elsewhere.get(blocker.workflow_id) ?? { name: blocker.workflow_name, total: 0, human: 0 };
+    const entry = elsewhere.get(blocker.workflow_id) ?? { name: blocker.workflow_name, total: 0, human: 0, disabled: 0 };
     entry.total += 1;
-    if (blocker.human_only) entry.human += 1;
+    if (blocker.reason === CHILD_DISABLED) entry.disabled += 1;
+    else if (blocker.human_only) entry.human += 1;
     elsewhere.set(blocker.workflow_id, entry);
   }
 
@@ -239,6 +301,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated }: 
       aria-label={title}
       data-tone={waitingOnly ? 'neutral' : 'error'}
     >
+      {dialog}
       <ActivateAllQuickExecs
         items={activatable}
         disabled={applying !== null}
@@ -281,7 +344,16 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated }: 
               </div>
               {/* A Quick Exec's message is written for an agent (French, and it points to this very
                   panel): the human reads a sentence built here instead. */}
-              {!blocker.quick_exec ? (
+              {blocker.reason === CHILD_DISABLED && blocker.disabled_sub_workflow ? (
+                <p className="wf-unsafe-manual-reason" data-testid="readiness-own-explanation">
+                  {/* Only the recovery after a failure runs a rollback step: a run without one goes on. */}
+                  {t(blocker.on_failure ? 'wf.childDisabled.explainNamedRollback' : 'wf.childDisabled.explainNamed', blocker.disabled_sub_workflow.name)}
+                </p>
+              ) : blocker.reason && Object.hasOwn(OWN_EXPLANATION, blocker.reason) ? (
+                <p className="wf-unsafe-manual-reason" data-testid="readiness-own-explanation">
+                  {t(blocker.reason === CHILD_DISABLED && blocker.on_failure ? 'wf.childDisabled.explainRollback' : OWN_EXPLANATION[blocker.reason])}
+                </p>
+              ) : !blocker.quick_exec ? (
                 <p className="wf-unsafe-manual-reason">{blocker.message}</p>
               ) : !staleQuickExecs.has(blocker.quick_exec.id) && (
                 <p className="wf-unsafe-manual-reason" data-testid="quick-exec-waiting">
@@ -324,6 +396,36 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated }: 
                   })()}
                   {approveError && <p className="wf-unsafe-manual-reason" role="alert">{approveError}</p>}
                 </div>
+              ) : blocker.reason === CHILD_DISABLED && blocker.disabled_sub_workflow ? (
+                <div className="wf-unsafe-fix" data-testid="readiness-child-disabled">
+                  <button
+                    type="button"
+                    className="wf-btn-secondary wf-unsafe-apply"
+                    disabled={applying !== null}
+                    onClick={() => { if (blocker.disabled_sub_workflow) void enableChild(blocker.disabled_sub_workflow); }}
+                  >
+                    {t('wf.childDisabled.enable')}
+                  </button>
+                  {approveError && <p className="wf-unsafe-manual-reason" role="alert">{approveError}</p>}
+                </div>
+              ) : blocker.reason === FOREACH_NEEDS_PROJECT && onAttachProject ? (
+                <div className="wf-unsafe-fix" data-testid="readiness-foreach-project">
+                  <button type="button" className="wf-btn-secondary wf-unsafe-apply" onClick={onAttachProject}>
+                    {t('wf.autoDisabled.attachProject')}
+                  </button>
+                </div>
+              ) : blocker.reason === FOREACH_NEEDS_WORKTREE ? (
+                <div className="wf-unsafe-fix" data-testid="readiness-foreach-worktree">
+                  <button
+                    type="button"
+                    className="wf-btn-secondary wf-unsafe-apply"
+                    disabled={applying !== null}
+                    onClick={() => { void requireIsolation(); }}
+                  >
+                    {t('wiz.requireIsolationAction')}
+                  </button>
+                  {approveError && <p className="wf-unsafe-manual-reason" role="alert">{approveError}</p>}
+                </div>
               ) : blocker.reason === 'level_never_approves' && blocker.step && onApprove ? (
                 // KT-2212 round 14 (N4) — a step a level approved before the
                 // rule: a human's approval replaces the level's.
@@ -343,7 +445,8 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated }: 
                     {t('wf.unsafeApprove')}
                   </button>
                 </div>
-              ) : (
+              ) : blocker.reason && Object.hasOwn(OWN_EXPLANATION, blocker.reason) ? null : (
+                // The explanation above already says the fix in the interface's words.
                 <p className="wf-unsafe-manual">{blocker.action}</p>
               )}
             </li>
@@ -355,11 +458,23 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated }: 
         <div className="wf-unsafe-chain" data-testid="readiness-chain">
           <p className="wf-unsafe-intro">{t('wf.readinessChildren')}</p>
           <ul className="wf-unsafe-list">
-            {[...elsewhere.entries()].map(([id, entry]) => (
-              <li key={id} className="wf-unsafe-item">
-                {tp('wf.readinessChildItem', entry.total, entry.name, entry.human)}
-              </li>
-            ))}
+            {[...elsewhere.entries()].map(([id, entry]) => {
+              // No « 0 to activate »: a chain without a line to activate only counts its blockers.
+              const count = entry.human > 0
+                ? tp('wf.readinessChildItem', entry.total, entry.name, entry.human)
+                : tp('wf.readinessChildCount', entry.total, entry.name);
+              // A disabled sub-workflow is one of the blockers: named once, never counted again.
+              const label = entry.disabled === 0
+                ? count
+                : entry.disabled === entry.total
+                  ? tp('wf.readinessChildDisabledOnly', entry.total, entry.name)
+                  : t(
+                    entry.human > 0 ? 'wf.readinessChildItemWithDisabled' : 'wf.readinessChildCountWithDisabled',
+                    count,
+                    tp('wf.disabledChildren', entry.disabled),
+                  );
+              return <li key={id} className="wf-unsafe-item">{label}</li>;
+            })}
           </ul>
         </div>
       )}

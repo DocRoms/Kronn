@@ -5,7 +5,7 @@
  * agents », no longer in Settings. The Caveman directive, shipped with a
  * `source_url`, still exposes on its sheet:
  *   - a clickable "Source" link to its upstream project,
- *   - the "Adapted from <url> (<license>)." attribution in its description,
+ *   - the "Adapté de / Adapted from <url> (<license>)." attribution in its description,
  *   - its full body, rendered or as source.
  *
  * Caveman is shipped with the backend regardless of the 0.7+ external
@@ -31,7 +31,7 @@ test.describe('Consignes des agents — Caveman directive attribution', () => {
     await expect(source).toBeVisible();
     await expect(source).toHaveAttribute('href', /github\.com\/JuliusBrussee\/caveman/i);
 
-    await expect(sheet).toContainText(/Adapted from .+ \(MIT\)\./);
+    await expect(sheet).toContainText(/(?:Adapté de|Adapted from) .+ \(MIT\)\./);
     // Built in: read-only, nothing to edit or delete.
     await expect(sheet.getByRole('button', { name: /^(Modifier|Edit)$/ })).toHaveCount(0);
   });

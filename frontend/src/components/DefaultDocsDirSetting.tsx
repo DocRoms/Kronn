@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { config as configApi } from '../lib/api';
-import { userError } from '../lib/userError';
+import { localizedRefusal, userError } from '../lib/userError';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { Button } from './ui/Button';
 
@@ -37,7 +37,7 @@ export function DefaultDocsDirSetting({ t }: Props) {
       setSaved(value ?? null);
       setDraft(value ?? '');
     } catch (e) {
-      setError(userError(e));
+      setError(localizedRefusal(e, t));
     }
   });
 

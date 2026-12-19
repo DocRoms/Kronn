@@ -90,9 +90,8 @@ function suggestionNames(): string[] {
   return [...(list?.querySelectorAll('.set-ollama-cmd') ?? [])].map(node => node.textContent ?? '');
 }
 
-function downloadBlock(): HTMLDetailsElement {
-  return screen.getByText('ollama.pullTitle').closest('details') as HTMLDetailsElement;
-}
+const addTab = () => screen.getByRole('tab', { name: /^common.add/ });
+const settingsTab = () => screen.getByRole('tab', { name: /^Ollama/ });
 
 async function mountCard(modelCostSuffix?: (model: string) => string) {
   let result: ReturnType<typeof render>;
@@ -484,61 +483,60 @@ describe('OllamaCard — direct model downloads', () => {
   });
 });
 
-describe('OllamaCard — download block fold (KT-930)', () => {
+describe('OllamaCard — download tab (KT-930)', () => {
   const online = (models_count: number, extra: Record<string, unknown> = {}) => ({
     status: 'online', version: '0.34.2', endpoint: 'http://localhost:11434',
     models_count, hint: null, mlx_capable: false, ...extra,
   });
 
-  it('is folded by default once a model is installed, with a summary of what is inside', async () => {
+  it('shows settings by default once a model is installed', async () => {
     ollama.health.mockResolvedValue(online(1));
     ollama.models.mockResolvedValue({ models: [installedModel('qwen3:8b')] });
     await mountCard();
 
-    expect(downloadBlock().open).toBe(false);
-    expect(downloadBlock()).toHaveTextContent(`ollama.pullSummarySuggestions.other(${SUGGESTED_MODELS.length})`);
-    expect(downloadBlock()).not.toHaveTextContent('ollama.pullSummaryActive');
+    expect(settingsTab()).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('button', { name: 'ollama.pullButton' })).toBeNull();
+    expect(addTab()).not.toHaveTextContent('ollama.pullSummaryActive');
   });
 
   it('is open for a first use, when nothing is installed', async () => {
     ollama.health.mockResolvedValue(online(0));
     await mountCard();
 
-    expect(downloadBlock().open).toBe(true);
-    // Open, the summary line steps aside: the list itself is the information.
-    expect(downloadBlock()).not.toHaveTextContent('ollama.pullSummarySuggestions');
+    expect(addTab()).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getAllByRole('button', { name: 'ollama.pullButton' }).length).toBeGreaterThan(0);
   });
 
-  it('opens and folds on click, and remembers the choice in this browser', async () => {
+  it('remembers the selected tab in this browser', async () => {
     ollama.health.mockResolvedValue(online(1));
     ollama.models.mockResolvedValue({ models: [installedModel('qwen3:8b')] });
     const first = await mountCard();
 
     expect(localStorage.getItem('kronn:ollamaDownloadOpen')).toBeNull();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
-    expect(downloadBlock().open).toBe(true);
+    fireEvent.click(addTab());
+    expect(addTab()).toHaveAttribute('aria-selected', 'true');
     expect(localStorage.getItem('kronn:ollamaDownloadOpen')).toBe('1');
 
     first.unmount();
     await mountCard();
-    expect(downloadBlock().open).toBe(true);
+    expect(addTab()).toHaveAttribute('aria-selected', 'true');
 
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
-    expect(downloadBlock().open).toBe(false);
+    fireEvent.click(settingsTab());
+    expect(settingsTab()).toHaveAttribute('aria-selected', 'true');
     expect(localStorage.getItem('kronn:ollamaDownloadOpen')).toBe('0');
   });
 
-  it('stays folded for someone who folded it, even with nothing installed', async () => {
+  it('keeps a previous choice of settings, even with nothing installed', async () => {
     localStorage.setItem('kronn:ollamaDownloadOpen', '0');
     ollama.health.mockResolvedValue(online(0));
     await mountCard();
-    expect(downloadBlock().open).toBe(false);
+    expect(settingsTab()).toHaveAttribute('aria-selected', 'true');
   });
 
   it('never writes its own default to storage', async () => {
     ollama.health.mockResolvedValue(online(0));
     await mountCard();
-    expect(downloadBlock().open).toBe(true);
+    expect(addTab()).toHaveAttribute('aria-selected', 'true');
     expect(localStorage.getItem('kronn:ollamaDownloadOpen')).toBeNull();
   });
 
@@ -547,10 +545,10 @@ describe('OllamaCard — download block fold (KT-930)', () => {
     ollama.health.mockResolvedValue(online(1));
     ollama.models.mockResolvedValue({ models: [installedModel('qwen3:8b')] });
     await mountCard();
-    expect(downloadBlock().open).toBe(false);
+    expect(settingsTab()).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('keeps a download in flight visible, and cancellable, while the block is folded', async () => {
+  it('keeps a download in flight visible, and cancellable, on the settings tab', async () => {
     let resolvePull!: () => void;
     ollama.health.mockResolvedValue(online(1));
     ollama.models.mockResolvedValue({ models: [installedModel('qwen3:8b')] });
@@ -560,17 +558,17 @@ describe('OllamaCard — download block fold (KT-930)', () => {
     });
     await mountCard();
 
-    // Open the block, start a download of a suggestion, then fold it back.
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
+    // Start a download, then switch back to settings.
+    fireEvent.click(addTab());
     fireEvent.click(screen.getAllByRole('button', { name: 'ollama.pullButton' })[0]);
     await waitFor(() => expect(screen.getByText(/1 MB.*4 MB.*25%/)).toBeTruthy());
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
+    fireEvent.click(settingsTab());
 
-    expect(downloadBlock().open).toBe(false);
-    // The progress lives outside the foldable block, not merely un-hidden by it.
-    expect(downloadBlock().contains(screen.getByText(/1 MB.*4 MB.*25%/))).toBe(false);
+    expect(settingsTab()).toHaveAttribute('aria-selected', 'true');
+    // Progress is shared by both tabs.
+    expect(screen.getByText(/1 MB.*4 MB.*25%/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'ollama.pullCancel' })).toBeTruthy();
-    expect(downloadBlock()).toHaveTextContent('ollama.pullSummaryActive.one(1)');
+    expect(addTab()).toHaveTextContent('ollama.pullSummaryActive.one(1)');
     await act(async () => resolvePull());
   });
 
@@ -598,7 +596,6 @@ describe('OllamaCard — updating an installed model (KT-930)', () => {
       models: [installedModel('qwen3:8b'), installedModel('custom:latest')],
     });
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
     expect(screen.getByText('ollama.installedModels')).toBeTruthy();
     expect(updateButton('qwen3:8b')).not.toBeDisabled();
@@ -613,7 +610,6 @@ describe('OllamaCard — updating an installed model (KT-930)', () => {
       return new Promise<void>(resolve => { resolvePull = resolve; });
     });
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
     fireEvent.click(updateButton('qwen3:8b'));
     fireEvent.click(updateButton('qwen3:8b'));
@@ -633,7 +629,6 @@ describe('OllamaCard — updating an installed model (KT-930)', () => {
       .mockResolvedValueOnce({ models: [installedModel('qwen3:8b', { size: '4.0 GB' })] })
       .mockResolvedValueOnce({ models: [installedModel('qwen3:8b', { size: '5.2 GB' })] });
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
     fireEvent.click(updateButton('qwen3:8b'));
     await waitFor(() => expect(ollama.models).toHaveBeenCalledTimes(2));
@@ -649,7 +644,6 @@ describe('OllamaCard — updating an installed model (KT-930)', () => {
       signal.addEventListener('abort', () => resolve());
     }));
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
     fireEvent.click(updateButton('qwen3:8b'));
     await waitFor(() => expect(screen.getByRole('button', { name: 'ollama.pullCancel' })).toBeTruthy());
@@ -664,7 +658,6 @@ describe('OllamaCard — updating an installed model (KT-930)', () => {
       handlers.onError('Ollama lost network access while downloading. Check your connection, then try again.');
     });
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
     fireEvent.click(updateButton('qwen3:8b'));
     expect(await screen.findByRole('alert')).toHaveTextContent('lost network access');
@@ -704,7 +697,6 @@ describe('OllamaCard — what the official library says (KT-930)', () => {
   it('flags the model whose tag moved on, next to its Update action, and only that one', async () => {
     ollama.registry.mockResolvedValue(answer([['qwen3:8b', 'up_to_date'], ['gemma4:12b-mlx', 'update_available']]));
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
     const outdated = installedRow('gemma4:12b-mlx');
     expect(await within(outdated).findByText('ollama.fresh.update_available')).toBeTruthy();
@@ -716,7 +708,6 @@ describe('OllamaCard — what the official library says (KT-930)', () => {
   it('offers no Update action for a model the registry confirmed up to date', async () => {
     ollama.registry.mockResolvedValue(answer([['qwen3:8b', 'up_to_date'], ['gemma4:12b-mlx', 'update_available']]));
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
     await within(installedRow('qwen3:8b')).findByText('ollama.fresh.up_to_date');
     expect(screen.queryByRole('button', { name: 'ollama.updateFor(qwen3:8b)' })).toBeNull();
     expect(screen.getByRole('button', { name: 'ollama.updateFor(gemma4:12b-mlx)' })).not.toBeDisabled();
@@ -728,7 +719,6 @@ describe('OllamaCard — what the official library says (KT-930)', () => {
     });
     ollama.registry.mockResolvedValue(answer([['qwen3:8b', 'up_to_date'], ['hf.co/someone/model:Q4_K_M', 'unknown']]));
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
     const outside = installedRow('hf.co/someone/model:Q4_K_M');
     const badge = await within(outside).findByText('ollama.fresh.unknown');
@@ -740,7 +730,6 @@ describe('OllamaCard — what the official library says (KT-930)', () => {
   it('reads "not checked" for every model when the library call fails outright', async () => {
     ollama.registry.mockRejectedValue(new Error('registry unreachable'));
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
     await waitFor(() => expect(screen.getAllByText('ollama.fresh.unknown')).toHaveLength(2));
     expect(screen.queryByText('ollama.fresh.up_to_date')).toBeNull();
@@ -750,35 +739,35 @@ describe('OllamaCard — what the official library says (KT-930)', () => {
   it('draws the whole card, Update actions included, while the library has not answered yet', async () => {
     ollama.registry.mockImplementation(() => new Promise(() => {}));
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
     expect(screen.getByRole('button', { name: 'ollama.updateFor(qwen3:8b)' })).not.toBeDisabled();
+    fireEvent.click(addTab());
     expect(screen.getAllByRole('button', { name: 'ollama.pullButton' }).length).toBeGreaterThan(0);
     expect(screen.queryByText(/^ollama\.fresh\./)).toBeNull();
     expect(screen.getByLabelText('ollama.refresh')).not.toBeDisabled();
   });
 
-  it('says how many updates are waiting even while the block is folded', async () => {
+  it('says how many updates are waiting even on the settings tab', async () => {
     ollama.registry.mockResolvedValue(answer([['qwen3:8b', 'update_available'], ['gemma4:12b-mlx', 'update_available']]));
     await mountCard();
 
-    await waitFor(() => expect(downloadBlock()).toHaveTextContent('ollama.pullSummaryUpdates.other(2)'));
-    expect(downloadBlock().open).toBe(false);
+    await waitFor(() => expect(settingsTab()).toHaveTextContent('ollama.pullSummaryUpdates.other(2)'));
+    expect(settingsTab()).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('adds nothing to the folded summary when nothing is outdated or nothing is known', async () => {
+  it('adds nothing to the tab label when nothing is outdated or nothing is known', async () => {
     ollama.registry.mockResolvedValue(answer([['qwen3:8b', 'up_to_date'], ['gemma4:12b-mlx', 'unknown']]));
     await mountCard();
     await waitFor(() => expect(ollama.registry).toHaveBeenCalled());
     await act(async () => {});
-    expect(downloadBlock()).not.toHaveTextContent('ollama.pullSummaryUpdates');
+    expect(settingsTab()).not.toHaveTextContent('ollama.pullSummaryUpdates');
   });
 
   it("shows each suggestion's real size once the manifest gave it, and none it did not", async () => {
     ollama.registry.mockResolvedValue(answer([], [['qwen3:8b', '5.2 GB'], ['qwen3:30b-a3b', '19.0 GB']]));
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
 
+    fireEvent.click(addTab());
     await waitFor(() => expect(within(suggestionRow('qwen3:8b')).getByText('5.2 GB')).toBeTruthy());
     expect(within(suggestionRow('qwen3:30b-a3b')).getByText('19.0 GB')).toBeTruthy();
     // The library gave no size for this one: no figure, and no invented one.
@@ -814,7 +803,6 @@ describe('OllamaCard — what the official library says (KT-930)', () => {
       .mockResolvedValue(answer([['qwen3:8b', 'up_to_date'], ['gemma4:12b-mlx', 'up_to_date']]));
     ollama.pull.mockImplementation(succeed);
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
     await within(installedRow('qwen3:8b')).findByText('ollama.fresh.update_available');
 
     fireEvent.click(screen.getByRole('button', { name: 'ollama.updateFor(qwen3:8b)' }));
@@ -869,7 +857,6 @@ describe('OllamaCard — what the official library says (KT-930)', () => {
       .mockImplementation(() => new Promise(resolve => { answerAfter = resolve; }));
     ollama.pull.mockImplementation(succeed);
     await mountCard();
-    fireEvent.click(screen.getByText('ollama.pullTitle'));
     await within(installedRow('qwen3:8b')).findByText('ollama.fresh.update_available');
 
     fireEvent.click(screen.getByRole('button', { name: 'ollama.updateFor(qwen3:8b)' }));

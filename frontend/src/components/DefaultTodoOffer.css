@@ -2,4 +2,8 @@
 .default-todo-offer span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .default-todo-offer button { padding: 3px 7px; border: 1px solid var(--kr-border-medium); border-radius: 6px; background: var(--kr-bg-surface); color: var(--kr-text-secondary); font-size: 11px; cursor: pointer; }
 .default-todo-offer button:hover { border-color: rgba(var(--kr-accent-rgb), .45); background: var(--kr-bg-hover); }
+.default-todo-offer__note { display: block; margin-top: 2px; color: var(--kr-text-faint); }
 .default-todo-offer__error { flex-basis: 100%; margin: 0; color: var(--kr-error); }
+/* The update notice: its text fills the line beside the icon (12px + 6px gap), the buttons go below it. */
+.default-todo-offer--update > span { flex: 1 1 calc(100% - 18px); overflow-wrap: normal; }
+.default-todo-offer--update > button:first-of-type { margin-left: 18px; }

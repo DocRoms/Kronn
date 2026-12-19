@@ -93,6 +93,13 @@ describe('MessageBubble — per-message model', () => {
     expect(provenance.getAttribute('title')).toBe('disc.attemptedModel');
   });
 
+  it('names the attempted agent as the interface does, not by its wire name', () => {
+    renderBubble({ role: 'System', content: 'Erreur: refused', agent_type: 'ClaudeCode', model: null });
+
+    const provenance = screen.getByTestId('disc-msg-attempted-model');
+    expect(provenance.textContent).toBe('· Claude Code');
+  });
+
   it('keeps legacy System failures quiet when no provenance was recorded', () => {
     renderBubble({
       role: 'System',
@@ -143,5 +150,37 @@ describe('MessageBubble — session continuity (KT-1202)', () => {
   it('stays silent when nothing was recorded', () => {
     renderBubble({ model: 'qwen3:32b' });
     expect(screen.queryByTestId('disc-msg-session-continuity')).toBeNull();
+  });
+});
+
+// KT-2440 — the same "OK" can follow a write or a text-only turn.
+describe('Ollama execution evidence', () => {
+  const reply = { content: 'OK', reply_to_message_id: 'prompt', duration_ms: 21430 };
+
+  it('distinguishes a completed answer with no recorded call without making it an error', () => {
+    renderBubble(reply);
+    expect(screen.getByText('disc.noRecordedToolCall')).toBeVisible();
+    expect(screen.getByText('OK')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps the recorded calls instead of a zero when the same answer followed a tool', () => {
+    const tool = makeAgentMessage({
+      id: 'tool', role: 'System', content: '[kronn-internal: write_file(path=note.txt) → ok]',
+      reply_to_message_id: 'msg-test',
+    });
+    render(<I18nProvider>
+      <MessageBubble {...baseProps} msg={makeAgentMessage(reply)} toolMessages={[tool]} />
+    </I18nProvider>);
+    expect(screen.queryByText('disc.noRecordedToolCall')).toBeNull();
+  });
+
+  it.each<Partial<DiscussionMessage>>([
+    { agent_type: 'Codex' }, { role: 'User' }, { role: 'System' }, { kind: 'failure' },
+    { recovered_partial: true }, { reply_to_message_id: null }, { duration_ms: null },
+    { channel: 'note' }, { source_msg_id: 'external' },
+  ])('does not infer an empty tool history for %o', overrides => {
+    renderBubble({ ...reply, ...overrides });
+    expect(screen.queryByText('disc.noRecordedToolCall')).toBeNull();
   });
 });

@@ -534,3 +534,36 @@ describe('SidePanelShell — the shared Drawer (KT-1900)', () => {
     expect(cssText(SHELL_CSS)).toMatch(/\.side-panel-shell-main\[data-rail='false'\]\s*\{[^}]*--side-panel-rail-w:\s*0px/);
   });
 });
+
+// KT-2327 — a side panel covered the app's navigation, and a view without a
+// width of its own (the Artifact's « Synchroniser ») widened the drawer.
+describe('SidePanelShell — under the app\'s top bar, at the shell\'s width (KT-2327)', () => {
+  const body = (text: string, selector: string) =>
+    rulesOf(text).filter(r => r.selector === selector).map(r => r.body).join(';');
+  const shell = cssText(SHELL_CSS);
+
+  it('starts every side panel under the top bar the app publishes', () => {
+    expect(body(shell, '.ui-overlay:has(> .side-panel-shell)')).toMatch(/top:\s*var\(--app-bar-h, 0px\)/);
+  });
+
+  it('keeps the top bar the whole window wide while a panel is docked beside the page', () => {
+    const dashboard = cssText(join(SRC, 'pages', 'Dashboard.css'));
+    expect(body(dashboard, '.dash-nav')).toMatch(/margin-inline-end:\s*calc\(-1 \* var\(--side-panel-docked-w, 0px\)\)/);
+  });
+
+  it('sets the view\'s width once, so a long unbroken line wraps instead of widening the drawer', () => {
+    // A definite width: the drawer sizes from it, not from what the view holds.
+    expect(body(shell, '.side-panel-shell-body')).toMatch(/(?:^|;)\s*width:\s*var\(--side-panel-view-w, var\(--kr-panel-w\)\)/);
+    const view = body(shell, '.side-panel-shell .side-panel-shell-body > *');
+    expect(view).toMatch(/(?:^|;)\s*width:\s*auto/);
+    expect(view).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  it('lets a view ask for more room only through the shell\'s variable, on the body', () => {
+    const askers = cssFiles(SRC).flatMap(file => rulesOf(cssText(file))
+      .filter(({ body: text }) => /--side-panel-view-w\s*:/.test(text))
+      .map(({ selector }) => selector));
+    // The Git view, expanded, is the one that does today.
+    expect(askers).toEqual(['.side-panel-shell-body:has(> .git-panel[data-expanded="true"])']);
+  });
+});

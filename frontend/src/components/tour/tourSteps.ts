@@ -38,6 +38,8 @@ export interface TourStep {
   secondarySelectors?: string[];
   position?: 'top' | 'bottom' | 'left' | 'right';
   waitForClick?: boolean;
+  /** A label of its own (welcome, end); otherwise the step shows the
+   *  navigation's name of its page (`groupLabelKey`). */
   groupKey?: string;
   pulse?: boolean;
   /** The target is intentionally absent in some supported layouts. Only these
@@ -54,6 +56,22 @@ export interface TourStep {
    *  OUTSIDE the container so it never covers the content the user is
    *  trying to interact with. */
   tooltipAnchor?: string;
+}
+
+/** KT-2335 — the navigation's own label keys: a step names the page it shows
+ *  exactly as the navigation does, and follows a rename. */
+const PAGE_LABEL_KEYS: Record<Page, string> = {
+  projects: 'nav.projects',
+  discussions: 'nav.discussions',
+  planning: 'nav.planning',
+  mcps: 'nav.mcps',
+  workflows: 'nav.workflows',
+  settings: 'nav.config',
+};
+
+/** The label over a step's title. */
+export function groupLabelKey(step: Pick<TourStep, 'groupKey' | 'page'>): string {
+  return step.groupKey ?? PAGE_LABEL_KEYS[step.page];
 }
 
 /** Open the new-discussion form if it isn't already. The two steps that explain
@@ -389,7 +407,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.navigation.title',
     descKey: 'tour.navigation.desc',
     position: 'bottom',
-    groupKey: 'tour.group.projects',
   },
   {
     id: 'concept-project',
@@ -399,7 +416,6 @@ export const TOUR_STEPS: TourStep[] = [
     descKey: 'tour.conceptProject.desc',
     agentNoteKey: 'tour.conceptProject.agentNote',
     position: 'top',
-    groupKey: 'tour.group.projects',
   },
   {
     id: 'new-project',
@@ -408,7 +424,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.newProject.title',
     descKey: 'tour.newProject.desc',
     position: 'bottom',
-    groupKey: 'tour.group.projects',
   },
 
   // ── Acte 2 : faire travailler les agents ───────────────────────────
@@ -422,7 +437,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.agentsConfig.title',
     descKey: 'tour.agentsConfig.desc',
     position: 'top',
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'new-disc',
@@ -436,7 +450,6 @@ export const TOUR_STEPS: TourStep[] = [
     // form would never mount, and both steps would be skipped for lack of target.
     waitForClick: true,
     pulse: true,
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'disc-form',
@@ -466,7 +479,6 @@ export const TOUR_STEPS: TourStep[] = [
     descKey: 'tour.discForm.desc',
     agentNoteKey: 'tour.discForm.agentNote',
     position: 'left',
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'demo-render',
@@ -479,7 +491,6 @@ export const TOUR_STEPS: TourStep[] = [
     descKey: 'tour.demoRender.desc',
     infoNoteKey: 'tour.demoRender.info',
     position: 'left',
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'demo-exports',
@@ -488,7 +499,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.demoExports.title',
     descKey: 'tour.demoExports.desc',
     position: 'top',
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'mentions',
@@ -500,7 +510,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.mentions.title',
     descKey: 'tour.mentions.desc',
     position: 'top',
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'disc-header',
@@ -510,7 +519,6 @@ export const TOUR_STEPS: TourStep[] = [
     descKey: 'tour.discHeader.desc',
     agentNoteKey: 'tour.discHeader.agentNote',
     position: 'bottom',
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'important-messages',
@@ -520,7 +528,6 @@ export const TOUR_STEPS: TourStep[] = [
     descKey: 'tour.importantMessages.desc',
     agentNoteKey: 'tour.importantMessages.agentNote',
     position: 'bottom',
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'copyable-ids',
@@ -533,7 +540,6 @@ export const TOUR_STEPS: TourStep[] = [
     descKey: 'tour.copyableIds.desc',
     agentNoteKey: 'tour.copyableIds.agentNote',
     position: 'bottom',
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'global-search',
@@ -544,7 +550,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.globalSearch.title',
     descKey: 'tour.globalSearch.desc',
     position: 'right',
-    groupKey: 'tour.group.discussions',
   },
   {
     id: 'disc-sidebar',
@@ -556,7 +561,6 @@ export const TOUR_STEPS: TourStep[] = [
     descKey: 'tour.sidebar.desc',
     position: 'right',
     optionalWhenMissing: true,
-    groupKey: 'tour.group.discussions',
   },
 
   // ── Acte 3 : industrialiser et organiser ───────────────────────────
@@ -568,7 +572,6 @@ export const TOUR_STEPS: TourStep[] = [
     descKey: 'tour.addPlugin.desc',
     agentNoteKey: 'tour.addPlugin.agentNote',
     position: 'bottom',
-    groupKey: 'tour.group.plugins',
   },
   {
     id: 'nav-planning',
@@ -578,7 +581,6 @@ export const TOUR_STEPS: TourStep[] = [
     descKey: 'tour.navPlanning.desc',
     agentNoteKey: 'tour.navPlanning.agentNote',
     position: 'bottom',
-    groupKey: 'tour.group.automation',
   },
   {
     id: 'task-orchestration',
@@ -589,7 +591,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.taskOrchestration.title',
     descKey: 'tour.taskOrchestration.desc',
     position: 'bottom',
-    groupKey: 'tour.group.automation',
   },
   {
     id: 'nav-automation',
@@ -598,7 +599,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.navAutomation.title',
     descKey: 'tour.navAutomation.desc',
     position: 'bottom',
-    groupKey: 'tour.group.automation',
   },
   {
     id: 'automation-library',
@@ -607,7 +607,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.automationLibrary.title',
     descKey: 'tour.automationLibrary.desc',
     position: 'right',
-    groupKey: 'tour.group.automation',
   },
   {
     id: 'automation-workflow',
@@ -617,7 +616,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.automationWorkflow.title',
     descKey: 'tour.automationWorkflow.desc',
     position: 'bottom',
-    groupKey: 'tour.group.automation',
   },
   {
     id: 'automation-quick-api',
@@ -627,7 +625,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.automationQuickApi.title',
     descKey: 'tour.automationQuickApi.desc',
     position: 'bottom',
-    groupKey: 'tour.group.automation',
   },
   {
     id: 'automation-quick-prompt',
@@ -637,7 +634,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.automationQuickPrompt.title',
     descKey: 'tour.automationQuickPrompt.desc',
     position: 'bottom',
-    groupKey: 'tour.group.automation',
   },
   {
     id: 'automation-quick-exec',
@@ -647,7 +643,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.automationQuickExec.title',
     descKey: 'tour.automationQuickExec.desc',
     position: 'bottom',
-    groupKey: 'tour.group.automation',
   },
   {
     id: 'automation-actions',
@@ -656,7 +651,6 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: 'tour.automationActions.title',
     descKey: 'tour.automationActions.desc',
     position: 'bottom',
-    groupKey: 'tour.group.automation',
   },
   {
     id: 'automation-ai',
@@ -669,12 +663,12 @@ export const TOUR_STEPS: TourStep[] = [
     agentNoteKey: 'tour.automationAi.agentNote',
     position: 'bottom',
     pulse: true,
-    groupKey: 'tour.group.automation',
   },
   // ── Fin ────────────────────────────────────────────────────────────
   {
     id: 'done',
-    page: 'discussions',
+    // The landing page: the demo discussion is archived when the tour ends.
+    page: 'projects',
     selector: null,
     titleKey: 'tour.done.title',
     descKey: 'tour.done.desc',

@@ -1,5 +1,12 @@
 /* KT-1880 — Tabs. One state attribute: aria-selected. */
 
+.ui-tabs-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
 .ui-tabs-list {
   display: flex;
   align-items: stretch;
@@ -9,13 +16,17 @@
   scrollbar-width: thin;
 }
 
+.ui-tabs-header > .ui-tabs-list {
+  flex: 1 1 auto;
+}
+
 .ui-tab {
   display: inline-flex;
   align-items: center;
   gap: var(--kr-space-1);
   min-height: var(--kr-control-h-md);
   padding: 0 var(--kr-space-3);
-  margin-bottom: -1px;
+  margin-bottom: 0;
   font-family: inherit;
   font-size: var(--kr-type-md);
   font-weight: var(--kr-weight-medium);
@@ -66,6 +77,10 @@
 
 .ui-tab-panel {
   padding: var(--kr-space-3) 0;
+}
+
+.ui-tab-panel[hidden] {
+  display: none;
 }
 
 @media (pointer: coarse) {

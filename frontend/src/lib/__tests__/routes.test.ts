@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PAGE, DESIGN_SYSTEM_PATH, DESIGN_SYSTEM_TABS, PAGE_PATHS, STANDALONE_PATHS, automationEditorFromPath,
   designSystemAnchorTab, designSystemPath, designSystemTabFromSegment, legacyDesignSystemLocation, legacyInstructionTab, automationPath, automationTabFromPath, discussionPath, isAppPath, pathToPage,
-  livePagePath, planningTaskPath, pluginPath, projectLocation, projectPath, sameAutomationSelection, settingsSectionPath, standalonePagePath, workflowPath, workflowShadowSettingsPath, type AutomationSelection, type DashboardPage,
+  livePagePath, planningTaskPath, pluginPath, pluginsPath, pluginsProjectFromSearch, projectLocation, projectPath, sameAutomationSelection, settingsSectionPath, standalonePagePath, workflowPath, workflowShadowSettingsPath, type AutomationSelection, type DashboardPage,
   DEFAULT_SETTINGS_SUB_PAGE, EMBED_SETTINGS_PATH, SETTINGS_SECTIONS, SETTINGS_SUB_PAGES, embedSettingsPath, settingsFoldOf,
   settingsRedirectPath, settingsSectionOf, settingsSectionsOf, settingsSubPageFromSegment, settingsSubPagePath,
   type SettingsSubPage,
@@ -104,6 +104,13 @@ describe('plugin addresses', () => {
     expect(pluginPath('cfg-9')).toBe('/plugins/cfg-9');
     expect(pluginPath('cfg/9 é')).toBe('/plugins/cfg%2F9%20%C3%A9');
     expect(pathToPage(pluginPath('cfg-9'))).toBe('mcps');
+  });
+
+  it('names the project the list is filtered on (KT-2333)', () => {
+    expect(pluginsPath('p 1')).toBe('/plugins?project=p%201');
+    expect(pluginsPath(null)).toBe('/plugins');
+    expect(pluginsProjectFromSearch('?project=p%201')).toBe('p 1');
+    expect(pluginsProjectFromSearch('?project=')).toBeNull();
   });
 });
 

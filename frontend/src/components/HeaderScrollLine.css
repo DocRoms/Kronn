@@ -1,7 +1,6 @@
 /* KT-1936 review round 2 — the room header's agent line: one line that
-   scrolls sideways (owner decision 2026-11-20, option A). The scroller holds
-   the trigger, the participant chips, the scope and the trust chips; the end
-   slot, pinned outside it, holds the « +N » counter. */
+   scrolls sideways. The agent and participants scroll between the fixed
+   access control on the left and the participant count on the right. */
 
 .kr-header-line {
   display: flex;

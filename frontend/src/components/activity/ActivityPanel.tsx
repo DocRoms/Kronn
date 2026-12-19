@@ -6,6 +6,7 @@ import { useIsMobile } from '../../hooks/useMediaQuery';
 import { BREAKPOINTS } from '../../styles/designTokens';
 import { useT } from '../../lib/I18nContext';
 import { formatResourceDate } from '../../lib/formatResourceDate';
+import { localizeAutoDisableSummary } from '../../lib/autoDisableReason';
 import {
   ACTIVITY_ACTION_HANDLERS,
   actionLabelKey,
@@ -354,6 +355,9 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
   // A workflow awaiting approval carries its line count as data (KT-2127).
   const detail = row.type === 'workflow_approval' && row.detail
     ? (Number(row.detail) > 0 ? tp('activity.detail.workflowApproval', Number(row.detail)) : t('activity.detail.workflowApprovalNone'))
+    // KT-2339 — a paused schedule carries the stored summary: worded here.
+    : row.type === 'workflow_paused' && row.detail
+    ? localizeAutoDisableSummary(row.detail, '', t)
     : row.detail;
   const silentFor = row.last_activity_at ? formatDuration(now - new Date(row.last_activity_at).getTime()) : null;
 
@@ -401,7 +405,7 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
           {detail && (
             <>
               <span className="activity-row-sep" aria-hidden="true">·</span>
-              <span>{detail}</span>
+              <span className="activity-row-detail" data-testid="activity-row-detail" title={detail}>{detail}</span>
             </>
           )}
         </span>

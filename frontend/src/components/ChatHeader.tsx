@@ -311,9 +311,10 @@ export function ChatHeader({
           </ContextHelp>
         )}
         status={<LearningsBadge t={t} toast={toast} />}
-        description={<HeaderScrollLine className="disc-room-header-line">
-          {/* First position, as the row's subject: whether this discussion
-              answers by itself changes what everything else on the row means. */}
+        description={<HeaderScrollLine
+          className="disc-room-header-line"
+          start={<DiscussionAccessChip discussionId={discussion.id} open={accessPanelOpen} onOpen={onOpenAccess ?? onOpenDetails} />}
+        >
           <span className="disc-native-agent-control">
             {nativeAgentDisabled ? (
               <button
@@ -412,9 +413,10 @@ export function ChatHeader({
             discId={discussion.id}
             t={t}
             refreshKey={participantsRefresh}
+            hasMainAgent={!nativeAgentDisabled}
+            // KT-2402 — « Main agent disabled » already says it, first on the line.
+            emptyHint={!nativeAgentDisabled}
           />
-          {/* KT-2103 — never folded away: the access in force for this room and the requests waiting. */}
-          <DiscussionAccessChip discussionId={discussion.id} open={accessPanelOpen} onOpen={onOpenAccess ?? onOpenDetails} />
         </HeaderScrollLine>}
         secondaryActions={[
           <span key="invite" className="disc-room-header-invite" data-tour-id="disc-output-controls">

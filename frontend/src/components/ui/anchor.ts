@@ -9,6 +9,7 @@
 // never leaves the window: it flips to the side with more room, is clamped
 // sideways, and a layer taller than the room scrolls inside a max-height.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { appBarBottom } from '../../hooks/useAppBarHeight';
 
 export type Placement = 'top' | 'bottom';
 export type Align = 'center' | 'start' | 'end';
@@ -28,13 +29,16 @@ export interface Size { width: number; height: number }
  *    better one and gets its room as `maxHeight`.
  *  - Horizontally: lined up as asked, then clamped so that it stays
  *    `VIEWPORT_MARGIN` from both edges; a layer wider than the window is
- *    pinned to the left margin. */
+ *    pinned to the left margin.
+ *  - KT-2327: an anchor under the app's top bar (`topBar`, its bottom) opens
+ *    no layer over that bar. */
 export function anchoredStyle(
-  anchor: AnchorBox, layer: Size, viewport: Size, placement: Placement, align: Align,
+  anchor: AnchorBox, layer: Size, viewport: Size, placement: Placement, align: Align, topBar = 0,
 ): CSSProperties {
+  const ceiling = anchor.top >= topBar ? topBar : 0;
   const room: Record<Placement, number> = {
     bottom: viewport.height - VIEWPORT_MARGIN - (anchor.bottom + ANCHOR_GAP),
-    top: anchor.top - ANCHOR_GAP - VIEWPORT_MARGIN,
+    top: anchor.top - ANCHOR_GAP - VIEWPORT_MARGIN - ceiling,
   };
   const other: Placement = placement === 'top' ? 'bottom' : 'top';
   const side = layer.height > room[placement] && room[other] > room[placement] ? other : placement;
@@ -107,7 +111,7 @@ export function useAnchoredStyle(
         width: root.clientWidth || window.innerWidth,
         height: root.clientHeight || window.innerHeight,
       };
-      apply(anchoredStyle(anchor.getBoundingClientRect(), size, viewport, placement, align));
+      apply(anchoredStyle(anchor.getBoundingClientRect(), size, viewport, placement, align, appBarBottom()));
     };
     // The layer's own list scrolling moves neither it nor its anchor.
     const onScroll = (event: Event) => {
@@ -129,4 +133,36 @@ export function useAnchoredStyle(
     };
   }, [anchorRef, layerRef, open, placement, align]);
   return { style, placed: style !== UNPLACED };
+}
+
+/** KT-2394 — the room a layer laid out under its trigger, in the page's flow,
+ *  has from its top down to the window's bottom margin. */
+export function roomBelow(layerTop: number, viewportHeight: number): number {
+  return Math.max(0, Math.floor(viewportHeight - VIEWPORT_MARGIN - layerTop));
+}
+
+/** KT-2394 — a popover placed in the flow under its trigger (a list's « … » menu,
+ *  its filters) takes that room as its max-height while `open`, again on a
+ *  scroll outside it and on a resize: a taller one scrolls inside, never past
+ *  the screen. */
+export function useRoomBelow(layerRef: RefObject<HTMLElement | null>, open: boolean): void {
+  useLayoutEffect(() => {
+    const layer = layerRef.current;
+    if (!open || !layer) return;
+    const place = () => {
+      const viewport = document.documentElement.clientHeight || window.innerHeight;
+      layer.style.maxHeight = `${roomBelow(layer.getBoundingClientRect().top, viewport)}px`;
+    };
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node && layer.contains(event.target))) place();
+    };
+    place();
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', place);
+      layer.style.removeProperty('max-height');
+    };
+  }, [layerRef, open]);
 }

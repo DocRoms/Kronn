@@ -13,13 +13,15 @@ interface Props {
   selected: string[];
   onConfirm: (paths: string[]) => void;
   onClose: () => void;
+  /** One folder, for a project: picked like a radio, confirmed as « use it » (KT-2335). */
+  single?: boolean;
 }
 
 /**
  * Select server-visible folder paths. Browser folder inputs return relative
  * names and cannot identify server or container scan roots.
  */
-export function FolderPicker({ selected, onConfirm, onClose }: Props) {
+export function FolderPicker({ selected, onConfirm, onClose, single = false }: Props) {
   const { t, tp } = useT();
   const [listing, setListing] = useState<BrowseListing | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,9 +60,12 @@ export function FolderPicker({ selected, onConfirm, onClose }: Props) {
   }, []);
 
   const toggle = (path: string) =>
-    setPicked(current =>
-      current.includes(path) ? current.filter(p => p !== path) : [...current, path]
-    );
+    setPicked(current => {
+      if (single) return [path];
+      return current.includes(path) ? current.filter(p => p !== path) : [...current, path];
+    });
+  const choiceType = single ? 'radio' : 'checkbox';
+  const title = single ? t('projects.folder.browseTitle') : t('setup.browseTitle');
 
   // The desktop build can open the system's own dialog, which knows about
   // places no server-side listing does — a network volume, a recent folder.
@@ -68,7 +73,7 @@ export function FolderPicker({ selected, onConfirm, onClose }: Props) {
   const pickNatively = async () => {
     try {
       const chosen = await invokeTauri<string[] | null>('pick_folders');
-      if (chosen && chosen.length > 0) onConfirm(chosen);
+      if (chosen && chosen.length > 0) onConfirm(single ? chosen.slice(0, 1) : chosen);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -80,14 +85,15 @@ export function FolderPicker({ selected, onConfirm, onClose }: Props) {
     <div
       ref={dialogRef}
       className="folder-picker-overlay"
+      data-nested={single || undefined}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
       role="dialog"
       aria-modal="true"
-      aria-label={t('setup.browseTitle')}
+      aria-label={title}
     >
       <div className="folder-picker">
         <div className="folder-picker-header">
-          <h3>{t('setup.browseTitle')}</h3>
+          <h3>{title}</h3>
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label={t('setup.browseCancel')}>
             <X size={16} />
           </button>
@@ -125,7 +131,7 @@ export function FolderPicker({ selected, onConfirm, onClose }: Props) {
             <>
               {listing?.path && (
                 <label className="folder-picker-row">
-                  <input type="checkbox" checked={picked.includes(listing.path)} onChange={() => toggle(listing.path)} />
+                  <input type={choiceType} name="folder-picker-choice" checked={picked.includes(listing.path)} onChange={() => toggle(listing.path)} />
                   <span>{t('setup.browseSelectCurrent')}</span>
                 </label>
               )}
@@ -141,7 +147,8 @@ export function FolderPicker({ selected, onConfirm, onClose }: Props) {
               {listing?.entries.map(entry => (
                 <div key={entry.path} className="folder-picker-row">
                   <input
-                    type="checkbox"
+                    type={choiceType}
+                    name="folder-picker-choice"
                     id={`pick-${entry.path}`}
                     aria-label={t('setup.browseSelectFolder', entry.name)}
                     checked={picked.includes(entry.path)}
@@ -168,7 +175,7 @@ export function FolderPicker({ selected, onConfirm, onClose }: Props) {
             </button>
           )}
           <span className="folder-picker-count">
-            {tp('setup.browseSelected', picked.length)}
+            {single ? picked[0] : tp('setup.browseSelected', picked.length)}
           </span>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {t('setup.browseCancel')}
@@ -178,7 +185,7 @@ export function FolderPicker({ selected, onConfirm, onClose }: Props) {
             disabled={picked.length === 0}
             onClick={() => onConfirm(picked)}
           >
-            {t('setup.browseAdd')}
+            {single ? t('projects.folder.browseUse') : t('setup.browseAdd')}
           </Button>
         </div>
       </div>

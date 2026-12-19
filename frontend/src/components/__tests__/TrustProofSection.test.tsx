@@ -22,6 +22,7 @@ vi.mock('../../lib/api', async () => {
 });
 
 import { I18nProvider } from '../../lib/I18nContext';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { acceptConfirm, dismissConfirm } from '../../test/confirmDialog';
 import { TrustProofSection } from '../settings/TrustProofSection';
 
@@ -64,6 +65,8 @@ describe('TrustProofSection', () => {
     expect(await screen.findByTestId('trust-proof-qr')).toBeTruthy();
     expect(screen.getByTestId('trust-proof-qr').querySelectorAll('path')).toHaveLength(1);
     expect(screen.getByTestId('trust-proof-secret').textContent).toBe('GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ');
+    // The button that started it is gone: the code field takes the focus, not the page.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('trust-proof-code')));
 
     const confirm = screen.getByTestId('trust-proof-confirm');
     expect(confirm).toBeDisabled();
@@ -158,6 +161,8 @@ describe('TrustProofSection', () => {
     // Once enrolled, the admin secret is not asked until a replacement starts.
     expect(screen.queryByTestId('trust-proof-admin-secret')).toBeNull();
     fireEvent.click(screen.getByTestId('trust-proof-replace-open'));
+    // The current code is typed: the admin secret field, the one still empty, takes the focus.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('trust-proof-admin-secret')));
     // The current code is not enough: a replacement is authorised by the admin secret too.
     expect(screen.getByTestId('trust-proof-replace')).toBeDisabled();
     fireEvent.change(screen.getByTestId('trust-proof-admin-secret'), { target: { value: 'kr-admin-secret' } });
@@ -171,6 +176,8 @@ describe('TrustProofSection', () => {
     wrap();
     await screen.findByTestId('trust-proof-status');
     fireEvent.click(screen.getByTestId('trust-proof-replace-open'));
+    // No current code typed yet: its field takes the focus.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('trust-proof-action-code')));
     const help = screen.getByTestId('trust-proof-admin-hint');
     expect(help.textContent).toContain('Pour remplacer');
     expect(help.textContent).toContain(`cat "${ENROLLED.admin_secret_path}"`);
@@ -338,5 +345,81 @@ describe('TrustProofSection', () => {
     const { container } = wrap();
     await waitFor(() => expect(trustMock.overview).toHaveBeenCalled());
     expect(container.querySelector('[data-testid="trust-proof-section"]')).toBeNull();
+  });
+});
+
+/** KT-2334 — an enrolment refusal is shown inline, once, in the interface's
+ *  language; a wrong admin secret says it is wrong. */
+describe('TrustProofSection refusals (KT-2334)', () => {
+  const refused = (code: string, error: string) => new ApiRequestError(error, code, { success: false, error, error_code: code });
+
+  it('says a pasted admin secret is wrong, in French, beside the action, and only once', async () => {
+    trustMock.overview.mockResolvedValue(overview(NONE));
+    trustMock.enrolProof.mockRejectedValue(refused(
+      'admin_secret_wrong',
+      'this is not the current Kronn admin secret: paste the content of the human-admin-secret file from the Kronn data directory again',
+    ));
+    wrap();
+    fireEvent.change(await screen.findByTestId('trust-proof-admin-secret'), { target: { value: 'kr-admin-typo' } });
+    fireEvent.click(screen.getByTestId('trust-proof-begin'));
+    const error = await screen.findByTestId('trust-proof-error');
+    expect(error.textContent).toBe(
+      'Ce n\'est pas le secret admin actuel de Kronn. Recopiez le contenu du fichier human-admin-secret, sans rien ajouter.',
+    );
+    // A second refusal replaces the first: nothing piles up.
+    fireEvent.click(screen.getByTestId('trust-proof-begin'));
+    await waitFor(() => expect(trustMock.enrolProof).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getAllByTestId('trust-proof-error')).toHaveLength(1));
+    // Typing again clears it.
+    fireEvent.change(screen.getByTestId('trust-proof-admin-secret'), { target: { value: 'kr-admin-secret' } });
+    expect(screen.queryByTestId('trust-proof-error')).toBeNull();
+  });
+
+  it('says a missing admin secret is missing', async () => {
+    trustMock.overview.mockResolvedValue(overview({ ...NONE, pending: true }));
+    trustMock.disableProof.mockRejectedValue(refused('admin_secret_missing', 'the first enrolment needs the Kronn admin secret'));
+    wrap();
+    fireEvent.change(await screen.findByTestId('trust-proof-admin-secret'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByTestId('trust-proof-cancel-pending'));
+    await acceptConfirm();
+    expect((await screen.findByTestId('trust-proof-error')).textContent).toBe(
+      'Collez le secret admin de Kronn : le premier enrôlement en a besoin.',
+    );
+  });
+
+  it('says a wrong first code in French, inline, and keeps the enrolment open', async () => {
+    trustMock.overview.mockResolvedValue(overview(NONE));
+    trustMock.enrolProof.mockResolvedValue(ENROLMENT);
+    trustMock.confirmProof.mockRejectedValue(refused(
+      'strong_confirmation_required',
+      'the confirmation code is missing, wrong or already used: enter the current code of your authenticator, or a recovery code',
+    ));
+    wrap();
+    fireEvent.change(await screen.findByTestId('trust-proof-admin-secret'), { target: { value: 'kr-admin-secret' } });
+    fireEvent.click(screen.getByTestId('trust-proof-begin'));
+    fireEvent.change(await screen.findByTestId('trust-proof-code'), { target: { value: '000000' } });
+    fireEvent.click(screen.getByTestId('trust-proof-confirm'));
+    const error = await screen.findByTestId('trust-proof-error');
+    expect(error.textContent).toBe('Ce code n\'est pas le bon : saisissez le code que l\'application affiche maintenant pour Kronn.');
+    expect(within(screen.getByTestId('trust-proof-enrol')).getByTestId('trust-proof-error')).toBe(error);
+    expect(screen.getByTestId('trust-proof-qr')).toBeTruthy();
+    // The field takes the focus back, its text selected: the next code replaces it.
+    const field = screen.getByTestId('trust-proof-code') as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 6]);
+  });
+
+  it('says a wrong current code in French when renewing the backup codes', async () => {
+    trustMock.overview.mockResolvedValue(overview(ENROLLED));
+    trustMock.renewRecoveryCodes.mockRejectedValue(refused('strong_confirmation_required', 'the confirmation code is missing, wrong or already used'));
+    wrap();
+    fireEvent.change(await screen.findByTestId('trust-proof-action-code'), { target: { value: '000000' } });
+    fireEvent.click(screen.getByTestId('trust-proof-renew'));
+    expect((await screen.findByTestId('trust-proof-error')).textContent).toBe(
+      'Ce code est incorrect ou a déjà servi : saisissez le code que l\'application affiche maintenant, ou un code de secours.',
+    );
+    const field = screen.getByTestId('trust-proof-action-code') as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 6]);
   });
 });

@@ -11,6 +11,17 @@
   align-items: center;
 }
 
+/* A reason may wrap: its icon stays on the first line, centred on it. */
+.discussion-action-card__diagnostic {
+  align-items: flex-start;
+  line-height: 1.4;
+}
+
+.discussion-action-card__diagnostic > svg {
+  flex-shrink: 0;
+  margin-top: calc((1.4em - 13px) / 2);
+}
+
 
 .discussion-action-card__fields {
   display: grid;

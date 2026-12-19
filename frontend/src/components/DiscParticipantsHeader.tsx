@@ -44,6 +44,11 @@ export interface DiscParticipantsHeaderProps {
   /** Bumped by the invite button so a fresh peer appears without waiting out
    *  the 5s poll. */
   refreshKey?: number;
+  /** The discussion's own agent answers (shown beside the strip): « no agent » would contradict it. */
+  hasMainAgent?: boolean;
+  /** KT-2402 — the empty-state sentence; off where the line already says no
+   *  agent answers, so it never pushes the rest of the line out of view. */
+  emptyHint?: boolean;
 }
 
 // Light shape of the wire response (mirrors the Rust struct in
@@ -220,7 +225,7 @@ function ParticipantDetailsLayer({ anchorRef, onClose, children, ...props }: {
   );
 }
 
-export function DiscParticipantsHeader({ discId, t, refreshKey = 0 }: DiscParticipantsHeaderProps) {
+export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent = false, emptyHint = true }: DiscParticipantsHeaderProps) {
   // AgentIdentity's own words (roles, unknown models) come from the locale.
   const { t: tUi, tp, locale } = useT();
   const [participants, setParticipants] = useState<ParticipantRow[]>([]);
@@ -383,11 +388,11 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0 }: DiscPartic
         moreLabel={total => tp('disc.participantsMore', total)}
         allLabel={t('disc.participantsAll')}
         // Shown only when nothing is listed, the main run's state included.
-        empty={(
+        empty={emptyHint ? (
           <span className="disc-participants-empty">
-            {t('disc.participantsEmpty')}
+            {t(hasMainAgent ? 'disc.participantsOnlyMain' : 'disc.participantsEmpty')}
           </span>
-        )}
+        ) : undefined}
         entries={[...(mainEntry ? [mainEntry] : []), ...ordered.map(p => {
           const presence = honestPresenceState(
             p.presence_state,

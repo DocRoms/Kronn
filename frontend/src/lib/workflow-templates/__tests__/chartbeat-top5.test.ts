@@ -6,15 +6,19 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  CHARTBEAT_TOP5_TEMPLATE,
-  STARTER_TEMPLATES,
+  buildStarterTemplates,
+  chartbeatTop5Template,
   cloneTemplateSteps,
   assertTemplateInvariants,
 } from '../chartbeat-top5';
+import { dictionaries } from '../../i18n/testing';
+
+const tFr = (key: string) => (dictionaries.fr as Record<string, string>)[key] ?? key;
+const CHARTBEAT_TOP5_TEMPLATE = chartbeatTop5Template(tFr);
 
 describe('Chartbeat top-5 starter template', () => {
-  it('is registered in STARTER_TEMPLATES', () => {
-    expect(STARTER_TEMPLATES).toContain(CHARTBEAT_TOP5_TEMPLATE);
+  it('is registered among the starter templates', () => {
+    expect(buildStarterTemplates(tFr)).toEqual([CHARTBEAT_TOP5_TEMPLATE]);
   });
 
   it('passes its own invariants', () => {
@@ -62,7 +66,7 @@ describe('Chartbeat top-5 starter template', () => {
   it('cloneTemplateSteps returns a deep copy (mutating the clone does not affect the template)', () => {
     const steps = cloneTemplateSteps(CHARTBEAT_TOP5_TEMPLATE, 'cfg-1');
     steps[0].description = 'mutated';
-    expect(CHARTBEAT_TOP5_TEMPLATE.steps[0].description).toBe('Top 5 articles en direct (Chartbeat)');
+    expect(CHARTBEAT_TOP5_TEMPLATE.steps[0].description).toBe(tFr('wiz.starter.chartbeatTop5.fetchDesc'));
   });
 
   it('cloneTemplateSteps with null config_id keeps the ApiCall step valid but unconfigured', () => {
@@ -95,5 +99,24 @@ describe('Chartbeat top-5 starter template', () => {
     };
     const errors = assertTemplateInvariants(broken);
     expect(errors.some(e => e.includes('notify_config'))).toBe(true);
+  });
+
+  // KT-2328 — the es and zh interfaces showed the French title, description and step texts.
+  it('writes every text in the interface language, the notify body still valid JSON', () => {
+    for (const [locale, dictionary] of Object.entries(dictionaries)) {
+      const t = (key: string) => (dictionary as Record<string, string>)[key] ?? `missing:${key}`;
+      const template = chartbeatTop5Template(t);
+      const [fetch, summarize, notify] = template.steps;
+      const texts = [template.title, template.description, fetch.description, summarize.description,
+        summarize.prompt_template, notify.description];
+      for (const text of texts) expect(text, locale).not.toMatch(/^missing:|^$/);
+      if (locale !== 'fr') {
+        expect(texts.join(' '), locale).not.toMatch(/Résumé|Démo|Synthèse|Notification Slack|consultés|Rédigez/);
+      }
+      expect(summarize.prompt_template, locale).toContain('{{steps.fetch_top_pages.data}}');
+      const body = JSON.parse(notify.notify_config?.body_template ?? '') as { text: string };
+      expect(body.text, locale).toMatch(/\n\n\{\{steps\.summarize\.output\}\}$/);
+      expect(body.text, locale).toContain(t('wiz.starter.chartbeatTop5.notifyTitle'));
+    }
   });
 });

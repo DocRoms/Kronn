@@ -344,12 +344,13 @@
 .td-row-check { flex: none; margin: 0; width: 15px; height: 15px; accent-color: var(--kr-accent); }
 .td-row-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--kr-sp-3);
   flex: 1;
   min-width: 0;
   min-height: 44px;
-  padding: 0;
+  padding: var(--kr-sp-2) 0;
   border: 0;
   background: transparent;
   color: var(--kr-text-primary);
@@ -357,6 +358,13 @@
   font-size: var(--kr-fs-md);
   text-align: left;
   cursor: pointer;
+}
+.td-row-name {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-3);
+  flex: 1 1 24ch;
+  min-width: 0;
 }
 .td-row-id {
   flex: none;
@@ -371,31 +379,16 @@
 .td-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .td-row-talk { flex: none; color: var(--kr-accent-text); display: inline-flex; }
 .td-chip {
-  flex: none;
-  max-width: 170px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 2px var(--kr-sp-4);
   border-radius: 999px;
   background: var(--kr-bg-active);
   font-size: var(--kr-fs-sm);
   color: var(--kr-text-secondary);
 }
-.td-pill {
-  flex: none;
-  padding: 2px var(--kr-sp-4);
-  border-radius: 999px;
-  font-size: var(--kr-fs-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  background: var(--kr-bg-active);
-  color: var(--kr-text-muted);
-}
-.td-pill[data-state="confirmed"] { background: rgba(var(--kr-success-rgb), 0.14); color: var(--kr-success); }
-.td-pill[data-state="accepted_decision"] { background: rgba(var(--kr-info-rgb), 0.14); color: var(--kr-info); }
-.td-pill[data-state="deferred"] { background: rgba(var(--kr-warning-rgb), 0.13); color: var(--kr-warning); }
-.td-pill[data-state="rejected"] { background: var(--kr-bg-active); color: var(--kr-text-muted); }
 .td-empty { padding: var(--kr-sp-6); color: var(--kr-text-muted); font-size: var(--kr-fs-md); }
 
 /* Detail */
@@ -411,7 +404,6 @@
 .td-detail-pos { margin-left: auto; color: var(--kr-text-muted); font-size: var(--kr-fs-sm); }
 .td-detail-title { margin: 0; font-size: var(--kr-fs-xl); font-weight: 600; line-height: 1.35; }
 .td-detail-chips { display: flex; flex-wrap: wrap; gap: var(--kr-sp-3); }
-.td-detail-chips .td-chip { max-width: none; }
 .td-detail-section {
   display: flex;
   flex-direction: column;

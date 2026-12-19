@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
+import { getUILocale, t as translate } from '../../lib/i18n';
 
 // `vi.mock` is hoisted above module-level declarations, so the mock fn must
 // be created inside `vi.hoisted` to be available when the factory runs.
@@ -59,5 +60,28 @@ describe('MessageBubble execution context', () => {
     expect(reveal).toHaveBeenCalledWith('workflow', 'run-1', 'token');
     fireEvent.click(screen.getByRole('button', { name: 'Remask token' }));
     expect(screen.queryByText('temporary-secret')).toBeNull();
+  });
+
+  // KT-2332 — a reveal that fails says why in the interface's words, as an error.
+  it('says why a value was not revealed, never the browser English', async () => {
+    reveal.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(<I18nProvider><MessageBubble {...props} msg={message} /></I18nProvider>);
+    // The provider settles on the interface language before the click.
+    await waitFor(() => expect(getUILocale()).toBe('en'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reveal token temporarily' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(translate(getUILocale(), 'userError.network'));
+    expect(alert.textContent).not.toMatch(/Failed to fetch/);
+    expect(alert).toHaveAttribute('data-tone', 'danger');
+  });
+
+  // KT-2326 — the prompt above keeps {{name}}: say the agent still got the value.
+  it('says the message keeps the variables masked while the agent receives them', () => {
+    const { unmount } = render(<I18nProvider><MessageBubble {...props} msg={message} /></I18nProvider>);
+    expect(screen.getByTestId('execution-context-masked-note')).toHaveTextContent('executionVariables.maskedInMessage');
+    unmount();
+    const purged = { ...message, content: message.content.replace('"purged":false', '"purged":true') };
+    render(<I18nProvider><MessageBubble {...props} msg={purged} /></I18nProvider>);
+    expect(screen.queryByTestId('execution-context-masked-note')).toBeNull();
   });
 });

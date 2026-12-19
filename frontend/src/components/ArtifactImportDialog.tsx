@@ -1,19 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Globe, Loader2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Check, Globe, Loader2, Upload, X } from 'lucide-react';
 import { pages, projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
 import { describeRedacted, redactedFieldsIn } from '../lib/redactedFields';
 import { invalidateEmbedAllowedOrigins } from '../hooks/useEmbedAllowedOrigins';
+import { Button } from './ui/Button';
 import { SkillImportDecisions } from './SkillImportDecisions';
 import { ConnectionImportFollowUps, ConnectionImportRows } from './ConnectionImportRows';
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
-import type { ArtifactImportChoice, ArtifactImportPreview, ArtifactImportRequest, ArtifactImportResult, ConnectionImportNote, LivePage, Project, RepositoryBundleOrigin, SkillImportChoice } from '../types/generated';
+import type { ArtifactImportChoice, ArtifactImportEntry, ArtifactImportPreview, ArtifactImportRequest, ArtifactImportResult, ConnectionImportNote, LivePage, Project, RepositoryBundleOrigin, SkillImportChoice } from '../types/generated';
 import './ArtifactImportDialog.css';
+import { isStrongDeclined } from '../lib/strongConfirm';
 
 const MAX_BYTES = 64 * 1024 * 1024;
 // Version 2 adds bundled custom skills and workflow refs; 1 still imports.
 const BUNDLE_VERSIONS = [1, 2];
+
+/** One imported resource, as its choice and its name are keyed. */
+const entryKey = (entry: Pick<ArtifactImportEntry, 'kind' | 'source_id'>) => `${entry.kind}:${entry.source_id}`;
 
 /** The user's answer for one site the Artifact embeds; unanswered means refused. */
 type EmbedDecision = 'add' | 'refuse';
@@ -37,6 +42,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
   // KT-2202 — the repository bundle the content came from, until another file replaces it.
   const [bundleOrigin, setBundleOrigin] = useState<RepositoryBundleOrigin | null>(initialBundle?.origin ?? null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const chooseFile = useRef<HTMLButtonElement>(null);
   const [projectId, setProjectId] = useState(initialProjectId ?? '');
   const [projects, setProjects] = useState<Project[]>([]);
   const [choices, setChoices] = useState<ArtifactImportChoice[]>([]);
@@ -44,6 +50,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
   const [connectionPicks, setConnectionPicks] = useState<ConnectionPicks>({});
   const [approvedExecIds, setApprovedExecIds] = useState<string[]>([]);
   const [embedDecisions, setEmbedDecisions] = useState<Record<string, EmbedDecision>>({});
+  // KT-2324 — the names typed for created resources a local one already bears.
+  const [names, setNames] = useState<Record<string, string>>({});
   // Imported, but some chosen sites could not be allowed: said before closing.
   const [partial, setPartial] = useState<ArtifactImportResult | null>(null);
   // KT-2203 — the Quick Prompts this import stored without a connection.
@@ -69,11 +77,17 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     return () => { active = false; };
   }, []);
 
+  // KT-2452 — callers pass their callbacks inline: the focus is set once on
+  // open, or every parent render would move it back to the first field.
+  const dismissRef = useRef(dismiss);
+  useEffect(() => { dismissRef.current = dismiss; }, [dismiss]);
+
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.querySelector<HTMLElement>('input')?.focus();
+    // The file input is hidden: its visible button is the dialog's first action.
+    chooseFile.current?.focus();
     const keydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !inFlight.current) { event.preventDefault(); dismiss(); }
+      if (event.key === 'Escape' && !inFlight.current) { event.preventDefault(); dismissRef.current(); }
       if (event.key !== 'Tab') return;
       const items = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)') ?? []);
       const first = items[0]; const last = items.at(-1);
@@ -82,12 +96,12 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     };
     window.addEventListener('keydown', keydown);
     return () => { window.removeEventListener('keydown', keydown); previous?.focus(); };
-  }, [dismiss]);
+  }, []);
 
   const readFile = async (file?: File) => {
     if (!file || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null); setPreview(null); setContent(''); setChoices([]); setSkillChoices([]);
-    setConnectionPicks({}); setApprovedExecIds([]); setEmbedDecisions({}); setBundleOrigin(null);
+    setConnectionPicks({}); setApprovedExecIds([]); setEmbedDecisions({}); setBundleOrigin(null); setNames({});
     try {
       if (file.size > MAX_BYTES) throw new Error(t('pages.import.tooLarge'));
       const text = await file.text();
@@ -111,7 +125,13 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     connection_choices: connectionChoices(preview?.connections ?? [], connectionPicks),
     // A bundle is tracked in its own project only: imported elsewhere it is a plain copy.
     bundle_origin: bundleOrigin && bundleOrigin.project_id === projectId ? bundleOrigin : undefined,
+    // KT-2324 — a taken name is replaced by the one offered, or the one typed.
+    names: (preview?.entries ?? []).flatMap(entry => entry.suggested_name
+      ? [{ kind: entry.kind, source_id: entry.source_id, name: names[entryKey(entry)]?.trim() || entry.suggested_name }]
+      : []),
   });
+  const takenNames = preview?.entries.filter(entry => entry.suggested_name).length ?? 0;
+  const reviewed = !!preview && !dirty;
   const inspect = async () => {
     if (!content || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null);
@@ -145,7 +165,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         setFollowUps(left);
         setPartial(result);
       } else onImported(result.artifact);
-    } catch (cause) { setError(userError(cause)); setDirty(true); }
+    } catch (cause) { if (!isStrongDeclined(cause)) { setError(userError(cause)); setDirty(true); } }
     finally { inFlight.current = false; setBusy(false); }
   };
 
@@ -163,7 +183,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
           aria-label={t('pages.import.file')}
           onChange={event => { void readFile(event.target.files?.[0]); event.target.value = ''; }} />
         <div className="artifact-import-file-row">
-          <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
+          <button ref={chooseFile} type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
             <Upload size={14} /> {t('pages.import.chooseFile')}
           </button>
           <small>{filename || t('pages.import.noFile')}</small>
@@ -176,12 +196,24 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
       </select></label>
       {preview && <>
         <h3>{preview.title}</h3>
+        {takenNames > 0 && <p className="artifact-import-warning artifact-import-taken" role="note" data-testid="import-names-taken">
+          <AlertTriangle size={14} aria-hidden="true" />{tp('pages.import.namesTaken', takenNames)}</p>}
+        {preview.entries.some(entry => entry.reason !== 'root') && <p className="artifact-import-note" data-testid="import-choice-hint">
+          {t('pages.import.choiceHint', t('pages.import.automatic'), t('pages.import.createCopy'), t('pages.import.reuseLocal'))}</p>}
         <div className="artifact-import-entries">
           {preview.entries.map(entry => {
             const choice = choices.find(choice => choice.kind === entry.kind && choice.source_id === entry.source_id);
-            return <div className="artifact-import-entry" key={`${entry.kind}:${entry.source_id}`}>
+            const key = entryKey(entry);
+            return <div className="artifact-import-entry" key={key}>
               <div><strong>{entry.name}</strong><small>{t(`pages.import.kind.${entry.kind}`)} · {t(`pages.import.status.${entry.disposition}`)}</small>
                 <small>{t(`pages.import.reason.${entry.reason}`)}</small>
+                {entry.suggested_name && <div className="artifact-import-rename" data-testid="import-rename">
+                  <small className="artifact-import-taken"><AlertTriangle size={12} aria-hidden="true" />{t(`pages.import.nameTaken.${entry.kind}`)}</small>
+                  <label>{t('pages.import.importAs')}
+                    <input value={names[key] ?? entry.suggested_name} maxLength={200} disabled={busy}
+                      onChange={event => { const next = event.target.value; setNames(previous => ({ ...previous, [key]: next })); }} />
+                  </label>
+                </div>}
                 {entry.quick_exec && <div className="artifact-import-exec">
                   <strong>{t('pages.import.commandAndArgs')}</strong>
                   <pre>{JSON.stringify({ command: entry.quick_exec.command, args: entry.quick_exec.args }, null, 2)}</pre>
@@ -241,7 +273,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
           const masked = redactedFieldsIn(content);
           return masked.length > 0 && <div className="artifact-import-warning" role="note" data-testid="import-redacted-fields">
             <strong>{t('imp.redactedTitle')}</strong><p>{t('imp.redactedHint')}</p>
-            <ul>{masked.map(field => <li key={`${field.kind}:${field.resource_id}:${field.field}`}>{describeRedacted(field, t)}</li>)}</ul></div>;
+            <ul>{masked.map(field => <li key={`${field.kind}:${field.resource_id}:${field.field}`} title={field.field}>{describeRedacted(field, t)}</li>)}</ul></div>;
         })()}
         <ConnectionImportRows needs={preview.connections ?? []} picks={connectionPicks} onPick={setConnectionPicks} disabled={busy} t={t} />
         {preview.warnings.length > 0 && <div className="artifact-import-warning"><strong>{t('pages.import.configureLater')}</strong>
@@ -257,13 +289,14 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         <p>{t('pages.import.embeds.notAllowedHint')}</p>
       </div>}
       {partial ? <footer>
-        <button type="button" onClick={() => onImported(partial.artifact)}>{t('pages.import.embeds.continue')}</button>
-      </footer> : <footer><button type="button" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>
-        <button type="button" onClick={() => void inspect()} disabled={busy || !content}>
-          {busy && <Loader2 size={14} className="spin" />}{t('pages.import.preview')}</button>
-        {preview && <button type="button" onClick={() => void commit()} disabled={busy || dirty || !preview.can_import}>
-          <Upload size={14} />{t(preview.warnings.length || connectionsPending(preview.connections ?? [], connectionPicks)
-            ? 'pages.import.confirmWithSetup' : 'pages.import.confirm')}</button>}
+        <Button variant="primary" onClick={() => onImported(partial.artifact)}>{t('pages.import.embeds.continue')}</Button>
+      </footer> : <footer><Button onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>
+        {/* KT-2324 — one solid action: the check until a fresh preview, then the import. */}
+        <Button variant={reviewed ? 'neutral' : 'primary'} onClick={() => void inspect()} disabled={busy || !content}
+          icon={busy ? <Loader2 size={14} className="spin" /> : undefined}>{t('pages.import.preview')}</Button>
+        {preview && <Button variant={reviewed ? 'primary' : 'neutral'} onClick={() => void commit()} disabled={busy || !reviewed || !preview.can_import}
+          icon={<Upload size={14} />}>{t(preview.warnings.length || connectionsPending(preview.connections ?? [], connectionPicks)
+            ? 'pages.import.confirmWithSetup' : 'pages.import.confirm')}</Button>}
       </footer>}
     </section>
   </div>;

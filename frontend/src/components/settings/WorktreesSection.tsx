@@ -12,6 +12,7 @@ import { config as configApi } from '../../lib/api';
 import { userError } from '../../lib/userError';
 import type { ToastFn } from '../../hooks/useToast';
 import '../../pages/SettingsPage.css';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface WorktreesSectionProps {
   toast: ToastFn;
@@ -58,8 +59,9 @@ export function WorktreesSection({ toast, t }: WorktreesSectionProps) {
       setValues({ ...values, [field]: next });
       toast(t('settings.worktrees.saved'), 'success');
     } catch (cause) {
-      // The switch stays where it was (a refused or cancelled confirmation too).
-      setError(userError(cause));
+      // The switch stays where it was (a refused or cancelled confirmation too);
+      // a cancelled one is no error.
+      if (!isStrongDeclined(cause)) setError(userError(cause));
     } finally {
       setSaving(null);
     }

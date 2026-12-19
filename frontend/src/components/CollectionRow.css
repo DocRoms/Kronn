@@ -61,7 +61,7 @@
   min-width: 0;
   align-items: center;
   gap: var(--kr-space-2);
-  padding: var(--kr-space-2) var(--kr-space-1) var(--kr-space-2) var(--kr-space-3);
+  padding: var(--kr-sp-3) var(--kr-space-1) var(--kr-sp-3) var(--kr-space-3);
   border: 0;
   border-radius: inherit;
   background: transparent;
@@ -86,16 +86,27 @@
 }
 
 .collection-row-title {
+  flex-wrap: wrap;
+  font-size: var(--kr-type-md);
+}
+
+/* Move the status to its own line before it squeezes out the name. */
+.collection-row-name {
+  flex: 1 1 10ch;
+}
+
+.collection-row-title,
+.collection-row-name {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: var(--kr-space-1);
-  font-size: var(--kr-type-md);
-  font-weight: var(--kr-weight-medium);
 }
 
 .collection-row-title-text {
   min-width: 0;
+  flex: 1;
+  font-weight: var(--kr-weight-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -138,6 +149,8 @@
 
 /* One inline line, not a flex one: a flex line clips its text without the ellipsis. */
 .collection-row-meta {
+  /* Contain absolutely positioned screen-reader text within the clipped line. */
+  position: relative;
   display: block;
   min-width: 0;
   overflow: hidden;
@@ -169,12 +182,22 @@
 
 .collection-row-status {
   display: inline-flex;
-  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .collection-row-actions {
+  align-self: flex-start;
+  padding-block-start: var(--kr-sp-1);
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
   gap: var(--kr-sp-1);
+}
+
+.collection-row-alerts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kr-space-1);
+  margin-block-start: var(--kr-sp-1);
 }

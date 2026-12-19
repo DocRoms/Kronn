@@ -16,10 +16,14 @@
 // Conventions copied from sibling tests: vi.hoisted api spies +
 // buildApiMock, key-passthrough i18n stub, render + waitFor.
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, act, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { buildApiMock } from '../../../test/apiMock';
+import { cssRules, declarations } from '../../../styles/themeAudit';
+import { dictionaries } from '../../../lib/i18n/testing';
 import type { Project, Workflow, WorkflowStep, WorkflowSummary } from '../../../types/generated';
 
 const { createMock, updateMock, qpListMock, skillListMock, profileListMock, directiveListMock, usedSkillsMock } = vi.hoisted(() => ({
@@ -248,6 +252,370 @@ describe('WorkflowWizard — mode + initial render', () => {
   });
 });
 
+// ── KT-2325: simple mode refuses an empty prompt, names its step, keeps the page ──
+
+describe('WorkflowWizard — simple mode task (KT-2325)', () => {
+  it('labels the wizard in French, not in English, in the French UI', () => {
+    const keys = [
+      'wiz.trigger', 'wiz.steps', 'wiz.config', 'wiz.stepTypeNotify', 'wiz.stepTypeGate', 'wiz.stepTypeBatchQP',
+      'wiz.stepTypeBatchApi', 'wiz.batchQPTitle', 'wiz.batchMaxItems', 'wiz.jsonDataTitle', 'wiz.batchApiTitle',
+      'wiz.batchApiMaxItems', 'wiz.execSetupCommand', 'wiz.agentSettings', 'wiz.model', 'wiz.stallTimeout',
+      'wiz.retry', 'wiz.multiReview.toggle', 'wf.apicall.headers', 'wf.apicall.timeoutLabel',
+      'wf.apicall.retriesLabel', 'wf.apicall.helper.stop',
+    ];
+    expect(keys.filter(key => dictionaries.fr[key] === dictionaries.en[key])).toEqual([]);
+    // « Exec » runs a command directly: its title must not promise a shell.
+    expect(dictionaries.fr['wiz.execTitle']).toContain('sans shell');
+    expect(dictionaries.en['wiz.execTitle']).toContain('no shell');
+  });
+
+  const toTask = () => {
+    renderWizard();
+    fireEvent.change(screen.getByLabelText('wiz.name'), { target: { value: 'Simple WF' } });
+    fireEvent.click(screen.getByText('wiz.next')); // → Task
+  };
+
+  it('refuses « Next » on an empty prompt, inline, until a prompt is written', () => {
+    toTask();
+    expect(screen.queryByText('wiz.promptRequired')).toBeNull();
+    fireEvent.click(screen.getByText('wiz.next'));
+    // Still on the Task page, the field says why.
+    const prompt = screen.getByLabelText('wiz.promptLabel');
+    expect(prompt).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('wiz.promptRequired');
+    expect(screen.queryByText('wiz.summary.steps')).toBeNull();
+    // Blanks are no prompt either.
+    fireEvent.change(prompt, { target: { value: '   ' } });
+    fireEvent.click(screen.getByText('wiz.next'));
+    expect(screen.getByText('wiz.promptRequired')).toBeInTheDocument();
+
+    fireEvent.change(prompt, { target: { value: 'audit the repo' } });
+    expect(screen.queryByText('wiz.promptRequired')).toBeNull();
+    fireEvent.click(screen.getByText('wiz.next'));
+    expect(screen.getByText('wiz.summary.steps')).toBeInTheDocument();
+  });
+
+  it('keeps the current page when switching modes: Task ↔ Steps, Summary ↔ Summary', () => {
+    toTask();
+    fireEvent.click(screen.getByText('wiz.modeAdvanced'));
+    expect(screen.getByText('wiz.stepProgress:3,5')).toBeInTheDocument();
+    expect(document.querySelector('.wf-step-edit-card')).not.toBeNull();
+    fireEvent.click(screen.getByText('wiz.modeSimple'));
+    expect(screen.getByText('wiz.stepProgress:2,3')).toBeInTheDocument();
+    expect(screen.getByLabelText('wiz.promptLabel')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('wiz.promptLabel'), { target: { value: 'audit the repo' } });
+    fireEvent.click(screen.getByText('wiz.next')); // → Summary
+    fireEvent.click(screen.getByText('wiz.modeAdvanced'));
+    expect(screen.getByText('wiz.stepProgress:5,5')).toBeInTheDocument();
+    expect(screen.getByText('wiz.summary.steps')).toBeInTheDocument();
+  });
+
+  it('names a step by the page or its position, never by its internal name', () => {
+    // Simple mode: the one step is the Task page's.
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [mkStep({ prompt_template: '' })] }) });
+    fireEvent.click(screen.getByRole('button', { name: /wiz\.summary/ }));
+    expect(document.querySelector('.wf-validation-errors')).toHaveTextContent('wiz.errorNoPrompt:wiz.task');
+    expect(document.querySelector('.wf-validation-errors')?.textContent).not.toContain('main');
+    cleanup();
+
+    // Advanced mode: a default name gives way to the position, a chosen name stays.
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [
+      mkStep({ prompt_template: '' }),
+      mkStep({ name: 'step-2', step_type: { type: 'Gate' }, prompt_template: '' }),
+      mkStep({ name: 'review', prompt_template: '' }),
+    ] }) });
+    fireEvent.click(screen.getByRole('button', { name: /wiz\.summary/ }));
+    const errors = Array.from(document.querySelectorAll('.wf-validation-error')).map(node => node.textContent?.replace(/^\W+/, ''));
+    expect(errors).toEqual([
+      'wiz.errorNoPrompt:wiz.stepPosition:1',
+      'wiz.errorGateNoMessage:wiz.stepPosition:2',
+      'wiz.errorNoPrompt:review',
+    ]);
+  });
+
+  it('titles a default-named step by its position in Advanced mode, and saves its stored name unchanged', async () => {
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [mkStep(), mkStep({ name: 'review' }), mkStep({ name: 'step-3' })] }) });
+    fireEvent.click(screen.getByText('wiz.next')); // → Trigger
+    fireEvent.click(screen.getByText('wiz.next')); // → Steps
+    const names = screen.getAllByLabelText('wiz.stepName') as HTMLInputElement[];
+    expect(names.map(input => [input.value, input.placeholder])).toEqual([
+      ['', 'wiz.stepPosition:1'], ['review', 'review'], ['', 'wiz.stepPosition:3'],
+    ]);
+    const outline = Array.from(document.querySelectorAll('.wf-wizard-step-outline button'))
+      .map(button => button.querySelectorAll('span')[1]?.textContent);
+    expect(outline).toEqual(['wiz.stepPosition:1', 'review', 'wiz.stepPosition:3']);
+
+    fireEvent.click(screen.getByRole('button', { name: /wiz\.summary/ }));
+    const summary = document.querySelector('.wf-wizard-content') as HTMLElement;
+    expect(summary).toHaveTextContent('wiz.stepPosition:1');
+    expect(summary.textContent).not.toMatch(/\bmain\b|step-3/);
+    fireEvent.click(screen.getByText('wiz.save'));
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
+    // Runs and `{{steps.<name>}}` references keep reading the stored names.
+    expect(updateMock.mock.calls[0][1].steps.map((step: WorkflowStep) => step.name)).toEqual(['main', 'review', 'step-3']);
+  });
+
+  it('keeps the phone layout\'s step navigation at its own height (KT-2325)', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    const narrow = css.slice(css.indexOf('@media (max-width: 900px)'));
+    expect(/\.wf-wizard-body \{([^}]*)\}/.exec(narrow)?.[1]).toContain('grid-template-rows: auto minmax(0, 1fr);');
+  });
+
+  it('never makes the card taller than a short screen leaves under the bar (KT-2325)', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    // The desktop rule and the stacked page's: their actions show without a scroll in landscape.
+    const heights = [...css.matchAll(/\.wf-wizard-card \{[^}]*?\bheight: (clamp\([^;]*\));/g)].map(m => m[1]);
+    expect(heights).toHaveLength(2);
+    for (const height of heights) {
+      expect(height).toMatch(/^clamp\(min\(560px, calc\(100dvh - var\(--app-bar-h, 56px\) - /);
+    }
+  });
+
+  /** The rules of every block of WorkflowsPage.css whose query names `query`, by selector. */
+  const rulesUnder = (query: string) => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    const rules = new Map<string, Map<string, string>>();
+    for (let at = css.indexOf(query); at !== -1; at = css.indexOf(query, at + 1)) {
+      const open = css.indexOf('{', at);
+      let depth = 1;
+      let end = open + 1;
+      for (; depth > 0 && end < css.length; end += 1) {
+        if (css[end] === '{') depth += 1;
+        else if (css[end] === '}') depth -= 1;
+      }
+      for (const rule of cssRules(css.slice(open + 1, end - 1))) {
+        for (const selector of rule.selector.split(/,\s*(?![^()]*\))/)) {
+          rules.set(selector.trim(), new Map([...(rules.get(selector.trim()) ?? []), ...declarations(rule.body)]));
+        }
+      }
+    }
+    return (selector: string) => rules.get(selector) ?? new Map<string, string>();
+  };
+  const COMPACT = {
+    '.wf-wizard-header padding': 'var(--kr-sp-4) var(--kr-sp-8)',
+    '.wf-wizard-progress padding': 'var(--kr-sp-4) var(--kr-sp-8)',
+    '.wf-wizard-progress-step padding': 'var(--kr-sp-2) var(--kr-sp-5)',
+    '.wf-wizard-mode-btn padding': 'var(--kr-sp-2) var(--kr-sp-6)',
+    '.wf-wizard-content padding-top': 'var(--kr-sp-6)',
+    '.wf-wizard-nav padding-block': 'var(--kr-sp-4)',
+  };
+  const compaction = (rule: (selector: string) => Map<string, string>) => Object.fromEntries(Object.keys(COMPACT).map(key => {
+    const [selector, property] = key.split(' ');
+    return [key, rule(selector).get(property)];
+  }));
+
+  it('turns the short layout on by height alone: a phone on its side past 767px, a low window (KT-2325)', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    // 844×390 or 1280×450 had a desktop card whose content kept 80px or 230px.
+    const shortQueries = [...css.matchAll(/@media ([^{]*max-height: 480px[^{]*)\{/g)].map(match => match[1].trim());
+    expect(shortQueries).toEqual([
+      '(max-height: 480px)',
+      '(max-height: 480px), (max-width: 639px) and (orientation: portrait)',
+      '(max-height: 480px) and (pointer: coarse)',
+    ]);
+  });
+
+  it('lets the page scroll the card on a short screen, its actions pinned on screen (KT-2325)', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    const rule = rulesUnder('@media (max-height: 480px)');
+    // No card height and no scroll of its own: the form grows, the page scrolls.
+    expect(rule('.wf-wizard-card').get('height')).toBe('auto');
+    expect(rule('.wf-wizard-card').get('min-height')).toBe('0');
+    expect(rule('.wf-wizard-body').get('overflow')).toBe('visible');
+    expect(rule('.wf-wizard-content').get('overflow')).toBe('visible');
+    expect(rule('.wf-wizard-nav').get('position')).toBe('sticky');
+    // Opaque: the form passes under it, never reads through it.
+    expect(rule('.wf-wizard-nav').get('background')).toBe('var(--kr-bg-surface)');
+    expect(rule('.wf-wizard-nav').get('backdrop-filter')).toBe('none');
+    expect(rule('.wf-wizard-nav').get('-webkit-backdrop-filter')).toBe('none');
+    // What focus brings into view stops under the bar and above the actions, on the
+    // document and on the viewer (its scroller from 761px): the actions on the edge in both.
+    expect(rule('html:has(.wf-wizard-card)').get('scroll-padding-block'))
+      .toBe('calc(var(--app-bar-h, 56px) + var(--kr-sp-4)) calc(var(--wf-wizard-nav-h) + var(--kr-sp-4))');
+    expect(rule('.automation-viewer:has(.wf-wizard-card)').get('scroll-padding-block'))
+      .toBe('var(--kr-sp-4) calc(var(--wf-wizard-nav-h) + var(--kr-sp-4))');
+    // A text area fits between them, so focus can show it whole.
+    expect(rule('.wf-wizard-content textarea').get('max-height'))
+      .toBe('max(6rem, calc(100dvh - var(--app-bar-h, 56px) - var(--wf-wizard-nav-h) - 2 * var(--kr-sp-4)))');
+    // The step editor's frame clips without a scroll of its own: its actions pin to the screen,
+    // square like its card so the form never shows at their corners.
+    expect(rule('.wf-step-inspector:has(.wf-step-inspector-editor .wf-wizard-card)').get('overflow')).toBe('clip');
+    expect(rule(".wf-step-inspector-editor .wf-wizard-card[data-focused-step='true'] .wf-wizard-nav").get('border-radius')).toBe('0');
+    // No floor that pushes the actions under a short screen's edge.
+    expect(css).not.toMatch(/\.wf-wizard-card \{[^}]*min-height: 480px/);
+    // The header keeps one row and it, the steps and the paddings tighten in spacing
+    // tokens: the name field shows above the actions without a scroll (667×375, 740×360).
+    expect(rule('.wf-wizard-header').get('flex-direction')).toBe('row');
+    expect(rule('.wf-wizard-heading strong').get('font-size')).toBe('var(--kr-fs-md)');
+    expect(compaction(rule)).toEqual(COMPACT);
+  });
+
+  it('pins the actions on the edge of the screen, over the end padding of the viewer that scrolls them (KT-2325)', () => {
+    // From 761px the viewer scrolls with a 12px padding: actions stuck at `bottom: 0` stopped
+    // 12px above the edge, and the form showed through the strip under them (844×390, 1280×450).
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    const [viewer] = cssRules(css).filter(rule => rule.selector === '.automation-viewer');
+    const base = new Map(declarations(viewer.body));
+    expect(base.get('padding')).toBe('var(--kr-sp-6)');
+    expect(base.get('--automation-viewer-scroll-pad')).toBe('var(--kr-sp-6)');
+    // Below 761px the window scrolls: no padding under the actions to cover.
+    const narrow = rulesUnder('@media (max-width: 760px)')('.automation-viewer');
+    expect(narrow.get('overflow')).toBe('visible');
+    expect(narrow.get('--automation-viewer-scroll-pad')).toBe('0px');
+    expect(rulesUnder('@media (max-height: 480px)')('.wf-wizard-nav').get('bottom'))
+      .toBe('calc(-1 * var(--automation-viewer-scroll-pad, 0px))');
+  });
+
+  it('keeps a step its room on a phone upright, its actions on one row (KT-2325)', () => {
+    const rule = rulesUnder('(max-width: 639px) and (orientation: portrait)');
+    expect(rule('.wf-wizard-heading strong').get('font-size')).toBe('var(--kr-fs-md)');
+    expect(compaction(rule)).toEqual(COMPACT);
+    // Only the main action (the last) keeps its words; the others show their icon.
+    expect(rule('.wf-wizard-nav-left .wf-wizard-nav-icon').get('display')).toBe('block');
+    for (const selector of ['.wf-wizard-nav-left .wf-wizard-nav-label', '.wf-wizard-nav-actions > .wf-next-btn:not(:last-child) .wf-wizard-nav-label']) {
+      expect(rule(selector).get('clip-path'), selector).toBe('inset(50%)');
+      expect(rule(selector).get('display'), selector).toBeUndefined();
+    }
+    const base = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    expect(base).toMatch(/\n\.wf-wizard-nav-icon \{\s*display: none;\s*\}/);
+  });
+
+  it('names the footer actions, their icons hidden from assistive technology (KT-2325)', () => {
+    toTask();
+    for (const name of ['common.cancel', 'wiz.previous', 'wiz.next']) {
+      const button = screen.getByRole('button', { name });
+      expect(button.querySelector('.wf-wizard-nav-label'), name).toHaveTextContent(name);
+      for (const icon of button.querySelectorAll('svg')) expect(icon, name).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
+  /** `scrollIntoView` replaced by a spy for `run`, then restored. */
+  const withScrollSpy = async (run: (scrollIntoView: ReturnType<typeof vi.fn>) => Promise<void>) => {
+    const scrollIntoView = vi.fn();
+    const saved = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
+    try {
+      await run(scrollIntoView);
+    } finally {
+      if (saved) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', saved);
+      else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+  };
+  /** One animation frame: the reveal waits for the browser's own focus scroll. */
+  const nextFrame = () => act(() => new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); }));
+
+  it('shows a field focused by the keyboard whole, not only its caret line (KT-2325)', () => withScrollSpy(async scrollIntoView => {
+    renderWizard();
+    // An input too: Chrome shows only its caret line.
+    const name = screen.getByLabelText('wiz.name');
+    act(() => name.focus());
+    await nextFrame();
+    expect(scrollIntoView.mock.contexts).toEqual([name]);
+    fireEvent.change(name, { target: { value: 'Simple WF' } });
+    fireEvent.click(screen.getByText('wiz.next'));
+    scrollIntoView.mockClear();
+    act(() => screen.getByRole('button', { name: 'wiz.previous' }).focus());
+    const prompt = screen.getByLabelText('wiz.promptLabel');
+    act(() => prompt.focus());
+    await nextFrame();
+    expect(scrollIntoView.mock.contexts).toEqual([prompt]);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    // A field left before the frame is not brought back.
+    scrollIntoView.mockClear();
+    act(() => { prompt.focus(); prompt.blur(); });
+    await nextFrame();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  }));
+
+  it('leaves a text area where a pointer pressed it: no scroll under a drag (KT-2325)', () => withScrollSpy(async scrollIntoView => {
+    toTask();
+    const prompt = screen.getByLabelText('wiz.promptLabel');
+    fireEvent.pointerDown(prompt);
+    act(() => prompt.focus());
+    await nextFrame();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    // A focus long after the press comes from the keyboard again.
+    act(() => prompt.blur());
+    const old = new Event('pointerdown', { bubbles: true });
+    Object.defineProperty(old, 'timeStamp', { value: Number.MIN_SAFE_INTEGER });
+    fireEvent(prompt, old);
+    act(() => prompt.focus());
+    await nextFrame();
+    expect(scrollIntoView.mock.contexts).toEqual([prompt]);
+  }));
+
+  it('shows the box whole when a key moves the focus right after a press (KT-2325)', () => withScrollSpy(async scrollIntoView => {
+    toTask();
+    const prompt = screen.getByLabelText('wiz.promptLabel');
+    // A tap on the trigger choice, then Shift+Tab back to the prompt at once.
+    const manual = screen.getByText('wiz.triggerManual').closest('button') as HTMLButtonElement;
+    fireEvent.pointerDown(manual);
+    fireEvent.keyDown(manual, { key: 'Tab', shiftKey: true });
+    act(() => prompt.focus());
+    await nextFrame();
+    expect(scrollIntoView.mock.contexts).toEqual([prompt]);
+  }));
+
+  it('gives every footer action the touch floor on a touch screen (KT-2325)', () => {
+    const coarse = rulesUnder('@media (pointer: coarse)');
+    for (const selector of ['.wf-wizard-nav-left .wf-cancel-btn', '.wf-wizard-nav-actions .wf-next-btn']) {
+      expect(coarse(selector).get('min-height'), selector).toBe('var(--kr-control-h-touch)');
+      expect(coarse(selector).get('min-width'), selector).toBe('var(--kr-control-h-touch)');
+    }
+    // An action shown as its icon centres it.
+    expect(rulesUnder('(max-width: 639px) and (orientation: portrait)')('.wf-wizard-nav-left .wf-cancel-btn').get('justify-content')).toBe('center');
+    // The pinned bar grows with them, and so do the scroll padding and the text area's cap.
+    expect(rulesUnder('@media (max-height: 480px) and (pointer: coarse)')('html:has(.wf-wizard-card)').get('--wf-wizard-nav-h'))
+      .toBe('calc(var(--kr-control-h-touch) + 2 * var(--kr-sp-4))');
+  });
+
+  it('wraps the trigger choices on a narrow form rather than pushing one past its edge, one height per row (KT-2325)', () => {
+    const row = () => screen.getByText('wiz.triggerManual').closest('button')?.parentElement;
+    toTask();
+    expect(row()).toHaveClass('wf-trigger-row');
+    cleanup();
+    renderWizard();
+    fireEvent.click(screen.getByText('wiz.modeAdvanced'));
+    fireEvent.change(screen.getByLabelText('wiz.name'), { target: { value: 'WF' } });
+    fireEvent.click(screen.getByText('wiz.next')); // → Trigger
+    expect(row()).toHaveClass('wf-trigger-row');
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    expect(css).toMatch(/\n\.wf-trigger-row \{\s*display: flex;\s*flex-wrap: wrap;\s*align-items: stretch;\s*\}/);
+    expect(css).toMatch(/\n\.wf-trigger-btn \{\s*flex: 1 1 7\.5rem;/);
+  });
+
+  // At 400 px the five steps' words overflowed the row: « Réglages » was cut at its edge.
+  it('keeps only the current step\'s words on a phone upright, the others named for assistive technology (KT-2325)', () => {
+    const rule = rulesUnder('(max-width: 639px) and (orientation: portrait)');
+    const hidden = rule(".wf-wizard-progress-step:not([data-active='true']) .wf-wizard-progress-name");
+    expect(hidden.get('clip-path')).toBe('inset(50%)');
+    expect(hidden.get('position')).toBe('absolute');
+    expect(rule('.wf-wizard-progress-step').get('position')).toBe('relative');
+    renderWizard();
+    const steps = document.querySelectorAll('.wf-wizard-progress-step');
+    expect(steps.length).toBeGreaterThan(1);
+    expect(document.querySelectorAll('.wf-wizard-progress-step .wf-wizard-progress-name')).toHaveLength(steps.length);
+  });
+
+  // KT-2328 — « ilimitado » read « ilimitadc » in a 90px field beside the spin buttons.
+  it('sizes the security limits to their longest placeholder in every locale', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    const width = /\n\.wf-limit-input \{\s*width: calc\((\d+)ch \+/.exec(css);
+    expect(width).not.toBeNull();
+    for (const [locale, dictionary] of Object.entries(dictionaries)) {
+      const placeholder = (dictionary as Record<string, string>)['wiz.securityUnlimited'];
+      expect(placeholder.length, locale).toBeLessThanOrEqual(Number(width![1]));
+    }
+  });
+
+  it('lets the shadows take a row of their own on a narrow screen (KT-2325)', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    expect(css).toMatch(/\n\.wf-wizard-agent-tier \{[^}]*\bflex-wrap: wrap;/);
+    expect(css).toMatch(/\n\.wf-wizard-agent-tier > \.wf-shadow-rows \{\s*min-width: 10rem;\s*\}/);
+  });
+});
+
 // ── Name / project field editing ────────────────────────────────────
 
 describe('WorkflowWizard — name + project fields', () => {
@@ -443,13 +811,13 @@ describe('WorkflowWizard — step list handlers', () => {
     toStepsPage([mkStep(), mkStep({ name: 'beta' })]);
     const addBtn = screen.getByText('wiz.addStep').closest('button') as HTMLButtonElement;
     fireEvent.click(addBtn);
-    // The appended step seeds name "step-3" (existingCount=2).
-    expect(screen.getByDisplayValue('step-3')).toBeInTheDocument();
+    // The appended step seeds a default name ("step-3"), shown by its position.
+    expect(screen.getByPlaceholderText('wiz.stepPosition:3')).toHaveValue('');
   });
 
   it('keeps the existing steps editable on the steps page', () => {
     toStepsPage([mkStep(), mkStep({ name: 'beta' })]);
-    expect(screen.getByDisplayValue('main')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('wiz.stepPosition:1')).toHaveValue('');
     expect(screen.getByDisplayValue('beta')).toBeInTheDocument();
   });
 
@@ -619,7 +987,7 @@ describe('WorkflowWizard — step list handlers', () => {
 
   it('editing a step name propagates to the step', () => {
     toStepsPage([mkStep(), mkStep({ name: 'beta' })]);
-    const stepName = screen.getByDisplayValue('main') as HTMLInputElement;
+    const stepName = screen.getByPlaceholderText('wiz.stepPosition:1') as HTMLInputElement;
     fireEvent.change(stepName, { target: { value: 'renamed' } });
     expect(stepName.value).toBe('renamed');
   });
@@ -662,6 +1030,16 @@ describe('WorkflowWizard — step list handlers', () => {
     expect(updateMock.mock.calls[0][1].steps[0].multi_agent_review).toMatchObject({
       reviewer_agent: 'Codex', reviewer_tier: 'reasoning', debate_prompt: 'Review the result.', max_rounds: 3,
     });
+  });
+
+  // KT-2325 — `.wf-label` set the row to `display: block`: the box sat flush against the emoji.
+  it('spaces the multi-agent review box from its label like the wizard\'s other checkboxes', () => {
+    toStepsPage([mkStep(), mkStep({ name: 'beta' })]);
+    fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
+    const label = screen.getByText('wiz.multiReview.toggle').closest('label')!;
+    expect(label).toHaveClass('wf-checkbox-label');
+    expect(label).not.toHaveClass('wf-label');
+    expect(label.querySelector('input[type="checkbox"]')).not.toBeNull();
   });
 
   it('uses reasoning for a newly enabled review and preserves the other review settings', async () => {
@@ -955,8 +1333,8 @@ describe('WorkflowWizard — save handler', () => {
   it('Create button is disabled when an Agent step has no prompt', () => {
     // Edit a workflow whose only step has an empty prompt → invalid.
     renderWizard({ editWorkflow: mkWorkflow({ steps: [mkStep({ prompt_template: '' })] }) });
-    fireEvent.click(screen.getByText('wiz.next')); // → Task
-    fireEvent.click(screen.getByText('wiz.next')); // → Summary
+    // Editing lets the progress navigation reach the summary directly.
+    fireEvent.click(screen.getByRole('button', { name: /wiz\.summary/ }));
     const saveBtn = screen.getByText('wiz.save').closest('button') as HTMLButtonElement;
     expect(saveBtn).toBeDisabled();
     // The visible validator lists the missing-prompt error too.
@@ -1010,7 +1388,17 @@ describe('WorkflowWizard — step-type swaps', () => {
     fireEvent.click(screen.getByText('wiz.next')); // → Steps
   };
 
-  const chooseStepType = (label: string, cardIndex = 0) => {
+  // A swap that drops the step's content asks through the app's dialog (KT-2325): answer it.
+  const answerSwap = async (answer: 'confirm' | 'cancel' = 'confirm') => {
+    const dialog = screen.queryByRole('alertdialog');
+    if (!dialog) return;
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', {
+        name: answer === 'confirm' ? 'wiz.stepSwapConfirmAction' : 'ui.confirm.cancel',
+      }));
+    });
+  };
+  const chooseStepType = async (label: string, cardIndex = 0, answer: 'confirm' | 'cancel' = 'confirm') => {
     const cards = document.querySelectorAll('.wf-step-edit-card');
     const card = cards[cardIndex] as HTMLElement;
     fireEvent.click(card.querySelector('.wf-step-type-current') as HTMLButtonElement);
@@ -1018,6 +1406,7 @@ describe('WorkflowWizard — step-type swaps', () => {
       .find(button => button.textContent?.includes(label));
     if (!option) throw new Error(`missing step type option ${label} in card ${cardIndex}`);
     fireEvent.click(option);
+    await answerSwap(answer);
   };
 
   it('keeps the fourteen types collapsed and groups them by purpose when opened', () => {
@@ -1054,6 +1443,7 @@ describe('WorkflowWizard — step-type swaps', () => {
     const decide = card.querySelector<HTMLButtonElement>('.wf-step-type-option[data-type="decide"]')!;
     await waitFor(() => expect(decide).toBeEnabled());
     fireEvent.click(decide);
+    await answerSwap();
     const form = screen.getByTestId('decide-form');
     expect(form).toBeInTheDocument();
     expect(screen.queryByText('wiz.decideNoModel')).toBeNull();
@@ -1077,7 +1467,7 @@ describe('WorkflowWizard — step-type swaps', () => {
     await waitFor(() => expect(values()).toContain('wf-2'));
     expect(values()).not.toContain('wf-1');
 
-    chooseStepType('wiz.stepTypeTriggerWorkflow');
+    await chooseStepType('wiz.stepTypeTriggerWorkflow');
     expect(screen.getByText('wiz.triggerWorkflowTitle')).toBeInTheDocument();
     expect((screen.getByLabelText('wiz.subWorkflowPicker') as HTMLSelectElement).value).toBe('wf-2');
     expect(values()).toContain('wf-1');
@@ -1165,9 +1555,9 @@ describe('WorkflowWizard — step-type swaps', () => {
     expect(firstCard.textContent).toContain('wiz.agentContextEmpty');
   });
 
-  it('swapping to Notify reveals the webhook URL field and edits url/method/body', () => {
+  it('swapping to Notify reveals the webhook URL field and edits url/method/body', async () => {
     toSteps();
-    chooseStepType('wiz.stepTypeNotify');
+    await chooseStepType('wiz.stepTypeNotify');
     expect(screen.getByText('wiz.notifyTitle')).toBeInTheDocument();
     expect(screen.getByText(/wiz\.notifyUrl/)).toBeInTheDocument();
     const url = screen.getByPlaceholderText('wiz.notifyUrlPlaceholder') as HTMLInputElement;
@@ -1182,18 +1572,18 @@ describe('WorkflowWizard — step-type swaps', () => {
     expect(body.value).toBe('{"text":"hi"}');
   });
 
-  it('swapping to Gate reveals the gate message field and editing it works', () => {
+  it('swapping to Gate reveals the gate message field and editing it works', async () => {
     toSteps();
-    chooseStepType('wiz.stepTypeGate');
+    await chooseStepType('wiz.stepTypeGate');
     expect(screen.getByText('wiz.gateMessage')).toBeInTheDocument();
     const msg = screen.getByPlaceholderText('wiz.gateMessagePlaceholder') as HTMLTextAreaElement;
     fireEvent.change(msg, { target: { value: 'Please review' } });
     expect(msg.value).toBe('Please review');
   });
 
-  it('swapping to Exec surfaces the empty-allowlist warning + "configure now" CTA', () => {
+  it('swapping to Exec surfaces the empty-allowlist warning + "configure now" CTA', async () => {
     toSteps();
-    chooseStepType('wiz.stepTypeExec');
+    await chooseStepType('wiz.stepTypeExec');
     // No allowlist configured yet → the warning + CTA render (not the
     // command picker). Clicking the CTA jumps to the Config tab.
     expect(screen.getByText('wiz.execTitle')).toBeInTheDocument();
@@ -1203,9 +1593,9 @@ describe('WorkflowWizard — step-type swaps', () => {
     expect(screen.getByText('wiz.execAllowlistTitle')).toBeInTheDocument();
   });
 
-  it('swapping to JsonData reveals the payload editor and parses valid JSON', () => {
+  it('swapping to JsonData reveals the payload editor and parses valid JSON', async () => {
     toSteps();
-    chooseStepType('wiz.stepTypeJsonData');
+    await chooseStepType('wiz.stepTypeJsonData');
     expect(screen.getByText('wiz.jsonDataTitle')).toBeInTheDocument();
     expect(screen.getByText(/wiz\.jsonDataPayload/)).toBeInTheDocument();
     const editor = screen.getByPlaceholderText('wiz.jsonDataPlaceholder') as HTMLTextAreaElement;
@@ -1217,9 +1607,9 @@ describe('WorkflowWizard — step-type swaps', () => {
     expect(screen.getByText(/wiz\.jsonDataSummaryObject/)).toBeInTheDocument();
   });
 
-  it('JsonData ignores invalid JSON (payload not stored, editor stays empty)', () => {
+  it('JsonData ignores invalid JSON (payload not stored, editor stays empty)', async () => {
     toSteps();
-    chooseStepType('wiz.stepTypeJsonData');
+    await chooseStepType('wiz.stepTypeJsonData');
     const editor = screen.getByPlaceholderText('wiz.jsonDataPlaceholder') as HTMLTextAreaElement;
     fireEvent.change(editor, { target: { value: '{ not json' } });
     // Invalid input is not committed to the (typed) payload, so the
@@ -1227,18 +1617,18 @@ describe('WorkflowWizard — step-type swaps', () => {
     expect(editor.value).toBe('');
   });
 
-  it('swapping to ApiCall mounts the ApiCall step card (empty-plugin state)', () => {
+  it('swapping to ApiCall mounts the ApiCall step card (empty-plugin state)', async () => {
     toSteps();
-    chooseStepType('wiz.stepTypeApiCall');
+    await chooseStepType('wiz.stepTypeApiCall');
     // No plugins configured → the card renders its not-supported notice.
     expect(screen.getByText('wf.apicall.notSupported')).toBeInTheDocument();
   });
 
-  it('swapping the SECOND step to BatchQuickPrompt renders the batch form', () => {
+  it('swapping the SECOND step to BatchQuickPrompt renders the batch form', async () => {
     toSteps();
     // Act on the second step so selectBatchQpStepType patches the
     // predecessor (the first Agent step) to Structured + low-effort.
-    chooseStepType('wiz.stepTypeBatchQP', 1);
+    await chooseStepType('wiz.stepTypeBatchQP', 1);
     // No QPs configured in the default mock → the batch form surfaces the
     // "no quick prompts" notice (still proves the BatchQP branch rendered).
     expect(screen.getByText('wiz.batchQPTitle')).toBeInTheDocument();
@@ -1251,7 +1641,7 @@ describe('WorkflowWizard — step-type swaps', () => {
     fireEvent.click(screen.getByText('wiz.next')); // → Steps
     // Wait for QPs to load so the batch picker has options.
     await screen.findAllByDisplayValue('wiz.agentQpPickerInline');
-    chooseStepType('wiz.stepTypeBatchQP', 1);
+    await chooseStepType('wiz.stepTypeBatchQP', 1);
     // The batch QP picker (data-invalid select) is present + selectable.
     const picker = screen.getByText(/wiz\.batchQPPicker$/).parentElement
       ?.parentElement?.querySelector('select[data-invalid]') as HTMLSelectElement
@@ -1263,14 +1653,32 @@ describe('WorkflowWizard — step-type swaps', () => {
     expect(itemsFrom.value).toBe('{{steps.main.data.items}}');
   });
 
-  it('honors a cancelled confirm() and keeps the Agent step intact', () => {
-    // The first step has a non-empty prompt → swapping fires confirm().
-    // Reject it; the Agent prompt textarea must still be there.
-    vi.stubGlobal('confirm', vi.fn(() => false));
+  it('honors a cancelled confirmation and keeps the Agent step intact', async () => {
+    // The first step has a non-empty prompt → swapping asks first. Cancel it.
     toSteps();
-    chooseStepType('wiz.stepTypeNotify');
+    await chooseStepType('wiz.stepTypeNotify', 0, 'cancel');
     // Notify form did NOT appear because the swap was cancelled.
     expect(screen.queryByText('wiz.notifyTitle')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('asks through the app dialog with the step type labels, never a native confirm (KT-2325)', async () => {
+    const nativeConfirm = vi.fn(() => true);
+    vi.stubGlobal('confirm', nativeConfirm);
+    toSteps();
+    const card = document.querySelector('.wf-step-edit-card') as HTMLElement;
+    fireEvent.click(card.querySelector('.wf-step-type-current') as HTMLButtonElement);
+    fireEvent.click(card.querySelector('.wf-step-type-option[data-type="gate"]') as HTMLButtonElement);
+    const dialog = screen.getByRole('alertdialog');
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    // The title names both types by their labels, not by their raw ids.
+    expect(dialog).toHaveTextContent('wiz.stepSwapConfirmTitle:wiz.stepTypeAgent,wiz.stepTypeGate');
+    expect(dialog.textContent).not.toMatch(/\bAgent\b|\bGate\b/);
+    // Nothing changes before the answer.
+    expect(screen.queryByText('wiz.gateMessage')).toBeNull();
+    await answerSwap('confirm');
+    expect(screen.getByText('wiz.gateMessage')).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it('binding a Quick Prompt to an Agent step shows the inherited banner', async () => {
@@ -1278,10 +1686,10 @@ describe('WorkflowWizard — step-type swaps', () => {
     renderWizard({ editWorkflow: mkWorkflow({ steps: [mkStep(), mkStep({ name: 'beta' })] }) });
     fireEvent.click(screen.getByText('wiz.next')); // → Trigger
     fireEvent.click(screen.getByText('wiz.next')); // → Steps
-    // Wait for the QP list fetch to populate the inline picker (one per
-    // Agent step — act on the first).
-    const qpSelects = await screen.findAllByDisplayValue('wiz.agentQpPickerInline');
-    fireEvent.change(qpSelects[0], { target: { value: 'qp-1' } });
+    // The inline option exists before the saved prompts have loaded.
+    const [picker] = screen.getAllByRole('combobox', { name: 'wiz.agentQpPicker' });
+    const prompt = await within(picker).findByRole('option', { name: /AuditPrompt/ });
+    fireEvent.change(picker, { target: { value: (prompt as HTMLOptionElement).value } });
     // The inherited-from banner renders the QP name via the templated key.
     expect(screen.getByText(/wiz\.agentQpInheritedFrom/)).toBeInTheDocument();
   });
@@ -1301,21 +1709,18 @@ describe('WorkflowWizard — step reorder + advanced toggle', () => {
   it('inserting a step adds a fresh blank step', () => {
     toSteps();
     fireEvent.click(screen.getAllByLabelText('wiz.insertStepHere')[0]);
-    // existingCount=2 → seeded name step-3.
-    expect(screen.getByDisplayValue('step-3')).toBeInTheDocument();
+    // existingCount=2 → a default name, shown by position: three steps, one named.
+    const names = screen.getAllByLabelText('wiz.stepName') as HTMLInputElement[];
+    expect(names.map(input => input.value).sort()).toEqual(['', '', 'beta']);
   });
 
   it('move-down swaps the first two steps order', () => {
     toSteps();
-    const before = screen.getAllByDisplayValue(/^(main|beta)$/).map(
-      el => (el as HTMLInputElement).value,
-    );
-    expect(before).toEqual(['main', 'beta']);
+    // A default name ("main") shows empty, its position as placeholder.
+    const names = () => (screen.getAllByLabelText('wiz.stepName') as HTMLInputElement[]).map(input => input.value || 'main');
+    expect(names()).toEqual(['main', 'beta']);
     fireEvent.click(screen.getAllByLabelText('wiz.moveStepDown')[0]);
-    const after = screen.getAllByDisplayValue(/^(main|beta)$/).map(
-      el => (el as HTMLInputElement).value,
-    );
-    expect(after).toEqual(['beta', 'main']);
+    expect(names()).toEqual(['beta', 'main']);
   });
 
   it('removing a step drops it from the list (>1 step)', () => {
@@ -1324,7 +1729,7 @@ describe('WorkflowWizard — step reorder + advanced toggle', () => {
     // Two remove controls (one per step); remove the second.
     fireEvent.click(screen.getAllByLabelText('wiz.removeStep')[1]);
     expect(screen.queryByDisplayValue('beta')).not.toBeInTheDocument();
-    expect(screen.getByDisplayValue('main')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('wiz.stepPosition:1')).toBeInTheDocument();
   });
 
   it('the per-step Advanced toggle reveals agent-settings + timeout + retry', () => {
@@ -1341,7 +1746,28 @@ describe('WorkflowWizard — step reorder + advanced toggle', () => {
     expect(timeout.value).toBe('120');
     // Re-clicking collapses again (toggle path covered).
     fireEvent.click(toggles[0]);
-    expect(screen.getByDisplayValue('main')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('wiz.stepPosition:1')).toBeInTheDocument();
+  });
+
+  // KT-2325 — the row the narrow-screen rule stacks holds the three agent settings.
+  it('lays the model, effort and token fields in the row that stacks on a narrow screen', () => {
+    toSteps();
+    fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
+    const row = screen.getByLabelText('wiz.maxTokens').closest('.wf-agent-settings-fields') as HTMLElement;
+    expect(row).not.toBeNull();
+    const pickers = within(row).getByRole('combobox', { name: 'wiz.model' }).closest('.model-catalog-picker-fields') as HTMLElement;
+    expect(pickers).not.toBeNull();
+    expect(within(pickers).getByRole('combobox', { name: 'wiz.reasoningEffort' })).toBeInTheDocument();
+    expect(pickers.closest('.wf-agent-settings-pickers')).not.toBeNull();
+  });
+
+  // At 1440 px in es a 120 px select cut « exponencial » to « exponenc… ».
+  it('sizes the retry backoff select by its longest option', () => {
+    toSteps();
+    fireEvent.click(screen.getAllByText('wiz.advanced')[0]);
+    const backoff = screen.getAllByLabelText('wiz.retry').find(el => el.tagName === 'SELECT') as HTMLSelectElement;
+    expect(backoff).toBeDefined();
+    expect(backoff.style.width).toBe('');
   });
 
   it('adds, edits and removes an on_result condition', () => {
@@ -1448,6 +1874,16 @@ describe('WorkflowWizard — config tab + cron', () => {
     expect(screen.getByLabelText('wiz.maxLines')).toHaveValue(null);
   });
 
+  it('gives the security limits the width of their longest placeholder, not a fixed 90px (KT-2328)', () => {
+    toAdvanced();
+    for (let page = 0; page < 3; page += 1) fireEvent.click(screen.getByText('wiz.next'));
+    for (const label of ['wiz.maxFiles', 'wiz.maxLines']) {
+      const field = screen.getByLabelText(label);
+      expect(field).toHaveClass('wf-limit-input');
+      expect(field.style.width).toBe('');
+    }
+  });
+
   it('adding a launch variable on the Config tab renders a variable row', () => {
     toAdvanced();
     fireEvent.click(screen.getByText('wiz.next')); // → Trigger
@@ -1531,6 +1967,7 @@ describe('WorkflowWizard — summary', () => {
     renderWizard();
     fireEvent.change(screen.getByLabelText('wiz.name'), { target: { value: 'SummaryWF' } });
     fireEvent.click(screen.getByText('wiz.next')); // → Task
+    fireEvent.change(screen.getByLabelText('wiz.promptLabel'), { target: { value: 'audit the repo' } });
     fireEvent.click(screen.getByText('wiz.next')); // → Summary
     expect(screen.getByText('SummaryWF')).toBeInTheDocument();
     // Step count row renders "1".
@@ -1626,6 +2063,30 @@ describe('WorkflowWizard — step shadows settings', () => {
     });
     expect(within(screen.getByTestId('wf-step-shadows-1')).getByRole('button', { name: /wf.shadow.title/ })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('wf-shadow-twin')).toBeInTheDocument();
+  });
+
+  it('lays a step\'s advanced settings out to wrap: numbers on a row, flags and shadows below (KT-2325)', () => {
+    renderWizard({
+      editWorkflow: mkWorkflow({ steps: [mkStep(), shadowed({ id: '22222222-2222-4222-8222-222222222222', name: 'second' })] }),
+      initialSection: 'shadow',
+    });
+    const card = document.querySelector('[data-wizard-step-index="1"]') as HTMLElement;
+    const numbers = card.querySelector('.wf-step-advanced-numbers') as HTMLElement;
+    expect(numbers).not.toBeNull();
+    expect(within(numbers).getByLabelText('wiz.stallTimeout')).toBeInTheDocument();
+    expect(within(numbers).getAllByLabelText('wiz.retry')).toHaveLength(2);
+    // The long hints and the shadow settings never share the numbers' row.
+    expect(within(numbers).queryByTestId('wiz-external-effect-1')).toBeNull();
+    expect(within(numbers).queryByTestId('wf-step-owner-browser-1')).toBeNull();
+    expect(within(numbers).queryByTestId('wf-step-shadows-1')).toBeNull();
+    const flags = card.querySelector('.wf-step-advanced-flags') as HTMLElement;
+    expect(within(flags).getByTestId('wiz-external-effect-1')).toBeInTheDocument();
+    expect(within(flags).getByTestId('wf-step-owner-browser-1')).toBeInTheDocument();
+    expect(screen.getByTestId('wf-step-shadows-1').closest('.wf-step-advanced-flags')).toBeNull();
+
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    expect(/\.wf-step-advanced-numbers \{([^}]*)\}/.exec(css)?.[1]).toContain('flex-wrap: wrap;');
+    expect(/\.wf-step-advanced-flags \{([^}]*)\}/.exec(css)?.[1]).toContain('grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));');
   });
 
   it('opens the advanced settings of a step from its rows', async () => {

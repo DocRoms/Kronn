@@ -405,6 +405,7 @@ fn agent_card_message(message_id: &str, key: &str) -> DiscussionMessage {
         reply_to_message_id: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
     }
 }

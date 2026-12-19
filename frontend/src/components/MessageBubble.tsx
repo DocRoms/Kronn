@@ -1,7 +1,9 @@
+import { ToolCallsGroup } from './ToolCallsGroup';
 import { stripAcpToolMarkers } from '../lib/acpToolMarkers';
 import { shortcutLabel } from '../lib/platformKeys';
 import { PAGE_PATHS, projectPath, settingsSectionPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
+import { messageShortLabel } from '../lib/discussionUiUtils';
 import { queueMarkdownUpgrade } from '../lib/markdownUpgradeQueue';
 import {
   createContext,
@@ -38,6 +40,8 @@ import { QuickExecActivationCard } from './QuickExecActivation';
 import { parseActivationCard } from '../lib/activationCard';
 import { parseFallbackNotice } from '../lib/fallbackNotice';
 import { FallbackNoticeLine } from './FallbackNoticeLine';
+import { parseScopeNote } from '../lib/scopeNote';
+import { ScopeNoteLine } from './ScopeNoteLine';
 import { parsePlanningProposal } from '../lib/planningProposal';
 import { MermaidDiagram } from './MermaidDiagram';
 import remarkGfm from 'remark-gfm';
@@ -54,14 +58,18 @@ import { AGENT_LABELS, AGENT_MENTIONS, MODEL_TIER_ICONS, USER_MENTION_TRIGGER, a
 import { AgentIdentity } from './ui/AgentIdentity';
 import { agentIdentityText, agentModel, type AgentIdentityRole } from './ui/agentIdentityKinds';
 import { externalAgentColor } from '../lib/externalAgentIdentity';
-import { gravatarUrl } from '../lib/gravatar';
+import { GravatarAvatar } from './GravatarAvatar';
 import {
   splitInjectedContext,
   splitMessageSeed,
   stripAgentHandoff,
   isDeletedMessage,
+  isPublishCardMessage,
+  localizePublishHeading,
 } from '../lib/messageContent';
+import { localizeDescriptionHeader } from './customApiAiHelperUtils';
 import { parseModelErrorEvent } from '../lib/modelErrorEvent';
+import { ContextRaiseControl } from './ContextRaiseControl';
 import { orchestratedAgents, type InertMention } from '../lib/agentDelegation';
 import { discussions as discussionsApi, executionVariables, projects as projectsApi } from '../lib/api';
 import { isPreviewableAttachment } from '../lib/mediaKind';
@@ -75,6 +83,9 @@ import {
   Reply, Eye, EyeOff, Wrench, Paperclip, FileText, ArrowUpRight, Info, GitBranch, ClipboardList, KeyRound,
 } from 'lucide-react';
 import { ThreadCard } from './ui/ThreadCard';
+import { isStrongDeclined } from '../lib/strongConfirm';
+import { localizedRefusal } from '../lib/userError';
+import { Notice } from './ui/Notice';
 
 // Hoisted regexes (avoid creating new RegExp objects per message per render)
 /** Tooltip for the session-continuity marker: what happened, and why when known. */
@@ -222,11 +233,6 @@ function remarkAgentMentions() {
 // reaches the agent. The UI parses the marker out and renders the
 // seed inside a collapsed `<details>`-style toggle so the user isn't
 // forced to scroll past hundreds of lines of QP JSON + catalog.
-/** Same short-id label used by discussion and workflow header pills. */
-function messageShortLabel(id: string): string {
-  return `#${id.slice(0, 8)}`;
-}
-
 // 0.8.5 — collapsed disclosure for Kronn-internal seed payloads.
 // Mirrors `<details>` semantics with kronn-styled controls. Hidden
 // by default; opens on click. Pre-renders the seed inside a `<pre>`
@@ -269,6 +275,8 @@ const KronnSeedToggle = memo(({ seed, t }: { seed: string; t: (key: string) => s
 // ─── MessageBubble component (memo'd to avoid re-rendering all messages) ─────
 
 export interface MessageBubbleProps {
+  toolMessages?: DiscussionMessage[];
+  toolSearchTarget?: string;
   msg: DiscussionMessage;
   /** Kronn-owned workflow step that authored this message. */
   workflowStep?: WorkflowStepIdentity;
@@ -296,7 +304,8 @@ export interface MessageBubbleProps {
   language: string;
   sending: boolean;
   editingText: string;
-  /** KT-2103 — the agent's access level in force in this room is Accès complet. */
+  /** KT-2103 — the agent's access level in force in this room is Accès complet.
+   *  KT-2526 — read only for a message with no access record of its own. */
   hasFullAccess: boolean;
   /** That level comes from a migrated row of the old switch: it reads
    *  « sans confinement (ancien réglage) », never « Accès complet ». */
@@ -315,6 +324,9 @@ export interface MessageBubbleProps {
    *  `kronn-doc-preview` fence handler knows which generated-files
    *  directory to target when the user clicks "Export PDF". */
   discussionId?: string;
+  /** KT-2343 — the discussion is a custom-API helper conversation: a user
+   *  message's description header reads in the interface's language. */
+  customApiHelper?: boolean;
   /** 0.8.3 — project id of the active discussion (when bound). When a
    * message contains `KRONN:VALIDATION_COMPLETE` AND we have a
    * projectId, render a "View Tech Debts" CTA under the bubble that
@@ -361,6 +373,26 @@ export interface MessageBubbleProps {
   isDeleting?: boolean;
   /** Agents this reply names in prose without launching them, with why. */
   inertMentions?: InertMention[];
+  /** KT-2369 — the contact this message came from, in a shared discussion (its
+   *  author edits it, never this side), and the host that relayed it, if any. */
+  fromPeer?: string | null;
+  relayedBy?: string | null;
+  /** KT-2369 — a message of a shared discussion older than 0.15.4: who wrote
+   *  it cannot be told, so it is not offered an edit. */
+  originUnknown?: boolean;
+  /** KT-2369 — the members it did not reach (a refused link, a member that no
+   *  longer has the discussion). */
+  undeliveredTo?: readonly string[];
+  /** KT-2409 — among them, those whose Kronn could not save it. */
+  notStoredBy?: readonly string[];
+  /** Among them, those whose Kronn gave a reason this version does not know. */
+  unknownRefusalBy?: readonly string[];
+  /** KT-2371 — in a shared discussion, the contacts a message written here
+   *  goes to when it names no agent. */
+  sharedTo?: readonly string[];
+  /** KT-2371 — why a message was not delivered, when the room says more than
+   *  the generic hint (a received room its host took back). */
+  undeliveredHint?: string | null;
   t: (key: string, ...args: (string | number)[]) => string;
 }
 
@@ -368,7 +400,10 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   const { msg, workflowStep, isLastUser, isLastAgent, isEditing, isCopied, isTtsActive, ttsState: tts, isExpandedSummary,
     prevUserTs, defaultAgent, defaultAgentAlias, targetConnectionAliases = {}, summaryCache, language, sending, editingText, hasFullAccess, fullAccessMigrated = false,
     defaultTargets = [],
-    onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, projectId, quotaResumed = false, noticeSettled = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], t } = props;
+    onCopy, onTts, onEditStart, onEditCancel, onEditSubmit, onEditTextChange, onRetry, onRetryAgentDispatch, onExpandSummary, onNavigate, discussionId, customApiHelper = false, projectId, quotaResumed = false, noticeSettled = false, chainableQPs, onLaunchQp, actions = [], onActionChanged, onOpenActionDiscussion, attachments, discussionMedia, pendingAttachment, isSearchCurrent, replyTarget, replies = [], onReply, onReplyNavigate, onDelete, isDeleting = false, targets = [], inertMentions = [], fromPeer = null, relayedBy = null, originUnknown = false, undeliveredTo = [], notStoredBy = [], unknownRefusalBy = [], sharedTo = [], undeliveredHint = null, t } = props;
+  // KT-2369 — another Kronn's message shows its fences as text and is never this
+  // side's orchestrator, whatever it calls itself: no card acts on its behalf.
+  const cardsDiscussionId = fromPeer || originUnknown ? undefined : discussionId;
   const { locale } = useT();
   const tp = usePlural(t);
   const [fileOpenRequest, setFileOpenRequest] = useState<{ assetId: string; nonce: number } | null>(null);
@@ -399,11 +434,19 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     }
   }, [editingText, isEditing]);
   const isUser = msg.role === 'User';
-  const isOrchestrator = isUser && msg.author_pseudo === 'Orchestrateur';
+  // KT-2526 — a turn shows the access it ran with; one with no record follows the room's level now.
+  const turnAccess = msg.access ?? (hasFullAccess ? { level: 'full' as const, migrated: fullAccessMigrated } : null);
+  const isOrchestrator = isUser && msg.author_pseudo === 'Orchestrateur' && !fromPeer && !originUnknown;
   // Named targets win; otherwise the destination the server resolved for an
   // ordinary turn. Both are MessageTarget, so one renderer covers the two and
   // a CLI session reads as a CLI session in either case.
   const effectiveTargets = targets.length > 0 ? targets : defaultTargets;
+  // KT-2371 — in a shared discussion a message naming no agent goes to the
+  // contacts, not to nobody.
+  const toContacts = targets.length === 0 && effectiveTargets.length === 0 && sharedTo.length > 0;
+  const routingTitle = targets.length > 0
+    ? t('disc.routingRequested')
+    : toContacts ? t('disc.routingSharedTitle') : t('disc.routingImplicit');
   const orchestrated = useMemo(() => orchestratedAgents(msg, targets), [msg, targets]);
   const triggerOf = (agent: AgentType) =>
     AGENT_MENTIONS.find(mention => mention.type === agent)?.trigger ?? `@${AGENT_LABELS[agent] ?? agent}`;
@@ -430,6 +473,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       tier,
       retry_dispatch_id: null,
       retried: false,
+      model_change: true,
     };
   }, [msg.role, msg.content, msg.agent_type, msg.model, msg.model_tier, t]);
   const rawVisibleContent = isUser
@@ -452,6 +496,15 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   );
   const strayToolList = stripped && stripped.tools.length > 0 ? stripped.tools : null;
   const visibleContent = stripped && strayToolList ? stripped.content : fencedContent;
+  const isPublishCard = isPublishCardMessage(msg);
+  // KT-2343: the custom-API helper's description header is written in English
+  // for the model; the person reads it in their language. Editing keeps the
+  // stored text.
+  const shownContent = isUser && customApiHelper
+    ? localizeDescriptionHeader(visibleContent, t)
+    : isPublishCard
+      ? localizePublishHeading(visibleContent, t)
+      : visibleContent;
   const retryDispatchId = modelError?.retry_dispatch_id ?? null;
   const errorAgentType = msg.agent_type ?? defaultAgent;
   const agentType = msg.agent_type ?? defaultAgent;
@@ -519,7 +572,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
     if (!isOrchestrator) return '';
     // A settled escalation says so, not "human intervention required".
     if (quotaResumed) return t('disc.orchestratorQuotaResumed');
-    const firstLine = visibleContent
+    const firstLine = shownContent
       .split('\n')
       .map(line => line.trim())
       .find(Boolean)
@@ -529,7 +582,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       .trim() ?? '';
     const compact = firstLine || t('disc.orchestratorUpdate');
     return compact.length > 140 ? `${compact.slice(0, 137).trimEnd()}…` : compact;
-  }, [isOrchestrator, quotaResumed, t, visibleContent]);
+  }, [isOrchestrator, quotaResumed, t, shownContent]);
 
   useEffect(() => () => {
     if (messageIdResetTimer.current) clearTimeout(messageIdResetTimer.current);
@@ -638,6 +691,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   // transcript. Distinct visual treatment from regular System messages
   // (which carry summary-cache notices or errors) so the user
   // recognises tool activity at a glance.
+  // KT-2542 — an access note Kronn wrote, worded in the interface's language.
+  const scopeNote = parseScopeNote(msg);
   const isKronnTool = msg.role === 'System' && msg.content.startsWith('[kronn-internal:');
   const isKronnPlanning = msg.role === 'System' && msg.content.startsWith('[kronn-planning:');
   const activationCard = msg.role === 'System' ? parseActivationCard(msg.content) : null;
@@ -646,7 +701,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   const executionContext = msg.role === 'System' ? parseExecutionContext(msg.content) : null;
   const [revealedExecutionVariables, setRevealedExecutionVariables] = useState<Record<string, string>>({});
   const [revealingExecutionVariable, setRevealingExecutionVariable] = useState<string | null>(null);
-  const [executionVariableError, setExecutionVariableError] = useState<string | null>(null);
+  const [executionVariableError, setExecutionVariableError] = useState<{ name: string; reason: string } | null>(null);
   const revealTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   useEffect(() => () => {
     Object.values(revealTimers.current).forEach(clearTimeout);
@@ -671,7 +726,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       setRevealedExecutionVariables(current => ({ ...current, [name]: value }));
       revealTimers.current[name] = setTimeout(() => remaskExecutionVariable(name), 30_000);
     } catch (error) {
-      setExecutionVariableError(error instanceof Error ? error.message : String(error));
+      if (!isStrongDeclined(error)) setExecutionVariableError({ name, reason: localizedRefusal(error, t, tp, locale) });
     } finally {
       setRevealingExecutionVariable(null);
     }
@@ -746,12 +801,17 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                   <span className="disc-msg-author-initials" data-kind="orchestrator">
                     <Workflow size={10} aria-hidden="true" />
                   </span>
-                ) : msg.author_avatar_email ? (
-                  <img src={gravatarUrl(msg.author_avatar_email, 20)} alt="" className="disc-msg-author-avatar" />
                 ) : (
-                  <span className="disc-msg-author-initials">
-                    {(msg.author_pseudo || t('disc.authorAnonymous')).slice(0, 2).toUpperCase()}
-                  </span>
+                  <GravatarAvatar
+                    email={msg.author_avatar_email}
+                    size={20}
+                    className="disc-msg-author-avatar"
+                    fallback={(
+                      <span className="disc-msg-author-initials">
+                        {(msg.author_pseudo || t('disc.authorAnonymous')).slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                  />
                 )}
                 <span className="disc-msg-author-name">
                   {isOrchestrator ? t('disc.orchestrator') : msg.author_pseudo || t('disc.authorAnonymous')}
@@ -759,6 +819,11 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                 {isOrchestrator ? (
                   <span className="disc-msg-author-kind" title={t('disc.orchestratorKind')}>
                     · {t('disc.orchestratorKind')}
+                  </span>
+                ) : fromPeer ? (
+                  // KT-2371 — written on the contact's Kronn, not here.
+                  <span className="disc-msg-author-kind" data-kind="peer" title={relayedBy ? t('disc.authorKindRelayedTitle', relayedBy) : t('disc.authorKindPeerTitle', fromPeer)}>
+                    · {t('disc.authorKindPeer')}
                   </span>
                 ) : (
                   <span className="disc-msg-author-kind" title={t('disc.authorKindHumanTitle')}>
@@ -773,17 +838,23 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                  *  one with the router's own rule and sends it as
                  *  `default_targets` — empty meaning nobody is listening, which
                  *  is worth saying out loud. */}
+                {/* KT-2371 — a contact's message went where its author sent it:
+                 *  this side has no destination to report. */}
+                {!fromPeer && (
                 <span
                   className="disc-msg-routing-receipt"
                   role="group"
-                  aria-label={targets.length > 0 ? t('disc.routingRequested') : t('disc.routingImplicit')}
-                  title={targets.length > 0 ? t('disc.routingRequested') : t('disc.routingImplicit')}
+                  aria-label={routingTitle}
+                  title={routingTitle}
                   data-testid="message-routing-receipt"
                   data-implicit={targets.length === 0}
                 >
                   <span className="disc-msg-routing-label" aria-hidden="true">→</span>
                   <span className="disc-msg-routing-targets">
-                    {targets.length === 0 && effectiveTargets.length === 0 && (
+                    {toContacts && sharedTo.map(name => (
+                      <span key={name} className="disc-msg-routing-target" data-kind="contact">{name}</span>
+                    ))}
+                    {targets.length === 0 && effectiveTargets.length === 0 && !toContacts && (
                       <span className="disc-msg-routing-target" data-kind="nobody">
                         {t('disc.routingNobody')}
                       </span>
@@ -832,6 +903,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     </span>
                   )}
                 </span>
+                )}
               </div>
             )}
             {msg.role === 'Agent' && (
@@ -908,7 +980,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     <span
                       className="disc-msg-agent-peer"
                       style={{ opacity: 0.6, fontWeight: 400 }}
-                      title={t('disc.federatedReplyTitle', msg.author_pseudo)}
+                      title={relayedBy ? t('disc.authorKindRelayedTitle', relayedBy) : t('disc.federatedReplyTitle', msg.author_pseudo)}
                     >
                       · {msg.author_pseudo}
                     </span>
@@ -982,7 +1054,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     data-testid="disc-msg-attempted-model"
                     title={msg.model ? t('disc.attemptedModel', msg.model) : undefined}
                   >
-                    · {msg.agent_type ?? defaultAgent}
+                    · {errorAgentType === defaultAgent && defaultAgentAlias ? defaultAgentAlias : AGENT_LABELS[errorAgentType] ?? errorAgentType}
                     {msg.model ? ` · ${msg.model}` : ''}
                   </span>
                 )}
@@ -1044,7 +1116,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
           >
             <Reply size={11} aria-hidden="true" />
             <span>{replyTarget ? t('disc.inReplyTo') : t('disc.replyTargetMissing')}</span>
-            <code>#{msg.reply_to_message_id.slice(0, 8)}</code>
+            <code>{messageShortLabel(msg.reply_to_message_id)}</code>
             {replyTarget && <span>{t('disc.byAuthor', replyAuthor)}</span>}
           </button>
         )}
@@ -1093,6 +1165,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
           // the markdown render — we don't want a second copy of
           // `[kronn-internal: ...]` rendered as raw text below.
           null
+        ) : scopeNote ? (
+          <ScopeNoteLine note={scopeNote} />
         ) : fallbackNotice ? (
           <FallbackNoticeLine notice={fallbackNotice} />
         ) : activationCard ? (
@@ -1107,6 +1181,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             meta={<><strong>{executionContext.run_kind}</strong> · {new Date(executionContext.resolved_at).toLocaleString(locale)}</>}
           >
             <div>{executionContext.purged ? t('executionVariables.purged') : t('executionVariables.encryptedMasked')}</div>
+            {/* KT-2326 — why the prompt above still reads {{name}}: the value is withheld from the thread, not from the agent. */}
+            {!executionContext.purged && <div data-testid="execution-context-masked-note">{t('executionVariables.maskedInMessage')}</div>}
             <ul>
               {executionContext.variables.map(variable => (
                 <li key={variable.name}>
@@ -1136,11 +1212,17 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                 </li>
               ))}
             </ul>
-            {executionVariableError && <div role="alert">{executionVariableError}</div>}
+            {executionVariableError && (
+              <Notice tone="danger" title={t('executionVariables.revealFailed', executionVariableError.name)}>{executionVariableError.reason}</Notice>
+            )}
           </ThreadCard>
         ) : modelError ? (
           <div className="disc-model-error-content" data-testid="disc-model-error-content">
             <p>{modelError.summary}</p>
+            {msg.agent_type === 'Ollama' && modelError.kind === 'agent_error'
+              && modelError.context && modelError.context.model === msg.model?.trim() && (
+              <ContextRaiseControl key={msg.id} context={modelError.context} t={t} />
+            )}
             <details>
               <summary>{t('disc.modelErrorDetails')}</summary>
               <pre>{modelError.detail}</pre>
@@ -1151,7 +1233,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
           // flipping to Markdown. Markdown parse is skipped during
           // decode — fewer re-renders through ReactMarkdown.
           <div className="matrix-text" data-decoding="true" style={{ whiteSpace: 'pre-wrap' }}>
-            <MatrixText text={visibleContent} />
+            <MatrixText text={shownContent} />
           </div>
         ) : (
           (() => {
@@ -1161,13 +1243,13 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             // and stripping those would corrupt the agent prompt. Splitting first
             // keeps the agent-bound full content intact in the DB while the UI
             // only renders the visible prefix.
-            const { visible, seed } = splitMessageSeed(visibleContent);
+            const { visible, seed } = splitMessageSeed(shownContent);
             const cleaned = visible.replace(/KRONN:(BRIEFING_COMPLETE|VALIDATION_COMPLETE|BOOTSTRAP_COMPLETE|WORKFLOW_READY|REPO_READY|ARCHITECTURE_READY|PLAN_READY|STRUCTURE_READY|ISSUES_READY|ISSUES_CREATED|QP_IMPROVED|BUNDLE_READY|CHAIN_QP:[0-9a-fA-F-]+)/gi, '').trim();
             if (isOrchestrator) {
               return (
                 <div className="disc-msg-orchestrator-content">
                   <ImportantMessageCard
-                    discussionId={discussionId}
+                    discussionId={cardsDiscussionId}
                     sourceMessageId={msg.id}
                     serverEventOnly
                   />
@@ -1178,7 +1260,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     <MentionDiscussionAgentContext.Provider value={defaultAgent}>
                       <MentionAwareMessageBody
                         content={cleaned}
-                        discussionId={discussionId}
+                        discussionId={cardsDiscussionId}
                         // A card finds its durable row by this message's id.
                         sourceMessageId={msg.id}
                         sourceMessageKind={msg.kind}
@@ -1187,8 +1269,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     </MentionDiscussionAgentContext.Provider>
                   )}
                   {/* KT-1683 — the execution's controls stay where its review is asked, folded or not. */}
-                  {discussionId && decisionExecution && (
-                    <ExecutionDecisionBar discussionId={discussionId} executionId={decisionExecution} />
+                  {cardsDiscussionId && decisionExecution && (
+                    <ExecutionDecisionBar discussionId={cardsDiscussionId} executionId={decisionExecution} />
                   )}
                 </div>
               );
@@ -1226,7 +1308,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                       <MentionDiscussionAgentContext.Provider value={defaultAgent}>
                         <MentionAwareMessageBody
                           content={cleaned}
-                          discussionId={discussionId}
+                          discussionId={cardsDiscussionId}
                           // The durable id of THIS message, whoever wrote it.
                           // It used to be handed over only for `Agent`, which
                           // was true while an agent was the only thing that
@@ -1245,7 +1327,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                   : (
                     <MessageBody
                       content={cleaned}
-                      discussionId={discussionId}
+                      discussionId={cardsDiscussionId}
                       sources={lint?.sources}
                       onOpenSettingsSection={openSettingsSection}
                     />
@@ -1257,8 +1339,27 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
         )}
         </div>
   );
+  const named = (names: readonly string[]) => names.map(name => name || t('disc.deletedContact')).join(', ');
+  // The members neither line above names, for the generic hint.
+  const refusedTo = [...undeliveredTo];
+  for (const name of [...notStoredBy, ...unknownRefusalBy]) {
+    const at = refusedTo.indexOf(name);
+    if (at >= 0) refusedTo.splice(at, 1);
+  }
   const trail = (
         <>
+        {undeliveredTo.length > 0 && (
+          <div className="disc-msg-undelivered" role="status" data-testid="message-undelivered">
+            <AlertTriangle size={11} aria-hidden="true" />
+            <span>
+              <strong>{t('disc.notDelivered', named(undeliveredTo))}</strong>
+              {/* KT-2409 — a member whose Kronn could not save it gets it if it is sent again. */}
+              {notStoredBy.length > 0 && <small>{t('disc.notDeliveredHintNotStored', named(notStoredBy))}</small>}
+              {unknownRefusalBy.length > 0 && <small>{t('disc.notDeliveredHintUnknown', named(unknownRefusalBy))}</small>}
+              {refusedTo.length > 0 && <small>{undeliveredHint ?? t('disc.notDeliveredHint', named(refusedTo))}</small>}
+            </span>
+          </div>
+        )}
         {((attachments?.length ?? 0) > 0 || fileOpenRequest) && discussionId && (
           <MessageAttachments
             openRequest={fileOpenRequest}
@@ -1328,7 +1429,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             {retryDispatchId && modelError.retried && (
               <span className="disc-auth-error-hint">{t('disc.agentRetryQueued')}</span>
             )}
-            <button
+            {modelError.model_change && <button
               className="disc-scan-btn"
               style={{ fontSize: 11, padding: '5px 12px' }}
               // A new tab gets the section's address; the tier to point at is
@@ -1345,7 +1446,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             >
               <Settings size={11} />
               {t('disc.changeTierModel', t(`disc.tier.${modelError.tier}`))}
-            </button>
+            </button>}
             {modelError.status !== null && (
               <span className="disc-auth-error-hint">
                 {t('disc.modelErrorHint', modelError.status)}
@@ -1408,6 +1509,12 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
         )}
         </>
   );
+  // KT-2440 — report only what is attached to this completed reply. An
+  // acknowledgement alone proves neither execution nor failure.
+  const noRecordedCall = msg.role === 'Agent' && msg.agent_type === 'Ollama'
+    && msg.channel === 'main' && (msg.kind ?? 'standard') === 'standard'
+    && msg.reply_to_message_id && msg.duration_ms != null && !msg.recovered_partial
+    && !msg.source_msg_id && !props.toolMessages?.length && !strayToolList;
   const footerInfo = (
           <>
             {msg.tokens_used > 0 && <span className="disc-msg-token-count">{msg.tokens_used.toLocaleString(locale)} tok</span>}
@@ -1427,6 +1534,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
               </span>
             )}
             {msg.auth_mode && <span className="disc-msg-auth-mode" data-mode={msg.auth_mode === 'override' ? 'override' : 'local'}>{msg.auth_mode === 'override' ? t('disc.authApiKey') : t('disc.authLocal')}</span>}
+            {noRecordedCall && <span className="disc-msg-tool-evidence">{t('disc.noRecordedToolCall')}</span>}
             {durationLabel && <span className="disc-msg-duration"><Clock size={8} /> {durationLabel}</span>}
             {msg.role === 'Agent' && lintSeverity && lint && (
               <button
@@ -1489,9 +1597,9 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                 <GitBranch size={8} /> {laneCount} {t('disc.lintLane')}
               </button>
             )}
-            {msg.role === 'Agent' && hasFullAccess && (
-              <span className="disc-full-access-badge" data-testid="msg-access-badge" data-migrated={fullAccessMigrated || undefined}>
-                <AlertTriangle size={8} /> {fullAccessMigrated ? t('access.agent.migrated') : t('trust.level.full')}
+            {msg.role === 'Agent' && turnAccess?.level === 'full' && (
+              <span className="disc-full-access-badge" data-testid="msg-access-badge" data-migrated={turnAccess.migrated || undefined}>
+                <AlertTriangle size={8} /> {turnAccess.migrated ? t('access.agent.migrated') : t('trust.level.full')}
               </span>
             )}
             {/* KT-1871 — the model is written once, in the header; the icon is
@@ -1556,7 +1664,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       onSelect: () => onTts(msg.id, visibleContent, language),
       className: 'disc-tts-btn',
     } : undefined,
-    edit: !sending && isLastUser && !isOrchestrator ? {
+    edit: !sending && isLastUser && !isOrchestrator && !fromPeer && !originUnknown ? {
       label: t('disc.editResend'),
       icon: <Pencil />,
       onSelect: () => onEditStart(msg.id, visibleContent),
@@ -1675,6 +1783,9 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             <div className="disc-lint-caveat">{t('disc.lintCaveat')}</div>
           </div>
         )}
+        {props.toolMessages && (
+          <ToolCallsGroup messages={props.toolMessages} targetMessageId={props.toolSearchTarget} t={t} />
+        )}
         </>
   );
 
@@ -1690,6 +1801,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
           'data-target-agent': msg.target_agent ?? undefined,
           'data-message-id': msg.id,
           'data-search-current': isSearchCurrent || undefined,
+          'data-origin': fromPeer ? 'peer' : undefined,
         }}
         bubbleClassName={isOrchestrator ? 'disc-msg-bubble-full' : undefined}
         bubbleStyle={msg.role === 'Agent'
@@ -1834,15 +1946,12 @@ function UserMentionChip() {
       data-mention="user"
       title={pseudo ?? undefined}
     >
-      {avatarEmail ? (
-        <img
-          src={gravatarUrl(avatarEmail, 20)}
-          alt=""
-          className="disc-user-mention-avatar"
-        />
-      ) : (
-        <User size={10} aria-hidden="true" />
-      )}
+      <GravatarAvatar
+        email={avatarEmail}
+        size={20}
+        className="disc-user-mention-avatar"
+        fallback={<User size={10} aria-hidden="true" />}
+      />
       {pseudo ? `@${pseudo}` : USER_MENTION_TRIGGER}
     </span>
   );

@@ -6,6 +6,7 @@ import { trust as trustApi } from '../../lib/api';
 import { UnmodelledApproval } from './UnmodelledApproval';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import { QE_CHANGED_MEANWHILE_CODE, sameQuickExecVersion } from '../../lib/quickExecActivation';
+import { QUICK_EXEC_FORMATS, quickExecFormatLabel } from '../../lib/automationLabels';
 import type {
   CollectQuickExecOutputFormat,
   CreateQuickExecRequest,
@@ -13,6 +14,7 @@ import type {
   PromptVariable,
   QuickExec,
 } from '../../types/generated';
+import { isStrongDeclined } from '../../lib/strongConfirm';
 
 interface QuickExecFormProps {
   editExec?: QuickExec;
@@ -178,6 +180,7 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
         } : undefined,
       });
     } catch (error) {
+      if (isStrongDeclined(error)) return;
       setSaveError(userError(error));
       // The server's code for a save computed from a stale read: reload.
       if (error instanceof ApiRequestError && error.code === QE_CHANGED_MEANWHILE_CODE) onStale?.();
@@ -217,13 +220,6 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
           <input className="wf-input" value={description} onChange={event => setDescription(event.target.value)} />
         </label>
         <label>
-          <span>{t('qe.project')}</span>
-          <select className="wf-select" value={projectId} onChange={event => setProjectId(event.target.value)}>
-            <option value="">{t('qe.noProject')}</option>
-            {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select>
-        </label>
-        <label>
           <span>{t('qe.command')} *</span>
           <input
             className="wf-input font-mono"
@@ -231,6 +227,13 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
             onChange={event => setCommand(event.target.value.replace(/[^A-Za-z0-9._-]/g, ''))}
             placeholder={t('qe.commandPlaceholder')}
           />
+        </label>
+        <label>
+          <span>{t('qe.project')}</span>
+          <select className="wf-select" value={projectId} onChange={event => setProjectId(event.target.value)}>
+            <option value="">{t('qe.noProject')}</option>
+            {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+          </select>
         </label>
         <label className="qe-form-wide">
           <span>{t('qe.args')}</span>
@@ -274,10 +277,7 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
             value={outputFormat}
             onChange={event => setOutputFormat(event.target.value as CollectQuickExecOutputFormat)}
           >
-            <option value="json">JSON</option>
-            <option value="csv">CSV → JSON</option>
-            <option value="text">{t('qe.text')}</option>
-            <option value="lines">{t('qe.lines')}</option>
+            {QUICK_EXEC_FORMATS.map(format => <option key={format} value={format}>{quickExecFormatLabel(t, format)}</option>)}
           </select>
         </label>
         <label>
@@ -353,10 +353,10 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
       )}
 
       <div className="qp-form-actions">
-        <button className="wf-small-btn" type="button" onClick={onCancel}>{t('common.cancel')}</button>
         <button className="wf-create-btn" type="button" disabled={!name.trim() || !command.trim() || saving} onClick={() => void save()}>
           <Save size={13} /> {saving ? t('qe.saving') : t('qe.save')}
         </button>
+        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={onCancel}>{t('common.cancel')}</button>
       </div>
     </section>
   );

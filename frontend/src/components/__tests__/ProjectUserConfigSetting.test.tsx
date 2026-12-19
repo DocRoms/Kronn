@@ -9,6 +9,7 @@ vi.mock('../../lib/api', () => buildApiMock({
 }));
 
 import { ProjectUserConfigSetting } from '../ProjectUserConfigSetting';
+import { dictionaries } from '../../lib/i18n/testing';
 
 const t = (key: string) => key;
 
@@ -62,5 +63,21 @@ describe('ProjectUserConfigSetting', () => {
     fireEvent.change(select, { target: { value: 'read' } });
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(select).toHaveValue('inherit');
+  });
+
+  // KT-2335 — the help showed literal backticks and a raw variable, and the
+  // option named « Réglages > Workers », a path with no Travail sub-page.
+  it('names the real settings path and reads as prose in every locale', async () => {
+    getMock.mockResolvedValue(null);
+    const translate = (key: string, ...args: (string | number)[]) => {
+      let text = dictionaries.fr[key as keyof typeof dictionaries.fr] as string;
+      args.forEach((arg, index) => { text = text.split(`{${index}}`).join(String(arg)); });
+      return text;
+    };
+    render(<ProjectUserConfigSetting projectId="p1" t={translate} />);
+    expect(await screen.findByRole('option', { name: 'Suivre Réglages › Travail › Workers' })).toBeInTheDocument();
+    for (const dictionary of Object.values(dictionaries)) {
+      expect(dictionary['projects.userConfig.help']).not.toMatch(/`|KRONN_/);
+    }
   });
 });

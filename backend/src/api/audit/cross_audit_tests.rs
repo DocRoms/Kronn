@@ -838,10 +838,24 @@ async fn disputed_project() -> Disputed {
     }
 }
 
+/// The status and the error of the answer handler's response.
+async fn status_and_error(
+    response: axum::response::Response,
+) -> (axum::http::StatusCode, Option<String>) {
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    (status, body["error"].as_str().map(str::to_owned))
+}
+
 async fn answer_card(d: &Disputed, option: &str) -> axum::http::StatusCode {
     crate::api::discussion_questions::answer(
         axum::extract::State(d.state.clone()),
         axum::extract::Path((d.disc_id.clone(), d.question_id.clone())),
+        crate::api::strong_confirm::LocalOrToken(true),
+        crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
                 selected_option_ids: vec![option.to_string()],
@@ -852,7 +866,7 @@ async fn answer_card(d: &Disputed, option: &str) -> axum::http::StatusCode {
         ),
     )
     .await
-    .0
+    .status()
 }
 
 async fn pending(d: &Disputed) -> Vec<crate::db::audit_cross::PendingDispute> {
@@ -949,6 +963,8 @@ async fn a_dispute_waits_for_a_running_audit_and_a_wrong_option_changes_nothing(
     let status = crate::api::discussion_questions::answer(
         axum::extract::State(d.state.clone()),
         axum::extract::Path((d.disc_id.clone(), d.question_id.clone())),
+        crate::api::strong_confirm::LocalOrToken(true),
+        crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
                 selected_option_ids: vec![],
@@ -959,7 +975,7 @@ async fn a_dispute_waits_for_a_running_audit_and_a_wrong_option_changes_nothing(
         ),
     )
     .await
-    .0;
+    .status();
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
     assert_eq!((sheet_of(&d), index_of(&d)), before);
     assert_eq!(pending(&d).await.len(), 1);
@@ -990,6 +1006,8 @@ async fn a_dispute_card_refuses_with_docs_busy_and_writes_nothing_while_the_leas
     let answered = crate::api::discussion_questions::answer(
         axum::extract::State(d.state.clone()),
         axum::extract::Path((d.disc_id.clone(), d.question_id.clone())),
+        crate::api::strong_confirm::LocalOrToken(true),
+        crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
                 selected_option_ids: vec!["dismiss".to_string()],
@@ -1000,6 +1018,7 @@ async fn a_dispute_card_refuses_with_docs_busy_and_writes_nothing_while_the_leas
         ),
     )
     .await;
+    let (answered_status, answered_error) = status_and_error(answered).await;
     let declined = crate::api::discussion_questions::decline(
         axum::extract::State(d.state.clone()),
         axum::extract::Path((d.disc_id.clone(), d.question_id.clone())),
@@ -1011,9 +1030,9 @@ async fn a_dispute_card_refuses_with_docs_busy_and_writes_nothing_while_the_leas
         ),
     )
     .await;
-    assert_eq!(answered.0, axum::http::StatusCode::CONFLICT);
+    assert_eq!(answered_status, axum::http::StatusCode::CONFLICT);
     assert_eq!(declined.0, axum::http::StatusCode::CONFLICT);
-    for refusal in [answered.1 .0.error, declined.1 .0.error] {
+    for refusal in [answered_error, declined.1 .0.error] {
         assert_eq!(
             refusal.as_deref(),
             Some(crate::api::audit::docs_write::DOCS_BUSY)
@@ -1150,6 +1169,7 @@ fn agent_message(id: &str, content: String) -> crate::models::DiscussionMessage 
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
+        access: None,
         kind: Default::default(),
         model: None,
         lint_report: None,
@@ -1248,6 +1268,8 @@ async fn a_dispute_card_asked_again_is_refused_and_a_later_round_never_moves_the
     let answered = crate::api::discussion_questions::answer(
         axum::extract::State(d.state.clone()),
         axum::extract::Path((d.disc_id.clone(), later[0].clone())),
+        crate::api::strong_confirm::LocalOrToken(true),
+        crate::api::strong_confirm::Strong::without_proof("POST", "/api/discussions/answer"),
         axum::Json(
             crate::db::discussion_questions::AnswerDiscussionQuestionRequest {
                 selected_option_ids: vec!["dismiss".to_string()],
@@ -1258,7 +1280,7 @@ async fn a_dispute_card_asked_again_is_refused_and_a_later_round_never_moves_the
         ),
     )
     .await
-    .0;
+    .status();
     let declined = crate::api::discussion_questions::decline(
         axum::extract::State(d.state.clone()),
         axum::extract::Path((d.disc_id.clone(), later[1].clone())),

@@ -1,8 +1,12 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import type { FocusEvent } from 'react';
 import { MAX_VALIDATION_CEILING_SECS } from '../../lib/validationCeiling';
 import { AppLink } from '../AppLink';
+import { useInContainer } from '../../lib/hostContext';
+import { TRUST_SETTINGS_SECTION } from '../TrustLevel';
 import { newTabClickProps } from '../../lib/newTabNavigation';
-import { PAGE_PATHS, livePagePath } from '../../lib/routes';
+import { PAGE_PATHS, livePagePath, settingsSectionPath } from '../../lib/routes';
+import { AGENT_SETTINGS_ANCHOR, agentBlockText, isDefaultStepName, stepAgentBlocks, type AgentLaunchState, type StepAgentBlock } from '../../lib/agentLaunch';
 import { ArtifactImportDialog } from '../ArtifactImportDialog';
 import { buildBlankStep, isDelegateSubtasksIncomplete, jsonPathToTarget, splitToolList, withStepTools } from '../../lib/workflowUiUtils';
 import { DelegateSubtasksSummary } from './DelegateSubtasksSummary';
@@ -11,7 +15,7 @@ import { offeredToProject, repositorySkillsOf } from '../../lib/automationSkills
 import { ContextPicker } from '../ContextPicker';
 import { workflows as workflowsApi, projects as projectsApi, pages as pagesApi, skills as skillsApi, profiles as profilesApi, directives as directivesApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, config as configApi } from '../../lib/api';
 import { ApiCallStepCard, JsonTreeViewer, type ApiPluginOption } from './ApiCallStepCard';
-import { STARTER_TEMPLATES, cloneTemplateSteps } from '../../lib/workflow-templates/chartbeat-top5';
+import { buildStarterTemplates, cloneTemplateSteps, type StarterTemplate } from '../../lib/workflow-templates/chartbeat-top5';
 import { buildV07Presets, type ChildWorkflowPreset } from '../../lib/workflow-templates/v07-presets';
 import { WorkflowQuickStartPicker } from './WorkflowQuickStartPicker';
 import { CopyIdPill } from '../CopyIdPill';
@@ -27,9 +31,9 @@ import { modeOfTier } from '../../lib/fallbackChain';
 import { MarkdownEditor } from '../MarkdownComposerTools';
 import { buildQuickStartCatalogue, type UnifiedQuickStart } from '../../lib/workflow-quick-start';
 import { parseRepoUrl, buildOldestIssueRequest, inferTrackerSlugFromRepoUrl } from '../../lib/constants';
-import { requiresFullAccessToRun } from '../../lib/agentFullAccess';
-import { AGENT_LABELS, ALL_AGENT_TYPES, agentTextColor, isAgentRestricted } from '../../lib/constants';
-import { fullAccessRequiredText } from '../../lib/serverReason';
+import { isNativeAgent, requiresFullAccessToRun } from '../../lib/agentFullAccess';
+import { AGENT_LABELS, ALL_AGENT_TYPES, agentTextColor, codexUnconfinedInContainer, isAgentRestricted } from '../../lib/constants';
+import { agentsSettingsLinkLabel, fullAccessRequiredText } from '../../lib/serverReason';
 import type {
   Project, Workflow, WorkflowTrigger,
   WorkflowStep, AgentType, WorkflowSafety,
@@ -53,7 +57,7 @@ import type { RefOptions } from '../../lib/workflowRefs';
 import type { AgentsConfig } from '../../types/generated';
 import { promptNeedsUnboundWorkspace } from '../../lib/ollamaHints';
 import {
-  Plus, Loader2, Check, X, ChevronRight, ChevronDown, ChevronUp,
+  Plus, Loader2, Check, X, ChevronLeft, ChevronRight, ChevronDown, ChevronUp,
   Clock, GitBranch, Zap, HelpCircle, Settings, Shield,
   AlertTriangle, FileText, Layers, Send,
   Info, Hand, RotateCcw, Terminal, Bot, Plug, Braces, Database, Shuffle, Play, Network, Eye, Compass, Columns3,
@@ -67,9 +71,28 @@ import { ChildWorkflowVariablesEditor } from './ChildWorkflowVariablesEditor';
 import { ExecScriptFilesEditor } from './ExecScriptFilesEditor';
 import { UnmodelledApproval } from './UnmodelledApproval';
 import { WorkflowProjectScopeControl } from './WorkflowProjectScopeControl';
+import { useConfirm } from '../ui/useConfirm';
 import { WatchTriggerEditor, TimezoneField } from './WatchTriggerEditor';
 import { watchDraftFrom, buildWatchTrigger, buildCronTrigger } from '../../lib/watchTrigger';
 import '../../pages/WorkflowsPage.css';
+import { isStrongDeclined } from '../../lib/strongConfirm';
+
+type CronUnit = 'minutes' | 'hours' | 'days' | 'weeks' | 'months';
+// French agrees « tous / toutes les » with the unit: one key per unit.
+const CRON_EVERY_PREFIX_KEYS: Record<CronUnit, string> = {
+  minutes: 'wiz.everyPrefix.minutes',
+  hours: 'wiz.everyPrefix.hours',
+  days: 'wiz.everyPrefix.days',
+  weeks: 'wiz.everyPrefix.weeks',
+  months: 'wiz.everyPrefix.months',
+};
+const CRON_EVERY_KEYS: Record<CronUnit, string> = {
+  minutes: 'wiz.cronEvery.minutes',
+  hours: 'wiz.cronEvery.hours',
+  days: 'wiz.cronEvery.days',
+  weeks: 'wiz.cronEvery.weeks',
+  months: 'wiz.cronEvery.months',
+};
 
 
 function jsonPathForSource(alias: string): string {
@@ -180,6 +203,32 @@ const UNKNOWN_STEP_TYPE_OPTION: StepTypeOption = {
   hintKey: 'wiz.stepTypeUnknownHint',
 };
 
+const STEP_TYPE_OPTIONS: readonly StepTypeOption[] = [
+  ...STEP_TYPE_GROUPS.flatMap(group => group.options), DELEGATE_SUBTASKS_OPTION, TASK_BOARD_OPTION,
+];
+
+function stepTypeOption(type: string): StepTypeOption {
+  return STEP_TYPE_OPTIONS.find(option => option.type === type) ?? UNKNOWN_STEP_TYPE_OPTION;
+}
+
+/** The name a person reads for a step type, never its raw id (KT-2325). */
+function stepTypeLabel(type: string, t: (key: string, ...args: (string | number)[]) => string): string {
+  const option = stepTypeOption(type);
+  return option === UNKNOWN_STEP_TYPE_OPTION ? t(option.labelKey, type) : t(option.labelKey);
+}
+
+/** An Agent step with neither a prompt nor a Quick Prompt has nothing to run. */
+function agentPromptMissing(step: WorkflowStep): boolean {
+  return !step.prompt_template?.trim() && !step.quick_prompt_id;
+}
+
+/** The same page of the wizard in the other mode: Task ↔ Steps, Summary ↔ Summary. */
+function wizardStepInMode(step: number, from: 'simple' | 'advanced', to: 'simple' | 'advanced'): number {
+  if (from === to || step === 0) return step;
+  if (from === 'simple') return step === 1 ? 2 : 4;
+  return step === 4 ? 2 : 1;
+}
+
 // Safe, dependency-free starter used by the quick Page flow. It consumes the
 // same postMessage contract as richer agent-generated templates, so replacing
 // this HTML later never changes the workflow/dataset wiring.
@@ -277,7 +326,7 @@ function isWorkflowStepIncomplete(step: WorkflowStep): boolean {
   if (step.step_type?.type === 'DelegateSubtasks') {
     return isDelegateSubtasksIncomplete(step) || (step.on_result ?? []).some(rule => !rule.contains);
   }
-  if (!step.prompt_template && !step.quick_prompt_id) return true;
+  if (agentPromptMissing(step)) return true;
   return (step.on_result ?? []).some(rule => !rule.contains);
 }
 
@@ -316,7 +365,8 @@ function parseCronExpr(expr: string): { every: number; unit: 'minutes' | 'hours'
 export interface WorkflowWizardProps {
   projects: Project[];
   editWorkflow?: Workflow;
-  onDone: () => void;
+  /** Called with the saved workflow's id, so the page can open what was just created. */
+  onDone: (workflowId: string) => void;
   onCancel: () => void;
   installedAgentTypes?: AgentType[];
   agentChoices?: AgentSwitchTarget[];
@@ -345,6 +395,10 @@ export interface WorkflowWizardProps {
   onNavigatePage?: (pageId: string) => void;
   /** Leave the wizard for Settings, where an agent's access is granted. */
   onNavigateSettings?: () => void;
+  /** Each detected agent's state: a step whose agent cannot start is flagged. */
+  agentStates?: readonly AgentLaunchState[];
+  /** Leave the wizard for one Settings anchor (where agents are turned on). */
+  onNavigateSettingsAnchor?: (anchorId: string) => void;
 }
 
 /** One line of the prompt example, its `{{placeholders}}` in the accent colour. */
@@ -354,12 +408,31 @@ function renderExampleLine(text: string) {
   ));
 }
 
-/** A workflow setting the wizard can be opened on. */
-export type WorkflowWizardSection = 'shadow';
+/** A focus this soon after a press follows the pointer, not the keyboard. */
+const POINTER_FOCUS_MS = 600;
 
-export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, installedAgentTypes, agentChoices, agentAccess, configLanguage, initialPresetId, initialProjectId, initialStepId, focusedStepOnly = false, initialSection, onNavigatePage, onNavigateSettings }: WorkflowWizardProps) {
+/** KT-2325 — Chrome brings only a focused field's caret line into view, so a field
+ *  reached by the keyboard (a tall prompt, an input at the edge) could stay partly under
+ *  the pinned actions: show the whole box, after the browser's own focus scroll so the
+ *  place it chose stands. Not after a press: the box is where the pointer is, and a
+ *  scroll would break the drag that selects its text. */
+function revealFocusedField(event: FocusEvent<HTMLElement>, pressedAt: number) {
+  const field = event.target;
+  if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)) return;
+  if (event.timeStamp - pressedAt < POINTER_FOCUS_MS) return;
+  requestAnimationFrame(() => {
+    if (document.activeElement === field) field.scrollIntoView?.({ block: 'nearest' });
+  });
+}
+
+/** A workflow setting the wizard can be opened on. */
+export type WorkflowWizardSection = 'shadow' | 'project';
+
+export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, installedAgentTypes, agentChoices, agentAccess, configLanguage, initialPresetId, initialProjectId, initialStepId, focusedStepOnly = false, initialSection, onNavigatePage, onNavigateSettings, agentStates, onNavigateSettingsAnchor }: WorkflowWizardProps) {
   const { t, tp } = useT();
+  const { confirm: confirmAction, dialog: confirmDialog } = useConfirm();
   // The access a step runs under: the workflow's once saved, the default before.
+  const inContainer = useInContainer();
   const { view: workflowAccess } = useAccessLevel(
     editWorkflow?.id ? { scope: 'workflow', id: editWorkflow.id } : { scope: 'instance' },
   );
@@ -441,6 +514,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   );
   const [wizardMode, setWizardMode] = useState<'simple' | 'advanced'>(needsAdvanced ? 'advanced' : 'simple');
   const isSimple = wizardMode === 'simple';
+  // Simple mode refused « Next » on an empty prompt: the field says why until it is filled.
+  const [promptRefused, setPromptRefused] = useState(false);
   const initTrigger = editWorkflow?.trigger;
   const initCron = initTrigger?.type === 'Cron' ? parseCronExpr(initTrigger.schedule) : null;
   const initTracker = initTrigger?.type === 'Tracker' ? initTrigger : null;
@@ -467,12 +542,29 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const [expandedStepTypePicker, setExpandedStepTypePicker] = useState<number | null>(null);
   const [name, setName] = useState(editWorkflow?.name ?? '');
   const [projectId, setProjectId] = useState<string>(editWorkflow?.project_id ?? '');
+  // The project setting a foreach without a project sends the person to, once.
+  const projectFieldRef = useRef<HTMLDivElement | null>(null);
+  const projectFocusPending = useRef(initialSection === 'project');
+  const [projectFocusRequest, setProjectFocusRequest] = useState(0);
+  useEffect(() => {
+    const field = projectFieldRef.current;
+    if (!projectFocusPending.current || wizardStep !== 0 || !field) return;
+    projectFocusPending.current = false;
+    field.scrollIntoView?.({ block: 'center' });
+    // The field itself, not its input: a focused picker opens its list over the hint below.
+    field.focus({ preventScroll: true });
+  }, [wizardStep, projectFocusRequest]);
+  const openProjectSetting = () => {
+    projectFocusPending.current = true;
+    setProjectFocusRequest(request => request + 1);
+    setWizardStep(0);
+  };
   const [projectScope, setProjectScope] = useState<WorkflowProjectScope | null>(editWorkflow?.project_scope ?? null);
   const [triggerType, setTriggerType] = useState<'Cron' | 'Tracker' | 'Manual' | 'Watch'>(initTrigger?.type ?? 'Manual');
   const [cronTimezone, setCronTimezone] = useState(initTrigger?.type === 'Cron' ? initTrigger.timezone ?? '' : '');
   const [watchDraft, setWatchDraft] = useState(() => watchDraftFrom(initTrigger));
   const [cronEvery, setCronEvery] = useState(initCron?.every ?? 5);
-  const [cronUnit, setCronUnit] = useState<'minutes' | 'hours' | 'days' | 'weeks' | 'months'>(initCron?.unit ?? 'minutes');
+  const [cronUnit, setCronUnit] = useState<CronUnit>(initCron?.unit ?? 'minutes');
   const [cronAt, setCronAt] = useState(initCron?.at ?? '00:00');
   // Cron day-of-week: empty array = "every day", non-empty = specific days picked
   // (values are cron DoW: 0=Sun, 1=Mon, ..., 6=Sat).
@@ -566,10 +658,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const cronHumanLabel = (): string => {
     const [hh, mm] = cronAt.split(':');
     const atStr = `${hh ?? '00'}:${mm ?? '00'}`;
-    const unitLabels: Record<string, string> = { minutes: t('wiz.minutes'), hours: t('wiz.hours'), days: t('wiz.days'), weeks: t('wiz.weeks'), months: t('wiz.months') };
-    if (cronUnit === 'minutes' || cronUnit === 'hours') {
-      return `${t('wiz.every')} ${cronEvery} ${unitLabels[cronUnit]}`;
-    }
+    const every = tp(CRON_EVERY_KEYS[cronUnit], cronEvery);
+    if (cronUnit === 'minutes' || cronUnit === 'hours') return every;
     // Days unit with specific weekdays: "Lundi, Mercredi à 09:00"
     if (cronUnit === 'days' && cronWeekdays.length > 0 && cronWeekdays.length < 7) {
       const names = [...cronWeekdays]
@@ -578,7 +668,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         .join(', ');
       return `${names} ${t('wiz.at')} ${atStr}`;
     }
-    return `${t('wiz.every')} ${cronEvery} ${unitLabels[cronUnit]} ${t('wiz.at')} ${atStr}`;
+    return `${every} ${t('wiz.at')} ${atStr}`;
   };
 
   const [steps, setSteps] = useState<WorkflowStep[]>(editWorkflow?.steps ?? [{
@@ -609,6 +699,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const [mainTreeReadOnly, setMainTreeReadOnly] = useState<boolean>(editWorkflow?.workspace_config?.main_tree_read_only ?? false);
   // Where an isolated run's worktree starts (e.g. origin/main); empty = checkout HEAD.
   const [baseRef, setBaseRef] = useState<string>(editWorkflow?.workspace_config?.base_ref ?? '');
+  // KT-2339 — a foreach reads its items in the run's worktree: without one, every run fails.
+  const hasForeach = [...steps, ...onFailureSteps].some(step =>
+    step.step_type?.type === 'SubWorkflow' && !!step.sub_workflow_foreach_file?.trim());
   const hasAgentExecMix =
     steps.some(step => !step.step_type || step.step_type.type === 'Agent') &&
     steps.some(step => step.step_type?.type === 'Exec');
@@ -743,6 +836,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
     setWizardStep(2);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPresetId, initialProjectId, pluginsLoaded]);
+  // KT-2325 — when the form was last pressed: a focus right after follows the pointer,
+  // unless a key was pressed since (Shift+Tab right after a tap).
+  const contentPressedAtRef = useRef(Number.NEGATIVE_INFINITY);
   // 0.7.0 Phase 5b — ref so the Exec form's "Configure now" button can
   // jump to the Config tab AND focus the allowlist input. Without focus
   // the user lands on a tab full of forms and has to hunt for "Allowlist
@@ -934,12 +1030,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   /** Load a starter template (désagentification aha moment). Picks the
    *  first matching config_id from `availableApiPlugins` for the template's
    *  primary plugin — user can still re-select in the wizard after. */
-  const applyStarterTemplate = (templateId: string) => {
-    const template = STARTER_TEMPLATES.find(t => t.id === templateId);
-    if (!template) return;
+  const applyStarterTemplate = (template: StarterTemplate) => {
     const match = availableApiPlugins.find(p => p.server.id === template.primary_plugin_slug);
     const steps = cloneTemplateSteps(template, match?.config.id ?? null);
-    setName(template.title_fr);
+    setName(template.title);
     setSteps(steps);
     setTriggerType('Manual');
     setWizardMode('advanced');
@@ -953,7 +1047,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const applyQuickStart = (entry: UnifiedQuickStart) => {
     switch (entry.payload.kind) {
       case 'starter':
-        applyStarterTemplate(entry.payload.template.id);
+        applyStarterTemplate(entry.payload.template);
         break;
       case 'project-suggestion':
         applySuggestion(entry.payload.suggestion);
@@ -1224,11 +1318,11 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
    *  template, profile, skills, model tier) sitting next to the new
    *  type's fields — the wizard rendered both at once, which Tya's
    *  audit on 2026-05-09 flagged as "biggest UX hole". The user is
-   *  also warned via `confirm()` if they're about to lose configured
+   *  also asked to confirm if they're about to lose configured
    *  Agent state (prompt template length > 0 OR a Quick Prompt is
    *  bound). For everything else (empty steps, switching JSON ↔ API),
-   *  the swap is silent. Returns true if the swap happened. */
-  const swapStepType = (idx: number, newType: string): boolean => {
+   *  the swap is silent. Resolves true if the swap happened. */
+  const swapStepType = async (idx: number, newType: string): Promise<boolean> => {
     const current = steps[idx];
     if (!current) return false;
     const currentType = current.step_type?.type ?? 'Agent';
@@ -1257,13 +1351,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
       || currentType === 'TransformData';
 
     if (hasAgentContent || hasApiContent || hasJsonContent) {
-      // `confirm` may not exist in test environments (happy-dom doesn't
-      // ship it). When unavailable we fall through to the swap — the
-      // E2E layer covers the user-facing dialog separately.
-      if (typeof confirm === 'function') {
-        const ok = confirm(t('wiz.stepSwapConfirm', currentType, newType));
-        if (!ok) return false;
-      }
+      const ok = await confirmAction({
+        title: t('wiz.stepSwapConfirmTitle', stepTypeLabel(currentType, t), stepTypeLabel(newType, t)),
+        message: t('wiz.stepSwapConfirmMessage'),
+        confirmLabel: t('wiz.stepSwapConfirmAction'),
+      });
+      if (!ok) return false;
     }
 
     setSteps(prev => prev.map((s, i) => {
@@ -1320,12 +1413,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   // `{{steps.X.data}}`) + reasoning_effort=low (so the producer doesn't
   // burn tokens on narration the batch never reads).
   // Existing user overrides on `reasoning_effort` are preserved.
-  const selectBatchQpStepType = (idx: number) => {
+  const selectBatchQpStepType = async (idx: number) => {
     // Use the shared `swapStepType` first to clear non-shared Agent/ApiCall
     // fields cleanly (and prompt for confirm if user content would be lost).
     // If the swap was rejected (user clicked Cancel), bail without patching
     // the predecessor.
-    const swapped = swapStepType(idx, 'BatchQuickPrompt');
+    const swapped = await swapStepType(idx, 'BatchQuickPrompt');
     if (!swapped) return;
     // Now patch the immediate predecessor to feed the batch — Structured
     // output (so `batch_items_from` can read `{{steps.X.data}}`) +
@@ -1422,7 +1515,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
       const concurrency = concurrencyLimit ? parseInt(concurrencyLimit) : undefined;
       const trimmedConcurrencyKey = concurrencyKey.trim();
 
+      let savedId: string;
       if (isEdit && editWorkflow) {
+        savedId = editWorkflow.id;
         await workflowsApi.update(editWorkflow.id, {
           name,
           project_id: projectId || null,
@@ -1487,6 +1582,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           created = await workflowsApi.create(req);
           createdId = created.id;
         }
+        savedId = createdId;
         if (assistantDrafts.size > 0) {
           // A saved step is known by its durable id, which survives renames.
           const saved = created ?? await workflowsApi.get(createdId).catch(() => null);
@@ -1496,8 +1592,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             .catch(e => console.warn('Assistant conversations not attached:', e));
         }
       }
-      onDone();
+      onDone(savedId);
     } catch (e) {
+      // A declined code saved nothing: the wizard stays as it is, with no error.
+      if (isStrongDeclined(e)) return;
       console.warn('Workflow action failed:', e);
       // A save refusal is worded for the person: shown whole (a wrapper refusal
       // names « the timeout field », which userError reads as a network timeout).
@@ -1513,6 +1611,37 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const WIZARD_STEPS = isSimple ? WIZARD_STEPS_SIMPLE : WIZARD_STEPS_ADVANCED;
   const lastStep = WIZARD_STEPS.length - 1;
   const saveDisabled = saving || !name || steps.some(isWorkflowStepIncomplete);
+  // Simple mode's one step is an Agent step: without a prompt it has nothing to run.
+  const simpleTaskStep = isSimple && wizardStep === 1 && steps[0] && (!steps[0].step_type || steps[0].step_type.type === 'Agent')
+    ? steps[0] : undefined;
+  const simplePromptError = promptRefused && !!simpleTaskStep && agentPromptMissing(simpleTaskStep);
+  const goNext = () => {
+    if (simpleTaskStep && agentPromptMissing(simpleTaskStep)) {
+      setPromptRefused(true);
+      document.getElementById('wf-simple-prompt')?.focus();
+      return;
+    }
+    setWizardStep(wizardStep + 1);
+  };
+  // A message names a step by the name its author gave it, else by its position (the Task page in simple mode).
+  const stepDisplayName = (step: WorkflowStep, index: number) => {
+    if (!isDefaultStepName(step.name)) return step.name;
+    return isSimple ? t('wiz.task') : t('wiz.stepPosition', index + 1);
+  };
+  // KT-2323 — a step whose agent cannot start is flagged; saving stays open, the launch is refused.
+  const agentBlocks = stepAgentBlocks(steps, availableQuickPrompts, agentStates);
+  const agentBlockReason = (block: StepAgentBlock) => agentBlockText(t, block.agent, block.block);
+  const manageAgentsLink = (
+    <AppLink className="kr-inline-link" to={settingsSectionPath(AGENT_SETTINGS_ANCHOR)}
+      onNavigate={onNavigateSettingsAnchor ? () => onNavigateSettingsAnchor(AGENT_SETTINGS_ANCHOR) : undefined}
+    >{t('agentLaunch.manage')}</AppLink>
+  );
+  const renderAgentBlocks = (index: number) => agentBlocks.filter(block => block.index === index).map(block => (
+    <div key={`${block.index}-${block.reviewer}`} className="wf-restricted-warning" data-testid={`wf-wiz-agent-unavailable-${index}`}>
+      <AlertTriangle size={12} aria-hidden="true" />
+      <span>{t('agentLaunch.wizardStep', block.reviewer ? t('agentLaunch.reviewerLine', agentBlockReason(block)) : agentBlockReason(block))} {manageAgentsLink}</span>
+    </div>
+  ));
   // A pending or failed catalogue request is not evidence of a missing resource.
   const quickApiIds = new Set(availableQuickApis.map(api => api.id));
   const missingQuickApis = quickApisLoaded ? [
@@ -1546,6 +1675,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
 
   return (
     <div className="wf-wizard-card" data-focused-step={focusedStepOnly}>
+      {confirmDialog}
       {pageImportIndex !== null && <ArtifactImportDialog initialProjectId={projectId} onClose={closePageImport} onImported={page => {
         setAvailablePages(previous => [page, ...previous.filter(item => item.id !== page.id)]);
         setSteps(previous => previous.map((step, index) => index === pageImportIndex ? {
@@ -1571,7 +1701,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                   type="button"
                   className="wf-wizard-mode-btn"
                   data-selected={wizardMode === mode}
-                  onClick={() => { setWizardMode(mode); setWizardStep(0); }}
+                  onClick={() => { setWizardStep(wizardStepInMode(wizardStep, wizardMode, mode)); setWizardMode(mode); }}
                   title={mode === 'simple' ? t('wiz.helpModeSimple') : t('wiz.helpModeAdvanced')}
                 >
                   {mode === 'simple' ? t('wiz.modeSimple') : t('wiz.modeAdvanced')}
@@ -1614,7 +1744,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 <span className="wf-wizard-progress-index" aria-hidden="true">
                   {!isEdit && i < wizardStep ? <Check size={12} /> : i + 1}
                 </span>
-                <span>{label}</span>
+                <span className="wf-wizard-progress-name">{label}</span>
               </button>
               {!isSimple && i === 2 && wizardStep === 2 && (
                 <div className="wf-wizard-step-outline" aria-label={t('wiz.steps')}>
@@ -1626,10 +1756,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         type="button"
                         data-active={focusedStepIndex === stepIndex}
                         onClick={() => jumpToStep(stepIndex)}
-                        title={`${stepIndex + 1}. ${step.name || t('wiz.stepName')}`}
+                        title={`${stepIndex + 1}. ${stepDisplayName(step, stepIndex)}`}
                       >
                         <span aria-hidden="true"><StepTypeGlyph type={stepType} size={12} /></span>
-                        <span>{step.name || t('wiz.stepName')}</span>
+                        <span>{stepDisplayName(step, stepIndex)}</span>
                         <small>{stepIndex + 1}</small>
                       </button>
                     );
@@ -1640,7 +1770,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           ))}
         </nav>}
 
-        <main className="wf-wizard-content">
+        <main
+          className="wf-wizard-content"
+          onPointerDown={event => { contentPressedAtRef.current = event.timeStamp; }}
+          onKeyDownCapture={() => { contentPressedAtRef.current = Number.NEGATIVE_INFINITY; }}
+          onFocus={event => revealFocusedField(event, contentPressedAtRef.current)}
+        >
 
       {/* Logical step name for conditional rendering */}
       {/* Simple: 0=infos, 1=task, 2=summary */}
@@ -1667,6 +1802,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             </p>
           )}
 
+          <div ref={projectFieldRef} className="wf-project-field" tabIndex={-1} data-testid="wf-project-field">
           <label className="wf-label mt-6">{isEdit ? t('wiz.project') : t('wiz.projectOptional')}</label>
           <SearchableSelect
             value={projectId}
@@ -1689,6 +1825,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             clearLabel={t('disc.noProject')}
             testId="workflow-project-picker"
           />
+          </div>
           <WorkflowProjectScopeControl
             value={projectScope}
             onChange={setProjectScope}
@@ -1708,7 +1845,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           <div className="mt-6">
             <WorkflowQuickStartPicker
               entries={buildQuickStartCatalogue({
-                starters: STARTER_TEMPLATES,
+                starters: buildStarterTemplates(t),
                 suggestions,
                 presets: buildV07Presets(t),
                 ctx: {
@@ -1741,6 +1878,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 step={steps[0]}
                 choices={agentChoices}
                 modelTiers={agentAccess?.model_tiers}
+                needsFullAccess={agent => requiresFullAccessToRun(agentAccess, agent)}
                 names={shadowLoadNames}
                 mainPicker={hasShadowBlock(steps[0]) ? renderAgentTierPicker(steps[0], patch => updateStep(0, patch)) : undefined}
                 onEdit={edit => applyShadowEdit(0, edit)}
@@ -1753,6 +1891,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               />
             )}
           </div>
+          {renderAgentBlocks(0)}
           {steps[0] && (!steps[0].step_type || steps[0].step_type.type === 'Agent') && (
             <div className="mb-6">{renderStepFallback(steps[0], 0)}</div>
           )}
@@ -1787,7 +1926,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               </div>
             </div>
           )}
-          <div className="wf-markdown-prompt-field mb-6">
+          <div className={`wf-markdown-prompt-field ${simplePromptError ? 'mb-2' : 'mb-6'}`}>
             <MarkdownEditor content={steps[0]?.prompt_template ?? ''}>
               <textarea
                 id="wf-simple-prompt"
@@ -1797,15 +1936,22 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 onChange={e => updateStep(0, { prompt_template: e.target.value })}
                 placeholder={t('wiz.promptSimplePlaceholder')}
                 aria-label={t('wiz.promptLabel')}
+                aria-invalid={simplePromptError}
+                aria-describedby={simplePromptError ? 'wf-simple-prompt-error' : undefined}
               />
             </MarkdownEditor>
           </div>
+          {simplePromptError && (
+            <p id="wf-simple-prompt-error" className="wf-field-hint wf-field-hint-required mb-6" role="alert">
+              {t('wiz.promptRequired')}
+            </p>
+          )}
 
           {/* Simple trigger: Manual or Scheduled */}
           <label className="wf-label">
             {t('wiz.triggerWhenLabel')} <HelpTip hint={t('wiz.helpTriggerSimple')} />
           </label>
-          <div className="flex-row gap-4 mb-4">
+          <div className="wf-trigger-row gap-4 mb-4">
             <button
               className="wf-trigger-btn"
               data-selected={triggerType === 'Manual'}
@@ -1849,7 +1995,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           ) : (
             <>
               <div className="flex-row gap-4 mb-2" style={{ alignItems: 'center' }}>
-                <span className="text-base text-tertiary">{t('wiz.every')}</span>
+                <span className="text-base text-tertiary">{t(CRON_EVERY_PREFIX_KEYS[cronUnit])}</span>
                 <input
                   type="number" min={1} max={60}
                   className="wf-input"
@@ -1858,7 +2004,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                   disabled={hasSpecificDays}
                   onChange={e => setCronEvery(Math.max(1, parseInt(e.target.value) || 1))}
                   title={hasSpecificDays ? t('wiz.cronEveryDisabledHint') : undefined}
-                  aria-label={t('wiz.every')}
+                  aria-label={t(CRON_EVERY_PREFIX_KEYS[cronUnit])}
                 />
                 <select
                   className="wf-select"
@@ -1949,6 +2095,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               quickPrompts={availableQuickPrompts}
               agentChoices={agentChoices}
               modelTiers={agentAccess?.model_tiers}
+              needsFullAccess={agent => requiresFullAccessToRun(agentAccess, agent)}
               t={t}
               defaultExpanded={false}
               focusOnOpen={shadowFocusStep !== null}
@@ -1982,7 +2129,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           <label className="wf-label">
             {t('wiz.triggerWhenLabel')} <HelpTip hint={t('wiz.helpTriggerAdvanced')} />
           </label>
-          <div className="flex-row gap-4 mb-6">
+          <div className="wf-trigger-row gap-4 mb-6">
             {(['Manual', 'Cron', 'Tracker', 'Watch'] as const).map(tt => {
               const tooltipKey = tt === 'Manual' ? 'wiz.helpTriggerManual'
                 : tt === 'Cron' ? 'wiz.helpTriggerCron'
@@ -2037,7 +2184,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               ) : (
                 <>
                   <div className="flex-row gap-4 mb-4">
-                    <span className="text-base text-tertiary">{t('wiz.every')}</span>
+                    <span className="text-base text-tertiary">{t(CRON_EVERY_PREFIX_KEYS[cronUnit])}</span>
                     <input
                       type="number" min={1} max={60}
                       className="wf-input"
@@ -2046,7 +2193,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       disabled={hasSpecificDays}
                       onChange={e => setCronEvery(Math.max(1, parseInt(e.target.value) || 1))}
                       title={hasSpecificDays ? t('wiz.cronEveryDisabledHint') : undefined}
-                      aria-label={t('wiz.every')}
+                      aria-label={t(CRON_EVERY_PREFIX_KEYS[cronUnit])}
                     />
                     <select
                       className="wf-select"
@@ -2190,6 +2337,30 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             </div>
           )}
 
+          {/* A Manual workflow runs in its caller's worktree, or is refused at launch. */}
+          {hasForeach && triggerType !== 'Manual' && !projectId && !projectScope && (
+            <div className="wf-isolation-warning mb-5" role="status" data-testid="wf-foreach-project-warning">
+              <AlertTriangle size={14} />
+              <span>{t('wiz.foreachProjectWarning')}</span>
+              <button type="button" className="wf-isolation-warning-action" onClick={openProjectSetting}>
+                {t('wf.autoDisabled.attachProject')}
+              </button>
+            </div>
+          )}
+          {hasForeach && triggerType !== 'Manual' && (!!projectId || !!projectScope) && !requireIsolation && (
+            <div className="wf-isolation-warning mb-5" role="status" data-testid="wf-foreach-isolation-warning">
+              <AlertTriangle size={14} />
+              <span>{t('wiz.foreachIsolationWarning')}</span>
+              <button
+                type="button"
+                className="wf-isolation-warning-action"
+                onClick={() => setRequireIsolation(true)}
+              >
+                {t('wiz.requireIsolationAction')}
+              </button>
+            </div>
+          )}
+
           {/* Workspace mode hint — visible whenever a project is bound. */}
           {projectId && (
             <div className="wf-worktree-hint mb-5">
@@ -2312,17 +2483,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               step.stall_timeout_secs || step.retry || step.delay_after_secs || step.external_effect || step.room_id || step.read_only_repos?.length || step.shadows?.length;
             const multiAgentReview = step.multi_agent_review;
             const activeStepType = step.step_type?.type ?? 'Agent';
-            const activeTypeOption = [...STEP_TYPE_GROUPS.flatMap(group => group.options), DELEGATE_SUBTASKS_OPTION, TASK_BOARD_OPTION]
-              .find(option => option.type === activeStepType)
-              ?? UNKNOWN_STEP_TYPE_OPTION;
-            const activeTypeLabel = activeTypeOption === UNKNOWN_STEP_TYPE_OPTION
-              ? t(UNKNOWN_STEP_TYPE_OPTION.labelKey).replace('{0}', activeStepType)
-              : t(activeTypeOption.labelKey);
+            const activeTypeOption = stepTypeOption(activeStepType);
+            const activeTypeLabel = stepTypeLabel(activeStepType, t);
             const typePickerOpen = expandedStepTypePicker === i;
 
             const selectStepType = (option: StepTypeOption) => {
-              if (option.type === 'BatchQuickPrompt') selectBatchQpStepType(i);
-              else swapStepType(i, option.type);
+              if (option.type === 'BatchQuickPrompt') void selectBatchQpStepType(i);
+              else void swapStepType(i, option.type);
               setExpandedStepTypePicker(null);
             };
 
@@ -2359,11 +2526,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                   <span className="wf-step-number">
                     {i + 1}
                   </span>
+                  {/* KT-2325 — a default name shows the step's label; the stored name, which references use, changes only when typed. */}
                   <input
                     className="wf-input flex-1"
-                    value={step.name}
+                    value={isDefaultStepName(step.name) ? '' : step.name}
                     onChange={e => updateStep(i, { name: e.target.value })}
-                    placeholder={t('wiz.stepName')}
+                    placeholder={stepDisplayName(step, i)}
                     aria-label={t('wiz.stepName')}
                   />
                   {step.id && (
@@ -2490,6 +2658,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       nextStepName={steps[i + 1]?.name}
                       choices={agentChoices}
                       modelTiers={agentAccess?.model_tiers}
+                      needsFullAccess={agent => requiresFullAccessToRun(agentAccess, agent)}
                       names={shadowLoadNames}
                       mainPicker={hasShadowBlock(step) ? renderAgentTierPicker(step, patch => updateStep(i, patch)) : undefined}
                       onEdit={edit => applyShadowEdit(i, edit)}
@@ -2503,17 +2672,42 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     {hasShadowBlock(step) && renderStepFallback(step, i)}
                   </div>
                 )}
-                {stepRunsAgent(step) && (isAgentRestricted(agentAccess, step.agent, workflowAccess) || requiresFullAccessToRun(agentAccess, step.agent)) && (
+                {stepRunsAgent(step) && (isAgentRestricted(agentAccess, step.agent, workflowAccess, inContainer) || requiresFullAccessToRun(agentAccess, step.agent)) && (
                   <div className="wf-restricted-warning">
                     <AlertTriangle size={12} />
                     <span>{requiresFullAccessToRun(agentAccess, step.agent)
                       ? fullAccessRequiredText(t, AGENT_LABELS[step.agent] ?? step.agent)
-                      : t('config.restrictedStep')}</span>
-                    <AppLink className="kr-inline-link" style={{ marginLeft: 4 }} to={PAGE_PATHS.settings}
-                      onNavigate={onNavigateSettings ? () => onNavigateSettings() : undefined}
-                    >{t('config.restrictedAgentLink')}</AppLink>
+                      : isNativeAgent(step.agent)
+                        ? t('access.restricted.nativeRefused', AGENT_LABELS[step.agent] ?? step.agent)
+                        : t('config.restrictedStep')}</span>
+                    {requiresFullAccessToRun(agentAccess, step.agent) ? (
+                      <AppLink className="kr-inline-link" style={{ marginLeft: 4 }} to={PAGE_PATHS.settings}
+                        onNavigate={onNavigateSettings ? () => onNavigateSettings() : undefined}
+                      >{agentsSettingsLinkLabel(t)}</AppLink>
+                    ) : editWorkflow?.id ? (
+                      // KT-2451 — a saved workflow's access is set in its summary.
+                      !focusedStepOnly && (
+                        <button type="button" className="kr-inline-link" style={{ marginLeft: 4 }}
+                          onClick={() => setWizardStep(WIZARD_STEPS.length - 1)}
+                        >{t('config.restrictedAgentLink')}</button>
+                      )
+                    ) : (
+                      // A draft follows the default access until it is saved.
+                      <AppLink className="kr-inline-link" style={{ marginLeft: 4 }} to={settingsSectionPath(TRUST_SETTINGS_SECTION)}
+                        onNavigate={onNavigateSettingsAnchor
+                          ? () => onNavigateSettingsAnchor(TRUST_SETTINGS_SECTION)
+                          : onNavigateSettings ? () => onNavigateSettings() : undefined}
+                      >{t('access.restricted.link')}</AppLink>
+                    )}
                   </div>
                 )}
+                {stepRunsAgent(step) && codexUnconfinedInContainer(inContainer, agentAccess, step.agent, workflowAccess) && (
+                  <div className="wf-restricted-warning" data-testid={`wf-wiz-codex-container-${i}`}>
+                    <AlertTriangle size={12} />
+                    <span>{t('access.restricted.codexContainerWorkflow')}</span>
+                  </div>
+                )}
+                {renderAgentBlocks(i)}
                 {/* ── BatchQuickPrompt form ── */}
                 {step.step_type?.type === 'BatchQuickPrompt' ? (() => {
                   const selectedQp = availableQuickPrompts.find(qp => qp.id === step.batch_quick_prompt_id);
@@ -4574,8 +4768,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           </div>
                         )}
                         <label className="wf-label">{t('wiz.agentSettings')}</label>
-                        <div className="flex-row gap-3">
-                          <div className="flex-1">
+                        <div className="flex-row gap-3 wf-agent-settings-fields">
+                          <div className="wf-agent-settings-pickers">
                             <ModelCatalogPicker
                               agent={step.agent}
                               connectionId={step.agent_settings?.connection_id}
@@ -4615,7 +4809,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         agreement, instead of a successive re-run loop. */}
                     {(!step.step_type || step.step_type.type === 'Agent') && (
                       <div className="mb-5">
-                        <label className="wf-label flex-row gap-2" style={{ alignItems: 'center' }}>
+                        <label className="wf-checkbox-label">
                           <input
                             type="checkbox"
                             checked={!!step.multi_agent_review}
@@ -4630,7 +4824,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                                 : null,
                             })}
                           />
-                          {t('wiz.multiReview.toggle')}
+                          <span>{t('wiz.multiReview.toggle')}</span>
                         </label>
                         {multiAgentReview && (
                           <div className="wf-subpanel mt-2" style={{ borderLeft: '2px solid var(--kr-accent-border)', paddingLeft: 'var(--kr-sp-3)' }}>
@@ -4794,8 +4988,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       </div>
                     )}
 
-                    {/* Stall timeout */}
-                    <div className="flex-row gap-6 mb-5">
+                    {/* KT-2325 — the numbers wrap on one row; the flags and the shadows take the full width below. */}
+                    <div className="wf-step-advanced-numbers mb-5">
                       <div>
                         <label className="wf-label">{t('wiz.stallTimeout')}</label>
                         <input
@@ -4826,6 +5020,42 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         />
                       </div>
 
+                      {/* Retry */}
+                      <div>
+                        <label className="wf-label">{t('wiz.retry')}</label>
+                        <div className="flex-row gap-3">
+                          <input
+                            type="number" min={0} max={10}
+                            className="wf-input"
+                            style={{ width: 60 }}
+                            value={step.retry?.max_retries ?? ''}
+                            onChange={e => {
+                              const val = e.target.value ? parseInt(e.target.value) : 0;
+                              updateStep(i, {
+                                retry: val > 0 ? { max_retries: val, backoff: step.retry?.backoff ?? 'exponential' } : null,
+                              });
+                            }}
+                            placeholder="0"
+                            aria-label={t('wiz.retry')}
+                          />
+                          <select
+                            className="wf-select"
+                            value={step.retry?.backoff ?? 'exponential'}
+                            onChange={e => {
+                              if (step.retry) {
+                                updateStep(i, { retry: { ...step.retry, backoff: e.target.value } });
+                              }
+                            }}
+                            disabled={!step.retry}
+                            aria-label={t('wiz.retry')}
+                          >
+                            <option value="exponential">{t('wiz.backoff.exponential')}</option>
+                            <option value="fixed">{t('wiz.backoff.fixed')}</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="wf-step-advanced-flags mb-5">
                       <div>
                         <label className="wf-label">
                           <input
@@ -4853,9 +5083,11 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           })}
                         />
                       )}
+                    </div>
 
-                      {/* KT-1459 — what this step re-runs beside its main execution; KT-1710 — once it has some. */}
-                      {(!step.step_type || step.step_type.type === 'Agent') && (step.shadows ?? []).length > 0 && (
+                    {/* KT-1459 — what this step re-runs beside its main execution; KT-1710 — once it has some. */}
+                    {(!step.step_type || step.step_type.type === 'Agent') && (step.shadows ?? []).length > 0 && (
+                      <div className="mb-5">
                         <StepShadowsEditor
                           testId={`wf-step-shadows-${i}`}
                           step={step}
@@ -4865,49 +5097,14 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           quickPrompts={availableQuickPrompts}
                           agentChoices={agentChoices}
                           modelTiers={agentAccess?.model_tiers}
+                          needsFullAccess={agent => requiresFullAccessToRun(agentAccess, agent)}
                           t={t}
                           defaultExpanded={false}
                           focusOnOpen={shadowFocusStep === i}
                           onFocused={() => setShadowFocusStep(null)}
                         />
-                      )}
-
-                      {/* Retry */}
-                      <div className="flex-1">
-                        <label className="wf-label">{t('wiz.retry')}</label>
-                        <div className="flex-row gap-3">
-                          <input
-                            type="number" min={0} max={10}
-                            className="wf-input"
-                            style={{ width: 60 }}
-                            value={step.retry?.max_retries ?? ''}
-                            onChange={e => {
-                              const val = e.target.value ? parseInt(e.target.value) : 0;
-                              updateStep(i, {
-                                retry: val > 0 ? { max_retries: val, backoff: step.retry?.backoff ?? 'exponential' } : null,
-                              });
-                            }}
-                            placeholder="0"
-                            aria-label={t('wiz.retry')}
-                          />
-                          <select
-                            className="wf-select"
-                            style={{ width: 120 }}
-                            value={step.retry?.backoff ?? 'exponential'}
-                            onChange={e => {
-                              if (step.retry) {
-                                updateStep(i, { retry: { ...step.retry, backoff: e.target.value } });
-                              }
-                            }}
-                            disabled={!step.retry}
-                            aria-label={t('wiz.retry')}
-                          >
-                            <option value="exponential">{t('wiz.backoff.exponential')}</option>
-                            <option value="fixed">{t('wiz.backoff.fixed')}</option>
-                          </select>
-                        </div>
                       </div>
-                    </div>
+                    )}
 
                     {/* on_result conditions — 0.6.0 UX pass : layout 2 lignes
                         pour ne plus déborder. Avant : tout sur 1 ligne flex
@@ -5233,8 +5430,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 <label className="wf-label">{t('wiz.maxFiles')}</label>
                 <input
                   type="number" min={0}
-                  className="wf-input"
-                  style={{ width: 90 }}
+                  className="wf-input wf-limit-input"
                   value={safety.max_files ?? ''}
                   onChange={e => setSafety({ ...safety, max_files: e.target.value ? parseInt(e.target.value) : null })}
                   placeholder={t('wiz.securityUnlimited')}
@@ -5245,8 +5441,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 <label className="wf-label">{t('wiz.maxLines')}</label>
                 <input
                   type="number" min={0}
-                  className="wf-input"
-                  style={{ width: 90 }}
+                  className="wf-input wf-limit-input"
                   value={safety.max_lines ?? ''}
                   onChange={e => setSafety({ ...safety, max_lines: e.target.value ? parseInt(e.target.value) : null })}
                   placeholder={t('wiz.securityUnlimited')}
@@ -5496,6 +5691,24 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
       {/* Step: Summary (last step in both modes) */}
       {wizardStep === lastStep && (
         <div>
+          {agentBlocks.length > 0 && (
+            <div className="wf-restricted-warning" data-testid="wf-wiz-summary-agents-unavailable">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <div>
+                <p>{tp('agentLaunch.wizardSummary', new Set(agentBlocks.map(block => block.index)).size)} {manageAgentsLink}</p>
+                <ul className="wf-agent-unavailable-list">
+                  {agentBlocks.map(block => {
+                    const stepName = stepDisplayName(steps[block.index], block.index);
+                    return (
+                      <li key={`${block.index}-${block.reviewer}`}>
+                        {t('agentLaunch.stepLine', block.reviewer ? t('agentLaunch.reviewerOf', stepName) : stepName, agentBlockReason(block))}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </div>
+          )}
           <div className="wf-summary-row"><span className="wf-summary-label">{t('wiz.summary.name')}</span> {name}</div>
           <div className="wf-summary-row"><span className="wf-summary-label">{t('wiz.summary.project')}</span> {projects.find(p => p.id === projectId)?.name ?? t('wiz.summary.noProject')}</div>
           <div className="wf-summary-row">
@@ -5527,21 +5740,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           <div className="wf-summary-row"><span className="wf-summary-label">{t('wiz.summary.steps')}</span> {steps.length}</div>
           {steps.map((s, i) => {
             const typeKind = s.step_type?.type ?? 'Agent';
-            const typeLabel = typeKind === 'ApiCall' ? 'API'
-              : typeKind === 'BatchQuickPrompt' ? 'BATCH'
-              : typeKind === 'Notify' ? 'NOTIFY'
-              : typeKind === 'Gate' ? 'GATE'
-              : typeKind === 'Exec' ? 'EXEC'
-              : typeKind === 'BatchApiCall' ? 'BATCH API'
-              : typeKind === 'CollectApiData' ? 'COLLECT'
-              : typeKind === 'TransformData' ? 'TRANSFORM'
-              : typeKind === 'JsonData' ? 'JSON'
-              : typeKind === 'PublishPageData' ? 'PAGE'
-              : typeKind === 'TaskBoard' ? 'BOARD'
-              : typeKind === 'SubWorkflow' ? 'SOUS-WF'
-              : typeKind === 'TriggerWorkflow' ? 'TRIGGER'
-              : typeKind === 'DelegateSubtasks' ? 'DELEGATE'
-              : 'AGENT';
+            const typeLabel = stepTypeLabel(typeKind, t);
             const typeData = typeKind === 'ApiCall' ? 'api'
               : typeKind === 'BatchQuickPrompt' ? 'batch-qp'
               : typeKind === 'Notify' ? 'notify'
@@ -5619,7 +5818,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             return (
             <div key={i} className="wf-summary-row" style={{ paddingLeft: 20 }}>
               {i + 1}. <span className="wf-summary-step-type" data-type={typeData}>{typeLabel}</span>
-              <span className="font-semibold" style={{ color: nameColor }}>{s.name}</span>
+              <span className="font-semibold" style={{ color: nameColor }}>{stepDisplayName(s, i)}</span>
               {isBatch
                 ? <span className="text-dim text-xs"> ({qpName ?? t('wiz.batchQPPickerEmpty')})</span>
                 : isApi
@@ -5686,16 +5885,16 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         const errors: string[] = [];
         if (!name) errors.push(t('wiz.errorNoName'));
         steps.forEach((s, i) => {
-          const label = s.name || `step-${i + 1}`;
+          const label = stepDisplayName(s, i);
           if (s.step_type?.type === 'BatchQuickPrompt') {
             // Batch steps have no prompt_template of their own — the prompt
             // comes from the referenced Quick Prompt. We validate the batch
             // fields instead.
             if (!s.batch_quick_prompt_id) {
-              errors.push(t('wiz.errorBatchNoQP').replace('{0}', label));
+              errors.push(t('wiz.errorBatchNoQP', label));
             }
             if (!s.batch_items_from || !s.batch_items_from.trim()) {
-              errors.push(t('wiz.errorBatchNoItemsFrom').replace('{0}', label));
+              errors.push(t('wiz.errorBatchNoItemsFrom', label));
             }
           } else if (s.step_type?.type === 'ApiCall') {
             // ApiCall steps have no prompt — they hit an API directly via
@@ -5708,28 +5907,28 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             const hasQaRef = !!s.quick_api_id;
             if (!hasQaRef) {
               if (!s.api_plugin_slug || !s.api_config_id) {
-                errors.push(t('wiz.errorApiNoPlugin').replace('{0}', label));
+                errors.push(t('wiz.errorApiNoPlugin', label));
               }
               if (!s.api_endpoint_path || !s.api_endpoint_path.trim()) {
-                errors.push(t('wiz.errorApiNoEndpoint').replace('{0}', label));
+                errors.push(t('wiz.errorApiNoEndpoint', label));
               }
             }
           } else if (s.step_type?.type === 'Notify') {
             // Notify steps drive a webhook URL — no prompt either.
             if (!s.notify_config?.url) {
-              errors.push(t('wiz.errorNotifyNoUrl').replace('{0}', label));
+              errors.push(t('wiz.errorNotifyNoUrl', label));
             }
           } else if (s.step_type?.type === 'Gate') {
             // Gate steps pause for a human review — they need a message
             // to show the approver, but no LLM prompt.
             if (!s.gate_message || !s.gate_message.trim()) {
-              errors.push(t('wiz.errorGateNoMessage').replace('{0}', label));
+              errors.push(t('wiz.errorGateNoMessage', label));
             }
           } else if (s.step_type?.type === 'Exec') {
             // Exec steps run a shell command from the allowlist — they
             // need a `exec_command`, no LLM prompt.
             if (!s.exec_command || !s.exec_command.trim()) {
-              errors.push(t('wiz.errorExecNoCommand').replace('{0}', label));
+              errors.push(t('wiz.errorExecNoCommand', label));
             }
           } else if (s.step_type?.type === 'BatchApiCall') {
             // BatchApiCall fans out an API call over a list — same API
@@ -5738,14 +5937,14 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             const hasQaRef = !!s.quick_api_id;
             if (!hasQaRef) {
               if (!s.api_plugin_slug || !s.api_config_id) {
-                errors.push(t('wiz.errorApiNoPlugin').replace('{0}', label));
+                errors.push(t('wiz.errorApiNoPlugin', label));
               }
               if (!s.api_endpoint_path || !s.api_endpoint_path.trim()) {
-                errors.push(t('wiz.errorApiNoEndpoint').replace('{0}', label));
+                errors.push(t('wiz.errorApiNoEndpoint', label));
               }
             }
             if (!s.batch_items_from || !s.batch_items_from.trim()) {
-              errors.push(t('wiz.errorBatchNoItemsFrom').replace('{0}', label));
+              errors.push(t('wiz.errorBatchNoItemsFrom', label));
             }
           } else if (s.step_type?.type === 'JsonData') {
             // JsonData steps émettent un payload littéral. Valider qu'il
@@ -5753,7 +5952,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             // try/catch, mais double-check au save (un user pourrait
             // bypasser via copy-paste rapide).
             if (s.json_data_payload === null || s.json_data_payload === undefined) {
-              errors.push(t('wiz.errorJsonDataNoPayload').replace('{0}', label));
+              errors.push(t('wiz.errorJsonDataNoPayload', label));
             }
           } else if (s.step_type?.type === 'CollectApiData') {
             const sources = s.collect_api_data?.sources ?? [];
@@ -5769,7 +5968,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     : !source.quick_api_id
               ))
             ) {
-              errors.push(t('wiz.errorCollectApiConfig').replace('{0}', label));
+              errors.push(t('wiz.errorCollectApiConfig', label));
             }
           } else if (s.step_type?.type === 'TransformData') {
             if (
@@ -5777,34 +5976,34 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
               || !s.transform_data.fields.length
               || s.transform_data.fields.some(field => !field.target.trim() || !field.source.trim())
             ) {
-              errors.push(t('wiz.errorTransformDataConfig').replace('{0}', label));
+              errors.push(t('wiz.errorTransformDataConfig', label));
             }
           } else if (s.step_type?.type === 'PublishPageData') {
             if (!s.page_publish?.page_id?.trim() || !s.page_publish.writes.length) {
-              errors.push(t('wiz.errorPublishPageConfig').replace('{0}', label));
+              errors.push(t('wiz.errorPublishPageConfig', label));
             }
           } else if (s.step_type?.type === 'SubWorkflow' || s.step_type?.type === 'TriggerWorkflow') {
             // SubWorkflow steps run a child workflow — no prompt. They need a
             // `sub_workflow_id` (a saved-workflow id, or an `@bundle:<id>`
             // sentinel resolved at save when shipped as a decomposed preset).
             if (!s.sub_workflow_id || !s.sub_workflow_id.trim()) {
-              errors.push(t('wiz.errorSubWorkflowNoTarget').replace('{0}', label));
+              errors.push(t('wiz.errorSubWorkflowNoTarget', label));
             }
           } else if (s.step_type?.type === 'DelegateSubtasks') {
             if (isDelegateSubtasksIncomplete(s)) {
-              errors.push(t('wiz.errorDelegateSubtasksConfig').replace('{0}', label));
+              errors.push(t('wiz.errorDelegateSubtasksConfig', label));
             }
           } else if (s.step_type?.type === 'TaskBoard') {
             if (taskBoardTagProblem(s.task_board?.tag) !== null) {
-              errors.push(t('wiz.errorTaskBoardTag').replace('{0}', label));
+              errors.push(t('wiz.errorTaskBoardTag', label));
             }
-          } else if (!s.prompt_template && !s.quick_prompt_id) {
+          } else if (agentPromptMissing(s)) {
             // Agent step needs SOIT un prompt_template, SOIT une référence
             // vers un QuickPrompt. Le runner hydrate le second au run-time.
-            errors.push(t('wiz.errorNoPrompt').replace('{0}', label));
+            errors.push(t('wiz.errorNoPrompt', label));
           }
           (s.on_result ?? []).forEach((r, j) => {
-            if (!r.contains) errors.push(t('wiz.errorNoCondition').replace('{0}', label).replace('{1}', String(j + 1)));
+            if (!r.contains) errors.push(t('wiz.errorNoCondition', label, j + 1));
           });
         });
         return errors.length > 0 ? (
@@ -5821,13 +6020,17 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
 
       {/* Navigation */}
       <div className="wf-wizard-nav flex-between">
+        {/* KT-2325 — on a narrow phone only the main action keeps its words; the
+            others show their icon and keep their name for assistive technology. */}
         <div className="wf-wizard-nav-left">
-          <button className="wf-cancel-btn" onClick={onCancel}>
-            {t('common.cancel')}
+          <button className="wf-cancel-btn" onClick={onCancel} aria-label={t('common.cancel')}>
+            <X size={14} className="wf-wizard-nav-icon" aria-hidden />
+            <span className="wf-wizard-nav-label">{t('common.cancel')}</span>
           </button>
           {!focusedStepOnly && wizardStep > 0 && (
-            <button className="wf-cancel-btn" onClick={() => setWizardStep(wizardStep - 1)}>
-              {t('wiz.previous')}
+            <button className="wf-cancel-btn" onClick={() => setWizardStep(wizardStep - 1)} aria-label={t('wiz.previous')}>
+              <ChevronLeft size={14} className="wf-wizard-nav-icon" aria-hidden />
+              <span className="wf-wizard-nav-label">{t('wiz.previous')}</span>
             </button>
           )}
         </div>
@@ -5848,15 +6051,16 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         {!focusedStepOnly && wizardStep < lastStep && (
           <button
             className="wf-next-btn"
-            onClick={() => setWizardStep(wizardStep + 1)}
+            onClick={goNext}
             disabled={wizardStep === 0 && !name}
             // Tooltip on hover when disabled — without it, the user
             // clicks Next, nothing happens, and there's zero hint that
             // the workflow name is the missing piece. Native HTML title
             // is the cheapest "why is this disabled?" affordance.
             title={wizardStep === 0 && !name ? t('wiz.nameRequired') : undefined}
+            aria-label={t('wiz.next')}
           >
-            {t('wiz.next')} <ChevronRight size={12} />
+            <span className="wf-wizard-nav-label">{t('wiz.next')}</span> <ChevronRight size={12} aria-hidden />
           </button>
         )}
         {(isEdit || wizardStep === lastStep) && (

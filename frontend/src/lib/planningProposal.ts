@@ -12,14 +12,19 @@ export type PlanningProposal =
       priority?: PlanningTaskPriority;
       placement?: PlanningPlacement;
       is_primary?: boolean;
+      /** The task the new one goes under (id or `KT-N`). */
+      parent_id?: string;
     }
   | {
       action: 'create_many';
+      /** The parent of every task that names none of its own. */
+      parent_id?: string;
       tasks: Array<{
         title: string;
         description?: string;
         priority?: PlanningTaskPriority;
         placement?: PlanningPlacement;
+        parent_id?: string;
       }>;
     }
   | {
@@ -57,12 +62,21 @@ function parseCreateTask(value: unknown) {
     : PLACEMENTS.find(item => item === candidate.placement);
   if (candidate.priority !== undefined && !priority) return null;
   if (candidate.placement !== undefined && !placement) return null;
+  const parent = parentId(candidate.parent_id);
+  if (parent === null) return null;
   return {
     title: candidate.title,
     ...(description === undefined ? {} : { description }),
     ...(priority ? { priority } : {}),
     ...(placement ? { placement } : {}),
+    ...(parent === undefined ? {} : { parent_id: parent }),
   };
+}
+
+/** A parent reference, when given, is a non-empty string (KT-2302); `null` gives none. */
+function parentId(value: unknown): string | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  return typeof value === 'string' && value.trim() ? value : null;
 }
 
 export function parsePlanningProposal(value: unknown): PlanningProposal | null {
@@ -82,7 +96,13 @@ export function parsePlanningProposal(value: unknown): PlanningProposal | null {
   if (candidate.action === 'create_many' && Array.isArray(candidate.tasks) && candidate.tasks.length > 0) {
     const tasks = candidate.tasks.map(parseCreateTask);
     if (tasks.some(task => task === null)) return null;
-    return { action: 'create_many', tasks: tasks.filter(task => task !== null) };
+    const parent = parentId(candidate.parent_id);
+    if (parent === null) return null;
+    return {
+      action: 'create_many',
+      ...(parent === undefined ? {} : { parent_id: parent }),
+      tasks: tasks.filter(task => task !== null),
+    };
   }
   if (typeof candidate.task_id !== 'string' || !candidate.task_id.trim()) return null;
   if (candidate.action === 'complete') {
