@@ -37,25 +37,40 @@ pub struct DefaultContentRecord {
     pub page_id: Option<String>,
     pub workflow_ids: Vec<String>,
     pub updated_at: String,
+    /// KT-2344 — the page revision Kronn last wrote; `None` = revision 1.
+    pub page_revision_id: Option<String>,
 }
 
 pub fn get(conn: &Connection, key: &str) -> Result<Option<DefaultContentRecord>> {
-    let row: Option<(String, Option<String>, String, String)> = conn
+    type Row = (String, Option<String>, String, String, Option<String>);
+    let row: Option<Row> = conn
         .query_row(
-            "SELECT status, page_id, workflow_ids, updated_at FROM default_contents WHERE key = ?1",
+            "SELECT status, page_id, workflow_ids, updated_at, page_revision_id
+               FROM default_contents WHERE key = ?1",
             [key],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?;
-    row.map(|(status, page_id, workflow_ids, updated_at)| {
-        Ok(DefaultContentRecord {
-            key: key.to_string(),
-            status: DefaultContentStatus::from_db_str(&status)?,
-            page_id,
-            workflow_ids: serde_json::from_str(&workflow_ids).unwrap_or_default(),
-            updated_at,
-        })
-    })
+    row.map(
+        |(status, page_id, workflow_ids, updated_at, page_revision_id)| {
+            Ok(DefaultContentRecord {
+                key: key.to_string(),
+                status: DefaultContentStatus::from_db_str(&status)?,
+                page_id,
+                workflow_ids: serde_json::from_str(&workflow_ids).unwrap_or_default(),
+                updated_at,
+                page_revision_id,
+            })
+        },
+    )
     .transpose()
 }
 
@@ -70,7 +85,8 @@ pub fn put(
         "INSERT INTO default_contents (key, status, page_id, workflow_ids, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(key) DO UPDATE SET status = excluded.status, page_id = excluded.page_id,
-             workflow_ids = excluded.workflow_ids, updated_at = excluded.updated_at",
+             workflow_ids = excluded.workflow_ids, updated_at = excluded.updated_at,
+             page_revision_id = NULL",
         params![
             key,
             status.as_db_str(),
@@ -78,6 +94,15 @@ pub fn put(
             serde_json::to_string(workflow_ids)?,
             Utc::now().to_rfc3339()
         ],
+    )?;
+    Ok(())
+}
+
+/// KT-2344 — record the page revision Kronn just wrote.
+pub fn set_page_revision(conn: &Connection, key: &str, revision_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE default_contents SET page_revision_id = ?2, updated_at = ?3 WHERE key = ?1",
+        params![key, revision_id, Utc::now().to_rfc3339()],
     )?;
     Ok(())
 }

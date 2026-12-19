@@ -43,19 +43,33 @@ pub use crate::api::strong_confirm::CONFIRM_HEADER;
 /// bridge gate (a live bridge token), never by what the request says; the UI
 /// channel is a browser request (it carries an `Origin`), a label for the
 /// journal and not a privilege.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Confirm {
     channel: Channel,
     header: Option<String>,
+    /// `strong_confirm::may_present_proof` of the request: a stranger's code is
+    /// never checked, so it never counts toward the lockout (KT-2332).
+    trusted: bool,
 }
 
-crate::debug_without_secrets!(Confirm { channel; masked: header });
+crate::debug_without_secrets!(Confirm { channel, trusted; masked: header });
+
+/// An in-process call (a test): the owner, on the HTTP channel.
+#[cfg(any(test, feature = "test-support"))]
+impl Default for Confirm {
+    fn default() -> Self {
+        Self::on(Channel::default())
+    }
+}
 
 impl Confirm {
+    /// An in-process call (a test) on `channel`, from the owner.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn on(channel: Channel) -> Self {
         Self {
             channel,
             header: None,
+            trusted: true,
         }
     }
 
@@ -113,7 +127,11 @@ impl<S: Send + Sync> FromRequestParts<S> for Confirm {
             .map(str::trim)
             .filter(|code| !code.is_empty())
             .map(str::to_owned);
-        Ok(Self { channel, header })
+        Ok(Self {
+            channel,
+            header,
+            trusted: crate::api::strong_confirm::may_present_proof(&parts.extensions),
+        })
     }
 }
 
@@ -273,6 +291,21 @@ fn proof_refusal<T: Serialize>(error: ProofError) -> Reply<T> {
     refused(status, code, &error.to_string())
 }
 
+/// KT-2332 — a caller neither local, nor with the operator token, nor a bridge
+/// token never has a code checked (even an empty one would count toward the
+/// lockout the owner then meets), nor raises anything.
+#[allow(clippy::result_large_err)]
+fn refuse_a_strangers_code<T: Serialize>(confirm: &Confirm) -> Result<(), Reply<T>> {
+    if confirm.trusted {
+        return Ok(());
+    }
+    Err(refused(
+        StatusCode::UNAUTHORIZED,
+        ApiErrorCode::LocalOrTokenRequired,
+        crate::api::strong_confirm::STRANGERS_CODE,
+    ))
+}
+
 /// Check a proof of the strong confirmation, off the async worker (it reads and
 /// writes the record). The code comes from the body field or the
 /// `X-Kronn-Confirm` header, whatever the channel; it is spent on this route and
@@ -285,6 +318,7 @@ async fn require_proof<T: Serialize>(
     route: &str,
     object: &str,
 ) -> Result<(), Reply<T>> {
+    refuse_a_strangers_code(confirm)?;
     let (key, dir) = proof_store::<T>(state).await?;
     let code = confirm.code(body_proof).unwrap_or_default();
     let binding = Binding {
@@ -344,6 +378,8 @@ async fn require_raise_proof<T: Serialize>(
     route: &str,
     object: &str,
 ) -> Result<(), Reply<T>> {
+    // Not even the confirmation alone raises for a stranger.
+    refuse_a_strangers_code(confirm)?;
     if code_required(confirm).await {
         return require_proof(state, confirm, body_proof, route, object).await;
     }
@@ -729,6 +765,7 @@ async fn put_scope(
             // Measured with the write, so a change in between is seen.
             let in_force = trust::effective(conn, &origin)?.level;
             let running = running_of_agents(conn, &measured)?;
+            let parents = full_orchestration_rooms(conn)?;
             let withdrawn = write_measured(
                 conn,
                 &reach,
@@ -737,15 +774,16 @@ async fn put_scope(
                 |conn| trust::set_level_as(conn, scope, id.as_deref(), level, &by, gated_as(gated)),
             )?;
             let now = trust::effective(conn, &origin)?.level;
-            Ok(withdrawn.map(|withdrawn| (withdrawn, in_force, now, running)))
+            let parents = rooms_losing_full(conn, parents)?;
+            Ok(withdrawn.map(|withdrawn| (withdrawn, in_force, now, running, parents)))
         })
         .await;
-    let (withdrawn, in_force, now, running) = match written {
+    let (withdrawn, in_force, now, running, parents) = match written {
         Ok(Some(written)) => written,
         Ok(None) => return changed_meanwhile(),
         Err(error) => return internal(error),
     };
-    stop_turns_losing_code(&state, &withdrawn).await;
+    stop_turns_losing_code(&state, &withdrawn, parents).await;
     if now < in_force {
         stop_turns_confined_by_lowering(&state, scope, scope_id.as_deref(), now).await;
     }
@@ -753,12 +791,59 @@ async fn put_scope(
     get_scope(state, scope, scope_id).await
 }
 
-/// KT-1491 — a lowered level takes back the `code` grants it gave; a turn that
-/// is running in such a room still has the checkout open for writing, so it is
-/// stopped and the next one launches without it.
-async fn stop_turns_losing_code(state: &AppState, withdrawn: &[trust::Withdrawn]) {
+/// Full access may have opened a second project without a grant to withdraw.
+/// Include campaigns between workers and parents whose own turn already ended.
+/// Snapshot under the same connection as the trust write so that delegated
+/// rooms and workflow caps also follow their own effective level.
+fn full_orchestration_rooms(conn: &rusqlite::Connection) -> anyhow::Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT parent_discussion_id FROM task_executions
+         WHERE parent_discussion_id IS NOT NULL AND status NOT IN ('Done', 'Failed', 'Cancelled')
+         UNION
+         SELECT discussion_id FROM orchestration_runs
+         WHERE kind = 'campaign' AND project_id IS NOT NULL AND discussion_id IS NOT NULL
+           AND control_state NOT IN ('completed', 'cancelled', 'failed')",
+    )?;
+    let mut rooms = Vec::new();
+    for row in statement.query_map([], |row| row.get::<_, String>(0))? {
+        let room = row?;
+        if trust::effective(conn, &TrustOrigin::room(&room))?.level == TrustLevel::Full {
+            rooms.push(room);
+        }
+    }
+    Ok(rooms)
+}
+
+/// Compare under the write lock. Unrelated rooms and rooms that kept their
+/// own Full setting must not enter the cancellation path.
+fn rooms_losing_full(
+    conn: &rusqlite::Connection,
+    parents: Vec<String>,
+) -> anyhow::Result<Vec<String>> {
+    let mut lost = Vec::new();
+    for room in parents {
+        if trust::effective(conn, &TrustOrigin::room(&room))?.level != TrustLevel::Full {
+            lost.push(room);
+        }
+    }
+    Ok(lost)
+}
+
+/// KT-1491 — a withdrawn code grant also closes a running parent turn.
+/// Recheck each worker and campaign against the current project rights, so
+/// a saved code grant or a room with its own Full setting keeps its work.
+async fn stop_turns_losing_code(
+    state: &AppState,
+    withdrawn: &[trust::Withdrawn],
+    mut parents: Vec<String>,
+) {
     for room in trust::rooms_losing_code(withdrawn) {
         crate::api::discussions::stop_running_turn(state, &room).await;
+        parents.push(room);
+    }
+    parents.sort();
+    parents.dedup();
+    for room in parents {
         crate::api::orchestration::stop_workers_the_room_lost(state, &room).await;
     }
 }
@@ -1083,6 +1168,7 @@ async fn delete_scope(
         .with_conn(move |conn| {
             let in_force = trust::effective(conn, &origin)?.level;
             let running = running_of_agents(conn, &measured)?;
+            let parents = full_orchestration_rooms(conn)?;
             let withdrawn = write_measured(
                 conn,
                 &reach,
@@ -1100,15 +1186,16 @@ async fn delete_scope(
                 },
             )?;
             let now = trust::effective(conn, &origin)?.level;
-            Ok(withdrawn.map(|withdrawn| (withdrawn, in_force, now, running)))
+            let parents = rooms_losing_full(conn, parents)?;
+            Ok(withdrawn.map(|withdrawn| (withdrawn, in_force, now, running, parents)))
         })
         .await;
-    let (withdrawn, in_force, now, running) = match written {
+    let (withdrawn, in_force, now, running, parents) = match written {
         Ok(Some(written)) => written,
         Ok(None) => return changed_meanwhile(),
         Err(error) => return internal(error),
     };
-    stop_turns_losing_code(&state, &withdrawn).await;
+    stop_turns_losing_code(&state, &withdrawn, parents).await;
     if now < in_force {
         stop_turns_confined_by_lowering(&state, scope, scope_id.as_deref(), now).await;
     }
@@ -2072,25 +2159,33 @@ async fn require_admin_secret<T: Serialize>(
     presented: Option<String>,
     route: &str,
 ) -> Result<(), Reply<T>> {
-    let presented = presented.map(|secret| secret.trim().to_owned());
-    let authenticated = match presented.filter(|secret| !secret.is_empty()) {
-        Some(secret) => state
-            .db
-            .with_conn(move |conn| {
-                crate::db::human_credentials::admin_secret_authenticates(
-                    conn,
-                    &crate::db::human_credentials::Secret::new(secret),
-                )
-            })
-            .await
-            .map_err(internal)?,
-        None => false,
+    // KT-2334: a missing secret and a wrong one are told apart, each with its
+    // own code; neither says anything about the secret itself.
+    let Some(secret) = presented
+        .map(|secret| secret.trim().to_owned())
+        .filter(|secret| !secret.is_empty())
+    else {
+        return Err(refused(
+            StatusCode::FORBIDDEN,
+            ApiErrorCode::AdminSecretMissing,
+            "the first enrolment needs the Kronn admin secret: paste the content of the human-admin-secret file from the Kronn data directory",
+        ));
     };
+    let authenticated = state
+        .db
+        .with_conn(move |conn| {
+            crate::db::human_credentials::admin_secret_authenticates(
+                conn,
+                &crate::db::human_credentials::Secret::new(secret),
+            )
+        })
+        .await
+        .map_err(internal)?;
     if !authenticated {
         return Err(refused(
             StatusCode::FORBIDDEN,
-            ApiErrorCode::Validation,
-            "the first enrolment needs the Kronn admin secret: paste the content of the human-admin-secret file from the Kronn data directory",
+            ApiErrorCode::AdminSecretWrong,
+            "this is not the current Kronn admin secret: paste the content of the human-admin-secret file from the Kronn data directory again",
         ));
     }
     let (route, channel) = (route.to_owned(), confirm.channel);
@@ -2182,6 +2277,10 @@ pub async fn confirm_proof(
     Json(request): Json<ConfirmTrustProofRequest>,
 ) -> Reply<TrustRecoveryCodes> {
     if let Some(refusal) = refuse_secret_to_agent(&confirm) {
+        return refusal;
+    }
+    // A wrong first code counts toward the same lockout as any other.
+    if let Err(refusal) = refuse_a_strangers_code(&confirm) {
         return refusal;
     }
     let (key, dir) = match proof_store::<TrustRecoveryCodes>(&state).await {
@@ -2407,7 +2506,7 @@ pub async fn lift_quick_exec_block(
         Ok(true) => (StatusCode::OK, Json(ApiResponse::ok(true))),
         Ok(false) => refused(
             StatusCode::NOT_FOUND,
-            ApiErrorCode::NotFound,
+            ApiErrorCode::QuickExecBlockAlreadyLifted,
             "No such block: it was lifted already",
         ),
         Err(error) => internal(error),

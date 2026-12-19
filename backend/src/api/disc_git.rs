@@ -1637,7 +1637,13 @@ pub async fn prepare_general_mcp(
             let wd = work_dir;
             let _ = db
                 .with_conn(move |conn| {
-                    let _ = crate::core::mcp_scanner::write_general_mcp_json(conn, &secret, &wd);
+                    if let Err(e) =
+                        crate::core::mcp_scanner::write_general_mcp_json(conn, &secret, &wd)
+                    {
+                        tracing::warn!(
+                            "Plugins of the discussion without a project not written: {e}"
+                        );
+                    }
                     Ok(())
                 })
                 .await;

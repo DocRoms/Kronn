@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "kronn"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1619,6 +1619,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ts-rs",
+ "unicode-normalization",
  "utoipa",
  "utoipa-swagger-ui",
  "uuid",
@@ -1632,7 +1633,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-artifacts"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "anyhow",
  "axum",
@@ -1659,7 +1660,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-audit"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "anyhow",
  "axum",
@@ -1677,6 +1678,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+ "tracing-subscriber",
  "ts-rs",
  "uuid",
  "walkdir",
@@ -1684,7 +1686,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-federation"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "anyhow",
  "axum",
@@ -1707,9 +1709,10 @@ dependencies = [
 
 [[package]]
 name = "kronn-l0"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
+ "aho-corasick",
  "anyhow",
  "argon2",
  "async-stream",
@@ -1762,6 +1765,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ts-rs",
+ "unicode-normalization",
  "utoipa",
  "utoipa-swagger-ui",
  "uuid",
@@ -1775,7 +1779,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l1"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1830,6 +1834,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ts-rs",
+ "unicode-normalization",
  "utoipa",
  "utoipa-swagger-ui",
  "uuid",
@@ -1843,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l2"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1903,6 +1908,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ts-rs",
+ "unicode-normalization",
  "utoipa",
  "utoipa-swagger-ui",
  "uuid",
@@ -1916,7 +1922,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l3"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1979,6 +1985,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ts-rs",
+ "unicode-normalization",
  "utoipa",
  "utoipa-swagger-ui",
  "uuid",
@@ -1992,35 +1999,43 @@ dependencies = [
 
 [[package]]
 name = "kronn-lanes"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "anyhow",
  "fs2",
+ "futures",
  "inventory",
  "kronn-l0",
  "kronn-l1",
  "libc",
+ "proc-macro2",
+ "reqwest",
  "serde",
  "serde_json",
  "serde_yaml",
+ "serial_test",
  "sha2 0.11.0",
+ "syn 2.0.119",
  "tempfile",
+ "tokio",
  "tokio-util",
  "toml",
  "tracing",
  "ts-rs",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
 name = "kronn-plugins"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
  "chrono",
  "directories",
+ "futures",
  "inventory",
  "kronn-audit",
  "kronn-federation",
@@ -2051,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-portability"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2070,18 +2085,21 @@ dependencies = [
 
 [[package]]
 name = "kronn-redact"
-version = "0.15.3"
+version = "0.15.4"
 dependencies = [
  "chrono",
  "kronn-l0",
+ "libc",
  "proptest",
  "regex-lite",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "toml",
  "tracing",
  "ts-rs",
+ "uuid",
 ]
 
 [[package]]

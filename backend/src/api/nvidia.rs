@@ -392,16 +392,16 @@ mod tests {
         // public default silently won. A provider must never see another's.
         let endpoints = HttpEndpoints {
             tools: Default::default(),
-            lite_llm: Some("http://proxy.internal:4000".into()),
-            nvidia: Some("https://nim.internal:8000".into()),
+            lite_llm: Some("http://proxy.example.test:4000".into()),
+            nvidia: Some("https://nim.example.test:8000".into()),
         };
         assert_eq!(
             endpoints.for_agent(&AgentType::Nvidia),
-            Some("https://nim.internal:8000")
+            Some("https://nim.example.test:8000")
         );
         assert_eq!(
             endpoints.for_agent(&AgentType::LiteLlm),
-            Some("http://proxy.internal:4000")
+            Some("http://proxy.example.test:4000")
         );
 
         // A non-wire agent gets NOTHING rather than LiteLLM's proxy. Before the
@@ -415,7 +415,7 @@ mod tests {
         // so the fallback is the provider's own default.
         let only_proxy = HttpEndpoints {
             tools: Default::default(),
-            lite_llm: Some("http://proxy.internal:4000".into()),
+            lite_llm: Some("http://proxy.example.test:4000".into()),
             nvidia: None,
         };
         assert_eq!(only_proxy.for_agent(&AgentType::Nvidia), None);

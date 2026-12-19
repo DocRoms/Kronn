@@ -201,11 +201,6 @@ fn parse_profile_markdown(id: &str, raw: &str, is_builtin: bool) -> Option<Agent
         return None;
     }
 
-    // Default persona_name to first 3 chars of name if not set
-    if persona_name.is_empty() {
-        persona_name = name.chars().take(3).collect();
-    }
-
     let token_estimate = ((body.len() + persona_name.len() + role.len() + 30) / 4) as u32;
 
     Some(AgentProfile {
@@ -374,7 +369,10 @@ fn render_profiles_prompt(profiles: &[AgentProfile]) -> String {
     for p in profiles {
         prompt.push_str(&format!(
             "FirstName: {}\nAvatar: {}\nRole: {}\n{}\n\n",
-            p.persona_name, p.avatar, p.role, p.persona_prompt
+            p.speaker_name(),
+            p.avatar,
+            p.role,
+            p.persona_prompt
         ));
     }
 
@@ -409,7 +407,7 @@ fn render_profiles_prompt_compact(profiles: &[AgentProfile]) -> String {
         prompt.push_str(&format!(
             "[{} {} | {} | {}]\n",
             p.avatar,
-            p.persona_name,
+            p.speaker_name(),
             p.role,
             // Extract first 2 sentences of persona_prompt for better context
             {
@@ -475,15 +473,18 @@ fn render_profile_markdown(data: &CustomProfileData) -> String {
         None => String::new(),
     };
 
-    let pn = if data.persona_name.is_empty() {
-        data.name.chars().take(3).collect::<String>()
-    } else {
-        data.persona_name.to_string()
-    };
-
+    // KT-2335 — an empty persona stays empty: the profile then speaks under its
+    // own name, never a three-letter cut of it.
     format!(
         "---\nname: {}\npersona_name: {}\nrole: {}\navatar: {}\ncolor: \"{}\"\ncategory: {}\nbuiltin: false\n{}---\n{}",
-        data.name, pn, data.role, data.avatar, data.color, cat_str, engine_line, data.persona_prompt
+        data.name,
+        data.persona_name.trim(),
+        data.role,
+        data.avatar,
+        data.color,
+        cat_str,
+        engine_line,
+        data.persona_prompt
     )
 }
 
@@ -638,6 +639,39 @@ mod tests {
             Some(value) => crate::core::child_env::set_var("KRONN_DATA_DIR", value),
             None => crate::core::child_env::remove_var("KRONN_DATA_DIR"),
         }
+    }
+
+    /// KT-2335 — a profile saved without a persona keeps none: no three-letter
+    /// cut of its name (« Profil recette » showed « Pro »), and the prompts
+    /// name it by its own name.
+    #[test]
+    #[serial]
+    fn an_empty_persona_stays_empty_and_the_profile_speaks_under_its_name() {
+        let dir = scratch_config_dir("profiles-empty-persona");
+        let previous = crate::core::child_env::var_os("KRONN_DATA_DIR");
+        crate::core::child_env::set_var("KRONN_DATA_DIR", &dir);
+
+        let id = save_custom_profile(&sample_profile_data(
+            "Profil recette",
+            "Check every release.",
+        ))
+        .unwrap();
+        let profile = get_profile(&id);
+        // The FirstName line belongs to the multi-profile prompt.
+        let ids = [id.clone(), "architect".to_string()];
+        let full = build_profiles_prompt(&ids);
+        let compact = build_profiles_prompt_compact(std::slice::from_ref(&id));
+
+        match previous {
+            Some(value) => crate::core::child_env::set_var("KRONN_DATA_DIR", value),
+            None => crate::core::child_env::remove_var("KRONN_DATA_DIR"),
+        }
+        let profile = profile.expect("the saved profile resolves");
+        assert_eq!(profile.persona_name, "");
+        assert_eq!(profile.speaker_name(), "Profil recette");
+        assert!(full.contains("FirstName: Profil recette\n"), "{full}");
+        assert!(full.contains("FirstName: Kai\n"), "{full}");
+        assert!(compact.contains("🧪 Profil recette |"), "{compact}");
     }
 
     #[test]

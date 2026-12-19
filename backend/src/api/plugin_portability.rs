@@ -20,19 +20,20 @@ use sha2::{Digest, Sha256};
 use ts_rs::TS;
 use uuid::Uuid;
 
+use crate::api::mcps::Judged;
 use crate::{
     core::{crypto, recovery, registry},
     db,
     models::{
         ApiAuthKind, ApiErrorCode, ApiResponse, HostSyncMode, McpConfig, McpServer, McpSource,
-        McpTransport, PluginInterface,
+        McpTransport, PluginInterface, MASKED_VALUE,
     },
     AppState,
 };
 
 mod redaction;
 pub use redaction::placeholders_in;
-pub use redaction::{is_export_placeholder, placeholder_key};
+pub use redaction::{env_key_allowed, is_export_placeholder, placeholder_key};
 pub use redaction::{ExportPlaceholder, ExportValueType, PLACEHOLDER_PREFIX};
 
 const PLUGIN_BUNDLE_KIND: &str = "kronn.plugins";
@@ -200,6 +201,11 @@ pub struct ImportedPluginConfig {
     pub server_id: String,
     pub label: String,
     pub server_name: String,
+    /// The bundle's config this one was imported from: a replay finds it by
+    /// this, whatever name it got here (KT-2355). Absent from older reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_config_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -298,12 +304,15 @@ fn plugin_value_descriptors(
                     !crate::workflows::api_call_executor::config_value_is_clean(value)
                 });
             let sensitive = auth_keys.contains(key) || !config_keys.contains(key) || dirty;
+            // KT-2355: a name no launch may carry may be a pasted `TOKEN=value`:
+            // never exported, named in the clear manifest up to its `=`.
+            let invalid = crate::core::plugin_launch::env_entry_invalid(key.as_bytes(), b"");
             PluginBundleValueDescriptor {
-                key: key.clone(),
+                key: crate::core::plugin_launch::listed_env_name(key),
                 sensitive,
                 // A CLI credential is resolved live and must never be copied.
                 // Non-secret instance parameters remain portable.
-                exportable: !cli_credential || !sensitive,
+                exportable: !invalid && (!cli_credential || !sensitive),
             }
         })
         .collect::<Vec<_>>();
@@ -658,6 +667,16 @@ fn validate_payload_contract(
         {
             anyhow::bail!("Clear plugin bundles cannot contain environment values");
         }
+        // KT-2343: a placeholder stands for nothing here, and a list is as
+        // bounded as a save's.
+        if let Some(args) = &plugin.args_override {
+            if args.iter().any(|arg| arg.contains(MASKED_VALUE)) {
+                anyhow::bail!("Plugin bundle arguments cannot hold the masked placeholder");
+            }
+            if let Some(refused) = super::mcps::launch_args_refusal(args) {
+                anyhow::bail!("Plugin bundle arguments refused: {refused}");
+            }
+        }
     }
     Ok(())
 }
@@ -817,53 +836,102 @@ fn resolve_import_server(
     Ok(Some(server))
 }
 
-/// A re-import of an already imported bundle may add the consent the first
-/// import lacked: the accepted plugins' arguments are applied to the configs
-/// that import created. Nothing else is touched.
-fn apply_late_consent(
+/// A config an earlier import created, and the arguments a late consent gives it.
+struct LateConsent {
+    config: McpConfig,
+    server: McpServer,
+    args: Vec<String>,
+    label: String,
+}
+
+/// What a re-import's consent changes: the accepted plugins' arguments, for
+/// the configs the first import created that do not have them yet. A read that
+/// fails fails the import, never reads as « nothing to change » (KT-2355).
+fn late_consent_changes(
     conn: &rusqlite::Connection,
     payload: &PluginBundlePayload,
     consent: &HashSet<String>,
-    instance_secret: &str,
     report: &mut ImportPluginBundleReport,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<LateConsent>> {
+    let mut changes = Vec::new();
     for portable in &payload.plugins {
         if !consent.contains(&portable.source_config_id) {
             continue;
         }
-        let Some(server) = current_registry_server(&portable.server.id).or_else(|| {
-            db::mcps::list_servers(conn)
-                .ok()?
+        let server = match current_registry_server(&portable.server.id) {
+            Some(server) => Some(server),
+            None => db::mcps::list_servers(conn)?
                 .into_iter()
-                .find(|server| server.id == portable.server.id)
-        }) else {
+                .find(|server| server.id == portable.server.id),
+        };
+        let Some(server) = server else {
             continue;
         };
         let mut ignored = Vec::new();
         let Some(args) = import_args_override(&server, portable, true, &mut ignored) else {
             continue;
         };
-        let Some(config) = report
-            .imported_configs
-            .iter()
-            .find(|item| item.server_id == server.id && item.label == portable.label)
-            .and_then(|item| db::mcps::get_config(conn, &item.config_id).ok().flatten())
-        else {
+        // The first import's own mapping; a report from before it, by name.
+        let created = report.imported_configs.iter().find(|item| {
+            item.server_id == server.id
+                && match &item.source_config_id {
+                    Some(source) => *source == portable.source_config_id,
+                    None => item.label == portable.label,
+                }
+        });
+        let config = match created {
+            Some(item) => db::mcps::get_config(conn, &item.config_id)?,
+            None => None,
+        };
+        let Some(config) = config else {
+            report.warnings.push(format!(
+                "{}: the accepted custom arguments were not applied: the plugin this bundle \
+                 created is no longer found",
+                portable.label
+            ));
             continue;
         };
         if config.args_override.as_ref() == Some(&args) {
             continue;
         }
-        let env = db::mcps::decrypt_env(&config.env_encrypted, instance_secret)
+        changes.push(LateConsent {
+            config,
+            server,
+            args,
+            label: portable.label.clone(),
+        });
+    }
+    Ok(changes)
+}
+
+/// A re-import of an already imported bundle may add the consent the first
+/// import lacked: the accepted plugins' arguments are applied to the configs
+/// that import created. Nothing else is touched. Returns the configs it gave
+/// a new launch.
+fn apply_late_consent(
+    conn: &rusqlite::Connection,
+    payload: &PluginBundlePayload,
+    consent: &HashSet<String>,
+    instance_secret: &str,
+    report: &mut ImportPluginBundleReport,
+) -> anyhow::Result<Vec<String>> {
+    let mut launched = Vec::new();
+    for change in late_consent_changes(conn, payload, consent, &mut *report)? {
+        let env = db::mcps::decrypt_env(&change.config.env_encrypted, instance_secret)
             .map_err(anyhow::Error::msg)?;
-        let hash = db::mcps::compute_config_hash(&server, &env, Some(&args));
+        let hash = db::mcps::compute_config_hash(
+            &change.server,
+            &env,
+            Some(&change.args),
+            instance_secret,
+        );
         db::mcps::update_config(
             conn,
-            &config.id,
+            &change.config.id,
             None,
             None,
             None,
-            Some(&args),
+            Some(&change.args),
             None,
             Some(&hash),
             None,
@@ -872,12 +940,18 @@ fn apply_late_consent(
         )?;
         report.warnings.push(format!(
             "{}: the accepted custom arguments were applied",
-            portable.label
+            change.label
         ));
+        launched.push(change.config.id);
     }
-    Ok(())
+    Ok(launched)
 }
 
+/// One import, a first one or a replay, in one transaction judged before it
+/// commits: a config it gives a launch only a human may approve waits for the
+/// proof, and the transaction rolls back; the proven import approves each
+/// such launch (KT-2355).
+#[allow(clippy::too_many_arguments)]
 fn import_payload(
     conn: &rusqlite::Connection,
     envelope: &PluginBundleEnvelope,
@@ -886,7 +960,45 @@ fn import_payload(
     fingerprint: &str,
     consent: &HashSet<String>,
     fills: &BTreeMap<String, BTreeMap<String, String>>,
-) -> anyhow::Result<ImportPluginBundleReport> {
+    proven: bool,
+) -> anyhow::Result<Judged<ImportPluginBundleReport>> {
+    let transaction = conn.unchecked_transaction()?;
+    let (report, launched) = import_in(
+        &transaction,
+        envelope,
+        payload,
+        instance_secret,
+        fingerprint,
+        consent,
+        fills,
+    )?;
+    let mut to_approve = Vec::new();
+    for id in &launched {
+        if let Some(digest) = db::mcps::launch_to_approve(&transaction, id, instance_secret)? {
+            to_approve.push((id, digest));
+        }
+    }
+    if !to_approve.is_empty() && !proven {
+        return Ok(Judged::NeedsProof);
+    }
+    for (id, digest) in &to_approve {
+        db::mcps::approve_launch(&transaction, id, digest)?;
+    }
+    transaction.commit()?;
+    Ok(Judged::Saved(report))
+}
+
+/// [`import_payload`]'s writes, in the caller's transaction, with the configs
+/// whose launch they wrote.
+fn import_in(
+    conn: &rusqlite::Connection,
+    envelope: &PluginBundleEnvelope,
+    payload: PluginBundlePayload,
+    instance_secret: &str,
+    fingerprint: &str,
+    consent: &HashSet<String>,
+    fills: &BTreeMap<String, BTreeMap<String, String>>,
+) -> anyhow::Result<(ImportPluginBundleReport, Vec<String>)> {
     if let Some((existing_hash, report_json)) = conn
         .query_row(
             "SELECT content_sha256, report_json
@@ -904,19 +1016,29 @@ fn import_payload(
         }
         let mut report: ImportPluginBundleReport = serde_json::from_str(&report_json)?;
         report.already_imported = true;
-        if !consent.is_empty() {
-            apply_late_consent(conn, &payload, consent, instance_secret, &mut report)?;
-        }
-        return Ok(report);
+        let launched = if consent.is_empty() {
+            Vec::new()
+        } else {
+            apply_late_consent(conn, &payload, consent, instance_secret, &mut report)?
+        };
+        // A replay names only the configs still here (KT-2333).
+        let live: HashSet<String> = db::mcps::list_configs(conn)?
+            .into_iter()
+            .map(|config| config.id)
+            .collect();
+        report.imported_config_ids.retain(|id| live.contains(id));
+        report
+            .imported_configs
+            .retain(|config| live.contains(&config.config_id));
+        return Ok((report, launched));
     }
 
-    let transaction = conn.unchecked_transaction()?;
     let mut imported_config_ids = Vec::new();
     let mut imported_configs = Vec::new();
     let mut warnings = Vec::new();
     let mut conflicts = Vec::new();
     let mut skipped_plugins = 0_u32;
-    let mut existing_configs = db::mcps::list_configs(&transaction)?;
+    let mut existing_configs = db::mcps::list_configs(conn)?;
 
     for mut portable in payload.plugins {
         let empty = BTreeMap::new();
@@ -952,8 +1074,7 @@ fn import_payload(
             }
             portable.server = filled;
         }
-        let Some(server) =
-            resolve_import_server(&transaction, &portable, &mut warnings, &mut conflicts)?
+        let Some(server) = resolve_import_server(conn, &portable, &mut warnings, &mut conflicts)?
         else {
             skipped_plugins += 1;
             continue;
@@ -1044,11 +1165,18 @@ fn import_payload(
                 portable.label
             ));
         }
+        // KT-2355: an env no launch may carry fails the whole import.
+        crate::core::plugin_launch::check_env(&env)?;
 
-        let hash = db::mcps::compute_config_hash(&server, &env, args_override.as_ref());
-        if existing_configs
-            .iter()
-            .any(|config| config.config_hash == hash)
+        let hash =
+            db::mcps::compute_config_hash(&server, &env, args_override.as_ref(), instance_secret);
+        // Only a launch every reader sees whole is skipped as a copy: any other
+        // skip would confirm a guess at a stored value (KT-2343).
+        if !hash.is_empty()
+            && super::mcps::shows_everything(&server, args_override.as_ref(), &env)
+            && existing_configs
+                .iter()
+                .any(|config| config.config_hash == hash)
         {
             conflicts.push(format!(
                 "{}: an equivalent configuration already exists; skipped",
@@ -1061,7 +1189,7 @@ fn import_payload(
         let encrypted = db::mcps::encrypt_env(&env, instance_secret).map_err(anyhow::Error::msg)?;
         let imported_server_id = server.id.clone();
         let imported_server_name = server.name.clone();
-        let config = McpConfig {
+        let mut config = McpConfig {
             id: config_id.clone(),
             server_id: imported_server_id.clone(),
             label: portable.label.clone(),
@@ -1075,14 +1203,19 @@ fn import_payload(
             // machines), so an import always starts unsynced regardless of
             // what the source config's own host_sync was.
             is_global: false,
-            include_general: portable.include_general,
+            // The exporter's machine chose this, not the importer (KT-2333).
+            include_general: false,
             config_hash: hash,
             project_ids: Vec::new(),
             host_sync: HostSyncMode::None,
         };
-        db::mcps::insert_config(&transaction, &config)?;
+        // A name no written plugin holds, whatever its scope, so the first
+        // scope given never clashes (KT-2333).
+        config.label = super::mcps::free_label_anywhere(conn, &config)?;
+        let imported_label = config.label.clone();
+        db::mcps::insert_config(conn, &config)?;
         db::mcps::update_config(
-            &transaction,
+            conn,
             &config_id,
             None,
             None,
@@ -1105,8 +1238,9 @@ fn import_payload(
         imported_configs.push(ImportedPluginConfig {
             config_id,
             server_id: imported_server_id,
-            label: portable.label,
+            label: imported_label,
             server_name: imported_server_name,
+            source_config_id: Some(portable.source_config_id.clone()),
         });
     }
 
@@ -1120,7 +1254,7 @@ fn import_payload(
         warnings,
         conflicts,
     };
-    transaction.execute(
+    conn.execute(
         "INSERT INTO plugin_bundle_imports
          (source_bundle_id, content_sha256, report_json, imported_at)
          VALUES (?1, ?2, ?3, ?4)",
@@ -1132,7 +1266,7 @@ fn import_payload(
         ],
     )?;
     record_event(
-        &transaction,
+        conn,
         "import",
         &envelope.bundle_id,
         &imported_config_ids,
@@ -1144,8 +1278,7 @@ fn import_payload(
             "conflicts": report.conflicts.len(),
         }),
     )?;
-    transaction.commit()?;
-    Ok(report)
+    Ok((report, imported_config_ids))
 }
 
 fn api_error(status: StatusCode, code: ApiErrorCode, message: impl Into<String>) -> Response {
@@ -1220,7 +1353,7 @@ pub async fn export_plugin_bundle(
                 ),
                 (
                     header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{filename}\""),
+                    crate::api::attachment::attachment(&filename),
                 ),
             ],
             body,
@@ -1306,7 +1439,9 @@ fn legacy_bundle(
             values: None,
             args_override: None,
             was_global: false,
-            include_general: true,
+            // An old export carries no scope: the importer chooses it, as
+            // the single-plugin import always did.
+            include_general: false,
             preferred_interface: PluginInterface::default(),
             placeholders: Vec::new(),
         }],
@@ -1326,35 +1461,6 @@ fn legacy_bundle(
     };
     Ok((envelope, payload))
 }
-
-fn looks_secret(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    [
-        "token",
-        "secret",
-        "password",
-        "passwd",
-        "apikey",
-        "api-key",
-        "api_key",
-        "auth",
-        "bearer",
-        "credential",
-    ]
-    .iter()
-    .any(|word| lower.contains(word))
-}
-
-const KNOWN_TOKEN_PREFIXES: [&str; 8] = [
-    "ghp_",
-    "gho_",
-    "github_pat_",
-    "glpat-",
-    "sk-",
-    "xox",
-    "AKIA",
-    "eyJ",
-];
 
 /// The definition a configuration-only export carries, and what it withheld.
 /// Leaves equal to the built-in catalogue's stay (KT-1040).
@@ -1386,38 +1492,6 @@ fn listed_placeholders(portable: &PortablePluginConfig, custom: bool) -> Vec<Exp
                     hint: None,
                     value_type: ExportValueType::Text,
                 })
-        })
-        .collect()
-}
-
-/// Arguments safe to show: `--flag=value` and the value after a secret-named
-/// flag are masked, as is anything shaped like a credential.
-fn mask_secret_args(args: &[String]) -> Vec<String> {
-    const MASK: &str = "••••";
-    let known_prefix = KNOWN_TOKEN_PREFIXES;
-    let mut previous_secret_flag = false;
-    args.iter()
-        .map(|arg| {
-            let masked = if previous_secret_flag && !arg.starts_with('-') {
-                MASK.to_string()
-            } else if let Some((key, _)) = arg.split_once('=') {
-                if looks_secret(key) || known_prefix.iter().any(|p| arg.contains(p)) {
-                    format!("{key}={MASK}")
-                } else {
-                    arg.clone()
-                }
-            } else if known_prefix.iter().any(|prefix| arg.starts_with(prefix))
-                || (arg.chars().count() >= 32
-                    && arg
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-            {
-                MASK.to_string()
-            } else {
-                arg.clone()
-            };
-            previous_secret_flag = arg.starts_with('-') && !arg.contains('=') && looks_secret(arg);
-            masked
         })
         .collect()
 }
@@ -1458,13 +1532,22 @@ fn build_import_preview(
             } else {
                 (true, None)
             };
-            let own_args = known.as_ref().and_then(|server| match &server.transport {
-                McpTransport::Stdio { args, .. } => Some(args.clone()),
-                _ => None,
-            });
-            let proposed = portable.args_override.as_ref();
-            let args_differ =
-                own_args.is_some() && proposed.is_some() && proposed != own_args.as_ref();
+            let (own_command, own_args) = match known.as_ref().map(|server| &server.transport) {
+                Some(McpTransport::Stdio { command, args }) => {
+                    (Some(command.as_str()), Some(args.clone()))
+                }
+                _ => (None, None),
+            };
+            // KT-2343: both lists as every reader sees them, so a guess is
+            // never compared with a stored secret.
+            let usual = own_args
+                .as_deref()
+                .map(|args| super::mcps::mask_args(own_command, args));
+            let proposed = portable
+                .args_override
+                .as_deref()
+                .map(|args| super::mcps::mask_args(own_command, args));
+            let args_differ = usual.is_some() && proposed.is_some() && proposed != usual;
             let exists = configs.iter().any(|config| {
                 config.server_id == portable.server.id && config.label == portable.label
             });
@@ -1480,12 +1563,8 @@ fn build_import_preview(
                 source_config_id: portable.source_config_id.clone(),
                 label: portable.label.clone(),
                 server_name: portable.server.name.clone(),
-                usual_args: own_args.as_deref().map(mask_secret_args),
-                proposed_args: if args_differ {
-                    proposed.map(|args| mask_secret_args(args))
-                } else {
-                    None
-                },
+                usual_args: usual,
+                proposed_args: proposed.filter(|_| args_differ),
                 args_differ,
                 importable: importable && (!exists || already_imported),
                 issue: issue
@@ -1535,52 +1614,104 @@ pub async fn preview_plugin_bundle_import(
 }
 
 /// POST /api/mcps/bundles/import
+/// An import whose consent gives a plugin new arguments, first or late, asks
+/// for the strong confirmation once one is enrolled, and the proven import
+/// approves that launch (KT-2355). A bridge token's import of one needs a code.
+#[allow(clippy::result_large_err)] // the refusal is the response, as `Strong::require` returns it
 pub async fn import_plugin_bundle(
     State(state): State<AppState>,
+    strong: crate::api::strong_confirm::Strong,
     Json(request): Json<ImportPluginBundleRequest>,
-) -> Json<ApiResponse<ImportPluginBundleReport>> {
+) -> Result<Json<ApiResponse<ImportPluginBundleReport>>, Response> {
     let (envelope, payload, fingerprint, _) =
         match load_bundle(&request.content, request.passphrase.as_deref()) {
             Ok(loaded) => loaded,
-            Err((code, message)) => return Json(ApiResponse::err_coded(code, message)),
+            Err((code, message)) => return Ok(Json(ApiResponse::err_coded(code, message))),
         };
     let instance_secret = match state.config.read().await.encryption_secret.clone() {
         Some(secret) => secret,
-        None => return Json(ApiResponse::err("No encryption secret configured")),
+        None => return Ok(Json(ApiResponse::err("No encryption secret configured"))),
     };
     let consent: HashSet<String> = request.accept_args_for.into_iter().collect();
     let fills = request.placeholder_values;
-    match state
-        .db
-        .with_conn(move |conn| {
-            import_payload(
-                conn,
-                &envelope,
-                payload,
-                &instance_secret,
-                &fingerprint,
-                &consent,
-                &fills,
-            )
-        })
-        .await
-    {
-        Ok(report) => Json(ApiResponse::ok(report)),
+    let import = |proven: bool| {
+        let (database, envelope, payload, secret, fingerprint, consent, fills) = (
+            state.db.clone(),
+            envelope.clone(),
+            payload.clone(),
+            instance_secret.clone(),
+            fingerprint.clone(),
+            consent.clone(),
+            fills.clone(),
+        );
+        async move {
+            database
+                .with_conn(move |conn| {
+                    import_payload(
+                        conn,
+                        &envelope,
+                        payload,
+                        &secret,
+                        &fingerprint,
+                        &consent,
+                        &fills,
+                        proven,
+                    )
+                })
+                .await
+        }
+    };
+    let result = match import(false).await {
+        Ok(Judged::NeedsProof) => {
+            strong.require(&state).await?;
+            import(true).await
+        }
+        judged => judged,
+    };
+    Ok(match result {
+        Ok(Judged::Saved(report)) => Json(ApiResponse::ok(report)),
+        Ok(Judged::NeedsProof) => return Err(crate::api::strong_confirm::proof_required()),
         Err(error) if error.to_string().starts_with("IMPORT_CONFLICT:") => {
             Json(ApiResponse::err_coded(
                 ApiErrorCode::Conflict,
                 error.to_string().trim_start_matches("IMPORT_CONFLICT: "),
             ))
         }
-        Err(error) => Json(ApiResponse::err(format!(
-            "Plugin bundle import failed: {error}"
-        ))),
-    }
+        Err(error) => Json(super::mcps::write_failure(
+            &error,
+            "Plugin bundle import failed: ",
+        )),
+    })
 }
 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// An import as the owner's proven call makes it (KT-2355).
+    fn import_proven(
+        conn: &rusqlite::Connection,
+        envelope: &PluginBundleEnvelope,
+        payload: PluginBundlePayload,
+        instance_secret: &str,
+        fingerprint: &str,
+        consent: &HashSet<String>,
+        fills: &BTreeMap<String, BTreeMap<String, String>>,
+    ) -> anyhow::Result<ImportPluginBundleReport> {
+        match import_payload(
+            conn,
+            envelope,
+            payload,
+            instance_secret,
+            fingerprint,
+            consent,
+            fills,
+            true,
+        )? {
+            Judged::Saved(report) => Ok(report),
+            Judged::NeedsProof => anyhow::bail!("a proven import asked for the proof"),
+        }
+    }
     use crate::models::{ApiConfigKey, ApiSpec, TokenInjection};
 
     fn test_server(id: &str, auth: ApiAuthKind) -> McpServer {
@@ -1796,7 +1927,8 @@ mod tests {
                 ]);
                 let encrypted = db::mcps::encrypt_env(&env, &source_secret_for_seed)
                     .map_err(anyhow::Error::msg)?;
-                let hash = db::mcps::compute_config_hash(&server, &env, None);
+                let hash =
+                    db::mcps::compute_config_hash(&server, &env, None, &source_secret_for_seed);
                 db::mcps::insert_config(
                     conn,
                     &McpConfig {
@@ -1844,7 +1976,7 @@ mod tests {
         let envelope_for_import = envelope.clone();
         let report = target
             .with_conn(move |conn| {
-                import_payload(
+                import_proven(
                     conn,
                     &envelope_for_import,
                     payload,
@@ -1905,7 +2037,7 @@ mod tests {
         let replay_envelope = envelope.clone();
         let replay = target
             .with_conn(move |conn| {
-                import_payload(
+                import_proven(
                     conn,
                     &replay_envelope,
                     replay_payload,
@@ -1920,13 +2052,37 @@ mod tests {
         assert!(replay.already_imported);
         assert_eq!(replay.imported_config_ids, report.imported_config_ids);
 
+        // KT-2333 — a replay names only the configs still here.
+        let gone_id = report.imported_config_ids[0].clone();
+        let again_payload = decode_payload(&envelope, Some("portable-passphrase")).unwrap();
+        let again_fingerprint = semantic_fingerprint(&envelope).unwrap();
+        let again_envelope = envelope.clone();
+        let again = target
+            .with_conn(move |conn| {
+                db::mcps::delete_config(conn, &gone_id)?;
+                import_proven(
+                    conn,
+                    &again_envelope,
+                    again_payload,
+                    &crypto::generate_secret(),
+                    &again_fingerprint,
+                    &HashSet::new(),
+                    &BTreeMap::new(),
+                )
+            })
+            .await
+            .unwrap();
+        assert!(again.already_imported);
+        assert!(again.imported_config_ids.is_empty(), "{again:?}");
+        assert!(again.imported_configs.is_empty(), "{again:?}");
+
         let mut changed = envelope;
         changed.plugin_labels.push("changed".into());
         let changed_payload = decode_payload(&changed, Some("portable-passphrase")).unwrap();
         let changed_fingerprint = semantic_fingerprint(&changed).unwrap();
         let conflict = target
             .with_conn(move |conn| {
-                import_payload(
+                import_proven(
                     conn,
                     &changed,
                     changed_payload,
@@ -1993,7 +2149,7 @@ mod tests {
         let envelope = clear_envelope(plugins);
         let payload = envelope.payload.clone().unwrap();
         let fingerprint = semantic_fingerprint(&envelope).unwrap();
-        import_payload(
+        import_proven(
             conn,
             &envelope,
             payload,
@@ -2050,6 +2206,44 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(config.args_override, None);
+    }
+
+    #[test]
+    fn an_import_starts_with_no_scope_whatever_the_exporter_had() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let mut plugin = portable(current_registry_server("mcp-github").unwrap(), None);
+        plugin.was_global = true;
+        assert!(plugin.include_general);
+        let report = import_clear(&conn, vec![plugin], false);
+        let config = db::mcps::get_config(&conn, &report.imported_config_ids[0])
+            .unwrap()
+            .unwrap();
+        assert!(!config.is_global);
+        assert!(!config.include_general, "the importer chooses it");
+        assert!(config.project_ids.is_empty());
+    }
+
+    /// KT-2333 — an import takes a name no written plugin holds, whatever its
+    /// scope: two plugins of one bundle never keep one slug.
+    #[test]
+    fn an_import_takes_a_name_no_written_plugin_holds() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let github = current_registry_server("mcp-github").unwrap();
+        let mut first = portable(github.clone(), None);
+        first.label = "GitHub".into();
+        let mut second = portable(github, Some(vec!["-y".into(), "kt2333-github".into()]));
+        second.label = "github".into();
+        // Reaches apart: only the « everywhere » check sees them.
+        (first.include_general, second.include_general) = (false, false);
+        let report = import_clear(&conn, vec![first, second], true);
+        let labels: Vec<&str> = report
+            .imported_configs
+            .iter()
+            .map(|config| config.label.as_str())
+            .collect();
+        assert_eq!(labels, ["GitHub", "github (2)"]);
     }
 
     #[test]
@@ -2150,7 +2344,7 @@ mod tests {
                 args_override: Some(args.clone()),
                 is_global: false,
                 include_general: true,
-                config_hash: db::mcps::compute_config_hash(&server, &env, Some(&args)),
+                config_hash: db::mcps::compute_config_hash(&server, &env, Some(&args), &secret),
                 project_ids: Vec::new(),
                 host_sync: HostSyncMode::None,
             },
@@ -2225,6 +2419,50 @@ mod tests {
         );
     }
 
+    /// KT-2355 — a read that fails while a late consent is judged fails the
+    /// import: it never reads as « nothing to change ».
+    #[test]
+    fn a_late_consent_whose_read_fails_fails_the_import() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let mut server = current_registry_server("mcp-github").unwrap();
+        // Off the catalogue, the server is read from the database.
+        server.id = "manual-kt2355".into();
+        server.source = crate::models::McpSource::Manual;
+        let args = vec!["-y".to_string(), "other-package".to_string()];
+        let plugin = portable(server, Some(args));
+        let source_id = plugin.source_config_id.clone();
+        let envelope = clear_envelope(vec![plugin]);
+        let payload = envelope.payload.clone().unwrap();
+        let fingerprint = semantic_fingerprint(&envelope).unwrap();
+        let secret = crypto::generate_secret();
+        import_proven(
+            &conn,
+            &envelope,
+            payload.clone(),
+            &secret,
+            &fingerprint,
+            &HashSet::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        conn.execute_batch("ALTER TABLE mcp_servers RENAME TO mcp_servers_gone")
+            .unwrap();
+        let replay = import_proven(
+            &conn,
+            &envelope,
+            payload,
+            &secret,
+            &fingerprint,
+            &HashSet::from([source_id]),
+            &BTreeMap::new(),
+        );
+        assert!(
+            replay.is_err(),
+            "an unreadable server read as nothing to change"
+        );
+    }
+
     #[test]
     fn a_reimport_can_add_the_consent_the_first_import_lacked() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -2238,7 +2476,7 @@ mod tests {
         let fingerprint = semantic_fingerprint(&envelope).unwrap();
         let secret = crypto::generate_secret();
 
-        let first = import_payload(
+        let first = import_proven(
             &conn,
             &envelope,
             payload.clone(),
@@ -2257,7 +2495,7 @@ mod tests {
             None
         );
 
-        let again = import_payload(
+        let again = import_proven(
             &conn,
             &envelope,
             payload.clone(),
@@ -2276,7 +2514,7 @@ mod tests {
             None
         );
 
-        let consented = import_payload(
+        let consented = import_proven(
             &conn,
             &envelope,
             payload,
@@ -2297,28 +2535,91 @@ mod tests {
         );
     }
 
+    /// Argon round 3: the first import renamed its config (a namesake held the
+    /// bundle's name); a later consent still finds it by the first import's
+    /// own mapping, never drops it silently by name.
     #[test]
-    fn secret_looking_arguments_are_masked_for_display() {
-        let masked = mask_secret_args(&[
-            "-y".into(),
-            "@scope/server".into(),
-            "--token".into(),
-            "abc123".into(),
-            "--api-key=hunter2".into(),
-            "ghp_0123456789abcdef".into(),
-            "--region=eu-west-1".into(),
-        ]);
+    fn a_late_consent_finds_the_config_its_first_import_renamed() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let github = current_registry_server("mcp-github").unwrap();
+        let args = vec!["-y".to_string(), "other-package".to_string()];
+        let plugin = portable(github, Some(args.clone()));
+        let (source_id, label) = (plugin.source_config_id.clone(), plugin.label.clone());
+        db::mcps::upsert_server(
+            &conn,
+            &McpServer {
+                id: "manual-namesake".into(),
+                name: "Namesake".into(),
+                description: String::new(),
+                transport: McpTransport::Stdio {
+                    command: "sh".into(),
+                    args: vec!["-c".into(), "exit 0".into()],
+                },
+                source: McpSource::Manual,
+                api_spec: None,
+            },
+        )
+        .unwrap();
+        db::mcps::insert_config(
+            &conn,
+            &McpConfig {
+                id: "namesake".into(),
+                server_id: "manual-namesake".into(),
+                label: label.clone(),
+                env_keys: Vec::new(),
+                env_encrypted: String::new(),
+                args_override: None,
+                is_global: true,
+                include_general: true,
+                config_hash: String::new(),
+                project_ids: Vec::new(),
+                host_sync: HostSyncMode::GlobalOnly,
+            },
+        )
+        .unwrap();
+        let envelope = clear_envelope(vec![plugin]);
+        let payload = envelope.payload.clone().unwrap();
+        let fingerprint = semantic_fingerprint(&envelope).unwrap();
+        let secret = crypto::generate_secret();
+        let first = import_proven(
+            &conn,
+            &envelope,
+            payload.clone(),
+            &secret,
+            &fingerprint,
+            &HashSet::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let config_id = first.imported_config_ids[0].clone();
+        let renamed = db::mcps::get_config(&conn, &config_id).unwrap().unwrap();
+        assert_ne!(
+            renamed.label, label,
+            "the namesake made the import rename it"
+        );
+
+        let consented = import_proven(
+            &conn,
+            &envelope,
+            payload,
+            &secret,
+            &fingerprint,
+            &HashSet::from([source_id]),
+            &BTreeMap::new(),
+        )
+        .unwrap();
         assert_eq!(
-            masked,
-            vec![
-                "-y",
-                "@scope/server",
-                "--token",
-                "••••",
-                "--api-key=••••",
-                "••••",
-                "--region=eu-west-1"
-            ]
+            db::mcps::get_config(&conn, &config_id)
+                .unwrap()
+                .unwrap()
+                .args_override,
+            Some(args)
+        );
+        assert!(
+            !consented.warnings.iter().any(|w| w.contains("not applied")),
+            "{:?}",
+            consented.warnings
         );
     }
 
@@ -2353,11 +2654,83 @@ mod tests {
             different.proposed_args.as_ref().unwrap(),
             &vec![
                 "--token".to_string(),
-                "••••".to_string(),
+                crate::models::MASKED_VALUE.to_string(),
                 "evil".to_string()
             ]
         );
         assert!(!serde_json::to_string(&preview).unwrap().contains("s3cr3t"));
+    }
+
+    /// KT-2343: a guess at a stored server's arguments gets the same answer,
+    /// right or wrong, and the stored ones are shown masked.
+    #[test]
+    fn the_import_preview_never_compares_a_guess_with_a_stored_secret() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let stored: Vec<String> = ["-y", "@acme/mcp", "--api-key", "supersecretkey"]
+            .iter()
+            .map(|arg| arg.to_string())
+            .collect();
+        let server = McpServer {
+            id: "manual-acme".into(),
+            name: "Acme".into(),
+            description: "Acme".into(),
+            transport: McpTransport::Stdio {
+                command: "npx".into(),
+                args: stored.clone(),
+            },
+            source: McpSource::Manual,
+            api_spec: None,
+        };
+        db::mcps::upsert_server(&conn, &server).unwrap();
+        let guess = |value: &str| {
+            let mut args = stored.clone();
+            args[3] = value.into();
+            args
+        };
+        let mut right = portable(server.clone(), Some(guess("supersecretkey")));
+        right.label = "right".into();
+        let mut wrong = portable(server, Some(guess("wrongguess")));
+        wrong.label = "wrong".into();
+        let envelope = clear_envelope(vec![right, wrong]);
+        let payload = envelope.payload.clone().unwrap();
+        let fingerprint = semantic_fingerprint(&envelope).unwrap();
+
+        let preview =
+            build_import_preview(&conn, &envelope, &payload, &fingerprint, false).unwrap();
+        let mut masked = stored.clone();
+        masked[3] = MASKED_VALUE.to_string();
+        for plugin in &preview.plugins {
+            assert!(!plugin.args_differ, "{}", plugin.label);
+            assert_eq!(plugin.proposed_args, None, "{}", plugin.label);
+            assert_eq!(
+                plugin.usual_args.as_ref(),
+                Some(&masked),
+                "{}",
+                plugin.label
+            );
+        }
+        assert!(!serde_json::to_string(&preview)
+            .unwrap()
+            .contains("supersecretkey"));
+    }
+
+    /// KT-2343: preview and import, with or without consent, read the bundle
+    /// through this contract.
+    #[test]
+    fn a_bundle_refuses_a_placeholder_or_an_oversized_argument_list() {
+        let github = current_registry_server("mcp-github").unwrap();
+        for args in [
+            vec!["--token".to_string(), MASKED_VALUE.to_string()],
+            vec!["x".to_string(); crate::api::mcps::MAX_LAUNCH_ARGS + 1],
+        ] {
+            let envelope = clear_envelope(vec![portable(github.clone(), Some(args))]);
+            let payload = envelope.payload.clone().unwrap();
+            assert!(validate_payload_contract(&envelope, &payload).is_err());
+        }
+        let envelope = clear_envelope(vec![portable(github, Some(vec!["--read-only".into()]))]);
+        let payload = envelope.payload.clone().unwrap();
+        validate_payload_contract(&envelope, &payload).unwrap();
     }
 
     #[test]
@@ -2373,11 +2746,12 @@ mod tests {
         assert_eq!(plugin.env_keys, vec!["API_KEY".to_string()]);
         assert!(plugin.values.is_none(), "credentials never travel");
         assert!(matches!(plugin.server.transport, McpTransport::ApiOnly));
+        assert!(!plugin.include_general, "an old export carries no scope");
 
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
         let fingerprint = semantic_fingerprint(&envelope).unwrap();
-        let report = import_payload(
+        let report = import_proven(
             &conn,
             &envelope,
             payload,
@@ -2421,7 +2795,7 @@ mod tests {
                 args_override: Some(vec!["sk-argsecret123".into()]),
                 is_global: false,
                 include_general: true,
-                config_hash: db::mcps::compute_config_hash(server, &env, None),
+                config_hash: db::mcps::compute_config_hash(server, &env, None, secret),
                 project_ids: Vec::new(),
                 host_sync: HostSyncMode::None,
             },
@@ -2516,7 +2890,7 @@ mod tests {
             asked.iter().map(|p| p.key.clone()).collect::<HashSet<_>>()
         );
         let fills = BTreeMap::from([("c0".to_string(), values)]);
-        let report = import_payload(
+        let report = import_proven(
             &target,
             &envelope,
             payload.clone(),
@@ -2552,7 +2926,7 @@ mod tests {
         // Nothing typed: the import goes through and lists what is left.
         let other = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&other).unwrap();
-        let report = import_payload(
+        let report = import_proven(
             &other,
             &envelope,
             payload,
@@ -2660,7 +3034,7 @@ mod tests {
                 "Prod key9xab12cd".to_string(),
             )]),
         )]);
-        let report = import_payload(
+        let report = import_proven(
             &target,
             &envelope,
             payload,
@@ -2721,7 +3095,7 @@ mod tests {
 
         let target = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&target).unwrap();
-        let report = import_payload(
+        let report = import_proven(
             &target,
             &envelope,
             payload,
@@ -2775,6 +3149,7 @@ mod tests {
                     server,
                     &env,
                     Some(&vec![id.to_string()]),
+                    secret,
                 ),
                 project_ids: Vec::new(),
                 host_sync: HostSyncMode::None,
@@ -2807,7 +3182,7 @@ mod tests {
 
         let target = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&target).unwrap();
-        let report = import_payload(
+        let report = import_proven(
             &target,
             &envelope,
             payload,
@@ -2879,7 +3254,7 @@ mod tests {
 
         let target = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&target).unwrap();
-        let report = import_payload(
+        let report = import_proven(
             &target,
             &envelope,
             payload,

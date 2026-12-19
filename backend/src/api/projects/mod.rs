@@ -16,6 +16,7 @@ pub mod crud;
 pub mod dependencies;
 pub mod docker;
 pub mod docs_location;
+pub mod folder_paths;
 pub mod git;
 pub mod lane_seeds;
 pub mod migrate;
@@ -261,27 +262,64 @@ pub fn enrich_audit_status_with_runs(project: &mut Project, completed_full_run: 
 
 /// Find the common parent directory of existing projects.
 /// E.g. if projects are at /home/user/Repos/A and /home/user/Repos/B, returns /home/user/Repos.
+/// KT-2385 — never a project's own folder: a lone project, or one holding the
+/// others, gives the folder above it, so a new project lands beside it. Paths
+/// are read with the host's rules, as `Path` reads them.
 pub fn find_common_parent(projects: &[Project]) -> Option<String> {
     let paths: Vec<&str> = projects.iter().map(|p| p.path.as_str()).collect();
-    if paths.is_empty() {
-        return None;
+    folder_paths::common_parent(&paths, folder_paths::PathFlavour::NATIVE)
+}
+
+/// KT-2385 — the folder a created or cloned project named `dir` gets in
+/// `parent`: one join for the form, the create and the clone.
+pub(crate) fn project_folder(parent: &str, dir: &str) -> String {
+    let flavour = folder_paths::PathFlavour::NATIVE;
+    folder_paths::join(
+        folder_paths::trim_trailing_separators(parent, flavour),
+        dir,
+        flavour,
+    )
+}
+
+/// The folder name a created or cloned project gets: lowercase, every other
+/// character a dash, no dash at either end. Empty when nothing is left.
+pub(crate) fn project_dir_name(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+/// The name a cloned repository gets: the one given, else the URL's last
+/// segment without `.git`.
+pub(crate) fn clone_repo_name(url: &str, name: Option<&str>) -> String {
+    name.map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            url.trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or("repo")
+                .trim_end_matches(".git")
+                .to_string()
+        })
+}
+
+/// KT-2385 — where the create form says a project goes: the folder it gets
+/// once a name or a URL gives one, else the folder it goes in.
+pub(crate) fn new_project_folder(parent: &str, name: Option<&str>, url: Option<&str>) -> String {
+    let url = url.map(str::trim).filter(|url| !url.is_empty());
+    let raw = match url {
+        Some(url) => clone_repo_name(url, name),
+        None => name.unwrap_or_default().to_string(),
+    };
+    match project_dir_name(&raw) {
+        dir if dir.is_empty() => parent.to_string(),
+        dir => project_folder(parent, &dir),
     }
-    let first: Vec<&str> = paths[0].split('/').collect();
-    let mut prefix_len = first.len();
-    for path in &paths[1..] {
-        let parts: Vec<&str> = path.split('/').collect();
-        prefix_len = prefix_len.min(parts.len());
-        for i in 0..prefix_len {
-            if first[i] != parts[i] {
-                prefix_len = i;
-                break;
-            }
-        }
-    }
-    if prefix_len <= 1 {
-        return None; // just "/" — not useful
-    }
-    Some(first[..prefix_len].join("/"))
 }
 
 /// Determine the parent directory for new projects (shared between bootstrap and clone).
@@ -302,6 +340,29 @@ pub(super) async fn determine_parent_dir(state: &AppState) -> Result<String, Str
             None => Err("No scan path configured and no existing projects.".to_string()),
         }
     }
+}
+
+/// The name typed in the create form: `url` for a clone.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct NewFolderQuery {
+    pub name: Option<String>,
+    pub url: Option<String>,
+}
+
+/// GET /api/projects/new-folder?name=&url=
+///
+/// KT-2385 — the folder a created or cloned project goes in, as the create
+/// form shows it: its own once the name gives one; none while Kronn has no
+/// folder for it.
+pub async fn new_folder(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<NewFolderQuery>,
+) -> axum::Json<ApiResponse<Option<String>>> {
+    let folder = determine_parent_dir(&state)
+        .await
+        .ok()
+        .map(|parent| new_project_folder(&parent, query.name.as_deref(), query.url.as_deref()));
+    axum::Json(ApiResponse::ok(folder))
 }
 
 /// Write a just-registered project's agent configuration files, so a CLI
@@ -439,6 +500,82 @@ mod tests {
         );
         // The read itself still works: this is not a regression in what it reports.
         assert!(project.path_exists);
+    }
+
+    fn at(path: &str) -> Project {
+        serde_json::from_value(serde_json::json!({
+            "id": path, "name": path, "path": path,
+            "repo_url": null, "token_override": null,
+            "ai_config": {"detected": false, "configs": []},
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap()
+    }
+
+    /// KT-2385 — a lone project's folder is no place for a new one: it goes
+    /// beside it, in that folder's parent.
+    #[test]
+    fn a_lone_project_puts_new_ones_beside_it() {
+        assert_eq!(
+            find_common_parent(&[at("/home/me/Repos/site")]).as_deref(),
+            Some("/home/me/Repos")
+        );
+        assert_eq!(find_common_parent(&[at("/site")]), None, "never the root");
+    }
+
+    /// KT-2385 — a common folder that is itself a project's goes up one
+    /// level; siblings keep their common folder.
+    #[test]
+    fn a_common_folder_that_is_a_project_goes_up_one_level() {
+        let nested = [at("/home/me/Repos/site"), at("/home/me/Repos/site/blog")];
+        assert_eq!(
+            find_common_parent(&nested).as_deref(),
+            Some("/home/me/Repos")
+        );
+        let siblings = [at("/home/me/Repos/site"), at("/home/me/Repos/blog")];
+        assert_eq!(
+            find_common_parent(&siblings).as_deref(),
+            Some("/home/me/Repos")
+        );
+    }
+
+    /// KT-2385 — the form names the folder the project gets, by the rule the
+    /// create and the clone use, once the name gives one.
+    #[test]
+    fn the_form_names_the_folder_the_project_gets() {
+        let parent = "/home/me/Repos";
+        let folder = |dir: &str| project_folder(parent, dir);
+        assert_eq!(new_project_folder(parent, None, None), parent);
+        assert_eq!(new_project_folder(parent, Some("!!! ???"), None), parent);
+        assert_eq!(
+            new_project_folder(parent, Some("News Site"), None),
+            folder("news-site")
+        );
+        assert_eq!(
+            new_project_folder(parent, None, Some("https://github.com/me/Site.git")),
+            folder("site")
+        );
+        assert_eq!(
+            new_project_folder(parent, Some("Blog"), Some("https://github.com/me/site")),
+            folder("blog")
+        );
+    }
+
+    /// KT-2385 — a parent that ends with one separator or more: the form, the
+    /// create and the clone name the same folder, byte for byte, with one
+    /// separator before its name (one join for all).
+    #[test]
+    fn a_parent_ending_with_a_separator_names_the_folder_once() {
+        let url = "https://github.com/me/site";
+        let expected = std::path::Path::new("/srv/repos").join("site");
+        for parent in ["/srv/repos//", "/srv/repos/", "/srv/repos"] {
+            let form = new_project_folder(parent, None, Some(url));
+            let clone = project_folder(parent, &project_dir_name(&clone_repo_name(url, None)));
+            let create = project_folder(parent, &project_dir_name("site"));
+            assert_eq!(form, clone, "{parent}");
+            assert_eq!(form, create, "{parent}");
+            assert_eq!(form, expected.to_string_lossy(), "{parent}");
+        }
     }
 
     #[test]

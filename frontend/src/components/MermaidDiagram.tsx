@@ -54,18 +54,10 @@ function useMermaidTheme(): MermaidTheme {
   return theme;
 }
 
-/**
- * Lazy-load mermaid once per session (kept as a module-level promise so
- * subsequent renders don't re-import). Every render sets the theme first:
- * all diagrams on a page share the app theme, so the global config is safe.
- */
-// eslint-disable-next-line @typescript-eslint/consistent-type-imports -- `typeof import()` is the idiomatic way to type a lazily-imported module without eagerly loading it.
-let mermaidPromise: Promise<typeof import('mermaid').default> | null = null;
+// The module loader already caches successful imports. Keeping a rejected
+// promise here would break every subsequent diagram until a full reload.
 function getMermaid(theme: MermaidTheme) {
-  if (!mermaidPromise) {
-    mermaidPromise = import('mermaid').then(mod => mod.default);
-  }
-  return mermaidPromise.then(mermaid => {
+  return import('mermaid').then(({ default: mermaid }) => {
     mermaid.initialize({
       startOnLoad: false,
       theme,
@@ -102,7 +94,10 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
   const id = useId().replace(/:/g, '-');
   const [renderResult, setRenderResult] = useState<{
     source: string;
-    error: string | null;
+    error: {
+      key: 'mermaid.loadError' | 'mermaid.parseError' | 'mermaid.renderError';
+      details: string;
+    } | null;
   } | null>(null);
   const [showSource, setShowSource] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -144,8 +139,10 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
     }
 
     void (async () => {
+      let loaded = false;
       try {
         const mermaid = await getMermaid(theme);
+        loaded = true;
         if (cancelled) return;
         // `render` returns `{ svg, bindFunctions? }`. We inline the SVG
         // and don't wire bindFunctions because securityLevel:'strict'
@@ -163,7 +160,7 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
         if (svg.includes('aria-roledescription="error"') || /Syntax error in (text|graph)/i.test(svg)) {
           setRenderResult({
             source,
-            error: 'Mermaid syntax error (returned by mermaid.render — see source below).',
+            error: { key: 'mermaid.parseError', details: 'Mermaid returned a syntax error SVG.' },
           });
           return;
         }
@@ -174,9 +171,12 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
         setRenderResult({ source, error: null });
       } catch (e) {
         if (cancelled) return;
-        // Mermaid throws helpful messages with parse error location;
-        // surface them so the user can fix the source (or report).
-        setRenderResult({ source, error: e instanceof Error ? e.message : String(e) });
+        const details = e instanceof Error ? e.message : String(e);
+        // Mermaid also imports individual diagram engines during render.
+        const loadFailed = !loaded || /dynamically imported module|importing a module script failed|loading chunk|error loading dynamically/i.test(details);
+        const syntax = /parse error|syntax error|lexical error/i.test(details);
+        const key = loadFailed ? 'mermaid.loadError' : syntax ? 'mermaid.parseError' : 'mermaid.renderError';
+        setRenderResult({ source, error: { key, details } });
       }
     })();
 
@@ -286,16 +286,18 @@ function MermaidDiagramImpl({ source }: MermaidDiagramProps) {
   return (
     <div className="kronn-mermaid">
       {error ? (
-        // Parse error: show a clear notice + the raw source so the
-        // user can spot the typo. NEVER show a blank space — the
-        // diagram is the whole point of the block.
         <div className="kronn-mermaid-error">
           <p>
-            <AlertTriangle size={12} /> {t('mermaid.parseError')}
+            <AlertTriangle size={12} /> {t(error.key)}
+            {error.key === 'mermaid.loadError' && (
+              <button type="button" className="kronn-mermaid-action-btn" onClick={() => window.location.reload()}>
+                {t('mermaid.reloadPage')}
+              </button>
+            )}
           </p>
           <details>
             <summary>{t('mermaid.errorDetails')}</summary>
-            <pre>{error}</pre>
+            <pre>{error.details}</pre>
           </details>
           <pre className="kronn-mermaid-source-fallback">{source}</pre>
         </div>

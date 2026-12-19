@@ -31,6 +31,7 @@ failure_file="${KRONN_DEV_BACKEND_FAILURE_FILE:-}"
 # parse the trap itself and drops the signal. Nothing after the traps below
 # uses either form: command output goes through files in this directory.
 state_dir="$(mktemp -d "${TMPDIR:-/tmp}/kronn-dev-backend.XXXXXX")" || exit 1
+export KRONN_DEV_BACKEND_STATE_DIR="$state_dir"
 backend_pid=""
 watcher_pid=""
 reload_requested=0
@@ -69,6 +70,7 @@ cleanup() {
             stop_child "$child"
         done <"$state_dir/jobs"
     fi
+    dev_backend_build_phase idle
     rm -rf "$state_dir"
 }
 
@@ -135,30 +137,41 @@ if [[ -x "$BACKEND_BINARY" ]]; then
     echo "  Starting the last successful backend while Cargo checks for updates..."
     start_backend
     bootstrap_started=1
+    dev_backend_build_phase building
 fi
 
 echo "  Building initial backend..."
 if ! run_and_wait "$SCRIPT_DIR/dev-backend-build-guard.sh"; then
-    record_failure 102
     if (( bootstrap_started == 0 )) || ! kill -0 "$backend_pid" 2>/dev/null; then
+        record_failure 102
         exit 102
     fi
+    dev_backend_build_phase blocked
     echo "  Initial backend build refused for low disk — keeping the last successful backend online." >&2
 elif ! run_and_wait build_backend; then
     if (( bootstrap_started == 0 )) || ! kill -0 "$backend_pid" 2>/dev/null; then
         record_failure 101
         exit 101
     fi
+    dev_backend_build_phase failed
     echo "  Initial backend build failed — keeping the last successful backend online." >&2
 elif (( bootstrap_started == 0 )); then
     start_backend
 else
     binary_fingerprint
     if [[ -z "$bootstrap_fingerprint" || "$fingerprint" != "$bootstrap_fingerprint" ]]; then
+        dev_backend_build_phase restarting
         echo "  Initial backend build ready — swapping to the updated binary..."
         stop_child "$backend_pid"
         backend_pid=""
         start_backend
+        if [[ -n "$failure_file" ]] && backend_ready; then
+            dev_backend_build_phase ready
+        else
+            dev_backend_build_phase idle
+        fi
+    else
+        dev_backend_build_phase idle
     fi
 fi
 
@@ -190,16 +203,19 @@ while true; do
             # a generated source under a target directory; restarting would only
             # cut the agents the running backend serves.
             reload_requested=0
+            dev_backend_build_phase idle
             echo "  Backend build left the binary unchanged — keeping the running backend."
         fi
     fi
     if (( reload_requested == 1 )); then
         reload_requested=0
+        dev_backend_build_phase restarting
         echo "  Backend build ready — restarting without compile downtime..."
         stop_child "$backend_pid"
         backend_pid=""
         start_backend
         if backend_ready; then
+            dev_backend_build_phase ready
             echo "  Backend hot reload complete."
         else
             readiness_status=$?

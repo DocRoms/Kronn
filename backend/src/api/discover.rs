@@ -841,12 +841,12 @@ mod tests {
             None,
             None,
             Some("process-token".into()),
-            Some("https://gitlab.corp".into()),
+            Some("https://gitlab.example.test".into()),
         );
         assert!(matches!(
             ambient,
             RepoSourceAuth::Token { ref token, ref api_url }
-                if token == "process-token" && api_url.as_deref() == Some("https://gitlab.corp")
+                if token == "process-token" && api_url.as_deref() == Some("https://gitlab.example.test")
         ));
     }
 

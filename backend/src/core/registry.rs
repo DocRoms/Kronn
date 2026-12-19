@@ -109,6 +109,39 @@ pub fn cli_access_probe(server_id: &str) -> Option<CliAccessProbe> {
     Some(probe)
 }
 
+/// The program one access starts on this machine: the stdio command's file
+/// name for `mcp` (never the directories of a host path, KT-2333), the wrapped
+/// CLI for `cli`. `None` for a remote or API-only access.
+pub fn access_program(server: &McpServer, access: &str) -> Option<String> {
+    match (access, &server.transport) {
+        ("mcp", McpTransport::Stdio { command, .. }) => {
+            command.rsplit(['/', '\\']).next().map(str::to_string)
+        }
+        ("cli", _) => cli_access_probe(&server.id).map(|probe| probe.binary.to_string()),
+        _ => None,
+    }
+}
+
+/// Every program a catalogue plugin needs on this machine, without repeats:
+/// its stdio command, its CLI and the command that resolves its API token.
+pub fn required_programs(definition: &McpDefinition) -> Vec<String> {
+    let mut programs = Vec::new();
+    if let McpTransport::Stdio { command, .. } = &definition.transport {
+        programs.push(command.clone());
+    }
+    if let Some(probe) = cli_access_probe(&definition.id) {
+        programs.push(probe.binary.to_string());
+    }
+    if let Some(ApiAuthKind::CliToken { command, .. }) =
+        definition.api_spec.as_ref().map(|spec| &spec.auth)
+    {
+        programs.push(command.clone());
+    }
+    let mut seen = std::collections::HashSet::new();
+    programs.retain(|program| seen.insert(program.clone()));
+    programs
+}
+
 /// Return the built-in MCP registry — official servers only
 pub fn builtin_registry() -> Vec<McpDefinition> {
     vec![
@@ -152,7 +185,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-github".into(),
             name: "GitHub".into(),
-            description: "Issues, PRs, Actions, repos — MCP for agents (Quick Prompts) + REST API for désagentified ApiCall steps".into(),
+            description: "Issues, PRs, Actions, repositories — MCP for agents (Quick Prompts) + REST API for deterministic ApiCall steps".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@modelcontextprotocol/server-github".into()],
@@ -234,7 +267,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-postgres".into(),
             name: "PostgreSQL".into(),
-            description: "SQL queries and schema management — official Anthropic server".into(),
+            description: "SQL queries and schema management — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@modelcontextprotocol/server-postgres".into()],
@@ -272,7 +305,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-sqlite".into(),
             name: "SQLite".into(),
-            description: "Embedded database queries — official MCP server".into(),
+            description: "Embedded database queries — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "uvx".into(),
                 args: vec!["mcp-server-sqlite".into()],
@@ -418,7 +451,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-brave-search".into(),
             name: "Brave Search".into(),
-            description: "Web search and local search — official Anthropic server".into(),
+            description: "Web search and local search — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@modelcontextprotocol/server-brave-search".into()],
@@ -436,7 +469,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-fetch".into(),
             name: "Fetch".into(),
-            description: "HTTP requests and web content extraction — official Anthropic server".into(),
+            description: "HTTP requests and web content extraction — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "uvx".into(),
                 args: vec!["mcp-server-fetch".into()],
@@ -492,7 +525,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-slack".into(),
             name: "Slack".into(),
-            description: "Messages, channels, users — official Anthropic server".into(),
+            description: "Messages, channels, users — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@modelcontextprotocol/server-slack".into()],
@@ -587,7 +620,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-atlassian".into(),
             name: "Atlassian (Jira + Confluence)".into(),
-            description: "Jira issues / search / projects / Confluence — MCP for agents (Quick Prompts) + REST API for désagentified ApiCall steps".into(),
+            description: "Jira issues / search / projects / Confluence — MCP for agents (Quick Prompts) + REST API for deterministic ApiCall steps".into(),
             transport: McpTransport::Stdio {
                 command: "uvx".into(),
                 args: vec!["mcp-atlassian".into()],
@@ -709,7 +742,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-filesystem".into(),
             name: "Filesystem".into(),
-            description: "Read/write local files — official Anthropic server".into(),
+            description: "Read/write local files — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@modelcontextprotocol/server-filesystem".into()],
@@ -871,7 +904,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-git".into(),
             name: "Git".into(),
-            description: "Local git repository operations — official MCP server".into(),
+            description: "Local git repository operations — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "uvx".into(),
                 args: vec!["mcp-server-git".into()],
@@ -896,7 +929,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
         McpDefinition {
             id: "mcp-resend".into(),
             name: "Resend".into(),
-            description: "Transactional + lifecycle email — MCP for agents (Quick Prompts) + REST API for désagentified ApiCall steps (CSM email pipelines at ~0 tokens/send)".into(),
+            description: "Transactional + lifecycle email — MCP for agents (Quick Prompts) + REST API for deterministic ApiCall steps (CSM email pipelines at ~0 tokens/send)".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "resend-mcp".into()],
@@ -1405,7 +1438,7 @@ Official docs: https://dev.mailjet.com/email/reference/
         McpDefinition {
             id: "mcp-memory".into(),
             name: "Memory".into(),
-            description: "Persistent knowledge graph for agents — official Anthropic server".into(),
+            description: "Persistent knowledge graph for agents — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@modelcontextprotocol/server-memory".into()],
@@ -1441,7 +1474,7 @@ Official docs: https://dev.mailjet.com/email/reference/
         McpDefinition {
             id: "mcp-sequential-thinking".into(),
             name: "Sequential Thinking".into(),
-            description: "Structured step-by-step reasoning for complex problems — official Anthropic server".into(),
+            description: "Structured step-by-step reasoning for complex problems — MCP reference server".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@modelcontextprotocol/server-sequential-thinking".into()],
@@ -1590,7 +1623,7 @@ Official docs: https://dev.mailjet.com/email/reference/
         McpDefinition {
             id: "mcp-gcloud".into(),
             name: "Google Cloud (gcloud)".into(),
-            description: "GCP resource management via gcloud CLI — official Google server".into(),
+            description: "GCP resource management via the gcloud CLI".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@anthropic-ai/gcloud-mcp@latest".into()],
@@ -1608,7 +1641,7 @@ Official docs: https://dev.mailjet.com/email/reference/
         McpDefinition {
             id: "mcp-bigquery".into(),
             name: "BigQuery".into(),
-            description: "SQL analytics on large datasets — official Google server".into(),
+            description: "SQL analytics on large datasets".into(),
             transport: McpTransport::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@anthropic-ai/bigquery-mcp@latest".into()],
@@ -1626,7 +1659,7 @@ Official docs: https://dev.mailjet.com/email/reference/
         McpDefinition {
             id: "mcp-google-analytics".into(),
             name: "Google Analytics 4".into(),
-            description: "GA4 reports, realtime data, account summaries — official Google server (read-only)".into(),
+            description: "GA4 reports, realtime data, account summaries (read-only)".into(),
             transport: McpTransport::Stdio {
                 command: "uvx".into(),
                 args: vec!["analytics-mcp".into()],
@@ -3085,6 +3118,36 @@ mod tests {
             expected.len(),
             "ONLY mcp-gitlab + mcp-fastly should carry the `cli` tag — found: {:?}",
             cli_tagged,
+        );
+    }
+
+    #[test]
+    fn a_description_never_claims_an_origin_the_badge_denies() {
+        // The badge reads `official` and `publisher`: a description saying
+        // « official » on a non-official entry contradicts it on screen.
+        for definition in builtin_registry().iter().filter(|d| !d.official) {
+            assert!(
+                !definition.description.to_lowercase().contains("official"),
+                "{} is not official but its description says so: {}",
+                definition.id,
+                definition.description
+            );
+        }
+    }
+
+    #[test]
+    fn required_programs_name_what_each_access_starts() {
+        let reg = builtin_registry();
+        let programs =
+            |id: &str| required_programs(reg.iter().find(|d| d.id == id).expect("registered"));
+        assert_eq!(programs("mcp-git"), ["uvx"]);
+        assert_eq!(programs("mcp-github"), ["npx"]);
+        assert_eq!(programs("mcp-gitlab"), ["glab"]);
+        assert_eq!(programs("mcp-fastly"), ["fastly-mcp", "fastly"]);
+        assert_eq!(programs("api-microsoft-365"), ["az"]);
+        assert!(
+            programs("mcp-linear").is_empty(),
+            "a remote server starts nothing"
         );
     }
 }

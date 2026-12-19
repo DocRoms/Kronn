@@ -153,3 +153,14 @@
   font-size: var(--kr-fs-base);
   color: var(--kr-text-secondary);
 }
+
+/* KT-2329 — the notify URLs the file masks, with the choice to keep one. */
+.export-cited-keep {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  flex-shrink: 0;
+  font-size: var(--kr-fs-base);
+  color: var(--kr-text-primary);
+  cursor: pointer;
+}

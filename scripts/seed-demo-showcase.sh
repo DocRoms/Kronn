@@ -114,7 +114,7 @@ put() {  # put <path> <json> <label>
 put /external-api/connections/external-api-litellm '{
   "display_name":"LiteLLM",
   "mention_alias":"litellm",
-  "endpoint":"https://litellm.demo.internal",
+  "endpoint":"https://litellm.demo.example.test",
   "origin_preset":"lite_llm",
   "economy_model":"gpt-4.1-mini",
   "default_model":"claude-sonnet-4-6",

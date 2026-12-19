@@ -137,6 +137,24 @@ pub fn mask_value(value: &str) -> String {
     format!("{head}...{tail}")
 }
 
+/// `keyed_digest` under a key derived from the instance key's bytes for this
+/// `domain`, so a digest of secrets is no offline oracle (KT-2333). Empty when
+/// there is no valid key: such a digest never matches.
+pub fn secret_keyed_digest(secret: &str, domain: &[u8], message: &[u8]) -> String {
+    let Ok(master) = parse_secret(secret.trim()) else {
+        return String::new();
+    };
+    let derived = keyed_digest(&master, b"kronn-derived-key", domain);
+    let mut key = [0u8; 32];
+    for (byte, pair) in key.iter_mut().zip(derived.as_bytes().chunks(2)) {
+        *byte = std::str::from_utf8(pair)
+            .ok()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            .unwrap_or_default();
+    }
+    keyed_digest(&key, domain, message)
+}
+
 /// Domain-separated fingerprint ("KID") of a 32-byte encryption key.
 ///
 /// Lets us record *which* key encrypted a row and later check a candidate key
@@ -457,6 +475,19 @@ mod tests {
         let ct = encrypt("token-value", &key).unwrap();
         let pt = decrypt(&ct, &key).unwrap();
         assert_eq!(pt, "token-value");
+    }
+
+    /// KT-2333 — the digest key comes from the key's bytes: two spellings of
+    /// one key give one digest, and no key gives an empty digest.
+    #[test]
+    fn a_secret_keyed_digest_reads_the_key_not_its_spelling() {
+        let key = generate_secret();
+        let digest = secret_keyed_digest(&key, b"d", b"m");
+        assert_eq!(digest.len(), 64);
+        assert_eq!(secret_keyed_digest(&key.to_uppercase(), b"d", b"m"), digest);
+        assert_ne!(secret_keyed_digest(&key, b"other", b"m"), digest);
+        assert_eq!(secret_keyed_digest("", b"d", b"m"), "");
+        assert_eq!(secret_keyed_digest("not a key", b"d", b"m"), "");
     }
 
     #[test]

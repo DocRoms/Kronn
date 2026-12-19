@@ -462,7 +462,7 @@ impl SensitiveSubstrings {
     /// remote (KT-2280): already public, quoting it leaks nothing. The blobs are read
     /// from Kronn's private mirror, never from a ref of the worktree, which the worker
     /// moves at will. Nothing is forgotten when the project's place in its repository
-    /// cannot be read.
+    /// cannot be read; each such way out logs why (KT-2280).
     pub fn forget_published(&mut self, worktree: &Path, upstream: &UpstreamTips) {
         let sources: std::collections::BTreeSet<String> = self
             .entries
@@ -471,11 +471,20 @@ impl SensitiveSubstrings {
             .filter(|(_, source)| is_env_file(source))
             .map(|(_, source)| source.clone())
             .collect();
-        if sources.is_empty() || upstream.tips.is_empty() {
+        if sources.is_empty() {
+            return;
+        }
+        if upstream.tips.is_empty() {
+            log_nothing_forgotten(upstream, "the remote has no known tip", true);
             return;
         }
         let sources: Vec<String> = sources.into_iter().collect();
         let Some(prefix) = project_prefix(worktree) else {
+            log_nothing_forgotten(
+                upstream,
+                "the project's place in its repository cannot be read",
+                true,
+            );
             return;
         };
         // Judged at the path read too: a project under `.ssh/` would read a key file.
@@ -488,6 +497,11 @@ impl SensitiveSubstrings {
             .filter(|(_, path)| is_env_file(path))
             .unzip();
         if sources.is_empty() {
+            log_nothing_forgotten(
+                upstream,
+                "each `.env*` path is a key file's path in the repository",
+                false,
+            );
             return;
         }
         let mut published: Vec<SensitiveSubstrings> =
@@ -495,13 +509,17 @@ impl SensitiveSubstrings {
         // One read per tip, whatever the number of sources; a blob larger than a
         // sensitive file is left out, its values then stay known.
         for tip in &upstream.tips {
-            blobs_at_commit(
+            let read = blobs_at_commit(
                 &upstream.mirror,
                 tip,
                 &paths,
                 MAX_SENSITIVE_FILE_BYTES,
                 &mut |at, blob| published[at].add_file(blob, &sources[at]),
             );
+            if let Err(reason) = read {
+                log_nothing_forgotten(upstream, reason, true);
+                return;
+            }
         }
         // Per source, the windows of what it publishes: a local copy that differs keeps
         // its own runs, not the published ones it still holds.
@@ -754,6 +772,29 @@ fn added_lines_only(text: &str, before: &HashSet<[u8; 32]>) -> String {
 pub struct UpstreamTips {
     pub mirror: std::path::PathBuf,
     pub tips: Vec<String>,
+    /// The project whose remote this is, named in the audit's log lines (KT-2280).
+    pub project: String,
+}
+
+/// KT-2280 — the line a published-default lookup that forgets nothing logs: the
+/// project and the reason, never a value nor a file's content.
+fn log_nothing_forgotten(upstream: &UpstreamTips, reason: &str, warn: bool) {
+    const THEN: &str = "no published `.env*` default is trusted: every `.env*` file stays \
+                        scanned (fail closed)";
+    let project = upstream.project.as_str();
+    if warn {
+        tracing::warn!(
+            target: "kronn::docs_write_filter",
+            project,
+            "document audit: {reason}; {THEN}"
+        );
+    } else {
+        tracing::info!(
+            target: "kronn::docs_write_filter",
+            project,
+            "document audit: {reason}; {THEN}"
+        );
+    }
 }
 
 /// A git command bound to the private mirror: its objects, refs and config are
@@ -805,7 +846,7 @@ fn upstream_lines(
         ));
         wanted.sort();
         wanted.dedup();
-        for (path, lines) in lines_at_commit(&upstream.mirror, tip, &prefix, &wanted) {
+        for (path, lines) in lines_at_commit(upstream, tip, &prefix, &wanted) {
             merged.entry(path).or_default().extend(lines);
         }
     }
@@ -913,11 +954,11 @@ fn upstream_document_paths(
 }
 
 /// Fingerprints of the lines each of `paths` (relative to the project, `prefix`
-/// its place in the repository) holds at commit `tip` of the private repository
-/// `mirror`. A document missing at `tip`, unreadable or larger than the audit
+/// its place in the repository) holds at commit `tip` of the private mirror of
+/// `upstream`. A document missing at `tip`, unreadable or larger than the audit
 /// buffer is left out.
 fn lines_at_commit(
-    mirror: &Path,
+    upstream: &UpstreamTips,
     tip: &str,
     prefix: &str,
     paths: &[std::path::PathBuf],
@@ -933,8 +974,9 @@ fn lines_at_commit(
         })
         .collect();
     let names: Vec<String> = named.iter().map(|(_, name)| name.clone()).collect();
-    blobs_at_commit(
-        mirror,
+    // A tip the mirror cannot answer exempts only the lines it did hand back.
+    let read = blobs_at_commit(
+        &upstream.mirror,
         tip,
         &names,
         MAX_AUDIT_BUFFER_BYTES,
@@ -945,6 +987,13 @@ fn lines_at_commit(
             );
         },
     );
+    if let Err(reason) = read {
+        tracing::warn!(
+            target: "kronn::docs_write_filter",
+            project = upstream.project.as_str(),
+            "document audit: {reason}; an upstream line it did not read is not exempted (fail closed)"
+        );
+    }
     found
 }
 
@@ -952,19 +1001,22 @@ fn lines_at_commit(
 /// `names`, handed to `found` with its index, in one `cat-file --batch` run. A name
 /// missing at `tip`, holding no blob, larger than `max_bytes` or holding a line feed,
 /// a carriage return (git drops a trailing one: another path) or a NUL is left out.
+/// `Err` (the reason) when git cannot be started or its answers cannot be read: the
+/// names not yet handed to `found` are then unread (KT-2280).
 fn blobs_at_commit(
     mirror: &Path,
     tip: &str,
     names: &[String],
     max_bytes: usize,
     found: &mut dyn FnMut(usize, &[u8]),
-) {
+) -> Result<(), &'static str> {
     use std::io::{BufRead, Read, Write};
+    const NOT_STARTED: &str = "git cannot be started on the private mirror";
     let asked: Vec<usize> = (0..names.len())
         .filter(|&at| !names[at].contains(['\n', '\r', '\0']))
         .collect();
     if asked.is_empty() {
-        return;
+        return Ok(());
     }
     let Ok(mut child) = mirror_git(mirror)
         .args(["cat-file", "--batch"])
@@ -973,11 +1025,11 @@ fn blobs_at_commit(
         .stderr(std::process::Stdio::null())
         .spawn()
     else {
-        return;
+        return Err(NOT_STARTED);
     };
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
-        return;
+        return Err(NOT_STARTED);
     };
     let requests: String = asked
         .iter()
@@ -988,10 +1040,11 @@ fn blobs_at_commit(
         let _ = stdin.write_all(requests.as_bytes());
     });
     let mut reader = std::io::BufReader::new(stdout);
-    for &at in &asked {
+    // `all` stops at the first answer that cannot be read: git answers every name.
+    let answered = asked.iter().all(|&at| {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 {
-            break;
+            return false;
         }
         let mut fields = header.split_whitespace().rev();
         let size = fields.next().and_then(|n| n.parse::<usize>().ok());
@@ -999,30 +1052,33 @@ fn blobs_at_commit(
         // `<spec> missing` has no body; any other answer has one, whatever its
         // type (a directory answers `tree`): skip it or it is read as a header.
         let (Some(size), Some(kind)) = (size, kind) else {
-            continue;
+            return true;
         };
         // The body and git's line feed; a size that overflows stops the reading.
         let Some(framed) = size.checked_add(1) else {
-            break;
+            return false;
         };
         if kind != "blob" || size > max_bytes {
             let mut sink = std::io::sink();
             // A short body leaves the answers out of step: stop reading them.
             let drained = std::io::copy(&mut reader.by_ref().take(framed as u64), &mut sink);
-            if drained.ok() != Some(framed as u64) {
-                break;
-            }
-            continue;
+            return drained.ok() == Some(framed as u64);
         }
         let mut body = vec![0u8; framed];
         if reader.read_exact(&mut body).is_err() || body.pop() != Some(b'\n') {
-            break;
+            return false;
         }
         found(at, &body);
-    }
+        true
+    });
     let _ = child.kill();
     let _ = child.wait();
     let _ = writer.join();
+    if answered {
+        Ok(())
+    } else {
+        Err("the private mirror's answers cannot be read")
+    }
 }
 
 const MAX_AUDIT_BUFFER_BYTES: usize = 16 * 1024 * 1024;
@@ -1526,6 +1582,7 @@ mod tests {
         UpstreamTips {
             mirror,
             tips: vec![String::from_utf8(tip).unwrap().trim().to_string()],
+            project: "fixture-project".to_string(),
         }
     }
 
@@ -2866,6 +2923,138 @@ mod tests {
         assert!(leaks(&known_after(root, Some(&none)), "local.example.test"));
     }
 
+    /// KT-2280 — a lookup that forgets nothing logs one line naming the project and
+    /// the reason, never a value: no tip, a project whose place in its repository
+    /// cannot be read, a project under a key directory, a mirror git cannot read.
+    #[test]
+    fn each_lookup_that_forgets_nothing_logs_why() {
+        #[derive(Clone, Default)]
+        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        const SECRET: &str = "actuallySecretValue123";
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = tmp.path();
+        fixture_committed(root, ".ssh/app/.env", &format!("API_KEY={SECRET}\n"));
+        let remote = fixture_remote(root, "HEAD", scratch.path());
+        let project = root.join(".ssh/app");
+        assert!(leaks(&known_after(&project, Some(&remote)), SECRET));
+        let none = UpstreamTips {
+            tips: Vec::new(),
+            ..remote.clone()
+        };
+        assert!(leaks(&known_after(&project, Some(&none)), SECRET));
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join(".env"), format!("API_KEY={SECRET}\n")).unwrap();
+        assert!(leaks(&known_after(outside.path(), Some(&remote)), SECRET));
+        // A published default the mirror answers is forgotten; one it cannot is not.
+        let (published, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fixture_committed(published.path(), ".env", &format!("API_KEY={SECRET}\n"));
+        let readable = fixture_remote(published.path(), "HEAD", scratch.path());
+        assert!(!leaks(
+            &known_after(published.path(), Some(&readable)),
+            SECRET
+        ));
+        let gone = UpstreamTips {
+            mirror: scratch.path().join("gone.git"),
+            ..readable.clone()
+        };
+        assert!(leaks(&known_after(published.path(), Some(&gone)), SECRET));
+        let not_a_repository = UpstreamTips {
+            mirror: scratch.path().to_path_buf(),
+            ..readable.clone()
+        };
+        assert!(leaks(
+            &known_after(published.path(), Some(&not_a_repository)),
+            SECRET
+        ));
+
+        let logs = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        for (level, reason) in [
+            (
+                "INFO",
+                "each `.env*` path is a key file's path in the repository",
+            ),
+            ("WARN", "the remote has no known tip"),
+            (
+                "WARN",
+                "the project's place in its repository cannot be read",
+            ),
+            ("WARN", "git cannot be started on the private mirror"),
+            ("WARN", "the private mirror's answers cannot be read"),
+        ] {
+            let line = logs
+                .lines()
+                .find(|line| line.contains(reason))
+                .unwrap_or_else(|| panic!("no line for « {reason} »: {logs}"));
+            assert!(line.contains(level), "{line}");
+            assert!(line.contains(&remote.project), "{line}");
+            assert!(line.contains("every `.env*` file stays scanned"), "{line}");
+        }
+        assert!(
+            !logs.contains(SECRET) && !logs.contains("API_KEY"),
+            "{logs}"
+        );
+    }
+
+    /// KT-2280 — a mirror that cannot answer for a document's upstream lines logs
+    /// why: none of them is exempted.
+    #[test]
+    fn a_mirror_that_cannot_answer_for_upstream_lines_logs_why() {
+        #[derive(Clone, Default)]
+        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let (tmp, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fixture_committed(tmp.path(), "docs/a.md", "# A\n\nA published line.\n");
+        let gone = UpstreamTips {
+            mirror: scratch.path().join("gone.git"),
+            ..fixture_remote(tmp.path(), "HEAD", scratch.path())
+        };
+        let lines = upstream_lines(tmp.path(), &gone, &[std::path::PathBuf::from("docs/a.md")]);
+        assert!(lines.is_empty(), "{lines:?}");
+        let logs = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let line = logs
+            .lines()
+            .find(|line| line.contains("git cannot be started on the private mirror"))
+            .unwrap_or_else(|| panic!("no line: {logs}"));
+        assert!(
+            line.contains("WARN") && line.contains(&gone.project),
+            "{line}"
+        );
+        assert!(line.contains("is not exempted"), "{line}");
+    }
+
     /// Through the audit: the tips read before the step forget the published
     /// default; without them (no `repo_url`, a failed fetch) it is rejected.
     #[tokio::test]
@@ -2961,7 +3150,7 @@ mod tests {
         ]
         .map(String::from);
         let mut found = Vec::new();
-        blobs_at_commit(
+        let read = blobs_at_commit(
             &remote.mirror,
             &remote.tips[0],
             &names,
@@ -2969,6 +3158,7 @@ mod tests {
             &mut |at, body| found.push((at, body.to_vec())),
         );
         assert_eq!(found, vec![(6, b"small\n".to_vec())]);
+        assert_eq!(read, Ok(()), "a name left out is no failure to read");
     }
 
     /// A snapshot without documents asked the remote nothing: the audit asks it once,

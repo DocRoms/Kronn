@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../lib/I18nContext';
 import { confirmOutage, noteBackendAnswered, recordServerError, resetNotifications, setNotices } from '../../../lib/notifications';
+import { reportNativeBuild } from '../../../hooks/useSystemNotices';
 import { ActivityBell, OUTAGE_AUTO_OPEN_MS } from '../ActivityBell';
 
 vi.mock('../../../lib/api', async () => {
@@ -188,5 +189,34 @@ describe('what is in progress (KT-1684) and what waits (KT-2247)', () => {
     expect(screen.getByTestId('activity-bell-badge')).toBeInTheDocument();
     act(() => { confirmOutage(); });
     expect(screen.queryByTestId('activity-bell-badge')).toBeNull();
+  });
+});
+
+describe('native backend rebuild', () => {
+  it('updates one notice across a restart and clears it when no swap is needed', async () => {
+    const bell = await renderBell();
+    act(() => reportNativeBuild('building'));
+    expect(screen.getByTestId('activity-bell-dot')).toBeInTheDocument();
+    expect(bell).toHaveAccessibleName(/Compilation en arrière-plan/);
+    await act(async () => { fireEvent.click(bell); });
+    expect(screen.getByTestId('notif-notice')).toHaveTextContent('version actuelle');
+    act(() => reportNativeBuild('restarting'));
+    expect(screen.getByTestId('notif-notice')).toHaveTextContent('Redémarrage');
+    act(() => reportNativeBuild('ready'));
+    expect(screen.getByTestId('notif-notice')).toHaveTextContent('Kronn a redémarré');
+    await act(async () => { fireEvent.click(screen.getByTestId('notif-notice-dismiss-native:ready')); });
+    expect(screen.queryByTestId('notif-notice')).toBeNull();
+    act(() => { reportNativeBuild('building'); reportNativeBuild('idle'); });
+    expect(screen.queryByTestId('notif-notice')).toBeNull();
+  });
+
+  it('reports a build failure or low disk without faking a backend outage', async () => {
+    const bell = await renderBell();
+    act(() => reportNativeBuild('failed'));
+    await act(async () => { fireEvent.click(bell); });
+    expect(screen.getByTestId('notif-notice')).toHaveTextContent('Échec de la compilation');
+    act(() => reportNativeBuild('blocked'));
+    expect(screen.getByTestId('notif-notice')).toHaveTextContent('espace disque');
+    expect(screen.queryByTestId('notif-outage')).toBeNull();
   });
 });

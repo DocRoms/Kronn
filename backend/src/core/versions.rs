@@ -671,28 +671,45 @@ mod tests {
                 }),
             )
             .route(
+                "/late",
+                get(|| async {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    r#"{"version":"20.1.2"}"#
+                }),
+            )
+            .route(
                 "/slow",
                 get(|| async { std::future::pending::<String>().await }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_millis(250))
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
+        // Only the route that never answers meets a timeout: a 250 ms bound on
+        // the others failed them whenever a loaded host was slower (KT-2358).
+        let client = |timeout: Option<Duration>| {
+            let builder = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy();
+            match timeout {
+                Some(timeout) => builder.timeout(timeout),
+                None => builder,
+            }
             .build()
-            .unwrap();
+            .unwrap()
+        };
+        let (answering, short) = (client(None), client(Some(Duration::from_millis(250))));
         for (path, error) in [
             ("ok", None),
+            ("late", None),
             ("malformed", Some("stable numeric release")),
             ("limited", Some("HTTP 429")),
             ("large", Some("size limit")),
             ("chunked", Some("size limit")),
             ("slow", Some("could not be reached")),
         ] {
+            let client = if path == "slow" { &short } else { &answering };
             let result =
-                fetch_stable_at(&client, CCUSAGE_SOURCE, &format!("http://{address}/{path}")).await;
+                fetch_stable_at(client, CCUSAGE_SOURCE, &format!("http://{address}/{path}")).await;
             assert_eq!(
                 result.source_url.as_deref(),
                 Some(CCUSAGE_SOURCE.url().as_str())

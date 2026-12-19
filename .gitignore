@@ -31,6 +31,7 @@ frontend/node_modules/
 frontend/node_modules
 desktop/node_modules
 frontend/node_modules_old/
+frontend/.vite/
 frontend/dist/
 .pnpm-store/
 
