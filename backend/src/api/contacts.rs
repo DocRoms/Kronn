@@ -5,15 +5,62 @@ use axum::{
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{AddContactRequest, AddContactResult, ApiResponse, Contact, NetworkInfo};
+use crate::models::{
+    AddContactRequest, AddContactResult, ApiErrorCode, ApiResponse, Contact, NetworkInfo,
+};
 use crate::AppState;
 
-/// GET /api/contacts
-pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<Vec<Contact>>> {
+/// GET /api/contacts — each contact with how its address is reached (KT-2369).
+pub async fn list(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<Vec<crate::models::ContactView>>> {
     match state.db.with_conn(crate::db::contacts::list_contacts).await {
-        Ok(contacts) => Json(ApiResponse::ok(contacts)),
+        Ok(contacts) => Json(ApiResponse::ok(
+            contacts
+                .into_iter()
+                .map(|contact| crate::models::ContactView {
+                    transport: crate::db::contacts::contact_transport(&contact.kronn_url),
+                    contact,
+                })
+                .collect(),
+        )),
         Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
     }
+}
+
+/// No Kronn answers at the code's address; `error_params.address` names it.
+async fn unreachable_refusal(kronn_url: &str) -> Json<ApiResponse<AddContactResult>> {
+    let hint = diagnose_unreachable(kronn_url).await;
+    let address = kronn_url
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .to_string();
+    let mut refused = ApiResponse::err_coded(
+        ApiErrorCode::ContactPeerUnreachable,
+        format!(
+            "Pairing not completed: the peer is unreachable ({hint}). The pairing code \
+             stays valid for {} days: retry once the network works.",
+            crate::db::contacts::PAIRING_OFFER_TTL_DAYS
+        ),
+    );
+    refused.error_params.insert("address".into(), address);
+    Json(refused)
+}
+
+/// KT-2369 — a plain address on the network is refused before anything else:
+/// `kronns:` (a TLS proxy) is required between machines.
+const PLAIN_ADDRESS: &str = "A plain kronn: address is only dialled on this machine: between \
+     machines its messages could be read and forged on the network. Declare a TLS proxy \
+     (Settings > You > Identity) and use its kronns: code, or start Kronn with \
+     KRONN_ALLOW_PLAIN_CONTACTS=1 to accept that risk";
+
+fn plain_address_refused(kronn_url: &str) -> Json<ApiResponse<AddContactResult>> {
+    let mut refused = ApiResponse::err_coded(ApiErrorCode::ContactPlainAddress, PLAIN_ADDRESS);
+    refused.error_params.insert(
+        "address".into(),
+        kronn_url.trim_start_matches("http://").to_string(),
+    );
+    Json(refused)
 }
 
 /// What a bare invite code (an address) gets: it pairs nobody.
@@ -23,11 +70,19 @@ const BARE_CODE_HINT: &str = "A bare invite code is only an address and cannot p
 
 /// What the accepting side answers to any pairing it cannot complete: the same
 /// words whatever the reason, so they tell nothing about which contacts exist.
-const PAIR_REFUSED: &str = "Pairing refused: the pairing code is unknown, expired or already \
-     used, or it does not fit this contact. A code pairs a new contact only; a contact that \
-     already exists on this instance needs a code issued for it (Re-pair on its entry), or \
-     must be deleted on both sides first. Generate a new pairing code on this instance \
-     (Settings > Identity) and paste it on the other side.";
+/// The side that pasted the code reads it (KT-2370: worded for that reader).
+const PAIR_REFUSED: &str = "Pairing refused by the other Kronn: the code is unknown, expired or \
+     already used, or that Kronn already lists you as a contact. Ask it for a new code: Re-pair \
+     on its entry for you if it still lists you, otherwise a new pairing code (Settings > \
+     Identity).";
+
+/// A refusal of `add` the interface words itself (KT-2370), English for agents.
+fn add_refused(
+    code: ApiErrorCode,
+    reason: impl Into<String>,
+) -> Json<ApiResponse<AddContactResult>> {
+    Json(ApiResponse::err_coded(code, reason))
+}
 
 /// Body of `POST /api/contacts/pairing-offer`.
 #[derive(Debug, Default, Deserialize)]
@@ -42,32 +97,55 @@ pub struct PairingOfferRequest {
 /// public invite code, `#`, and a fresh random secret (KT-1650). The secret is
 /// shown once; only its hash is kept, until a peer spends it (7 days at most).
 /// Without a `contact_id` the code pairs a NEW contact only.
-pub async fn pairing_offer(
-    State(state): State<AppState>,
-    body: Option<Json<PairingOfferRequest>>,
-) -> Json<ApiResponse<String>> {
-    let contact_id = body.and_then(|Json(b)| b.contact_id);
+///
+/// KT-2369 (D19) — a grant: the request is checked, then `confirm` (the
+/// strong confirmation, `api::contact_grants`) is awaited, then the code is
+/// made: no code is spent on a refusal.
+#[allow(clippy::result_large_err)] // the refusal is the response
+pub async fn pairing_offer_checked(
+    state: &AppState,
+    req: PairingOfferRequest,
+    confirm: impl std::future::Future<Output = Result<(), axum::response::Response>>,
+) -> Result<Json<ApiResponse<String>>, axum::response::Response> {
+    let contact_id = req.contact_id;
     let code = {
         let config = state.config.read().await;
         match try_build_invite_code(&config.server).await {
             Ok(code) => code,
-            Err(reason) => return Json(ApiResponse::err(reason)),
+            Err(reason) => return Ok(Json(ApiResponse::err(reason))),
         }
     };
-    match state
-        .db
-        .with_conn(move |conn| {
-            crate::db::contacts::create_pairing_offer(conn, contact_id.as_deref())
-        })
-        .await
-    {
-        Ok(Some(secret)) => Json(ApiResponse::ok(format!("{code}#{secret}"))),
-        Ok(None) => Json(ApiResponse::err(
-            "This contact cannot be re-paired: it is unknown, already paired or refused",
-        )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+    if let Some(id) = contact_id.clone() {
+        let repairable = state
+            .db
+            .with_conn(move |conn| {
+                Ok(crate::db::contacts::get_contact(conn, &id)?
+                    .is_some_and(|contact| contact.status != "refused"))
+            })
+            .await;
+        match repairable {
+            Ok(true) => {}
+            Ok(false) => return Ok(Json(ApiResponse::err(NOT_REPAIRABLE))),
+            Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {}", e)))),
+        }
     }
+    confirm.await?;
+    Ok(
+        match state
+            .db
+            .with_conn(move |conn| {
+                crate::db::contacts::create_pairing_offer(conn, contact_id.as_deref())
+            })
+            .await
+        {
+            Ok(Some(secret)) => Json(ApiResponse::ok(format!("{code}#{secret}"))),
+            Ok(None) => Json(ApiResponse::err(NOT_REPAIRABLE)),
+            Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        },
+    )
 }
+
+const NOT_REPAIRABLE: &str = "This contact cannot be re-paired: it is unknown or refused";
 
 /// POST /api/contacts — pair with a contact from the pairing code it gave.
 ///
@@ -76,56 +154,70 @@ pub async fn pairing_offer(
 /// request, which the peer accepts only against a live pairing code of its own.
 /// Both secrets are random and exchanged here once; from then on every P2P route
 /// asks for them, never just for the public invite code.
-pub async fn add(
-    State(state): State<AppState>,
-    Json(req): Json<AddContactRequest>,
-) -> Json<ApiResponse<AddContactResult>> {
+///
+/// KT-2369 (D19) — a grant: everything this side can check is checked, then
+/// `confirm` (the strong confirmation, `api::contact_grants`) is awaited, then
+/// the peer is asked to pair.
+#[allow(clippy::result_large_err)] // the refusal is the response
+pub async fn add_checked(
+    state: &AppState,
+    req: AddContactRequest,
+    confirm: impl std::future::Future<Output = Result<(), axum::response::Response>>,
+) -> Result<Json<ApiResponse<AddContactResult>>, axum::response::Response> {
+    const INVALID: &str = "Invalid pairing code. Format: kronn:pseudo@host:port#secret";
     let Some((invite_code, offer_secret)) =
         crate::db::contacts::split_pairing_code(&req.invite_code)
     else {
-        return Json(ApiResponse::err(
+        return Ok(
             if crate::db::contacts::parse_invite_code(&req.invite_code).is_some() {
-                BARE_CODE_HINT
+                add_refused(ApiErrorCode::ContactCodeBare, BARE_CODE_HINT)
             } else {
-                "Invalid pairing code. Format: kronn:pseudo@host:port#secret"
+                add_refused(ApiErrorCode::ContactCodeInvalid, INVALID)
             },
-        ));
+        );
     };
     let Some((pseudo, kronn_url)) = crate::db::contacts::parse_invite_code(&invite_code) else {
-        return Json(ApiResponse::err(
-            "Invalid pairing code. Format: kronn:pseudo@host:port#secret",
-        ));
+        return Ok(add_refused(ApiErrorCode::ContactCodeInvalid, INVALID));
     };
+    if crate::db::contacts::plain_to_network(&kronn_url)
+        && !crate::db::contacts::insecure_lan_allowed()
+    {
+        return Ok(plain_address_refused(&kronn_url));
+    }
 
-    // A contact that came in as a request, or predates pairing secrets, is paired
-    // in place (its row and shared discussions stay); a paired one is not touched.
+    // KT-2370 — a contact already listed is paired again in place, whatever its
+    // state (its row and shared discussions stay): a request, a contact to
+    // re-pair, or one whose other side lost the pairing. A refused one is not.
     let lookup = invite_code.clone();
     let existing = state
         .db
         .with_conn(move |conn| {
-            let found = crate::db::contacts::find_contact_by_invite_code(conn, &lookup)?;
-            Ok(match found {
-                Some(c) => {
-                    let paired = crate::db::contacts::is_paired(conn, &c.id)?;
-                    Some((c, paired))
-                }
-                None => None,
-            })
+            Ok(
+                match crate::db::contacts::find_contact_by_invite_code(conn, &lookup)? {
+                    Some(c) => {
+                        let held = crate::db::contacts::inbound_secret_hash(conn, &c.id)?;
+                        Some((c, held))
+                    }
+                    None => None,
+                },
+            )
         })
         .await;
-    let existing_id = match existing {
-        Ok(Some((c, false))) if c.status != "refused" => Some(c.id),
-        Ok(Some(_)) => {
-            return Json(ApiResponse::err(
-                "Contact already exists: delete it on both sides before pairing again",
+    let (existing_id, expected_inbound_hash) = match existing {
+        Ok(Some((c, _))) if c.status == "refused" => {
+            return Ok(add_refused(
+                ApiErrorCode::ContactBlocked,
+                "You refused this contact: delete it from Contacts, then paste the code again",
             ))
         }
-        Ok(None) => None,
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(Some((c, held))) => (Some(c.id), held),
+        Ok(None) => (None, None),
+        Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {}", e)))),
     };
 
     if !state.p2p.enabled() {
-        return Json(ApiResponse::err(
+        return Ok(add_refused(
+            ApiErrorCode::ContactP2pOff,
             "P2P connections are off: turn them on to pair a contact",
         ));
     }
@@ -133,19 +225,66 @@ pub async fn add(
         let config = state.config.read().await;
         match try_build_invite_code(&config.server).await {
             Ok(code) => code,
-            Err(reason) => return Json(ApiResponse::err(reason)),
+            Err(reason) => return Ok(add_refused(ApiErrorCode::ContactInviteUnavailable, reason)),
         }
     };
     let Some(base) = crate::db::contacts::contact_base_url(&kronn_url) else {
-        return Json(ApiResponse::err("Contact address is invalid"));
+        return Ok(add_refused(
+            ApiErrorCode::ContactCodeInvalid,
+            "Contact address is invalid",
+        ));
     };
     let Ok(url) = reqwest::Url::parse(&format!("{base}/api/contacts/pair")) else {
-        return Json(ApiResponse::err("Contact address is invalid"));
+        return Ok(add_refused(
+            ApiErrorCode::ContactCodeInvalid,
+            "Contact address is invalid",
+        ));
     };
+    if let Some((_, our_url)) = crate::db::contacts::parse_invite_code(&our_code) {
+        // KT-2369 — the peer dials this side back at the address our code names.
+        if crate::db::contacts::plain_to_network(&our_url)
+            && !crate::db::contacts::plain_to_network(&kronn_url)
+            && !crate::db::contacts::insecure_lan_allowed()
+        {
+            return Ok(plain_address_refused(&our_url));
+        }
+    }
     let client = match crate::core::safe_http::peer_client(std::time::Duration::from_secs(5)) {
         Ok(client) => client,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Ok(Json(ApiResponse::err(e))),
     };
+
+    // KT-2370 — the peer is reached first, with a request that grants nothing
+    // (its health route): an unreachable peer costs no code.
+    let Ok(health) = reqwest::Url::parse(&format!("{base}/api/health")) else {
+        return Ok(add_refused(
+            ApiErrorCode::ContactCodeInvalid,
+            "Contact address is invalid",
+        ));
+    };
+    let ping = async {
+        client
+            .get(health)
+            .send()
+            .await
+            .ok()
+            .filter(|resp| resp.status().is_success())
+    };
+    match crate::api::federation::unless_p2p_off(state, ping).await {
+        None => {
+            return Ok(add_refused(
+                ApiErrorCode::ContactP2pOff,
+                "P2P connections were turned off",
+            ))
+        }
+        Some(None) => return Ok(unreachable_refusal(&kronn_url).await),
+        Some(Some(_)) => {}
+    }
+
+    // Everything this side can check was checked and the peer answers: the
+    // code is asked now, before the peer spends its pairing code. Only a
+    // network failure or a refusal by the peer after this point costs it.
+    confirm.await?;
 
     let reverse_secret = crate::db::contacts::generate_secret();
     let body = serde_json::json!({
@@ -157,25 +296,24 @@ pub async fn add(
         let resp = client.post(url).json(&body).send().await.ok()?;
         resp.json::<serde_json::Value>().await.ok()
     };
-    match crate::api::federation::unless_p2p_off(&state, pair).await {
-        None => return Json(ApiResponse::err("P2P connections were turned off")),
-        Some(None) => {
-            let hint = diagnose_unreachable(&kronn_url).await;
-            return Json(ApiResponse::err(format!(
-                "Pairing not completed: the peer is unreachable ({hint}). The pairing code \
-                 stays valid for {} days: retry once the network works.",
-                crate::db::contacts::PAIRING_OFFER_TTL_DAYS
-            )));
+    match crate::api::federation::unless_p2p_off(state, pair).await {
+        None => {
+            return Ok(add_refused(
+                ApiErrorCode::ContactP2pOff,
+                "P2P connections were turned off",
+            ))
         }
+        Some(None) => return Ok(unreachable_refusal(&kronn_url).await),
         Some(Some(answer)) if answer.get("success").and_then(|v| v.as_bool()) == Some(true) => {}
         Some(Some(answer)) => {
             let reason = answer
                 .get("error")
                 .and_then(|v| v.as_str())
                 .unwrap_or("no reason given");
-            return Json(ApiResponse::err(format!(
-                "The peer refused the pairing: {reason}"
-            )));
+            return Ok(add_refused(
+                ApiErrorCode::ContactPeerRefused,
+                format!("The peer refused the pairing: {reason}"),
+            ));
         }
     }
 
@@ -195,29 +333,270 @@ pub async fn add(
         created_at: now,
         updated_at: now,
     };
+    let repaired = existing_id.is_some();
     let stored = state
         .db
         .with_conn(move |conn| {
             crate::db::contacts::complete_outbound_pairing(
                 conn,
                 existing_id.as_deref(),
+                expected_inbound_hash.as_deref(),
                 &new_contact,
                 &inbound_hash,
                 &offer_secret,
             )
         })
         .await;
-    match stored {
-        Ok(Some(contact)) => Json(ApiResponse::ok(AddContactResult {
-            contact,
-            warning: None,
-        })),
-        Ok(None) => Json(ApiResponse::err(
+    Ok(match stored {
+        Ok(Some(contact)) => {
+            // KT-2370 — a re-pair in place closes the sockets the old pairing opened.
+            if repaired {
+                let _ = state
+                    .ws_broadcast
+                    .send(crate::models::WsMessage::ContactChanged {
+                        contact_id: contact.id.clone(),
+                        pseudo: contact.pseudo.clone(),
+                        change: crate::models::ContactChange::Repaired,
+                    });
+            }
+            Json(ApiResponse::ok(AddContactResult {
+                contact,
+                warning: None,
+            }))
+        }
+        Ok(None) => add_refused(
+            ApiErrorCode::ContactNotStored,
             "Pairing not stored: the contact changed while the peer was being asked (paired, \
-             refused or deleted). Delete it on both sides and pair again.",
-        )),
+             refused or deleted). Ask for a new code and paste it again.",
+        ),
         Err(e) => Json(ApiResponse::err(format!("Failed to add contact: {}", e))),
+    })
+}
+
+pub use crate::models::{FormerRoom, FormerRooms};
+
+/// GET /api/contacts/former-rooms — for each contact this side can reach, the
+/// discussions its peer's deleted row was a member of. Reading gives nothing
+/// back: `give-back` does, on the person's request. KT-2370 — offered only once
+/// a handshake this side dialled to the contact's address proved the pairing:
+/// an invite code is public, and whoever redeems a pairing code under it is
+/// not the former contact until its address says so.
+pub async fn former_rooms(State(state): State<AppState>) -> Json<ApiResponse<Vec<FormerRooms>>> {
+    let offers = state
+        .db
+        .with_conn(|conn| {
+            let mut offers = Vec::new();
+            for contact in crate::db::contacts::list_contacts(conn)? {
+                if !crate::db::contacts::dials_outbound(&contact.status) {
+                    continue;
+                }
+                let rooms = crate::db::contacts::former_rooms(conn, &contact.id)?;
+                if rooms.is_empty() {
+                    continue;
+                }
+                let held = crate::db::contacts::inbound_secret_hash(conn, &contact.id)?;
+                offers.push((
+                    held,
+                    FormerRooms {
+                        contact_id: contact.id,
+                        rooms: rooms
+                            .into_iter()
+                            .map(|room| FormerRoom {
+                                discussion_id: room.discussion_id,
+                                title: room.title,
+                            })
+                            .collect(),
+                    },
+                ));
+            }
+            Ok(offers)
+        })
+        .await;
+    match offers {
+        Ok(offers) => Json(ApiResponse::ok(
+            offers
+                .into_iter()
+                .filter(|(held, offer)| {
+                    state
+                        .peer_links
+                        .outbound_proven(&offer.contact_id, held.as_deref())
+                })
+                .map(|(_, offer)| offer)
+                .collect(),
+        )),
+        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
     }
+}
+
+/// KT-2370 — what a give-back refused before the code reads.
+const GIVE_BACK_UNPROVEN: &str = "This contact has not connected from its own address yet: an \
+     invite code is public, so its discussions are given back only once Kronn dialled that \
+     address and the new pairing held there";
+
+/// POST /api/contacts/{id}/give-back — KT-2370: give a contact paired again the
+/// discussions its peer's deleted row was a member of. A share (D19): checked
+/// first, then `confirm` (the strong confirmation, `api::contact_grants`), then
+/// written; the peer is told of the discussions hosted here. The ids given back.
+#[allow(clippy::result_large_err)] // the refusal is the response
+pub async fn give_back_checked(
+    state: &AppState,
+    id: String,
+    confirm: impl std::future::Future<Output = Result<(), axum::response::Response>>,
+) -> Result<Json<ApiResponse<Vec<String>>>, axum::response::Response> {
+    let contact_id = id.clone();
+    let checked = state
+        .db
+        .with_conn(move |conn| {
+            let Some(contact) = crate::db::contacts::get_contact(conn, &contact_id)? else {
+                return Ok(Err((ApiErrorCode::ContactNotFound, "Contact not found")));
+            };
+            if !crate::db::contacts::dials_outbound(&contact.status) {
+                return Ok(Err((ApiErrorCode::GiveBackUnproven, GIVE_BACK_UNPROVEN)));
+            }
+            if crate::db::contacts::former_rooms(conn, &contact_id)?.is_empty() {
+                return Ok(Err((
+                    ApiErrorCode::GiveBackNothing,
+                    "No discussion to give back to this contact",
+                )));
+            }
+            Ok(Ok(crate::db::contacts::inbound_secret_hash(
+                conn,
+                &contact_id,
+            )?))
+        })
+        .await;
+    match checked {
+        // KT-2370 — anchored where the deleted contact was: its own address.
+        Ok(Ok(held)) if state.peer_links.outbound_proven(&id, held.as_deref()) => {}
+        Ok(Ok(_)) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::GiveBackUnproven,
+                GIVE_BACK_UNPROVEN,
+            )))
+        }
+        Ok(Err((code, reason))) => return Ok(Json(ApiResponse::err_coded(code, reason))),
+        Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {e}")))),
+    }
+    confirm.await?;
+    let given = state
+        .db
+        .with_conn(move |conn| crate::db::contacts::give_back_rooms(conn, &id))
+        .await;
+    match given {
+        Ok(rooms) => {
+            for room in rooms.iter().filter(|room| !room.received) {
+                crate::api::federation::announce_share(
+                    state,
+                    room.shared_id.clone(),
+                    room.title.clone(),
+                )
+                .await;
+            }
+            Ok(Json(ApiResponse::ok(
+                rooms.into_iter().map(|room| room.discussion_id).collect(),
+            )))
+        }
+        Err(e) => Ok(Json(ApiResponse::err(format!("DB error: {e}")))),
+    }
+}
+
+/// POST /api/contacts/{id}/chat — KT-2371: a chat with one contact, created
+/// already shared with it. A share (D19): checked first, then `confirm` (the
+/// strong confirmation, `api::contact_grants`), then the discussion and its
+/// share are written in one transaction: a refusal or a cancel creates nothing.
+/// The chat's id: the existing one, or the new one.
+#[allow(clippy::result_large_err)] // the refusal is the response
+pub async fn start_chat_checked(
+    state: &AppState,
+    id: String,
+    confirm: impl std::future::Future<Output = Result<(), axum::response::Response>>,
+) -> Result<Json<ApiResponse<String>>, axum::response::Response> {
+    let contact_id = id.clone();
+    let contact = state
+        .db
+        .with_conn(move |conn| {
+            let contact = crate::db::contacts::get_contact(conn, &contact_id)?;
+            let chat = crate::db::discussions::existing_chat(conn, &contact_id)?;
+            Ok((contact, chat))
+        })
+        .await;
+    // KT-2410 — an existing chat is a local read: it opens whatever the
+    // contact's status, with no code.
+    let contact = match contact {
+        Ok((Some(_), Some(existing))) => return Ok(Json(ApiResponse::ok(existing))),
+        Ok((Some(contact), None)) if contact.status == "accepted" => contact,
+        Ok((Some(contact), None)) => {
+            return Ok(Json(chat_refused(&contact.pseudo, &contact.status)))
+        }
+        Ok((None, _)) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactNotFound,
+                "Contact not found",
+            )))
+        }
+        Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {e}")))),
+    };
+    let (title, language) = {
+        let config = state.config.read().await;
+        (
+            crate::db::discussions::chat_title(&config.ui_language, &contact.pseudo),
+            config.language.clone(),
+        )
+    };
+    confirm.await?;
+    let (cid, ttl) = (contact.id.clone(), title.clone());
+    let created = state
+        .db
+        .with_conn(move |conn| {
+            // Another click may have created it while confirmation was open.
+            if let Some(id) = crate::db::discussions::existing_chat(conn, &cid)? {
+                return Ok(Ok((id, None)));
+            }
+            // Still accepted when it is written.
+            match crate::db::contacts::get_contact(conn, &cid)? {
+                Some(now) if now.status == "accepted" => {}
+                Some(now) => return Ok(Err(Some(now.status))),
+                None => return Ok(Err(None)),
+            }
+            let (id, shared_id) =
+                crate::db::discussions::create_shared_chat(conn, &ttl, &language, &cid)?;
+            Ok(Ok((id, Some(shared_id))))
+        })
+        .await;
+    match created {
+        Ok(Ok((discussion_id, shared_id))) => {
+            if let Some(shared_id) = shared_id {
+                crate::api::federation::announce_share(state, shared_id, title).await;
+            }
+            Ok(Json(ApiResponse::ok(discussion_id)))
+        }
+        Ok(Err(Some(status))) => Ok(Json(chat_refused(&contact.pseudo, &status))),
+        Ok(Err(None)) => Ok(Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactNotFound,
+            "Contact not found",
+        ))),
+        Err(e) => Ok(Json(ApiResponse::err(e.to_string()))),
+    }
+}
+
+/// KT-2410 — no chat with a contact that is not accepted: what to do first,
+/// worded by the interface.
+fn chat_refused(pseudo: &str, status: &str) -> ApiResponse<String> {
+    let mut refused = if status == crate::db::contacts::STATUS_NEEDS_REPAIR {
+        ApiResponse::err_coded(
+            ApiErrorCode::ContactNeedsRepair,
+            "This contact refuses the connection: re-pair it, then open the chat again",
+        )
+    } else {
+        ApiResponse::err_coded(
+            ApiErrorCode::ContactNotAccepted,
+            "A chat opens with an accepted contact only",
+        )
+    };
+    refused
+        .error_params
+        .insert("contact".into(), pseudo.to_owned());
+    refused
 }
 
 /// Body of `POST /api/contacts/pair`: a peer completes a pairing with a pairing
@@ -240,9 +619,13 @@ pub struct PairResponse {
 }
 
 /// POST /api/contacts/pair — auth-exempt (a remote peer has no bearer token),
-/// gated on a live pairing code. The code is spent by the first successful
-/// pairing; an already paired contact is never overwritten, so a leaked code
-/// cannot take over an existing contact.
+/// gated on a live pairing code, spent by the first successful pairing. A code
+/// handed out for a new contact pairs a new contact only: it never rebinds a
+/// listed one, and never gives it the discussions of a deleted contact with
+/// the same invite code — the caller's invite code is its own claim, not a
+/// proof (KT-2370: this side's person gives those back, with its code). A code
+/// handed out from a listed contact's Re-pair pairs that contact again in
+/// place, and nobody else.
 pub async fn pair(
     State(state): State<AppState>,
     Json(req): Json<PairRequest>,
@@ -261,6 +644,10 @@ pub async fn pair(
     let Some((pseudo, kronn_url)) = crate::db::contacts::parse_invite_code(&invite_code) else {
         return refused();
     };
+    // KT-2369 — this side would dial it back over plain http on the network.
+    if crate::db::contacts::contact_base_url(&kronn_url).is_none() {
+        return refused();
+    }
     let our_pseudo = {
         let config = state.config.read().await;
         invite_pseudo(&config.server)
@@ -280,14 +667,27 @@ pub async fn pair(
             // Held through the write: P2P cannot turn off in between.
             let on = gate.read();
             if !*on {
-                return Ok(false);
+                return Ok(None);
             }
-            crate::db::contacts::accept_pairing(conn, &attempt)
+            if !crate::db::contacts::accept_pairing(conn, &attempt)? {
+                return Ok(None);
+            }
+            crate::db::contacts::find_contact_by_invite_code(conn, &attempt.invite_code)
         })
         .await;
     match paired {
-        Ok(true) => Json(ApiResponse::ok(PairResponse { pseudo: our_pseudo })),
-        Ok(false) => refused(),
+        Ok(Some(contact)) => {
+            // KT-2370 — the side that handed out the code hears that it was used.
+            let _ = state
+                .ws_broadcast
+                .send(crate::models::WsMessage::ContactChanged {
+                    contact_id: contact.id,
+                    pseudo: contact.pseudo,
+                    change: crate::models::ContactChange::Paired,
+                });
+            Json(ApiResponse::ok(PairResponse { pseudo: our_pseudo }))
+        }
+        Ok(None) => refused(),
         Err(e) => {
             tracing::warn!("pairing failed: {e}");
             refused()
@@ -345,13 +745,33 @@ pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<()>> {
+    let contact_id = id.clone();
     match state
         .db
-        .with_conn(move |conn| crate::db::contacts::delete_contact(conn, &id))
+        .with_conn(move |conn| {
+            let pseudo = crate::db::contacts::get_contact(conn, &id)?.map(|c| c.pseudo);
+            Ok(crate::db::contacts::delete_contact(conn, &id)?
+                .then_some(pseudo)
+                .flatten())
+        })
         .await
     {
-        Ok(true) => Json(ApiResponse::ok(())),
-        Ok(false) => Json(ApiResponse::err("Contact not found")),
+        Ok(Some(pseudo)) => {
+            // KT-2369 — its sockets close now, not at the next recheck: a
+            // message sent meanwhile would be lost with no refusal.
+            let _ = state
+                .ws_broadcast
+                .send(crate::models::WsMessage::ContactChanged {
+                    contact_id,
+                    pseudo,
+                    change: crate::models::ContactChange::Deleted,
+                });
+            Json(ApiResponse::ok(()))
+        }
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactNotFound,
+            "Contact not found",
+        )),
         Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
     }
 }
@@ -477,8 +897,23 @@ pub fn advertised_host(server: &crate::models::ServerConfig) -> String {
     }
 }
 
+/// KT-2370 — the loopback address a native instance bound to `bind` is reached
+/// at, as an invite code names it; None in Docker (its container binds every
+/// interface) or for another bind.
+pub fn native_loopback(is_docker: bool, bind: &str) -> Option<&'static str> {
+    if is_docker || !crate::core::net_expose::is_loopback_host(bind) {
+        return None;
+    }
+    let bare = bind.trim().trim_start_matches('[').trim_end_matches(']');
+    Some(match bare.parse::<std::net::Ipv6Addr>() {
+        Ok(v6) if v6.is_loopback() => "[::1]",
+        _ => "127.0.0.1",
+    })
+}
+
 /// Async version that also checks for Tailscale IP.
-/// Priority: domain > tailscale_ip > host (with 0.0.0.0 fallback to localhost).
+/// Priority: domain > the loopback a native instance listens on > tailscale_ip >
+/// host (with 0.0.0.0 fallback to localhost).
 pub async fn advertised_host_async(server: &crate::models::ServerConfig) -> String {
     // 1. Explicit domain always wins
     if let Some(ref domain) = server.domain {
@@ -487,12 +922,26 @@ pub async fn advertised_host_async(server: &crate::models::ServerConfig) -> Stri
         }
     }
 
-    // 2. Tailscale IP (stable across network changes)
+    // 2. KT-2370 — natively Kronn listens on loopback only (another machine
+    //    reaches it through a declared TLS proxy, whose code is `kronns:`): the
+    //    code names that loopback, never a LAN address nobody listens on.
+    let bind = crate::core::net_expose::bound_host().unwrap_or_else(|| {
+        crate::core::net_expose::resolve_bind_host(
+            crate::core::child_env::var("KRONN_HOST").ok().as_deref(),
+            false,
+            &server.host,
+        )
+    });
+    if let Some(loopback) = native_loopback(crate::core::env::is_docker(), &bind) {
+        return loopback.into();
+    }
+
+    // 3. Tailscale IP (stable across network changes)
     if let Some(ts_ip) = crate::core::tailscale::detect_ip().await {
         return ts_ip;
     }
 
-    // 3. Configured host — but loopback / bind-all isn't reachable by a peer,
+    // 4. Configured host — but loopback / bind-all isn't reachable by a peer,
     //    so fall back to the primary LAN IP (std UdpSocket trick) when bound to
     //    127.0.0.1 / 0.0.0.0 / ::, so the invite code points somewhere a peer
     //    can actually reach. Keeps "localhost" only when no LAN IP is found.
@@ -513,7 +962,9 @@ pub fn guarded_client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-/// GET /api/contacts/:id/ping — check if a contact's Kronn is online
+/// GET /api/contacts/:id/ping — whether the contact is linked right now.
+/// KT-2369: by an authenticated socket only; a peer that answers on its port
+/// but no longer admits us is not online.
 pub async fn ping(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -525,7 +976,12 @@ pub async fn ping(
 
     let contact = match contact {
         Ok(Some(c)) => c,
-        Ok(None) => return Json(ApiResponse::err("Contact not found")),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactNotFound,
+                "Contact not found",
+            ))
+        }
         Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
     };
     if !state.p2p.enabled() {
@@ -536,19 +992,10 @@ pub async fn ping(
     if !crate::db::contacts::dials_outbound(&contact.status) {
         return Json(ApiResponse::err("Contact not accepted"));
     }
-    let Some(base) = crate::db::contacts::contact_base_url(&contact.kronn_url) else {
+    if crate::db::contacts::contact_base_url(&contact.kronn_url).is_none() {
         return Json(ApiResponse::err("Contact address is invalid"));
-    };
-
-    // Turning P2P off cancels the ping in flight.
-    let ping = guarded_client().get(format!("{base}/api/health")).send();
-    match crate::api::federation::unless_p2p_off(&state, ping)
-        .await
-        .and_then(Result::ok)
-    {
-        Some(resp) if resp.status().is_success() => Json(ApiResponse::ok(true)),
-        _ => Json(ApiResponse::ok(false)),
     }
+    Json(ApiResponse::ok(state.peer_links.is_online(&contact.id)))
 }
 
 #[cfg(all(test, feature = "full-tests"))]
@@ -640,11 +1087,22 @@ mod tests {
         assert_eq!(advertised_host(&cfg("10.0.0.5", Some(""))), "10.0.0.5");
     }
 
+    /// KT-2370 — natively, the code names the loopback Kronn listens on.
+    #[test]
+    fn a_native_instance_advertises_the_loopback_it_listens_on() {
+        assert_eq!(native_loopback(false, "127.0.0.1"), Some("127.0.0.1"));
+        assert_eq!(native_loopback(false, "localhost"), Some("127.0.0.1"));
+        assert_eq!(native_loopback(false, "::1"), Some("[::1]"));
+        assert_eq!(native_loopback(false, "[::1]"), Some("[::1]"));
+        assert_eq!(native_loopback(true, "127.0.0.1"), None);
+        assert_eq!(native_loopback(false, "0.0.0.0"), None);
+        assert_eq!(native_loopback(false, "192.168.1.5"), None);
+    }
+
     #[tokio::test]
-    async fn advertised_host_async_never_advertises_bind_all_or_loopback() {
-        // A peer can't reach 0.0.0.0/::/127.0.0.1 — the async resolver must
-        // replace them with a usable address (primary LAN IP via the UdpSocket
-        // trick, or "localhost" if none). It must NEVER hand back a bind-all.
+    async fn advertised_host_async_never_advertises_bind_all() {
+        // A peer can't reach 0.0.0.0/:: — the async resolver must replace them
+        // with a usable address. It must NEVER hand back a bind-all.
         for h in ["0.0.0.0", "::", "127.0.0.1", "localhost"] {
             let got = advertised_host_async(&cfg(h, None)).await;
             assert_ne!(got, "0.0.0.0", "must not advertise bind-all (host={h})");
