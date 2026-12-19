@@ -157,6 +157,14 @@ export function AccessRaiseDialog({
   const gap = vaultGap(t, overview.sandbox);
   const enrolled = overview.proof.enrolled;
   const lockedFor = overview.proof.locked_for_secs;
+  // The code is what the owner types: its field takes the focus, and takes it
+  // back after a refused code.
+  const proofRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!proofError && !failure) return;
+    proofRef.current?.focus();
+    proofRef.current?.select();
+  }, [proofError, failure]);
   const effects = level ? overview.effects.filter(effect => ACCESS_RANK[effect.from_level] <= ACCESS_RANK[level]) : [];
   let title: string;
   if (level) {
@@ -172,6 +180,7 @@ export function AccessRaiseDialog({
       confirmLabel={level ? t('trust.panel.confirm', levelName(t, level)) : t('access.raise.resetConfirm')}
       onConfirm={onConfirm}
       onCancel={onCancel}
+      initialFocus={enrolled ? proofRef : undefined}
     >
       <div className="access-raise" data-testid="access-raise" data-level={level ?? 'reset'}>
         {level && (
@@ -225,8 +234,15 @@ export function AccessRaiseDialog({
               inputMode="text"
               autoComplete="one-time-code"
               spellCheck={false}
+              ref={proofRef}
               value={proof}
               onChange={event => onProof(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && proof.trim() !== '') {
+                  event.preventDefault();
+                  onConfirm();
+                }
+              }}
               data-testid="access-proof-input"
             />
           </Field>

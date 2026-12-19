@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, type ReactNode, type RefObject } from 'react';
 import { useT } from '../../lib/I18nContext';
 import { Button } from './Button';
 import type { NonEmptyLabel } from './IconButton';
@@ -28,6 +28,8 @@ export interface ConfirmDialogProps<L extends string = string> {
   /** Cancel, Escape, the cross and the scrim. */
   onCancel: () => void;
   size?: DialogSize;
+  /** A dialog that asks for a code focuses its field rather than Cancel. */
+  initialFocus?: RefObject<HTMLElement | null>;
 }
 
 /** KT-1881 — the confirmation of an action, in place of window.confirm.
@@ -36,6 +38,7 @@ export interface ConfirmDialogProps<L extends string = string> {
  *  dialog or a drawer it is opened from. For a promise, see useConfirm. */
 export function ConfirmDialog<L extends string>({
   open, title, message, children, confirmLabel, cancelLabel, tone = 'danger', onConfirm, onCancel, size = 'sm',
+  initialFocus,
 }: ConfirmDialogProps<L>) {
   const { t } = useT();
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -49,7 +52,7 @@ export function ConfirmDialog<L extends string>({
       size={size}
       layer="nested"
       className="ui-confirm-dialog"
-      initialFocus={cancelRef}
+      initialFocus={initialFocus ?? cancelRef}
       footer={(
         <>
           <Button ref={cancelRef} variant="neutral" onClick={onCancel}>{cancelLabel ?? t('ui.confirm.cancel')}</Button>

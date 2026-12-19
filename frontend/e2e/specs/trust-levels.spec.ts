@@ -110,6 +110,8 @@ test.describe('trust levels (KT-1492)', () => {
     await choose(page, 'trusted');
     const dialog = page.getByRole('alertdialog');
     await expect(dialog.getByTestId('access-raise')).toHaveAttribute('data-level', 'trusted');
+    // The code is what the owner types next: its field has the focus.
+    await expect(dialog.getByTestId('access-proof-input')).toBeFocused();
     // The concrete effects, each with its risk, not a generic warning.
     const effects = dialog.getByTestId('access-raise-effects');
     await expect(effects.locator('[data-approval="quick_exec_line"] .access-raise-risk')).toBeVisible();
@@ -138,6 +140,7 @@ test.describe('trust levels (KT-1492)', () => {
     await confirm.click();
     await expect(dialog).toBeVisible();
     expect(await levelNow(page)).toBe('standard');
+    await expect(dialog.getByTestId('access-proof-input')).toBeFocused();
 
     await dialog.getByTestId('access-proof-input').fill(nextProof());
     await confirm.click();

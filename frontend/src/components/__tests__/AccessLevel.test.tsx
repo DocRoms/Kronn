@@ -186,6 +186,32 @@ describe('AccessLevelControl', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
+  it('puts the focus in the code field, confirms on Enter once a code is typed, and comes back after a refused code', async () => {
+    trustMock.get.mockResolvedValue(view(null, 'standard', 'instance'));
+    trustMock.set.mockImplementationOnce(gated(view('full', 'full', 'room')))
+      .mockRejectedValueOnce(new ApiRequestError('refused: strong_confirmation_required', 'strong_confirmation_required'))
+      .mockResolvedValue(view('full', 'full', 'room'));
+    render(<AccessLevelControl target={ROOM} />);
+    await screen.findByTestId('access-origin');
+    fireEvent.change(select(), { target: { value: 'full' } });
+    const dialog = await screen.findByRole('alertdialog');
+    const input = within(dialog).getByTestId('access-proof-input');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    // Enter with no code confirms nothing.
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(trustMock.set).toHaveBeenCalledTimes(1);
+    // A refused code: the field takes the focus back, its text selected.
+    fireEvent.change(input, { target: { value: '000000' } });
+    within(dialog).getByRole('button', { name: 'ui.confirm.cancel' }).focus();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await within(dialog).findByText('access.raise.codeRequired')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.change(input, { target: { value: '123456' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(trustMock.set).toHaveBeenLastCalledWith('room', 'r1', expect.objectContaining({ proof: '123456' })));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
   it('asks for the confirmation alone when no authenticator is enrolled', async () => {
     trustMock.overview.mockResolvedValue(overview(false));
     trustMock.get.mockResolvedValue(view(null, 'standard', 'instance'));
@@ -198,6 +224,8 @@ describe('AccessLevelControl', () => {
     // What Confiance changes, without the Full access effects.
     expect(approvals(dialog)).toEqual(['quick_exec_line']);
     expect(screen.queryByTestId('access-proof-input')).toBeNull();
+    // No code to type: Cancel keeps the focus, so Enter answers no.
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'ui.confirm.cancel' })));
     const note = within(dialog).getByTestId('access-no-authenticator');
     expect(within(note).getByRole('link', { name: 'trust.panel.proofEnrolLink' }).getAttribute('href'))
       .toBe('/config/security#settings-authenticator');
