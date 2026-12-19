@@ -668,6 +668,36 @@ fn artifact_links_reach_http_tools_and_the_rendering_agent() {
     }
 }
 
+/// An agent that never opens tool_manual still learns, where it writes the HTML
+/// and adds a dataset, that the HTML reads the data instead of copying its rows.
+#[test]
+fn the_tools_a_model_writes_html_with_say_how_it_shows_a_dataset() {
+    let catalogue = full_discussion_catalogue();
+    let tool = |name: &str| {
+        catalogue
+            .iter()
+            .find(|t| t["function"]["name"] == name)
+            .unwrap()["function"]
+            .clone()
+    };
+    let texts = [
+        tool("page_create")["parameters"]["properties"]["html"]["description"].clone(),
+        tool("page_update_html")["parameters"]["properties"]["html"]["description"].clone(),
+        tool("page_add_dataset")["description"].clone(),
+    ];
+    for text in texts {
+        let text = text.as_str().unwrap();
+        for term in [
+            "window.KronnPageData.datasets.<name>.current",
+            ".points (time_series)",
+            "kronn:page-data",
+            "never copy its rows",
+        ] {
+            assert!(text.contains(term), "missing {term} in {text}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_dataset_sent_as_json_text_is_stored_as_its_value() {
     let state = super::super::quick_prompt_tests::state_with_prompts().await;

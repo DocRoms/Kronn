@@ -203,7 +203,9 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # for inside their own declarations: ceiling lowered by 4 B (84_181 -> 84_177).
 # The compact catalogue saved 28 B. KT-2429 adds the link rule and saves 2 B more.
 # KT-2441: compact Artifact guidance keeps the retry rule and saves 94 B.
-CATALOGUE_MAX_BYTES = 83_911
+# KT-2540: `page_add_dataset` says how the HTML reads a dataset, paid for by the
+# page tools' redundant argument wording: ceiling lowered by 1 B (83_911 -> 83_910).
+CATALOGUE_MAX_BYTES = 83_910
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is

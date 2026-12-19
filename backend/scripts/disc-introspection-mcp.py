@@ -1563,7 +1563,7 @@ TOOLS = [
         "description": (
             "List Artifacts, optionally by project_id. "
             "Check matches with page_get. "
-            "Workflows can share a page_id for PublishPageData."
+            "Reuse a match's page_id in PublishPageData."
         ),
         "inputSchema": {
             "type": "object",
@@ -1593,15 +1593,15 @@ TOOLS = [
             "Unsure or slug taken? Check page_list and page_get before retry. "
             "Use id in PublishPageData. "
             "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
-            "tool_manual covers data and actions."
+            "Data, actions: tool_manual."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "1-200 chars."},
                 "slug": {"type": "string", "description": "ASCII slug."},
-                "project_id": {"type": "string", "description": "Project binding."},
-                "discussion_id": {"type": "string", "description": "Origin discussion."},
+                "project_id": {"type": "string"},
+                "discussion_id": {"type": "string", "description": "Origin room."},
                 "html": {"type": "string", "description": "Self-contained HTML."},
                 "datasets": {
                     "type": "array",
@@ -1635,7 +1635,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "page_id": {"type": "string", "description": "Id or slug."},
-                "html": {"type": "string", "description": "Complete HTML document."},
+                "html": {"type": "string"},
                 "slug": {"type": "string"},
             },
             "required": ["page_id"],
@@ -1644,8 +1644,9 @@ TOOLS = [
     {
         "name": "page_add_dataset",
         "description": (
-            "Add a PublishPageData dataset. Idempotent on "
-            "name+kind. Same name, different kind conflicts."
+            "Add a PublishPageData dataset; idempotent on name+kind, another "
+            "kind conflicts. HTML reads KronnPageData.datasets.<name>.current "
+            "(.points if time_series) or kronn:page-data; never copy rows."
         ),
         "inputSchema": {
             "type": "object",

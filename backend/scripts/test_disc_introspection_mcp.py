@@ -7934,6 +7934,13 @@ class LivePageToolTests(unittest.TestCase):
             self.assertIn('HTTP(S) links need target="_blank" for Kronn\'s relay.', tool["description"])
             self.assertIn(rule, self.mod.call_tool_manual({"tool": name})["manual"])
 
+    def test_page_add_dataset_says_how_the_html_shows_it(self):
+        # An agent that never opens tool_manual hardcoded the rows it had just stored.
+        catalogue = self.mod._handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        tool = next(t for t in catalogue["result"]["tools"] if t["name"] == "page_add_dataset")
+        for term in ("KronnPageData.datasets.<name>.current", ".points", "time_series", "kronn:page-data", "never copy"):
+            self.assertIn(term, tool["description"])
+
     def test_page_list_returns_compact_discovery_shape(self):
         page = {
             "id": "page-1", "title": "Adobe", "slug": "adobe",

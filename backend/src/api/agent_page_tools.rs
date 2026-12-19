@@ -15,6 +15,14 @@ mod tests;
 #[path = "agent_page_bench.rs"]
 mod bench;
 
+/// Said where a model writes the HTML: an agent that skips tool_manual otherwise
+/// hardcodes the rows it has just stored.
+macro_rules! dataset_view {
+    () => {
+        "Show a dataset by reading window.KronnPageData.datasets.<name>.current (snapshot, collection) or .points (time_series), or the kronn:page-data event (same object in detail); never copy its rows into the HTML."
+    };
+}
+
 pub(super) fn declarations() -> Vec<Value> {
     let dataset = json!({
         "name": {"type":"string"},
@@ -33,11 +41,11 @@ pub(super) fn declarations() -> Vec<Value> {
             "slug":{"type":"string","description":"Optional ASCII slug."},
             "project_id":{"type":"string","description":"Optional project binding; otherwise inherits the current scope."},
             "discussion_id":{"type":"string","description":"Optional origin discussion; otherwise inherits the current room."},
-            "html":{"type":"string","description":"Complete self-contained HTML."},
+            "html":{"type":"string","description":concat!("Complete self-contained HTML. ", dataset_view!())},
             "datasets":{"type":"array","description":"For a standalone summary always send an empty array []. Declare named datasets only for data updates via PublishPageData.","items":{"type":"object","properties":dataset,"required":["name","kind"]}}
         }), json!(["title","html","datasets"])),
-        ("page_update_html", "Call page_get first. Send full HTML for a new immutable revision. Datasets and history stay. Use slug to rename. HTTP(S) links need target=\"_blank\" for Kronn's relay. See tool_manual for actions.", json!({"page_id":selector,"html":{"type":"string","description":"Complete HTML document."},"slug":{"type":"string"}}), json!(["page_id"])),
-        ("page_add_dataset", "Attach a dataset so PublishPageData can write to it. Idempotent on name+kind; reusing a name with another kind conflicts.", add_dataset, json!(["page_id","name","kind"]))
+        ("page_update_html", "Call page_get first. Send full HTML for a new immutable revision. Datasets and history stay. Use slug to rename. HTTP(S) links need target=\"_blank\" for Kronn's relay. See tool_manual for actions.", json!({"page_id":selector,"html":{"type":"string","description":concat!("Complete HTML document. ", dataset_view!())},"slug":{"type":"string"}}), json!(["page_id"])),
+        ("page_add_dataset", concat!("Attach a dataset so PublishPageData can write to it. Idempotent on name+kind; reusing a name with another kind conflicts. ", dataset_view!()), add_dataset, json!(["page_id","name","kind"]))
     ].into_iter().map(|(name,description,properties,required)| json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required}}})).collect()
 }
 

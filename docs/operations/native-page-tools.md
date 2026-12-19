@@ -131,6 +131,6 @@ envelope), of which KT-1098's optional `slug` on `page_update_html` costs
 Artifact family stays at or under 4,000 bytes; the absolute sizes move whenever any
 other declaration changes, the Artifact delta does not. These are byte counts, not
 provider token measurements. The bridge
-declarations keep their own byte ceiling (83,911 bytes, `mcp_surface_budget.py`).
+declarations keep their own byte ceiling (83,910 bytes, `mcp_surface_budget.py`).
 [src: file: backend/src/api/agent_page_tests.rs:380-405#native_page_surface_has_a_bounded_measured_cost]
 [src: file: backend/scripts/ci/mcp_surface_budget.py:206#CATALOGUE_MAX_BYTES]
