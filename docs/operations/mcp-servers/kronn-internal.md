@@ -807,7 +807,7 @@ reports one precise manual reconnect/recovery action instead.
 `[src: file: backend/scripts/disc-introspection-mcp.py:2905-2977#_restore_reload_handoff]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12046-12069#_close_inherited_reload_artifact]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12701-12714#list_changed]`
-`[src: file: backend/scripts/test_disc_introspection_mcp.py:9568-9584#test_reload_is_not_deferred_by_a_detached_full_audit]`
+`[src: file: backend/scripts/test_disc_introspection_mcp.py:9575-9591#test_reload_is_not_deferred_by_a_detached_full_audit]`
 
 The replacement process restores the room and durable read cursor through the
 existing binding files; no invitation token is needed. A changed mtime with
@@ -1430,8 +1430,8 @@ mention/target, `disc_append` routes the reply to that identity automatically;
 an explicit target still takes precedence. Revision events use their own
 durable event id and retain the revised transcript id separately in
 `target_message_id`.
-[src: file: backend/scripts/disc-introspection-mcp.py:4043-4063#_ack_pending_read_cursors] [src: file: backend/scripts/disc-introspection-mcp.py:7250-7267#delivered_message_ids]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:11220-11268#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
+[src: file: backend/scripts/disc-introspection-mcp.py:4043-4063#_ack_pending_read_cursors] [src: file: backend/scripts/disc-introspection-mcp.py:7251-7268#delivered_message_ids]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:11227-11275#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
 [src: file: backend/src/api/disc_invite.rs:1251-1313#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1612-1620#withheld_by_routing]
 
 Human turns use typed identities. `discussion_agent` means the configured
@@ -1475,7 +1475,7 @@ the other manuals. Native tools read the same registry that the MCP bridge
 fetches through `GET /api/signals/catalog`; the bridge fails explicitly if that
 read fails, rather than substituting a stale local schema.
 [src: file: backend/src/api/signal_catalog.rs:10-64#catalogue]
-[src: file: backend/scripts/disc-introspection-mcp.py:11215-11216#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:11216-11217#signals]
 
 Version 1 describes the `kronn-action` Markdown fence for existing Quick Prompts,
 Quick APIs, Quick Execs and workflows. It includes target-discovery tools, a

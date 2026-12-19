@@ -1164,7 +1164,7 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:10312-10352#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:10733#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10734#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:394-401#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1605,7 +1605,7 @@ A dataset's `initial` or `schema` that an agent sends as the JSON text of an
 object or array is stored as that value, by `page_create` and `page_add_dataset`
 in the native tools and the bridge alike; any other string stays a string. Stored
 as text, a model's double-encoded rows would reach the Artifact as one string.
-[src: file: backend/src/api/agent_page_tools.rs:46-58#unwrap_dataset_json_text]
+[src: file: backend/src/api/agent_page_tools.rs:54-66#unwrap_dataset_json_text]
 [src: file: backend/scripts/disc-introspection-mcp.py:8052-8068#_unwrap_dataset_json_text]
 
 ## Scope sequence

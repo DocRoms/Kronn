@@ -153,7 +153,7 @@ And, since 0.15.0, the five Artifact tools: `page_list`, `page_get`, `page_creat
 so validation, immutable revisions and inert action blocks are shared. A workflow Agent
 step has them as well; its catalogue still refuses every other mutating tool. See
 [Native Artifact tools](../operations/native-page-tools.md).
-[src: file: backend/src/api/agent_page_tools.rs:18-40#declarations]
+[src: file: backend/src/api/agent_page_tools.rs:26-48#declarations]
 
 ## Choosing a task worker
 

@@ -8,7 +8,7 @@ exists on the MCP bridge only; native discussion agents do not get it. See
 [Dataset lifecycle](../architecture/live-pages.md#dataset-lifecycle-kt-1104). The dispatcher returns real stored
 objects, not an HTML preview.
 [src: file: backend/src/api/agent_tools.rs:2063-2065#execute_page_tool]
-[src: file: backend/src/api/agent_page_tools.rs:191-404#execute_page_tool]
+[src: file: backend/src/api/agent_page_tools.rs:199-412#execute_page_tool]
 [src: file: backend/scripts/disc-introspection-mcp.py:8190-8196#call_page_delete_dataset]
 
 Native and bridge access are two policies, not one:
@@ -35,8 +35,8 @@ project or origin discussion outside its scope, and derives revision
 authorship from the executor instead of model arguments. Standalone Artifacts accept an empty dataset array.
 An unknown project or discussion fails through the shared foreign-key checks;
 a failed creation does not leave a partial Artifact.
-[src: file: backend/src/api/agent_page_tools.rs:100-132#page_in_scope]
-[src: file: backend/src/api/agent_page_tools.rs:134-185#scoped_links]
+[src: file: backend/src/api/agent_page_tools.rs:108-140#page_in_scope]
+[src: file: backend/src/api/agent_page_tools.rs:142-193#scoped_links]
 [src: file: backend/src/api/agent_tools.rs:5334-5336#project_is_in_scope]
 [src: file: backend/src/api/agent_page_tests.rs:18-99#native_pages_follow_mcp_project_scope_inheritance_and_selector_contracts]
 [src: file: backend/src/api/agent_page_tests.rs:86-88#standalone]
@@ -133,4 +133,4 @@ other declaration changes, the Artifact delta does not. These are byte counts, n
 provider token measurements. The bridge
 declarations keep their own byte ceiling (83,910 bytes, `mcp_surface_budget.py`).
 [src: file: backend/src/api/agent_page_tests.rs:380-405#native_page_surface_has_a_bounded_measured_cost]
-[src: file: backend/scripts/ci/mcp_surface_budget.py:206#CATALOGUE_MAX_BYTES]
+[src: file: backend/scripts/ci/mcp_surface_budget.py:208#CATALOGUE_MAX_BYTES]

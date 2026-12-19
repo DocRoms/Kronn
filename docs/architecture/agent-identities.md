@@ -24,7 +24,7 @@ room: `@claude` is the discussion agent in a ClaudeCode-configured room
 and a punctual spawn everywhere else. This is intentional and the
 autocomplete must always show which one is being picked (KT-211).
 [src: file: frontend/src/lib/messageTargets.ts:54-68#isPrincipal]
-[src: file: backend/scripts/disc-introspection-mcp.py:5309-5317#principal]
+[src: file: backend/scripts/disc-introspection-mcp.py:5310-5318#principal]
 
 ## 2. Alias resolution, exactly
 
@@ -74,7 +74,7 @@ Awareness batches are bounded (20/wake), explicitly flagged
 never end a quiet wait. The bridge itself does not return merely because one
 server poll was quiet.
 [src: file: backend/src/api/disc_invite.rs:1226-1230#AWARENESS_MAX_MESSAGES] [src: file: backend/src/api/disc_invite.rs:1229-1236#awareness]
-[src: file: backend/src/api/disc_invite.rs:2156-2175#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7384-7395#_WAIT_MIN_QUIET_POLL_SECS]
+[src: file: backend/src/api/disc_invite.rs:2156-2175#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7385-7396#_WAIT_MIN_QUIET_POLL_SECS]
 [src: file: docs/architecture/discussion-agent-routing.md:87-99#awareness_offered_upto]
 
 ## 3 bis — Bridge guarantee vs host capability
@@ -112,7 +112,7 @@ the CLI alias.
 [src: file: backend/src/db/discussions.rs:2455-2458#reply_author]
 [src: file: backend/src/api/disc_invite.rs:2134-2154#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1797-1807#addressed_to_caller]
-[src: file: backend/scripts/disc-introspection-mcp.py:11620-11630#attention_required]
+[src: file: backend/scripts/disc-introspection-mcp.py:11621-11631#attention_required]
 [src: file: backend/src/api/discussions/streaming.rs:3047-3095#punctual_identity_notice]
 [src: file: backend/src/api/disc_prompts.rs:337-355#transcript_agent_label]
 [src: file: backend/src/api/disc_invite.rs:1814-1822#reply_target]
