@@ -543,16 +543,15 @@ pub struct RefusedStart<'a> {
     pub reply_to: Option<String>,
 }
 
-/// Write the card the way a failed spawn writes its own: linked to its
-/// dispatch, federated, and clearing an untracked awaiting flag.
-pub async fn record_refusal_card(state: &AppState, start: RefusedStart<'_>, content: String) {
-    let message = DiscussionMessage {
+/// The System card of a refused start, as a failed spawn writes its own.
+pub fn refusal_message(start: &RefusedStart<'_>, content: String) -> DiscussionMessage {
+    DiscussionMessage {
         recovered_partial: false,
         session_tokens_at_message: None,
         author_cli_ordinal: None,
         session_continuity: None,
         kind: crate::models::MessageKind::Failure,
-        model: start.model,
+        model: start.model.clone(),
         lint_report: None,
         id: Uuid::new_v4().to_string(),
         role: MessageRole::System,
@@ -569,8 +568,14 @@ pub async fn record_refusal_card(state: &AppState, start: RefusedStart<'_>, cont
         source_msg_id: None,
         duration_ms: None,
         target_agent: None,
-        reply_to_message_id: start.reply_to,
-    };
+        reply_to_message_id: start.reply_to.clone(),
+    }
+}
+
+/// Write the card linked to its dispatch, federated, and clearing an untracked
+/// awaiting flag.
+pub async fn record_refusal_card(state: &AppState, start: RefusedStart<'_>, content: String) {
+    let message = refusal_message(&start, content);
     let discussion_id = start.discussion_id.to_string();
     let dispatch_id = start.dispatch_id.map(str::to_string);
     let tracked = start.tracked_dispatch;

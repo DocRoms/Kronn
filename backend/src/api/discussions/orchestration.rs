@@ -22,6 +22,7 @@ use crate::agents::runner;
 use crate::models::*;
 use crate::AppState;
 
+use super::start_refusal::LevelRefusal;
 use super::streaming::{run_agent_collect, run_agent_streaming, AgentStreamMeta};
 use super::{configured_agent_global_timeout, AgentStreamEvent, SseStream};
 use crate::api::disc_helpers::{agent_display_name, auth_mode_for};
@@ -475,12 +476,19 @@ pub async fn orchestrate(
     // KT-2103 — a debate participant runs at the level its room turn would, read
     // again before each spawn (F7); the debate stops with the room's turn.
     let has_project = disc.project_id.is_some();
+    let own_dir = has_project
+        .then(|| {
+            runner::resolve_agent_work_dir(orch_workspace_path.as_deref(), &project_path)
+                .ok()
+                .and_then(|dir| dir.canonicalize().ok())
+        })
+        .flatten();
     let own_overlaps = has_project
-        && runner::resolve_agent_work_dir(orch_workspace_path.as_deref(), &project_path)
-            .ok()
-            .and_then(|dir| dir.canonicalize().ok())
+        && own_dir
             .as_deref()
             .is_none_or(crate::agents::read_only_repos::overlaps_protected_dir);
+    // A work dir that does not resolve opens nothing: the runner refuses it.
+    let over_kronn_data = own_overlaps && own_dir.is_some();
     // For general discussions (no project), write .mcp.json + build MCP context
     let global_mcp_context = if project_path.is_empty() {
         crate::api::disc_git::prepare_general_mcp(&state, &orch_workspace_path).await
@@ -601,8 +609,25 @@ pub async fn orchestrate(
         }
 
         // ── Summarize prior conversation via primary agent (if any) ──────────
+        // A summary pass refused (KT-2451) starts on the last messages, as one
+        // that fails to start.
+        let summary_turn = if raw_conv_context.is_empty() {
+            Ok((false, None))
+        } else {
+            debate_turn_access(
+                &state,
+                &id,
+                &primary_agent_type,
+                has_project,
+                own_overlaps,
+                over_kronn_data,
+            )
+            .await
+        };
         let conv_context = if raw_conv_context.is_empty() {
             String::new()
+        } else if summary_turn.is_err() {
+            recent_context(&raw_conv_context)
         } else {
             let summary_prompt = match disc_language.as_str() {
                 "fr" => format!(
@@ -639,9 +664,7 @@ pub async fn orchestrate(
                 }})
             });
 
-            let (fa, summary_access) =
-                debate_turn_access(&state, &id, &primary_agent_type, has_project, own_overlaps)
-                    .await;
+            let (fa, summary_access) = summary_turn.unwrap_or_default();
             if debate_cancel.token.is_cancelled() {
                 return;
             }
@@ -717,27 +740,13 @@ pub async fn orchestrate(
                         "Failed to summarize conversation: {}. Using last messages as fallback.",
                         e
                     );
-                    let lines: Vec<&str> = raw_conv_context
-                        .split("\n\n")
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    let mut fallback = String::new();
-                    for line in lines.iter().rev() {
-                        if fallback.len() + line.len() + 2 > 800 {
-                            break;
-                        }
-                        fallback = if fallback.is_empty() {
-                            line.to_string()
-                        } else {
-                            format!("{}\n\n{}", line, fallback)
-                        };
-                    }
-                    fallback
+                    recent_context(&raw_conv_context)
                 }
             }
         };
 
         let mut round_responses: Vec<Vec<(String, String)>> = Vec::new();
+        let mut refusals_shown = Vec::new();
 
         for round in 1..=max_rounds {
             emit!(AgentStreamEvent::Round {
@@ -796,8 +805,39 @@ pub async fn orchestrate(
                     conversation_context: &conv_context,
                 });
 
-                let (fa, round_access) =
-                    debate_turn_access(&state, &id, agent_type, has_project, own_overlaps).await;
+                let (fa, round_access) = match debate_turn_access(
+                    &state,
+                    &id,
+                    agent_type,
+                    has_project,
+                    own_overlaps,
+                    over_kronn_data,
+                )
+                .await
+                {
+                    Ok(access) => access,
+                    // Refused like a start that failed: the others go on.
+                    Err(refusal) => {
+                        show_debate_refusal(
+                            &state,
+                            &id,
+                            (agent_type, agent_tier),
+                            refusal,
+                            &disc_language,
+                            &mut refusals_shown,
+                        )
+                        .await;
+                        let e = refusal.summary(&disc_language);
+                        this_round.push((agent_name.clone(), format!("[Erreur: {e}]")));
+                        emit!(AgentStreamEvent::AgentDone {
+                            data: serde_json::json!({
+                                "agent": agent_name, "agent_type": agent_type,
+                                "round": round, "error": e,
+                            })
+                        });
+                        continue;
+                    }
+                };
                 if debate_cancel.token.is_cancelled() {
                     return;
                 }
@@ -989,7 +1029,7 @@ pub async fn orchestrate(
         }
 
         // Final synthesis
-        {
+        'synthesis: {
             let primary_name = agent_display_name(&primary_agent_type);
 
             emit!(AgentStreamEvent::System {
@@ -1002,9 +1042,34 @@ pub async fn orchestrate(
 
             let synth_prompt =
                 build_synthesis_prompt(&original_question, &round_responses, &disc_language);
-            let (synth_fa, synthesis_access) =
-                debate_turn_access(&state, &id, &primary_agent_type, has_project, own_overlaps)
+            let (synth_fa, synthesis_access) = match debate_turn_access(
+                &state,
+                &id,
+                &primary_agent_type,
+                has_project,
+                own_overlaps,
+                over_kronn_data,
+            )
+            .await
+            {
+                Ok(access) => access,
+                Err(refusal) => {
+                    show_debate_refusal(
+                        &state,
+                        &id,
+                        (&primary_agent_type, primary_tier),
+                        refusal,
+                        &disc_language,
+                        &mut refusals_shown,
+                    )
                     .await;
+                    let e = refusal.summary(&disc_language);
+                    emit!(AgentStreamEvent::Error {
+                        data: serde_json::json!({ "error": format!("Synthesis failed: {e}") })
+                    });
+                    break 'synthesis;
+                }
+            };
             if debate_cancel.token.is_cancelled() {
                 return;
             }
@@ -3197,26 +3262,98 @@ pub(crate) fn debate_cancel_guard(state: &AppState, discussion_id: &str) -> crat
 }
 
 /// [`debate_access`] read now, before one spawn: the switch from the config in
-/// memory, the level from the database; held at Standard when unreadable.
+/// memory, the level from the database. KT-2451 — a turn that reads its level
+/// never runs at one nobody decided: an unread level, or a work dir over
+/// Kronn's data, refuses it.
 async fn debate_turn_access(
     state: &AppState,
     discussion_id: &str,
     agent: &AgentType,
     has_project: bool,
     own_overlaps: bool,
-) -> (bool, Option<crate::core::access::EffectiveAccess>) {
+    over_kronn_data: bool,
+) -> Result<(bool, Option<crate::core::access::EffectiveAccess>), LevelRefusal> {
+    let reads_level = runner::requires_explicit_full_access(agent)
+        || matches!(agent, AgentType::ClaudeCode | AgentType::Codex);
+    if reads_level && over_kronn_data {
+        return Err(LevelRefusal::OverKronnData);
+    }
     let switch_on = state.config.read().await.agents.full_access_for(agent);
     let (did, agent) = (discussion_id.to_owned(), agent.clone());
-    state
+    match state
         .db
         .with_read_conn(move |conn| {
             debate_access(conn, &did, &agent, has_project, own_overlaps, switch_on)
         })
         .await
-        .unwrap_or_else(|error| {
+    {
+        Ok(access) => Ok(access),
+        Err(error) if reads_level => {
+            tracing::warn!("Unable to read the access level; the debate turn is refused: {error}");
+            Err(LevelRefusal::Unread)
+        }
+        Err(error) => {
             tracing::warn!(
-                "Unable to read the access level; the debate turn is held at Standard: {error}"
+                "Unable to read the debate turn's settings; it runs without Accès complet: {error}"
             );
-            (false, None)
-        })
+            Ok((false, None))
+        }
+    }
 }
+
+/// A refused debate turn leaves the card a refused room turn leaves, once per
+/// agent and cause; the debate goes on without it.
+async fn show_debate_refusal(
+    state: &AppState,
+    discussion_id: &str,
+    (agent, tier): (&AgentType, ModelTier),
+    refusal: LevelRefusal,
+    language: &str,
+    shown: &mut Vec<(AgentType, LevelRefusal)>,
+) {
+    if shown.contains(&(agent.clone(), refusal)) {
+        return;
+    }
+    shown.push((agent.clone(), refusal));
+    let start = super::start_refusal::RefusedStart {
+        discussion_id,
+        agent_type: agent,
+        model: None,
+        tier,
+        dispatch_id: None,
+        tracked_dispatch: false,
+        reply_to: None,
+    };
+    let content = super::start_refusal::level_refusal_card(refusal, language, tier, None);
+    let message = super::start_refusal::refusal_message(&start, content);
+    let did = discussion_id.to_owned();
+    if let Err(error) = state
+        .db
+        .with_conn(move |conn| crate::db::discussions::insert_message(conn, &did, &message))
+        .await
+    {
+        tracing::error!("Failed to save the refused debate turn's card: {error}");
+    }
+}
+
+/// The last messages of `raw` that fit in 800 bytes: the debate's context when
+/// no summary is made.
+fn recent_context(raw: &str) -> String {
+    let lines: Vec<&str> = raw.split("\n\n").filter(|s| !s.is_empty()).collect();
+    let mut fallback = String::new();
+    for line in lines.iter().rev() {
+        if fallback.len() + line.len() + 2 > 800 {
+            break;
+        }
+        fallback = if fallback.is_empty() {
+            line.to_string()
+        } else {
+            format!("{}\n\n{}", line, fallback)
+        };
+    }
+    fallback
+}
+
+#[cfg(all(test, feature = "full-tests", unix))]
+#[path = "orchestration_level_refusal_tests.rs"]
+mod level_refusal_tests;
