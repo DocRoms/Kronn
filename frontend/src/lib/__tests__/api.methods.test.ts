@@ -13,11 +13,12 @@
  * — they need a ReadableStream harness, not this fetch-shape one.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { ApiRequestError } from '../apiRequestError';
 
 import {
   config, projects, mcps, discussions, workflows, quickPrompts, quickApis,
   profiles, stats, apiCallLogs, userContext, setApiBase, setAuthToken, health,
-  ollama, skills,
+  ollama, skills, contacts,
 } from '../api';
 
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -404,7 +405,8 @@ describe('api.discussions (rest)', () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/discussions/disc%2Fa/export');
     expect(options).toMatchObject({ credentials: 'same-origin' });
-    expect(out.filename).toBe('discussion-disc/a.kronn-discussion.json');
+    // The fallback name is read as plainly as a sent one: no folder in it.
+    expect(out.filename).toBe('discussion-disc-a.kronn-discussion.json');
     expect(out.blob).toBeInstanceOf(Blob);
   });
   it('importDiscussion posts the selected bundle', async () => {
@@ -460,9 +462,43 @@ describe('api.workflows (rest)', () => {
     const out = await workflows.exportWorkflow('wf-1');
     expect(out.filename).toBe('custom.json');
   });
+  // KT-2329 — the name travels percent-encoded in `filename*`: « Prévenir », never « PrÃ©venir ».
+  it('exportWorkflow reads an accented name from filename*', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      headers: { get: (n: string) => (n === 'content-disposition'
+        ? "attachment; filename=\"Pr-venir-Grace.kronn-workflow.json\"; filename*=UTF-8''Pr%C3%A9venir-Grace.kronn-workflow.json"
+        : null) },
+      blob: async () => new Blob(['x']),
+    });
+    const out = await workflows.exportWorkflow('wf-1');
+    expect(out.filename).toBe('Prévenir-Grace.kronn-workflow.json');
+  });
+  // KT-2329 — the notify URLs the user keeps, next to the cited objects left out: each the
+  // entry offered, then the SHA-256 of the URL shown.
+  const KEPT = 'wf-1.steps.0.notify_config.url#0123456789abcdef#0c1f2522ca975928064829a8e1ee43a9fb9206660797abf05ef2d68644547ddf';
+  it('exportWorkflow sends the entries to keep with those to leave out', async () => {
+    await workflows.exportWorkflow('wf-1', ['qp-1', 'qp-2'], [KEPT]);
+    const [url] = fetchMock.mock.calls[0];
+    expect(url).toContain('%23');
+    const query = new URL(url, 'http://x').searchParams;
+    expect(query.get('exclude')).toBe('qp-1,qp-2');
+    expect(query.get('keep')).toBe(KEPT);
+  });
   it('exportWorkflow throws on non-ok', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 404 });
     await expect(workflows.exportWorkflow('wf-1')).rejects.toThrow(/Export failed \(404\)/);
+  });
+  // KT-2329 — a coded refusal reaches the dialog with its code, a plain-text one as before.
+  it('exportWorkflow throws a coded refusal with its code', async () => {
+    const body = { success: false, data: null, error: 'A notify URL to keep changed', error_code: 'export_keep_changed' };
+    fetchMock.mockResolvedValue({ ok: false, status: 409, json: async () => body });
+    const refusal = await workflows.exportWorkflow('wf-1', [], [KEPT])
+      .catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(ApiRequestError);
+    expect(refusal).toMatchObject({ message: 'A notify URL to keep changed', code: 'export_keep_changed', body });
+    fetchMock.mockResolvedValue({ ok: false, status: 400, json: async () => { throw new SyntaxError('not JSON'); } });
+    await expect(workflows.exportWorkflow('wf-1')).rejects.toThrow(/Export failed \(400\)/);
   });
   it('importWorkflow', async () => { await exec(workflows.importWorkflow({} as never), 'POST', '/workflows/import'); });
   it('previewImport', async () => { await exec(workflows.previewImport({} as never), 'POST', '/workflows/import/preview'); });
@@ -588,6 +624,30 @@ describe('api small namespaces (rest)', () => {
     const [url, opts] = fetchMock.mock.calls[0];
     expect(url).toMatch(/\/api\/user-context\/a%20b\.md$/);
     expect((opts as { method: string }).method).toBe('DELETE');
+  });
+});
+
+// KT-2448 — a 204 is Gravatar unreachable: no image, and no failed load logged.
+describe('contacts.gravatar (raw image)', () => {
+  const hash = 'a'.repeat(64);
+  it('GETs the backend route with the bearer and returns the image', async () => {
+    setAuthToken('tok');
+    const blob = new Blob(['png'], { type: 'image/png' });
+    fetchMock.mockResolvedValue({ ok: true, status: 200, blob: async () => blob });
+    expect(await contacts.gravatar(hash, 20)).toBe(blob);
+    const [url, opts] = fetchMock.mock.calls[0];
+    expect(url).toBe(`/api/gravatar/${hash}?s=20`);
+    expect((opts as { headers: Record<string, string> }).headers.Authorization).toBe('Bearer tok');
+  });
+  it('returns null on 204 (Gravatar unreachable)', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 204, blob: async () => new Blob([]) });
+    expect(await contacts.gravatar(hash, 20)).toBeNull();
+  });
+  it('rejects any other status: a 401 or a 5xx is not a missing avatar', async () => {
+    for (const status of [401, 429, 502]) {
+      fetchMock.mockResolvedValue({ ok: false, status, blob: async () => new Blob([]) });
+      await expect(contacts.gravatar(hash, 20)).rejects.toThrow(String(status));
+    }
   });
 });
 

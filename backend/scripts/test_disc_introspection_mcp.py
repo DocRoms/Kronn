@@ -1268,6 +1268,13 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             "parent_discussion_id": "disc-parent",
         })
 
+        http.reset_mock()
+        with mock.patch.object(self.mod, "_session_id_for_caller", return_value=""), mock.patch.object(self.mod, "_http", http):
+            self.mod.call_agent_list({"project_id": "project-b", "parent_discussion_id": "other"})
+        http.assert_called_once_with("POST", "/api/orchestration/tool/workers", {
+            "parent_discussion_id": "disc-parent", "project_id": "project-b",
+        })
+
         # A room CLI still sends its identity: a backend older than this bridge
         # requires it, and refused every room with a 422 when it was dropped.
         http.reset_mock()
@@ -1283,6 +1290,8 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             "source_session_id": "adhoc-live-a",
         })
         manual = self.mod.TOOL_MANUALS["agent_list"]
+        for term in ("OpenCode", "worker_capability", "cli_session_id", "available", "media"):
+            self.assertIn(term, manual)
         self.assertIn("available => configured && reachable", manual)
         self.assertIn("never contain keys, endpoints, hostnames", manual)
         self.assertIn("exact `cli_session_id`", manual)
@@ -3134,6 +3143,36 @@ class McpListEnrichedOutputTests(unittest.TestCase):
         self.assertIn("necessary but not sufficient", out["api_call_contract"])
         self.assertIn("api_spec", out["api_call_contract"])
 
+    def test_mcp_list_passes_the_withheld_descriptions_through(self):
+        # KT-2343 — a description Kronn holds back reaches the agent empty,
+        # flagged, so it is not read as "no description" and rewritten.
+        fake_backend = {
+            "success": True,
+            "data": {
+                "configs": [],
+                "servers": [
+                    {"id": "custom-held", "name": "Held", "description": "",
+                     "api_spec": {"base_url": "https://api.example.com"}},
+                    {"id": "custom-read", "name": "Read", "description": "Token *** end",
+                     "api_spec": {"base_url": "https://api.example.com"}},
+                ],
+                "withheld_descriptions": ["custom-held", "mcp-local-held"],
+            },
+        }
+        with mock.patch.object(self.mod, "_http", return_value=fake_backend):
+            out = self.mod.call_mcp_list({})
+        self.assertEqual(out["withheld_descriptions"], ["custom-held", "mcp-local-held"])
+        held, read = out["servers_with_api"]
+        self.assertIs(held["description_withheld"], True)
+        self.assertEqual(held["description"], "")
+        self.assertNotIn("description_withheld", read)
+
+        fake_backend["data"].pop("withheld_descriptions")
+        with mock.patch.object(self.mod, "_http", return_value=fake_backend):
+            out = self.mod.call_mcp_list({})
+        self.assertNotIn("withheld_descriptions", out)
+        self.assertNotIn("description_withheld", out["servers_with_api"][0])
+
     def test_mcp_list_shows_each_plugin_and_endpoint_access_policy(self):
         fake_backend = {
             "success": True,
@@ -4340,6 +4379,17 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
                 msg = _append_body(mock_http)["messages"][0]
                 self.assertNotIn("target_agent", msg)
                 self.assertNotIn("targets", msg)
+
+    def test_opencode_native_and_cli_handoffs_are_distinct(self):
+        participants = [{"id": 71, "agent_type": "OpenCode", "cli_ordinal": 1}]
+        with mock.patch.object(self.mod, "_current_disc_meta", return_value={"agent": "OpenCode"}), mock.patch.object(
+            self.mod, "_http", return_value={"success": True, "data": participants}
+        ):
+            self.assertEqual(self.mod._structured_message_targets("@opencode relis", "d1"),
+                             [{"kind": "discussion_agent", "agent_type": "OpenCode"}])
+            self.assertEqual(self.mod._structured_message_targets("@opencode-cli relis", "d1"),
+                             [{"kind": "cli", "agent_type": "OpenCode", "cli_session_id": 71}])
+            self.assertEqual(self.mod._structured_message_targets("@user fini, `@opencode`", "d1"), [])
 
     def test_plural_native_mentions_keep_textual_order_and_identity_kind(self):
         with mock.patch.object(self.mod, "_current_disc_meta", return_value={
@@ -7860,12 +7910,36 @@ class LivePageToolTests(unittest.TestCase):
         })
         instructions = response["result"]["instructions"]
         self.assertIn("Artifacts (shared HTML reports)", instructions)
+        create = next(t for t in self.mod.TOOLS if t["name"] == "page_create")
+        self.assertIn("page_list first", create["description"])
+        self.assertIn("with permission", create["description"])
+        self.assertIn("standalone summary always send an empty array", create["inputSchema"]["properties"]["datasets"]["description"])
+        self.assertIn("For a complex brief, offer one summary Artifact. Check project and purpose with page_get. Write only with permission.", instructions)
         self.assertIn("page_list", instructions)
         self.assertIn("page_add_dataset", instructions)
         self.assertIn("page_delete_dataset", instructions)
         self.assertIn(f"closed {len(self.mod.STEP_TYPES)} ", instructions)
         self.assertNotIn("closed 12 ", instructions)
         self.assertNotIn("closed 9", instructions)
+
+    def test_artifact_links_match_the_http_tools_and_renderer_handoff(self):
+        from pathlib import Path
+
+        doctrine = (Path(__file__).resolve().parents[1] / "src/workflows/authoring_doctrine.md").read_text()
+        rule = next(line[2:] for line in doctrine.splitlines()
+                    if line.startswith("> ") and '<a href="https://example.org/report?' in line)
+        catalogue = self.mod._handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        for name in ("page_create", "page_update_html"):
+            tool = next(t for t in catalogue["result"]["tools"] if t["name"] == name)
+            self.assertIn('HTTP(S) links need target="_blank" for Kronn\'s relay.', tool["description"])
+            self.assertIn(rule, self.mod.call_tool_manual({"tool": name})["manual"])
+
+    def test_page_add_dataset_says_how_the_html_shows_it(self):
+        # An agent that never opens tool_manual hardcoded the rows it had just stored.
+        catalogue = self.mod._handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        tool = next(t for t in catalogue["result"]["tools"] if t["name"] == "page_add_dataset")
+        for term in ("KronnPageData.datasets.<name>.current", ".points", "time_series", "kronn:page-data", "never copy"):
+            self.assertIn(term, tool["description"])
 
     def test_page_list_returns_compact_discovery_shape(self):
         page = {
@@ -7908,6 +7982,43 @@ class LivePageToolTests(unittest.TestCase):
                 mock.call("GET", "/api/pages/page%2Fone/discussions"),
             ],
         )
+
+    def test_auto_slug_retry_in_one_launch_does_not_create_copies(self):
+        args = {"title": "Report", "html": "<h1>April</h1>", "datasets": [],
+                "discussion_id": "d", "project_id": "p"}
+        original = {"id": "p1", "slug": "report", "title": "Report"}
+        with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": "fixture"}), \
+             mock.patch.object(self.mod, "_agent_type_for_session", return_value="OpenCode"), \
+             mock.patch.object(self.mod, "_http", return_value=self._env(original)) as http:
+            self.mod.call_page_create(args)
+            for slug in (None, "report-v1", "report-v2"):
+                replay = self.mod.call_page_create(dict(args, slug=slug))
+                self.assertEqual(replay["id"], "p1")
+                self.assertIn("already created", replay["kronn_notice"])
+            self.assertEqual([c.args[:2] for c in http.call_args_list],
+                             [("POST", "/api/pages")] + [("GET", "/api/pages/p1")] * 3)
+            http.return_value = {"success": False, "error": "scope revoked"}
+            with self.assertRaisesRegex(RuntimeError, "scope revoked"):
+                self.mod.call_page_create(args)
+            self.assertEqual(http.call_args.args[0], "GET")
+            http.return_value = self._env(original)
+            for change in ({"project_id": "p2"}, {"discussion_id": "d2"},
+                           {"html": "<h1>May</h1>"}, {"datasets": [{"name": "x"}]}):
+                self.mod.call_page_create(dict(args, **change))
+                self.assertEqual(http.call_args.args[0], "POST")
+
+    def test_explicit_slugs_and_unbound_host_creations_stay_independent(self):
+        args = {"title": "Report", "html": "<h1>April</h1>", "datasets": [],
+                "discussion_id": "d", "project_id": "p"}
+        with mock.patch.object(self.mod, "_agent_type_for_session", return_value="OpenCode"), \
+             mock.patch.object(self.mod, "_http", return_value=self._env({"id": "p1"})) as http:
+            with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": "fixture"}):
+                for slug in ("first", "second"):
+                    self.mod.call_page_create(dict(args, slug=slug))
+            with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": ""}):
+                self.mod.call_page_create(args)
+                self.mod.call_page_create(args)
+            self.assertEqual([c.args[0] for c in http.call_args_list], ["POST"] * 4)
 
     def test_page_create_inherits_project_and_stamps_agent(self):
         args = {
@@ -8058,6 +8169,36 @@ class LivePageToolTests(unittest.TestCase):
             },
         )
 
+    def test_page_datasets_sent_as_json_text_are_sent_as_their_value(self):
+        rows = [{"ville": "A", "valeur": 42}]
+        with mock.patch.object(
+            self.mod, "_http", return_value=self._env({"id": "ds-1"}),
+        ) as http:
+            self.mod.call_page_add_dataset({
+                "page_id": "p1",
+                "name": "mesures",
+                "kind": "snapshot",
+                "initial": json.dumps(rows),
+                "schema": '{"type": "object"}',
+            })
+        self.assertEqual(http.call_args.args[2]["initial"], rows)
+        self.assertEqual(http.call_args.args[2]["schema"], {"type": "object"})
+        with mock.patch.object(self.mod, "_current_project_id", return_value="project-1"), \
+             mock.patch.object(self.mod, "_disc_id", return_value="disc-1"), \
+             mock.patch.object(self.mod, "_agent_type_for_session", return_value="Ollama"), \
+             mock.patch.object(self.mod, "_http", return_value=self._env({"id": "page-1"})) as http:
+            self.mod.call_page_create({
+                "title": "T",
+                "html": "<h1>T</h1>",
+                "datasets": [
+                    {"name": "mesures", "kind": "snapshot", "initial": json.dumps(rows)},
+                    {"name": "note", "kind": "snapshot", "initial": "[pas du JSON"},
+                ],
+            })
+        sent = http.call_args.args[2]["datasets"]
+        self.assertEqual(sent[0]["initial"], rows)
+        self.assertEqual(sent[1]["initial"], "[pas du JSON")
+
     def test_page_add_dataset_requires_page_id_name_and_a_valid_kind(self):
         with self.assertRaisesRegex(RuntimeError, "page_id"):
             self.mod.call_page_add_dataset({"name": "auto_reviews", "kind": "snapshot"})
@@ -8143,8 +8284,27 @@ class WorkflowRunHistoryTests(unittest.TestCase):
             out = self.mod.call_workflow_run_get({"workflow_id": "wf", "run_id": "r"})
         s = out["step_results"][0]
         self.assertEqual(s["step_name"], "big")
-        self.assertLess(len(s["output"]), 2000)
-        self.assertIn("truncated", s["output"])
+        self.assertEqual(s["output"], "")
+        self.assertEqual(s["output_preview"], "E" * 1500)
+        self.assertTrue(s["output_truncated"])
+
+    def test_workflow_run_get_preserves_the_stop_even_without_output(self):
+        run = {"workflow_id": "wf", "step_results": [{"status": "Interrupted", "output": "",
+               "terminal_stop": "Worktree missing."}]}
+        with mock.patch.object(self.mod, "_http", return_value=self._env(run)):
+            step = self.mod.call_workflow_run_get({"workflow_id": "wf", "run_id": "r"})["step_results"][0]
+        self.assertEqual(step["terminal_stop"], "Worktree missing.")
+
+    def test_workflow_run_get_preserves_a_retention_preview(self):
+        run = {"step_results": [{"output": "", "output_preview": "é" * 2000},
+                                {"output": "complete"}]}
+        with mock.patch.object(self.mod, "_http", return_value=self._env(run)):
+            steps = self.mod.call_workflow_run_get({"workflow_id": "wf", "run_id": "r"})["step_results"]
+        self.assertEqual(steps[0]["output"], "")
+        self.assertEqual(steps[0]["output_preview"], "é" * 1500)
+        self.assertTrue(steps[0]["output_truncated"])
+        self.assertEqual(steps[1]["output"], "complete")
+        self.assertNotIn("output_preview", steps[1])
 
     def test_workflow_run_get_exposes_step_model_and_provenance_fields(self):
         run = {"id": "r", "step_results": [
@@ -8241,7 +8401,9 @@ class WorkflowRunHistoryTests(unittest.TestCase):
             out = self.mod.call_workflow_run_get({"workflow_id": "wf", "run_id": "r"})
         steps = out["step_results"]
         self.assertEqual(steps[0]["agent_provenance"], provenance)
-        self.assertIn("truncated", steps[0]["output"])
+        self.assertTrue(steps[0]["output_truncated"])
+        self.assertEqual(steps[0]["output_preview"], "x" * 1500)
+        self.assertEqual(steps[0]["output"], "")
         self.assertEqual(steps[1]["agent_provenance"], empty)
         self.assertEqual(steps[2]["step_model"], "historical-model")
         self.assertNotIn("agent_provenance", steps[2])
@@ -11442,6 +11604,12 @@ class PlanningToolTests(unittest.TestCase):
         self.assertEqual(task_get["inputSchema"]["required"], ["task_id"])
         self.assertIn("full_events: true", task_get["description"])
 
+    def test_branch_creation_manual_covers_full_access_and_code_grants(self):
+        for tool in ("task_exec_prepare", "task_exec_launch"):
+            manual = self.mod.TOOL_MANUALS[tool]
+            for term in ("create_from", "base_rev", "Full access", "code grant"):
+                self.assertIn(term, manual, tool)
+
     def test_task_exec_prepare_manual_says_what_the_answer_holds(self):
         # KT-1984 — the preflight no longer answers the task's description and
         # history; the manual names what it answers and where the rest is.
@@ -11749,7 +11917,7 @@ class MentionConventionTests(unittest.TestCase):
         description = self._tool("disc_append")["description"]
         self.assertIn("@user", description)
         self.assertIn("NEVER invent a pseudo", description)
-        for trigger in ("@claude", "@codex", "@vibe", "@gemini", "@kiro", "@copilot", "@ollama"):
+        for trigger in ("@claude", "@codex", "@opencode", "@vibe", "@gemini", "@kiro", "@copilot", "@ollama"):
             self.assertIn(trigger, description)
 
     def test_disc_join_says_to_stay_and_follow_the_room(self):
@@ -14857,5 +15025,6 @@ class WorkflowGuideThroughToolManualTests(unittest.TestCase):
 
     def test_the_room_scope_manual_names_the_workflow_scope(self):
         manual = self.mod.TOOL_MANUALS["room_scope"]
+        self.assertIn("full_access_projects", manual)
         self.assertIn("workflow's scope", manual)
         self.assertIn("Projects accessible", manual)

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { UnsafeExecStep, Workflow, WorkflowBlocker, WorkflowReadiness } from '../../../types/generated';
@@ -9,10 +9,14 @@ const readiness = vi.fn();
 const listQuickExecs = vi.fn();
 const activateQuickExec = vi.fn();
 const activateQuickExecs = vi.fn();
+const updateWorkflow = vi.fn();
+const reenableWorkflows = vi.fn();
 vi.mock('../../../lib/api', () => ({
   workflows: {
     unsafeSteps: (...args: unknown[]) => unsafeSteps(...args),
     readiness: (...args: unknown[]) => readiness(...args),
+    update: (...args: unknown[]) => updateWorkflow(...args),
+    reenable: (...args: unknown[]) => reenableWorkflows(...args),
   },
   quickExecs: {
     list: (...args: unknown[]) => listQuickExecs(...args),
@@ -199,7 +203,8 @@ describe('UnsafeStepsPanel', () => {
     render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
     const chain = await screen.findByTestId('readiness-chain');
     expect(chain.textContent).toContain('wf.readinessChildItem|2|WF2|2');
-    expect(chain.textContent).toContain('wf.readinessChildItem|1|WF3|0');
+    expect(chain.textContent).toContain('wf.readinessChildCount|1|WF3');
+    expect(chain.textContent).not.toContain('wf.readinessChildItem|1|WF3');
     expect(readiness).toHaveBeenCalledWith('wf-1');
   });
 
@@ -265,7 +270,7 @@ describe('UnsafeStepsPanel', () => {
     const blocker: WorkflowBlocker = {
       workflow_id: 'wf-1', workflow_name: 'PR review', step: 'cw-start', on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: 'Quick Exec « CloudWatch » : `{{from}}` est passé à `aws`…',
+      message: 'Action rapide CLI « CloudWatch » : `{{from}}` est passé à `aws`…',
       action: 'Ask a human to approve this saved Quick Exec', human_only: true,
       quick_exec: { id: 'qe-cw', name: 'CloudWatch', source_alias: 'q', program: 'aws' },
     };
@@ -300,7 +305,7 @@ describe('UnsafeStepsPanel', () => {
     const blocker: WorkflowBlocker = {
       workflow_id: 'wf-1', workflow_name: 'PR review', step: 'cw-start', on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: 'Quick Exec « CloudWatch »', action: '', human_only: true,
+      message: 'Action rapide CLI « CloudWatch »', action: '', human_only: true,
       quick_exec: { id: 'qe-cw', name: 'CloudWatch', source_alias: 'q', program: 'aws' },
     };
     const blocked = { workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false, blockers: [blocker], human_approval_count: 1, checked_workflow_ids: ['wf-1'], summary: '' } as WorkflowReadiness;
@@ -344,7 +349,7 @@ describe('UnsafeStepsPanel', () => {
     const waiting: WorkflowBlocker = {
       workflow_id: 'wf-1', workflow_name: 'PR review', step: 'cw-start', on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: 'Quick Exec « CloudWatch »', action: '', human_only: true,
+      message: 'Action rapide CLI « CloudWatch »', action: '', human_only: true,
       quick_exec: { id: 'qe-cw', name: 'CloudWatch', source_alias: 'q', program: 'aws' },
     };
     const second: WorkflowBlocker = {
@@ -472,7 +477,7 @@ describe('UnsafeStepsPanel', () => {
     const blockerFor = (step: string, id: string, name: string): WorkflowBlocker => ({
       workflow_id: 'wf-1', workflow_name: 'PR review', step, on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: `Quick Exec « ${name} »`, action: '', human_only: true,
+      message: `Action rapide CLI « ${name} »`, action: '', human_only: true,
       quick_exec: { id, name, source_alias: 'q', program: 'aws' },
     });
     const saved = (id: string, name: string, args: string[]) => ({
@@ -583,7 +588,7 @@ describe('UnsafeStepsPanel', () => {
     const qeBlocker = (over: Partial<WorkflowBlocker> = {}): WorkflowBlocker => ({
       workflow_id: 'wf-1', workflow_name: 'PR review', step: 'collect', on_failure: false,
       kind: 'human_approval', phase: 'source', reason: 'unmodelled_program',
-      message: 'Quick Exec « Compter » en attente d’activation', action: '', human_only: true,
+      message: 'Action rapide CLI « Compter » en attente d’activation', action: '', human_only: true,
       quick_exec: { id: 'qe-count', name: 'Compter', source_alias: 'a', program: 'wc' },
       ...over,
     });
@@ -663,7 +668,7 @@ describe('UnsafeStepsPanel', () => {
       try {
         unsafeSteps.mockResolvedValue([]);
         readiness.mockResolvedValue(waiting([qeBlocker({
-          message: 'Quick Exec « Compter » en attente d’activation : ligne écrite par un agent, elle lance `wc`. '
+          message: 'Action rapide CLI « Compter » en attente d’activation : ligne écrite par un agent, elle lance `wc`. '
             + 'Rien ne tourne avant qu’un humain l’active : panneau « En attente d’activation » de la page du workflow.',
         })]));
         listQuickExecs.mockResolvedValue([exec('qe-count', 'Compter')]);
@@ -734,5 +739,175 @@ describe('UnsafeStepsPanel', () => {
     const block = rule('.wf-unsafe-fix .qe-command');
     expect(block).toContain('margin: var(--kr-sp-3) 0');
     expect(rule('.qe-pending-activation')).toContain('gap: var(--kr-sp-3)');
+  });
+});
+
+// KT-2339 — a foreach in a workflow that runs in no worktree: the panel names the
+// setting in the interface's words and sets it in one click.
+describe('a SubWorkflow foreach without a worktree', () => {
+  const foreach: WorkflowBlocker = {
+    workflow_id: 'wf-1', workflow_name: 'PR review', step: 'review_each', on_failure: false,
+    kind: 'misconfigured_step', reason: 'sub_workflow_foreach_needs_worktree',
+    message: 'Step "review_each" runs a sub-workflow for each item…', action: 'Set workspace_config.require_isolation…',
+    human_only: false,
+  };
+  beforeEach(() => {
+    unsafeSteps.mockReset();
+    unsafeSteps.mockResolvedValue([]);
+    updateWorkflow.mockReset();
+    readiness.mockReset();
+    readiness.mockResolvedValue({ workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false, blockers: [foreach], human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '' } as WorkflowReadiness);
+  });
+
+  it('explains it without the English of the server, and requires isolation on click', async () => {
+    updateWorkflow.mockResolvedValue({});
+    const onActivated = vi.fn();
+    const hooked = { ...workflow, workspace_config: { hooks: { after_create: 'npm ci' }, require_isolation: false, main_tree_read_only: true } } as Workflow;
+    render(<UnsafeStepsPanel workflow={hooked} onApply={vi.fn()} onActivated={onActivated} />);
+    expect(await screen.findByText('wf.foreachWorktree.explain')).toBeInTheDocument();
+    expect(screen.getByTestId('blocker-reason')).toHaveTextContent('wf.blockerReason.sub_workflow_foreach_needs_worktree');
+    expect(screen.queryByText(/runs a sub-workflow/)).toBeNull();
+    expect(screen.queryByText(/require_isolation/)).toBeNull();
+    fireEvent.click(screen.getByText('wiz.requireIsolationAction'));
+    await waitFor(() => expect(updateWorkflow).toHaveBeenCalledWith('wf-1', {
+      workspace_config: { hooks: { after_create: 'npm ci' }, require_isolation: true, main_tree_read_only: true },
+    }));
+    await waitFor(() => expect(onActivated).toHaveBeenCalled());
+  });
+
+  it('shows why the save was refused', async () => {
+    updateWorkflow.mockRejectedValue(new Error('refused'));
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+    fireEvent.click(await screen.findByText('wiz.requireIsolationAction'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('refused');
+  });
+
+  // S5 — with no project no run gets a worktree: the panel asks for a project, never isolation.
+  it('asks a project-less workflow for its project, without the isolation fix', async () => {
+    readiness.mockResolvedValue({
+      workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false,
+      blockers: [{ ...foreach, reason: 'sub_workflow_foreach_needs_project', action: 'Attach the workflow to a project' }],
+      human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '',
+    } as WorkflowReadiness);
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+    expect(await screen.findByText('wf.foreachWorktree.explainNoProject')).toBeInTheDocument();
+    expect(screen.getByTestId('blocker-reason')).toHaveTextContent('wf.blockerReason.sub_workflow_foreach_needs_project');
+    expect(screen.queryByText('wiz.requireIsolationAction')).toBeNull();
+    expect(screen.queryByText(/Attach the workflow/)).toBeNull();
+  });
+
+  // S2 — a disabled sub-workflow: the human reads it in the interface's words.
+  it('words a disabled sub-workflow for the human', async () => {
+    readiness.mockResolvedValue({
+      workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false,
+      blockers: [{ ...foreach, reason: 'sub_workflow_child_disabled', human_only: true, message: 'Step « review_each » runs the sub-workflow « Revue », which is disabled' }],
+      human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '',
+    } as WorkflowReadiness);
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+    expect(await screen.findByText('wf.childDisabled.explain')).toBeInTheDocument();
+    expect(screen.getByTestId('blocker-reason')).toHaveTextContent('wf.blockerReason.sub_workflow_child_disabled');
+    expect(screen.queryByText(/which is disabled/)).toBeNull();
+    expect(screen.queryByText('wiz.requireIsolationAction')).toBeNull();
+  });
+
+  // Round 3 (B1) — the row names the disabled sub-workflow and enables it once confirmed.
+  it('names the disabled sub-workflow and enables it once the person confirms', async () => {
+    reenableWorkflows.mockReset();
+    reenableWorkflows.mockResolvedValue([]);
+    readiness.mockResolvedValue({
+      workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false,
+      blockers: [{
+        ...foreach, reason: 'sub_workflow_child_disabled', human_only: true,
+        message: 'Step « review_each » runs the sub-workflow « Revue », which is disabled',
+        disabled_sub_workflow: { id: 'child', name: 'Revue', step: 'review_each' },
+      }],
+      human_approval_count: 0, disabled_child_count: 1, checked_workflow_ids: ['wf-1'], summary: '',
+    } as WorkflowReadiness);
+    const onActivated = vi.fn();
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onActivated={onActivated} />);
+    expect(await screen.findByText('wf.childDisabled.explainNamed|Revue')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('wf.childDisabled.enable'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('wf.childDisabled.confirm|Revue');
+    expect(reenableWorkflows).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'wf.childDisabled.enable' }));
+    await waitFor(() => expect(reenableWorkflows).toHaveBeenCalledWith(['child']));
+    await waitFor(() => expect(onActivated).toHaveBeenCalled());
+  });
+
+  // Round 5 (NIT 7) — a disabled sub-workflow deeper in the chain is one of its blockers:
+  // named once, never counted again nor as a line to activate.
+  it('names a disabled sub-workflow of the chain once, as one of its blockers', async () => {
+    const approval: WorkflowBlocker = {
+      workflow_id: 'wf-2', workflow_name: 'WF2', step: 's', on_failure: false, kind: 'human_approval',
+      message: 'm', action: 'a', human_only: true,
+    };
+    const disabledChild: WorkflowBlocker = {
+      ...approval, step: 'call', kind: 'misconfigured_step', reason: 'sub_workflow_child_disabled',
+      disabled_sub_workflow: { id: 'wf-4', name: 'Revue', step: 'call' },
+    };
+    readiness.mockResolvedValue({
+      workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false,
+      blockers: [
+        approval, disabledChild, { ...disabledChild, workflow_id: 'wf-3', workflow_name: 'WF3' },
+        { ...disabledChild, workflow_id: 'wf-5', workflow_name: 'WF5' },
+        { ...approval, workflow_id: 'wf-5', workflow_name: 'WF5', kind: 'misconfigured_step', human_only: false },
+      ],
+      human_approval_count: 1, checked_workflow_ids: ['wf-1', 'wf-2', 'wf-3', 'wf-5'], summary: '',
+    } as WorkflowReadiness);
+    unsafeSteps.mockResolvedValue([]);
+    i18n.dict = (await import('../../../lib/i18n/locales/fr')).default;
+    try {
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      const chain = await screen.findByTestId('readiness-chain');
+      expect(chain.textContent).toContain('WF2 : 2 blocages, dont 1 à activer et 1 sous-workflow désactivé');
+      // A chain whose only blocker is a disabled sub-workflow: one blocker, said once.
+      expect(chain.textContent).toContain('WF3 : 1 blocage (sous-workflow désactivé)');
+      expect(chain.textContent).toContain('WF5 : 2 blocages, dont 1 sous-workflow désactivé');
+      expect(chain.textContent).not.toContain('dont 0');
+      expect(chain.textContent).not.toContain('blocage, 1 sous-workflow');
+    } finally {
+      i18n.dict = null;
+    }
+  });
+
+  // Round 4 (NIT) — only the recovery after a failure runs a rollback step: a run without one goes on.
+  it('says a disabled sub-workflow of the rollback stops the recovery, not every run', async () => {
+    readiness.mockResolvedValue({
+      workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false,
+      blockers: [{
+        ...foreach, on_failure: true, reason: 'sub_workflow_child_disabled', human_only: true,
+        message: 'Step « review_each » runs the sub-workflow « Revue », which is disabled',
+        disabled_sub_workflow: { id: 'child', name: 'Revue', step: 'review_each' },
+      }, { ...foreach, step: 'undo', on_failure: true, reason: 'sub_workflow_child_disabled', human_only: true }],
+      human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '',
+    } as WorkflowReadiness);
+    unsafeSteps.mockResolvedValue([]);
+    i18n.dict = (await import('../../../lib/i18n/locales/fr')).default;
+    try {
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      const said = await screen.findAllByTestId('readiness-own-explanation');
+      expect(said).toHaveLength(2);
+      for (const sentence of said) {
+        expect(sentence.textContent).toContain('la reprise après échec s’arrêtera là');
+        expect(sentence.textContent).not.toContain('chaque run');
+      }
+      expect(said[0].textContent).toContain('« Revue »');
+    } finally {
+      i18n.dict = null;
+    }
+  });
+
+  // Round 3 (NIT) — a project-less foreach opens the workflow's project setting.
+  it('opens the project setting of a project-less foreach', async () => {
+    readiness.mockResolvedValue({
+      workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false,
+      blockers: [{ ...foreach, reason: 'sub_workflow_foreach_needs_project' }],
+      human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '',
+    } as WorkflowReadiness);
+    const onAttachProject = vi.fn();
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onAttachProject={onAttachProject} />);
+    fireEvent.click(await screen.findByText('wf.autoDisabled.attachProject'));
+    expect(onAttachProject).toHaveBeenCalledTimes(1);
   });
 });

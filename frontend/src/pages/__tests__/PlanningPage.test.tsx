@@ -40,6 +40,7 @@ vi.mock('../../lib/I18nContext', () => ({
 
 import { PlanningPage } from '../PlanningPage';
 import { expectOnePrimary } from '../../test/onePrimary';
+import { acceptConfirm, dismissConfirm } from '../../test/confirmDialog';
 import { MAX_PLANNING_PAGES } from '../../lib/planningPages';
 import type { Discussion, JsonValue, PlanningTaskDetail, PlanningTaskEvent, PlanningTaskListResponse, PlanningTaskSummary, Project } from '../../types/generated';
 
@@ -304,6 +305,22 @@ describe('PlanningPage', () => {
     expect(screen.getByRole('checkbox', { name: /Upgrade PHP.*collection\.selectItem/ })).toBeChecked();
   });
 
+  it('opens a link to a task on a phone on that task, and closes the open list when a link names another (KT-2320)', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const props = { projects: [], discussions: [], toast: vi.fn(), onNavigateDiscussion: vi.fn(), onSelectedTaskChange: vi.fn() };
+    const list = () => screen.queryByRole('complementary', { name: 'planning.title' });
+    const view = render(<PlanningPage {...props} selectedTaskId="task-1" />);
+    await waitFor(() => expect(mocks.get).toHaveBeenCalled());
+    expect(list()).toBeNull();
+    const opener = screen.getByRole('button', { name: 'collection.openCollection' });
+    expect(opener).toHaveClass('collection-shell-open');
+    fireEvent.click(opener);
+    await findCanonicalTaskRow('Upgrade PHP');
+
+    view.rerender(<PlanningPage {...props} selectedTaskId="task-done" />);
+    expect(list()).toBeNull();
+  });
+
   it('reads favourites from the task, never from this browser', async () => {
     const favorite = summary({ id: 'task-favorite', title: 'Pinned task', pinned: true });
     const visible = summary({ id: 'task-visible', title: 'Visible task' });
@@ -329,12 +346,26 @@ describe('PlanningPage', () => {
     expect(document.querySelector('[data-section-id="favorites"]')).toBeNull();
   });
 
-  it('orders favorite and recent shortcuts while keeping the complete project tree', async () => {
+  // KT-2335 — on a small backlog Recent only repeated rows the project tree shows.
+  it('lists each task once on a small backlog, without a Recent section', async () => {
+    const tasks = Array.from({ length: 4 }, (_, index) => summary({
+      id: `small-${index}`, reference: `KT-${index + 300}`, title: `Small ${index}`, project_ids: [],
+      updated_at: `2026-08-${String(20 - index).padStart(2, '0')}T10:00:00Z`,
+    }));
+    mocks.list.mockResolvedValueOnce(listPage(tasks));
+    render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+    await findCanonicalTaskRow('Small 0');
+    expect(document.querySelector('[data-section-id="recent"]')).toBeNull();
+    for (const task of tasks) expect(screen.getAllByText(task.title)).toHaveLength(1);
+  });
+
+  it('orders favorite and recent shortcuts on a large backlog while keeping the complete project tree', async () => {
     const favorite = summary({
       id: 'favorite-task', reference: 'KT-100', title: 'Favorite task',
       project_ids: ['project-alpha'], updated_at: '2026-08-31T10:00:00Z', pinned: true,
     });
-    const recentTasks = Array.from({ length: 11 }, (_, index) => summary({
+    // KT-2335 — Recent shows from SMART_SECTIONS_MIN_ITEMS tasks, as in Projects and Discussions.
+    const recentTasks = Array.from({ length: 19 }, (_, index) => summary({
       id: `recent-${index}`,
       reference: `KT-${index + 101}`,
       title: `Recent ${index}`,
@@ -513,23 +544,25 @@ describe('PlanningPage', () => {
   });
 
   it('says so when the page ceiling stops the list short of its count', async () => {
-    const everything = Array.from({ length: MAX_PLANNING_PAGES * 100 + 1 }, (_, index) => summary({
-      id: `bulk-${index}`, reference: `KT-${index + 10}`, title: `Bulk ${index}`,
-    }));
+    // KT-2364 — one task a page: the ceiling counts pages, and drawing 5,000
+    // rows outran the wait on a loaded host.
+    const total = MAX_PLANNING_PAGES * 100 + 1;
     mocks.list.mockImplementation(async filters => {
       const start = filters.cursor ?? 0;
       const end = start + (filters.limit ?? 100);
-      return listPage(everything.slice(start, end), {
-        next_cursor: end < everything.length ? end : null,
-        total: everything.length,
+      const page = start / 100;
+      return listPage([summary({ id: `bulk-${page}`, reference: `KT-${page + 10}`, title: `Bulk ${page}` })], {
+        next_cursor: end < total ? end : null,
+        total,
         project_totals: {},
-        unassigned_total: start === 0 ? everything.length : 0,
+        unassigned_total: start === 0 ? total : 0,
       });
     });
 
     render(<PlanningPage projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
-    expect(await screen.findByText(/^planning\.truncated:/, {}, { timeout: 8000 })).toBeInTheDocument();
+    expect(await screen.findByText(`planning.truncated:${MAX_PLANNING_PAGES}/${total}`)).toBeInTheDocument();
     expect(mocks.list).toHaveBeenCalledTimes(MAX_PLANNING_PAGES);
+    expect(Math.max(...mocks.list.mock.calls.map(([filters]) => filters.cursor ?? 0))).toBe((MAX_PLANNING_PAGES - 1) * 100);
   });
 
   it('uses the shared title, favorites, collapse, and bulk archive flow', async () => {
@@ -737,7 +770,9 @@ describe('PlanningPage', () => {
 
         render(<PlanningPage projects={projects} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
         fireEvent.click(await findCanonicalTaskRow('Alpha task'));
-        fireEvent.click(await screen.findByRole('button', { name: 'common.save' }));
+        // Save sends what changed (KT-2330): an edit first.
+        fireEvent.change(await screen.findByRole('textbox', { name: 'planning.field.title' }), { target: { value: 'Alpha task, renamed' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
         await waitFor(() => expect(mocks.update).toHaveBeenCalled());
 
         await searchFor('beta');
@@ -838,6 +873,24 @@ describe('PlanningPage', () => {
     }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(trigger).toHaveFocus();
+  });
+
+  // KT-2329 — like every collection, the planning opens the task it just created.
+  it('opens the task it just created', async () => {
+    render(
+      <PlanningPage
+        projects={[]}
+        discussions={[]}
+        toast={vi.fn()}
+        onNavigateDiscussion={vi.fn()}
+      />,
+    );
+    await findCanonicalTaskRow('Upgrade PHP');
+    fireEvent.click(quickCreate());
+    fireEvent.change(screen.getByRole('textbox', { name: 'planning.taskTitle' }), { target: { value: 'New idea' } });
+    fireEvent.click(screen.getByRole('button', { name: 'planning.createAction' }));
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('task-new'));
+    expect(screen.getByRole('complementary', { name: 'planning.taskActions' })).toBeInTheDocument();
   });
 
   it('closes task creation with Escape or the backdrop and restores header focus', async () => {
@@ -953,7 +1006,7 @@ describe('PlanningPage', () => {
     expect(container.querySelector('.collection-shell-detail > .planning-detail')).toBe(panel);
   });
 
-  it('renders the description as Markdown and saves a raw edit with the unchanged patch', async () => {
+  it('renders the description as Markdown and saves a raw edit as the one field it changed', async () => {
     const task = detail();
     task.description = '# Runtime\n\n| Step | State |\n| --- | --- |\n| PHP | todo |';
     mocks.get.mockResolvedValue(task);
@@ -980,17 +1033,7 @@ describe('PlanningPage', () => {
     expect(within(panel).getByRole('heading', { level: 2, name: 'New plan' })).toBeInTheDocument();
     fireEvent.click(within(panel).getByText('common.save'));
 
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', {
-      title: 'Upgrade PHP',
-      description: '## New plan',
-      status: 'todo',
-      priority: 'high',
-      blocked_reason: null,
-      tags: ['platform'],
-      project_ids: [],
-      definition_of_done: [],
-      links: [],
-    }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { description: '## New plan' }));
   });
 
   it('opens a task row in a new tab on a Ctrl-click, without selecting it', async () => {
@@ -1465,7 +1508,7 @@ describe('PlanningPage', () => {
     }
     const discussion = (id: string, title: string) => ({ id, title, project_id: 'project-1', agent: 'ClaudeCode' }) as Discussion;
 
-    it.each(['idea', 'todo'] as const)('starts a task in "%s": Start is the one primary, and Save then keeps the new status', async status => {
+    it.each(['idea', 'todo'] as const)('starts a task in "%s": Start is the one primary, and Save never sends the old status back', async status => {
       const { panel, actions } = await openTask(detail(summary({ status })));
       const start = within(actions).getByRole('button', { name: 'planning.action.start' });
       expect(start).toHaveAttribute('data-variant', 'primary');
@@ -1476,8 +1519,12 @@ describe('PlanningPage', () => {
       await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'in_progress' }));
       // The status changed: the header moves on to Finish, the form follows.
       expect(await within(actions).findByRole('button', { name: 'planning.action.finish' })).toBeInTheDocument();
+      expect(within(panel).getByRole('combobox', { name: 'planning.field.status' })).toHaveValue('in_progress');
+      // Nothing left to save; an edit then sends itself alone, never a status.
+      expect(within(panel).getByRole('button', { name: 'common.save' })).toBeDisabled();
+      fireEvent.change(within(panel).getByRole('combobox', { name: 'planning.field.priority' }), { target: { value: 'low' } });
       fireEvent.click(within(panel).getByRole('button', { name: 'common.save' }));
-      await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('task-1', expect.objectContaining({ status: 'in_progress' })));
+      await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('task-1', { priority: 'low' }));
     });
 
     it('finishes a task in progress', async () => {
@@ -1663,9 +1710,153 @@ describe('PlanningPage', () => {
   //   row star       add to / remove from favourites
   //   row status     the task status; "awaiting merge" with the branch in the hint (KT-1519)
   //   row meta       reference · parent task · done/total subtasks (· project, in a shortcut section)
-  //   sections       Favourites, Recent (10), Projects → General + one per project, backend counts
+  //   sections       Favourites, Recent (10, from 20 tasks), Projects → General + one per project, backend counts
   //   list bar       task count, ? help, "+" quick create, "…" select several, filter → panel
   //   truncation     "first N of M" notice, now above the footer → 'says so when the page ceiling…'
+  describe('the task detail (KT-2330)', () => {
+    async function openTask(task: PlanningTaskDetail) {
+      mocks.get.mockResolvedValue(task);
+      render(<PlanningPage initialSelectedTaskId="task-1" projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+      await screen.findByRole('heading', { level: 1, name: task.title });
+      return screen.getByRole('complementary', { name: 'planning.taskActions' });
+    }
+
+    it('names every field, gives a new criterion a placeholder and puts the discussion link under its heading', async () => {
+      const panel = await openTask(detail());
+      expect(within(panel).getByRole('textbox', { name: 'planning.field.title' })).toHaveValue('Upgrade PHP');
+      expect(within(panel).getByRole('combobox', { name: 'planning.field.status' })).toHaveValue('todo');
+      expect(within(panel).getByRole('combobox', { name: 'planning.field.priority' })).toHaveValue('high');
+      expect(within(panel).getByRole('combobox', { name: 'planning.addProject' })).toBeInTheDocument();
+      expect(within(panel).getByRole('textbox', { name: 'planning.blockerReference' })).toBeInTheDocument();
+      expect(within(panel).getByRole('button', { name: 'planning.addBlocker' })).toBeDisabled();
+
+      fireEvent.click(within(panel).getByRole('button', { name: 'planning.addDod' }));
+      expect(within(panel).getByRole('textbox', { name: 'planning.dodCriterion:1' })).toHaveAttribute('placeholder', 'planning.dodPlaceholder');
+
+      const section = within(panel).getByRole('combobox', { name: 'planning.linkDiscussion' }).closest('section')!;
+      expect(within(section).getByRole('heading', { level: 3, name: 'planning.linkedDiscussions' })).toBeInTheDocument();
+      // « Ma Todo » lists the tasks tagged « todo »: the tag field says so.
+      expect(within(panel).getByRole('textbox', { name: 'planning.tags' })).toHaveAccessibleDescription('planning.tagsTodoHint');
+    });
+
+    it('asks before starting a task that still waits on another, and names only its open blockers', async () => {
+      const task = detail(summary({ blocker_count: 2 }));
+      task.blockers = [
+        summary({ id: 'blocker-3', reference: 'KT-3', title: 'Fix the page', status: 'idea' }),
+        summary({ id: 'blocker-4', reference: 'KT-4', title: 'Write the guide', status: 'done' }),
+      ];
+      const panel = await openTask(task);
+      const start = within(panel).getByRole('button', { name: 'planning.action.start' });
+
+      fireEvent.click(start);
+      const dialog = await screen.findByRole('alertdialog');
+      expect(dialog).toHaveTextContent('planning.startBlocked.title:KT-1');
+      expect(dialog).toHaveTextContent('planning.startBlocked.message:planning.startBlocked.blocker:KT-3/planning.status.idea');
+      expect(dialog).not.toHaveTextContent('KT-4');
+      await dismissConfirm();
+      expect(mocks.update).not.toHaveBeenCalled();
+
+      fireEvent.click(start);
+      // The start resumes after the answer: inside act, so its state updates are awaited.
+      await act(async () => { await acceptConfirm('planning.startBlocked.action:KT-1'); });
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'in_progress' }));
+      expect(await within(panel).findByRole('button', { name: 'planning.action.finish' })).toBeInTheDocument();
+    });
+
+    it('asks the same when the form saves it in progress, and starts at once once every blocker is closed', async () => {
+      const task = detail(summary({ blocker_count: 1 }));
+      task.blockers = [summary({ id: 'blocker-3', reference: 'KT-3', title: 'Fix the page', status: 'in_progress' })];
+      const panel = await openTask(task);
+      fireEvent.change(within(panel).getByRole('combobox', { name: 'planning.field.status' }), { target: { value: 'in_progress' } });
+      fireEvent.click(within(panel).getByRole('button', { name: 'common.save' }));
+      expect(await screen.findByRole('alertdialog')).toHaveTextContent('planning.startBlocked.blocker:KT-3/planning.status.in_progress');
+      await dismissConfirm();
+      expect(mocks.update).not.toHaveBeenCalled();
+      cleanup();
+
+      const unblocked = detail(summary({ blocker_count: 1 }));
+      unblocked.blockers = [summary({ id: 'blocker-4', reference: 'KT-4', title: 'Write the guide', status: 'archived' })];
+      const second = await openTask(unblocked);
+      fireEvent.click(within(second).getByRole('button', { name: 'planning.action.start' }));
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { status: 'in_progress' }));
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it('saves a criterion ticked before it was ever saved with the form, then ticks it by its id', async () => {
+      const stored = (completed: boolean) => {
+        const task = detail();
+        task.definition_of_done = [{ id: 'dod-new', sentence: 'The demo runs', completed, position: 0, verification: 'worker' }];
+        return task;
+      };
+      mocks.update.mockResolvedValueOnce(stored(true));
+      mocks.updateDod.mockResolvedValueOnce(stored(false));
+      const panel = await openTask(detail());
+      fireEvent.click(within(panel).getByRole('button', { name: 'planning.addDod' }));
+      fireEvent.change(within(panel).getByRole('textbox', { name: 'planning.dodCriterion:1' }), { target: { value: 'The demo runs ' } });
+
+      // Unsaved, it is ticked in the form: Save then writes it once.
+      fireEvent.click(within(panel).getByRole('button', { name: 'planning.checkDod:The demo runs' }));
+      expect(mocks.update).not.toHaveBeenCalled();
+      fireEvent.click(within(panel).getByRole('button', { name: 'common.save' }));
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', {
+        definition_of_done: [{ id: '', sentence: 'The demo runs', completed: true, verification: 'worker' }],
+      }));
+
+      // Saved, it has the server's id: nothing is left to save, and a tick goes to that criterion.
+      await waitFor(() => expect(within(panel).getByRole('button', { name: 'common.save' })).toBeDisabled());
+      fireEvent.click(within(panel).getByRole('button', { name: 'planning.uncheckDod:The demo runs' }));
+      await waitFor(() => expect(mocks.updateDod).toHaveBeenCalledWith('task-1', 'dod-new', { completed: false }));
+      expect(mocks.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves only the fields the form changed', async () => {
+      const panel = await openTask(detail());
+      const save = within(panel).getByRole('button', { name: 'common.save' });
+      expect(save).toBeDisabled();
+      fireEvent.change(within(panel).getByRole('combobox', { name: 'planning.field.priority' }), { target: { value: 'critical' } });
+      fireEvent.change(within(panel).getByRole('textbox', { name: 'planning.tags' }), { target: { value: 'platform, todo' } });
+      fireEvent.click(save);
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('task-1', { priority: 'critical', tags: ['platform', 'todo'] }));
+    });
+
+    it('says in the activity what each edit changed, from the values older events recorded', async () => {
+      const task = detail(summary({ title: 'Prepare the demo v2', status: 'in_progress', priority: 'critical' }));
+      const event = (id: string, action: string, changes: JsonValue, minute: number): PlanningTaskEvent => ({
+        id, action, actor_kind: 'human', actor_id: null, actor_session_id: null, changes, source_message_id: null,
+        created_at: `2026-12-10T07:0${minute}:00Z`,
+      });
+      const wholeForm = { title: 'Prepare the demo', description: 'For the committee', priority: 'critical', blocked_reason: null, tags: ['demo'], project_ids: [], definition_of_done: [], links: [] };
+      task.events = [
+        event('ev-5', 'status', { status: 'in_progress', via: 'orchestration_checkpoint' }, 5),
+        event('ev-4', 'updated', { title: 'Prepare the demo v2' }, 4),
+        // Saves of the whole form, as the page sent them before: only what moved is listed.
+        event('ev-3', 'updated', { ...wholeForm, status: 'todo' }, 3),
+        event('ev-2', 'updated', { ...wholeForm, status: 'idea' }, 2),
+        event('ev-1', 'created', { status: 'idea', priority: 'high' }, 1),
+      ];
+      mocks.get.mockResolvedValue(task);
+      render(<PlanningPage selectedTaskId="task-1" onSelectedTaskChange={vi.fn()} projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />);
+      fireEvent.click(await screen.findByTestId('task-details-btn'));
+
+      const rows = [...screen.getByTestId('task-activity').querySelectorAll(':scope > li')];
+      expect(rows.map(row => [...row.querySelectorAll('.planning-detail-event-changes > li')].map(item => item.textContent))).toEqual([
+        ['planning.change.fromTo:planning.field.status/planning.status.todo/planning.status.in_progress'],
+        ['planning.change.fromTo:planning.field.title/Prepare the demo/Prepare the demo v2'],
+        ['planning.change.fromTo:planning.field.status/planning.status.idea/planning.status.todo'],
+        [
+          'planning.change.to:planning.field.title/Prepare the demo',
+          'planning.change.fromTo:planning.field.priority/planning.priority.high/planning.priority.critical',
+          'planning.field.description',
+          'planning.change.to:planning.field.tags/demo',
+        ],
+        [],
+      ]);
+      expect(rows.map(row => row.querySelector('.planning-detail-event-label')?.textContent)).toEqual([
+        'planning.event.status', 'planning.event.updated', 'planning.event.updated', 'planning.event.updated', 'planning.event.created',
+      ]);
+    });
+  });
+
   describe('Tasks list row (KT-1893 inventory)', () => {
     it('keeps every row action, status, meta, section and list-bar entry', async () => {
       const writeText = vi.fn().mockResolvedValue(undefined);
@@ -1683,7 +1874,7 @@ describe('PlanningPage', () => {
 
       // Sections, with the project groups nested under Projects.
       const top = Array.from(document.querySelectorAll('.collection-shell-sections > .collection-section'), section => section.getAttribute('data-section-id'));
-      expect(top).toEqual(['favorites', 'recent', 'projects']);
+      expect(top).toEqual(['favorites', 'projects']);
       const nested = Array.from(document.querySelectorAll('[data-section-id="projects"] .collection-section'), section => section.getAttribute('data-section-id'));
       expect(nested).toEqual(['general', 'project:alpha']);
 

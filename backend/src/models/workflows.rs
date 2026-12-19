@@ -30,6 +30,9 @@ pub enum AutoDisableReason {
     /// Not disabled: enabled, but holds Exec lines still awaiting approval.
     /// Never stored; only the review list carries it.
     PendingApproval,
+    /// KT-2339 — a schedule paused because its runs can only fail on their
+    /// configuration; the summary names the cause.
+    RepeatedFailure,
 }
 
 impl AutoDisableReason {
@@ -40,6 +43,7 @@ impl AutoDisableReason {
             Self::CreatedByAgent => "created_by_agent",
             Self::Imported => "imported",
             Self::PendingApproval => "pending_approval",
+            Self::RepeatedFailure => "repeated_failure",
         }
     }
 
@@ -49,6 +53,7 @@ impl AutoDisableReason {
             "dependency_edited_by_agent" => Self::DependencyEditedByAgent,
             "created_by_agent" => Self::CreatedByAgent,
             "imported" => Self::Imported,
+            "repeated_failure" => Self::RepeatedFailure,
             _ => return None,
         })
     }
@@ -81,6 +86,21 @@ pub struct AutoDisabledWorkflow {
     /// review shows them inside it rather than as items of their own.
     #[serde(default)]
     pub sub_workflow_ids: Vec<String>,
+    /// KT-2339 — for a schedule Kronn paused, the disabled sub-workflow its
+    /// runs stop on, read at the listing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub disabled_sub_workflow: Option<DisabledSubWorkflow>,
+}
+
+/// A disabled workflow that a step runs as a sub-workflow (KT-2339).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DisabledSubWorkflow {
+    pub id: String,
+    pub name: String,
+    /// The step of the paused workflow that reaches it.
+    pub step: String,
 }
 
 /// One Exec line awaiting a human's approval, read from the readiness verdict.
@@ -1666,6 +1686,29 @@ impl StepType {
         }
     }
 
+    /// The step kind as the French interface names it (`wiz.stepType*` in fr.ts),
+    /// for the server's messages about a step.
+    pub fn interface_term(&self) -> &'static str {
+        match self {
+            StepType::Agent => "Agent",
+            StepType::ApiCall => "API",
+            StepType::BatchQuickPrompt => "Quick Prompt en lot",
+            StepType::Notify => "Notification",
+            StepType::Gate => "Validation humaine",
+            StepType::Exec => "Exec",
+            StepType::BatchApiCall => "API en lot",
+            StepType::JsonData => "JSON",
+            StepType::CollectApiData => "Collecter des données",
+            StepType::TransformData => "Transformer les données",
+            StepType::PublishPageData => "Mettre à jour un Artifact",
+            StepType::SubWorkflow => "Sous-workflow",
+            StepType::TriggerWorkflow => "Déclencher un workflow",
+            StepType::DelegateSubtasks => "Déléguer les sous-tâches",
+            StepType::TaskBoard => "Tableau de tâches",
+            StepType::Decide => "Décision (IA)",
+        }
+    }
+
     /// The names of [`StepType::ALL`].
     pub fn names() -> Vec<&'static str> {
         Self::ALL.iter().map(StepType::name).collect()
@@ -2741,6 +2784,15 @@ pub struct StepResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub output_bytes: Option<u64>,
+    /// True when retention or a storage limit removed part of this output.
+    /// On the run-detail API, output is then empty. Do not parse the preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub output_truncated: Option<bool>,
+    /// Masked, display-only text in place of a missing result in run detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub output_preview: Option<String>,
 }
 
 /// The heaviest step output of a run: its size and its step's name.
@@ -2796,6 +2848,7 @@ pub fn cap_step_outputs(results: &mut [StepResult], max_bytes: usize) -> usize {
             result
                 .output_bytes
                 .get_or_insert(result.output.len() as u64);
+            result.output_truncated = Some(true);
             result.output = capped;
             cut += 1;
         }
@@ -2937,6 +2990,10 @@ pub struct WorkflowSummary {
     #[serde(default)]
     #[ts(optional)]
     pub human_approval_count: Option<u32>,
+    /// KT-2339 — the steps that run a disabled sub-workflow, chain included.
+    #[serde(default)]
+    #[ts(optional)]
+    pub disabled_child_count: Option<u32>,
     pub enabled: bool,
     /// User-pinned / favorite — the list surfaces pinned workflows first.
     #[serde(default)]
@@ -3082,6 +3139,11 @@ pub struct WorkflowBlocker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub quick_exec: Option<BlockedQuickExec>,
+    /// KT-2339 — the disabled sub-workflow the step runs, so the page can
+    /// name it and enable it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub disabled_sub_workflow: Option<DisabledSubWorkflow>,
 }
 
 /// The saved Quick Exec behind a blocker, and the program it hands run values to.
@@ -3134,6 +3196,11 @@ pub struct WorkflowReadiness {
     pub ready: bool,
     pub blockers: Vec<WorkflowBlocker>,
     pub human_approval_count: u32,
+    /// KT-2339 — the steps that run a disabled sub-workflow. A human enables
+    /// it, which is no approval: `human_approval_count` leaves them out.
+    #[serde(default)]
+    #[ts(optional, as = "Option<u32>")]
+    pub disabled_child_count: u32,
     /// Design drift (KT-1216): advisory, never a blocker, never part of `ready`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<WorkflowWarning>>")]
@@ -3491,6 +3558,10 @@ pub struct WorkflowExportPageDataset {
 pub struct TestStepRequest {
     pub step: WorkflowStep,
     pub project_id: Option<String>,
+    /// KT-2451 — the saved workflow the step belongs to: the test runs at its
+    /// level. A step not saved yet runs at the instance's.
+    #[serde(default)]
+    pub workflow_id: Option<String>,
     /// Mock previous step output (raw text or structured JSON)
     #[serde(default)]
     pub mock_previous_output: Option<String>,
@@ -3506,7 +3577,7 @@ pub struct TestStepRequest {
     pub dry_run: bool,
 }
 
-crate::debug_without_secrets!(TestStepRequest { step, project_id, mock_previous_output, variables, dry_run; masked: mock_variables });
+crate::debug_without_secrets!(TestStepRequest { step, project_id, workflow_id, mock_previous_output, variables, dry_run; masked: mock_variables });
 
 #[cfg(all(test, feature = "full-tests"))]
 mod step_deserialization_tests {

@@ -170,7 +170,7 @@ pub async fn workflow_trigger(
             return Json(ApiResponse::err(format!("DB error: {error}")));
         }
     }
-    let created = crate::api::workflows::create_manual_run_with_id(
+    let created = crate::api::workflows::create_manual_run_coded(
         &state,
         &req.workflow_id,
         req.variables,
@@ -181,6 +181,7 @@ pub async fn workflow_trigger(
             ..Default::default()
         },
         run_id.clone(),
+        None,
     )
     .await;
     let (wf, run) = match created {
@@ -198,7 +199,10 @@ pub async fn workflow_trigger(
                     })
                     .await;
             }
-            return Json(ApiResponse::err(error));
+            // KT-2323 — an agents refusal: English for the agent, coded beside it.
+            return Json(crate::workflows::run_preflight::launch_refusal_response(
+                error,
+            ));
         }
     };
 
@@ -230,6 +234,8 @@ pub async fn workflow_trigger(
 
 #[derive(Debug, Serialize)]
 pub struct StepResultSummary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_stop: Option<String>,
     pub step_name: String,
     pub status: String,
     pub started_at: Option<chrono::DateTime<Utc>>,
@@ -374,6 +380,7 @@ pub async fn workflow_run_status(
         ))
     };
 
+    crate::workflows::run_effect::prepare_history(&mut run);
     let in_flight = run
         .step_results
         .last()
@@ -397,6 +404,7 @@ pub async fn workflow_run_status(
         .map(|(s, output_excerpt)| {
             let (tokens_used, tokens_status) = step_tokens_measurement(s);
             StepResultSummary {
+                terminal_stop: s.terminal_stop.clone(),
                 step_name: s.step_name.clone(),
                 status: format!("{:?}", s.status),
                 started_at: s.started_at,
@@ -626,6 +634,18 @@ pub async fn qp_run_scoped(
         {
             return Json(ApiResponse::err(error));
         }
+    }
+    // KT-2323 — an agent that cannot start here creates nothing, not even the
+    // variable snapshot prepared next.
+    let agent = req.agent.clone().unwrap_or_else(|| qp.agent.clone());
+    if let Some(refusal) = crate::workflows::run_preflight::quick_prompt_launch_refusal(
+        &state,
+        &qp.name,
+        &[(agent, qp.connection_id.as_deref())],
+    )
+    .await
+    {
+        return Json(refusal);
     }
     let (secret, retention_days) = {
         let config = state.config.read().await;
@@ -982,6 +1002,16 @@ pub async fn qp_batch_run(
         {
             return Json(ApiResponse::err(error));
         }
+    }
+    // KT-2323 — as `qp_run`: an agent that cannot start here creates nothing.
+    if let Some(refusal) = crate::workflows::run_preflight::quick_prompt_launch_refusal(
+        &state,
+        &qp.name,
+        &[(qp.agent.clone(), qp.connection_id.as_deref())],
+    )
+    .await
+    {
+        return Json(refusal);
     }
     let selected_project = project_id.clone();
     let snapshot_ids = assigned_discussion_ids.clone();
@@ -1502,6 +1532,8 @@ mod tests {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         }
     }
 

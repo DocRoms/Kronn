@@ -283,3 +283,23 @@ describe('WorkflowQuickStartPicker — reason in the UI language (KT-1914)', () 
     expect(screen.getByText('Non disponible : some other reason')).toBeInTheDocument();
   });
 });
+
+describe('WorkflowQuickStartPicker — step names in a description (KT-2325)', () => {
+  const renderWith = (description: string) => {
+    render(<WorkflowQuickStartPicker entries={[entry({ description })]} isEdit={false} onApply={vi.fn()} t={tFr} />);
+    fireEvent.click(screen.getByRole('button', { name: /wiz\.quickstart\.toggle/i }));
+    return document.querySelector('.wf-quickstart-row-desc') as HTMLElement;
+  };
+
+  it('shows a `name` as code, without its backticks', () => {
+    const desc = renderWith('Edit the `fetch_issue` step, then `run_tests`.');
+    expect(desc.textContent).toBe('Edit the fetch_issue step, then run_tests.');
+    expect(Array.from(desc.querySelectorAll('code')).map(code => code.textContent)).toEqual(['fetch_issue', 'run_tests']);
+  });
+
+  it('keeps a lone backtick as text', () => {
+    const desc = renderWith('A lone ` stays.');
+    expect(desc.textContent).toBe('A lone ` stays.');
+    expect(desc.querySelector('code')).toBeNull();
+  });
+});

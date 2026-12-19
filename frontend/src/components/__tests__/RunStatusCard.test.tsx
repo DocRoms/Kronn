@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunStatusCard } from '../RunStatusCard';
-import { workflowRunStatusCardModel } from '../../lib/runStatusCardModel';
+import { sharedRunStatusCardModel, workflowRunStatusCardModel } from '../../lib/runStatusCardModel';
 import { I18nProvider } from '../../lib/I18nContext';
 import { setUILocale } from '../../lib/i18n';
 import { runsApi, getApiBase, getAuthToken } from '../../lib/api';
@@ -93,6 +93,40 @@ describe('RunStatusCard', () => {
     else delete (globalThis as any).IntersectionObserver;
   });
 
+  it('keeps the planned workflow total when a live refresh only knows started steps', async () => {
+    const run = sharedRun({
+      kind: 'workflow',
+      result: { progress: { completed: 1, total: 2, current_label: 'check' } },
+    });
+    vi.mocked(runsApi.get).mockResolvedValue(run);
+    render(<RunStatusCard model={sharedRunStatusCardModel(run)} runId={run.id} workflowStepCount={3} />);
+    act(() => MockIntersectionObserver.instances[0].setIntersecting(true));
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalled());
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '3');
+    expect(screen.getByText('check')).toBeInTheDocument();
+  });
+
+  it('keeps recorded totals for finished runs even if the workflow has grown', () => {
+    const run = sharedRun({
+      kind: 'workflow', status: 'success',
+      result: { progress: { completed: 2, total: 2 } },
+    });
+    render(<RunStatusCard model={sharedRunStatusCardModel(run)} workflowStepCount={3} />);
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '2');
+  });
+
+  it('labels an interrupted step instead of showing the placeholder duration', () => {
+    const run = sharedRun({
+      kind: 'workflow', status: 'failed',
+      result: { steps: [{ step_name: 'publish', status: 'Interrupted', duration_ms: 0 }] },
+    });
+    render(<RunStatusCard model={sharedRunStatusCardModel(run)} />);
+    const row = screen.getByRole('listitem');
+    expect(row).toHaveTextContent('run.status.interrupted');
+    expect(row.querySelector('.run-status-card-step-duration')).toBeNull();
+  });
+
   it('renders only measured workflow progress and duration', () => {
     const model = workflowRunStatusCardModel({
       id: 'run-1',
@@ -137,8 +171,34 @@ describe('RunStatusCard', () => {
     expect(within(steps).getAllByRole('listitem').map(item => item.getAttribute('data-status')))
       .toEqual(['success', 'success', 'failed']);
     expect(within(steps).getByText('fetch')).toBeInTheDocument();
-    expect(within(steps).getByText('ApiCall')).toBeInTheDocument();
+    expect(within(steps).getByText('wiz.stepTypeApiCall')).toBeInTheDocument();
     expect(screen.queryByText(/"steps"/)).not.toBeInTheDocument();
+  });
+
+  // KT-2175 — the owner's empty queue: exit 3 routed by the step's own rule.
+  it('draws a routed step as a neutral outcome, never with the failure icon', () => {
+    render(
+      <RunStatusCard
+        model={{
+          id: 'run-routed',
+          kind: 'workflow',
+          status: 'success',
+          result: {
+            progress: { completed: 2, total: 2, current_label: null },
+            steps: [
+              { step_name: 'file_queue', step_kind: 'Exec', status: 'Routed', duration_ms: 39 },
+              { step_name: 'triage', step_kind: 'Exec', status: 'Failed', duration_ms: 1 },
+            ],
+          },
+        }}
+      />,
+    );
+
+    const [routed, failed] = within(screen.getByTestId('run-status-card-steps')).getAllByRole('listitem');
+    expect(routed).toHaveAttribute('data-status', 'routed');
+    expect(within(routed).getByRole('img', { name: 'run.status.routed' })).toBeInTheDocument();
+    expect(routed.querySelector('.lucide-circle-x, .lucide-x-circle')).toBeNull();
+    expect(failed.querySelector('.lucide-circle-x, .lucide-x-circle')).not.toBeNull();
   });
 
   it('reads a Quick API result as its summary and first rows, the raw payload folded', () => {
@@ -232,15 +292,21 @@ describe('RunStatusCard', () => {
     expect(screen.queryByTestId('run-status-card-exec-diagnostics')).not.toBeInTheDocument();
   });
 
-  it('rehydrates from server state via runId and marks freshness as rehydrated', async () => {
+  it('rehydrates from server state via runId, with no freshness note once the run is over', async () => {
     vi.mocked(runsApi.get).mockResolvedValue(sharedRun({ id: 'run-2', kind: 'quick_exec', status: 'success', finished_at: '2026-08-31T10:00:05Z', duration_ms: 5000 }));
 
     render(<RunStatusCard runId="run-2" />);
     act(() => { MockIntersectionObserver.instances[0].setIntersecting(true); });
 
-    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('run-2'));
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('run-2', expect.any(AbortSignal)));
     await waitFor(() => expect(screen.getByTestId('run-status-card')).toHaveAttribute('data-status', 'success'));
     expect(screen.getByTestId('run-status-card')).toHaveAttribute('data-kind', 'quick_exec');
+    // KT-2328 — a finished run's state is final: where it was read from is noise.
+    expect(screen.queryByText('run.freshness.rehydrated')).not.toBeInTheDocument();
+  });
+
+  it('says a running run shows its last known state', () => {
+    render(<RunStatusCard model={{ id: 'live', kind: 'quick_exec', status: 'running', freshness: 'rehydrated' }} />);
     expect(screen.getByText('run.freshness.rehydrated')).toBeInTheDocument();
   });
 
@@ -320,8 +386,8 @@ describe('RunStatusCard', () => {
     );
     act(() => { MockIntersectionObserver.instances.forEach(observer => observer.setIntersecting(true)); });
 
-    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('run-a'));
-    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('run-b'));
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('run-a', expect.any(AbortSignal)));
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('run-b', expect.any(AbortSignal)));
 
     // Both cards are active (running) → they share the single underlying socket.
     await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
@@ -355,7 +421,7 @@ describe('RunStatusCard', () => {
 
     render(<RunStatusCard runId="huge-1" />);
     act(() => { MockIntersectionObserver.instances[0].setIntersecting(true); });
-    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('huge-1'));
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('huge-1', expect.any(AbortSignal)));
 
     const rendered = await screen.findByText(/y{100}/);
     expect(rendered.textContent!.length).toBeLessThan(25_000);
@@ -387,7 +453,7 @@ describe('RunStatusCard', () => {
 
     render(<RunStatusCard runId="media-1" />);
     act(() => { MockIntersectionObserver.instances[0].setIntersecting(true); });
-    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('media-1'));
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('media-1', expect.any(AbortSignal)));
     // The socket opens only once the card is active; without this the first
     // simulateMessage races the subscription.
     await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
@@ -405,7 +471,7 @@ describe('RunStatusCard', () => {
         JSON.stringify({ type: 'shared_run_updated', run_id: 'media-1' }),
       );
     });
-    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('media-1'));
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('media-1', expect.any(AbortSignal)));
 
     // Real geometry from the produced file, and no invented progress.
     await waitFor(() =>
@@ -466,7 +532,7 @@ describe('RunStatusCard', () => {
 
     // Exactly the visible cards fetch — the other 28 stay untouched.
     await waitFor(() => expect(runsApi.get).toHaveBeenCalledTimes(VISIBLE_COUNT));
-    for (let i = 0; i < VISIBLE_COUNT; i += 1) expect(runsApi.get).toHaveBeenCalledWith(`bulk-run-${i}`);
+    for (let i = 0; i < VISIBLE_COUNT; i += 1) expect(runsApi.get).toHaveBeenCalledWith(`bulk-run-${i}`, expect.any(AbortSignal));
     // The 2 active visible cards share ONE socket (hooks/useWebSocket.ts) —
     // the measured proof that N live cards never open N connections.
     await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
@@ -493,6 +559,79 @@ describe('RunStatusCard', () => {
     });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(vi.mocked(runsApi.get).mock.calls.length).toBe(callsAfterVisible);
+  });
+
+  // KT-2201 — a read shared with one from before the event answered last and put the card
+  // back to « queued » for good; aborting a read per event cost a request each.
+  it('reads once more after a burst of events and never shows the answer they superseded', async () => {
+    const answers: Array<(run: SharedRun) => void> = [];
+    vi.mocked(runsApi.get).mockImplementation(() => new Promise<SharedRun>(resolve => { answers.push(resolve); }));
+    const queued = sharedRun({ id: 'run-m', kind: 'media', status: 'queued', started_at: null });
+
+    render(<RunStatusCard model={sharedRunStatusCardModel(queued, 'live')} runId="run-m" />);
+    const card = screen.getByTestId('run-status-card');
+    act(() => { MockIntersectionObserver.instances[0].setIntersecting(true); });
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+
+    act(() => {
+      MockWebSocket.instances[0].simulateOpen();
+      for (let i = 0; i < 5; i += 1) {
+        MockWebSocket.instances[0].simulateMessage(JSON.stringify({ type: 'shared_run_updated', run_id: 'run-m' }));
+      }
+    });
+    expect(runsApi.get).toHaveBeenCalledTimes(1);
+
+    // The answer to the read sent before the events is not drawn: one more read is sent.
+    await act(async () => { answers[0](sharedRun({ id: 'run-m', kind: 'media', status: 'running' })); });
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledTimes(2));
+    expect(card).toHaveAttribute('data-status', 'queued');
+
+    await act(async () => {
+      answers[1](sharedRun({ id: 'run-m', kind: 'media', status: 'success', finished_at: '2026-08-31T10:00:03Z', duration_ms: 3000 }));
+    });
+    expect(card).toHaveAttribute('data-status', 'success');
+    expect(runsApi.get).toHaveBeenCalledTimes(2);
+    // Each a request of its own: a shared one would answer with a read already in flight.
+    for (const [, signal] of vi.mocked(runsApi.get).mock.calls) expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('drops the read of a run it no longer shows', async () => {
+    let answerX!: (run: SharedRun) => void;
+    vi.mocked(runsApi.get).mockImplementation(id => (id === 'run-x'
+      ? new Promise<SharedRun>(resolve => { answerX = resolve; })
+      : Promise.resolve(sharedRun({ id: 'run-y', kind: 'media', status: 'success', finished_at: '2026-08-31T10:00:03Z', duration_ms: 3000 }))));
+    const queued = (id: string) => sharedRunStatusCardModel(sharedRun({ id, kind: 'media', status: 'queued', started_at: null }), 'live');
+
+    const { rerender } = render(<RunStatusCard model={queued('run-x')} runId="run-x" />);
+    const card = screen.getByTestId('run-status-card');
+    act(() => { MockIntersectionObserver.instances[0].setIntersecting(true); });
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    // An event during X's read asks for one more read of X.
+    act(() => {
+      MockWebSocket.instances[0].simulateMessage(JSON.stringify({ type: 'shared_run_updated', run_id: 'run-x' }));
+    });
+
+    rerender(<RunStatusCard model={queued('run-y')} runId="run-y" />);
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledWith('run-y', expect.any(AbortSignal)));
+    await waitFor(() => expect(card).toHaveAttribute('data-status', 'success'));
+    const [readX, signalX] = vi.mocked(runsApi.get).mock.calls[0];
+    expect(readX).toBe('run-x');
+    expect(signalX?.aborted).toBe(true);
+
+    await act(async () => { answerX(sharedRun({ id: 'run-x', kind: 'media', status: 'failed' })); });
+    expect(card).toHaveAttribute('data-status', 'success');
+    expect(vi.mocked(runsApi.get).mock.calls.filter(([id]) => id === 'run-x')).toHaveLength(1);
+  });
+
+  it('drops its read in flight when it unmounts', async () => {
+    vi.mocked(runsApi.get).mockImplementationOnce(() => new Promise<SharedRun>(() => {}));
+    const { unmount } = render(<RunStatusCard model={sharedRunStatusCardModel(sharedRun({ id: 'run-u' }), 'live')} runId="run-u" />);
+    act(() => { MockIntersectionObserver.instances[0].setIntersecting(true); });
+    await waitFor(() => expect(runsApi.get).toHaveBeenCalledTimes(1));
+    unmount();
+    expect(vi.mocked(runsApi.get).mock.calls[0][1]?.aborted).toBe(true);
   });
 
   it('rehydrates on WebSocket reconnect (restart) so progress is never invented across a reconnect gap', async () => {

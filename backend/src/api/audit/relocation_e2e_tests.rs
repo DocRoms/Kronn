@@ -1322,13 +1322,9 @@ async fn a_default_docs_root_audit_is_byte_identical_to_its_golden() {
         actual.lines().any(|l| l.ends_with("  docs/AGENTS.md")),
         "{actual}"
     );
-    // The golden is shared by every host; only a Linux launch places these.
-    let expected: &[&str] = if cfg!(target_os = "linux") {
-        &["opencode.json", "opencode.jsonc", ".envrc"]
-    } else {
-        &[]
-    };
-    assert_eq!(launch_placeholders(h.project.path()), expected);
+    // At Accès complet the audit's launch is unconfined (KT-2451): no host
+    // places a closed-name placeholder, only a confined Linux launch does.
+    assert_eq!(launch_placeholders(h.project.path()), Vec::<&str>::new());
     let golden = include_str!("default_root.golden");
     if actual != golden {
         let proposed = tempfile::Builder::new()

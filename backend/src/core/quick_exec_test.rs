@@ -860,7 +860,7 @@ fn the_first_error_section_cannot_push_the_tail_out_of_the_summary() {
 #[test]
 fn the_first_errors_of_a_red_run_are_redacted() {
     let stdout =
-        "PDOException: could not connect to postgres://app:Sup3rS3cretPw@db.internal:5432/kronn\n\
+        "PDOException: could not connect to postgres://app:Sup3rS3cretPw@db.example.test:5432/kronn\n\
                   fatal: Authorization: Bearer abc123def456ghi789jkl was rejected\n\
                   APP_SECRET=61cc0ffee1234abcd5678 error while booting\n"
             .to_string();
@@ -1012,7 +1012,7 @@ fn a_red_rust_run_without_libtest_blocks_keeps_its_panic() {
 fn the_kept_panic_lines_are_redacted() {
     let stdout = red_cargo_test_run(
         1,
-        "could not connect to postgres://app:Sup3rS3cretPw@db.internal:5432/kronn with Authorization: Bearer abc123def456ghi789jkl",
+        "could not connect to postgres://app:Sup3rS3cretPw@db.example.test:5432/kronn with Authorization: Bearer abc123def456ghi789jkl",
     );
     let extracted = summarise(
         Summariser::CargoTest,
@@ -1132,7 +1132,7 @@ const KT_2039_SHAPES: &[(&str, &str)] = &[
         "Fake0Nvidia1Key2",
     ),
     (
-        "could not reach rediss://default:Fake5Redis6Pass@cache.internal:6380/0",
+        "could not reach rediss://default:Fake5Redis6Pass@cache.example.test:6380/0",
         "Fake5Redis6Pass",
     ),
 ];
@@ -1872,7 +1872,7 @@ fn the_kept_nextest_failure_output_is_redacted() {
         )
     };
     let extracted = nextest_summary_of(
-        &run("could not connect to postgres://app:Sup3rS3cretPw@db.internal:5432/kronn with Authorization: Bearer abc123def456ghi789jkl"),
+        &run("could not connect to postgres://app:Sup3rS3cretPw@db.example.test:5432/kronn with Authorization: Bearer abc123def456ghi789jkl"),
         QuickExecStatus::Failed,
     );
     let summary = &extracted.summary;
@@ -2605,7 +2605,7 @@ fn a_quick_exec_child_carries_a_built_environment() {
             ("OPENAI_API_KEY", "sk"),
             ("GH_TOKEN", "ghp"),
         ],
-        || build_command(&validated, None, Priority::Normal),
+        || build_command(&validated, None, Priority::Normal).unwrap(),
     );
     let env: Vec<String> = command
         .as_std()
@@ -2651,8 +2651,8 @@ fn a_background_validation_runs_behind_the_priority_launcher() {
         );
     }
 
-    let background = build_command(&validated, None, Priority::Background);
-    let normal = build_command(&validated, None, Priority::Normal);
+    let background = build_command(&validated, None, Priority::Background).unwrap();
+    let normal = build_command(&validated, None, Priority::Normal).unwrap();
     let program = normal.as_std().get_program().to_os_string();
     assert_eq!(normal.as_std().get_args().count(), 1, "normal: argv only");
 

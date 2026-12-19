@@ -18,7 +18,7 @@ type Baseline = {
   counts: Record<string, Record<string, Record<string, number>>>;
   labels: Record<string, Record<string, string[]>>;
 };
-type Failure = { locale: string; key: string; reason: 'new' | 'touched' | 'new-violation' | 'register'; violations: string[] };
+type Failure = { locale: string; key: string; reason: 'new' | 'touched' | 'new-violation' | 'register' | 'unknown-key'; violations: string[] };
 type Report = { failures: Failure[]; resolved: string[]; counts: Baseline['counts'] };
 type Glossary = typeof glossaryJson;
 
@@ -27,7 +27,7 @@ const terms = termsRaw as {
   hashLabel: (text: string) => string;
   compileGlossary: (g: unknown) => unknown;
   validateGlossary: (g: unknown) => string[];
-  findViolations: (compiled: unknown, locale: string, text: string) => string[];
+  findViolations: (compiled: unknown, locale: string, text: string, key?: string) => string[];
   buildBaseline: (args: { dictionaries: Dicts; glossary: unknown; previous?: Baseline; acceptNew?: boolean }) => Baseline;
   checkTerms: (args: { dictionaries: Dicts; glossary: unknown; baseline: Baseline }) => Report;
   serializeBaseline: (b: Baseline) => string;
@@ -45,6 +45,7 @@ describe('glossary file', () => {
 
   it('records the owner decisions', () => {
     expect(glossary.register.fr.use).toBe('vous');
+    expect(glossary.register.zh.use).toBe('您');
     const byId = Object.fromEntries(glossary.concepts.map(c => [c.id, c]));
     expect(byId['main-agent'].terms).toEqual({ en: 'main agent', fr: 'agent principal', es: 'agente principal', zh: '主代理' });
     expect(byId.task.terms.fr).toBe('tâche');
@@ -278,6 +279,29 @@ describe('the French register has no baseline', () => {
   });
 });
 
+describe('the Chinese register: « 您 », never « 你 » (KT-2341)', () => {
+  it('reports « 你 » anywhere in a zh label: inside a word, and in prose glued to a URL', () => {
+    expect(violations('zh', '你的项目')).toEqual(['register:zh:你']);
+    expect(violations('zh', '您好！请确认你已审阅。')).toEqual(['register:zh:你']);
+    expect(violations('zh', '请打开 http://127.0.0.1）以恢复你的密钥')).toEqual(['register:zh:你']);
+    expect(violations('zh', 'KRONN_PUBLIC_ORIGIN=https://你的地址')).toEqual(['register:zh:你']);
+    expect(violations('zh', '您好！请确认您已审阅您的项目。')).toEqual([]);
+  });
+
+  it('refuses « 你 » in a shipped zh UI label, never in an agent prompt key, and passes « 您 »', () => {
+    const zh = dictionaries.zh as Record<string, string>;
+    const check = (next: Record<string, string>) =>
+      terms.checkTerms({ dictionaries: { ...(dictionaries as Dicts), zh: next }, glossary, baseline: baselineJson as Baseline }).failures;
+    // Each allowed prompt key does say « 你 »: the allow-list is what lets it through.
+    for (const key of Object.keys(glossary.register.zh.allowKeys)) expect(zh[key], key).toMatch(/你/);
+    expect(check(zh)).toEqual([]);
+    expect(check({ ...zh, 'trust.proof.recoveryTitle': '你的 10 个备用代码' })).toEqual([
+      { locale: 'zh', key: 'trust.proof.recoveryTitle', reason: 'register', violations: ['register:zh:你'] },
+    ]);
+    expect(check({ ...zh, 'trust.proof.recoveryTitle': '您的 10 个备用代码' })).toEqual([]);
+  });
+});
+
 describe('the shipped locales', () => {
   it('add no synonym and no « tu » beyond the recorded baseline', () => {
     const report = terms.checkTerms({ dictionaries: dictionaries as Dicts, glossary, baseline: baselineJson as Baseline });
@@ -300,5 +324,219 @@ describe('the shipped locales', () => {
   it('records the count per cluster that the baseline holds', () => {
     const recount = terms.buildBaseline({ dictionaries: dictionaries as Dicts, glossary, previous: baselineJson as Baseline });
     expect(recount.counts).toEqual((baselineJson as Baseline).counts);
+  });
+});
+
+describe('a concept that holds for some keys only (KT-2353)', () => {
+  const scoped = (keys: unknown) => ({
+    version: 1,
+    concepts: [{ id: 'x', keys, terms: { en: 'PR', fr: 'PR', es: 'PR', zh: 'PR' }, synonyms: { en: ['requests?'] } }],
+  });
+
+  it('reports its synonyms in a listed key or a listed prefix.* family, nowhere else', () => {
+    const compiledScoped = terms.compileGlossary(scoped(['publish.*', 'git.prTitle']));
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'publish.state.pushed')).toEqual(['term:x:requests?']);
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'git.prTitle')).toEqual(['term:x:requests?']);
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'git.prTitleHint')).toEqual([]);
+    expect(terms.findViolations(compiledScoped, 'en', 'The request failed', 'api.error')).toEqual([]);
+    expect(terms.findViolations(compiledScoped, 'en', 'The request failed')).toEqual([]);
+  });
+
+  it('ends a family at its dot: publish.* holds for publish.x, never for publisher.x', () => {
+    const compiledScoped = terms.compileGlossary(scoped(['publish.*']));
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'publish.x')).toEqual(['term:x:requests?']);
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'publisher.x')).toEqual([]);
+    expect(terms.findViolations(compiledScoped, 'en', 'Open the request', 'publish')).toEqual([]);
+  });
+
+  it('rejects keys that are not a non-empty list of keys or prefix.* families', () => {
+    for (const keys of ['publish.*', [], [' '], ['publish*'], ['pub*.x'], ['publish.**']]) {
+      expect(terms.validateGlossary(scoped(keys)).join('\n'), JSON.stringify(keys)).toMatch(/concept 'x': keys must be/);
+    }
+    expect(terms.validateGlossary(scoped(['publish.*', 'git.prTitle']))).toEqual([]);
+  });
+
+  it('fails on a keys entry that names no label, which would switch the concept off', () => {
+    const dicts: Dicts = { en: { 'publish.title': 'A PR' }, fr: {}, es: {}, zh: {} };
+    const empty = terms.buildBaseline({ dictionaries: dicts, glossary: scoped(['publish.*']), acceptNew: true });
+    const failures = (keys: string[]) => terms.checkTerms({ dictionaries: dicts, glossary: scoped(keys), baseline: empty }).failures;
+    expect(failures(['publish.*'])).toEqual([]);
+    expect(failures(['pubish.*', 'publish.titl'])).toEqual([
+      { locale: 'en', key: 'pubish.*', reason: 'unknown-key', violations: ['keys:x'] },
+      { locale: 'en', key: 'publish.titl', reason: 'unknown-key', violations: ['keys:x'] },
+    ]);
+  });
+});
+
+describe('the publication card names each thing one way (KT-2353)', () => {
+  const SUBIR = glossary.concepts.find(c => c.id === 'push')!.synonyms.es[0];
+  const check = (locale: 'en' | 'es' | 'zh', key: string, text: string) => terms.checkTerms({
+    dictionaries: { ...(dictionaries as Dicts), [locale]: { ...(dictionaries[locale] as Record<string, string>), [key]: text } },
+    glossary,
+    baseline: baselineJson as Baseline,
+  }).failures;
+
+  it('fails once « request » sits beside « PR » in English, « subir » beside « enviar » in Spanish, « 打开 » beside « 创建 » in Chinese', () => {
+    expect(check('en', 'publish.state.pushed', 'Branches pushed, requests to open')).toEqual([
+      { locale: 'en', key: 'publish.state.pushed', reason: 'new', violations: ['term:pull-request:requests?'] },
+    ]);
+    expect(check('es', 'publish.outcome.pushed_only', 'Rama subida, sin PR')).toEqual([
+      { locale: 'es', key: 'publish.outcome.pushed_only', reason: 'new', violations: [`term:push:${SUBIR}`] },
+    ]);
+    expect(check('zh', 'publish.outcome.pushed_only', '分支已推送，未打开 PR')).toEqual([
+      { locale: 'zh', key: 'publish.outcome.pushed_only', reason: 'new', violations: ['term:open-pr:打开'] },
+    ]);
+    // The same words stay free outside the card.
+    expect(check('en', 'publish.state.pushed', 'Branches pushed, PRs to open')).toEqual([]);
+    expect(violations('zh', '打开文件')).toEqual([]);
+  });
+
+  it('reports every form of « subir » in the card, never a compound', () => {
+    const inCard = (text: string) => terms.findViolations(compiled, 'es', text, 'publish.otherForge');
+    for (const text of [
+      'la rama se sube', 'Rama subida', 'Kronn sube las ramas', 'la rama se subirá', 'se subió la rama',
+      'suba la rama', 'Súbela', 'subirlas', 'subiendo las ramas', 'si se subiera', 'subimos', 'suben',
+      // An accent the enclitics bring, two enclitics, the « os » one.
+      'subírsela', 'subírtelo', 'subiéndoselo', 'subíos', 'subiros', 'súbemela',
+    ]) expect(inCard(text), text).toEqual([`term:push:${SUBIR}`]);
+    for (const text of ['un subagente', 'la subtarea', 'una subasta', 'el subíndice', 'Kronn envía las ramas']) {
+      expect(inCard(text), text).toEqual([]);
+    }
+  });
+
+  it('holds in the code dialog the Publish button opens, too', () => {
+    const key = 'strongConfirm.do.publishRequests';
+    expect(check('zh', key, '推送选中的分支并发起 PR')).toEqual([
+      { locale: 'zh', key, reason: 'new', violations: ['term:open-pr:发起'] },
+    ]);
+    expect(check('en', key, 'Push the branches and open their requests')).toEqual([
+      { locale: 'en', key, reason: 'new', violations: ['term:pull-request:requests?'] },
+    ]);
+    expect(dictionaries.en[key]).toMatch(/selected branches/);
+  });
+
+  it('names the forge to open the PR on, never « elle »', () => {
+    expect(dictionaries.fr['publish.problem.unsupported_forge']).toMatch(/ouvrez la PR sur cette forge\.$/);
+    expect(dictionaries.es['publish.problem.unsupported_forge']).toMatch(/abre la PR en esa forja\.$/);
+    expect(dictionaries.zh['publish.problem.unsupported_forge']).toMatch(/请在该平台上创建 PR。$/);
+  });
+
+  it('says, before publishing, that the branch will be pushed, as fr, es and zh do', () => {
+    expect(dictionaries.en['publish.otherForge']).toMatch(/the branch will be pushed/);
+  });
+
+  // es.ts says « tú » (« tu »/« tus » ~230 times, « usted » 5): the card does too.
+  it('speaks to the reader in « tú » in Spanish, as the rest of es.ts does', () => {
+    const usted = /(?<!\p{L})(?:abra|recargue|configúrelo|configúrela|vuelva|elija|pulse|introduzca|seleccione|usted)(?!\p{L})/iu;
+    const formal = Object.entries(dictionaries.es as Record<string, string>)
+      .filter(([key, text]) => key.startsWith('publish.') && usted.test(text))
+      .map(([key]) => key);
+    expect(formal).toEqual([]);
+  });
+
+  it('leaves no English in the zh audit notice shown on the same screen', () => {
+    const notice = (dictionaries.zh as Record<string, string>)['audit.unauditedWarning'];
+    // The agents' names in brackets are names; « AI » is the term zh uses.
+    expect(notice.replace(/（[^）]*）/g, '').match(/[A-Za-z]{2,}/g)).toEqual(['AI']);
+    expect(notice).toContain('所有代理');
+  });
+});
+
+// KT-2326 — a quick action section names its type once: the group header,
+// the empty state and the create action use the glossary term, every locale.
+describe('the quick action sections', () => {
+  const TERM: Record<string, RegExp> = {
+    en: /quick actions?/i,
+    fr: /actions? rapides?/i,
+    es: /acci(?:ón|ones) rápidas?/i,
+    zh: /快捷操作/,
+  };
+  const SECTIONS = [
+    ['API', ['wf.tabQuickApis', 'automation.kindEmpty.quickApis', 'qa.new']],
+    ['CLI', ['wf.tabQuickExecs', 'automation.kindEmpty.quickExecs', 'qe.new']],
+  ] as const;
+
+  it('use the glossary term and the type in the header, the empty state and the create action', () => {
+    for (const locale of terms.LOCALES) {
+      const dict = (dictionaries as Dicts)[locale];
+      for (const [type, keys] of SECTIONS) {
+        for (const key of keys) {
+          const label = dict[key];
+          expect(violations(locale, label), `${locale} ${key}: ${label}`).toEqual([]);
+          expect(label, `${locale} ${key}`).toMatch(TERM[locale]);
+          expect(label, `${locale} ${key}`).toContain(type);
+        }
+      }
+    }
+  });
+
+  // KT-2326 (review) — the rest of these screens says it the same way: title, form, delete, sort, import.
+  it('use the glossary term on the rest of the quick action screens', () => {
+    const SCREENS = [
+      ['API', ['automation.sort.qaLabel', 'automation.filter.qaApiLabel', 'qa.deleteConfirm', 'qa.runNoVars', 'qa.aiArchitectTitle', 'qa.importHint']],
+      ['CLI', ['qe.newTitle', 'qe.editTitle', 'qe.formTitle', 'qe.deleteConfirm', 'qe.aiArchitectTitle', 'qe.importHint',
+        'qe.pendingHint', 'qeActivation.missing', 'qeActivateAll.title', 'qeActivateAll.confirm', 'wf.qeApproveMissing']],
+      // The workflow wizard (CollectApiData, Watch, API call, named references) and the repository kinds.
+      ['API', ['wiz.collectApiHint', 'wiz.collectApiQuickApi', 'wiz.collectApiQuickApiInfo', 'wiz.collectApiSelect',
+        'wiz.collectSourceQuickApi', 'wiz.stepTypeCollectApiDataHint', 'wiz.watchQuickApi', 'wiz.watchSourceQuickApi',
+        'wiz.missingQuickApiReference', 'wiz.errorCollectApiConfig', 'wiz.batchApiQaPickerHint', 'wiz.refs.kind.quick_api',
+        'wiz.refs.hint', 'wf.apicall.qaDetach', 'wf.apicall.qaInheritedHint', 'wf.apicall.qaPicker',
+        'projects.repositoryResources.kind.quick_api']],
+      // A collect step's sources are either kind: its error names both.
+      ['CLI', ['wiz.collectQuickExecSaved', 'wiz.collectQuickExecSelect', 'wiz.refs.kind.quick_exec', 'wiz.refs.hint',
+        'wiz.errorCollectApiConfig',
+        'projects.repositoryResources.kind.quick_exec', 'projects.repositoryResources.share.purpose']],
+    ] as const;
+    for (const locale of terms.LOCALES) {
+      const dict = (dictionaries as Dicts)[locale];
+      for (const [type, keys] of SCREENS) {
+        for (const key of keys) {
+          const label = dict[key];
+          expect(violations(locale, label), `${locale} ${key}: ${label}`).toEqual([]);
+          expect(label, `${locale} ${key}`).toMatch(TERM[locale]);
+          expect(label, `${locale} ${key}`).toContain(type);
+        }
+      }
+    }
+  });
+});
+
+// KT-2328 — the Automation labels the French pass found in English: no glossary
+// synonym, no English word, no raw type id, in any locale but English.
+describe('the Automation labels of KT-2328', () => {
+  const KEYS = [
+    'qp.batch.short', 'qp.batch.launch', 'wiz.preset.prGate.title', 'livePage.gate.title', 'livePage.gate.message',
+    'livePage.gate.approve', 'livePage.gate.reject', 'activity.type.workflow_gate', 'wiz.execAllowlistTitle',
+    'wiz.execAllowlistConfigureNow', 'wiz.stepTypeJsonDataHint', 'wiz.jsonDataHint', 'wiz.pageWrite.triggerSource',
+    'wiz.decideSignalsHint', 'imp.qaTitle', 'imp.qeTitle', 'imp.qaDone', 'imp.qeDone', 'imp.globalTitle',
+    'wiz.preset.dailyHostAudit.desc', 'wiz.preset.dailyHostAudit.hostListDesc', 'wiz.preset.featurePlanner.title',
+    'wiz.preset.feasibilityAutopilot.title',
+  ];
+  const ENGLISH = /\b(?:Gate|Batch|batch|Allowlist|allowlist|trigger|hosts|BatchQuickPrompt|Page|Quick API|Quick Exec|Automation|Planner|Big-ticket|feasibility-gated)\b/;
+
+  it('read in the glossary terms, without an English word, in French, Spanish and Chinese', () => {
+    for (const locale of ['fr', 'es', 'zh']) {
+      const dict = (dictionaries as Dicts)[locale];
+      for (const key of KEYS) {
+        const label = dict[key].replace(/`[^`]*`/g, '');
+        expect(violations(locale, label), `${locale} ${key}: ${label}`).toEqual([]);
+        expect(label, `${locale} ${key}`).not.toMatch(ENGLISH);
+      }
+    }
+  });
+});
+
+// KT-2329 — a rollback step of the export dialog is named as the wizard names
+// rollback steps, quoted as its sibling « Step » row.
+describe('the rollback step of the export dialog', () => {
+  it('uses the wizard term and the quotes of a step row', () => {
+    for (const locale of terms.LOCALES) {
+      const dict = (dictionaries as Dicts)[locale];
+      const term = dict['wiz.rollbackTitle'].replace(/\s*[(（].*$/, '');
+      const label = dict['exp.keepUrls.rollbackStep'];
+      expect(label.toLowerCase(), `${locale}: ${label}`).toContain(term.toLowerCase());
+      const quotes = (text: string) => text.replace(/^.*?(\S?\s?)\{0\}(\s?\S?)$/, '$1|$2');
+      expect(quotes(label), locale).toBe(quotes(dict['exp.keepUrls.step']));
+    }
   });
 });

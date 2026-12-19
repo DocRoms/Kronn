@@ -71,6 +71,14 @@ pub struct LivePageAction {
     pub result_discussion_id: Option<String>,
     pub deep_link: Option<String>,
     pub diagnostic: Option<String>,
+    /// KT-2323 — the code of a `diagnostic` the interface words in its own
+    /// language, and the values it needs; absent for any other diagnostic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diagnostic_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "Record<string, string>")]
+    pub diagnostic_params: Option<std::collections::BTreeMap<String, String>>,
     pub launched_at: Option<String>,
     pub finished_at: Option<String>,
     pub created_at: String,
@@ -486,20 +494,24 @@ fn map_action(row: &rusqlite::Row<'_>) -> rusqlite::Result<LivePageAction> {
     let kind_raw = row.get::<_, String>(4)?;
     let state_raw = row.get::<_, String>(8)?;
     let values_raw = row.get::<_, String>(9)?;
+    let kind = DiscussionActionKind::from_db_str(&kind_raw).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            4,
+            rusqlite::types::Type::Text,
+            format!("invalid live page action kind `{kind_raw}`").into(),
+        )
+    })?;
+    let target_name: String = row.get(6)?;
+    let (diagnostic, diagnostic_code, diagnostic_params) =
+        discussion_actions::present_diagnostic(row.get(13)?, kind, &target_name);
     Ok(LivePageAction {
         id: row.get(0)?,
         live_page_id: row.get(1)?,
         live_page_revision_id: row.get(2)?,
         action_ref: row.get(3)?,
-        kind: DiscussionActionKind::from_db_str(&kind_raw).ok_or_else(|| {
-            rusqlite::Error::FromSqlConversionFailure(
-                4,
-                rusqlite::types::Type::Text,
-                format!("invalid live page action kind `{kind_raw}`").into(),
-            )
-        })?,
+        kind,
         target_id: row.get(5)?,
-        target_name: row.get(6)?,
+        target_name,
         project_id: row.get(7)?,
         state: DiscussionActionState::from_db_str(&state_raw).ok_or_else(|| {
             rusqlite::Error::FromSqlConversionFailure(
@@ -518,7 +530,9 @@ fn map_action(row: &rusqlite::Row<'_>) -> rusqlite::Result<LivePageAction> {
         shared_run_id: row.get(10)?,
         result_discussion_id: row.get(11)?,
         deep_link: row.get(12)?,
-        diagnostic: row.get(13)?,
+        diagnostic,
+        diagnostic_code,
+        diagnostic_params,
         launched_at: row.get(14)?,
         finished_at: row.get(15)?,
         created_at: row.get(16)?,

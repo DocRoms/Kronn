@@ -513,3 +513,277 @@ async fn a_human_step_edit_invalidates_the_approval_even_once_reverted() {
     assert!(claim_without_approving(&state).await.is_err());
     assert_eq!(run_count(&state).await, 0);
 }
+
+/// KT-2324 — a Page action on a disabled workflow ends on the stable code its
+/// card words in the UI language, never on an English sentence alone.
+#[tokio::test]
+async fn an_action_on_a_disabled_workflow_ends_on_the_stable_code() {
+    let state = state();
+    state
+        .db
+        .with_conn(|conn| {
+            let mut disabled = workflow();
+            disabled.enabled = false;
+            setup(conn, &disabled, None, &block("todo-move", BOUND));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let Json(launched) = launch(
+        State(state.clone()),
+        Path(ACTION.into()),
+        Json(LaunchLivePageActionRequest {
+            variables: HashMap::new(),
+            bindings: HashMap::from([("ticket".into(), "T-1".into())]),
+            step_agents: None,
+            trusted: None,
+        }),
+    )
+    .await;
+    let launched = launched.data.expect("the launch is claimed");
+    let mut settled = launched.clone();
+    for _ in 0..500 {
+        let Json(read) = get(State(state.clone()), Path(launched.id.clone())).await;
+        settled = read.data.expect("the launch is readable");
+        if settled.state != DiscussionActionState::Launching {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(settled.state, DiscussionActionState::PreflightFailed);
+    let diagnostic = settled.diagnostic.unwrap_or_default();
+    let code = format!("{}:", crate::api::workflows::WORKFLOW_DISABLED_CODE);
+    assert!(diagnostic.starts_with(&code), "{diagnostic}");
+    assert_eq!(run_count(&state).await, 0, "nothing ran");
+}
+
+// ─── KT-1516 — a launch refused for its concurrency limit says so at once ───
+
+const CODE: &str = "page-action:page-todo:todo-code";
+
+/// Two actions of one Page on `wf-move`, limited to one run at a time; its
+/// Gate holds an admitted run's slot until a human decides.
+async fn two_actions_one_slot() -> AppState {
+    let state = state();
+    state
+        .db
+        .with_conn(|conn| {
+            let mut limited = workflow();
+            limited.concurrency_limit = Some(1);
+            limited.steps[0].step_type = crate::models::StepType::Gate;
+            limited.steps[0].gate_message = Some("Review {{ticket}}".into());
+            let html = format!("{}{}", block("todo-move", BOUND), block("todo-code", BOUND));
+            setup(conn, &limited, None, &html);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    state
+}
+
+async fn click(state: &AppState, action_id: &str, row: &str, trusted: bool) -> LivePageAction {
+    let Json(answer) = launch(
+        State(state.clone()),
+        Path(action_id.into()),
+        Json(LaunchLivePageActionRequest {
+            variables: HashMap::new(),
+            bindings: HashMap::from([("ticket".into(), row.into())]),
+            step_agents: None,
+            trusted: trusted.then_some(true),
+        }),
+    )
+    .await;
+    answer
+        .data
+        .unwrap_or_else(|| panic!("the launch was refused: {:?}", answer.error))
+}
+
+#[tokio::test]
+async fn a_second_action_on_a_full_workflow_answers_with_the_refusal_then_starts_once_freed() {
+    let state = two_actions_one_slot().await;
+    let first = click(&state, ACTION, "T-1", false).await;
+    assert_eq!(first.state, DiscussionActionState::Running, "{first:?}");
+    let holder = first
+        .shared_run_id
+        .clone()
+        .expect("the first run is admitted");
+
+    let refused = click(&state, CODE, "T-2", false).await;
+    assert_eq!(
+        refused.state,
+        DiscussionActionState::PreflightFailed,
+        "{refused:?}"
+    );
+    assert_limit_refusal(&refused, &holder[..8]);
+    assert_eq!(refused.shared_run_id, None);
+    assert_eq!(run_count(&state).await, 1);
+
+    let freed = holder.clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE workflow_runs SET status = 'Cancelled', finished_at = ?2 WHERE id = ?1",
+                rusqlite::params![freed, chrono::Utc::now().to_rfc3339()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let started = click(&state, CODE, "T-2", false).await;
+    assert_eq!(started.state, DiscussionActionState::Running, "{started:?}");
+    let run = started
+        .shared_run_id
+        .expect("admitted once the slot is free");
+    assert_ne!(run, holder);
+    assert_eq!(run_count(&state).await, 2);
+}
+
+#[tokio::test]
+async fn a_trusted_click_on_a_full_workflow_answers_with_the_refusal() {
+    let state = two_actions_one_slot().await;
+    let Json(listed) = trusts_for_live_page(State(state.clone()), Path(PAGE.into())).await;
+    let fingerprint = listed
+        .data
+        .expect("listed")
+        .into_iter()
+        .find(|row| row.action_id == CODE)
+        .and_then(|row| row.fingerprint)
+        .expect("eligible");
+    let Json(approved) = trust(
+        State(state.clone()),
+        None,
+        None,
+        Path(CODE.into()),
+        Json(TrustLivePageActionRequest { fingerprint }),
+    )
+    .await;
+    assert!(approved.success, "{:?}", approved.error);
+    let first = click(&state, ACTION, "T-1", false).await;
+    assert_eq!(first.state, DiscussionActionState::Running, "{first:?}");
+
+    let holder = first.shared_run_id.expect("the first run is admitted");
+
+    let refused = click(&state, CODE, "T-2", true).await;
+    assert_eq!(refused.trusted, Some(true));
+    assert_eq!(
+        refused.state,
+        DiscussionActionState::PreflightFailed,
+        "{refused:?}"
+    );
+    assert_limit_refusal(&refused, &holder[..8]);
+    assert_eq!(run_count(&state).await, 1);
+}
+
+/// The refusal as the card reads it: the English sentence, and the code and
+/// values the interface words it with in its language.
+fn assert_limit_refusal(refused: &LivePageAction, holder: &str) {
+    let reason = refused.diagnostic.clone().unwrap_or_default();
+    assert!(
+        reason.starts_with("Concurrency limit reached (1/1)"),
+        "{reason}"
+    );
+    assert_eq!(
+        refused.diagnostic_code.as_deref(),
+        Some(crate::models::launch_refusal::CONCURRENCY_LIMIT_REACHED)
+    );
+    let params = refused.diagnostic_params.clone().unwrap_or_default();
+    assert_eq!(params.get("active").map(String::as_str), Some("1"));
+    assert_eq!(params.get("max").map(String::as_str), Some("1"));
+    assert_eq!(
+        params.get("run").map(String::as_str),
+        Some(holder),
+        "names its blocker"
+    );
+}
+
+async fn launch_count(state: &AppState) -> i64 {
+    state
+        .db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM live_page_action_launches",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+/// A launch whose completion could not be recorded: its run exists, the card
+/// row still says launching. The answer is an unknown outcome, never a success,
+/// and nothing is launched a second time.
+#[tokio::test]
+async fn a_launch_whose_result_is_lost_answers_unknown_and_is_not_retried() {
+    let state = two_actions_one_slot().await;
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "CREATE TEMP TRIGGER lose_completion BEFORE UPDATE OF state
+                 ON live_page_action_launches WHEN NEW.state = 'running'
+                 BEGIN SELECT RAISE(ABORT, 'completion lost'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let Json(answer) = launch(
+        State(state.clone()),
+        Path(ACTION.into()),
+        Json(LaunchLivePageActionRequest {
+            variables: HashMap::new(),
+            bindings: HashMap::from([("ticket".into(), "T-1".into())]),
+            step_agents: None,
+            trusted: None,
+        }),
+    )
+    .await;
+    assert!(
+        !answer.success,
+        "an unconfirmed launch is no success: {answer:?}"
+    );
+    assert!(answer.data.is_none());
+    assert_eq!(answer.error_code.as_deref(), Some("launch_outcome_unknown"));
+    let error = answer.error.clone().unwrap_or_default();
+    assert!(error.contains("not retried"), "{error}");
+    assert!(error.contains("runs"), "says where to check: {error}");
+    assert!(answer.error_params["launch_id"].starts_with("page-launch:"));
+    assert_eq!(
+        run_count(&state).await,
+        1,
+        "the run it started is not doubled"
+    );
+    assert_eq!(launch_count(&state).await, 1, "no second launch");
+}
+
+#[test]
+fn a_launch_read_back_as_failed_unknown_or_still_launching_is_no_success() {
+    let claimed: LivePageAction = serde_json::from_value(serde_json::json!({
+        "id": "page-launch:1", "live_page_id": PAGE, "live_page_revision_id": "rev-1",
+        "action_ref": "todo-move", "kind": "workflow", "target_id": "wf-move",
+        "target_name": "Coder", "project_id": null, "project_name": null,
+        "state": "launching", "values": [], "shared_run_id": null,
+        "result_discussion_id": null, "deep_link": null, "diagnostic": null,
+        "launched_at": null, "finished_at": null, "created_at": "2026-12-16T08:00:00Z",
+        "updated_at": "2026-12-16T08:00:00Z", "stale_source": false, "binding_key": ""
+    }))
+    .unwrap();
+    for settled in [
+        Err(anyhow::anyhow!("database is locked")),
+        Ok(None),
+        Ok(Some(claimed.clone())),
+    ] {
+        let answer = workflow_launch_answer(&claimed, settled);
+        assert!(!answer.success);
+        assert_eq!(answer.error_code.as_deref(), Some("launch_outcome_unknown"));
+        assert!(answer.error.unwrap().contains("\"Coder\""));
+    }
+    let mut running = claimed.clone();
+    running.state = DiscussionActionState::Running;
+    running.shared_run_id = Some("run-1".into());
+    let answer = workflow_launch_answer(&claimed, Ok(Some(running)));
+    assert!(answer.success);
+    assert_eq!(answer.data.unwrap().state, DiscussionActionState::Running);
+}

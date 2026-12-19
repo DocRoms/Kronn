@@ -119,6 +119,8 @@ fn fake_result(name: &str) -> crate::models::StepResult {
         quota_wait: None,
         terminal_stop: None,
         output_bytes: None,
+        output_truncated: None,
+        output_preview: None,
     }
 }
 
@@ -588,6 +590,135 @@ async fn a_background_run_whose_execute_run_fails_ends_failed_with_the_reason() 
     ));
 }
 
+/// KT-2386 — a trigger's SSE response for `run`, read to its end.
+async fn trigger_stream_text(
+    state: &crate::AppState,
+    workflow: Workflow,
+    run: WorkflowRun,
+) -> String {
+    let (tx, rx) = tokio::sync::mpsc::channel(32);
+    let saved_run = (state.clone(), run.id.clone());
+    let start = serde_json::json!({ "run_id": run.id });
+    crate::api::workflows::spawn_manual_run(state, workflow, run, Some(tx), false);
+    let sse = crate::api::workflows::run_event_sse(start, rx, Some(saved_run));
+    crate::core::sse_limits::sse_text(sse).await
+}
+
+/// KT-2386 — an error in the run's body closes its stream with the reason.
+#[tokio::test]
+async fn a_trigger_stream_ended_by_an_error_in_the_run_says_why() {
+    let (state, _, _) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-stream-error".into();
+    workflow.variables = vec![PromptVariable {
+        name: "ticket".into(),
+        label: "Ticket".into(),
+        placeholder: String::new(),
+        description: None,
+        required: true,
+        pattern: None,
+        source: Default::default(),
+        source_ref: None,
+        allow_manual_override: false,
+        control: None,
+    }];
+    workflow.steps = vec![json_data_step("first", serde_json::json!({ "n": 1 }))];
+    let run = pending_run("run-stream-error", &workflow.id);
+    let (wf_db, run_db) = (workflow.clone(), run.clone());
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::db::workflows::insert_workflow(conn, &wf_db)?;
+            crate::db::workflows::insert_run(conn, &run_db)
+        })
+        .await
+        .unwrap();
+
+    let text = trigger_stream_text(&state, workflow, run).await;
+
+    assert!(text.contains("event: error"), "{text}");
+    assert!(text.contains("snapshot unavailable or expired"), "{text}");
+    assert!(!text.contains("event: run_done"), "{text}");
+}
+
+/// KT-2386 — a run whose pin is refused (its workflow disabled after the
+/// launch) closes its stream with the refusal.
+#[tokio::test]
+async fn a_trigger_stream_ended_by_a_refused_pin_says_why() {
+    let (state, _, _) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-stream-pin".into();
+    workflow.steps = vec![json_data_step("first", serde_json::json!({ "n": 1 }))];
+    let mut run = pending_run("run-stream-pin", &workflow.id);
+    run.started_at = chrono::Utc::now() - chrono::Duration::minutes(1);
+    insert_wf_and_run(&state, &workflow, &run).await;
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE workflows SET enabled = 0, disabled_at = ?1, disabled_summary = 'a step changed' WHERE id = 'wf-stream-pin'",
+                [chrono::Utc::now().to_rfc3339()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let text = trigger_stream_text(&state, workflow, run).await;
+
+    assert!(text.contains("event: error"), "{text}");
+    assert!(
+        text.contains("disabled after the run was launched"),
+        "{text}"
+    );
+    assert!(!text.contains("event: run_done"), "{text}");
+}
+
+/// KT-2386 — a run cancelled before it started closes its stream as cancelled.
+#[tokio::test]
+async fn a_trigger_stream_of_a_run_cancelled_before_it_started_says_so() {
+    let (state, _, _) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-stream-cancel".into();
+    workflow.steps = vec![json_data_step("first", serde_json::json!({ "n": 1 }))];
+    let run = pending_run("run-stream-cancel", &workflow.id);
+    let mut cancelled = run.clone();
+    cancelled.status = RunStatus::Cancelled;
+    insert_wf_and_run(&state, &workflow, &cancelled).await;
+
+    let text = trigger_stream_text(&state, workflow, run).await;
+
+    assert!(text.contains("event: run_done"), "{text}");
+    assert!(text.contains(r#""status":"Cancelled""#), "{text}");
+    assert!(!text.contains("event: error"), "{text}");
+}
+
+/// KT-2386 — a stream whose run is still saved as running (a panic) gets no
+/// invented end: the client says Kronn keeps running it.
+#[tokio::test]
+async fn a_trigger_stream_of_a_run_still_saved_running_adds_no_end() {
+    let (state, _, _) = test_state_and_configs();
+    let mut workflow = make_workflow_with_artifacts(Default::default());
+    workflow.id = "wf-stream-running".into();
+    let mut run = pending_run("run-stream-running", &workflow.id);
+    run.status = RunStatus::Running;
+    insert_wf_and_run(&state, &workflow, &run).await;
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    drop(tx);
+
+    let saved_run = Some((state.clone(), run.id.clone()));
+    let sse = crate::api::workflows::run_event_sse(
+        serde_json::json!({ "run_id": run.id }),
+        rx,
+        saved_run,
+    );
+    let text = crate::core::sse_limits::sse_text(sse).await;
+
+    assert!(text.contains("event: run_start"), "{text}");
+    assert!(!text.contains("event: run_done"), "{text}");
+    assert!(!text.contains("event: error"), "{text}");
+}
+
 #[tokio::test]
 async fn settling_an_errored_gate_resume_fails_the_run_claimed_running() {
     let (state, _, _) = test_state_and_configs();
@@ -809,7 +940,9 @@ async fn execute_run_drives_notify_chain_against_test_only_loopback_policy() {
     assert_eq!(persisted.step_results.len(), 3);
 }
 
-#[tokio::test]
+/// On paused time (KT-2292): the deadline and the bound below count the
+/// runner's own clock, not the moments a loaded host keeps the test waiting.
+#[tokio::test(start_paused = true)]
 async fn execute_run_stops_an_in_flight_agent_at_the_active_time_deadline() {
     let (state, tokens, agents) = test_state_and_configs();
     let repo = tempfile::tempdir().unwrap();
@@ -832,11 +965,15 @@ async fn execute_run_stops_an_in_flight_agent_at_the_active_time_deadline() {
         .await
         .unwrap();
     let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let prompted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let work_dir =
         crate::agents::runner::resolve_agent_work_dir(Some(&repo_path), &repo_path).unwrap();
     let _route = crate::agents::runner::test_acp_routes::route(
         &work_dir,
-        std::sync::Arc::new(PausedClaudeTurn { release }),
+        std::sync::Arc::new(PausedClaudeTurn {
+            release,
+            prompted: prompted.clone(),
+        }),
     );
 
     let mut workflow = make_workflow_with_artifacts(Default::default());
@@ -870,6 +1007,11 @@ async fn execute_run_stops_an_in_flight_agent_at_the_active_time_deadline() {
         started.elapsed() < std::time::Duration::from_secs(5),
         "the runner must drop the in-flight agent future at its deadline"
     );
+    // Paused time jumps any wait: the deadline met the agent, not a pause before it.
+    assert!(
+        prompted.load(std::sync::atomic::Ordering::SeqCst),
+        "the agent was prompted before the deadline"
+    );
     assert_eq!(run.status, RunStatus::StoppedByGuard);
     assert_eq!(run.step_results.len(), 1);
     assert_eq!(run.step_results[0].status, RunStatus::StoppedByGuard);
@@ -886,13 +1028,22 @@ async fn execute_run_stops_an_in_flight_agent_at_the_active_time_deadline() {
     assert_eq!(persisted.step_results[0].status, RunStatus::StoppedByGuard);
 }
 
-#[tokio::test]
+/// On paused time (KT-2292): the deadline and the bound below count the
+/// runner's own clock, not the moments a loaded host keeps the test waiting.
+#[tokio::test(start_paused = true)]
 async fn execute_run_stops_an_in_flight_notify_at_the_active_time_deadline() {
+    let called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let app = axum::Router::new().route(
         "/slow",
-        axum::routing::post(|| async {
-            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-            axum::Json(serde_json::json!({ "too_late": true }))
+        axum::routing::post({
+            let called = called.clone();
+            move || {
+                called.store(true, std::sync::atomic::Ordering::SeqCst);
+                async {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    axum::Json(serde_json::json!({ "too_late": true }))
+                }
+            }
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -940,6 +1091,11 @@ async fn execute_run_stops_an_in_flight_notify_at_the_active_time_deadline() {
         started.elapsed() < std::time::Duration::from_secs(5),
         "the runner must drop the in-flight HTTP future at its deadline"
     );
+    // Paused time jumps any wait: the deadline met the request, not a pause before it.
+    assert!(
+        called.load(std::sync::atomic::Ordering::SeqCst),
+        "the webhook was called before the deadline"
+    );
     assert_eq!(run.status, RunStatus::StoppedByGuard);
     assert_eq!(run.step_results.len(), 1);
     assert_eq!(run.step_results[0].status, RunStatus::StoppedByGuard);
@@ -982,6 +1138,7 @@ async fn a_crash_mid_step_keeps_the_active_time_the_step_spent() {
         &work_dir,
         std::sync::Arc::new(PausedClaudeTurn {
             release: release.clone(),
+            prompted: Default::default(),
         }),
     );
 
@@ -1306,6 +1463,8 @@ async fn check_document_audit(agent_launch_fails: bool, known_secret: bool, as_c
 /// before answering, so the step can be observed while it is running.
 struct PausedClaudeTurn {
     release: std::sync::Arc<tokio::sync::Notify>,
+    /// Set once the turn is prompted: the agent did start.
+    prompted: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[async_trait::async_trait]
@@ -1351,6 +1510,8 @@ impl crate::acp::AcpTransport for PausedClaudeTurn {
         events: tokio::sync::mpsc::Sender<crate::acp::AcpSessionEvent>,
     ) -> Result<(), crate::acp::AcpError> {
         use crate::acp::AcpSessionEvent;
+        self.prompted
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = events
             .send(AcpSessionEvent::ToolCall {
                 id: None,
@@ -1413,6 +1574,7 @@ async fn a_running_agent_step_exposes_its_latest_tool_call_through_the_api() {
         &work_dir,
         std::sync::Arc::new(PausedClaudeTurn {
             release: release.clone(),
+            prompted: Default::default(),
         }),
     );
     let mut wf = make_workflow_with_artifacts(Default::default());
@@ -2353,6 +2515,7 @@ const PROFILE_MAIN: &str =
     "schema_version = 1\n[validation.targets.lint]\ncommand = \"make lint-from-main\"\n";
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_exec_step_reads_the_profile_of_the_default_branch_not_of_its_worktree() {
     let (state, tokens, agents) = test_state_and_configs();
     let repo = git_project(&state, "proj-profile").await;
@@ -3110,6 +3273,7 @@ async fn git_project(state: &crate::AppState, id: &str) -> tempfile::TempDir {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn one_workflow_triggered_for_two_projects_runs_isolated_in_each_project() {
     let (state, tokens, agents) = test_state_and_configs();
     let repo_a = git_project(&state, "proj-multi-a").await;
@@ -3666,6 +3830,7 @@ async fn an_interrupted_resume_continues_a_global_workflow_in_its_launch_project
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_sub_workflow_pinned_to_another_project_runs_in_that_project() {
     let (state, tokens, agents) = test_state_and_configs();
     let parent_repo = tempfile::TempDir::new().unwrap();
@@ -3926,6 +4091,7 @@ async fn a_gate_resume_whose_worktree_vanished_never_runs_in_the_main_checkout()
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_early_error_after_the_worktree_is_created_removes_it() {
     let (state, tokens, agents) = test_state_and_configs();
     let (repo, mut workflow) = isolated_repo_fixture(&state, "proj-early-error").await;
@@ -4095,6 +4261,7 @@ async fn run_to_end(state: &crate::AppState, workflow: &Workflow, run_id: &str) 
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_successful_run_removes_its_worktree_and_keeps_its_commits() {
     let (state, _, _) = test_state_and_configs();
     let (repo, mut workflow) = isolated_repo_fixture(&state, "proj-end-success").await;
@@ -4106,6 +4273,7 @@ async fn a_successful_run_removes_its_worktree_and_keeps_its_commits() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_successful_run_keeps_a_worktree_holding_uncommitted_work() {
     // A step's output can be files no later step commits: success is not
     // a licence to delete them.
@@ -4159,6 +4327,7 @@ async fn trimmable(state: &crate::AppState, run_id: &str) -> bool {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_run_whose_worktree_is_removed_at_runtime_becomes_trimmable() {
     // KT-984 — the path stayed set until the boot janitor, so retention
     // skipped every run finished since the last boot.
@@ -4174,6 +4343,7 @@ async fn a_run_whose_worktree_is_removed_at_runtime_becomes_trimmable() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_errored_run_settled_after_its_worktree_went_is_trimmable() {
     let (state, tokens, agents) = test_state_and_configs();
     let (_repo, mut workflow) = isolated_repo_fixture(&state, "proj-forget-error").await;
@@ -4250,6 +4420,7 @@ async fn a_kept_checkout_or_a_live_run_keeps_its_path() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_failed_run_removes_its_worktree_and_keeps_its_commits() {
     let (state, _, _) = test_state_and_configs();
     let (repo, mut workflow) = isolated_repo_fixture(&state, "proj-end-failed").await;
@@ -4265,6 +4436,7 @@ async fn a_failed_run_removes_its_worktree_and_keeps_its_commits() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn a_cancelled_run_removes_its_worktree_and_keeps_its_commits() {
     let (state, tokens, agents) = test_state_and_configs();
     let (repo, mut workflow) = isolated_repo_fixture(&state, "proj-end-cancel").await;
@@ -4650,7 +4822,7 @@ async fn saving_refuses_a_script_outside_the_repository_or_behind_an_escaping_sy
         response
             .error
             .unwrap_or_default()
-            .contains("need a project"),
+            .contains("demandent un projet"),
         "a script needs a carrying repository"
     );
 }
@@ -4940,6 +5112,7 @@ async fn base_ref_fixture(
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn an_isolated_run_with_base_ref_starts_from_the_remote_tip() {
     let (state, tokens, agents) = test_state_and_configs();
     let (_dirs, clone, remote_tip, workflow) = base_ref_fixture(&state, "tip").await;

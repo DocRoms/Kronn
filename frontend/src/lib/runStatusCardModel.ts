@@ -104,7 +104,7 @@ export function workflowRunStatusCardModel(run: {
     WaitingQuota: 'quota',
   };
   const pending = ['Pending', 'Running', 'WaitingApproval', 'WaitingQuota'];
-  const completed = run.step_results.filter(step => !pending.includes(step.status)).length;
+  const completed = run.step_results.filter(step => step.status !== 'Interrupted' && !pending.includes(step.status)).length;
   const current = run.step_results.find(step => pending.includes(step.status));
   return {
     id: run.id,

@@ -230,6 +230,8 @@ fn outcome(
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -348,6 +350,71 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(runs, 1, "only the run already active");
+    }
+
+    // KT-2323 — a child whose agent cannot start fails the step at once, in a
+    // sentence that names the step, the agent and the fix; no child run exists.
+    #[tokio::test]
+    async fn a_child_whose_agent_is_turned_off_fails_the_step_with_the_reason() {
+        let parent = workflow("parent", json!({}));
+        let state = state_with(vec![], vec![]).await;
+        state.config.write().await.disabled_agents = vec![crate::models::AgentType::Kiro];
+        // A project of its own: no test route stands in for the agent there.
+        let project = tempfile::TempDir::new().unwrap();
+        let path = project.path().to_string_lossy().into_owned();
+        let child = workflow(
+            "child",
+            json!({
+                "project_id": "proj-child",
+                "variables": [{"name": "ticketKey", "label": "Ticket", "placeholder": ""}],
+                "steps": [{"name": "write", "step_type": {"type": "Agent"}, "agent": "Kiro",
+                           "prompt_template": "Write {{ticketKey}}"}],
+            }),
+        );
+        let stored = vec![child, parent.clone()];
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, path, created_at, updated_at)
+                     VALUES ('proj-child', 'Child', ?1, 'now', 'now')",
+                    [path],
+                )?;
+                for workflow in &stored {
+                    crate::db::workflows::insert_workflow(conn, workflow)?;
+                }
+                crate::db::workflows::insert_run(conn, &run("parent-run", "parent", None))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut ctx = TemplateContext::new();
+        ctx.set("ticket", "EW-1");
+
+        let outcome = execute_trigger_workflow_step(
+            &state,
+            &parent,
+            "parent-run",
+            &trigger_step(json!([])),
+            &ctx,
+        )
+        .await;
+        assert_eq!(outcome.result.status, RunStatus::Failed);
+        assert!(
+            outcome.result.output.contains(
+                "step 1 'write' needs Kiro, which is turned off. Install or enable the agent \
+                 in Settings › Agents and models"
+            ),
+            "{}",
+            outcome.result.output
+        );
+        assert!(!outcome.result.output.contains("agents_unavailable"));
+        let runs = state
+            .db
+            .with_conn(|conn| crate::db::workflows::count_runs(conn, "child"))
+            .await
+            .unwrap();
+        assert_eq!(runs, 0);
     }
 
     #[tokio::test]

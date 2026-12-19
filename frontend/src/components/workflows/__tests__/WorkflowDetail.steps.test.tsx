@@ -604,3 +604,29 @@ describe('WorkflowDetail — the step counter (KT-2195)', () => {
     expect(container.querySelector('.wf-pipe-chip-type')).toHaveTextContent('wiz.stepTypeDelegateSubtasks');
   });
 });
+
+describe('WorkflowDetail — trigger', () => {
+  it('names a watched API quick action by its current term', async () => {
+    const workflow = {
+      ...mkWorkflow(mixedSteps),
+      trigger: { type: 'Watch', quick_api_id: 'qa-weather-1', interval: '*/5 * * * *', timezone: 'UTC' },
+    } as unknown as Workflow;
+    const { container } = render(
+      <I18nProvider>
+        <WorkflowDetail
+          workflow={workflow}
+          runs={[]}
+          liveRun={null}
+          onTrigger={() => {}}
+          onRefresh={() => {}}
+          onEdit={() => {}}
+          onDeleteRun={() => {}}
+          onDeleteAllRuns={() => {}}
+          triggering={false}
+        />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(container.textContent).toContain('Watch: Action rapide API qa-weath · */5 * * * * (UTC)'));
+    expect(container.textContent).not.toContain('Quick API');
+  });
+});

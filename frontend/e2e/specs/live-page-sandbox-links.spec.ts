@@ -109,4 +109,68 @@ test.describe('Live Page sandbox links', () => {
       'https://example.test/scripted',
     ]);
   });
+
+  test('relays static and dynamic links across Artifact revisions and views', async ({ page, context, baseURL }) => {
+    const report = 'https://example.org/report?lang=en#page=12';
+    const dynamic = 'https://example.org/appendix?lang=fr#notes';
+    const internal = new URL('/projects?source=report#details', baseURL).href;
+    await context.route('https://example.org/**', route => route.fulfill({ contentType: 'text/html', body: 'OK' }));
+    let id = '';
+    for (const revision of [1, 2]) {
+      const html = `<!doctype html>
+        <h1>Report ${revision}</h1>
+        <a href="${report}" target="_blank" rel="noopener noreferrer">View report</a>
+        <a href="${internal}" target="_blank" rel="noopener noreferrer">Projects</a>
+        <button onclick="this.textContent='Selected'">Select</button>
+        <a href="#details"><span>Details</span></a>
+        <a href="#missing">Missing</a>
+        <a href="#bad%escape">Malformed</a>
+        <div style="height:150vh"></div><div id="details">Notes</div>
+        <script>
+          const a = document.createElement('a');
+          a.href = '${dynamic}';
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = 'Appendix';
+          document.body.prepend(a);
+        </script>`;
+      const saved = id
+        ? await page.request.put(`/api/pages/${id}/html`, { data: { html } })
+        : await page.request.post('/api/pages', { data: { title: `Link test ${Date.now()}`, datasets: [], html } });
+      expect(saved.ok()).toBe(true);
+      if (!id) id = (await saved.json()).data.id;
+
+      for (const standalone of [false, true]) {
+        const path = `${standalone ? '/standalone' : ''}/pages/${id}`;
+        await page.goto(path);
+        const selector = standalone ? 'standalone-live-page-frame' : 'live-page-frame';
+        await expect(page.getByTestId(selector)).toHaveAttribute('sandbox', 'allow-scripts');
+        const frame = page.frameLocator(`[data-testid="${selector}"]`);
+        await expect(frame.locator('h1')).toHaveText(`Report ${revision}`);
+        for (const [label, url] of [['View report', report], ['Appendix', dynamic]]) {
+          const opened = page.waitForEvent('popup');
+          await frame.getByText(label, { exact: true }).click();
+          const popup = await opened;
+          await expect(popup).toHaveURL(url);
+          await popup.close();
+        }
+        await frame.getByText('Select', { exact: true }).click();
+        await frame.getByText('Missing', { exact: true }).click();
+        await frame.getByText('Malformed', { exact: true }).click();
+        await expect(frame.locator('#details')).not.toBeInViewport();
+        await frame.getByText('Details', { exact: true }).click();
+        await expect(frame.locator('#details')).toBeInViewport();
+        await expect(frame.locator('button')).toHaveText('Selected');
+        await expect(page).toHaveURL(path);
+        // The Projects screen may then select the first project and canonicalize its URL.
+        const destination = page.evaluate(() => new Promise<string>(resolve => {
+          window.addEventListener('popstate', () => resolve(location.href), { once: true, capture: true });
+        }));
+        await frame.getByText('Projects', { exact: true }).click();
+        expect(await destination).toBe(internal);
+        await expect(page).toHaveURL(/\/projects(?:[/?#]|$)/);
+        expect(context.pages()).toHaveLength(1);
+      }
+    }
+  });
 });

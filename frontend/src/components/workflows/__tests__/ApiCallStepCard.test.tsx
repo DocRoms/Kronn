@@ -6,6 +6,8 @@
 // clicking a JSON leaf auto-fills the extract path, and live preview
 // through /test-extract.
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
@@ -47,7 +49,6 @@ const mkConfig = (id: string, server_id: string): McpConfigDisplay => ({
   args_override: null,
   is_global: false,
   include_general: false,
-  config_hash: 'abc',
   project_ids: ['proj-1'],
   project_names: [],
   secrets_broken: false,
@@ -174,6 +175,25 @@ describe('ApiCallStepCard', () => {
     expect(screen.getByText('wf.apicall.notSupported')).toBeInTheDocument();
     // No plugin picker rendered in empty state.
     expect(screen.queryByText('wf.apicall.pluginPicker')).not.toBeInTheDocument();
+  });
+
+  it('links the empty state to the Plugins page, and says why a project matters when none is chosen (KT-2325)', () => {
+    const { rerender } = render(
+      <ApiCallStepCard step={mkStep()} onChange={() => {}} availableApiPlugins={[]} projectId="proj-1" t={t} />,
+    );
+    const link = screen.getByTestId('wf-apicall-open-plugins');
+    expect(link).toHaveAttribute('href', '/plugins');
+    // A new tab keeps the workflow being edited.
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveTextContent('wf.apicall.openPlugins');
+    // The theme's link colour, not the browser's blue that fades on the dark warning tint.
+    expect(link).toHaveClass('wf-apicall-plugins-link');
+    const css = readFileSync(resolve(process.cwd(), 'src/pages/WorkflowsPage.css'), 'utf8');
+    expect(/\.wf-apicall-plugins-link \{([^}]*)\}/.exec(css)?.[1]).toContain('color: var(--kr-accent-ink);');
+    expect(screen.queryByTestId('wf-apicall-no-project')).toBeNull();
+
+    rerender(<ApiCallStepCard step={mkStep()} onChange={() => {}} availableApiPlugins={[]} projectId={null} t={t} />);
+    expect(screen.getByTestId('wf-apicall-no-project')).toHaveTextContent('wf.apicall.noProjectHint');
   });
 
   // ─── Plugin + endpoint pickers ──────────────────────────────────

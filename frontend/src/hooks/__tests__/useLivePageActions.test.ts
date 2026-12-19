@@ -8,6 +8,7 @@ vi.mock('../../lib/api', () => ({ pages: {
 } }));
 
 import { pages as pagesApi } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { useLivePageActions } from '../useLivePageActions';
 
 function action(overrides: Partial<LivePageAction> = {}): LivePageAction {
@@ -113,6 +114,46 @@ describe('useLivePageActions trusted actions (KT-1029)', () => {
     });
     await waitFor(() => expect(pagesApi.launchAction).toHaveBeenCalledOnce());
     expect(result.current.activeAction).toBeNull();
+  });
+
+  // KT-1516 — a full workflow refuses in the launch answer: the card opens on why.
+  it('opens the card on the refusal when the workflow has no free slot', async () => {
+    vi.mocked(pagesApi.actions).mockResolvedValue([action()]);
+    vi.mocked(pagesApi.actionTrusts).mockResolvedValue([trustState()]);
+    const refused = action({
+      id: 'page-launch:2', state: 'preflight_failed', binding_key: 'ticket=T-2', trusted: true,
+      diagnostic: 'Concurrency limit reached (1/1). Blocked by: run 5d917cf0 of "Refresh report" is Running. Actions: open the run, or cancel it.',
+      finished_at: '2026-09-01T08:00:01Z',
+    });
+    vi.mocked(pagesApi.launchAction).mockResolvedValue(refused);
+    const { result } = renderHook(() => useLivePageActions(vi.fn()));
+    await act(() => result.current.reload('page-1'));
+
+    act(() => result.current.handleIntent({ actionRef: 'refresh', bindings: { ticket: 'T-2' }, anchor }));
+
+    await waitFor(() => expect(result.current.selectedAction).toEqual(refused));
+    expect(result.current.activeAction?.bindings).toEqual({ ticket: 'T-2' });
+    expect(result.current.launches).toEqual([refused]);
+  });
+
+  it('opens the card on an unknown result, never on a trust refusal, and launches once', async () => {
+    vi.mocked(pagesApi.actions).mockResolvedValue([action()]);
+    vi.mocked(pagesApi.actionTrusts).mockResolvedValue([trustState()]);
+    vi.mocked(pagesApi.launchAction).mockRejectedValue(new ApiRequestError(
+      'Kronn could not confirm whether this launch of workflow "Refresh report" started.', 'launch_outcome_unknown',
+    ));
+    const { result } = renderHook(() => useLivePageActions(vi.fn()));
+    await act(() => result.current.reload('page-1'));
+    vi.mocked(pagesApi.actionTrusts).mockClear();
+
+    act(() => result.current.handleIntent({ actionRef: 'refresh', bindings: {}, anchor }));
+
+    await waitFor(() => expect(result.current.activeAction?.outcomeUnknown).toBe(true));
+    expect(result.current.activeAction?.trustNotice).toBeUndefined();
+    expect(result.current.selectedAction).toEqual(action());
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(pagesApi.launchAction).toHaveBeenCalledOnce();
+    expect(pagesApi.actionTrusts).not.toHaveBeenCalled();
   });
 
   it('reopens a running row on its run instead of launching it again', async () => {

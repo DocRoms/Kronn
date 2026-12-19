@@ -4,7 +4,9 @@ use crate::models::{
     OAuth2ExtraHeader, TokenExchangeBodyFormat, TokenInjection,
 };
 
-/// Every secret the fixtures hide, each in a different place.
+/// Every secret the fixtures hide, each in a different place. Long enough
+/// never to turn up by chance in a timestamp, a UUID or a salted id (KT-2388):
+/// a digit-only one runs past the nine digits in a row a timestamp holds.
 pub const SECRETS: &[&str] = &[
     "sk-argsecret123",
     "tokeq456",
@@ -13,9 +15,9 @@ pub const SECRETS: &[&str] = &[
     "ghp_userinfo1",
     "pwsecret2",
     "bodysecret3",
-    "4242",
+    "4242090417",
     "endpointsecret4",
-    "ab12",
+    "querysecret16",
     "c2VjcmV0+/==",
     "hdrsecret5",
     "docsecret6",
@@ -33,7 +35,8 @@ pub const SECRETS: &[&str] = &[
     "keysecret15",
     "SK_LIVE_AB12CD34EF",
     "sk_live_ab12cd34ef",
-    "1234567",
+    "ab12cd34ef",
+    "9081726354",
     "sk1live9abc",
 ];
 
@@ -48,7 +51,7 @@ pub fn no_catalogue() -> ExportContext<'static> {
 fn spec(auth: ApiAuthKind) -> ApiSpec {
     let spec = ApiSpec {
         base_url:
-            "https://ghp_userinfo1:x-oauth-basic@api.leak.test/bot/pathsecretAB?q=ab12&b=c2VjcmV0+/=="
+            "https://ghp_userinfo1:x-oauth-basic@api.leak.test/bot/pathsecretAB?q=querysecret16&b=c2VjcmV0+/=="
                 .into(),
         auth,
         endpoints: vec![
@@ -95,7 +98,7 @@ fn spec(auth: ApiAuthKind) -> ApiSpec {
                 value: "Bearer Bearer_raw13".into(),
             },
             ApiDefaultHeader {
-                name: "X-Account-1234567".into(),
+                name: "X-Account-9081726354".into(),
                 value: "${ENV.SK_LIVE_AB12CD34EF}".into(),
             },
         ],
@@ -274,7 +277,7 @@ fn every_auth() -> Vec<ApiAuthKind> {
                 "type": "key",
                 "key": "${ENV.API_TOKEN}",
                 "secret": "bodysecret3",
-                "pin": 4242,
+                "pin": 4242090417u64,
                 "ratio": 0.5,
                 "nested": [{"value": "bodysecret3"}],
                 "sk_live_keysecret15": "x",
@@ -598,7 +601,7 @@ fn a_prefixed_secret_inside_a_value_with_other_references_is_withheld() {
     for value in [
         "Bearer ${ENV.KRONN_EXPORT_SK1LIVE9ABC}",
         "${ENV.API_TOKEN}:${ENV.KRONN_EXPORT_SK1LIVE9ABC}",
-        "${ENV.KRONN_EXPORT_1234567}",
+        "${ENV.KRONN_EXPORT_9081726354}",
     ] {
         assert!(!references_only(value, "${", &declared), "{value}");
     }
@@ -652,7 +655,11 @@ fn an_env_key_derived_from_a_withheld_label_is_withheld_too() {
     // The bundle's env-key list shares the definition's placeholder.
     assert_eq!(redacted.env_keys[0], "API_TOKEN");
     assert_eq!(redacted.env_keys[1], spec.config_keys[1].env_key);
-    for env_key in ["SK_LIVE_AB12CD34EF", "ACCOUNT_1234567", "OAUTH2_AB12CD34EF"] {
+    for env_key in [
+        "SK_LIVE_AB12CD34EF",
+        "ACCOUNT_9081726354",
+        "OAUTH2_AB12CD34EF",
+    ] {
         assert!(!env_key_allowed(env_key), "{env_key}");
     }
     for env_key in ["API_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", "V2_URL"] {
@@ -703,7 +710,7 @@ fn an_origin_is_kept_only_with_a_clean_host_and_a_numeric_port() {
         "https://hook-x9k2.example.test",
         "https://[sk1live9abc]",
         "https://[sk1live9abc]:443",
-        "https://acct-1234567.example.test",
+        "https://acct-9081726354.example.test",
     ] {
         assert!(!url_allowed(withheld, None), "{withheld}");
     }
@@ -755,7 +762,7 @@ fn a_name_with_a_token_shaped_word_is_withheld() {
         "prod sk1live9abc",
         "Token abcdefghijklmnopqrstuv",
         "ab12cd34ef",
-        "Account 1234567",
+        "Account 9081726354",
         "123456",
     ] {
         assert!(!name_allowed(withheld), "{withheld}");
@@ -938,7 +945,7 @@ fn a_placeholder_key_passes_the_name_check_and_a_prefixed_secret_does_not() {
     }
     assert!(!is_placeholder("${ENV.KRONN_EXPORT_SK1LIVE9ABC}"));
     assert!(!env_key_allowed("KRONN_EXPORT_SK1LIVE9ABC"));
-    assert!(!name_allowed("KRONN_EXPORT_1234567"));
+    assert!(!name_allowed("KRONN_EXPORT_9081726354"));
 }
 
 #[test]
@@ -949,7 +956,7 @@ fn a_short_letter_digit_word_is_a_name_and_a_long_one_a_token() {
     for word in [
         "sk1live9abc",
         "ab12cd34ef",
-        "1234567",
+        "9081726354",
         "abcdefghijklmnopqrstu",
     ] {
         assert!(token_like(word), "{word}");

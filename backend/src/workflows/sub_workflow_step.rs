@@ -790,6 +790,8 @@ fn finish_child(
             quota_wait,
             terminal_stop: crate::workflows::safety::run_terminal_stop(child_run),
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -805,6 +807,103 @@ fn ended_while_waiting(child_name: &str, status: &RunStatus) -> String {
             "Sub-workflow « {child_name} » is {other:?}, no longer waiting for the provider quota — it is not restarted."
         ),
     }
+}
+
+/// KT-2339 — what a foreach step fails with when its run has no git worktree.
+pub const FOREACH_NEEDS_WORKTREE: &str =
+    "SubWorkflow foreach requires the parent to run in a git worktree (the items file lives there).";
+
+/// KT-2339 — why a run of its own gets no git worktree for a foreach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingWorktree {
+    /// The workflow asks for none (`workspace_config`).
+    NotRequested,
+    /// The run has no project to make one from.
+    NoProject,
+}
+
+/// KT-2339 — the first SubWorkflow foreach step of `wf` when a run of its own
+/// gets no git worktree, and why: that step can only fail. Read on the stored
+/// definition, where a project scope stands for the project each run resolves.
+pub fn foreach_without_worktree(wf: &Workflow) -> Option<(&WorkflowStep, MissingWorktree)> {
+    foreach_without_worktree_in(wf, wf.project_id.is_some() || wf.project_scope.is_some())
+}
+
+/// [`foreach_without_worktree`] for a run whose project is already resolved.
+pub fn foreach_without_worktree_in(
+    wf: &Workflow,
+    has_project: bool,
+) -> Option<(&WorkflowStep, MissingWorktree)> {
+    let missing = if !has_project {
+        MissingWorktree::NoProject
+    } else if !super::runner::workflow_requests_workspace(wf.workspace_config.as_ref()) {
+        MissingWorktree::NotRequested
+    } else {
+        return None;
+    };
+    let step = wf.steps.iter().chain(wf.on_failure.iter()).find(|step| {
+        step.step_type == crate::models::StepType::SubWorkflow
+            && step
+                .sub_workflow_foreach_file
+                .as_deref()
+                .is_some_and(|file| !file.trim().is_empty())
+    })?;
+    Some((step, missing))
+}
+
+/// KT-2339 — whether the schedule, the save and readiness check a foreach's
+/// worktree: a Manual workflow runs as a sub-workflow, in its caller's
+/// worktree, or is launched, and a launch is refused on its own.
+pub fn foreach_check_applies(wf: &Workflow) -> bool {
+    !matches!(wf.trigger, crate::models::WorkflowTrigger::Manual)
+}
+
+/// KT-2339 — the first step of `wf`, rollback chain included as readiness
+/// reads it, whose sub-workflow, or one that sub-workflow runs in turn, is
+/// disabled, with that workflow: the run stops there. `lookup` reads a
+/// workflow by id.
+pub fn disabled_sub_workflow<'a>(
+    wf: &'a Workflow,
+    lookup: &dyn Fn(&str) -> Option<Workflow>,
+) -> Option<(&'a WorkflowStep, Workflow)> {
+    let mut path = vec![wf.id.clone()];
+    wf.steps
+        .iter()
+        .chain(wf.on_failure.iter())
+        .find_map(|step| Some((step, disabled_below(step, lookup, &mut path)?)))
+}
+
+fn disabled_below(
+    step: &WorkflowStep,
+    lookup: &dyn Fn(&str) -> Option<Workflow>,
+    path: &mut Vec<String>,
+) -> Option<Workflow> {
+    if step.step_type != crate::models::StepType::SubWorkflow {
+        return None;
+    }
+    let target = step
+        .sub_workflow_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|target| !target.is_empty())?;
+    // A cycle or a chain too deep is refused on its own, before any child runs.
+    if path.iter().any(|id| id == target)
+        || path.len() > crate::api::workflows::MAX_SUBWORKFLOW_DEPTH
+    {
+        return None;
+    }
+    let child = lookup(target)?;
+    if !child.enabled {
+        return Some(child);
+    }
+    path.push(child.id.clone());
+    let found = child
+        .steps
+        .iter()
+        .chain(child.on_failure.iter())
+        .find_map(|step| disabled_below(step, lookup, path));
+    path.pop();
+    found
 }
 
 /// Phase 3b — cap on per-item fan-out (runaway-manifest backstop).
@@ -1091,7 +1190,7 @@ async fn execute_foreach(
     // current_task.json + the children's commits all live there).
     let ws = match parent_workspace {
         Some(w) if !w.trim().is_empty() => w,
-        _ => return fail(step, start, "SubWorkflow foreach requires the parent to run in a git worktree (the items file lives there).".into()),
+        _ => return fail(step, start, FOREACH_NEEDS_WORKTREE.into()),
     };
     let content = match read_foreach_file(&ws, foreach_file) {
         Ok(content) => content,
@@ -1832,6 +1931,8 @@ async fn execute_foreach(
             quota_wait: child_quota_wait,
             terminal_stop: foreach_terminal_stop,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action,
     }
@@ -1890,6 +1991,8 @@ fn fail(step: &WorkflowStep, start: Instant, msg: String) -> StepOutcome {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     }
@@ -2476,7 +2579,10 @@ mod tests {
             .await
             .unwrap();
         let mut ctx = crate::workflows::template::TemplateContext::new();
-        ctx.set("ticket", "EW-42");
+        // The child's last output must cross the parent boundary whole,
+        // including a transition beyond the no-op history cut.
+        let ticket = format!("EW-42 {} To Review", "é".repeat(3000));
+        ctx.set("ticket", &ticket);
         let parent_variables = vec![ticket_variable(None)];
         let run = |step: crate::models::WorkflowStep,
                    variables: Vec<crate::models::PromptVariable>| {
@@ -2547,7 +2653,7 @@ mod tests {
             values,
             Some(std::collections::HashMap::from([(
                 "ticketKey".to_string(),
-                "EW-42".to_string()
+                ticket.clone()
             )]))
         );
         assert!(
@@ -2556,6 +2662,11 @@ mod tests {
             child_run.step_results[0].output
         );
 
+        let envelope =
+            crate::workflows::template::extract_step_envelope(&outcome.result.output).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&envelope.data_json).unwrap();
+        assert_eq!(data["last_output"], child_run.step_results[0].output);
+        assert!(child_run.step_results[0].output.contains(&ticket));
         // Without a mapping the required variable is missing: refused before the child runs.
         let mut unmapped = mapped.clone();
         unmapped.sub_workflow_variables.clear();

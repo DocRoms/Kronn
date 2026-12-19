@@ -128,6 +128,16 @@ pub struct ArtifactImportChoice {
     pub target_id: Option<String>,
 }
 
+/// KT-2324 — the name a created Artifact or workflow takes instead of the
+/// file's, chosen when a local one already bears that name.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ArtifactImportName {
+    pub kind: ArtifactResourceKind,
+    pub source_id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Deserialize, TS)]
 #[ts(export)]
 pub struct ArtifactImportRequest {
@@ -158,6 +168,11 @@ pub struct ArtifactImportRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub bundle_origin: Option<super::RepositoryBundleOrigin>,
+    /// KT-2324 — the names the created Artifact and workflows take; a created
+    /// resource left out keeps the file's name.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<ArtifactImportName>>")]
+    pub names: Vec<ArtifactImportName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -201,6 +216,11 @@ pub struct ArtifactImportEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub quick_api: Option<ArtifactImportApiReview>,
+    /// KT-2324 — a created Artifact or workflow whose name a local one already
+    /// bears: the first free `name (n)`, offered in its place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub suggested_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -463,18 +483,30 @@ pub struct CitedPlace {
 /// KT-2206 — the export of an Artifact or a workflow without some of the
 /// objects its steps cite: `exclude` lists their ids, comma-separated.
 /// `follow_cited=false` follows no citation at all (a clone keeps calling
-/// the originals).
+/// the originals). KT-2329 — `keep` lists, comma-separated, the Notify step
+/// URLs the user chose to write as typed: each entry offered
+/// (`RedactedField::keep`), then `#` and the SHA-256 of the URL shown.
 #[derive(Debug, Default, Deserialize)]
 pub struct ExportQuery {
     #[serde(default)]
     pub exclude: String,
     #[serde(default)]
     pub follow_cited: Option<bool>,
+    #[serde(default)]
+    pub keep: String,
 }
 
 impl ExportQuery {
     pub fn follows_cited(&self) -> bool {
         self.follow_cited.unwrap_or(true)
+    }
+
+    pub fn kept(&self) -> std::collections::BTreeSet<String> {
+        self.keep
+            .split(',')
+            .map(|entry| entry.trim().to_owned())
+            .filter(|entry| !entry.is_empty())
+            .collect()
     }
 
     pub fn excluded(&self) -> std::collections::BTreeSet<String> {

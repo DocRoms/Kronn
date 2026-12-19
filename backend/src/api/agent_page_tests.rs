@@ -351,6 +351,11 @@ async fn native_page_family_loads_and_dispatches_all_five_operations() {
     let core = tiered(full.clone());
     let family = declarations_for_family("pages");
     assert_eq!(family, declarations());
+    let list = family
+        .iter()
+        .find(|t| t["function"]["name"] == "page_list")
+        .unwrap();
+    assert!(list["function"]["description"].as_str().unwrap().contains("For a complex brief, offer one summary Artifact. Check project and purpose with page_get. Write only with permission."));
     for tool in &family {
         let name = &tool["function"]["name"];
         assert!(full.iter().any(|t| &t["function"]["name"] == name));
@@ -622,4 +627,112 @@ async fn native_pages_follow_a_renamed_slug_within_their_scope() {
     }
     let unchanged = call(&own, "page_get", json!({"page_id":id})).await;
     assert_eq!(unchanged.content["slug"], "suivi-b");
+}
+
+#[test]
+fn artifact_links_reach_http_tools_and_the_rendering_agent() {
+    use crate::core::skill_guide::{guide, WORKFLOW_GUIDE};
+
+    let section = guide(WORKFLOW_GUIDE, Some("Human deliverables")).unwrap();
+    let handoff = section["content"].as_str().unwrap();
+    let example = r#"<a href="https://example.org/report?lang=en#page=12" target="_blank" rel="noopener noreferrer">View report</a>"#;
+    let rule = handoff
+        .lines()
+        .filter_map(|line| line.strip_prefix("> "))
+        .find(|line| line.contains(example))
+        .expect("copyable link in the prompt passed to the renderer");
+    for term in [
+        "initial and dynamic",
+        "query parameters and fragments",
+        "same-origin",
+        "current tab",
+        "local buttons",
+        "section links",
+        r##"<a href="#details">Details</a>"##,
+    ] {
+        assert!(rule.contains(term), "missing {term}");
+    }
+    let catalogue = full_discussion_catalogue();
+    for name in ["page_create", "page_update_html"] {
+        let tool = catalogue
+            .iter()
+            .find(|t| t["function"]["name"] == name)
+            .unwrap();
+        let description = tool["function"]["description"].as_str().unwrap();
+        assert!(
+            description.contains(r#"HTTP(S) links need target="_blank" for Kronn's relay."#),
+            "{name}"
+        );
+        let manual = tool_manual(Some(name), None);
+        assert!(manual["manual"].as_str().unwrap().contains(rule), "{name}");
+    }
+}
+
+/// An agent that never opens tool_manual still learns, where it writes the HTML
+/// and adds a dataset, that the HTML reads the data instead of copying its rows.
+#[test]
+fn the_tools_a_model_writes_html_with_say_how_it_shows_a_dataset() {
+    let catalogue = full_discussion_catalogue();
+    let tool = |name: &str| {
+        catalogue
+            .iter()
+            .find(|t| t["function"]["name"] == name)
+            .unwrap()["function"]
+            .clone()
+    };
+    let texts = [
+        tool("page_create")["parameters"]["properties"]["html"]["description"].clone(),
+        tool("page_update_html")["parameters"]["properties"]["html"]["description"].clone(),
+        tool("page_add_dataset")["description"].clone(),
+    ];
+    for text in texts {
+        let text = text.as_str().unwrap();
+        for term in [
+            "window.KronnPageData.datasets.<name>.current",
+            ".points (time_series)",
+            "kronn:page-data",
+            "never copy its rows",
+        ] {
+            assert!(text.contains(term), "missing {term} in {text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_dataset_sent_as_json_text_is_stored_as_its_value() {
+    let state = super::super::quick_prompt_tests::state_with_prompts().await;
+    let executor =
+        KronnToolExecutor::arc(state, Some("general".into()), AgentType::Ollama, None, None);
+    let rows = json!([{"ville":"A","valeur":42}]);
+    let mut request = page();
+    request["datasets"] = json!([
+        {"name":"mesures","kind":"snapshot","initial":rows.to_string(),
+         "schema":"{\"type\":\"object\"}"},
+        {"name":"note","kind":"snapshot","initial":"[pas du JSON"},
+    ]);
+    let created = call(executor.as_ref(), "page_create", request).await;
+    assert!(created.ok, "{}", created.content);
+    let id = created.content["id"].as_str().unwrap().to_owned();
+    let added = call(
+        executor.as_ref(),
+        "page_add_dataset",
+        json!({"page_id":id,"name":"villes","kind":"collection","initial":rows.to_string()}),
+    )
+    .await;
+    assert!(added.ok, "{}", added.content);
+    let read = call(executor.as_ref(), "page_get", json!({"page_id":id})).await;
+    let dataset = |name: &str| {
+        read.content["datasets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|dataset| dataset["name"] == name)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(dataset("mesures")["current"], rows);
+    assert_eq!(dataset("mesures")["schema"], json!({"type":"object"}));
+    assert_eq!(dataset("villes")["current"], rows);
+    // A string that is not the JSON of an object or array stays a string.
+    assert_eq!(dataset("note")["current"], json!("[pas du JSON"));
 }

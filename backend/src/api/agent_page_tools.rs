@@ -15,6 +15,14 @@ mod tests;
 #[path = "agent_page_bench.rs"]
 mod bench;
 
+/// Said where a model writes the HTML: an agent that skips tool_manual otherwise
+/// hardcodes the rows it has just stored.
+macro_rules! dataset_view {
+    () => {
+        "Show a dataset by reading window.KronnPageData.datasets.<name>.current (snapshot, collection) or .points (time_series), or the kronn:page-data event (same object in detail); never copy its rows into the HTML."
+    };
+}
+
 pub(super) fn declarations() -> Vec<Value> {
     let dataset = json!({
         "name": {"type":"string"},
@@ -26,19 +34,35 @@ pub(super) fn declarations() -> Vec<Value> {
     let mut add_dataset = dataset.clone();
     add_dataset["page_id"] = selector.clone();
     [
-        ("page_list", "List shared Artifacts (id, title, slug, project, data revision and timestamps). Reuse an existing destination before authoring PublishPageData.", json!({}), json!([])),
+        ("page_list", "List shared Artifacts (id, title, slug, project, data revision and timestamps). For a complex brief, offer one summary Artifact. Check project and purpose with page_get. Write only with permission. Reuse a matching destination for PublishPageData.", json!({}), json!([])),
         ("page_get", "Read a shared Artifact by id or slug: current HTML revision, datasets, retained points, workflow and discussion links. Read before editing.", json!({"page_id":selector}), json!(["page_id"])),
-        ("page_create", "Create a sandboxed Artifact and its first immutable HTML revision. Call page_list first; use the returned id in PublishPageData. Read tool_manual for data and action buttons.", json!({
+        ("page_create", "Call page_list first. Create a sandboxed HTML Artifact with permission. Use its id in PublishPageData. HTTP(S) links need target=\"_blank\" for Kronn's relay. See tool_manual for data and actions.", json!({
             "title":{"type":"string","description":"Title, 1-200 chars."},
             "slug":{"type":"string","description":"Optional ASCII slug."},
             "project_id":{"type":"string","description":"Optional project binding; otherwise inherits the current scope."},
             "discussion_id":{"type":"string","description":"Optional origin discussion; otherwise inherits the current room."},
-            "html":{"type":"string","description":"Complete self-contained HTML."},
-            "datasets":{"type":"array","description":"Named PublishPageData contracts; may be empty.","items":{"type":"object","properties":dataset,"required":["name","kind"]}}
+            "html":{"type":"string","description":concat!("Complete self-contained HTML. ", dataset_view!())},
+            "datasets":{"type":"array","description":"For a standalone summary always send an empty array []. Declare named datasets only for data updates via PublishPageData.","items":{"type":"object","properties":dataset,"required":["name","kind"]}}
         }), json!(["title","html","datasets"])),
-        ("page_update_html", "New immutable HTML revision of an Artifact; keeps datasets and publication history. Read page_get first; send the complete HTML. `slug` renames it. Read tool_manual for action buttons.", json!({"page_id":selector,"html":{"type":"string","description":"Complete HTML document."},"slug":{"type":"string"}}), json!(["page_id"])),
-        ("page_add_dataset", "Attach a dataset so PublishPageData can write to it. Idempotent on name+kind; reusing a name with another kind conflicts.", add_dataset, json!(["page_id","name","kind"]))
+        ("page_update_html", "Call page_get first. Send full HTML for a new immutable revision. Datasets and history stay. Use slug to rename. HTTP(S) links need target=\"_blank\" for Kronn's relay. See tool_manual for actions.", json!({"page_id":selector,"html":{"type":"string","description":concat!("Complete HTML document. ", dataset_view!())},"slug":{"type":"string"}}), json!(["page_id"])),
+        ("page_add_dataset", concat!("Attach a dataset so PublishPageData can write to it. Idempotent on name+kind; reusing a name with another kind conflicts. ", dataset_view!()), add_dataset, json!(["page_id","name","kind"]))
     ].into_iter().map(|(name,description,properties,required)| json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required}}})).collect()
+}
+
+/// A model may send a dataset's `initial` or `schema` as the JSON text of an
+/// object or array; stored as such, the Artifact would receive a string.
+fn unwrap_dataset_json_text(dataset: &mut Value) {
+    for field in ["initial", "schema"] {
+        let parsed = match dataset.get(field) {
+            Some(Value::String(text)) => serde_json::from_str::<Value>(text)
+                .ok()
+                .filter(|value| value.is_object() || value.is_array()),
+            _ => None,
+        };
+        if let Some(parsed) = parsed {
+            dataset[field] = parsed;
+        }
+    }
 }
 
 fn page_selector(arguments: &Value) -> Result<String, &'static str> {
@@ -228,6 +252,9 @@ impl KronnToolExecutor {
                         }
                     }
                 }
+                if let Some(datasets) = body["datasets"].as_array_mut() {
+                    datasets.iter_mut().for_each(unwrap_dataset_json_text);
+                }
                 body["created_by_agent"] = json!(self
                     .actor_type
                     .as_ref()
@@ -376,13 +403,15 @@ impl KronnToolExecutor {
                         }
                     }
                     _ => {
-                        let dataset: CreateLivePageDataset =
-                            match serde_json::from_value(call.arguments.clone()) {
-                                Ok(dataset) => dataset,
-                                Err(error) => {
-                                    return fail(call, format!("Invalid Artifact dataset: {error}"))
-                                }
-                            };
+                        let mut arguments = call.arguments.clone();
+                        unwrap_dataset_json_text(&mut arguments);
+                        let dataset: CreateLivePageDataset = match serde_json::from_value(arguments)
+                        {
+                            Ok(dataset) => dataset,
+                            Err(error) => {
+                                return fail(call, format!("Invalid Artifact dataset: {error}"))
+                            }
+                        };
                         let Json(response) =
                             live_pages::add_dataset(state, Path(id), Json(dataset)).await;
                         unwrap_api(call, response.success, response.data, response.error)
@@ -394,6 +423,17 @@ impl KronnToolExecutor {
     }
 }
 
-pub(super) const CREATE_MANUAL: &str = "Before composing, read the workflow guide: tool_manual({tool: \"workflow-architect\"}), then the sections you need. Artifact HTML is a complete self-contained document rendered without network access. Declare snapshot, time_series or collection datasets; an empty array creates standalone HTML. initial values support mock design; max_points and max_age_days bound retention. Missing project/discussion bindings inherit the current scope; explicit bindings follow the MCP contract. Artifacts are shared destinations. Use the returned id in PublishPageData.page_publish.page_id. Read data from window.KronnPageData and the kronn:page-data CustomEvent. Inline action buttons follow the page_update_html manual.";
+// Keep both HTML manuals in sync with the Workflow Architect's handoff.
+macro_rules! artifact_manual {
+    ($body:literal) => {
+        concat!(
+            r##"For initial and dynamic HTTP(S) links, Kronn's relay requires `target="_blank"`. Prefer `rel="noopener noreferrer"`. Preserve query parameters and fragments. Example: `<a href="https://example.org/report?lang=en#page=12" target="_blank" rel="noopener noreferrer">View report</a>`. Recognized same-origin Kronn routes may open in the current tab. Keep local buttons and section links inside the Artifact. Use `<a href="#details">Details</a>` for a section with `id="details"`, without `target`."##,
+            "\n\n",
+            $body
+        )
+    };
+}
 
-pub(super) const UPDATE_MANUAL: &str = "Replace the whole HTML document; datasets and publication history survive. Keep stable data-action-id and data-kronn-action references across revisions to preserve launch history. An inline action pairs a visible data-kronn-action=\"stable-ref\" element with an inert <script type=\"application/kronn-action\" data-action-id=\"stable-ref\"> JSON block. References are 1–256 URL-safe [A-Za-z0-9._~-] characters. JSON: {kind,target_id,project_id?,values?}; kind is quick_prompt, quick_api, quick_exec or workflow. Discover real target ids first. Artifact values may use provenance dynamic_binding and source_ref <page.title>, <page.dataset.summary.owner> or <page.dataset.tickets.find(key).id>. data-kronn-bindings is a JSON selector map keyed by variable name, one button per row sharing one block. A user_input value with source_ref starts from the row and stays editable. Never embed secrets or resolved environment values. The sandbox emits intentions; only the native card's explicit human launch executes them. Style data-kronn-action-state (launching, running, succeeded, failed, preflight_failed); data-kronn-action-launch identifies the latest launch. A running row cannot launch twice; clicking it reopens its run. Other clicks offer a fresh attempt with prior history available. A Quick Prompt succeeds once its agent answers. To dress the native card, add one <script type=\"application/json\" kronn-action-skin> block of tokens (colours, radius, border-width, font) with optional light and dark overrides; Kronn drops any token that fails contrast and never lets the Page change a label or the Launch button.";
+pub(super) const CREATE_MANUAL: &str = artifact_manual!("Before composing, read the workflow guide: tool_manual({tool: \"workflow-architect\"}), then the sections you need. Artifact HTML is a complete self-contained document rendered without network access. Declare snapshot, time_series or collection datasets; an empty array creates standalone HTML. initial values support mock design; max_points and max_age_days bound retention. Missing project/discussion bindings inherit the current scope; explicit bindings follow the MCP contract. Artifacts are shared destinations. Use the returned id in PublishPageData.page_publish.page_id. Read data from window.KronnPageData and the kronn:page-data CustomEvent, whose detail is the same object: each declared dataset is `datasets.<name>`: `current` holds a snapshot or collection value, `points` the time-series observations as `{observed_at, value}`. Inline action buttons follow the page_update_html manual.");
+
+pub(super) const UPDATE_MANUAL: &str = artifact_manual!("Replace the whole HTML document; datasets and publication history survive. Keep stable data-action-id and data-kronn-action references across revisions to preserve launch history. An inline action pairs a visible data-kronn-action=\"stable-ref\" element with an inert <script type=\"application/kronn-action\" data-action-id=\"stable-ref\"> JSON block. References are 1–256 URL-safe [A-Za-z0-9._~-] characters. JSON: {kind,target_id,project_id?,values?}; kind is quick_prompt, quick_api, quick_exec or workflow. Discover real target ids first. Artifact values may use provenance dynamic_binding and source_ref <page.title>, <page.dataset.summary.owner> or <page.dataset.tickets.find(key).id>. data-kronn-bindings is a JSON selector map keyed by variable name, one button per row sharing one block. A user_input value with source_ref starts from the row and stays editable. Never embed secrets or resolved environment values. The sandbox emits intentions; only the native card's explicit human launch executes them. Style data-kronn-action-state (launching, running, succeeded, failed, preflight_failed); data-kronn-action-launch identifies the latest launch. A running row cannot launch twice; clicking it reopens its run. Other clicks offer a fresh attempt with prior history available. A Quick Prompt succeeds once its agent answers. To dress the native card, add one <script type=\"application/json\" kronn-action-skin> block of tokens (colours, radius, border-width, font) with optional light and dark overrides; Kronn drops any token that fails contrast and never lets the Page change a label or the Launch button.");

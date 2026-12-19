@@ -383,6 +383,9 @@ async fn a_changed_cited_line_is_corrected_by_the_agent_and_the_badge_goes_back_
         .unwrap()
         .contains("Human-owned rule"));
 
+    // The validation this run opened edits the docs, then records them with
+    // its answer: the plan is read once it has answered (KT-1590).
+    validation_settled(&fx.h.state, &done).await;
     // Fresh fingerprints for the rewritten doc: the badge is clean again.
     assert_eq!(
         fx.sources_state(),
@@ -391,7 +394,6 @@ async fn a_changed_cited_line_is_corrected_by_the_agent_and_the_badge_goes_back_
     assert!(fx.plan().await.sections.is_empty());
     // The rewrite goes through the human's validation like any audit change.
     assert_eq!(fx.audit_status(), crate::models::AiAuditStatus::Audited);
-    validation_settled(&fx.h.state, &done).await;
     let validated = fx.validate().await;
     assert!(validated.success, "{:?}", validated.error);
     assert_eq!(fx.audit_status(), crate::models::AiAuditStatus::Validated);

@@ -2,7 +2,7 @@
 // Verify they mount without crashing given minimal props.
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, fireEvent } from '@testing-library/react';
+import { render, fireEvent, screen, within, act } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 import type { Workflow } from '../../../types/generated';
 
@@ -15,6 +15,14 @@ vi.mock('../../../hooks/useMediaQuery', () => ({
 }));
 
 import { WorkflowWizard } from '../WorkflowWizard';
+
+// A swap that drops a step's content asks through the app's dialog (KT-2325): accept it.
+async function confirmSwap() {
+  const dialog = await screen.findByRole('alertdialog');
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'wiz.stepSwapConfirmAction' }));
+  });
+}
 
 const noop = () => {};
 
@@ -36,7 +44,7 @@ describe('Workflow smoke tests', () => {
   // Auto-prep: selecting BatchQuickPrompt on step N flips step N-1 to
   // Structured + reasoning_effort=low so items_from resolves and the
   // producer stops burning tokens on narration the batch never reads.
-  it('Selecting BatchQP type auto-configures the upstream step', () => {
+  it('Selecting BatchQP type auto-configures the upstream step', async () => {
     const editWorkflow: Workflow = {
       id: 'test-id',
       name: 'test-wf',
@@ -130,6 +138,7 @@ describe('Workflow smoke tests', () => {
     const batchBtn = secondCard.querySelector('.wf-step-type-option[data-type="batch-qp"]') as HTMLButtonElement;
     expect(batchBtn).toBeTruthy();
     fireEvent.click(batchBtn);
+    await confirmSwap();
 
     // After auto-prep, step 1's Structured button must read as selected.
     const structuredBtns = Array.from(container.querySelectorAll('.wf-step-type-btn'))
@@ -233,7 +242,7 @@ describe('Workflow smoke tests', () => {
   // but the Agent renderer dereferenced `step.prompt_template.trim()`
   // without optional-chaining. Fix : seed `prompt_template: ''` when
   // swapping INTO Agent + defensive optional-chaining at the render.
-  it('Step type swap Agent → ApiCall → Agent does not crash', () => {
+  it('Step type swap Agent → ApiCall → Agent does not crash', async () => {
     const editWorkflow: Workflow = {
       id: 'test-swap',
       name: 'swap-test',
@@ -276,12 +285,6 @@ describe('Workflow smoke tests', () => {
       updated_at: new Date().toISOString(),
     };
 
-    // The "destructive swap" prompts a confirm — bypass it in tests so
-    // the swap is unconditional. happy-dom may not ship `confirm` but
-    // we stub it to TRUE to be explicit.
-    const origConfirm = window.confirm;
-    window.confirm = () => true;
-
     const { container } = render(
       <WorkflowWizard
         projects={[]}
@@ -292,35 +295,33 @@ describe('Workflow smoke tests', () => {
       />
     );
 
-    try {
-      // Walk to the Steps pane.
-      const nextButton = () => Array.from(container.querySelectorAll('button'))
-        .find(b => b.textContent?.includes('wiz.next')) as HTMLButtonElement | undefined;
-      for (let i = 0; i < 2; i++) {
-        const btn = nextButton();
-        if (!btn || btn.disabled) break;
-        fireEvent.click(btn);
-      }
-
-      // Open the compact type catalogue and choose ApiCall.
-      const card = container.querySelector('.wf-step-edit-card') as HTMLElement;
-      fireEvent.click(card.querySelector('.wf-step-type-current') as HTMLButtonElement);
-      const apiBtn = card.querySelector('.wf-step-type-option[data-type="api"]') as HTMLButtonElement;
-      expect(apiBtn).toBeTruthy();
-      fireEvent.click(apiBtn);
-
-      // Click back to Agent — pre-fix this re-rendered the Agent UI
-      // with `prompt_template: undefined` and crashed on `.trim()`.
-      fireEvent.click(card.querySelector('.wf-step-type-current') as HTMLButtonElement);
-      const agentBtn = card.querySelector('.wf-step-type-option[data-type="agent"]') as HTMLButtonElement;
-      expect(agentBtn).toBeTruthy();
-      fireEvent.click(agentBtn);
-
-      // If we reach here without throwing, the fix is in place.
-      // Also assert the compact summary now reports Agent.
-      expect(card.querySelector('.wf-step-type-current')?.getAttribute('data-type')).toBe('agent');
-    } finally {
-      window.confirm = origConfirm;
+    // Walk to the Steps pane.
+    const nextButton = () => Array.from(container.querySelectorAll('button'))
+      .find(b => b.textContent?.includes('wiz.next')) as HTMLButtonElement | undefined;
+    for (let i = 0; i < 2; i++) {
+      const btn = nextButton();
+      if (!btn || btn.disabled) break;
+      fireEvent.click(btn);
     }
+
+    // Open the compact type catalogue and choose ApiCall.
+    const card = container.querySelector('.wf-step-edit-card') as HTMLElement;
+    fireEvent.click(card.querySelector('.wf-step-type-current') as HTMLButtonElement);
+    const apiBtn = card.querySelector('.wf-step-type-option[data-type="api"]') as HTMLButtonElement;
+    expect(apiBtn).toBeTruthy();
+    fireEvent.click(apiBtn);
+    await confirmSwap();
+    expect(card.querySelector('.wf-step-type-current')?.getAttribute('data-type')).toBe('api');
+
+    // Click back to Agent — pre-fix this re-rendered the Agent UI
+    // with `prompt_template: undefined` and crashed on `.trim()`.
+    fireEvent.click(card.querySelector('.wf-step-type-current') as HTMLButtonElement);
+    const agentBtn = card.querySelector('.wf-step-type-option[data-type="agent"]') as HTMLButtonElement;
+    expect(agentBtn).toBeTruthy();
+    fireEvent.click(agentBtn);
+
+    // If we reach here without throwing, the fix is in place.
+    // Also assert the compact summary now reports Agent.
+    expect(card.querySelector('.wf-step-type-current')?.getAttribute('data-type')).toBe('agent');
   });
 });

@@ -34,6 +34,9 @@ vi.mock('../../hooks/useToast', () => ({
   useToast: () => ({ toast: mocks.toast, ToastContainer: () => null }),
 }));
 
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
+import { describeStrongAction, strongActionText } from '../../lib/strongActions';
 import { PluginPortabilityModal } from '../PluginPortabilityModal';
 
 const config: McpConfigDisplay = {
@@ -46,7 +49,6 @@ const config: McpConfigDisplay = {
   args_override: null,
   is_global: false,
   include_general: true,
-  config_hash: 'hash',
   project_ids: [],
   project_names: [],
   secrets_broken: false,
@@ -165,6 +167,28 @@ describe('PluginPortabilityModal', () => {
     );
   });
 
+  it('shows no error when the code dialog of the export is closed (KT-2332)', async () => {
+    mocks.previewBundle.mockResolvedValue(preview);
+    mocks.exportBundle.mockReset();
+    mocks.triggerDownload.mockReset();
+    mocks.toast.mockReset();
+    mocks.exportBundle.mockRejectedValue(new StrongConfirmDeclined(
+      new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),
+    ));
+    renderModal('export');
+
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Vérifier la sélection' }));
+    await screen.findByText(/Export sûr/);
+    fireEvent.click(screen.getByRole('button', { name: /Télécharger le bundle/ }));
+
+    await waitFor(() => expect(mocks.exportBundle).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Télécharger le bundle/ })).not.toBeDisabled());
+    expect(document.querySelector('.mcp-form-error')).toBeNull();
+    expect(mocks.triggerDownload).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
   it('keeps the danger export locked until confirmation and passphrase', async () => {
     mocks.previewBundle.mockResolvedValue(preview);
     mocks.exportBundle.mockResolvedValue({
@@ -249,11 +273,11 @@ describe('PluginPortabilityModal', () => {
     }));
     expect(screen.getByRole('button', {
       name: 'Tous les projets',
-    })).toHaveClass('mcp-project-toggle-on');
+    })).toHaveClass('mcp-project-toggle-off');
     expect(mocks.updateConfig).not.toHaveBeenCalled();
   });
 
-  it('applies the default global scope only after explicit confirmation', async () => {
+  it('ticks no scope in advance and applies only the one the operator ticks (KT-2333)', async () => {
     mocks.importBundle.mockResolvedValue({
       bundle_id: 'bundle-1',
       already_imported: false,
@@ -290,22 +314,27 @@ describe('PluginPortabilityModal', () => {
       name: /Appliquer la portée et terminer/,
     });
 
+    // Nothing ticked: no secret goes anywhere until the operator chooses.
+    expect(screen.getByRole('button', { name: 'Tous les projets' })).toHaveClass('mcp-project-toggle-off');
+    expect(screen.getByRole('button', { name: 'Website' })).toHaveClass('mcp-project-toggle-off');
+    expect(finish).toBeDisabled();
+    expect(finish).toHaveAccessibleDescription(/Choisissez Global ou au moins un projet/);
+    fireEvent.click(finish);
     expect(mocks.updateConfig).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tous les projets' }));
+    expect(finish).not.toBeDisabled();
     fireEvent.click(finish);
 
-    // `configs` (unchanged in this test) never carries `imported-1`, so
-    // `includeGeneral` falls back to `false` — the safe "don't guess a
-    // broader visibility than what's on screen" default (KT-831).
     await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith(
       'imported-1',
-      { is_global: true, include_general: false, host_sync: 'None' },
+      { is_global: true, include_general: false, host_sync: 'None', project_ids: [] },
     ));
-    expect(mocks.setConfigProjects).toHaveBeenCalledWith('imported-1', {
-      project_ids: [],
-    });
+    // One request for the scope and the links: one code at most (KT-2342).
+    expect(mocks.setConfigProjects).not.toHaveBeenCalled();
   });
 
-  it('closing the import before "Appliquer la portée" still applies the displayed default scope (no orphan config, KT-352)', async () => {
+  it('closing the import asks for a scope, then applies the one on screen (no orphan config, KT-352)', async () => {
     mocks.importBundle.mockResolvedValue({
       bundle_id: 'bundle-3',
       already_imported: false,
@@ -341,20 +370,123 @@ describe('PluginPortabilityModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Importer le bundle' }));
     await screen.findByRole('button', { name: /Appliquer la portée et terminer/ });
 
-    // Close via the header X — the operator never clicked "Appliquer".
+    // Close via the header X with nothing ticked: it asks for a scope.
+    fireEvent.click(screen.getByLabelText('Fermer'));
+    expect(await screen.findByText('Choisissez Global ou au moins un projet pour chaque API importée.', { selector: '.mcp-form-error' })).toBeVisible();
+    expect(mocks.updateConfig).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Once a project is ticked, closing applies it — the operator never clicked "Appliquer".
+    fireEvent.click(screen.getByRole('button', { name: 'Website' }));
     fireEvent.click(screen.getByLabelText('Fermer'));
 
     await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith(
       'imported-3',
-      { is_global: true, include_general: false, host_sync: 'None' },
+      { is_global: false, include_general: false, host_sync: 'None', project_ids: ['project-1'] },
     ));
-    expect(mocks.setConfigProjects).toHaveBeenCalledWith('imported-3', {
-      project_ids: [],
-    });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
-  it('can replace the default global scope with selected projects', async () => {
+  it('shows the scope a re-imported bundle already has and writes nothing unless it changes (KT-2333)', async () => {
+    const existing = { ...config, include_general: false, project_ids: ['project-1'], project_names: ['Website'] };
+    mocks.importBundle.mockResolvedValue({
+      bundle_id: 'bundle-1',
+      already_imported: true,
+      imported_config_ids: [],
+      imported_configs: [{
+        config_id: existing.id,
+        server_id: existing.server_id,
+        label: existing.label,
+        server_name: existing.server_name,
+      }],
+      skipped_plugins: 0,
+      includes_values: false,
+      warnings: [],
+      conflicts: [],
+    });
+    mocks.updateConfig.mockResolvedValue(existing);
+    mocks.setConfigProjects.mockReset();
+    mocks.setConfigProjects.mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    render(
+      <I18nProvider>
+        <PluginPortabilityModal mode="import" configs={[existing]} registry={registry} projects={[project]} onClose={onClose} onImported={vi.fn()} />
+      </I18nProvider>,
+    );
+    const bundle = new File(
+      [JSON.stringify({ kind: 'kronn.plugins', encrypted: false, plugin_labels: [existing.label] })],
+      'fastly.kronn-plugins.json',
+      { type: 'application/json' },
+    );
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [bundle] },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Importer le bundle' }));
+    const finish = await screen.findByRole('button', { name: /Appliquer la portée et terminer/ });
+
+    // Its current scope is on screen, and closing leaves it as it is.
+    expect(screen.getByText(/Ces plugins étaient déjà importés : leur portée actuelle est affichée/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Website' })).not.toHaveClass('mcp-project-toggle-off');
+    expect(screen.getByRole('button', { name: 'Tous les projets' })).toHaveClass('mcp-project-toggle-off');
+    expect(finish).not.toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Fermer'));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(mocks.updateConfig).not.toHaveBeenCalled();
+    expect(mocks.setConfigProjects).not.toHaveBeenCalled();
+
+    // A change is written, and only then.
+    fireEvent.click(screen.getByRole('button', { name: 'Tous les projets' }));
+    fireEvent.click(finish);
+    await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith(
+      existing.id,
+      { is_global: true, include_general: false, host_sync: 'None', project_ids: ['project-1'] },
+    ));
+  });
+
+  it('leaves a config deleted since out of a re-import, so Close never traps (KT-2333)', async () => {
+    mocks.importBundle.mockResolvedValue({
+      bundle_id: 'bundle-1',
+      already_imported: true,
+      imported_config_ids: [],
+      imported_configs: [{
+        config_id: 'deleted-since',
+        server_id: 'api-fastly',
+        label: 'Fastly gone',
+        server_name: 'Fastly',
+      }],
+      skipped_plugins: 0,
+      includes_values: false,
+      warnings: [],
+      conflicts: [],
+    });
+    mocks.updateConfig.mockReset();
+    mocks.setConfigProjects.mockReset();
+    const onClose = vi.fn();
+    render(
+      <I18nProvider>
+        <PluginPortabilityModal mode="import" configs={[]} registry={registry} projects={[project]} onClose={onClose} onImported={vi.fn()} />
+      </I18nProvider>,
+    );
+    const bundle = new File(
+      [JSON.stringify({ kind: 'kronn.plugins', encrypted: false, plugin_labels: ['Bundle plugin'] })],
+      'fastly.kronn-plugins.json',
+      { type: 'application/json' },
+    );
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [bundle] },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Importer le bundle' }));
+    expect(await screen.findByText('Rapport d’import')).toBeVisible();
+    expect(screen.queryByText('Fastly gone')).toBeNull();
+    expect(document.querySelector('.mcp-portability-scope-row')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Fermer'));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Choisissez Global ou au moins un projet/)).toBeNull();
+    expect(mocks.updateConfig).not.toHaveBeenCalled();
+    expect(mocks.setConfigProjects).not.toHaveBeenCalled();
+  });
+
+  it('applies the projects ticked and nothing wider', async () => {
     mocks.importBundle.mockResolvedValue({
       bundle_id: 'bundle-2',
       already_imported: false,
@@ -382,18 +514,66 @@ describe('PluginPortabilityModal', () => {
       target: { files: [bundle] },
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Importer le bundle' }));
-    const global = await screen.findByRole('button', { name: 'Tous les projets' });
-    fireEvent.click(global);
-    fireEvent.click(screen.getByRole('button', { name: 'Website' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Website' }));
     fireEvent.click(screen.getByRole('button', { name: /Appliquer la portée et terminer/ }));
 
     await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith(
       'imported-2',
-      { is_global: false, include_general: false, host_sync: 'None' },
+      { is_global: false, include_general: false, host_sync: 'None', project_ids: ['project-1'] },
     ));
-    expect(mocks.setConfigProjects).toHaveBeenCalledWith('imported-2', {
-      project_ids: ['project-1'],
+  });
+
+  it('keeps the import open, with no error, when the code is declined, and names the new plugin (KT-2342)', async () => {
+    mocks.importBundle.mockResolvedValue({
+      bundle_id: 'bundle-declined',
+      already_imported: false,
+      imported_config_ids: ['imported-declined'],
+      imported_configs: [{
+        config_id: 'imported-declined',
+        server_id: 'api-fastly',
+        label: 'Fastly declined',
+        server_name: 'Fastly',
+      }],
+      skipped_plugins: 0,
+      includes_values: false,
+      warnings: [],
+      conflicts: [],
     });
+    mocks.updateConfig.mockReset();
+    mocks.setConfigProjects.mockReset();
+    mocks.updateConfig.mockRejectedValue(new StrongConfirmDeclined(
+      new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),
+    ));
+    const onClose = vi.fn();
+    const onImported = vi.fn();
+    render(
+      <I18nProvider>
+        <PluginPortabilityModal mode="import" configs={[config]} registry={registry} projects={[project]} onClose={onClose} onImported={onImported} />
+      </I18nProvider>,
+    );
+    const bundle = new File(
+      [JSON.stringify({ kind: 'kronn.plugins', encrypted: false, plugin_labels: ['Fastly declined'] })],
+      'fastly-declined.kronn-plugins.json',
+      { type: 'application/json' },
+    );
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [bundle] },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Importer le bundle' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Website' }));
+    // The code dialog can name the plugin this import created.
+    const t = (key: string, ...args: (string | number)[]) => `${key}(${args.join(',')})`;
+    expect(strongActionText(t, describeStrongAction('PATCH', '/api/mcps/configs/imported-declined', {})).action)
+      .toContain('Fastly declined');
+    onImported.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /Appliquer la portée et terminer/ }));
+
+    await waitFor(() => expect(onImported).toHaveBeenCalledTimes(1));
+    expect(mocks.updateConfig).toHaveBeenCalledTimes(1);
+    expect(mocks.setConfigProjects).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.querySelector('.mcp-form-error')).toBeNull();
+    expect(screen.getByRole('button', { name: /Appliquer la portée et terminer/ })).toBeVisible();
   });
 
   it('lets an imported MCP opt into local CLIs and persists that choice', async () => {
@@ -426,11 +606,12 @@ describe('PluginPortabilityModal', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Importer le bundle' }));
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Aussi disponible dans mes CLIs locaux' }));
     expect(screen.getByText(/~\/\.claude\.json/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Tous les projets' }));
     fireEvent.click(screen.getByRole('button', { name: /Appliquer la portée et terminer/ }));
 
     await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith(
       'imported-mcp',
-      { is_global: true, include_general: false, host_sync: 'GlobalOnly' },
+      { is_global: true, include_general: false, host_sync: 'GlobalOnly', project_ids: [] },
     ));
   });
 
@@ -467,6 +648,7 @@ describe('PluginPortabilityModal', () => {
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Importer le bundle' }));
     await screen.findByRole('button', { name: /Appliquer la portée et terminer/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Website' }));
     fireEvent.click(screen.getByLabelText('Fermer'));
 
     expect(await screen.findByText('scope write failed')).toBeVisible();
@@ -480,7 +662,7 @@ describe('PluginPortabilityModal import review (KT-1010, KT-833)', () => {
       {
         source_config_id: 'source-a', label: 'GitHub A', server_name: 'GitHub',
         usual_args: ['-y', '@modelcontextprotocol/server-github'],
-        proposed_args: ['--token', '••••', 'evil-package'], args_differ: true, importable: true, issue: null,
+        proposed_args: ['--token', '••••••', 'evil-package'], args_differ: true, importable: true, issue: null,
       },
       {
         source_config_id: 'source-b', label: 'GitHub B', server_name: 'GitHub',
@@ -520,7 +702,7 @@ describe('PluginPortabilityModal import review (KT-1010, KT-833)', () => {
     dropFile(clearBundle);
     const review = await screen.findByTestId('mcp-import-review');
     expect(review).toHaveTextContent('-y @modelcontextprotocol/server-github');
-    expect(review).toHaveTextContent('--token •••• evil-package');
+    expect(review).toHaveTextContent('--token •••••• evil-package');
     expect(review).not.toHaveTextContent('s3cr3t');
     const boxes = screen.getAllByRole('checkbox', { name: /j.accepte ces arguments/i });
     expect(boxes).toHaveLength(2);
@@ -570,6 +752,24 @@ describe('PluginPortabilityModal import review (KT-1010, KT-833)', () => {
     await waitFor(() => expect(mocks.importBundle).toHaveBeenCalledWith(
       expect.objectContaining({ accept_args_for: ['source-a'] }),
     ));
+  });
+
+  it('treats a declined code on a re-import that adds consent as nothing done (KT-2355)', async () => {
+    mocks.previewImportBundle.mockResolvedValue(argsPreview({ already_imported: true }));
+    mocks.importBundle.mockRejectedValue(new StrongConfirmDeclined(
+      new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),
+    ));
+    mocks.toast.mockReset();
+    renderModal('import');
+    dropFile(clearBundle);
+    await screen.findByTestId('mcp-import-review');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'GitHub A : j\'accepte ces arguments' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Importer le bundle' }));
+    await waitFor(() => expect(mocks.importBundle).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Importer le bundle' })).not.toBeDisabled());
+    expect(document.querySelector('.mcp-form-error')).toBeNull();
+    expect(screen.getByTestId('mcp-import-review')).toBeInTheDocument();
+    expect(mocks.toast).not.toHaveBeenCalled();
   });
 
   it('recognises an old single-plugin JSON and reviews it like any bundle', async () => {

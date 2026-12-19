@@ -1196,14 +1196,35 @@ use crate::api::other_projects_fixture::{
 };
 use crate::api::other_projects_fixture::{fresh_state, project_among_others, PROJECT_ID};
 
+/// How long the audit stream may go without an event: one step's work, which no
+/// scripted step comes near even on a loaded host. A whole Full audit can take
+/// longer there, so the stream is bounded step by step, never as a whole (KT-2390).
+const STEP_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
+
 async fn sse_body(response: axum::response::Response) -> String {
-    let body = tokio::time::timeout(
-        std::time::Duration::from_secs(120),
-        axum::body::to_bytes(response.into_body(), 1 << 22),
-    )
-    .await
-    .expect("the audit stream ends")
-    .unwrap();
+    use futures::StreamExt;
+    let mut chunks = response.into_body().into_data_stream();
+    let mut body = Vec::new();
+    let mut last_event = std::time::Instant::now();
+    loop {
+        let left = STEP_BUDGET.saturating_sub(last_event.elapsed());
+        let Some(chunk) = tokio::time::timeout(left, chunks.next())
+            .await
+            .unwrap_or_else(|_| panic!("the audit stream ends: no event for {STEP_BUDGET:?}"))
+        else {
+            break;
+        };
+        let chunk = chunk.unwrap();
+        // A heartbeat is an SSE comment: it keeps the connection alive, not the run.
+        if chunk
+            .split(|byte| *byte == b'\n')
+            .any(|line| !line.is_empty() && !line.starts_with(b":"))
+        {
+            last_event = std::time::Instant::now();
+        }
+        body.extend_from_slice(&chunk);
+        assert!(body.len() <= 1 << 22, "the audit stream exceeds 4 MiB");
+    }
     String::from_utf8_lossy(&body).into_owned()
 }
 

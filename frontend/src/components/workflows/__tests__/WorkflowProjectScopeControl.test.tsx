@@ -45,6 +45,19 @@ describe('WorkflowProjectScopeControl (KT-851)', () => {
     expect(onChange).toHaveBeenLastCalledWith(null);
   });
 
+  it('names the default « no project » while the workflow has none (KT-2325)', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<WorkflowProjectScopeControl value={null} onChange={onChange} projects={projects} homeProjectId="" />);
+    expect(screen.getByLabelText('wiz.projectScope.noProject')).toBeChecked();
+    expect(screen.queryByLabelText('wiz.projectScope.home')).toBeNull();
+    fireEvent.click(screen.getByLabelText('wiz.projectScope.all'));
+    expect(onChange).toHaveBeenLastCalledWith({ type: 'All' });
+    // A chosen project brings « this project only » back.
+    rerender(<WorkflowProjectScopeControl value={null} onChange={onChange} projects={projects} homeProjectId="home" />);
+    expect(screen.getByLabelText('wiz.projectScope.home')).toBeChecked();
+    expect(screen.queryByLabelText('wiz.projectScope.noProject')).toBeNull();
+  });
+
   it('explains a global workflow asks for its project', () => {
     render(<WorkflowProjectScopeControl value={{ type: 'All' }} onChange={() => {}} projects={projects} homeProjectId="" />);
     expect(screen.getByLabelText('wiz.projectScope.all')).toBeChecked();

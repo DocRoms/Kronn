@@ -1,10 +1,10 @@
 // KT-1696 — in the editor, the shadows of an Agent step sit right under the
 // step's agent, outside the « Advanced » section, and edit the same fields.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { buildApiMock } from '../../../test/apiMock';
-import type { Workflow, WorkflowStep } from '../../../types/generated';
+import type { AgentsConfig, Workflow, WorkflowStep } from '../../../types/generated';
 
 const { createMock, updateMock } = vi.hoisted(() => ({ createMock: vi.fn(), updateMock: vi.fn() }));
 
@@ -39,15 +39,15 @@ const mkWorkflow = (steps: WorkflowStep[]): Workflow => ({
 const twin = { id: 'twin', label: 'Qwen identique', enabled: true };
 const argon = { id: 'argon', label: 'Argon', enabled: true, agent: { agent: 'Ollama' as const, model: 'qwen' } };
 
-const renderWizard = (steps: WorkflowStep[]) => {
+const renderWizard = (steps: WorkflowStep[], extra: Partial<ComponentProps<typeof WorkflowWizard>> = {}) => {
   const props: ComponentProps<typeof WorkflowWizard> = {
-    projects: [], onDone: vi.fn(), onCancel: vi.fn(), installedAgentTypes: ['ClaudeCode', 'Ollama'], editWorkflow: mkWorkflow(steps),
+    projects: [], onDone: vi.fn(), onCancel: vi.fn(), installedAgentTypes: ['ClaudeCode', 'Ollama'], editWorkflow: mkWorkflow(steps), ...extra,
   };
   return render(<WorkflowWizard {...props} />);
 };
 
-const toStepsPage = (steps: WorkflowStep[]) => {
-  renderWizard(steps);
+const toStepsPage = (steps: WorkflowStep[], extra: Partial<ComponentProps<typeof WorkflowWizard>> = {}) => {
+  renderWizard(steps, extra);
   fireEvent.click(screen.getByText('wiz.next')); // Infos → Trigger
   fireEvent.click(screen.getByText('wiz.next')); // Trigger → Steps
 };
@@ -127,6 +127,23 @@ describe('WorkflowWizard — shadow sub-rows under the step agent (KT-1696)', ()
     fireEvent.click(screen.getByTestId('wf-wiz-shadow-rows-0-shadow-1-remove'));
     expect(screen.queryByTestId('wf-wiz-shadow-rows-0-principal')).toBeNull();
     expect(routing.querySelector(':scope > .kr-agent-switch, :scope > .kr-agent-switch-static')).not.toBeNull();
+  });
+
+  it('KT-2327: the shadow picker badges an agent not enabled yet, as the step\'s own picker does', async () => {
+    // OpenCode is a native agent not enabled yet: it cannot run until it is.
+    const agentAccess = { open_code: { path: null, installed: true, version: null, full_access: false } } as unknown as AgentsConfig;
+    toStepsPage([mkStep({ agent: 'Ollama', shadows: [twin] }), mkStep({ id: '22222222-2222-4222-8222-222222222222', name: 'publish' })],
+      { agentAccess, installedAgentTypes: ['ClaudeCode', 'Ollama', 'OpenCode'] });
+    for (const id of ['wf-wiz-shadow-rows-0-principal-agent', 'wf-wiz-shadow-rows-0-twin-agent', 'wf-wiz-shadow-rows-0-add']) {
+      // The principal's test id is on the picker's wrapper, a shadow's on its button.
+      const node = screen.getByTestId(id);
+      fireEvent.click(node.querySelector<HTMLElement>('.kr-agent-switch-btn') ?? node);
+      const openCode = await screen.findByRole('group', { name: 'OpenCode' });
+      expect(within(openCode).getByTestId('agent-needs-full-access')).toHaveTextContent('agentPicker.needsFullAccess');
+      expect(within(screen.getByRole('group', { name: 'Claude Code' })).queryByTestId('agent-needs-full-access')).toBeNull();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'OpenCode' })).toBeNull());
+    }
   });
 
   it('simple mode shows the rows too', () => {

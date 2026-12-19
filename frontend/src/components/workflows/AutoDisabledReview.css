@@ -48,7 +48,7 @@
 }
 
 .wf-auto-disabled-main {
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
@@ -198,4 +198,48 @@
 .wf-auto-disabled-actions {
   align-items: center;
   gap: var(--kr-sp-2);
+}
+
+/* KT-2324 — the review also shows on an Artifact and in an action card, where
+   Automation's stylesheet is not loaded; its buttons read as the neutral button. */
+.wf-auto-disabled .wf-small-btn {
+  padding: var(--kr-sp-2) var(--kr-sp-5);
+  border-radius: var(--kr-r-md);
+  border: 1px solid var(--kr-border-medium);
+  background: var(--kr-bg-elevated);
+  color: var(--kr-text-primary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: var(--kr-sp-2);
+  font-size: var(--kr-fs-xs);
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.wf-auto-disabled .wf-small-btn:hover:not(:disabled) {
+  background-image: linear-gradient(var(--kr-bg-hover), var(--kr-bg-hover));
+}
+
+.wf-auto-disabled .wf-small-btn-accent {
+  background: var(--kr-accent-bg-hover);
+  border-color: var(--kr-accent-border);
+  color: var(--kr-accent-ink);
+}
+
+/* A workflow with nothing to read first keeps its actions on its row. */
+.wf-auto-disabled-row > .wf-auto-disabled-row-actions {
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+
+.wf-auto-disabled-row-actions .wf-pending-hint {
+  flex: 0 1 auto;
+}
+
+.wf-auto-disabled-status {
+  margin: 0;
+  padding: 0 var(--kr-sp-3) var(--kr-sp-2);
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-secondary);
 }
