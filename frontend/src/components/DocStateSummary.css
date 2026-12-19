@@ -1,33 +1,20 @@
 .doc-state-summary {
   display: inline-flex;
   min-width: 0;
-  align-items: center;
-  gap: var(--kr-sp-2);
-  padding: var(--kr-sp-1) var(--kr-sp-3);
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-r-pill);
-  background: var(--kr-bg-elevated);
-  color: var(--kr-text-secondary);
-  font: inherit;
-  font-size: var(--kr-fs-2xs);
-  font-weight: 700;
-  line-height: 1.4;
+  padding: 0;
+  border: 0;
+  border-radius: var(--kr-radius-pill);
+  background: transparent;
   cursor: pointer;
-  white-space: normal;
 }
 
-.doc-state-summary[data-tone='warning'] {
-  border-color: var(--kr-warning);
-  color: var(--kr-warning-soft);
+.doc-state-summary:hover .ui-status-badge {
+  border-color: var(--ui-status-colour);
 }
 
-.doc-state-summary[data-tone='success'] {
-  border-color: var(--kr-success);
-  color: var(--kr-success);
-}
-
-.doc-state-summary:hover {
-  background: var(--kr-bg-hover);
+.doc-state-summary:focus-visible {
+  outline: 2px solid var(--kr-accent);
+  outline-offset: 2px;
 }
 
 .doc-state-block {

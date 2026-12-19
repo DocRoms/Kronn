@@ -81,6 +81,8 @@ fn outcome(status: RunStatus, output: &str) -> StepOutcome {
             quota_wait: None,
             terminal_stop: None,
             output_bytes: None,
+            output_truncated: None,
+            output_preview: None,
         },
         condition_action: None,
     }
@@ -158,12 +160,9 @@ fn rerun(next: Next) -> (WorkflowStep, String) {
 
 #[tokio::test]
 async fn each_provider_side_trigger_reruns_the_step_on_the_fallback_with_the_same_tier() {
+    let quota = quota();
     let triggers = [
-        (
-            // Never within the hour: a near wall-clock reset reads as a rate limit (KT-2117).
-            "Provider quota or session limit: You've hit your limit. Try again in 3 hours.",
-            "quota exhausted",
-        ),
+        (quota.as_str(), "quota exhausted"),
         (
             "HTTP 429 Too Many Requests: rate_limit_exceeded",
             "rate limited",
@@ -640,7 +639,7 @@ async fn a_step_that_drives_the_owners_browser_is_never_moved_off_claude_code() 
     let (state, agents) = state_with(Some(link(AgentType::Codex)));
     let mut browser = step();
     browser.agent_settings.as_mut().unwrap().owner_browser = Some(true);
-    let failed = outcome(RunStatus::Failed, QUOTA);
+    let failed = outcome(RunStatus::Failed, &quota());
     let next = continue_after_among(
         &state,
         &agents,
@@ -854,12 +853,16 @@ fn with_nvidia() -> Vec<AgentType> {
     usable
 }
 
-/// A reset hours away, so the refusal is a quota at any time of day (KT-2218).
-const QUOTA: &str = "Provider quota or session limit: You've hit your limit. Try again in 3 hours.";
+fn quota() -> String {
+    format!(
+        "Provider quota or session limit: {}",
+        fallback::claude_limit_from(Utc::now())
+    )
+}
 
 #[tokio::test]
 async fn a_fallback_link_without_its_provider_key_is_skipped_like_one_that_cannot_launch() {
-    let failed = outcome(RunStatus::Failed, QUOTA);
+    let failed = outcome(RunStatus::Failed, &quota());
     let (state, agents) =
         nvidia_chain(false, vec![link(AgentType::Nvidia), link(AgentType::Codex)]).await;
     let (moved, _) = rerun(

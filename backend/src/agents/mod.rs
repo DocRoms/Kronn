@@ -25,6 +25,7 @@ async fn run_shell_cmd(cmd: &str) -> Result<std::process::Output> {
 pub mod activity;
 pub mod http_diagnostics;
 pub mod idle_watchdog;
+pub mod login;
 pub mod media_asset_url;
 pub mod media_capabilities;
 pub mod media_worker;
@@ -48,10 +49,10 @@ static RUNTIME_CACHE: std::sync::LazyLock<RuntimeCache> =
 /// How long to cache a runtime probe result
 const RUNTIME_CACHE_TTL_SECS: u64 = 300; // 5 minutes
 
-struct AgentDef {
+struct AgentDef<'a> {
     name: &'static str,
     agent_type: AgentType,
-    binary: &'static str,
+    binary: &'a str,
     origin: &'static str,
     install_cmd: &'static str,
 }
@@ -635,13 +636,13 @@ pub fn invalidate_detect_cache() {
 /// nothing to install (KT-337). An empty `binary` is the marker: `find_binary("")`
 /// can only ever fail, so such an agent must never go through local detection —
 /// it would be reported as "missing" forever.
-fn is_remote_provider(def: &AgentDef) -> bool {
+fn is_remote_provider(def: &AgentDef<'_>) -> bool {
     def.binary.is_empty()
 }
 
 /// Detect a single agent by checking if its binary exists in PATH or host bin dirs.
 /// If no local binary is found but the agent has an npx package, probe runtime availability.
-async fn detect_agent(def: &AgentDef) -> AgentDetection {
+async fn detect_agent(def: &AgentDef<'_>) -> AgentDetection {
     let release = crate::core::versions::agent_status(&def.agent_type);
     // A remote provider has nothing to detect locally. `installed: true` is the
     // honest answer: the code is not what can be missing — the API key is, and
@@ -690,15 +691,21 @@ async fn detect_agent(def: &AgentDef) -> AgentDetection {
         // 10s+, which gated the whole sweep. Cap it: the agent is already
         // confirmed INSTALLED (find_binary hit); a slow/failed `--version`
         // just means no version string, never a missing agent.
-        let version = match tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            get_version_from(&loc.path),
-        )
-        .await
-        {
-            Ok(Ok(v)) => Some(v),
-            _ => None,
-        };
+        let bound = std::time::Duration::from_secs(3);
+        let (version, auth_ready) = tokio::join!(
+            tokio::time::timeout(bound, get_version_from(&loc.path)),
+            async {
+                if def.agent_type != AgentType::Kiro || loc.via_wsl {
+                    return None;
+                }
+                match login::login_status(&def.agent_type, Some(&loc.path), bound).await {
+                    login::Login::SignedIn => Some(true),
+                    login::Login::SignedOut => Some(false),
+                    login::Login::Unknown => None,
+                }
+            }
+        );
+        let version = version.ok().and_then(Result::ok);
         // Host-mounted and WSL copies live outside this PATH: nothing to compare.
         let shadowed_installs = match version.as_deref() {
             Some(resolved_version) if !loc.host_managed && !loc.via_wsl => {
@@ -738,7 +745,7 @@ async fn detect_agent(def: &AgentDef) -> AgentDetection {
             host_managed: loc.host_managed,
             host_label,
             runtime_available: true,
-            auth_ready: None,
+            auth_ready,
             auth_setup_command: None,
             auth_reason: None,
             rtk_available,
@@ -1065,6 +1072,12 @@ pub fn agent_auth_status(agent_type: &AgentType, config: &AppConfig) -> AgentAut
             setup_command: Some("opencode auth login"),
             reason: None,
         },
+        // Kiro reports its own login during the cached binary sweep.
+        AgentType::Kiro => AgentAuthStatus {
+            ready: None,
+            setup_command: Some("kiro-cli login"),
+            reason: None,
+        },
         AgentType::Vibe => AgentAuthStatus {
             ready: Some(true),
             setup_command: Some("vibe --setup"),
@@ -1083,7 +1096,9 @@ pub fn apply_configured_status(agents: &mut [AgentDetection], config: &AppConfig
     for agent in agents {
         agent.enabled = !config.disabled_agents.contains(&agent.agent_type);
         let auth = agent_auth_status(&agent.agent_type, config);
-        agent.auth_ready = auth.ready;
+        if agent.agent_type != AgentType::Kiro {
+            agent.auth_ready = auth.ready;
+        }
         agent.auth_setup_command = auth.setup_command.map(str::to_string);
         agent.auth_reason = auth.reason.map(str::to_string);
     }
@@ -1224,7 +1239,7 @@ async fn probe_ollama_server(base: &str) -> RuntimeProbe {
 
 /// Probe whether an agent is runnable via npx/uvx, with caching.
 /// Uses the same fallback path as the runner: `npx --yes <pkg> --version`.
-async fn probe_runtime(def: &AgentDef) -> RuntimeProbe {
+async fn probe_runtime(def: &AgentDef<'_>) -> RuntimeProbe {
     if def.agent_type == AgentType::Ollama {
         // A test sees an Ollama only at an endpoint it set, never the
         // machine's own (KT-1189).
@@ -1667,34 +1682,59 @@ fn version_from_output(output: &std::process::Output) -> Result<String> {
     }
 }
 
-/// Install an agent (runs the install command)
 /// Check if a runtime prerequisite is available (e.g. npm, uv, curl)
-fn check_prerequisite(cmd: &str) -> bool {
+pub fn check_prerequisite(cmd: &str) -> bool {
     which::which(cmd).is_ok()
 }
 
+/// A program an agent's install command needs on the PATH.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstallPrerequisite {
+    /// The command looked up on the PATH (`npm`, `uv`, `brew`).
+    pub command: &'static str,
+    /// The program to install, as its maker names it.
+    pub program: &'static str,
+    /// Where to get it.
+    pub url: &'static str,
+}
+
+impl InstallPrerequisite {
+    /// The English sentence agents and logs read.
+    pub fn sentence(&self) -> String {
+        format!("{} is required. Install it from {}", self.program, self.url)
+    }
+}
+
+const NODE: InstallPrerequisite = InstallPrerequisite {
+    command: "npm",
+    program: "Node.js",
+    url: "https://nodejs.org",
+};
+const UV: InstallPrerequisite = InstallPrerequisite {
+    command: "uv",
+    program: "uv",
+    url: "https://docs.astral.sh/uv",
+};
+#[cfg(target_os = "macos")]
+const HOMEBREW: InstallPrerequisite = InstallPrerequisite {
+    command: "brew",
+    program: "Homebrew",
+    url: "https://brew.sh",
+};
+
 /// Prerequisite needed for each agent's install command
-fn install_prerequisite(agent_type: &AgentType) -> Option<(&'static str, &'static str)> {
+fn install_prerequisite(agent_type: &AgentType) -> Option<InstallPrerequisite> {
     match agent_type {
         AgentType::ClaudeCode
         | AgentType::Codex
         | AgentType::OpenCode
         | AgentType::GeminiCli
-        | AgentType::CopilotCli => Some((
-            "npm",
-            "Node.js is required. Install it from https://nodejs.org",
-        )),
-        AgentType::Vibe | AgentType::LiteLlm => Some((
-            "uv",
-            "uv is required. Install it from https://docs.astral.sh/uv",
-        )),
+        | AgentType::CopilotCli => Some(NODE),
+        AgentType::Vibe | AgentType::LiteLlm => Some(UV),
         // The macOS install command goes through Homebrew; the Linux script
         // and winget carry their own dependencies.
         #[cfg(target_os = "macos")]
-        AgentType::Ollama => Some((
-            "brew",
-            "Homebrew is required. Install it from https://brew.sh",
-        )),
+        AgentType::Ollama => Some(HOMEBREW),
         #[cfg(not(target_os = "macos"))]
         AgentType::Ollama => None,
         // Nvidia is a remote endpoint: no local prerequisite to install.
@@ -1702,22 +1742,49 @@ fn install_prerequisite(agent_type: &AgentType) -> Option<(&'static str, &'stati
     }
 }
 
-pub async fn install_agent(agent_type: &AgentType) -> Result<String> {
-    let def = KNOWN_AGENTS
+/// The prerequisite `agent_type`'s install lacks, judged by `available`: the
+/// install routes refuse it before they ask for any confirmation (KT-2332).
+pub fn missing_install_prerequisite(
+    agent_type: &AgentType,
+    available: impl Fn(&str) -> bool,
+) -> Option<InstallPrerequisite> {
+    install_prerequisite(agent_type).filter(|needed| !available(needed.command))
+}
+
+/// The command that installs `agent_type`; `None` when there is nothing to
+/// install (NVIDIA is a remote endpoint, a custom agent is a connection).
+pub fn install_command(agent_type: &AgentType) -> Option<&'static str> {
+    KNOWN_AGENTS
         .iter()
         .find(|d| std::mem::discriminant(&d.agent_type) == std::mem::discriminant(agent_type))
-        .ok_or_else(|| anyhow::anyhow!("Unknown agent type"))?;
+        .map(|d| d.install_cmd)
+        .filter(|cmd| !cmd.trim().is_empty())
+}
+
+/// [`missing_install_prerequisite`] on the PATH, off the async worker: the
+/// lookup reads the file system.
+pub async fn missing_install_prerequisite_on_path(
+    agent_type: &AgentType,
+) -> Result<Option<InstallPrerequisite>> {
+    let agent_type = agent_type.clone();
+    Ok(tokio::task::spawn_blocking(move || {
+        missing_install_prerequisite(&agent_type, check_prerequisite)
+    })
+    .await?)
+}
+
+pub async fn install_agent(agent_type: &AgentType) -> Result<String> {
+    let install_cmd = install_command(agent_type)
+        .ok_or_else(|| anyhow::anyhow!("This agent has nothing to install"))?;
 
     // Check prerequisite before attempting install
-    if let Some((prereq, msg)) = install_prerequisite(agent_type) {
-        if !check_prerequisite(prereq) {
-            anyhow::bail!("{}", msg);
-        }
+    if let Some(missing) = missing_install_prerequisite_on_path(agent_type).await? {
+        anyhow::bail!("{}", missing.sentence());
     }
 
-    tracing::info!("Installing agent: {}", def.install_cmd);
+    tracing::info!("Installing agent: {}", install_cmd);
 
-    let output = run_shell_cmd(def.install_cmd).await?;
+    let output = run_shell_cmd(install_cmd).await?;
 
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
@@ -2021,12 +2088,17 @@ mod tests {
     }
 
     #[test]
-    fn non_sdk_agents_do_not_claim_a_setup_requirement() {
+    fn config_alone_does_not_decide_the_kiro_login() {
         let config = crate::core::config::default_config();
+        let kiro = agent_auth_status(&AgentType::Kiro, &config);
+        assert_eq!(
+            kiro.ready, None,
+            "configuration alone cannot verify the CLI login"
+        );
+        assert_eq!(kiro.setup_command, Some("kiro-cli login"));
         for agent in [
             AgentType::ClaudeCode,
             AgentType::Codex,
-            AgentType::Kiro,
             AgentType::CopilotCli,
             AgentType::Ollama,
         ] {
@@ -2428,6 +2500,56 @@ mod tests {
         invalidate_detect_cache();
     }
 
+    #[test]
+    fn disabled_kiro_keeps_the_sign_in_result_from_the_cached_sweep() {
+        let mut agents = one_detection();
+        let mut config = crate::core::config::default_config();
+        config.disabled_agents.push(AgentType::Kiro);
+        for answer in [Some(false), Some(true), None] {
+            agents[0].auth_ready = answer;
+            apply_configured_status(&mut agents, &config);
+            assert!(!agents[0].enabled);
+            assert_eq!(agents[0].auth_ready, answer);
+            assert_eq!(
+                agents[0].auth_setup_command.as_deref(),
+                Some("kiro-cli login")
+            );
+        }
+    }
+
+    #[cfg(unix)] // Runs a POSIX shell fixture with executable mode bits.
+    #[tokio::test]
+    async fn detected_kiro_uses_its_own_login_without_returning_the_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = fake_cli(dir.path(), "3.1.0");
+        let fixture = AgentDef {
+            name: "Kiro",
+            agent_type: AgentType::Kiro,
+            binary: binary.to_str().unwrap(),
+            origin: "test",
+            install_cmd: "",
+        };
+        for (command, expected) in [
+            ("echo 'Not logged in' >&2; exit 1", Some(false)),
+            ("echo 'fixture@example.test'", Some(true)),
+            ("echo 'unrecognized subcommand' >&2; exit 2", None),
+        ] {
+            std::fs::write(&binary, format!(
+                "#!/bin/sh\ncase \"$1\" in --version) echo '3.1.0';; whoami) {command};; *) exit 2;; esac\n"
+            )).unwrap();
+            let mut agent = detect_agent(&fixture).await;
+            apply_configured_status(
+                std::slice::from_mut(&mut agent),
+                &crate::core::config::default_config(),
+            );
+            assert!(agent.installed);
+            assert_eq!(agent.auth_ready, expected);
+            assert!(!serde_json::to_string(&agent)
+                .unwrap()
+                .contains("fixture@example.test"));
+        }
+    }
+
     /// One detected agent, to tell a kept list from an empty one.
     fn one_detection() -> Vec<AgentDetection> {
         vec![serde_json::from_value(serde_json::json!({
@@ -2802,13 +2924,41 @@ mod tests {
     fn install_prerequisite_claude_code_returns_npm() {
         let result = super::install_prerequisite(&AgentType::ClaudeCode);
         assert!(result.is_some(), "ClaudeCode should have a prerequisite");
-        assert_eq!(result.unwrap().0, "npm");
+        assert_eq!(result.unwrap().command, "npm");
     }
 
     #[test]
     fn install_prerequisite_kiro_returns_none() {
         let result = super::install_prerequisite(&AgentType::Kiro);
         assert!(result.is_none(), "Kiro should have no prerequisite");
+    }
+
+    /// KT-2332 — the install routes name a missing program before they ask for
+    /// a confirmation; the English sentence agents read is unchanged.
+    #[test]
+    fn a_missing_install_prerequisite_names_the_program_and_where_to_get_it() {
+        let missing = super::missing_install_prerequisite(&AgentType::ClaudeCode, |_| false)
+            .expect("npm is missing");
+        assert_eq!(
+            (missing.command, missing.program, missing.url),
+            ("npm", "Node.js", "https://nodejs.org")
+        );
+        assert_eq!(
+            missing.sentence(),
+            "Node.js is required. Install it from https://nodejs.org"
+        );
+        let uv = super::missing_install_prerequisite(&AgentType::Vibe, |cmd| cmd != "uv");
+        assert_eq!(uv.map(|missing| missing.program), Some("uv"));
+        assert_eq!(
+            super::missing_install_prerequisite(&AgentType::ClaudeCode, |cmd| cmd == "npm"),
+            None,
+            "found on the PATH"
+        );
+        assert_eq!(
+            super::missing_install_prerequisite(&AgentType::Kiro, |_| false),
+            None,
+            "nothing to look for"
+        );
     }
 
     // ─── BinaryLocation via_wsl flag ────────────────────────────────────────
@@ -3328,7 +3478,7 @@ mod tests {
     fn install_prerequisite_copilot_returns_npm() {
         let result = super::install_prerequisite(&AgentType::CopilotCli);
         assert!(result.is_some(), "CopilotCli should have a prerequisite");
-        assert_eq!(result.unwrap().0, "npm");
+        assert_eq!(result.unwrap().command, "npm");
     }
 
     #[test]

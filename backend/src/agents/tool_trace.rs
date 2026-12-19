@@ -22,6 +22,9 @@ pub struct ToolTraceUpdate {
     pub name: Option<String>,
     pub input: Option<String>,
     pub status: Option<String>,
+    /// Elapsed time between observed running and terminal events of this call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     /// The pages the call opened or, for a documentation tool, returned, read
     /// from the whole input or result before the bounded excerpt cuts it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -30,6 +33,33 @@ pub struct ToolTraceUpdate {
     /// seen with no URL in it is a lookup that named no page, not a blind spot.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub result_seen: bool,
+}
+
+/// One clock per run. A repeated snapshot cannot restart a call, and a
+/// terminal event alone gives no evidence about when the tool started.
+#[derive(Default)]
+pub struct ToolCallTimer {
+    started: BTreeMap<String, u64>,
+}
+
+impl ToolCallTimer {
+    pub fn marker(&mut self, mut trace: ToolTraceUpdate, elapsed_ms: u64) -> String {
+        if !trace.id.is_empty() {
+            match trace.status.as_deref() {
+                Some("in_progress") => {
+                    self.started.entry(trace.id.clone()).or_insert(elapsed_ms);
+                }
+                Some("completed" | "failed" | "cancelled") => {
+                    trace.duration_ms = self
+                        .started
+                        .remove(&trace.id)
+                        .and_then(|start| elapsed_ms.checked_sub(start));
+                }
+                _ => {}
+            }
+        }
+        trace.marker()
+    }
 }
 
 fn bounded_urls(urls: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -138,6 +168,7 @@ impl ToolTraceUpdate {
             input: input.map(input_excerpt),
             status: status(state),
             urls: Vec::new(),
+            duration_ms: None,
             result_seen: false,
         }
     }
@@ -369,6 +400,7 @@ pub fn collect(lines: &[String]) -> Vec<ToolTraceUpdate> {
                 Some("completed" | "failed" | "cancelled")
             ) && update.status.is_some()
             {
+                record.duration_ms = update.duration_ms;
                 record.status = update.status;
             }
         } else {
@@ -382,6 +414,38 @@ pub fn collect(lines: &[String]) -> Vec<ToolTraceUpdate> {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_duration_tracks_concurrent_calls_by_id_and_keeps_the_first_terminal_event() {
+        let mut clock = ToolCallTimer::default();
+        let mut event = |id, state, ms| {
+            let trace =
+                from_acp(&json!({"toolCallId":id, "title":"Read", "status":state})).unwrap();
+            clock.marker(trace, ms)
+        };
+        let calls = collect(&[
+            event("a", "in_progress", 100),
+            event("b", "in_progress", 150),
+            event("a", "in_progress", 160),
+            event("b", "failed", 198),
+            event("a", "completed", 312),
+            event("a", "completed", 500),
+            event("c", "completed", 600),
+            event("d", "in_progress", 700),
+            event("e", "in_progress", 730),
+            event("e", "cancelled", 732),
+        ]);
+        assert_eq!(
+            calls
+                .iter()
+                .map(|call| call.duration_ms)
+                .collect::<Vec<_>>(),
+            [Some(212), Some(48), None, None, Some(2)]
+        );
+        let mut other_run = ToolCallTimer::default();
+        let end = from_acp(&json!({"toolCallId":"d", "status":"completed"})).unwrap();
+        assert_eq!(collect(&[other_run.marker(end, 900)])[0].duration_ms, None);
+    }
 
     #[test]
     fn codex_keeps_the_mcp_name_inputs_and_failure_without_results() {

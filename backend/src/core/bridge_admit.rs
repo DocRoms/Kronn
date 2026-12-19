@@ -172,6 +172,12 @@ pub async fn admit(
     let refused = |refusal: bridge_token::Refusal| {
         tracing::warn!(target: "kronn::bridge_token", token = %grant.id, method = route.method,
             route = route.pattern, reason = %refusal.0, "bridge token refused");
+        if route.pattern == "/api/quick-apis/{id}/run" {
+            return denied(
+                StatusCode::FORBIDDEN,
+                format!("Quick API refused before execution. {}", refusal.0),
+            );
+        }
         denied(StatusCode::FORBIDDEN, refusal.0)
     };
     // At Accès complet an edited resource keeps its own project (KT-2286): an
@@ -201,7 +207,7 @@ pub async fn admit(
         Err(refusal) => return Err(refused(refusal)),
     };
     let ids = bridge_token::collect_ids(route, &path_params, query.as_deref(), body.as_ref())
-        .map_err(|refusal| denied(StatusCode::FORBIDDEN, refusal.0))?;
+        .map_err(refused)?;
     let checked = grant.clone();
     let gate_reach = reach.clone();
     let gate_body = body.clone();
@@ -348,16 +354,47 @@ pub async fn scope_json(
     } else {
         envelope
     };
+    let quick_api = route.pattern == "/api/quick-apis/{id}/run";
+    // A General room has no project. Only for the synchronous reply,
+    // check the server-issued run id against its persisted launch room.
+    // No grant survives this response, and nested provider ids still
+    // undergo the ordinary checks.
+    let receipt = if quick_api && admitted.caller.project.is_none() {
+        data["run_id"]
+            .as_str()
+            .zip(admitted.caller.launch_discussion())
+            .map(|(id, room)| (id.to_owned(), room.to_owned()))
+    } else {
+        None
+    };
     let wanted = bridge_token::response_ids(route, data);
     let residences = db
-        .with_read_conn(move |conn| bridge_token::resolve_residences(conn, wanted))
+        .with_read_conn(move |conn| {
+            use bridge_token::{Kind, Residence};
+            let mut resolved = bridge_token::resolve_residences(conn, wanted)?;
+            if let Some((id,room)) = receipt {
+                let own: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM shared_runs WHERE id=?1 AND kind='quick_api' AND project_id IS NULL AND discussion_id=?2)",
+                    [&id, &room], |r| r.get(0))?;
+                if own {
+                    resolved.insert((Kind::Run,id),Some((Kind::Discussion,room,Residence::Global)));
+                }
+            }
+            Ok(resolved)
+        })
         .await
         .map_err(|_| denied(StatusCode::SERVICE_UNAVAILABLE, "bridge scope check failed"))?;
     // An export is a bundle: one dependency the token may not see refuses it
     // whole rather than leaving a bundle that imports half a workflow.
     let whole = bridge_token::scoped_whole_or_refused(route).then(|| data.clone());
     bridge_token::scope_response_in(route, data, grant, &admitted.reach, &residences)
-        .map_err(|refusal| denied(StatusCode::FORBIDDEN, refusal.0))?;
+        .map_err(|refusal| {
+            if quick_api {
+                denied(StatusCode::FORBIDDEN, "Quick API result withheld by scope after dispatch. The provider may already have executed the action. Do not retry. Check run history.")
+            } else {
+                denied(StatusCode::FORBIDDEN, refusal.0)
+            }
+        })?;
     if whole.is_some_and(|whole| whole != *data) {
         return Err(denied(
             StatusCode::FORBIDDEN,

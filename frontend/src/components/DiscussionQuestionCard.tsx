@@ -15,10 +15,12 @@ import {
   useDiscussionQuestions,
 } from '../lib/discussionQuestions';
 import { useT } from '../lib/I18nContext';
+import { agentsRefusalText, configRefusalText } from '../lib/agentLaunch';
 import { findFenceProblem } from '../lib/questionFence';
 import { QuestionRevealContext } from '../lib/questionReveal';
 import { settingsSectionPath } from '../lib/routes';
-import { userError } from '../lib/userError';
+import { isStrongDeclined } from '../lib/strongConfirm';
+import { localizedRefusal, userError } from '../lib/userError';
 import type { DiscussionQuestion, DiscussionQuestionAnswer } from '../types/generated';
 import { AppLink } from './AppLink';
 import { TRUST_SETTINGS_SECTION } from './TrustLevel';
@@ -145,6 +147,11 @@ function QuestionBody({
   const declineButtonRef = useRef<HTMLButtonElement>(null);
   const [refocusDecline, setRefocusDecline] = useState(false);
 
+  const access = question.key.startsWith('kronn-mcp-')
+    ? question.options.find(option => option.id === 'allow-mcp-discussion') : undefined;
+  const refusal = access && question.options.find(option => option.id === 'deny');
+  const direct = access && refusal;
+  const lastDecision = useRef<string | undefined>(undefined);
   const answered = question.state === 'answered' && question.answer !== null;
   // A refusal resolves the question too: the card must stop offering to decide.
   const declined = question.state === 'declined';
@@ -234,14 +241,18 @@ function QuestionBody({
     }
   };
 
-  const send = async () => {
-    if (!canSend || inFlight.current) return;
+  const send = async (decision?: string) => {
+    if ((!decision && !canSend) || inFlight.current) return;
+    if (decision && lastDecision.current !== decision) {
+      lastDecision.current = decision;
+      renewKey();
+    }
     inFlight.current = true;
     setSending(true);
     setError('');
     try {
       const updated = await discussionsApi.answerQuestion(discussionId, question.id, {
-        selected_option_ids: hasItems ? [] : selected,
+        selected_option_ids: decision ? [decision] : hasItems ? [] : selected,
         item_answers: hasItems
           ? items.flatMap(item => {
             const selectedOptionId = itemSelections[item.id];
@@ -255,7 +266,9 @@ function QuestionBody({
       });
       applyAnsweredQuestion(discussionId, updated);
     } catch (cause) {
-      setError(userError(cause));
+      // Closing the confirmation leaves the request pending.
+      if (isStrongDeclined(cause)) return;
+      setError(localizedRefusal(cause, t));
       // The server may have recorded the decision and lost the response, or
       // refused this one because another had already been recorded. Either way
       // the durable row is the truth: read it back rather than leave the card
@@ -302,7 +315,12 @@ function QuestionBody({
           )}
         </>
       )}
-      actions={settled ? [] : [
+      actions={settled ? [] : direct ? [{
+        label: refusal.label,
+        onClick: () => void send(refusal.id),
+        disabled: sending,
+        testId: 'disc-mcp-deny',
+      }] : [
         {
           label: t('disc.question.comment'),
           onClick: () => void comment(),
@@ -321,7 +339,13 @@ function QuestionBody({
           buttonProps: { ref: declineButtonRef, title: t('disc.question.declineHint'), 'aria-describedby': declineHintId },
         },
       ]}
-      primary={settled ? undefined : {
+      primary={settled ? undefined : direct ? {
+        label: access.label,
+        onClick: () => void send(access.id),
+        disabled: sending,
+        busy: sending && lastDecision.current === access.id,
+        testId: 'disc-mcp-allow',
+      } : {
         label: t('disc.question.send'),
         onClick: () => void send(),
         disabled: !canSend,
@@ -367,11 +391,24 @@ function QuestionBody({
         </p>
       )}
 
+      {question.resume?.state === 'failed' && question.resume.error && (
+        // KT-2323 — the answer was kept, but what waited on it did not start again.
+        <p className="disc-question-unread-warning" data-testid="disc-question-resume-failed" role="alert">
+          <AlertOctagon size={13} aria-hidden="true" />
+          {t(
+            'disc.question.resumeFailed',
+            agentsRefusalText(t, question.resume.error_code, question.resume.error_params)
+              ?? configRefusalText(t, question.resume.error_code, question.resume.error_params)
+              ?? question.resume.error,
+          )}
+        </p>
+      )}
+
       {cancelled ? (
         <CancelledSummary question={question} />
       ) : question.answer ? (
         <AnsweredSummary question={question} answer={question.answer} declined={declined} />
-      ) : (
+      ) : direct ? null : (
         <>
           {!hasItems && question.options.length > 0 && (
             <ul className="disc-question-options">

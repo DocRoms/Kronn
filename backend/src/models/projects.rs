@@ -99,7 +99,7 @@ impl ProjectCommitSettings {
 
     /// Trim the fields and drop an empty one; what a form must never persist is
     /// the `Err`.
-    pub fn normalized(mut self) -> Result<Self, String> {
+    pub fn normalized(mut self) -> Result<Self, CommitIdentityProblem> {
         let clean = |value: Option<String>| {
             value
                 .map(|v| v.trim().to_string())
@@ -110,16 +110,12 @@ impl ProjectCommitSettings {
         match (&self.name, &self.email) {
             (None, None) => {}
             (Some(_), None) | (None, Some(_)) => {
-                return Err("the commit name and e-mail go together: set both or neither".into());
+                return Err(CommitIdentityProblem::Incomplete);
             }
             (Some(name), Some(email)) => {
                 if name.len() > 200 || name.chars().any(|c| c.is_control() || c == '<' || c == '>')
                 {
-                    return Err(
-                        "the commit name cannot contain `<`, `>` or control characters and is \
-                         limited to 200 characters"
-                            .into(),
-                    );
+                    return Err(CommitIdentityProblem::NameInvalid);
                 }
                 let (local, domain) = email.split_once('@').unwrap_or_default();
                 if email.len() > 254
@@ -129,11 +125,43 @@ impl ProjectCommitSettings {
                         .chars()
                         .any(|c| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
                 {
-                    return Err("the commit e-mail is not a valid address".into());
+                    return Err(CommitIdentityProblem::EmailInvalid);
                 }
             }
         }
         Ok(self)
+    }
+}
+
+/// Why a commit identity is refused (KT-2335): the code the interface words,
+/// and the English sentence agents and logs read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitIdentityProblem {
+    Incomplete,
+    NameInvalid,
+    EmailInvalid,
+}
+
+impl CommitIdentityProblem {
+    pub fn code(self) -> super::ApiErrorCode {
+        match self {
+            Self::Incomplete => super::ApiErrorCode::CommitIdentityIncomplete,
+            Self::NameInvalid => super::ApiErrorCode::CommitNameInvalid,
+            Self::EmailInvalid => super::ApiErrorCode::CommitEmailInvalid,
+        }
+    }
+}
+
+impl std::fmt::Display for CommitIdentityProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Incomplete => "the commit name and e-mail go together: set both or neither",
+            Self::NameInvalid => {
+                "the commit name cannot contain `<`, `>` or control characters and is limited \
+                 to 200 characters"
+            }
+            Self::EmailInvalid => "the commit e-mail is not a valid address",
+        })
     }
 }
 
@@ -997,6 +1025,8 @@ pub enum ProjectMcpSyncStatus {
     Unchanged,
     ReadOnly,
     MissingSecrets,
+    /// Two plugins share a name: that name was left out, the rest written.
+    NameClash,
     Failed,
 }
 
@@ -1957,13 +1987,14 @@ pub struct BootstrapProjectResponse {
     pub discussion_id: String,
 }
 
+/// A clone is a `git clone` and a scan: no agent runs, so none is asked for
+/// (an older client's `agent` field is ignored).
 #[derive(Debug, Deserialize, TS)]
 #[ts(export)]
 pub struct CloneProjectRequest {
     pub url: String,
     #[serde(default)]
     pub name: Option<String>,
-    pub agent: AgentType,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

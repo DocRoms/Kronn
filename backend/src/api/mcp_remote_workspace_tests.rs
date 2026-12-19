@@ -90,6 +90,8 @@ async fn state() -> (AppState, tempfile::TempDir) {
         db,
         crate::DEFAULT_MAX_CONCURRENT_AGENTS,
     );
+    // KT-2323 — a launch refuses an agent the host lacks; CI has no CLI.
+    state.declare_installed(&[crate::models::AgentType::ClaudeCode]);
     (state, root)
 }
 

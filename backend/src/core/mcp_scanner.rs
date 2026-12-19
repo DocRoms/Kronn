@@ -23,6 +23,10 @@ struct McpOwnershipState {
     version: u8,
     #[serde(default)]
     files: BTreeMap<String, BTreeSet<String>>,
+    /// Per file, a keyed digest of each owned entry as Kronn wrote it: a rescan
+    /// tells Kronn's own entries from a user's edit (KT-2333).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    digests: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for McpOwnershipState {
@@ -30,6 +34,7 @@ impl Default for McpOwnershipState {
         Self {
             version: 1,
             files: BTreeMap::new(),
+            digests: BTreeMap::new(),
         }
     }
 }
@@ -430,16 +435,26 @@ pub fn outside_agent_files_dir(project_path: &str) -> Option<PathBuf> {
 /// [`disc_introspection_mcp_path_for_shared_config`]); the caller then removes
 /// any stale files instead. `Some(written)`: whether a file changed (KT-2261).
 pub fn write_kronn_internal_only(project_path: &str) -> Result<Option<bool>, String> {
+    write_kronn_internal_keeping(project_path, &BTreeSet::new())
+}
+
+/// As [`write_kronn_internal_only`], leaving the `kept` entries on disk as they are.
+fn write_kronn_internal_keeping(
+    project_path: &str,
+    kept: &BTreeSet<String>,
+) -> Result<Option<bool>, String> {
     let mut only_internal = McpJsonFile {
         mcp_servers: HashMap::new(),
     };
     if !inject_kronn_internal(&mut only_internal) {
         return Ok(None);
     }
-    let mut written = write_owned_mcp_json_to_subpath(project_path, ".mcp.json", &only_internal)?;
+    let (mut written, owned) =
+        write_owned_mcp_json_owning(project_path, ".mcp.json", &only_internal, kept, "")?;
     ensure_local_exclude(project_path, ".mcp.json");
     let merged = read_mcp_json(project_path).unwrap_or_else(|| only_internal.clone());
-    sync_claude_enabled_servers(project_path, &merged.mcp_servers);
+    let kronn_owned = enrolled_whitelist_gate(owned);
+    sync_claude_enabled_servers(project_path, &merged.mcp_servers, kronn_owned.as_ref());
     for (subpath, ignore, agent) in [
         (
             ".kiro/settings/mcp.json",
@@ -453,7 +468,7 @@ pub fn write_kronn_internal_only(project_path: &str) -> Result<Option<bool>, Str
         if !crate::agents::installed_or_unknown(&agent) {
             continue;
         }
-        written |= write_owned_mcp_json_to_subpath(project_path, subpath, &only_internal)?;
+        written |= write_owned_mcp_json_keeping(project_path, subpath, &only_internal, kept, "")?;
         ensure_local_exclude(project_path, ignore);
     }
     Ok(Some(written))
@@ -640,11 +655,13 @@ fn write_merged_config(
 }
 
 /// The entries Kronn now owns in `file`, and whether the file was written.
+/// A `kept` name Kronn owned stays on disk as it is, still owned.
 fn merge_mcp_json_file(
     project_path: &str,
     file: &Path,
     data: &McpJsonFile,
     previously_owned: &BTreeSet<String>,
+    kept: &BTreeSet<String>,
 ) -> Result<(BTreeSet<String>, bool), String> {
     refuse_project_symlink_chain(project_path, file, "MCP JSON config path")?;
     let existed = file.exists();
@@ -700,12 +717,17 @@ fn merge_mcp_json_file(
         .collect::<Result<_, _>>()?;
 
     for name in previously_owned {
-        if !desired.contains_key(name) {
+        if !desired.contains_key(name) && !kept.contains(name) {
             existing.remove(name);
         }
     }
 
-    let mut now_owned = BTreeSet::new();
+    let mut now_owned: BTreeSet<String> = previously_owned
+        .iter()
+        .filter(|name| kept.contains(*name) && existing.contains_key(*name))
+        .filter(|name| !desired.contains_key(*name))
+        .cloned()
+        .collect();
     let mut collisions: Vec<String> = Vec::new();
     for (name, wanted) in desired {
         match existing.get(&name) {
@@ -770,7 +792,14 @@ pub fn write_mcp_json_to_subpath(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create dir {}: {}", parent.display(), e))?;
     }
-    merge_mcp_json_file(project_path, &file, data, &BTreeSet::new()).map(|_| ())
+    merge_mcp_json_file(
+        project_path,
+        &file,
+        data,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+    )
+    .map(|_| ())
 }
 
 /// `Ok(false)` when the config file already held these bytes (KT-2261).
@@ -779,8 +808,130 @@ pub fn write_owned_mcp_json_to_subpath(
     subpath: &str,
     data: &McpJsonFile,
 ) -> Result<bool, String> {
+    write_owned_mcp_json_keeping(project_path, subpath, data, &BTreeSet::new(), "")
+}
+
+/// The names Kronn wrote into a project file, from its ownership state.
+pub fn owned_mcp_names(project_path: &str, subpath: &str) -> Result<BTreeSet<String>, String> {
+    Ok(load_mcp_ownership(project_path)?
+        .files
+        .remove(subpath)
+        .unwrap_or_default())
+}
+
+/// The bytes an entry's digest reads: keys sorted, whatever the map order.
+fn canonical_json(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let fields: Vec<String> = keys
+                .into_iter()
+                .map(|key| {
+                    format!(
+                        "{}:{}",
+                        serde_json::Value::from(key.as_str()),
+                        canonical_json(&map[key])
+                    )
+                })
+                .collect();
+            format!("{{{}}}", fields.join(","))
+        }
+        serde_json::Value::Array(items) => {
+            format!(
+                "[{}]",
+                items
+                    .iter()
+                    .map(canonical_json)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        }
+        other => other.to_string(),
+    }
+}
+
+/// A digest of an entry under the instance key: the sidecar never holds an
+/// offline oracle of the secrets in it. Empty with no valid key.
+fn entry_digest(key: &str, entry: &serde_json::Value) -> String {
+    crate::core::crypto::secret_keyed_digest(
+        key,
+        b"kronn-mcp-entry",
+        canonical_json(entry).as_bytes(),
+    )
+}
+
+/// How a rescan reads a name Kronn owns in a project file (KT-2333).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnedEntry {
+    /// On disk as Kronn last wrote it: Kronn's own, whatever the DB holds now.
+    AsWritten,
+    /// Changed since Kronn wrote it: a new declaration of that name.
+    Edited,
+    /// Owned under a sidecar older than its digests: only the name is known.
+    NameOnly,
+}
+
+/// The names Kronn owns in a project file, each compared with what it wrote.
+pub fn owned_mcp_entries(
+    project_path: &str,
+    subpath: &str,
+    key: &str,
+) -> Result<BTreeMap<String, OwnedEntry>, String> {
+    let mut state = load_mcp_ownership(project_path)?;
+    let names = state.files.remove(subpath).unwrap_or_default();
+    let digests = state.digests.remove(subpath).unwrap_or_default();
+    let resolved = resolve_host_path(project_path);
+    let on_disk: serde_json::Value = std::fs::read_to_string(Path::new(&resolved).join(subpath))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    Ok(names
+        .into_iter()
+        .map(|name| {
+            let entry = on_disk
+                .get("mcpServers")
+                .and_then(|servers| servers.get(&name));
+            let owned = match (digests.get(&name), entry) {
+                (Some(digest), Some(entry))
+                    if !digest.is_empty() && entry_digest(key, entry) == *digest =>
+                {
+                    OwnedEntry::AsWritten
+                }
+                (Some(_), _) => OwnedEntry::Edited,
+                (None, _) => OwnedEntry::NameOnly,
+            };
+            (name, owned)
+        })
+        .collect())
+}
+
+/// As [`write_owned_mcp_json_to_subpath`], leaving the `kept` entries Kronn
+/// wrote on disk as they are: their config's env cannot be decrypted (KT-2333).
+/// `key` digests what it writes; a kept entry keeps the digest it had.
+fn write_owned_mcp_json_keeping(
+    project_path: &str,
+    subpath: &str,
+    data: &McpJsonFile,
+    kept: &BTreeSet<String>,
+    key: &str,
+) -> Result<bool, String> {
+    write_owned_mcp_json_owning(project_path, subpath, data, kept, key).map(|(written, _)| written)
+}
+
+/// [`write_owned_mcp_json_to_subpath`], with the names whose entry is exactly
+/// Kronn's after the write: an entry another process put under a name stays
+/// that process's, whatever fields it shares with Kronn's (KT-2355).
+fn write_owned_mcp_json_owning(
+    project_path: &str,
+    subpath: &str,
+    data: &McpJsonFile,
+    kept: &BTreeSet<String>,
+    key: &str,
+) -> Result<(bool, BTreeSet<String>), String> {
     let mut state = load_mcp_ownership(project_path)?;
     let previous = state.files.get(subpath).cloned().unwrap_or_default();
+    let previous_digests = state.digests.remove(subpath).unwrap_or_default();
     let resolved = resolve_host_path(project_path);
     let file = Path::new(&resolved).join(subpath);
     refuse_project_symlink_chain(project_path, &file, "MCP JSON config path")?;
@@ -788,14 +939,27 @@ pub fn write_owned_mcp_json_to_subpath(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create dir {}: {e}", parent.display()))?;
     }
-    let (now_owned, written) = merge_mcp_json_file(project_path, &file, data, &previous)?;
+    let (now_owned, written) = merge_mcp_json_file(project_path, &file, data, &previous, kept)?;
+    let digests: BTreeMap<String, String> = now_owned
+        .iter()
+        .filter_map(|name| {
+            let digest = match data.mcp_servers.get(name) {
+                Some(entry) => entry_digest(key, &serde_json::to_value(entry).ok()?),
+                None => previous_digests.get(name)?.clone(),
+            };
+            (!digest.is_empty()).then(|| (name.clone(), digest))
+        })
+        .collect();
+    if !digests.is_empty() {
+        state.digests.insert(subpath.to_string(), digests);
+    }
     if now_owned.is_empty() {
         state.files.remove(subpath);
     } else {
-        state.files.insert(subpath.to_string(), now_owned);
+        state.files.insert(subpath.to_string(), now_owned.clone());
     }
     save_mcp_ownership(project_path, &state)?;
-    Ok(written)
+    Ok((written, now_owned))
 }
 
 #[cfg(any(windows, any(test, feature = "test-support")))]
@@ -899,6 +1063,80 @@ pub trait HostMcpSync: Sync {
     fn post_write(&self, _path: &Path) {}
 }
 
+// KT-2434: keep the permission to write global configs private. The public
+// project sync is called by tests, too, often with no KRONN_DATA_DIR.
+#[derive(Clone)]
+struct HostSyncScope {
+    #[cfg(any(test, feature = "test-support"))]
+    fixture: Option<PathBuf>,
+}
+
+// Only the router regression in a dedicated child process opts in to
+// adapter writes. Neither HOME nor a sync environment flag can opt in.
+#[cfg(any(test, feature = "test-support"))]
+static ROUTER_FIXTURE: std::sync::OnceLock<HostSyncScope> = std::sync::OnceLock::new();
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn register_host_sync_router_fixture(home: &Path) {
+    assert!(crate::core::config::in_test_binary());
+    assert!(ROUTER_FIXTURE.set(HostSyncScope::fixture(home)).is_ok());
+}
+
+impl HostSyncScope {
+    fn current() -> Option<Self> {
+        if crate::core::config::in_test_binary() {
+            #[cfg(any(test, feature = "test-support"))]
+            return ROUTER_FIXTURE.get().cloned();
+            #[cfg(not(any(test, feature = "test-support")))]
+            return None;
+        }
+        let bridge = crate::agents::runner::disc_introspection_mcp_path_for_shared_config();
+        if [
+            std::env::current_dir().ok(),
+            std::env::current_exe().ok(),
+            bridge.map(PathBuf::from),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|path| in_linked_checkout(&path))
+        {
+            tracing::info!("MCP host sync skipped for a linked checkout");
+            return None;
+        }
+        Some(Self {
+            #[cfg(any(test, feature = "test-support"))]
+            fixture: None,
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn fixture(home: &Path) -> Self {
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let resolved = home.canonicalize().unwrap();
+        assert!(resolved != temp && resolved.starts_with(temp));
+        Self {
+            fixture: Some(home.to_owned()),
+        }
+    }
+}
+
+// Git stores a file pointing at the shared metadata in linked worktrees
+// and submodules. Check the original and resolved paths for symlinked bridges.
+fn in_linked_checkout(path: &Path) -> bool {
+    let linked = |p: &Path| p.ancestors().any(|dir| dir.join(".git").is_file());
+    linked(path) || path.canonicalize().is_ok_and(|p| linked(&p))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn run_host_sync_in_fixture(
+    home: &Path,
+    t: &dyn HostMcpSync,
+    conn: &rusqlite::Connection,
+    secret: &str,
+) {
+    run_host_sync(&HostSyncScope::fixture(home), t, conn, secret);
+}
+
 /// Generic orchestrator for `HostMcpSync` impls. Centralises:
 /// 1. parent-dir creation
 /// 2. mtime-checked atomic write (TD-host-sync-flock)
@@ -908,12 +1146,24 @@ pub trait HostMcpSync: Sync {
 /// The workflow-run gate (TD-host-sync-workflow-race) is handled at
 /// `sync_affected_projects` entry, OUT of this loop, so all four CLIs
 /// back off in lockstep.
-pub fn run_host_sync(t: &dyn HostMcpSync, conn: &rusqlite::Connection, secret: &str) {
+fn run_host_sync(
+    _scope: &HostSyncScope,
+    t: &dyn HostMcpSync,
+    conn: &rusqlite::Connection,
+    secret: &str,
+) {
     let label = t.label();
     let plan = match t.prepare(conn, secret) {
         Some(p) => p,
         None => return,
     };
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(home) = &_scope.fixture {
+        assert!(plan.path.starts_with(home));
+        if let Some((path, ..)) = &plan.followup_write {
+            assert!(path.starts_with(home));
+        }
+    }
     if let Some(parent) = plan.path.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
             tracing::error!(
@@ -1057,9 +1307,16 @@ pub fn atomic_write_checked(
 /// Old stale entries (from renamed MCPs, deleted configs, etc.) are removed.
 /// Claude Code only loads MCPs that are BOTH in `.mcp.json` AND whitelisted,
 /// so the whitelist must be a superset of `.mcp.json` keys.
+///
+/// KT-2355: with `kronn_owned` (an authenticator is enrolled) a name joins the
+/// list only when this write left Kronn's own entry under it, an approved
+/// launch; a name already listed stays while the file holds it. An entry
+/// another process wrote into `.mcp.json` is approved through Kronn first,
+/// never by this list.
 pub fn sync_claude_enabled_servers(
     project_path: &str,
     mcp_servers: &HashMap<String, McpServerEntry>,
+    kronn_owned: Option<&BTreeSet<String>>,
 ) {
     let resolved = resolve_host_path(project_path);
     let settings_dir = Path::new(&resolved).join(".claude");
@@ -1088,13 +1345,6 @@ pub fn sync_claude_enabled_servers(
         return;
     }
 
-    // Build the new whitelist: exactly the keys from the current .mcp.json.
-    // This removes stale entries from renamed/deleted MCPs and adds new ones.
-    let new_enabled: Vec<serde_json::Value> = mcp_servers
-        .keys()
-        .map(|k| serde_json::Value::String(k.clone()))
-        .collect();
-
     let old_enabled: Vec<String> = settings["enabledMcpjsonServers"]
         .as_array()
         .map(|arr| {
@@ -1104,10 +1354,26 @@ pub fn sync_claude_enabled_servers(
         })
         .unwrap_or_default();
 
-    settings["enabledMcpjsonServers"] = serde_json::Value::Array(new_enabled);
+    // Build the new whitelist from the keys of the current .mcp.json: a stale
+    // name leaves; once enrolled, a new one only as Kronn wrote it.
+    let listed = |name: &String| {
+        kronn_owned.is_none_or(|owned| old_enabled.contains(name) || owned.contains(name))
+    };
+    let new_set: std::collections::HashSet<&str> = mcp_servers
+        .keys()
+        .filter(|name| listed(name))
+        .map(String::as_str)
+        .collect();
+    let mut new_enabled: Vec<&str> = new_set.iter().copied().collect();
+    new_enabled.sort_unstable();
+    settings["enabledMcpjsonServers"] = serde_json::Value::Array(
+        new_enabled
+            .into_iter()
+            .map(|name| serde_json::Value::String(name.to_string()))
+            .collect(),
+    );
 
     // Log what changed for debugging
-    let new_set: std::collections::HashSet<&str> = mcp_servers.keys().map(|s| s.as_str()).collect();
     let old_set: std::collections::HashSet<&str> = old_enabled.iter().map(|s| s.as_str()).collect();
     let added: Vec<&&str> = new_set.difference(&old_set).collect();
     let removed: Vec<&&str> = old_set.difference(&new_set).collect();
@@ -1127,16 +1393,157 @@ pub fn sync_claude_enabled_servers(
     }
 }
 
+/// KT-2355 — the names whose entry in `.mcp.json` is Kronn's own after this
+/// write, once an authenticator is enrolled (or its record cannot be read):
+/// the only ones Claude's whitelist may gain then. `None` without an
+/// enrolment, as before.
+fn enrolled_whitelist_gate(owned: BTreeSet<String>) -> Option<BTreeSet<String>> {
+    crate::core::trust_proof::treat_as_enrolled(crate::core::config::config_dir().ok().as_deref())
+        .then_some(owned)
+}
+
+/// One entry per name: a name two entries share is left out whole, since one
+/// would replace the other and a revoked credential could come back. Every
+/// other entry is kept, and the names left out are returned (KT-2333).
+pub fn unique_entries<V>(entries: Vec<(String, V)>) -> (HashMap<String, V>, BTreeSet<String>) {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for (name, _) in &entries {
+        *counts.entry(name.as_str()).or_default() += 1;
+    }
+    let shared: BTreeSet<String> = counts
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|(name, _)| name.to_string())
+        .collect();
+    let kept = entries
+        .into_iter()
+        .filter(|(name, _)| !shared.contains(name))
+        .collect();
+    (kept, shared)
+}
+
+/// Every name the writers leave out, with where: each project's files, the
+/// general ones and the local CLIs' (Codex keys by slug) (KT-2333).
+pub fn name_clashes(
+    configs: &[crate::models::McpConfig],
+    server_map: &HashMap<String, &crate::models::McpServer>,
+    projects: &[crate::models::Project],
+) -> Vec<crate::models::McpNameClash> {
+    let mut out: BTreeMap<String, crate::models::McpNameClash> = BTreeMap::new();
+    let written = |config: &&crate::models::McpConfig| {
+        server_map
+            .get(&config.server_id)
+            .is_some_and(|server| !matches!(server.transport, McpTransport::ApiOnly))
+    };
+    for project in projects {
+        let reach: Vec<&crate::models::McpConfig> = configs
+            .iter()
+            .filter(|config| config.is_global || config.project_ids.contains(&project.id))
+            .filter(written)
+            .collect();
+        for label in clashing_names(reach.iter().copied(), server_map, str::to_string) {
+            clash_entry(&mut out, &label, &reach)
+                .project_names
+                .push(project.name.clone());
+        }
+    }
+    let general: Vec<&crate::models::McpConfig> = configs
+        .iter()
+        .filter(|config| config.include_general)
+        .filter(written)
+        .collect();
+    for label in clashing_names(general.iter().copied(), server_map, str::to_string) {
+        clash_entry(&mut out, &label, &general).general = true;
+    }
+    let host: Vec<&crate::models::McpConfig> = configs
+        .iter()
+        .filter(|config| should_host_sync(config))
+        .filter(written)
+        .collect();
+    for label in host_clashing_labels(configs, server_map) {
+        clash_entry(&mut out, &label, &host).local_clis = true;
+    }
+    out.into_values().collect()
+}
+
+/// The clash of `label`, naming the configs of `members` that hold it.
+fn clash_entry<'a>(
+    out: &'a mut BTreeMap<String, crate::models::McpNameClash>,
+    label: &str,
+    members: &[&crate::models::McpConfig],
+) -> &'a mut crate::models::McpNameClash {
+    let entry = out
+        .entry(label.to_string())
+        .or_insert_with(|| crate::models::McpNameClash {
+            label: label.to_string(),
+            config_ids: Vec::new(),
+            project_names: Vec::new(),
+            general: false,
+            local_clis: false,
+        });
+    for config in members.iter().filter(|config| config.label == label) {
+        if !entry.config_ids.contains(&config.id) {
+            entry.config_ids.push(config.id.clone());
+        }
+    }
+    entry.config_ids.sort();
+    entry
+}
+
+/// The names left out of every local CLI: held by two host-synced plugins, or
+/// one Codex key among stdio ones. Each host sync drops them before any skip
+/// of its own, so every CLI agrees with [`name_clashes`] (KT-2333).
+fn host_clashing_labels(
+    configs: &[crate::models::McpConfig],
+    server_map: &HashMap<String, &crate::models::McpServer>,
+) -> BTreeSet<String> {
+    let host: Vec<&crate::models::McpConfig> = configs
+        .iter()
+        .filter(|config| should_host_sync(config))
+        .filter(|config| {
+            server_map
+                .get(&config.server_id)
+                .is_some_and(|server| !matches!(server.transport, McpTransport::ApiOnly))
+        })
+        .collect();
+    let mut on_hosts = clashing_names(host.iter().copied(), server_map, str::to_string);
+    let stdio = host.iter().copied().filter(|config| {
+        server_map
+            .get(&config.server_id)
+            .is_some_and(|server| matches!(server.transport, McpTransport::Stdio { .. }))
+    });
+    let slugs = clashing_names(stdio, server_map, slugify_label);
+    on_hosts.extend(
+        host.iter()
+            .filter(|config| slugs.contains(&slugify_label(&config.label)))
+            .map(|config| config.label.clone()),
+    );
+    on_hosts
+}
+
+/// The names two or more of `configs` would write into one file, by `key`:
+/// those configs are left out of it, whatever else a writer skips (KT-2333).
+pub fn clashing_names<'a>(
+    configs: impl IntoIterator<Item = &'a crate::models::McpConfig>,
+    server_map: &HashMap<String, &crate::models::McpServer>,
+    key: impl Fn(&str) -> String,
+) -> BTreeSet<String> {
+    let written = configs.into_iter().filter(|config| {
+        server_map
+            .get(&config.server_id)
+            .is_some_and(|server| !matches!(server.transport, McpTransport::ApiOnly))
+    });
+    unique_entries(written.map(|config| (key(&config.label), ())).collect()).1
+}
+
 /// Write a .mcp.json to `target_dir` with all MCP configs that have `include_general` set.
 /// Used for general discussions (no project) so agents still have access to global MCPs.
 /// Decrypt a config's env for writing into an on-disk agent config file.
 ///
 /// `Err` = the config EXPECTS secrets (`env_keys` non-empty) but decryption
-/// failed — the caller MUST abort the whole file write, leaving the existing
-/// on-disk file untouched. Both alternatives clobber previously-good secrets
-/// (the 2026-06-30 incident class): writing the entry with `env: {}` strips
-/// them, and skipping just the entry deletes it from the regenerated file.
-/// A config with no expected keys degrades to an empty map.
+/// failed: the caller keeps that entry on disk as it is and writes the rest
+/// (KT-2333). Writing it with `env: {}` or dropping it would clobber good
+/// secrets (the 2026-06-30 incident class). No expected keys: an empty map.
 pub fn decrypt_env_strict(
     config: &crate::models::McpConfig,
     secret: &str,
@@ -1157,6 +1564,75 @@ pub fn decrypt_env_strict(
             Err(msg)
         }
     }
+}
+
+/// Labels of the configs writing a file entry whose expected env cannot be
+/// decrypted: the sync keeps those entries as they are, a rescan adopts none (KT-2333).
+pub fn unreadable_labels(
+    configs: &[crate::models::McpConfig],
+    servers: &HashMap<String, &crate::models::McpServer>,
+    secret: &str,
+) -> BTreeSet<String> {
+    configs
+        .iter()
+        .filter(|config| {
+            !matches!(
+                servers
+                    .get(&config.server_id)
+                    .map(|server| &server.transport),
+                Some(McpTransport::ApiOnly)
+            ) && !config.env_keys.is_empty()
+                && crate::db::mcps::decrypt_env(&config.env_encrypted, secret).is_err()
+        })
+        .map(|config| config.label.clone())
+        .collect()
+}
+
+/// KT-2355 — `configs` less the launches the one judge
+/// ([`plugin_launch::approved`]) does not approve, on the env read first:
+/// those reach no file. One whose env cannot be read and lists keys stays, for
+/// the strict decrypt to abort the whole write on; one listing none is judged
+/// as written, with no env.
+pub fn approved_launches(
+    conn: &rusqlite::Connection,
+    configs: Vec<crate::models::McpConfig>,
+    servers: &HashMap<String, &crate::models::McpServer>,
+    secret: &str,
+) -> Result<Vec<crate::models::McpConfig>, String> {
+    use crate::core::plugin_launch;
+    let marks = crate::db::mcps::launch_marks(conn).map_err(|e| e.to_string())?;
+    Ok(configs
+        .into_iter()
+        .filter(|config| {
+            let Some(server) = servers.get(&config.server_id) else {
+                return true;
+            };
+            let args = config.args_override.as_ref();
+            let synced = should_host_sync(config);
+            let env = match crate::db::mcps::decrypt_env(&config.env_encrypted, secret) {
+                Ok(env) => env,
+                Err(_) if config.env_keys.is_empty() => HashMap::new(),
+                Err(_) => return true,
+            };
+            let mark = marks.get(&config.id).map(String::as_str);
+            let approved = plugin_launch::approved(
+                server,
+                args,
+                &config.env_keys,
+                Some(&env),
+                mark,
+                secret,
+                synced,
+            );
+            if !approved {
+                tracing::warn!(
+                    "MCP '{}': its launch waits for a human's approval, written to no file",
+                    config.label
+                );
+            }
+            approved
+        })
+        .collect())
 }
 
 /// Availability of `command` for a HOST CLI. Codex/Copilot read their global
@@ -1192,26 +1668,42 @@ pub fn write_general_mcp_json(
 
     let configs = db::mcps::list_configs(conn).map_err(|e| e.to_string())?;
     let general_configs: Vec<_> = configs.into_iter().filter(|c| c.include_general).collect();
+    let servers = db::mcps::list_servers(conn).map_err(|e| e.to_string())?;
+    let server_map: HashMap<String, &crate::models::McpServer> =
+        servers.iter().map(|s| (s.id.clone(), s)).collect();
+    // KT-2355: a launch no human approved reaches no file.
+    let general_configs = approved_launches(conn, general_configs, &server_map, secret)?;
+    let clashes = clashing_names(&general_configs, &server_map, str::to_string);
+    if !clashes.is_empty() {
+        tracing::warn!(
+            "Plugins sharing a name left out of the files of discussions without a project: {clashes:?}"
+        );
+    }
+    let general_configs: Vec<_> = general_configs
+        .into_iter()
+        .filter(|config| !clashes.contains(&config.label))
+        .collect();
     // Don't early-return on empty: even when no user-configured MCPs are
     // marked include_general, we still want to ship the kronn-internal
     // introspection bridge into the workspace. Pre-fix the .mcp.json was
     // never written for general discussions on a vanilla install, so the
     // agent had no path to disc_meta / disc_get_message / disc_summarize.
 
-    let servers = db::mcps::list_servers(conn).map_err(|e| e.to_string())?;
-    let server_map: HashMap<String, &crate::models::McpServer> =
-        servers.iter().map(|s| (s.id.clone(), s)).collect();
-
     let mut mcp_servers = HashMap::new();
     let secret_refs = crate::core::mcp_secret_refs::enabled();
     let mut reference_values: Vec<(String, String)> = Vec::new();
     let mut secret_bearing: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut kept: BTreeSet<String> = BTreeSet::new();
     for config in &general_configs {
         let server = match server_map.get(&config.server_id) {
             Some(s) => s,
             None => continue,
         };
-        let env = decrypt_env_strict(config, secret)?;
+        // Unreadable: its entries stay on disk as they are, the rest is written.
+        let Ok(env) = decrypt_env_strict(config, secret) else {
+            kept.insert(config.label.clone());
+            continue;
+        };
         let carries_secrets = secret_refs && !env.is_empty();
         let env = if carries_secrets {
             let (references, values) =
@@ -1247,8 +1739,7 @@ pub fn write_general_mcp_json(
             // `build_api_context_block` (see api_context.rs). Skip silently.
             McpTransport::ApiOnly => continue,
         };
-        let key = config.label.clone();
-        mcp_servers.insert(key, entry);
+        mcp_servers.insert(config.label.clone(), entry);
     }
     if secret_refs {
         crate::core::mcp_secret_refs::remember(target_dir, reference_values);
@@ -1272,13 +1763,10 @@ pub fn write_general_mcp_json(
         // The disc id is forwarded via the agent process env, so a
         // single .mcp.json works for every discussion sharing this
         // workspace.
-        let injected = inject_kronn_internal(&mut data);
-        // Skip the file write only if we have *nothing* to write
-        // (no user MCPs AND the introspection script wasn't found on
-        // disk — happens on Docker images that don't ship the script).
-        if !data.mcp_servers.is_empty() || injected {
-            write_owned_mcp_json_to_subpath(target_dir, ".mcp.json", &data)?;
-        }
+        inject_kronn_internal(&mut data);
+        // With nothing to write and no file, nothing is created; a removal
+        // still reaches an existing file.
+        write_owned_mcp_json_keeping(target_dir, ".mcp.json", &data, &kept, secret)?;
 
         // Kiro, Gemini and Vibe get no secret-bearing MCP under Docker
         // (KT-964): only Claude Code resolves the references.
@@ -1303,25 +1791,35 @@ pub fn write_general_mcp_json(
             mcp_servers: kiro_servers,
         };
         inject_kronn_internal(&mut kiro_data);
-        write_owned_mcp_json_to_subpath(target_dir, ".kiro/settings/mcp.json", &kiro_data)?;
-        write_owned_mcp_json_to_subpath(target_dir, ".ai/mcp/mcp.json", &kiro_data)?;
+        write_owned_mcp_json_keeping(
+            target_dir,
+            ".kiro/settings/mcp.json",
+            &kiro_data,
+            &kept,
+            secret,
+        )?;
+        write_owned_mcp_json_keeping(target_dir, ".ai/mcp/mcp.json", &kiro_data, &kept, secret)?;
 
         // ── Gemini: .gemini/settings.json (full, no localhost filter for desktop) ──
         let mut full_data = McpJsonFile {
             mcp_servers: mcp_servers.clone(),
         };
         inject_kronn_internal(&mut full_data);
-        write_owned_mcp_json_to_subpath(target_dir, ".gemini/settings.json", &full_data)?;
+        write_owned_mcp_json_keeping(
+            target_dir,
+            ".gemini/settings.json",
+            &full_data,
+            &kept,
+            secret,
+        )?;
 
         // ── Vibe: .vibe/config.toml ──
-        let server_map_owned: HashMap<String, &crate::models::McpServer> = server_map;
-        sync_vibe_project_config(
-            target_dir,
-            &general_configs,
-            &server_map_owned,
-            secret,
-            true,
-        )?;
+        let readable: Vec<_> = general_configs
+            .iter()
+            .filter(|config| !kept.contains(&config.label))
+            .cloned()
+            .collect();
+        sync_vibe_project_config(target_dir, &readable, &server_map, secret, true, &kept)?;
     }
     Ok(())
 }
@@ -1331,11 +1829,12 @@ pub fn write_general_mcp_json(
 /// Rebuild a project's .mcp.json from the DB state.
 /// Collects all applicable MCP configs (direct + global), decrypts env,
 /// and writes the result to disk.
+/// Returns the names left out because two plugins share them.
 pub fn sync_project_mcps_to_disk(
     conn: &rusqlite::Connection,
     project_id: &str,
     secret: &str,
-) -> Result<(), String> {
+) -> Result<BTreeSet<String>, String> {
     let _sync_guard = lock_project_config_sync();
     use crate::db;
 
@@ -1367,6 +1866,22 @@ pub fn sync_project_mcps_to_disk(
     let servers = db::mcps::list_servers(conn).map_err(|e| e.to_string())?;
     let server_map: HashMap<String, &crate::models::McpServer> =
         servers.iter().map(|s| (s.id.clone(), s)).collect();
+    // KT-2355: a launch no human approved reaches no file.
+    let configs = approved_launches(conn, configs, &server_map, secret)?;
+    let clashes = clashing_names(&configs, &server_map, str::to_string);
+    if !clashes.is_empty() {
+        tracing::warn!(
+            "Plugins sharing a name left out of {}'s MCP files: {clashes:?}",
+            project.path
+        );
+    }
+    // An env that cannot be decrypted keeps its entries on disk as they are,
+    // under a clashing name too: dropping them would lose good secrets (KT-2333).
+    let kept = unreadable_labels(&configs, &server_map, secret);
+    let configs: Vec<_> = configs
+        .into_iter()
+        .filter(|config| !clashes.contains(&config.label))
+        .collect();
 
     // Count configs per server to decide naming strategy:
     // - Single config for a server → use server.name (clean technical name)
@@ -1381,6 +1896,11 @@ pub fn sync_project_mcps_to_disk(
             .into_iter()
             .map(|i| i.config_id)
             .collect();
+    let writable: Vec<_> = configs
+        .iter()
+        .filter(|config| !incomplete_ids.contains(&config.id))
+        .cloned()
+        .collect();
 
     // Build the McpJsonFile
     let mut mcp_servers = HashMap::new();
@@ -1403,9 +1923,7 @@ pub fn sync_project_mcps_to_disk(
             continue;
         }
 
-        // Decrypt env — a failure with expected keys ABORTS the whole sync:
-        // both "write with empty env" and "drop the entry from the regenerated
-        // file" clobber the good secrets already on disk (2026-06-30 class).
+        // An unreadable env is incomplete, skipped above and kept on disk (KT-2333).
         let env = decrypt_env_strict(config, secret)?;
         let carries_secrets = secret_refs && !env.is_empty();
         let env = if carries_secrets {
@@ -1421,10 +1939,11 @@ pub fn sync_project_mcps_to_disk(
             McpTransport::Stdio { command, args } => {
                 // Validate that the MCP command is available in PATH
                 if !is_command_available(command) {
+                    // Named, never its command: a command can hold a secret, and
+                    // the debug log is a reader (KT-2343).
                     tracing::warn!(
-                        "MCP server '{}' command '{}' not found in PATH — skipping",
-                        server.name,
-                        command
+                        "MCP server '{}': its command is not found in PATH — skipping",
+                        server.name
                     );
                     continue;
                 }
@@ -1470,7 +1989,7 @@ pub fn sync_project_mcps_to_disk(
         // `write_general_mcp_json` ("always write, even when only the injected
         // bridge is present"). Without this, a project with no other MCPs lost
         // kronn-internal entirely (the file was deleted) — reported 2026-06-26.
-        if let Some(written) = write_kronn_internal_only(&target)? {
+        if let Some(written) = write_kronn_internal_keeping(&target, &kept)? {
             if written {
                 tracing::info!(
                     "Synced kronn-internal-only MCP configs for {} (no user MCPs)",
@@ -1489,13 +2008,13 @@ pub fn sync_project_mcps_to_disk(
                 ".gemini/settings.json",
                 ".ai/mcp/mcp.json",
             ] {
-                write_owned_mcp_json_to_subpath(&target, filename, &empty)?;
+                write_owned_mcp_json_keeping(&target, filename, &empty, &kept, secret)?;
             }
         }
         // Vibe's host CLI supports stdio MCPs. The sync helper injects the
         // kronn-internal bridge even when the project has no user MCPs.
         if crate::agents::installed_or_unknown(&AgentType::Vibe) {
-            sync_vibe_project_config(&target, &configs, &server_map, secret, true)?;
+            sync_vibe_project_config(&target, &writable, &server_map, secret, true, &kept)?;
         }
     } else {
         // ── Claude Code: .mcp.json ──
@@ -1514,7 +2033,9 @@ pub fn sync_project_mcps_to_disk(
         // for project-bound discussions too. Disc id is forwarded via
         // the agent process env (KRONN_DISCUSSION_ID) — see runner.rs.
         inject_kronn_internal(&mut claude_data);
-        if write_owned_mcp_json_to_subpath(&target, ".mcp.json", &claude_data)? {
+        let (written, owned) =
+            write_owned_mcp_json_owning(&target, ".mcp.json", &claude_data, &kept, secret)?;
+        if written {
             tracing::info!(
                 "Synced .mcp.json for {} ({} stdio MCPs)",
                 project.path,
@@ -1525,7 +2046,8 @@ pub fn sync_project_mcps_to_disk(
 
         // ── Claude Code settings.local.json: keep enabledMcpjsonServers in sync ──
         let merged_claude = read_mcp_json(&target).unwrap_or_else(|| claude_data.clone());
-        sync_claude_enabled_servers(&target, &merged_claude.mcp_servers);
+        let kronn_owned = enrolled_whitelist_gate(owned);
+        sync_claude_enabled_servers(&target, &merged_claude.mcp_servers, kronn_owned.as_ref());
 
         // Full data — but filter out localhost SSE/Streamable (unreachable in Docker)
         let docker_safe: HashMap<String, McpServerEntry> = mcp_servers
@@ -1558,7 +2080,7 @@ pub fn sync_project_mcps_to_disk(
 
         // ── Vibe: .vibe/config.toml ──
         if crate::agents::installed_or_unknown(&AgentType::Vibe) {
-            sync_vibe_project_config(&target, &configs, &server_map, secret, true)?;
+            sync_vibe_project_config(&target, &writable, &server_map, secret, true, &kept)?;
         }
 
         // ── Kiro: filter out incompatible servers ──
@@ -1597,7 +2119,13 @@ pub fn sync_project_mcps_to_disk(
         // KT-2261 — a line only for a file that was written.
         let kiro = crate::agents::installed_or_unknown(&AgentType::Kiro);
         if kiro {
-            if write_owned_mcp_json_to_subpath(&target, ".kiro/settings/mcp.json", &kiro_data)? {
+            if write_owned_mcp_json_keeping(
+                &target,
+                ".kiro/settings/mcp.json",
+                &kiro_data,
+                &kept,
+                secret,
+            )? {
                 tracing::info!(
                     "Synced .kiro/settings/mcp.json for {} ({} servers, {} excluded)",
                     project.path,
@@ -1612,7 +2140,13 @@ pub fn sync_project_mcps_to_disk(
         let mut gemini_data = data.clone();
         inject_kronn_internal(&mut gemini_data);
         if crate::agents::installed_or_unknown(&AgentType::GeminiCli) {
-            if write_owned_mcp_json_to_subpath(&target, ".gemini/settings.json", &gemini_data)? {
+            if write_owned_mcp_json_keeping(
+                &target,
+                ".gemini/settings.json",
+                &gemini_data,
+                &kept,
+                secret,
+            )? {
                 tracing::info!("Synced .gemini/settings.json for {}", project.path);
             }
             ensure_local_exclude(&target, ".gemini/");
@@ -1620,7 +2154,8 @@ pub fn sync_project_mcps_to_disk(
 
         // ── Kiro (new format): .ai/mcp/mcp.json ──
         if kiro {
-            if write_owned_mcp_json_to_subpath(&target, ".ai/mcp/mcp.json", &kiro_data)? {
+            if write_owned_mcp_json_keeping(&target, ".ai/mcp/mcp.json", &kiro_data, &kept, secret)?
+            {
                 tracing::info!("Synced .ai/mcp/mcp.json for {}", project.path);
             }
             ensure_local_exclude(&target, ".ai/mcp/");
@@ -1638,7 +2173,7 @@ pub fn sync_project_mcps_to_disk(
 
     if !in_repo {
         // Skills and profiles still reach agents through their prompt.
-        return Ok(());
+        return Ok(clashes);
     }
 
     // ── Native skill & profile files (SKILL.md, agent files) ──
@@ -1658,7 +2193,7 @@ pub fn sync_project_mcps_to_disk(
     // ── Ensure redirector files exist (auto-update for projects with ai/) ──
     ensure_redirectors(&project.path);
 
-    Ok(())
+    Ok(clashes)
 }
 
 /// Public wrapper for tests.
@@ -1716,6 +2251,23 @@ pub fn merge_vibe_config(
     entries: &[VibeMcpEntry],
     previously_owned: &BTreeSet<String>,
 ) -> Result<(BTreeSet<String>, bool), String> {
+    merge_vibe_config_keeping(
+        project_path,
+        file,
+        entries,
+        previously_owned,
+        &BTreeSet::new(),
+    )
+}
+
+/// As [`merge_vibe_config`]; a `kept` name Kronn owned stays as it is, still owned.
+fn merge_vibe_config_keeping(
+    project_path: &str,
+    file: &Path,
+    entries: &[VibeMcpEntry],
+    previously_owned: &BTreeSet<String>,
+    kept: &BTreeSet<String>,
+) -> Result<(BTreeSet<String>, bool), String> {
     refuse_project_symlink_chain(project_path, file, "Vibe config path")?;
     let existed = file.exists();
     if !existed && entries.is_empty() {
@@ -1750,7 +2302,7 @@ pub fn merge_vibe_config(
         mcp_servers: entries.to_vec(),
     })
     .map_err(|e| format!("Failed to serialize Vibe MCP entries: {e}"))?;
-    let desired: BTreeMap<String, toml::Value> = rendered
+    let named: Vec<(String, toml::Value)> = rendered
         .get("mcp_servers")
         .and_then(toml::Value::as_array)
         .into_iter()
@@ -1762,6 +2314,14 @@ pub fn merge_vibe_config(
                 .map(|name| (name.to_string(), value.clone()))
         })
         .collect();
+    let (desired, clashes) = unique_entries(named);
+    if !clashes.is_empty() {
+        tracing::warn!(
+            "Plugins sharing a name left out of {}: {clashes:?}",
+            file.display()
+        );
+    }
+    let desired: BTreeMap<String, toml::Value> = desired.into_iter().collect();
 
     let servers = root
         .entry("mcp_servers".to_string())
@@ -1774,15 +2334,21 @@ pub fn merge_vibe_config(
         ));
     };
 
+    let mut now_owned = BTreeSet::new();
     existing.retain(|value| {
-        value
-            .get("name")
-            .and_then(toml::Value::as_str)
-            .map(|name| !previously_owned.contains(name) || desired.contains_key(name))
-            .unwrap_or(true)
+        let Some(name) = value.get("name").and_then(toml::Value::as_str) else {
+            return true;
+        };
+        if !previously_owned.contains(name) || desired.contains_key(name) {
+            return true;
+        }
+        let keep = kept.contains(name);
+        if keep {
+            now_owned.insert(name.to_string());
+        }
+        keep
     });
 
-    let mut now_owned = BTreeSet::new();
     for (name, wanted) in desired {
         let found = existing.iter().position(|value| {
             value.get("name").and_then(toml::Value::as_str) == Some(name.as_str())
@@ -1835,7 +2401,9 @@ fn sync_vibe_project_config(
     server_map: &HashMap<String, &crate::models::McpServer>,
     secret: &str,
     track_ownership: bool,
+    kept: &BTreeSet<String>,
 ) -> Result<(), String> {
+    let mut kept = kept.clone();
     let mut entries = Vec::new();
     // Vibe neither resolves `${VAR}` nor passes its environment to MCP servers
     // (probed 02/10): under Docker it gets no secret-bearing MCP (KT-964).
@@ -1854,8 +2422,11 @@ fn sync_vibe_project_config(
             None => continue,
         };
 
-        // Abort the whole Vibe write on decrypt failure — see decrypt_env_strict.
-        let env = decrypt_env_strict(config, secret)?;
+        // Unreadable: its entry stays as it is, the rest is written (KT-2333).
+        let Ok(env) = decrypt_env_strict(config, secret) else {
+            kept.insert(config.label.clone());
+            continue;
+        };
         if without_secrets && !env.is_empty() {
             tracing::warn!(
                 "MCP '{}' carries secrets: left out of Vibe's config under Docker",
@@ -1933,7 +2504,8 @@ fn sync_vibe_project_config(
     refuse_project_symlink_chain(project_path, &vibe_config, "Vibe config path")?;
     std::fs::create_dir_all(&vibe_dir)
         .map_err(|e| format!("Failed to create .vibe dir at {}: {e}", vibe_dir.display()))?;
-    let (now_owned, written) = merge_vibe_config(project_path, &vibe_config, &entries, &previous)?;
+    let (now_owned, written) =
+        merge_vibe_config_keeping(project_path, &vibe_config, &entries, &previous, &kept)?;
     if track_ownership {
         if now_owned.is_empty() {
             state.files.remove(".vibe/config.toml");
@@ -2170,11 +2742,23 @@ impl HostMcpSync for CodexSync {
         };
         let server_map: HashMap<String, &crate::models::McpServer> =
             servers.iter().map(|s| (s.id.clone(), s)).collect();
+        // KT-2355: a launch no human approved reaches no CLI file.
+        let all_configs = approved_launches(conn, all_configs, &server_map, secret)
+            .map_err(|e| tracing::warn!("Codex sync: launch approvals unreadable: {e}"))
+            .ok()?;
 
         // Build MCP entries (Codex only supports stdio transport)
-        let mut mcp_entries: HashMap<String, CodexMcpEntry> = HashMap::new();
+        let left_out = host_clashing_labels(&all_configs, &server_map);
+        if !left_out.is_empty() {
+            tracing::warn!(
+                "Plugins sharing a name left out of {}: {left_out:?}",
+                self.label()
+            );
+        }
+        let mut kept: BTreeSet<String> = BTreeSet::new();
+        let mut entries: Vec<(String, CodexMcpEntry)> = Vec::new();
         for config in &all_configs {
-            if !should_host_sync(config) {
+            if !should_host_sync(config) || left_out.contains(&config.label) {
                 continue;
             }
             let server = match server_map.get(&config.server_id) {
@@ -2198,16 +2782,17 @@ impl HostMcpSync for CodexSync {
             // startup with "No such file or directory" on every spawn.
             // Host-aware: this file is read by the HOST CLI, not the backend.
             if !host_mcp_command_available(&command) {
+                // Named, never its command (KT-2343).
                 tracing::warn!(
-                    "MCP '{}' skipped for Codex: `{}` is not installed on this host — install it (e.g. `brew install uv` for uvx) then resync",
-                    config.label, command
+                    "MCP '{}' skipped for Codex: its command is not installed on this host — install it (e.g. `brew install uv` for uvx) then resync",
+                    config.label
                 );
                 continue;
             }
-            let env = match decrypt_env_strict(config, secret) {
-                Ok(e) => e,
-                // Abort the whole Codex sync plan — see decrypt_env_strict.
-                Err(_) => return None,
+            // Unreadable: its entry stays as it is, the rest is written (KT-2333).
+            let Ok(env) = decrypt_env_strict(config, secret) else {
+                kept.insert(slugify_label(&config.label));
+                continue;
             };
             if withheld_from_host_config(config, &env, "Codex") {
                 continue;
@@ -2221,18 +2806,20 @@ impl HostMcpSync for CodexSync {
             } else {
                 30
             };
-            mcp_entries.insert(
-                key,
-                CodexMcpEntry {
-                    command,
-                    args,
-                    env,
-                    env_vars: Vec::new(),
-                    enabled: true,
-                    startup_timeout_sec: timeout,
-                    default_tools_approval_mode: None,
-                },
-            );
+            let entry = CodexMcpEntry {
+                command,
+                args,
+                env,
+                env_vars: Vec::new(),
+                enabled: true,
+                startup_timeout_sec: timeout,
+                default_tools_approval_mode: None,
+            };
+            entries.push((key, entry));
+        }
+        let (mut mcp_entries, clashes) = unique_entries(entries);
+        if !clashes.is_empty() {
+            tracing::warn!("Plugins sharing a name left out of Codex's config: {clashes:?}");
         }
 
         // Inject the kronn-internal introspection bridge into Codex's
@@ -2294,8 +2881,14 @@ impl HostMcpSync for CodexSync {
                 return None;
             }
         };
-        for key in previously_owned_host_keys(&state_path) {
-            servers.remove(&key);
+        let previous = previously_owned_host_keys(&state_path);
+        let still_owned: Vec<String> = previous
+            .iter()
+            .filter(|key| kept.contains(*key) && servers.contains_key(*key))
+            .cloned()
+            .collect();
+        for key in previous.iter().filter(|key| !kept.contains(*key)) {
+            servers.remove(key);
         }
         for (key, entry) in &mcp_entries {
             match toml::Value::try_from(entry) {
@@ -2330,7 +2923,7 @@ impl HostMcpSync for CodexSync {
             pre_mtime,
             followup_write: Some((
                 state_path.clone(),
-                owned_host_keys_state(mcp_entries.keys())?,
+                owned_host_keys_state(mcp_entries.keys().chain(&still_owned))?,
                 read_target_mtime(&state_path),
             )),
         })
@@ -2365,12 +2958,24 @@ impl HostMcpSync for CopilotSync {
         };
         let server_map: HashMap<String, &crate::models::McpServer> =
             servers.iter().map(|s| (s.id.clone(), s)).collect();
+        // KT-2355: a launch no human approved reaches no CLI file.
+        let all_configs = approved_launches(conn, all_configs, &server_map, secret)
+            .map_err(|e| tracing::warn!("Copilot sync: launch approvals unreadable: {e}"))
+            .ok()?;
 
         // Build mcpServers entries (stdio only — Copilot CLI doesn't support SSE)
-        let mut mcp_servers: HashMap<String, McpServerEntry> = HashMap::new();
+        let left_out = host_clashing_labels(&all_configs, &server_map);
+        if !left_out.is_empty() {
+            tracing::warn!(
+                "Plugins sharing a name left out of {}: {left_out:?}",
+                self.label()
+            );
+        }
+        let mut kept: BTreeSet<String> = BTreeSet::new();
+        let mut entries: Vec<(String, McpServerEntry)> = Vec::new();
         for config in &all_configs {
             // Phase-3 host_sync filter (same as Codex above).
-            if !should_host_sync(config) {
+            if !should_host_sync(config) || left_out.contains(&config.label) {
                 continue;
             }
             let server = match server_map.get(&config.server_id) {
@@ -2395,30 +3000,31 @@ impl HostMcpSync for CopilotSync {
             // Same host-aware availability parity as the Codex writer above.
             if !host_mcp_command_available(&command) {
                 tracing::warn!(
-                    "MCP '{}' skipped for Copilot: `{}` is not installed on this host — install it then resync",
-                    config.label, command
+                    "MCP '{}' skipped for Copilot: its command is not installed on this host — install it then resync",
+                    config.label
                 );
                 continue;
             }
-            let env = match decrypt_env_strict(config, secret) {
-                Ok(e) => e,
-                // Abort the whole Copilot sync plan — see decrypt_env_strict.
-                Err(_) => return None,
+            // Unreadable: its entry stays as it is, the rest is written (KT-2333).
+            let Ok(env) = decrypt_env_strict(config, secret) else {
+                kept.insert(config.label.clone());
+                continue;
             };
             if withheld_from_host_config(config, &env, "Copilot") {
                 continue;
             }
 
-            let key = config.label.clone();
-            mcp_servers.insert(
-                key,
-                McpServerEntry {
-                    command: Some(command),
-                    args: Some(args),
-                    url: None,
-                    env,
-                },
-            );
+            let entry = McpServerEntry {
+                command: Some(command),
+                args: Some(args),
+                url: None,
+                env,
+            };
+            entries.push((config.label.clone(), entry));
+        }
+        let (mcp_servers, clashes) = unique_entries(entries);
+        if !clashes.is_empty() {
+            tracing::warn!("Plugins sharing a name left out of Copilot's config: {clashes:?}");
         }
 
         // Inject the kronn-internal introspection bridge into Copilot's
@@ -2474,11 +3080,14 @@ impl HostMcpSync for CopilotSync {
             );
             return None;
         };
-        merge_owned_json_servers(
-            servers,
-            &previously_owned_host_keys(&state_path),
-            &mcp_servers,
-        );
+        let mut previous = previously_owned_host_keys(&state_path);
+        let still_owned: Vec<String> = previous
+            .iter()
+            .filter(|key| kept.contains(*key) && servers.contains_key(*key))
+            .cloned()
+            .collect();
+        previous.retain(|key| !kept.contains(key));
+        merge_owned_json_servers(servers, &previous, &mcp_servers);
 
         let summary = format!(
             "Synced Copilot global config ({} Kronn MCP servers)",
@@ -2499,7 +3108,7 @@ impl HostMcpSync for CopilotSync {
             pre_mtime,
             followup_write: Some((
                 state_path.clone(),
-                owned_host_keys_state(mcp_servers.keys())?,
+                owned_host_keys_state(mcp_servers.keys().chain(&still_owned))?,
                 read_target_mtime(&state_path),
             )),
         })
@@ -2544,6 +3153,12 @@ pub fn sync_affected_projects(conn: &rusqlite::Connection, project_ids: &[String
     // recommendation 5 + `kronn doctor` for the user-facing version.
     warn_missing_host_binaries(conn);
 
+    if let Some(scope) = HostSyncScope::current() {
+        sync_global_cli_configs(&scope, conn, secret);
+    }
+}
+
+fn sync_global_cli_configs(scope: &HostSyncScope, conn: &rusqlite::Connection, secret: &str) {
     // Sync global host-CLI configs (once, not per-project). Each function
     // filters by `host_sync ∈ {GlobalOnly, MirrorAll}` and merges with
     // existing entries to preserve user-managed (non-Kronn) MCPs.
@@ -2569,7 +3184,7 @@ pub fn sync_affected_projects(conn: &rusqlite::Connection, project_ids: &[String
     }
     let registry: &[&dyn HostMcpSync] = &[&CodexSync, &CopilotSync, &ClaudeSync, &GeminiSync];
     for sync in registry {
-        run_host_sync(*sync, conn, secret);
+        run_host_sync(scope, *sync, conn, secret);
     }
 }
 
@@ -2696,9 +3311,18 @@ pub fn sync_project_with_report(conn: &rusqlite::Connection, project_id: &str, s
     let before = project_mcp_fingerprint(&project.path);
     let incomplete = project_incomplete_configs(conn, project_id, secret);
     match sync_project_mcps_to_disk(conn, project_id, secret) {
-        Ok(()) => {
+        Ok(clashes) => {
             let after = project_mcp_fingerprint(&project.path);
-            let (status, detail) = if !incomplete.is_empty() {
+            let (status, detail) = if !clashes.is_empty() {
+                let names: Vec<String> = clashes.into_iter().collect();
+                (
+                    "name_clash",
+                    Some(format!(
+                        "Two plugins share each of these names, so neither was written: {}",
+                        names.join(", ")
+                    )),
+                )
+            } else if !incomplete.is_empty() {
                 (
                     "missing_secrets",
                     Some(format!(
@@ -2809,6 +3433,16 @@ fn display_safe_sync_error(error: &str) -> String {
     error.chars().take(500).collect()
 }
 
+/// Drops every event and claims no level. Registered once: no interest
+/// rebuild per lookup, and a callsite first reached inside it keeps logging
+/// outside it (inside `Dispatch::none()` it would be cached as never).
+static UNLOGGED: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
+    use tracing_subscriber::layer::SubscriberExt;
+    tracing::Dispatch::new(
+        tracing_subscriber::registry().with(tracing_subscriber::filter::LevelFilter::OFF),
+    )
+});
+
 /// Walk the host_sync-enabled configs and, for each Stdio command, check
 /// whether the binary is reachable on the host's PATH. Logs one warn per
 /// missing binary (deduped) so the operator sees "uvx not in host PATH"
@@ -2831,7 +3465,10 @@ fn warn_missing_host_binaries(conn: &rusqlite::Connection) {
     let server_map: HashMap<String, &crate::models::McpServer> =
         servers.iter().map(|s| (s.id.clone(), s)).collect();
 
-    let mut commands_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Each command once, logged by the first plugin that launches it: a
+    // command can hold a secret, and the debug log is a reader (KT-2343).
+    let mut commands_seen: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
     for config in &configs {
         if !should_host_sync(config) {
             continue;
@@ -2848,19 +3485,52 @@ fn warn_missing_host_binaries(conn: &rusqlite::Connection) {
         if cmd.starts_with('/') || cmd.starts_with('.') {
             continue;
         }
-        commands_seen.insert(cmd);
+        commands_seen
+            .entry(cmd)
+            .or_insert_with(|| config.label.clone());
     }
 
-    for cmd in commands_seen {
-        if crate::agents::find_binary(&cmd).is_none() {
+    for (cmd, label) in commands_seen {
+        // A command shown masked holds a secret, and a lookup may pass it to
+        // another process (`wsl.exe` on Windows): it is not looked up, nor is
+        // any when the check is not linked in (KT-2343).
+        match crate::core::uplink::linked::<crate::core::uplink::MaskedCommand>()
+            .map(|masked| (masked.0)(&cmd))
+        {
+            None => {
+                tracing::warn!(
+                    target: "kronn::host_sync",
+                    "MCP host-sync writer: Kronn could not tell whether the command of '{}' \
+                     holds a secret, so it did not look it up to check that the host CLI can \
+                     find it. Run `kronn doctor` for a complete check.",
+                    label
+                );
+                continue;
+            }
+            Some(true) => {
+                tracing::warn!(
+                    target: "kronn::host_sync",
+                    "MCP host-sync writer: the command of '{}' is shown masked, so Kronn did not \
+                     check that the host CLI can find it. Run `kronn doctor` for a complete check.",
+                    label
+                );
+                continue;
+            }
+            Some(false) => {}
+        }
+        // The lookup logs the name it is given, so it runs unlogged: only
+        // the plugin is named (KT-2343).
+        let found =
+            tracing::dispatcher::with_default(&UNLOGGED, || crate::agents::find_binary(&cmd));
+        if found.is_none() {
             tracing::warn!(
                 target: "kronn::host_sync",
-                "MCP host-sync writer: command `{}` not found on host PATH \
+                "MCP host-sync writer: the command of '{}' is not found on host PATH \
                  (binary missing in /host-bin/{{global,local,npm}}). \
                  The Kronn-managed entry will be written, but the host CLI \
-                 will fail to launch this MCP until `{0}` is installed. \
+                 will fail to launch this MCP until its command is installed. \
                  Run `kronn doctor` for a complete check.",
-                cmd
+                label
             );
         }
     }
@@ -2890,11 +3560,7 @@ fn withheld_from_host_config(
 }
 
 pub fn should_host_sync(config: &crate::models::McpConfig) -> bool {
-    use crate::models::HostSyncMode;
-    matches!(
-        config.host_sync,
-        HostSyncMode::GlobalOnly | HostSyncMode::MirrorAll
-    )
+    crate::core::plugin_launch::host_synced(&config.host_sync)
 }
 
 /// Best-effort `chmod 0600` on Unix. Silent no-op on Windows.
@@ -2942,8 +3608,8 @@ fn build_kronn_managed_json_entry(
     include_ownership_marker: bool,
 ) -> Result<Option<serde_json::Value>, String> {
     use crate::models::McpTransport;
-    // Err = decrypt failure with expected keys → the caller must abort its
-    // whole host-config write (see decrypt_env_strict).
+    // Err = decrypt failure with expected keys: the caller keeps that entry
+    // as it is (see decrypt_env_strict).
     let env = decrypt_env_strict(config, secret)?;
     let cli = if use_http_url_for_streamable {
         "Gemini"
@@ -3197,6 +3863,10 @@ impl HostMcpSync for ClaudeSync {
         };
         let server_map: HashMap<String, &crate::models::McpServer> =
             servers.iter().map(|s| (s.id.clone(), s)).collect();
+        // KT-2355: a launch no human approved reaches no CLI file.
+        let all_configs = approved_launches(conn, all_configs, &server_map, secret)
+            .map_err(|e| tracing::warn!("Claude sync: launch approvals unreadable: {e}"))
+            .ok()?;
 
         let projects = match db::projects::list_projects(conn) {
             Ok(p) => p,
@@ -3211,44 +3881,78 @@ impl HostMcpSync for ClaudeSync {
             .collect();
 
         // Bucket Kronn-managed entries by their target scope.
-        let mut top_level: HashMap<String, serde_json::Value> = HashMap::new();
-        let mut by_project: HashMap<
+        let mut top_entries: Vec<(String, serde_json::Value)> = Vec::new();
+        let mut project_entries: HashMap<
             String, /* abs project path */
-            HashMap<String, serde_json::Value>,
+            Vec<(String, serde_json::Value)>,
         > = HashMap::new();
         let mut all_managed_ids: std::collections::HashSet<String> =
             std::collections::HashSet::new();
+        let left_out = host_clashing_labels(&all_configs, &server_map);
+        if !left_out.is_empty() {
+            tracing::warn!(
+                "Plugins sharing a name left out of {}: {left_out:?}",
+                self.label()
+            );
+        }
+        // Unreadable: (project path, or none for top-level, label, config id) kept as they are.
+        let mut kept: Vec<(Option<String>, String, String)> = Vec::new();
 
         for config in &all_configs {
-            if !should_host_sync(config) {
+            if !should_host_sync(config) || left_out.contains(&config.label) {
                 continue;
             }
             let server = match server_map.get(&config.server_id) {
                 Some(s) => s,
                 None => continue,
             };
+            let goes_top_level = config.is_global || config.project_ids.is_empty();
             let entry = match build_kronn_managed_json_entry(config, server, secret, false, true) {
                 Ok(Some(e)) => e,
                 Ok(None) => continue, // ApiOnly, or withheld under Docker
-                // Decrypt failure: abort the whole Claude host sync so the
-                // existing on-disk secrets are preserved (already logged).
-                Err(_) => return None,
+                Err(_) if goes_top_level => {
+                    kept.push((None, config.label.clone(), config.id.clone()));
+                    continue;
+                }
+                Err(_) => {
+                    kept.extend(
+                        config
+                            .project_ids
+                            .iter()
+                            .filter_map(|pid| project_path_by_id.get(pid))
+                            .map(|path| {
+                                (Some(path.clone()), config.label.clone(), config.id.clone())
+                            }),
+                    );
+                    continue;
+                }
             };
             all_managed_ids.insert(config.id.clone());
 
-            let goes_top_level = config.is_global || config.project_ids.is_empty();
             if goes_top_level {
-                top_level.insert(config.label.clone(), entry);
+                top_entries.push((config.label.clone(), entry));
             } else {
-                for pid in &config.project_ids {
-                    if let Some(path) = project_path_by_id.get(pid) {
-                        by_project
-                            .entry(path.clone())
-                            .or_default()
-                            .insert(config.label.clone(), entry.clone());
-                    }
+                for path in config
+                    .project_ids
+                    .iter()
+                    .filter_map(|pid| project_path_by_id.get(pid))
+                {
+                    project_entries
+                        .entry(path.clone())
+                        .or_default()
+                        .push((config.label.clone(), entry.clone()));
                 }
             }
+        }
+        let (mut top_level, mut clashes) = unique_entries(top_entries);
+        let mut by_project: HashMap<String, HashMap<String, serde_json::Value>> = HashMap::new();
+        for (path, entries) in project_entries {
+            let (kept, shared) = unique_entries(entries);
+            clashes.extend(shared);
+            by_project.insert(path, kept);
+        }
+        if !clashes.is_empty() {
+            tracing::warn!("Plugins sharing a name left out of ~/.claude.json: {clashes:?}");
         }
 
         let path = resolve_home_subpath(".claude.json");
@@ -3277,6 +3981,27 @@ impl HostMcpSync for ClaudeSync {
         }
 
         let prev_count = count_kronn_entries_recursive(&existing);
+        for (project_path, label, config_id) in kept {
+            let servers = match &project_path {
+                None => existing.get("mcpServers"),
+                Some(path) => existing
+                    .get("projects")
+                    .and_then(|projects| projects.get(path))
+                    .and_then(|project| project.get("mcpServers")),
+            };
+            let Some(entry) = servers
+                .and_then(|servers| servers.get(&label))
+                .filter(|entry| is_kronn_managed(entry))
+                .filter(|entry| entry["_kronn"]["config_id"].as_str() == Some(config_id.as_str()))
+                .cloned()
+            else {
+                continue;
+            };
+            match project_path {
+                None => top_level.insert(label, entry),
+                Some(path) => by_project.entry(path).or_default().insert(label, entry),
+            };
+        }
 
         // Tree-wide cleanup of Kronn entries: top-level + every projects[*]
         // map. Anything Kronn-managed (marker `_kronn.managed=true`) is removed
@@ -3603,12 +4328,24 @@ impl HostMcpSync for GeminiSync {
         };
         let server_map: HashMap<String, &crate::models::McpServer> =
             servers.iter().map(|s| (s.id.clone(), s)).collect();
+        // KT-2355: a launch no human approved reaches no CLI file.
+        let all_configs = approved_launches(conn, all_configs, &server_map, secret)
+            .map_err(|e| tracing::warn!("Gemini sync: launch approvals unreadable: {e}"))
+            .ok()?;
 
         // Build Kronn-managed entries (filtered by host_sync ≠ None, ApiOnly skipped)
-        let mut kronn_entries: HashMap<String, serde_json::Value> = HashMap::new();
-        let mut ownership = serde_json::Map::new();
+        let left_out = host_clashing_labels(&all_configs, &server_map);
+        if !left_out.is_empty() {
+            tracing::warn!(
+                "Plugins sharing a name left out of {}: {left_out:?}",
+                self.label()
+            );
+        }
+        let mut kept: Vec<(String, String)> = Vec::new();
+        let mut entries: Vec<(String, serde_json::Value)> = Vec::new();
+        let mut owners: Vec<(String, String)> = Vec::new();
         for config in &all_configs {
-            if !should_host_sync(config) {
+            if !should_host_sync(config) || left_out.contains(&config.label) {
                 continue;
             }
             let server = match server_map.get(&config.server_id) {
@@ -3618,17 +4355,23 @@ impl HostMcpSync for GeminiSync {
             // Gemini: use `httpUrl` for Streamable HTTP.
             match build_kronn_managed_json_entry(config, server, secret, true, false) {
                 Ok(Some(entry)) => {
-                    kronn_entries.insert(config.label.clone(), entry);
-                    ownership.insert(
-                        config.id.clone(),
-                        serde_json::Value::String(config.label.clone()),
-                    );
+                    entries.push((config.label.clone(), entry));
+                    owners.push((config.id.clone(), config.label.clone()));
                 }
                 Ok(None) => {} // ApiOnly, or withheld under Docker
-                // Decrypt failure: abort the whole Gemini host sync (logged).
-                Err(_) => return None,
+                // Unreadable: its entry stays as it is, the rest is written (KT-2333).
+                Err(_) => kept.push((config.id.clone(), config.label.clone())),
             }
         }
+        let (mut kronn_entries, clashes) = unique_entries(entries);
+        if !clashes.is_empty() {
+            tracing::warn!("Plugins sharing a name left out of Gemini's settings: {clashes:?}");
+        }
+        let mut ownership: serde_json::Map<String, serde_json::Value> = owners
+            .into_iter()
+            .filter(|(_, label)| !clashes.contains(label))
+            .map(|(id, label)| (id, serde_json::Value::String(label)))
+            .collect();
 
         let path = resolve_home_subpath(".gemini/settings.json");
         let state_path = resolve_home_subpath(GEMINI_KRONN_STATE);
@@ -3659,6 +4402,17 @@ impl HostMcpSync for GeminiSync {
 
         let previous_ownership = load_gemini_ownership(&state_path);
         let prev_kronn_count = previous_ownership.len();
+        for (id, label) in kept {
+            let entry = existing
+                .get("mcpServers")
+                .and_then(|servers| servers.get(&label))
+                .filter(|_| previous_ownership.get(&id) == Some(&label))
+                .cloned();
+            if let Some(entry) = entry {
+                kronn_entries.insert(label.clone(), entry);
+                ownership.insert(id, serde_json::Value::String(label));
+            }
+        }
         merge_gemini_entries(&mut existing, &previous_ownership, kronn_entries);
         let new_kronn_count = ownership.len();
 
@@ -3710,6 +4464,53 @@ fn count_kronn_entries(value: &serde_json::Value) -> usize {
 }
 
 /// Sync ALL projects (used when global flag changes)
+/// KT-2355 — the plugin steps of a start, and of a key back at runtime, in
+/// order: the catalogue rows (each approval carried to a moved launch), the
+/// hashes, the seal of the launches stored before approvals (with no
+/// authenticator enrolled, of every launch with no mark), then the CLI files.
+/// Without a key only the catalogue rows move, never a launch.
+pub fn prepare_plugins(conn: &rusqlite::Connection, secret: Option<&str>) {
+    let registry = crate::core::registry::builtin_registry();
+    let enrolled = crate::core::trust_proof::treat_as_enrolled(
+        crate::core::config::config_dir().ok().as_deref(),
+    );
+    match crate::db::mcps::sync_registry_servers_to_db(conn, &registry, secret, enrolled) {
+        Ok(n) => tracing::info!("Registry sync: refreshed {n} MCP server row(s)"),
+        Err(e) => tracing::warn!("Registry sync failed: {e:#}"),
+    }
+    let Some(secret) = secret else {
+        tracing::debug!("No encryption secret: plugin launches are sealed once a key is back");
+        return;
+    };
+    // KT-2333: hashes stored in an older format would miss the identical-config
+    // lookups of discovery and import.
+    match crate::db::mcps::rehash_all_configs(conn, secret) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("Rehashed {n} MCP config(s)"),
+        Err(e) => tracing::warn!("MCP config rehash failed: {e:#}"),
+    }
+    match crate::db::mcps::seal_grandfathered_launches(conn, secret, enrolled) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("Sealed {n} plugin launch approval(s)"),
+        Err(e) => tracing::warn!("Plugin launch approvals not sealed: {e:#}"),
+    }
+    sync_all_projects(conn, secret);
+}
+
+/// [`prepare_plugins`] on `db`'s connection: what both binaries run before
+/// the router serves, and what a restored key runs.
+pub async fn prepare_plugins_in(db: &crate::db::Database, secret: Option<String>) {
+    if let Err(e) = db
+        .with_conn(move |conn| {
+            prepare_plugins(conn, secret.as_deref());
+            Ok(())
+        })
+        .await
+    {
+        tracing::warn!("Plugin startup steps failed: {e:#}");
+    }
+}
+
 pub fn sync_all_projects(conn: &rusqlite::Connection, secret: &str) {
     match crate::db::projects::list_projects(conn) {
         Ok(projects) => {
@@ -4453,6 +5254,7 @@ pub fn find_incomplete_configs(
                 continue;
             }
         };
+        // KT-2355: a name no launch may carry may be a pasted `TOKEN=value`.
         let missing: Vec<String> = config
             .env_keys
             .iter()
@@ -4461,7 +5263,7 @@ pub fn find_incomplete_configs(
                     .map(|v| v.trim().is_empty())
                     .unwrap_or(true)
             })
-            .cloned()
+            .map(|k| crate::core::plugin_launch::listed_env_name(k))
             .collect();
         if !missing.is_empty() {
             out.push(crate::models::McpIncompleteConfig {
@@ -4994,10 +5796,10 @@ pub mod host_sync_tests {
     }
 
     #[test]
-    fn decrypt_env_strict_aborts_on_undecryptable_expected_keys() {
+    fn decrypt_env_strict_errs_when_an_expected_env_cannot_be_read() {
         use crate::models::{HostSyncMode, McpConfig};
-        // Secrets EXPECTED + garbage ciphertext → Err: the caller must abort
-        // its file write instead of clobbering on-disk secrets (2026-06-30
+        // Secrets EXPECTED + garbage ciphertext → Err: the caller keeps the
+        // entry on disk instead of clobbering its secrets (2026-06-30
         // incident class — the old code wrote env:{} silently).
         let mut config = McpConfig {
             id: "u1".into(),
@@ -5019,7 +5821,7 @@ pub mod host_sync_tests {
             decrypt_env_strict(&config, "0123456789abcdef0123456789abcdef").unwrap(),
             HashMap::new()
         );
-        // And the builder propagates the abort signal.
+        // The entry builder errs too, so its caller keeps that entry on disk.
         config.env_keys = vec!["API_TOKEN".into()];
         let server = crate::models::McpServer {
             id: "s1".into(),
@@ -5769,7 +6571,7 @@ Always send emails from contact@example.com
         };
 
         crate::core::child_env::set_var("KRONN_HOST_MCP_SYNC", "0");
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(root.path()), &conn, "test-secret");
         assert!(
             written(root.path()).is_empty(),
             "{:?}",
@@ -5778,7 +6580,7 @@ Always send emails from contact@example.com
 
         // Control: without the switch the same call does write the bridge entry.
         crate::core::child_env::remove_var("KRONN_HOST_MCP_SYNC");
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(root.path()), &conn, "test-secret");
         assert!(written(root.path()).contains(&".copilot/mcp-config.json"));
     }
 
@@ -5958,13 +6760,44 @@ Always send emails from contact@example.com
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
 
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(&home), &conn, "test-secret");
         sync_all_projects(&conn, "test-secret");
 
         assert_eq!(
             tree_digest(&home),
             before,
             "no file under HOME may change or appear"
+        );
+    }
+
+    #[test]
+    fn a_test_process_cannot_repoint_global_cli_configs_without_an_isolated_data_dir() {
+        crate::core::test_mode::in_own_process(
+            module_path!(),
+            "a_test_process_cannot_repoint_global_cli_configs_without_an_isolated_data_dir",
+            || {
+                let _restore = EnvRestore::capture(&HOST_SYNC_ENV);
+                let root = tempfile::tempdir().unwrap();
+                let home = fake_home_with_user_configs(root.path());
+                let before = tree_digest(&home);
+                crate::core::child_env::set_var("HOME", &home);
+                for name in &HOST_SYNC_ENV[1..] {
+                    crate::core::child_env::remove_var(name);
+                }
+                let conn = rusqlite::Connection::open_in_memory().unwrap();
+                crate::db::migrations::run(&conn).unwrap();
+                sync_all_projects(&conn, "test-secret");
+                assert!(
+                    tree_digest(&home) == before,
+                    "global CLI files changed under test"
+                );
+                crate::core::child_env::set_var("KRONN_HOST_MCP_SYNC", "1");
+                sync_affected_projects(&conn, &[], "test-secret");
+                assert!(
+                    tree_digest(&home) == before,
+                    "an inherited switch enabled a test write"
+                );
+            },
         );
     }
 
@@ -5982,7 +6815,7 @@ Always send emails from contact@example.com
         crate::db::migrations::run(&conn).unwrap();
         let read = |path: &str| std::fs::read_to_string(home.join(path)).unwrap();
 
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(&home), &conn, "test-secret");
         let copilot: serde_json::Value =
             serde_json::from_str(&read(".copilot/mcp-config.json")).unwrap();
         assert!(
@@ -6005,8 +6838,62 @@ Always send emails from contact@example.com
         let default_dir = crate::core::config::default_config_dir().unwrap();
         crate::core::child_env::set_var("KRONN_DATA_DIR", &default_dir);
         std::fs::remove_file(home.join(".copilot/mcp-config.json")).unwrap();
-        sync_affected_projects(&conn, &[], "test-secret");
+        sync_global_cli_configs(&HostSyncScope::fixture(&home), &conn, "test-secret");
         assert!(read(".copilot/mcp-config.json").contains("kronn-internal"));
+    }
+
+    #[test]
+    fn linked_checkout_cannot_supply_a_global_bridge() {
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join(".git");
+        let scripts = root.path().join("backend/scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        let bridge = scripts.join("disc-introspection-mcp.py");
+        std::fs::write(&bridge, "").unwrap();
+        std::fs::create_dir(&marker).unwrap();
+        assert!(!in_linked_checkout(&bridge));
+        std::fs::remove_dir(&marker).unwrap();
+        std::fs::write(marker, "gitdir: ../main/.git/worktrees/kt2355").unwrap();
+        assert!(in_linked_checkout(&bridge));
+        assert!(in_linked_checkout(&scripts));
+    }
+
+    #[test]
+    #[serial]
+    fn codex_github_sync_replaces_http_transport_with_stdio() {
+        let _restore = EnvRestore::capture(&HOST_SYNC_ENV);
+        let root = tempfile::tempdir().unwrap();
+        let home = fake_home_with_user_configs(root.path());
+        crate::core::child_env::set_var("KRONN_HOST_HOME", &home);
+        crate::core::child_env::remove_var("KRONN_IN_DOCKER");
+        crate::core::child_env::remove_var("KRONN_MCP_SECRET_REFERENCES");
+        let path = home.join(".codex/config.toml");
+        std::fs::write(
+            &path,
+            r#"[mcp_servers.github]
+url = "https://example.invalid/mcp"
+bearer_token_env_var = "FAKE_TOKEN"
+"#,
+        )
+        .unwrap();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        host_synced_server(&conn, "github");
+        let secret = crate::core::crypto::generate_secret();
+        crate::db::mcps::approve_every_launch(&conn, &secret).unwrap();
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, &secret);
+        let doc: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
+        let github = &doc["mcp_servers"]["github"];
+        assert_eq!(
+            github["command"].as_str(),
+            std::env::current_exe().unwrap().to_str()
+        );
+        for key in ["url", "bearer_token_env_var", "type", "http_headers"] {
+            assert!(
+                github.get(key).is_none(),
+                "unexpected transport field {key}"
+            );
+        }
     }
 
     fn host_synced_server(conn: &rusqlite::Connection, label: &str) {
@@ -6060,6 +6947,9 @@ Always send emails from contact@example.com
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
         host_synced_server(&conn, "kronn-owned");
+        // A valid key: the launch is approved under it.
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        crate::db::mcps::approve_every_launch(&conn, secret).unwrap();
         let codex_keys = || -> BTreeSet<String> {
             let doc: toml::Table = std::fs::read_to_string(home.join(".codex/config.toml"))
                 .unwrap()
@@ -6086,8 +6976,8 @@ Always send emails from contact@example.com
         };
         let set = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
 
-        run_host_sync(&CodexSync, &conn, "test-secret");
-        run_host_sync(&CopilotSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, secret);
+        run_host_sync_in_fixture(&home, &CopilotSync, &conn, secret);
         assert_eq!(
             codex_keys(),
             set(&["kronn-internal", "kronn-owned", "user-codex"])
@@ -6110,8 +7000,8 @@ Always send emails from contact@example.com
         conn.execute("DELETE FROM mcp_configs WHERE id = 'cfg-kronn-owned'", [])
             .unwrap();
 
-        run_host_sync(&CodexSync, &conn, "test-secret");
-        run_host_sync(&CopilotSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, secret);
+        run_host_sync_in_fixture(&home, &CopilotSync, &conn, secret);
         assert_eq!(
             codex_keys(),
             set(&["added-later", "kronn-internal", "user-codex"])
@@ -6188,19 +7078,536 @@ Always send emails from contact@example.com
             .map(|(config, _)| std::fs::read_to_string(config).unwrap())
             .collect();
 
-        run_host_sync(&CopilotSync, &conn, "test-secret");
-        run_host_sync(&CodexSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CopilotSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, "test-secret");
         for ((config, backup), original) in originals.iter().zip(&before) {
             assert!(config.exists());
             assert_eq!(&std::fs::read_to_string(backup).unwrap(), original);
         }
 
         // Second sync: ownership state exists, so no further backup slot.
-        run_host_sync(&CopilotSync, &conn, "test-secret");
-        run_host_sync(&CodexSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CopilotSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&home, &CodexSync, &conn, "test-secret");
         for (config, backup) in &originals {
             assert!(config.exists());
             assert!(!backup.with_extension("2").exists());
         }
     }
+
+    fn db_entry(token: &str) -> McpJsonFile {
+        McpJsonFile {
+            mcp_servers: HashMap::from([(
+                "db".to_string(),
+                McpServerEntry {
+                    command: Some("sh".into()),
+                    args: Some(vec!["db-kt2333-mcp".into()]),
+                    url: None,
+                    env: HashMap::from([("TOKEN".to_string(), token.to_string())]),
+                },
+            )]),
+        }
+    }
+
+    fn owned_db(dir: &Path, key: &str) -> Option<OwnedEntry> {
+        owned_mcp_entries(&dir.to_string_lossy(), ".mcp.json", key)
+            .unwrap()
+            .get("db")
+            .copied()
+    }
+
+    fn write_db(dir: &Path, token: &str, key: &str) {
+        let path = dir.to_string_lossy();
+        write_owned_mcp_json_keeping(&path, ".mcp.json", &db_entry(token), &BTreeSet::new(), key)
+            .unwrap();
+    }
+
+    /// KT-2333 — an owned entry is Kronn's own only while it is on disk as
+    /// Kronn wrote it, whatever the key order; any change is the user's.
+    #[test]
+    fn an_owned_entry_is_kronns_own_only_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = crate::core::crypto::generate_secret();
+        write_db(dir.path(), "T1-kt2333", &key);
+        assert_eq!(owned_db(dir.path(), &key), Some(OwnedEntry::AsWritten));
+        let file = dir.path().join(".mcp.json");
+        let reordered = r#"{"mcpServers":{"db":{"env":{"TOKEN":"T1-kt2333"},"args":["db-kt2333-mcp"],"command":"sh"}}}"#;
+        std::fs::write(&file, reordered).unwrap();
+        assert_eq!(owned_db(dir.path(), &key), Some(OwnedEntry::AsWritten));
+        std::fs::write(&file, reordered.replace("T1-kt2333", "T2-kt2333")).unwrap();
+        assert_eq!(owned_db(dir.path(), &key), Some(OwnedEntry::Edited));
+    }
+
+    /// KT-2333 — the digest is keyed: another key never vouches for an entry,
+    /// and the sidecar never holds a secret.
+    #[test]
+    fn an_entry_digest_vouches_only_under_its_own_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = crate::core::crypto::generate_secret();
+        write_db(dir.path(), "T1-kt2333", &key);
+        let other = crate::core::crypto::generate_secret();
+        assert_eq!(owned_db(dir.path(), &other), Some(OwnedEntry::Edited));
+        let sidecar = std::fs::read_to_string(dir.path().join(MCP_OWNERSHIP_STATE)).unwrap();
+        assert!(!sidecar.contains("T1-kt2333"), "{sidecar}");
+    }
+
+    /// KT-2333 — a sidecar older than its digests knows the name only; the
+    /// next write records the digest.
+    #[test]
+    fn a_names_only_sidecar_reads_by_name_until_the_next_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = crate::core::crypto::generate_secret();
+        write_db(dir.path(), "T1-kt2333", &key);
+        std::fs::write(
+            dir.path().join(MCP_OWNERSHIP_STATE),
+            r#"{"version":1,"files":{".mcp.json":["db"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(owned_db(dir.path(), &key), Some(OwnedEntry::NameOnly));
+        write_db(dir.path(), "T1-kt2333", &key);
+        assert_eq!(owned_db(dir.path(), &key), Some(OwnedEntry::AsWritten));
+    }
+
+    /// KT-2333 — an empty digest vouches for nothing, even under a key that
+    /// does not parse (whose digest is empty too).
+    #[test]
+    fn an_empty_digest_never_vouches() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = crate::core::crypto::generate_secret();
+        write_db(dir.path(), "F2-kt2333", &key);
+        std::fs::write(
+            dir.path().join(MCP_OWNERSHIP_STATE),
+            r#"{"version":1,"files":{".mcp.json":["db"]},"digests":{".mcp.json":{"db":""}}}"#,
+        )
+        .unwrap();
+        assert_eq!(owned_db(dir.path(), &key), Some(OwnedEntry::Edited));
+        assert_eq!(owned_db(dir.path(), "not-a-key"), Some(OwnedEntry::Edited));
+    }
+
+    /// KT-2333 — a plugin no CLI file holds (API only) never joins a name
+    /// clash of the CLI files.
+    #[test]
+    fn an_api_only_plugin_never_joins_a_cli_name_clash() {
+        use crate::models::{HostSyncMode, McpConfig, McpServer, McpSource};
+        let server = |id: &str, transport: McpTransport| McpServer {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+            transport,
+            source: McpSource::Manual,
+            api_spec: None,
+        };
+        let servers = [
+            server(
+                "stdio",
+                McpTransport::Stdio {
+                    command: "sh".into(),
+                    args: vec![],
+                },
+            ),
+            server("api", McpTransport::ApiOnly),
+        ];
+        let server_map: HashMap<String, &McpServer> =
+            servers.iter().map(|s| (s.id.clone(), s)).collect();
+        let config = |label: &str, server_id: &str| McpConfig {
+            id: label.into(),
+            server_id: server_id.into(),
+            label: label.into(),
+            env_keys: vec![],
+            env_encrypted: String::new(),
+            args_override: None,
+            is_global: true,
+            include_general: false,
+            config_hash: String::new(),
+            project_ids: vec![],
+            host_sync: HostSyncMode::GlobalOnly,
+        };
+        let configs = [
+            config("a b", "stdio"),
+            config("a-b", "stdio"),
+            config("A_B", "api"),
+        ];
+        assert_eq!(
+            host_clashing_labels(&configs, &server_map),
+            BTreeSet::from(["a b".to_string(), "a-b".to_string()])
+        );
+    }
+
+    /// KT-2333 — an unreadable config keeps the Claude entry written for it,
+    /// never another config's entry under its name.
+    #[test]
+    #[serial]
+    fn claude_keeps_an_unreadable_configs_own_entry_only() {
+        let _restore = EnvRestore::capture(&HOST_SYNC_ENV);
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        crate::core::child_env::set_var("KRONN_HOST_HOME", &home);
+        crate::core::child_env::remove_var("KRONN_IN_DOCKER");
+        crate::core::child_env::remove_var("KRONN_MCP_SECRET_REFERENCES");
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        host_synced_server(&conn, "db");
+        let token = HashMap::from([("TOKEN".to_string(), "sealed-kt2333".to_string())]);
+        let other_key = crate::core::crypto::generate_secret();
+        conn.execute(
+            "UPDATE mcp_configs SET env_keys_json = ?1, env_encrypted = ?2 WHERE id = 'cfg-db'",
+            rusqlite::params![
+                serde_json::to_string(&["TOKEN"]).unwrap(),
+                crate::db::mcps::encrypt_env(&token, &other_key).unwrap()
+            ],
+        )
+        .unwrap();
+        let claude = home.join(".claude.json");
+        let written_for = |config_id: &str| {
+            let entry = serde_json::json!({
+                "command": "sh",
+                "env": { "TOKEN": format!("{config_id}-token") },
+                "_kronn": { "managed": true, "config_id": config_id },
+            });
+            std::fs::write(
+                &claude,
+                serde_json::json!({ "mcpServers": { "db": entry } }).to_string(),
+            )
+            .unwrap();
+        };
+        let entry_after_sync = || {
+            run_host_sync_in_fixture(
+                &home,
+                &ClaudeSync,
+                &conn,
+                &crate::core::crypto::generate_secret(),
+            );
+            let doc: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&claude).unwrap()).unwrap();
+            doc["mcpServers"].get("db").cloned()
+        };
+
+        written_for("cfg-db");
+        let kept = entry_after_sync().expect("its own entry is kept");
+        assert_eq!(kept["env"]["TOKEN"], "cfg-db-token");
+        written_for("cfg-gone");
+        assert_eq!(entry_after_sync(), None, "another config's entry was kept");
+    }
+
+    /// KT-2333 — a name two plugins share is left out of the project file,
+    /// yet the entry of the one whose env cannot be decrypted stays on disk.
+    #[test]
+    #[serial]
+    fn a_name_clash_keeps_an_unreadable_configs_entry_on_disk() {
+        let _restore = EnvRestore::capture(&HOST_SYNC_ENV);
+        crate::core::child_env::remove_var("KRONN_IN_DOCKER");
+        crate::core::child_env::remove_var("KRONN_MCP_SECRET_REFERENCES");
+        let dir = tempfile::tempdir().unwrap();
+        let conn = project_sync_test_db(dir.path());
+        let plugin = |id: &str, env_keys: Vec<String>, env_encrypted: String| {
+            crate::db::mcps::upsert_server(
+                &conn,
+                &crate::models::McpServer {
+                    id: format!("srv-{id}"),
+                    name: id.into(),
+                    description: String::new(),
+                    transport: McpTransport::Stdio {
+                        command: std::env::current_exe()
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned(),
+                        args: vec![id.into()],
+                    },
+                    source: crate::models::McpSource::Manual,
+                    api_spec: None,
+                },
+            )
+            .unwrap();
+            crate::db::mcps::insert_config(
+                &conn,
+                &crate::models::McpConfig {
+                    id: format!("cfg-{id}"),
+                    server_id: format!("srv-{id}"),
+                    label: "db".into(),
+                    env_keys,
+                    env_encrypted,
+                    args_override: None,
+                    is_global: false,
+                    include_general: false,
+                    config_hash: format!("h-{id}"),
+                    project_ids: vec!["sync-project".into()],
+                    host_sync: crate::models::HostSyncMode::None,
+                },
+            )
+            .unwrap();
+        };
+        let token = || {
+            let doc: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(dir.path().join(".mcp.json")).unwrap(),
+            )
+            .unwrap();
+            doc["mcpServers"]["db"]["env"]["TOKEN"].clone()
+        };
+        let key = crate::core::crypto::generate_secret();
+        let env = HashMap::from([("TOKEN".to_string(), "sealed-kt2333".to_string())]);
+        plugin(
+            "one",
+            vec!["TOKEN".into()],
+            crate::db::mcps::encrypt_env(&env, &key).unwrap(),
+        );
+        crate::db::mcps::approve_current_launch(&conn, "cfg-one", &key).unwrap();
+        sync_project_mcps_to_disk(&conn, "sync-project", &key).unwrap();
+        assert_eq!(token(), "sealed-kt2333");
+
+        // Under another key `one` is unreadable; `two` shares its name.
+        plugin("two", vec![], String::new());
+        let other = crate::core::crypto::generate_secret();
+        crate::db::mcps::approve_current_launch(&conn, "cfg-two", &other).unwrap();
+        let clashes = sync_project_mcps_to_disk(&conn, "sync-project", &other).unwrap();
+        assert_eq!(clashes, BTreeSet::from(["db".to_string()]));
+        assert_eq!(
+            token(),
+            "sealed-kt2333",
+            "a clash removed an unreadable config's entry"
+        );
+    }
+
+    /// KT-2333 — an API-only plugin writes no file entry, so even unreadable
+    /// it keeps none: a namesake's entry leaves with that namesake.
+    #[test]
+    #[serial]
+    fn an_unreadable_api_only_plugin_keeps_no_entry_on_disk() {
+        let _restore = EnvRestore::capture(&HOST_SYNC_ENV);
+        crate::core::child_env::remove_var("KRONN_IN_DOCKER");
+        crate::core::child_env::remove_var("KRONN_MCP_SECRET_REFERENCES");
+        let dir = tempfile::tempdir().unwrap();
+        let conn = project_sync_test_db(dir.path());
+        let plugin = |id: &str, transport: McpTransport, env_keys: Vec<String>, env: String| {
+            crate::db::mcps::upsert_server(
+                &conn,
+                &crate::models::McpServer {
+                    id: format!("srv-{id}"),
+                    name: id.into(),
+                    description: String::new(),
+                    transport,
+                    source: crate::models::McpSource::Manual,
+                    api_spec: None,
+                },
+            )
+            .unwrap();
+            crate::db::mcps::insert_config(
+                &conn,
+                &crate::models::McpConfig {
+                    id: format!("cfg-{id}"),
+                    server_id: format!("srv-{id}"),
+                    label: "db".into(),
+                    env_keys,
+                    env_encrypted: env,
+                    args_override: None,
+                    is_global: false,
+                    include_general: false,
+                    config_hash: format!("h-{id}"),
+                    project_ids: vec!["sync-project".into()],
+                    host_sync: crate::models::HostSyncMode::None,
+                },
+            )
+            .unwrap();
+        };
+        let entry = || {
+            let doc: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(dir.path().join(".mcp.json")).unwrap(),
+            )
+            .unwrap();
+            doc["mcpServers"].get("db").cloned()
+        };
+        let key = crate::core::crypto::generate_secret();
+        let command = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        plugin(
+            "stdio",
+            McpTransport::Stdio {
+                command,
+                args: vec!["stdio".into()],
+            },
+            vec![],
+            String::new(),
+        );
+        crate::db::mcps::approve_current_launch(&conn, "cfg-stdio", &key).unwrap();
+        sync_project_mcps_to_disk(&conn, "sync-project", &key).unwrap();
+        assert!(entry().is_some());
+
+        crate::db::mcps::unlink_config_project(&conn, "cfg-stdio", "sync-project").unwrap();
+        let env = HashMap::from([("TOKEN".to_string(), "api-kt2333".to_string())]);
+        let other = crate::core::crypto::generate_secret();
+        plugin(
+            "api",
+            McpTransport::ApiOnly,
+            vec!["TOKEN".into()],
+            crate::db::mcps::encrypt_env(&env, &other).unwrap(),
+        );
+        sync_project_mcps_to_disk(&conn, "sync-project", &key).unwrap();
+        assert_eq!(entry(), None, "an API-only plugin kept a removed entry");
+    }
+
+    /// Captured log output.
+    #[derive(Clone, Default)]
+    struct LogSink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for LogSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogSink {
+        type Writer = LogSink;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    /// KT-2343 — the masked-command check is not linked into this crate's
+    /// tests: host sync then looks no command up, and warns naming the plugin.
+    #[test]
+    fn without_the_masked_command_check_no_command_is_looked_up() {
+        assert!(crate::core::uplink::linked::<crate::core::uplink::MaskedCommand>().is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let conn = project_sync_test_db(dir.path());
+        let command = "kronn-kt2343-unlinked-check";
+        crate::db::mcps::upsert_server(
+            &conn,
+            &crate::models::McpServer {
+                id: "srv-unlinked".into(),
+                name: "unlinked".into(),
+                description: String::new(),
+                transport: McpTransport::Stdio {
+                    command: command.into(),
+                    args: vec![],
+                },
+                source: crate::models::McpSource::Manual,
+                api_spec: None,
+            },
+        )
+        .unwrap();
+        crate::db::mcps::insert_config(
+            &conn,
+            &crate::models::McpConfig {
+                id: "cfg-unlinked".into(),
+                server_id: "srv-unlinked".into(),
+                label: "unlinked".into(),
+                env_keys: vec![],
+                env_encrypted: String::new(),
+                args_override: None,
+                is_global: true,
+                include_general: true,
+                config_hash: "h".into(),
+                project_ids: vec![],
+                host_sync: crate::models::HostSyncMode::GlobalOnly,
+            },
+        )
+        .unwrap();
+        let sink = LogSink::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(sink.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || warn_missing_host_binaries(&conn));
+        let log = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        assert!(
+            log.lines().any(|line| line.contains("WARN")
+                && line.contains(
+                    "Kronn could not tell whether the command of 'unlinked' holds a secret, \
+                     so it did not look it up"
+                )),
+            "{log}"
+        );
+        assert!(!log.contains("not found on host PATH"), "looked up: {log}");
+        assert!(!log.contains(command), "{log}");
+    }
+}
+
+/// Identify the *same* stdio launch on both sides of host sync. Codex merges
+/// per-turn overrides into its host config. Return only keys, never env values.
+/// A stale entry, an ambiguous slug or a user-managed server is not a match.
+pub fn synced_codex_project_keys(project: &str, file: &McpJsonFile) -> HashMap<String, String> {
+    let owned_path = ownership_state_path(project);
+    if refuse_project_symlink_chain(project, &owned_path, "MCP ownership state").is_err() {
+        return HashMap::new();
+    }
+    let Some(owned) = std::fs::read(owned_path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<McpOwnershipState>(&raw).ok())
+        .filter(|s| s.version == 1)
+        .and_then(|mut s| s.files.remove(".mcp.json"))
+    else {
+        return HashMap::new();
+    };
+    let Some(home) = crate::core::child_env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| crate::core::child_env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")))
+        .filter(|p| p.is_absolute())
+    else {
+        return HashMap::new();
+    };
+    let synced = load_owned_host_keys(&home.join(HOST_KRONN_STATE));
+    if synced.is_empty() {
+        return HashMap::new();
+    }
+    let Some(mut servers) = std::fs::read_to_string(home.join("config.toml"))
+        .ok()
+        .and_then(|s| s.parse::<toml::Table>().ok())
+        .and_then(|mut t| t.remove("mcp_servers"))
+    else {
+        return HashMap::new();
+    };
+    let Some(servers) = servers.as_table_mut() else {
+        return HashMap::new();
+    };
+    let mut keys = HashMap::new();
+    let mut seen = BTreeSet::new();
+    let mut clashes = BTreeSet::new();
+    for label in file.mcp_servers.keys() {
+        let key = slugify_label(label);
+        if !seen.insert(key.clone()) {
+            clashes.insert(key);
+        }
+    }
+    for (label, entry) in &file.mcp_servers {
+        let key = slugify_label(label);
+        if key.is_empty()
+            || key == "kronn-internal"
+            || clashes.contains(&key)
+            || !owned.contains(label)
+            || !synced.contains(&key)
+            || entry.url.is_some()
+        {
+            continue;
+        }
+        let Some(value) = servers.remove(&key) else {
+            continue;
+        };
+        // Refuse additional host execution settings (e.g. a different cwd)
+        // and preserve any manual tool policy.
+        if !value.as_table().is_some_and(|t| {
+            t.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "command" | "args" | "env" | "startup_timeout_sec" | "enabled"
+                )
+            })
+        }) {
+            continue;
+        }
+        let Ok(host) = value.try_into::<CodexMcpEntry>() else {
+            continue;
+        };
+        if host.enabled
+            && Some(&host.command) == entry.command.as_ref()
+            && host.args == entry.args.as_deref().unwrap_or_default()
+            && host.env == entry.env
+        {
+            keys.insert(label.clone(), key);
+        }
+    }
+    keys
 }

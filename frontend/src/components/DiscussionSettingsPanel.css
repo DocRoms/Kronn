@@ -123,9 +123,96 @@
   font-size: var(--kr-fs-2xs);
 }
 
-.disc-settings-contact[data-shared="true"] {
-  color: var(--kr-success);
-  cursor: default;
+.disc-settings-share-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 0 5px;
+  color: var(--kr-text-tertiary);
+  font-size: var(--kr-fs-2xs);
+  font-weight: 600;
+}
+
+.disc-settings-share-members {
+  display: grid;
+  gap: 5px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+/* KT-2371 — a member and what reaches it: the dot is green only for a live link. */
+.disc-settings-share-member {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border: 1px solid var(--kr-border-ghost);
+  border-radius: var(--kr-r-md);
+  background: var(--kr-bg-surface);
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-fs-xs);
+}
+
+.disc-settings-share-member small {
+  min-width: 0;
+  color: var(--kr-text-tertiary);
+  font-size: var(--kr-fs-2xs);
+}
+
+.disc-settings-share-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--kr-bg-selected);
+}
+
+.disc-settings-share-member[data-link="online"] .disc-settings-share-dot {
+  background: var(--kr-success);
+}
+
+.disc-settings-share-member[data-link="repair"],
+.disc-settings-share-member[data-link="deleted"] {
+  border-color: rgba(var(--kr-warning-rgb), 0.32);
+}
+
+.disc-settings-share-member[data-link="repair"] .disc-settings-share-dot,
+.disc-settings-share-member[data-link="deleted"] .disc-settings-share-dot {
+  background: var(--kr-warning);
+}
+
+/* KT-2401 — offline, the discussion waits for it. */
+.disc-settings-share-member[data-link="waiting"] .disc-settings-share-dot {
+  background: var(--kr-warning);
+}
+
+.disc-settings-share-name {
+  color: var(--kr-text-primary);
+  font-weight: 600;
+}
+
+.disc-settings-share-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--kr-r-sm);
+  background: transparent;
+  color: var(--kr-text-tertiary);
+  cursor: pointer;
+}
+
+.disc-settings-share-remove:hover {
+  border-color: rgba(var(--kr-danger-rgb), 0.32);
+  color: var(--kr-danger);
+}
+
+.disc-settings-share-empty {
+  margin: 4px 0 0;
+  color: var(--kr-text-tertiary);
+  font-size: var(--kr-fs-xs);
 }
 
 .disc-settings-field {

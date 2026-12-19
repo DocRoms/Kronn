@@ -127,6 +127,30 @@ describe('AgentSwitchPicker — measured placement (KT-1885 review)', () => {
     expect(popover.dataset.placement).toBe('above');
   });
 
+  // KT-2327 — the workflow wizard's step picker, low in a 1000 px window under a 51 px app bar.
+  const LOW_IN_WIZARD = { viewport: { width: 1440, height: 1000 }, trigger: { left: 786, top: 749, width: 531, height: 22 }, popover: { width: 440, height: 900 } };
+
+  it('KT-2327: opened above, it never climbs over the app\'s top bar', async () => {
+    setScene(LOW_IN_WIZARD);
+    document.documentElement.style.setProperty('--app-bar-h', '51px');
+    try {
+      render(MODES.field());
+      const popover = await openPicker();
+      expect(popover.dataset.placement).toBe('above');
+      expect(placedBox(popover).top).toBeGreaterThanOrEqual(51 + 8);
+    } finally {
+      document.documentElement.style.removeProperty('--app-bar-h');
+    }
+  });
+
+  it('KT-2327: a long list scrolls at about fifteen rows, so its search stays near the trigger', async () => {
+    setScene(LOW_IN_WIZARD);
+    render(MODES.field());
+    const popover = await openPicker();
+    expect(popover.style.maxHeight).toBe('480px');
+    expect(placedBox(popover).top).toBe(749 - 4 - 480);
+  });
+
   it('is placed again when the search narrows the list', async () => {
     setScene({ viewport: { width: 1440, height: 900 }, trigger: { left: 600, top: 600, width: 160, height: 24 }, popover: { width: 342, height: 400 } });
     render(MODES.field());

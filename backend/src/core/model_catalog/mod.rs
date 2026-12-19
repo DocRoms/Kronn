@@ -393,7 +393,20 @@ async fn discover(agent_type: &AgentType) -> DiscoveryOutcome {
         let _ = TEST_DISCOVERY_CALLS.try_with(|calls| calls.set(calls.get() + 1));
         return outcome;
     }
-    match timeout(DISCOVERY_TIMEOUT, discover_inner(agent_type)).await {
+    bounded_discovery(agent_type, discover_inner(agent_type)).await
+}
+
+async fn bounded_discovery(
+    agent_type: &AgentType,
+    discovery: impl std::future::Future<Output = DiscoveryOutcome>,
+) -> DiscoveryOutcome {
+    // OpenCode opens a real ACP session, including its configured MCP servers.
+    // The usual discovery deadline can expire before a single server times out.
+    let budget = match agent_type {
+        AgentType::OpenCode => crate::acp::SESSION_SETUP_TIMEOUT,
+        _ => DISCOVERY_TIMEOUT,
+    };
+    match timeout(budget, discovery).await {
         Ok(outcome) => outcome,
         Err(_) => DiscoveryOutcome::Timeout,
     }
@@ -582,8 +595,8 @@ const MAX_OPENCODE_PROJECT_SCOPES: usize = 16;
 /// carry their own OpenCode config; they are the only ones worth asking.
 fn opencode_project_scopes(
     projects: &[(String, std::path::PathBuf)],
-) -> Vec<(String, std::path::PathBuf)> {
-    let mut scopes: Vec<(String, std::path::PathBuf)> = projects
+) -> (Vec<(String, std::path::PathBuf)>, bool) {
+    let mut scopes: Vec<_> = projects
         .iter()
         .filter(|(_, dir)| {
             dir.is_dir()
@@ -600,8 +613,9 @@ fn opencode_project_scopes(
             "more projects carry an OpenCode config than one refresh consults; the rest are left out"
         );
         scopes.truncate(MAX_OPENCODE_PROJECT_SCOPES);
+        return (scopes, false);
     }
-    scopes
+    (scopes, true)
 }
 
 /// Fold what OpenCode offers inside some projects into what it offers
@@ -615,6 +629,7 @@ fn opencode_project_scopes(
 fn merge_project_scopes(
     global: DiscoveryOutcome,
     scoped: Vec<(String, DiscoveryOutcome)>,
+    mut complete: bool,
 ) -> DiscoveryOutcome {
     let DiscoveryOutcome::Live(mut models) = global else {
         return global;
@@ -637,6 +652,7 @@ fn merge_project_scopes(
                 }
             }
             other => {
+                complete = false;
                 let reason = reason_for(&other).map(|(reason, _)| reason);
                 tracing::warn!(
                     project = %project,
@@ -646,22 +662,27 @@ fn merge_project_scopes(
             }
         }
     }
-    DiscoveryOutcome::Live(models)
+    if complete {
+        DiscoveryOutcome::Live(models)
+    } else {
+        // A missing scope can be the only source of a local model. Keep the
+        // positive observations without declaring absent models disappeared.
+        DiscoveryOutcome::Listing {
+            models,
+            served: ServedListing::Partial,
+        }
+    }
 }
 
 /// OpenCode discovery: the neutral directory and every project scope, run
 /// together so the whole refresh keeps one discovery bound.
 async fn discover_opencode(db: &Database) -> DiscoveryOutcome {
     discover_opencode_with(db, |dir| async move {
-        match timeout(
-            DISCOVERY_TIMEOUT,
+        bounded_discovery(
+            &AgentType::OpenCode,
             acp_discovery::discover_in(&AgentType::OpenCode, &dir),
         )
         .await
-        {
-            Ok(outcome) => outcome,
-            Err(_) => DiscoveryOutcome::Timeout,
-        }
     })
     .await
 }
@@ -674,23 +695,38 @@ where
     F: Fn(std::path::PathBuf) -> Fut,
     Fut: std::future::Future<Output = DiscoveryOutcome>,
 {
-    let projects = db
+    // KT-2451 — a session in a project directory loads that project's plugins:
+    // only where OpenCode runs at Accès complet, as a launch there would.
+    let full = db
+        .with_conn(|conn| {
+            let origin = crate::db::trust::TrustOrigin::default();
+            crate::core::access_launch::level_for(conn, &origin, &AgentType::OpenCode, false)
+        })
+        .await
+        .is_ok_and(|level| level.0 == crate::models::TrustLevel::Full);
+    let (scopes, complete) = db
         .with_conn(crate::db::projects::list_projects)
         .await
         .map(|projects| {
-            projects
+            let projects = projects
                 .into_iter()
                 .map(|project| {
                     let dir = crate::core::scanner::resolve_host_path(&project.path);
                     (project.name, dir)
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            opencode_project_scopes(&projects)
         })
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "could not list projects for OpenCode discovery; only the user-level catalogue is read");
-            Vec::new()
+            (Vec::new(), false)
         });
-    let scopes = opencode_project_scopes(&projects);
+    let (scopes, complete) = if full || scopes.is_empty() {
+        (scopes, complete)
+    } else {
+        tracing::info!("OpenCode is below Full access: its project scopes are not discovered");
+        (Vec::new(), false)
+    };
     let discover_scope = &discover_scope;
     let scoped = futures::future::join_all(
         scopes
@@ -698,7 +734,7 @@ where
             .map(|(name, dir)| async move { (name, discover_scope(dir).await) }),
     );
     let (global, scoped) = tokio::join!(discover(&AgentType::OpenCode), scoped);
-    merge_project_scopes(global, scoped)
+    merge_project_scopes(global, scoped, complete)
 }
 
 async fn discover_and_reconcile(
@@ -762,6 +798,7 @@ pub async fn refresh_ollama_catalog_at(
     let target = db::agent_runtime_target_id(&AgentType::Ollama);
     match &outcome {
         Ok(tags) => {
+            crate::agents::runner::ollama_cache::refresh(base_url, tags).await;
             let known = ollama_capabilities(database, &target, base_url, tags).await;
             let models = ollama_discovery::discovered_models(tags, &known);
             let reconcile_target = target.clone();
@@ -933,6 +970,21 @@ pub async fn build_view(
     })
 }
 
+// OpenCode multiplexes providers behind a single agent. A different provider
+// can change both who receives the prompt and who bills for the request.
+fn same_provider(missing: &CatalogModelEntry, replacement: &str) -> bool {
+    if missing.agent_type != AgentType::OpenCode {
+        return true;
+    }
+    let Some((provider, _)) = missing.model_id.split_once('/') else {
+        return false;
+    };
+    !provider.is_empty()
+        && replacement
+            .split_once('/')
+            .is_some_and(|(other, _)| other == provider)
+}
+
 fn live_replacement_for_entry(
     entries: &[CatalogModelEntry],
     missing: &CatalogModelEntry,
@@ -946,6 +998,7 @@ fn live_replacement_for_entry(
                 && candidate.provenance == ModelProvenance::Live
                 && candidate.availability == ModelAvailability::Available
                 && candidate.resolved_model.as_deref() == Some(resolved)
+                && same_provider(missing, &candidate.model_id)
         })
         .min_by_key(|candidate| {
             (
@@ -983,7 +1036,7 @@ fn tier_replacement_for_entry(
         crate::agents::runner::configured_model_flag(agent_type, equivalent_tier, model_tiers);
     configured
         .as_deref()
-        .filter(|candidate| *candidate != missing.model_id)
+        .filter(|candidate| *candidate != missing.model_id && same_provider(missing, candidate))
         .and_then(|candidate| available_chat_entry(entries, candidate))
         .or_else(|| {
             db::resolve_tier_entry(entries, equivalent_tier).filter(|candidate| {
@@ -993,10 +1046,14 @@ fn tier_replacement_for_entry(
                 )
             })
         })
-        .filter(|candidate| candidate.model_id != missing.model_id)
+        .filter(|candidate| {
+            candidate.model_id != missing.model_id && same_provider(missing, &candidate.model_id)
+        })
         .or_else(|| {
             agent_default_for_tier(agent_type, equivalent_tier)
-                .filter(|candidate| *candidate != missing.model_id)
+                .filter(|candidate| {
+                    *candidate != missing.model_id && same_provider(missing, candidate)
+                })
                 .and_then(|candidate| available_chat_entry(entries, &candidate))
         })
         .map(|candidate| (candidate.model_id.clone(), equivalent_tier))
@@ -1640,14 +1697,98 @@ pub async fn launch_verdict(
     )
 }
 
+/// What refuses every model of the agent, the runtime's default included: its
+/// CLI is missing, or the native agent is not enabled. Other refresh errors
+/// concern a model, and a tier without one is left to the launch.
+fn runtime_refusal(view: &ModelCatalogView) -> Option<Box<CatalogPreflightFailure>> {
+    let reason = view.last_error_reason?;
+    let native_not_enabled = matches!(
+        view.last_error_code,
+        Some(CatalogReasonCode::NativeFullAccessRequired { .. })
+    );
+    if reason != ModelUnavailableReason::CliMissing && !native_not_enabled {
+        return None;
+    }
+    Some(Box::new(CatalogPreflightFailure {
+        runtime_target_id: view.runtime_target_id.clone(),
+        agent_type: view.agent_type.clone(),
+        model_id: None,
+        reason,
+        detail: view
+            .last_error_detail
+            .clone()
+            .unwrap_or_else(|| "the runtime catalog could not be refreshed".into()),
+        detail_code: view.last_error_code.clone(),
+        last_checked_at: view.last_attempt_at.unwrap_or_else(Utc::now),
+        recommended_action: recommended_action_for(reason).to_string(),
+        replacement: None,
+    }))
+}
+
+/// KT-2323 — whether the agent itself can start here, by the launch's own rules:
+/// installed or runnable, not turned off, and a native agent enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStart {
+    Ready,
+    NotInstalled,
+    TurnedOff,
+    NativeNotEnabled,
+}
+
+/// The refusal every tier of an agent that cannot start shares, model or not.
+fn start_refusal(
+    view: &ModelCatalogView,
+    start: AgentStart,
+) -> Option<Box<CatalogPreflightFailure>> {
+    let agent = crate::agents::runner::agent_settings_label(&view.agent_type).to_string();
+    let (reason, detail, code) = match start {
+        AgentStart::Ready => return None,
+        AgentStart::NotInstalled => (
+            ModelUnavailableReason::CliMissing,
+            format!("{agent} is not installed or not set up on this machine"),
+            CatalogReasonCode::AgentCliMissing { agent },
+        ),
+        AgentStart::TurnedOff => (
+            ModelUnavailableReason::ProviderError,
+            format!("{agent} is turned off in Settings › Agents and models"),
+            CatalogReasonCode::AgentTurnedOff { agent },
+        ),
+        AgentStart::NativeNotEnabled => (
+            ModelUnavailableReason::ProviderError,
+            crate::agents::runner::native_full_access_refusal(&view.agent_type),
+            CatalogReasonCode::NativeFullAccessRequired { agent },
+        ),
+    };
+    Some(Box::new(CatalogPreflightFailure {
+        runtime_target_id: view.runtime_target_id.clone(),
+        agent_type: view.agent_type.clone(),
+        model_id: None,
+        reason,
+        detail,
+        detail_code: Some(code),
+        last_checked_at: Utc::now(),
+        recommended_action: recommended_action_for(reason).to_string(),
+        replacement: None,
+    }))
+}
+
 /// Same decision for each tier of an agent's own target, from a view already
-/// read, so the launch-card pickers never re-derive it.
-pub fn populate_tier_verdicts(view: &mut ModelCatalogView, model_tiers: &ModelTiersConfig) {
+/// read, so the launch-card pickers never re-derive it. An agent that cannot
+/// start (`start`) refuses every tier, as its launch would.
+pub fn populate_tier_verdicts(
+    view: &mut ModelCatalogView,
+    model_tiers: &ModelTiersConfig,
+    start: AgentStart,
+) {
     if view.runtime_target_id != db::agent_runtime_target_id(&view.agent_type) {
         view.tier_verdicts.clear();
         return;
     }
     let refresh = refresh_state_applies(&view.agent_type, &view.runtime_target_id);
+    let start_refusal = start_refusal(view, start);
+    let runtime_refusal = start_refusal
+        .clone()
+        .or_else(|| refresh.then(|| runtime_refusal(view)).flatten());
     view.tier_verdicts = [ModelTier::Economy, ModelTier::Default, ModelTier::Reasoning]
         .into_iter()
         .map(|tier| {
@@ -1658,17 +1799,25 @@ pub fn populate_tier_verdicts(view: &mut ModelCatalogView, model_tiers: &ModelTi
                 Some(model_tiers),
                 &view.models,
             ) else {
-                return CatalogTierVerdict::from_decision(tier, None, Ok(None));
+                // KT-2323 — the runtime's own default cannot start either.
+                let decision = runtime_refusal.clone().map_or(Ok(None), Err);
+                return CatalogTierVerdict::from_decision(tier, None, decision);
             };
-            let decision = decide_model(
-                &view.agent_type,
-                tier,
-                &view.runtime_target_id,
-                model_id.clone(),
-                Some(model_tiers),
-                &view.models,
-                refresh.then_some(&*view),
-            );
+            let decision = match &start_refusal {
+                Some(refusal) => Err(Box::new(CatalogPreflightFailure {
+                    model_id: Some(model_id.clone()),
+                    ..(**refusal).clone()
+                })),
+                None => decide_model(
+                    &view.agent_type,
+                    tier,
+                    &view.runtime_target_id,
+                    model_id.clone(),
+                    Some(model_tiers),
+                    &view.models,
+                    refresh.then_some(&*view),
+                ),
+            };
             CatalogTierVerdict::from_decision(tier, Some(model_id), decision.map(Some))
         })
         .collect();
@@ -3183,7 +3332,7 @@ mod tests {
         std::fs::create_dir_all(impostor.join("opencode.json")).unwrap();
         let gone = root.path().join("gone");
 
-        let scopes = opencode_project_scopes(&[
+        let (scopes, complete) = opencode_project_scopes(&[
             ("bench".into(), bench.clone()),
             ("app".into(), app.clone()),
             ("plain".into(), plain),
@@ -3191,6 +3340,7 @@ mod tests {
             ("gone".into(), gone),
         ]);
 
+        assert!(complete);
         assert_eq!(
             scopes,
             vec![("bench".to_string(), bench), ("app".to_string(), app)]
@@ -3222,6 +3372,7 @@ mod tests {
                     DiscoveryOutcome::Live(vec![offered("ollama/qwen3.8:27b")]),
                 ),
             ],
+            true,
         );
 
         let DiscoveryOutcome::Live(models) = merged else {
@@ -3260,14 +3411,61 @@ mod tests {
                     DiscoveryOutcome::Live(vec![offered("ollama/qwen3.8:27b")]),
                 ),
             ],
+            true,
         );
 
-        let DiscoveryOutcome::Live(models) = merged else {
+        let DiscoveryOutcome::Listing {
+            models,
+            served: ServedListing::Partial,
+        } = merged
+        else {
             panic!("one project's failure must not fail the refresh");
         };
         assert_eq!(
             ids(&models),
             vec!["opencode/big-pickle", "ollama/qwen3.8:27b"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_opencode_refresh_cannot_make_a_local_model_disappear() {
+        let database = test_db();
+        let local = "ollama/local";
+        let snapshot = DiscoveryOutcome::Live(vec![offered(local)]);
+        let refresh = || refresh_if_stale(&database, AgentType::OpenCode, true);
+        TEST_DISCOVERY.scope(snapshot, refresh()).await.unwrap();
+        for complete in [false, true] {
+            let listing = merge_project_scopes(
+                DiscoveryOutcome::Live(vec![offered("opencode/remote")]),
+                vec![],
+                complete,
+            );
+            let view = TEST_DISCOVERY.scope(listing, refresh()).await.unwrap();
+            let entry = view.models.iter().find(|m| m.model_id == local).unwrap();
+            assert_eq!(
+                entry.unavailable_reason,
+                complete.then_some(ModelUnavailableReason::Disappeared)
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn opencode_discovery_allows_a_cold_session_but_still_times_out() {
+        let slow = |seconds| async move {
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+            DiscoveryOutcome::Live(vec![offered("ollama/local")])
+        };
+        assert!(matches!(
+            bounded_discovery(&AgentType::OpenCode, slow(28)).await,
+            DiscoveryOutcome::Live(_)
+        ));
+        assert_eq!(
+            bounded_discovery(&AgentType::OpenCode, slow(100)).await,
+            DiscoveryOutcome::Timeout
+        );
+        assert_eq!(
+            bounded_discovery(&AgentType::Codex, slow(28)).await,
+            DiscoveryOutcome::Timeout
         );
     }
 
@@ -3284,6 +3482,7 @@ mod tests {
                     "bench".into(),
                     DiscoveryOutcome::Live(vec![offered("ollama/qwen3.8:27b")]),
                 )],
+                true,
             );
             assert_eq!(merged, failure);
         }
@@ -3311,6 +3510,14 @@ mod tests {
             .with_conn(move |conn| {
                 crate::db::projects::insert_project(conn, &bench_project)?;
                 crate::db::projects::insert_project(conn, &plain_project)?;
+                // KT-2451 — OpenCode runs in a project only at Accès complet.
+                crate::db::trust::set_level_for_tests(
+                    conn,
+                    crate::models::TrustScope::Instance,
+                    None,
+                    crate::models::TrustLevel::Full,
+                    "t",
+                )?;
                 Ok(())
             })
             .await
@@ -3378,6 +3585,44 @@ mod tests {
                 && model.provenance == ModelProvenance::Live));
     }
 
+    /// KT-2451 (Claude 7) — below Accès complet OpenCode is never started in a
+    /// project's directory to list models (it loads the project's plugins at
+    /// once): only the neutral discovery runs, and the snapshot says it is partial.
+    #[tokio::test]
+    async fn opencode_discovery_below_full_access_never_starts_in_a_project() {
+        let root = tempfile::TempDir::new().unwrap();
+        let bench = root.path().join("bench");
+        std::fs::create_dir_all(&bench).unwrap();
+        std::fs::write(bench.join("opencode.json"), "{}").unwrap();
+        let database = test_db();
+        let bench_project = project_at("p-bench", "bench", &bench);
+        database
+            .with_conn(move |conn| crate::db::projects::insert_project(conn, &bench_project))
+            .await
+            .unwrap();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let outcome = TEST_DISCOVERY
+            .scope(
+                DiscoveryOutcome::Live(vec![offered("opencode/big-pickle")]),
+                discover_opencode_with(&database, |dir| {
+                    asked.lock().unwrap().push(dir.clone());
+                    async move { DiscoveryOutcome::Live(vec![offered("ollama/qwen3.8:27b")]) }
+                }),
+            )
+            .await;
+        assert!(
+            asked.lock().unwrap().is_empty(),
+            "{:?}",
+            asked.lock().unwrap()
+        );
+        let DiscoveryOutcome::Listing { models, served } = outcome else {
+            panic!("a snapshot without the project scopes is partial: {outcome:?}");
+        };
+        assert_eq!(served, ServedListing::Partial);
+        let ids: Vec<&str> = models.iter().map(|m| m.model_id.as_str()).collect();
+        assert_eq!(ids, vec!["opencode/big-pickle"]);
+    }
+
     fn listed(model_id: &str) -> DiscoveredModel {
         DiscoveredModel {
             model_id: model_id.into(),
@@ -3422,7 +3667,7 @@ mod tests {
         let mut view = build_view(db, db::agent_runtime_target_id(&agent), agent)
             .await
             .unwrap();
-        populate_tier_verdicts(&mut view, tiers);
+        populate_tier_verdicts(&mut view, tiers, AgentStart::Ready);
         let picker = view
             .tier_verdicts
             .into_iter()
@@ -3870,5 +4115,198 @@ mod tests {
             }
         }
         assert!(codex_model_refusal_message_with("rate limited", None, None).is_none());
+    }
+
+    fn runtime_view(
+        agent: AgentType,
+        reason: Option<ModelUnavailableReason>,
+        code: Option<CatalogReasonCode>,
+    ) -> ModelCatalogView {
+        ModelCatalogView {
+            runtime_target_id: db::agent_runtime_target_id(&agent),
+            target_label: None,
+            agent_type: agent,
+            models: Vec::new(),
+            live_refresh_ok: false,
+            stale: true,
+            last_live_success_at: None,
+            last_attempt_at: Some(Utc::now()),
+            last_error_reason: reason,
+            last_error_detail: reason.map(|_| "as recorded".to_string()),
+            last_error_code: code,
+            alerts: Vec::new(),
+            tier_verdicts: Vec::new(),
+        }
+    }
+
+    /// KT-2323 — a tier with no model of its own runs the runtime's default: it
+    /// cannot launch when the CLI is missing or the native agent is not enabled,
+    /// and a refresh error about models leaves it launchable.
+    #[test]
+    fn a_tier_without_a_model_is_unlaunchable_when_its_runtime_cannot_start() {
+        let tiers = ModelTiersConfig::default();
+        let cases = [
+            (
+                runtime_view(
+                    AgentType::Codex,
+                    Some(ModelUnavailableReason::CliMissing),
+                    None,
+                ),
+                Some(ModelUnavailableReason::CliMissing),
+            ),
+            (
+                runtime_view(
+                    AgentType::GeminiCli,
+                    Some(ModelUnavailableReason::ProviderError),
+                    Some(CatalogReasonCode::NativeFullAccessRequired {
+                        agent: "Gemini CLI".into(),
+                    }),
+                ),
+                Some(ModelUnavailableReason::ProviderError),
+            ),
+            (
+                runtime_view(
+                    AgentType::Codex,
+                    Some(ModelUnavailableReason::Timeout),
+                    None,
+                ),
+                None,
+            ),
+            (runtime_view(AgentType::Codex, None, None), None),
+        ];
+        for (mut view, refused) in cases {
+            let label = format!("{:?} {:?}", view.agent_type, view.last_error_reason);
+            populate_tier_verdicts(&mut view, &tiers, AgentStart::Ready);
+            let defaults: Vec<_> = view
+                .tier_verdicts
+                .iter()
+                .filter(|verdict| verdict.requested_model.is_none())
+                .collect();
+            assert!(!defaults.is_empty(), "{label}: a tier runs the default");
+            for verdict in defaults {
+                assert_eq!(
+                    verdict.launchable,
+                    refused.is_none(),
+                    "{label}: {verdict:?}"
+                );
+                assert_eq!(verdict.reason, refused, "{label}: {verdict:?}");
+                if refused.is_some() {
+                    assert_eq!(verdict.detail.as_deref(), Some("as recorded"), "{label}");
+                    assert_eq!(verdict.detail_code, view.last_error_code, "{label}");
+                }
+            }
+        }
+    }
+
+    /// KT-2323 — an agent that cannot start by the launch's rules (CLI missing,
+    /// turned off, native agent not enabled) refuses every tier, with a model or
+    /// without, even when no refresh recorded why.
+    #[test]
+    fn an_agent_that_cannot_start_refuses_every_tier_with_its_reason_code() {
+        let mut tiers = ModelTiersConfig::default();
+        tiers.codex.economy = Some("gpt-5-mini".into());
+        tiers.gemini_cli.economy = Some("gemini-2.5-flash".into());
+        let cases = [
+            (
+                AgentType::Codex,
+                AgentStart::NotInstalled,
+                ModelUnavailableReason::CliMissing,
+                CatalogReasonCode::AgentCliMissing {
+                    agent: "Codex".into(),
+                },
+            ),
+            (
+                AgentType::Codex,
+                AgentStart::TurnedOff,
+                ModelUnavailableReason::ProviderError,
+                CatalogReasonCode::AgentTurnedOff {
+                    agent: "Codex".into(),
+                },
+            ),
+            (
+                AgentType::GeminiCli,
+                AgentStart::NativeNotEnabled,
+                ModelUnavailableReason::ProviderError,
+                CatalogReasonCode::NativeFullAccessRequired {
+                    agent: "Gemini CLI".into(),
+                },
+            ),
+        ];
+        for (agent, start, reason, code) in cases {
+            let mut view = runtime_view(agent.clone(), None, None);
+            populate_tier_verdicts(&mut view, &tiers, start);
+            assert_eq!(view.tier_verdicts.len(), 3, "{agent:?}");
+            assert!(
+                view.tier_verdicts
+                    .iter()
+                    .any(|verdict| verdict.requested_model.is_some()),
+                "{agent:?}: a tier names a model"
+            );
+            for verdict in &view.tier_verdicts {
+                assert!(!verdict.launchable, "{agent:?} {start:?}: {verdict:?}");
+                assert_eq!(verdict.reason, Some(reason), "{agent:?} {start:?}");
+                assert_eq!(
+                    verdict.detail_code.as_ref(),
+                    Some(&code),
+                    "{agent:?} {start:?}"
+                );
+            }
+            let mut ready = runtime_view(agent.clone(), None, None);
+            populate_tier_verdicts(&mut ready, &tiers, AgentStart::Ready);
+            assert!(
+                ready.tier_verdicts.iter().any(|verdict| verdict.launchable),
+                "{agent:?}: a ready agent keeps its launchable tiers"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn opencode_replacement_stays_with_the_requested_provider() {
+        let database = test_db();
+        database
+            .with_conn(|conn| {
+                let target = db::agent_runtime_target_id(&AgentType::OpenCode);
+                let mut missing = offered("ollama/local-old");
+                let old = offered("ollama/no-alias");
+                let mut remote = offered("gateway/remote");
+                let local = offered("ollama/local-new");
+                missing.resolved_model = Some("shared-name".into());
+                remote.resolved_model = missing.resolved_model.clone();
+                db::reconcile_live(
+                    conn,
+                    &target,
+                    &AgentType::OpenCode,
+                    &[missing, old, remote.clone(), local.clone()],
+                )?;
+                db::reconcile_live(conn, &target, &AgentType::OpenCode, &[remote, local])
+            })
+            .await
+            .unwrap();
+        let mut tiers = ModelTiersConfig::default();
+        for requested in ["ollama/local-old", "ollama/no-alias"] {
+            for configured in ["gateway/remote", "ollama/local-new"] {
+                tiers.open_code.reasoning = Some(configured.into());
+                let result = preflight_resolve(
+                    &database,
+                    None,
+                    AgentType::OpenCode,
+                    ModelTier::Reasoning,
+                    Some(requested),
+                    Some(&tiers),
+                )
+                .await;
+                if configured == "gateway/remote" {
+                    assert_eq!(
+                        result
+                            .expect_err("an alias or tier cannot switch providers")
+                            .reason,
+                        ModelUnavailableReason::Disappeared
+                    );
+                } else {
+                    let resolution = result.expect("a configured local alternative still works");
+                    assert_eq!(resolution.effective_model.as_deref(), Some(configured));
+                }
+            }
+        }
     }
 }

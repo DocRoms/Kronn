@@ -127,7 +127,7 @@ describe('AgentsSection — default model tier dropdown (0.8.6 phase 4)', () => 
       />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId('default-tier-btn-economy')).toBeTruthy();
+      expect(screen.getByTestId('default-tier-btn-economy')).toBeEnabled();
     });
 
     fireEvent.click(screen.getByTestId('default-tier-btn-economy'));
@@ -159,7 +159,7 @@ describe('AgentsSection — default model tier dropdown (0.8.6 phase 4)', () => 
       />,
     );
     await waitFor(() => {
-      expect(screen.getByTestId('default-tier-btn-reasoning')).toBeTruthy();
+      expect(screen.getByTestId('default-tier-btn-reasoning')).toBeEnabled();
     });
 
     fireEvent.click(screen.getByTestId('default-tier-btn-reasoning'));
@@ -232,6 +232,14 @@ describe('AgentsSection — default model tier dropdown (0.8.6 phase 4)', () => 
 });
 
 describe('AgentsSection — bounded agent handoffs', () => {
+  // KT-2374 — the section is drawn before the config is read and its controls
+  // wait for it: a click before that is lost.
+  const loadedHandoffSection = async () => {
+    const section = await screen.findByTestId('agent-handoff-section');
+    await waitFor(() => expect(section.querySelector('.set-agent-handoff-toggle')).toBeEnabled());
+    return section;
+  };
+
   it('is opt-in and persists both the global toggle and paid budget', async () => {
     getServerConfigMock.mockResolvedValue({
       default_model_tier: 'default',
@@ -255,9 +263,8 @@ describe('AgentsSection — bounded agent handoffs', () => {
       />,
     );
 
-    const section = await screen.findByTestId('agent-handoff-section');
+    const section = await loadedHandoffSection();
     const toggle = section.querySelector<HTMLButtonElement>('.set-agent-handoff-toggle');
-    expect(toggle).not.toBeNull();
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByTestId('agent-handoff-details')).toBeNull();
     expect(section.querySelector('select')).toBeNull();
@@ -361,7 +368,7 @@ describe('AgentsSection — bounded agent handoffs', () => {
       />,
     );
 
-    const section = await screen.findByTestId('agent-handoff-section');
+    const section = await loadedHandoffSection();
     const targets = section.querySelectorAll<HTMLButtonElement>('.set-agent-handoff-target');
     expect(targets).toHaveLength(1);
     fireEvent.click(targets[0]);
@@ -393,7 +400,7 @@ describe('AgentsSection — bounded agent handoffs', () => {
       />,
     );
 
-    const section = await screen.findByTestId('agent-handoff-section');
+    const section = await loadedHandoffSection();
     const select = section.querySelector<HTMLSelectElement>('select')!;
     fireEvent.change(select, { target: { value: 'unlimited' } });
     await waitFor(() => {
@@ -491,6 +498,7 @@ describe('AgentsSection — default summary strategy (0.8.6 phase 4)', () => {
       />,
     );
     const onDemand = await screen.findByTestId('default-summary-btn-ondemand');
+    await waitFor(() => expect(onDemand).toBeEnabled());
 
     fireEvent.click(onDemand);
 
@@ -517,7 +525,7 @@ describe('AgentsSection — default summary strategy (0.8.6 phase 4)', () => {
         t={t}
       />,
     );
-    await waitFor(() => expect(screen.getByTestId('default-summary-btn-ondemand')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('default-summary-btn-ondemand')).toBeEnabled());
 
     fireEvent.click(screen.getByTestId('default-summary-btn-ondemand'));
 
@@ -545,7 +553,7 @@ describe('AgentsSection — default summary strategy (0.8.6 phase 4)', () => {
         t={t}
       />,
     );
-    await waitFor(() => expect(screen.getByTestId('default-summary-btn-ondemand')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('default-summary-btn-ondemand')).toBeEnabled());
 
     fireEvent.click(screen.getByTestId('default-summary-btn-ondemand'));
 

@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { useT } from '../lib/I18nContext';
 import { isServerFailureMessage } from '../lib/notifications';
 import { ToastStack } from './ToastStack';
@@ -56,7 +56,21 @@ export function useToast() {
    *  decision must be synchronous and not depend on a re-render. */
   const lastSeenRef = useRef<Map<string, number>>(new Map());
 
+  const timers = useRef(new Map<number, number>());
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      pending.forEach(timer => window.clearTimeout(timer));
+      pending.clear();
+    };
+  }, []);
+
   const dismiss = useCallback((id: number) => {
+    const timer = timers.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timers.current.delete(id);
+    }
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 
@@ -105,7 +119,7 @@ export function useToast() {
     setToasts(prev => withToast(prev, { id, message, type, persistent, copyable, ...(action && { action }) }));
 
     if (!persistent) {
-      window.setTimeout(() => dismiss(id), AUTO_DISMISS_MS[type]);
+      timers.current.set(id, window.setTimeout(() => dismiss(id), AUTO_DISMISS_MS[type]));
     }
   }, [dismiss, t]);
 

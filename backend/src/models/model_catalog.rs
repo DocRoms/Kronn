@@ -100,6 +100,8 @@ pub enum CatalogReasonCode {
     AgentCliMissing { agent: String },
     /// The agent's CLI must be signed in before it lists its models.
     AgentAuthRequired { agent: String },
+    /// KT-2323 — the agent is turned off in Settings › Agents and models.
+    AgentTurnedOff { agent: String },
     /// The model list the agent returned cannot be read (wrong shape, an
     /// invalid model identifier).
     CatalogInvalid { agent: String },

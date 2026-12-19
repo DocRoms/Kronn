@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DiscussionWeightView, WeightLevel } from '../types/generated';
-import { formatBytes, type WeightLoadState } from '../lib/weightFormat';
+import type { WeightLoadState } from '../lib/weightFormat';
+import { useFormatBytes } from '../hooks/useFormatBytes';
 import './DiscussionWeightBadge.css';
 
 type T = (key: string, ...args: (string | number)[]) => string;
@@ -29,6 +30,7 @@ export function DiscussionWeightBadge({
   state: WeightLoadState;
   t: T;
 }) {
+  const formatBytes = useFormatBytes();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);

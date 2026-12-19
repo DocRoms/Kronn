@@ -464,9 +464,8 @@ impl AcpTransport for ClaudeAcpAdapter {
             &self.launch.run_artifacts,
             None,
             // A Claude launch never runs under Kronn's Codex profile.
-            &Ok(Vec::new()),
-        )
-        .map_err(AcpError::Transport)?;
+            &Ok(Default::default()),
+        )?;
         let mut stdin = child
             .stdin
             .take()
@@ -1717,11 +1716,14 @@ exec sleep 30"#,
         let adapter = ClaudeAcpAdapter {
             program: fixture.to_string_lossy().into_owned(),
             launch: AdapterLaunchOptions {
-                worker_args: Some(crate::agents::runner::adapter_policy_args(
-                    &crate::models::AgentType::ClaudeCode,
-                    dir.path(),
-                    &policy,
-                )),
+                worker_args: Some(
+                    crate::agents::runner::adapter_policy_args(
+                        &crate::models::AgentType::ClaudeCode,
+                        dir.path(),
+                        &policy,
+                    )
+                    .unwrap(),
+                ),
                 run_artifacts: policy.granted_dirs().to_vec(),
                 ..AdapterLaunchOptions::default()
             },

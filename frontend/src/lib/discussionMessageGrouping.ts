@@ -14,7 +14,7 @@
 
 import type { DiscussionMessage } from '../types/generated';
 import { localCalendarDayKey } from './discussionDates';
-import { isKronnToolMessage } from './kronnToolParser';
+import { isKronnToolMessage, parseKronnToolMessage } from './kronnToolParser';
 
 export type DiscussionRenderItem =
   | {
@@ -23,6 +23,8 @@ export type DiscussionRenderItem =
       /** Index in the original messages array — preserved so the
        *  renderer can pass it as the `idx` prop. */
       idx: number;
+      /** Saved calls for this response, including unambiguous older traces. */
+      tools?: DiscussionMessage[];
     }
   | {
       kind: 'tool-group';
@@ -57,6 +59,30 @@ export function groupMessagesWithToolFold(
   const items: DiscussionRenderItem[] = [];
   let toolBuffer: DiscussionMessage[] = [];
 
+  // New traces point directly to the response. Older versions only recorded
+  // its trigger. A shared prompt never identifies one of several responders.
+  const byId = new Map(messages.map(message => [message.id, message]));
+  const onlyReply = new Map<string, DiscussionMessage | null>();
+  for (const msg of messages) {
+    if (msg.role !== 'Agent' || msg.channel !== 'main' || !msg.reply_to_message_id) continue;
+    const parent = msg.reply_to_message_id;
+    onlyReply.set(parent, onlyReply.has(parent) ? null : msg);
+  }
+  const toolsByReply = new Map<string, DiscussionMessage[]>();
+  const attached = new Set<string>();
+  for (const msg of messages) {
+    if (msg.role !== 'System' || msg.channel !== 'main' || !msg.reply_to_message_id
+      || !parseKronnToolMessage(msg.content)) continue;
+    const parent = byId.get(msg.reply_to_message_id);
+    if (!parent || parent.channel !== 'main') continue;
+    const reply = parent.role === 'Agent' ? parent : parent.role === 'User' ? onlyReply.get(parent.id) : null;
+    if (!reply || reply.channel !== 'main') continue;
+    const calls = toolsByReply.get(reply.id) ?? [];
+    calls.push(msg);
+    toolsByReply.set(reply.id, calls);
+    attached.add(msg.id);
+  }
+
   const flushToolBuffer = () => {
     if (toolBuffer.length === 0) return;
     items.push({ kind: 'tool-group', messages: toolBuffer });
@@ -65,12 +91,14 @@ export function groupMessagesWithToolFold(
 
   for (let idx = 0; idx < messages.length; idx++) {
     const msg = messages[idx];
-    if (isAutoPrompt?.(idx)) continue;
+    if (isAutoPrompt?.(idx) || attached.has(msg.id)) continue;
     if (msg.role === 'System' && isKronnToolMessage(msg.content)) {
       const previousTool = toolBuffer.at(-1);
       const previousDayKey = previousTool ? localCalendarDayKey(previousTool.timestamp) : null;
       const currentDayKey = localCalendarDayKey(msg.timestamp);
-      if (previousDayKey !== null && currentDayKey !== null && previousDayKey !== currentDayKey) {
+      if (previousTool && (previousTool.channel !== msg.channel
+        || previousTool.reply_to_message_id !== msg.reply_to_message_id
+        || (previousDayKey !== null && currentDayKey !== null && previousDayKey !== currentDayKey))) {
         flushToolBuffer();
       }
       toolBuffer.push(msg);
@@ -79,7 +107,8 @@ export function groupMessagesWithToolFold(
     // Non-tool message → flush the current buffer FIRST (so the banner
     // renders above this message) then push the message itself.
     flushToolBuffer();
-    items.push({ kind: 'message', msg, idx });
+    const tools = toolsByReply.get(msg.id);
+    items.push({ kind: 'message', msg, idx, ...(tools ? { tools } : {}) });
   }
   // Tail flush — covers the rare edge case of a disc that ends on tool
   // calls without a final agent / user message.

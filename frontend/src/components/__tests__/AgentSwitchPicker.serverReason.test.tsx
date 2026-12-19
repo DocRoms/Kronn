@@ -110,3 +110,51 @@ describe('the reason under an unavailable agent, in French (KT-2003)', () => {
     expect(reasonOf('GitHub Copilot')).toHaveTextContent(ENGLISH);
   });
 });
+
+// KT-2327 — Codex whose binary cannot start: the sandbox's own catalogue
+// (an OS error without a code, the default mode judged launchable).
+describe('an agent whose CLI cannot start (KT-2327)', () => {
+  const OS_ERROR = 'No such file or directory (os error 2)';
+  const codex = (): ModelCatalogView => ({
+    runtime_target_id: 'agent:codex', agent_type: 'Codex', stale: true, live_refresh_ok: false,
+    last_error_reason: 'cli_missing', last_error_detail: OS_ERROR,
+    models: [{ ...model('agent:codex', 'gpt-5.6-luna', 'Codex'), tier_assignment: 'economy' },
+      { ...model('agent:codex', 'gpt-5.6-sol', 'Codex'), tier_assignment: 'reasoning' }],
+    tier_verdicts: [
+      { tier: 'economy', requested_model: 'gpt-5.6-luna', launchable: false, reason: 'cli_missing', detail: OS_ERROR },
+      { tier: 'default', launchable: true },
+      { tier: 'reasoning', requested_model: 'gpt-5.6-sol', launchable: false, reason: 'cli_missing', detail: OS_ERROR },
+    ],
+  } as unknown as ModelCatalogView);
+
+  async function openWithCodex() {
+    list.mockResolvedValue({ targets: [catalog([]).targets[0], codex()] });
+    await loadLocale('fr');
+    setUILocale('fr');
+    render(
+      <I18nProvider>
+        <AgentSwitchPicker currentAgent="ClaudeCode" currentTier="default" availableAgents={[]}
+          availableTargets={[{ agent: 'ClaudeCode' }, { agent: 'Codex' }]}
+          onTargetSelectionChange={vi.fn()} title="Agent" ariaLabel="Agent" />
+      </I18nProvider>,
+    );
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Agent( — |$)/ })); });
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await act(async () => {});
+  }
+
+  it('says it in plain words, with the system text only in the tooltip', async () => {
+    await openWithCodex();
+    const reason = reasonOf('Codex');
+    expect(reason).toHaveTextContent('La CLI de Codex n\'est pas installée ou ne peut pas être lancée.');
+    expect(reason.textContent).not.toContain('os error');
+    expect(reason).toHaveAttribute('title', OS_ERROR);
+  });
+
+  it('offers none of its modes, the one judged without a model included', async () => {
+    await openWithCodex();
+    const rows = within(screen.getByRole('group', { name: 'Codex' })).getAllByRole('menuitem');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toBeDisabled();
+  });
+});

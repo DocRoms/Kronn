@@ -150,3 +150,47 @@ fn the_schema_states_what_happens_past_the_pagination_cap_and_for_graphql() {
         .iter()
         .any(|f| f.as_str().unwrap().starts_with("api_pagination")));
 }
+
+#[test]
+fn kt2425_decision_briefs_reach_the_architect_and_the_delivering_prompt() {
+    use crate::core::skill_guide::{guide, WORKFLOW_GUIDE};
+    let opening = guide(WORKFLOW_GUIDE, None).unwrap();
+    let role = opening["introduction"].as_str().unwrap();
+    for cue in [
+        "short answer",
+        "summary Artifact",
+        "handoff",
+        "only with permission",
+    ] {
+        assert!(role.contains(cue), "missing in first response: {cue}");
+    }
+    let section = guide(WORKFLOW_GUIDE, Some("Human deliverables")).unwrap();
+    let handoff = section["content"].as_str().unwrap();
+    assert!(AUTHORING_DOCTRINE.contains(handoff));
+    for rule in [
+        "short answer",
+        "page_list",
+        "page_get",
+        "project and purpose",
+        "read-only",
+        "no publication",
+        "page_create",
+        "datasets: []",
+        "page_update_html",
+        "PublishPageData",
+        "no cron",
+        "no extra Agent",
+        "/pages/<id>",
+        "prompt_template",
+        "Quick Prompt",
+        "sources",
+        "assumptions",
+    ] {
+        assert!(
+            handoff.contains(rule),
+            "missing in delivery contract: {rule}"
+        );
+    }
+    let hint = "For a complex brief, offer one summary Artifact. Check project and purpose with page_get. Write only with permission.";
+    assert!(BRIDGE_SOURCE.contains(hint));
+}

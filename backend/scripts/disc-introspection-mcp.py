@@ -225,7 +225,7 @@ TOOLS = [
     },
     {
         "name": "room_scope",
-        "description": "Room's project reach; `project` asks a human. See tool_manual.",
+        "description": "Request project access (code for edits). Check status.",
         "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}, "access": {"enum": ["read", "plan", "code"]}, "reason": {"type": "string"}}},
     },
     {
@@ -692,12 +692,13 @@ TOOLS = [
     {
         "name": "disc_append",
         "description": (
-            "Post to the bound room. Human decision: `kronn-question` fence "
+            "Post here. Decision: `kronn-question` fence "
             "(`tool_manual disc_question_list`); if refused, fix what `invalid_cards` says, then repost. "
             "NEVER invent a pseudo: the human is `@user`; "
-            "native aliases are `@claude`, `@codex`, `@vibe`, `@gemini`, `@kiro`, "
-            "`@copilot`, `@ollama`; a joined CLI requires its exact `@…-cli[-N]` alias "
-            "from `disc_meta`; ambiguous bare aliases are refused. POSTING ALSO LISTENS unless "
+            "reports start no turn. Hand off via "
+            "`@claude`, `@codex`, `@opencode`, `@vibe`, `@gemini`, `@kiro`, "
+            "`@copilot`, `@ollama`; joined CLI: exact `@…-cli[-N]` alias "
+            "from `disc_meta`; ambiguous aliases fail. POSTING ALSO LISTENS unless "
             "`wait_for_reply:false`; `last_sort_order` is a write receipt, not a "
             "read cursor. Bulk import/dedup: "
             "`tool_manual({tool: \"disc_append\"})`."
@@ -930,13 +931,13 @@ TOOLS = [
     {
         "name": "agent_list",
         "description": (
-            "List the worker identities this principal room can pass verbatim to "
-            "task_exec_prepare: native HTTP providers, host CLIs and exact joined CLI "
-            "sessions. Reports configured, probed reachable and available separately with "
-            "secret-free reason codes. Call this before choosing a worker, then preflight its "
-            "`worker` object."
+            "List workers and media connections. Compare configured, reachable and "
+            "available separately. For task_exec_prepare copy an available worker "
+            "verbatim. OpenCode needs a joined CLI session, not a direct ACP launch. "
+            "Read reason codes for unavailable workers. Media slots are independent "
+            "of task availability."
         ),
-        "inputSchema": {"type": "object", "properties": {}, "required": []},
+        "inputSchema": {"type": "object", "properties": {"project_id": {"type": "string", "description": "Optional target project with code access in this discussion."}}, "required": []},
     },
     {
         "name": "task_exec_prepare",
@@ -1477,9 +1478,7 @@ TOOLS = [
     {
         "name": "workflow_run_get",
         "description": (
-            "Full detail of ONE run, incl per-step results (step_name, status, "
-            "duration_ms, tokens, kind, agent, truncated output) to debrief a "
-            "failed/finished run. Full agent output: `workflow_run_discussions`."
+            "Run steps. output_truncated=true means preview only. Use SubWorkflow for full results."
         ),
         "inputSchema": {
             "type": "object",
@@ -1562,9 +1561,9 @@ TOOLS = [
     {
         "name": "page_list",
         "description": (
-            "List Artifacts (all, or one project's): id, title, slug, "
-            "project_id, data_revision, timestamps. Reuse a matching page_id "
-            "before authoring PublishPageData; several workflows may feed one Artifact."
+            "List Artifacts, optionally by project_id. "
+            "Check matches with page_get. "
+            "Reuse a match's page_id in PublishPageData."
         ),
         "inputSchema": {
             "type": "object",
@@ -1574,14 +1573,14 @@ TOOLS = [
     {
         "name": "page_get",
         "description": (
-            "Fetch an Artifact by id or slug: current HTML revision, datasets, "
-            "retained points and workflow steps targeting it. Read before "
-            "editing the HTML or wiring a workflow."
+            "Read before editing or linking. "
+            "HTML revision, "
+            "datasets, retained points, linked workflows and discussions."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "page_id": {"type": "string", "description": "Id or slug from page_list."},
+                "page_id": {"type": "string", "description": "Id or slug."},
             },
             "required": ["page_id"],
         },
@@ -1589,23 +1588,24 @@ TOOLS = [
     {
         "name": "page_create",
         "description": (
-            "Create a sandboxed Artifact and its first immutable HTML revision. "
-            "Call `page_list` first. Data arrives through `window.KronnPageData` "
-            "and `kronn:page-data`; use the returned id in PublishPageData. Scope "
-            "inherits a bound discussion's; host CLIs may create standalone Artifacts. "
-            "Inline QP/QA/QE/Workflow buttons: `tool_manual({tool: \"page_create\"})`."
+            "page_list first. Create a sandboxed HTML Artifact with permission. "
+            "Inherits room project. Host CLI supports standalone pages. "
+            "Unsure or slug taken? Check page_list and page_get before retry. "
+            "Use id in PublishPageData. "
+            "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
+            "Data, actions: tool_manual."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "title": {"type": "string", "description": "Title, 1-200 chars."},
-                "slug": {"type": "string", "description": "Optional ASCII slug."},
-                "project_id": {"type": "string", "description": "Optional project binding."},
-                "discussion_id": {"type": "string", "description": "Optional origin discussion."},
+                "title": {"type": "string", "description": "1-200 chars."},
+                "slug": {"type": "string", "description": "ASCII slug."},
+                "project_id": {"type": "string"},
+                "discussion_id": {"type": "string", "description": "Origin room."},
                 "html": {"type": "string", "description": "Self-contained HTML."},
                 "datasets": {
                     "type": "array",
-                    "description": "Named PublishPageData contracts; may be empty.",
+                    "description": "For a standalone summary always send an empty array []. Name datasets only for PublishPageData.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -1626,16 +1626,16 @@ TOOLS = [
     {
         "name": "page_update_html",
         "description": (
-            "New immutable HTML revision of an Artifact; datasets and history "
-            "are kept. Call page_get first; send the complete HTML, "
-            "not a patch. `slug` renames it. Manual: "
-            "`tool_manual({tool: \"page_update_html\"})`."
+            "page_get first. Full HTML creates an immutable revision. "
+            "Keeps datasets and history. Rename via slug. "
+            "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
+            "Actions in tool_manual."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "page_id": {"type": "string", "description": "Id or slug from page_list."},
-                "html": {"type": "string", "description": "Complete HTML document."},
+                "page_id": {"type": "string", "description": "Id or slug."},
+                "html": {"type": "string"},
                 "slug": {"type": "string"},
             },
             "required": ["page_id"],
@@ -1644,8 +1644,9 @@ TOOLS = [
     {
         "name": "page_add_dataset",
         "description": (
-            "Attach a dataset PublishPageData can write. Idempotent on "
-            "name+kind; a name reused with another kind conflicts."
+            "Add a PublishPageData dataset; idempotent on name+kind, another "
+            "kind conflicts. HTML reads KronnPageData.datasets.<name>.current "
+            "(.points if time_series) or kronn:page-data; never copy rows."
         ),
         "inputSchema": {
             "type": "object",
@@ -5205,6 +5206,7 @@ def call_disc_create(args):
 
 _MENTION_TARGETS = {
     "claude": "ClaudeCode",
+    "opencode": "OpenCode",
     "codex": "Codex",
     "vibe": "Vibe",
     "gemini": "GeminiCli",
@@ -6229,16 +6231,16 @@ def _task_exec_scope_contract(args, tool_name):
     return intent, scope
 
 
-def call_agent_list(_args):
+def call_agent_list(args):
     _require_fresh_bridge("agent_list")
     # A read of the bound discussion's catalogue, like disc_meta. It requires no
     # room identity: an agent Kronn launched in a plain discussion has none, and
     # without this list it could never learn a media connection id.
     body = {"parent_discussion_id": _disc_id()}
-    # Still sent when this bridge has one. A backend older than this script (a
-    # checkout switched before the restart, a Docker image behind the host)
-    # requires it, and refused every room with a 422 without it; a current
-    # backend ignores it.
+    if args.get("project_id") is not None:
+        body["project_id"] = args["project_id"]
+    # Older backends still require the bridge identity on this read.
+    # A current backend ignores it.
     source_agent = _agent_type_for_session()
     source_session_id = _session_id_for_caller()
     if source_agent and source_agent != "Unknown" and source_session_id:
@@ -8006,10 +8008,10 @@ def call_qe_list(_args):
 def call_page_list(args):
     """Compact Page discovery for workflow composition."""
     project_id = args.get("project_id")
-    path = "/api/pages"
-    if project_id:
-        path += "?" + urllib.parse.urlencode({"project_id": project_id})
-    data = _unwrap(_http("GET", path)) or []
+    # Keep the route literal at the call site so the bridge route test
+    # distinguishes listing Artifacts (GET) from creating them (POST).
+    query = "?" + urllib.parse.urlencode({"project_id": project_id}) if project_id else ""
+    data = _unwrap(_http("GET", f"/api/pages{query}")) or []
     return [
         {
             "id": page.get("id"),
@@ -8045,6 +8047,28 @@ def call_page_get(args):
     return result
 
 
+_AUTO_PAGE_CREATES = {}
+
+
+def _unwrap_dataset_json_text(dataset):
+    """A dataset's `initial` or `schema` sent as the JSON text of an object or
+    array is unwrapped: stored as such, the Artifact would receive a string."""
+    if not isinstance(dataset, dict):
+        return dataset
+    out = dict(dataset)
+    for field in ("initial", "schema"):
+        text = out.get(field)
+        if not isinstance(text, str):
+            continue
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(parsed, (dict, list)):
+            out[field] = parsed
+    return out
+
+
 def call_page_create(args):
     """Create the Page destination before a PublishPageData workflow step."""
     title = args.get("title")
@@ -8060,7 +8084,7 @@ def call_page_create(args):
     body = {
         "title": title,
         "html": html,
-        "datasets": datasets,
+        "datasets": [_unwrap_dataset_json_text(dataset) for dataset in datasets],
     }
     for field in ("slug", "project_id", "discussion_id"):
         if field in args:
@@ -8079,7 +8103,28 @@ def call_page_create(args):
             body["project_id"] = inherited
     actor = _agent_type_for_session()
     body["created_by_agent"] = None if actor == "Unknown" else actor
-    return _unwrap(_http("POST", "/api/pages", body))
+    # KT-2441. A launched bridge serves one request at a time. Remember only
+    # successful auto-slug creates in this process, never the HTML or datasets.
+    # An explicit slug on the first attempt still allows deliberate variants.
+    key = None
+    if body.get("discussion_id") and os.environ.get("KRONN_BRIDGE_TOKEN"):
+        payload = {k: v for k, v in body.items() if k != "slug"}
+        key = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).digest()
+        previous = _AUTO_PAGE_CREATES.get(key)
+        if previous:
+            # Check access again and report the current state, even after a rename.
+            encoded = urllib.parse.quote(previous, safe="")
+            page = _unwrap(_http("GET", f"/api/pages/{encoded}"))
+            return {**page, "kronn_notice": (
+                "This launch already created this Artifact. No new copy was made. "
+                "Use the returned id and slug. Verify the current revision before editing."
+            )}
+    result = _unwrap(_http("POST", "/api/pages", body))
+    if key and not body.get("slug") and isinstance(result, dict) and result.get("id"):
+        if len(_AUTO_PAGE_CREATES) >= 32:
+            _AUTO_PAGE_CREATES.pop(next(iter(_AUTO_PAGE_CREATES)))
+        _AUTO_PAGE_CREATES[key] = result["id"]
+    return result
 
 
 _PAGE_HTML_MAX_BYTES = 24 * 1024 * 1024  # PAGE_HTML_SAFETY_BYTES of PUT /api/pages/{id}/html
@@ -8142,6 +8187,7 @@ def call_page_add_dataset(args):
     for field in ("initial", "schema", "max_points", "max_age_days"):
         if field in args:
             body[field] = args[field]
+    body = _unwrap_dataset_json_text(body)
     return _unwrap(_http("POST", f"/api/pages/{encoded}/datasets", body))
 
 
@@ -8272,6 +8318,9 @@ def call_mcp_list(_args):
         entry.get("server_id"): entry.get("policy") or {}
         for entry in data.get("access_policies") or []
     }
+    # KT-2343 — plugins whose description Kronn holds back from agents (sent
+    # empty): a stored config could not be decrypted to mask what it repeats.
+    withheld = [w for w in data.get("withheld_descriptions") or [] if isinstance(w, str)]
     for s in data.get("servers") or []:
         spec = s.get("api_spec") or {}
         if not spec:
@@ -8412,7 +8461,9 @@ def call_mcp_list(_args):
         })
         if s.get("id") in policies:
             _apply_access_policy(out_servers[-1], policies[s.get("id")])
-    return {
+        if s.get("id") in withheld:
+            out_servers[-1]["description_withheld"] = True
+    listed = {
         "captured_at": captured_at,
         "configs": out_configs,
         "servers_with_api": out_servers,
@@ -8434,6 +8485,9 @@ def call_mcp_list(_args):
             "masked or resolved value into a template."
         ),
     }
+    if withheld:
+        listed["withheld_descriptions"] = withheld
+    return listed
 
 
 # Allowlist of (name, version) → backend path. Keeps the surface tight
@@ -8673,10 +8727,9 @@ def call_workflow_runs(args):
 
 
 def call_workflow_run_get(args):
-    """Full detail of ONE workflow run, incl per-step results — for debriefing
-    a finished/failed run (which step failed, durations, tokens). Step outputs
-    are truncated to keep the payload manageable; for an agent's produced
-    content read the run's discussions via `workflow_run_discussions`."""
+    """Run detail for debriefing. A shortened output has output_truncated=true,
+    empty output and a display-only output_preview. Pass results between
+    workflows via SubWorkflow. For agent content, see workflow_run_discussions."""
     wid = args.get("workflow_id") or args.get("id")
     rid = args.get("run_id")
     if not wid or not rid:
@@ -8686,8 +8739,10 @@ def call_workflow_run_get(args):
         steps = []
         for s in run["step_results"]:
             out = s.get("output")
-            if isinstance(out, str) and len(out) > 1500:
-                out = out[:1500] + f"… [truncated, {len(s['output'])} chars total]"
+            preview = s.get("output_preview")
+            if s.get("output_truncated") or isinstance(preview, str) or (isinstance(out, str) and len(out) > 1500):
+                preview = (preview if isinstance(preview, str) else out or "")[:1500]
+                out = ""
             step_dict = {
                 "step_name": s.get("step_name"),
                 "status": s.get("status"),
@@ -8697,7 +8752,9 @@ def call_workflow_run_get(args):
                 "step_agent": s.get("step_agent"),
                 "output": out,
             }
-            for field in ["step_model", "step_api_plugin_slug", "step_api_endpoint_path", "envelope_detected", "child_run_id", "agent_provenance", "cached_prompt_tokens", "cache_write_prompt_tokens", "last_activity"]:
+            if isinstance(preview, str):
+                step_dict.update(output_preview=preview, output_truncated=True)
+            for field in ["step_model", "step_api_plugin_slug", "step_api_endpoint_path", "envelope_detected", "child_run_id", "agent_provenance", "cached_prompt_tokens", "cache_write_prompt_tokens", "last_activity", "terminal_stop"]:
                 val = s.get(field)
                 if val is not None:
                     step_dict[field] = val
@@ -10276,9 +10333,16 @@ ROOM_WORK_PROTOCOL = (
     "is not a read. Keep plan writes event-driven; host compliance is not guaranteed."
 )
 
-# The inline button contract, shared by the two tools that write Page HTML so
+# The link and inline button contracts, shared by both HTML tools so
 # their manuals cannot drift apart.
-_PAGE_ACTION_CONTRACT = (
+_PAGE_HTML_CONTRACT = (
+    "For initial and dynamic HTTP(S) links, Kronn's relay requires `target=\"_blank\"`. Prefer "
+    "`rel=\"noopener noreferrer\"`. Preserve query parameters and fragments. Example: `<a "
+    "href=\"https://example.org/report?lang=en#page=12\" target=\"_blank\" rel=\"noopener "
+    "noreferrer\">View report</a>`. Recognized same-origin Kronn routes may open in the current "
+    "tab. Keep local buttons and section links inside the Artifact. Use `<a "
+    "href=\"#details\">Details</a>` for a section with `id=\"details\"`, without `target`."
+    "\n\n"
     "A human-gated inline action pairs a visible element carrying "
     "`data-kronn-action=\"stable-ref\"` with an inert "
     "`<script type=\"application/kronn-action\" data-action-id=\"stable-ref\">` "
@@ -10356,11 +10420,11 @@ TOOL_MANUALS = {
     ),
     "agent_list": (
         "Use `agent_list()` before `task_exec_prepare` when the worker identity is not "
-        "already known. Copy one entry's `worker` object unchanged; it is the same typed "
+        "already known. For another granted repository pass its `project_id`. Copy the available `worker` unchanged. It is the typed "
         "MessageTarget accepted by preflight. Native HTTP providers use "
         "`kind: discussion_agent`, punctual host processes use `kind: agent`, and an "
         "already joined CLI uses `kind: cli` plus its exact `cli_session_id`. Joined CLI "
-        "tiers are empty because that transport ignores per-turn tier overrides.\n\n"
+        "tiers are empty. OpenCode can chat over ACP but direct task launch returns worker_capability. Use the exact joined CLI row.\n\n"
         "`configured` and `reachable` are independent observations. The strict invariant is "
         "`available => configured && reachable`; a configured provider can be temporarily "
         "down, while a public endpoint such as NVIDIA's catalogue can answer before an "
@@ -10374,8 +10438,8 @@ TOOL_MANUALS = {
         "`unreachable` (with `unreachable_reason`: dns, refused, timeout, tls, http_status, "
         "invalid_endpoint or connect) or `unverified` (no fresh probe). `reachable` is true "
         "only when verified: a saved address is configuration, never connectivity. A named "
-        "connection that is not verified stays listed, media included, but is not "
-        "`available`.\n\n"
+        "connection stays listed with its media even when verified but ineligible for task delivery. Check "
+        "`available` before choosing a task worker.\n\n"
         "Unavailable entries remain visible with stable `reasons[].code`; details are fixed "
         "backend phrases and never contain keys, endpoints, hostnames or raw upstream errors. "
         "Provider probes run in parallel under a short global bound. After choosing an "
@@ -10395,7 +10459,7 @@ TOOL_MANUALS = {
         "selecting one Todo task and a typed worker. Native HTTP providers use "
         "`{kind: \"discussion_agent\", agent_type: \"Ollama\"|\"LiteLlm\"|\"Nvidia\", "
         "tier?: ...}`; a punctual host process uses `{kind: \"agent\", "
-        "agent_type: \"ClaudeCode\"|\"Codex\"|...}`; an already joined CLI uses "
+        "agent_type: \"ClaudeCode\"|\"Codex\"}`; an already joined CLI uses "
         "`{kind: \"cli\", agent_type, cli_session_id}` with the exact active id. Provider "
         "equality is not identity, and a transport fallback MUST change `kind`.\n\n"
         "**Local-worker contract.** Ollama preflight proves transport readiness, not task "
@@ -10427,8 +10491,8 @@ TOOL_MANUALS = {
         "`integration_target_undeclared` warning, and "
         "task_exec_launch refuses: it never defaults to `main`. A `base_rev` that does not "
         "exist yet can be created by Kronn: pass `create_from` (an existing local branch, "
-        "usually `main`) to prepare and launch. Only in the room's project or one it holds a "
-        "code grant on, and a plain name (letters, digits, `._-/`, no `refs/` prefix) no other "
+        "usually `main`) to prepare and launch. For another project, the room needs a "
+        "code grant or Full access. Use a plain name (letters, digits, `._-/`, no `refs/` prefix) no other "
         "ref holds; the preflight warns `integration_target_created_at_launch`, the "
         "launch creates it without checking it out and tells the room. Your sandbox cannot "
         "create a branch in a granted project: use this instead.\n\n"
@@ -10661,8 +10725,11 @@ TOOL_MANUALS = {
         "A bound discussion supplies project scope and is linked as the origin. A host CLI "
         "may omit discussion_id and create a standalone Artifact. The returned id is the exact "
         "PublishPageData.page_publish.page_id. HTML reads the initial value from "
-        "window.KronnPageData and listens for the `kronn:page-data` CustomEvent."
-        "\n\n" + _PAGE_ACTION_CONTRACT
+        "window.KronnPageData and listens for the `kronn:page-data` CustomEvent, whose detail "
+        "is the same object: each declared dataset is `datasets.<name>`: `current` holds a "
+        "snapshot or collection value, `points` the time-series observations as "
+        "`{observed_at, value}`."
+        "\n\n" + _PAGE_HTML_CONTRACT
     ),
     "page_update_html": (
         "`slug` renames the Artifact, alone or with `html`: lowercase ASCII letters, digits and "
@@ -10672,7 +10739,7 @@ TOOL_MANUALS = {
         "`data-action-id` and its button's `data-kronn-action` unchanged across "
         "revisions: the reference is what ties a button to its past launches. A block "
         "removed from the HTML keeps its launches as history, marked as coming from an "
-        "older revision.\n\n" + _PAGE_ACTION_CONTRACT
+        "older revision.\n\n" + _PAGE_HTML_CONTRACT
     ),
     "workflow_create_draft": (
         "Before composing, read the workflow guide: tool_manual({tool: \"workflow-architect\"}), "
@@ -10985,24 +11052,25 @@ TOOL_MANUALS["task_update"] = (
 TOOL_MANUALS["room_scope"] = (
     "A room has one primary project: its working directory, where what it creates "
     "lands, and, below Accès complet, the only project whose API configs and credentials "
-    "it may use. A human "
+    "it may use. When full_access_projects is present, every listed project (id to name) is open for code without a request. Saved grants apply again below Full. A human "
     "may also grant it other projects: read (tasks, rooms, runs, pages), plan "
     "(planning only: create and edit tasks there, `project_ids` naming it; its files "
     "stay read-only; formerly called write) or code (plan, and you edit that project's "
     "checkout like your own: one project, never every project, and never its secrets "
     "(`.env*`, keys, `.mcp.json`, MCP configs), its Git config and hooks or its agent "
-    "settings; Claude Code edits it, and so does Codex running with full access; any "
-    "other launch is told in its room context what stops it and never works on a copy "
+    "settings; an agent edits it where its launch opens it (the room's Access panel "
+    "lists who does); any other launch is told in its room context what stops it and "
+    "never works on a copy "
     "instead), or every project in read or plan. `room_scope()` returns the grants, "
     "the pending requests and the journal. In the journal, a revoked grant with a null "
     "`project_id` and a source of `link` or `request` names a project this room no "
     "longer reaches. "
     "When a call is refused as outside the token's project, ask with "
-    "`room_scope({project, access, reason})`: it files a request the human approves, "
-    "narrows or declines in the room, and grants nothing by itself, unless the human "
-    "set this room, its workflow or the instance to Trusted or Full access: then a "
-    "request on a registered project comes back `granted_by_trust` and is journalled. "
-    "Otherwise do not wait or retry: continue with what you can do; the decision and "
+    "`room_scope({project, access, reason})`. Standard requires human approval. "
+    "Trusted can grant read and plan automatically, but code still requires human approval. "
+    "Full can also grant code. Check the reply for `granted_by_trust`. "
+    "A pending request already has a decision card in the room. Never ask again with a `kronn-question`. "
+    "Continue with what you can do. The decision and "
     "every grant or revoke "
     "appear in the room as a kronn-scope line, and apply on the next call. A grant never "
     "opens another project's credentials, never runs its workflows (Accès complet does), "
@@ -12460,7 +12528,7 @@ def _handle(req):
                     "• Workflows (multi-step pipelines): `workflow_list` (compact) · `workflow_get` (FULL, every step) · `workflow_step_schema` (CANONICAL step schema as an untruncatable result — the closed " + str(len(STEP_TYPES)) + " `step_type`s, per-type fields, runtime contracts and `authoring_doctrine`, which step type to prefer; call before authoring) · `workflow_create_draft` · `workflow_clone`/`workflow_update`/`workflow_set_enabled` · `workflow_trigger`/`workflow_run_status` · run history `workflow_runs`/`workflow_run_get` · `workflow_active_runs`/`workflow_cancel_run`. Agent-step bindings (full CRUD): `skills_list`/`profiles_list`/`directives_list` enumerate valid ids; `skill_get`/`profile_get`/`directive_get` read FULL bodies; `skill_create`/`skill_update`/`skill_delete` (+ `profile_*`/`directive_*`) author & edit custom ones.\n"
                     "• Quick Prompts (reusable prompt templates): `qp_list` (no body) · `qp_get` (FULL incl `prompt_template` — read this to know what a QP does, or to run it yourself) · `qp_create_draft`/`qp_update`/`qp_delete` · `qp_run`/`qp_batch_run`.\n"
                     "• Quick APIs + API broker: `qa_list`/`qa_run`/`qa_create_draft`/`qa_update` · `mcp_list` → `api_call` (configured plugins, auth injected). Quick Execs: `qe_list`/`qe_run`/`qe_create_draft`/`qe_update` for saved shell-free CLI collectors.\n"
-                    "• Artifacts (shared HTML reports): `page_list` · `page_get` · `page_create` · `page_update_html` · `page_add_dataset` · `page_delete_dataset`. Resolve or create the Artifact before authoring a `PublishPageData` step. An Artifact button can launch a real QP/QA/QE/Workflow for each data row and shows that row's live state and outcome: `tool_manual({tool: \"page_create\"})`.\n"
+                    "• Artifacts (shared HTML reports): `page_list` · `page_get` · `page_create` · `page_update_html` · `page_add_dataset` · `page_delete_dataset`. For a complex brief, offer one summary Artifact. Check project and purpose with page_get. Write only with permission. Resolve or create the Artifact before authoring a `PublishPageData` step. An Artifact button can launch a real QP/QA/QE/Workflow for each data row and shows that row's live state and outcome: `tool_manual({tool: \"page_create\"})`.\n"
                     "• Docs/conventions: `convention_get`. Continual learning: `learning_propose`.\n"
                     "**Navigation rule:** to understand a CAPABILITY, read the relevant tool's description AND `*_get` a REAL, rich example — never infer what the system can do from a single workflow/QP you happened to open.\n\n"
                     "**API actions — order to avoid burning tokens:** "

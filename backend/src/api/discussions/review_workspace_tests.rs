@@ -64,7 +64,10 @@ async fn state_with_project(repo: &std::path::Path) -> AppState {
     .await
     .unwrap();
     let config = Arc::new(RwLock::new(crate::core::config::default_config()));
-    AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS)
+    let state = AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS);
+    // A discussion on an agent that cannot start is refused (KT-2323).
+    state.declare_installed(&[AgentType::ClaudeCode]);
+    state
 }
 
 fn request(
@@ -288,6 +291,7 @@ fn exists(path: &str) -> bool {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn archiving_a_review_removes_its_clean_worktree_and_clears_the_pointer() {
     let (repo, first, second) = owner_checkout();
     let state = state_with_project(repo.path()).await;
@@ -313,6 +317,7 @@ async fn archiving_a_review_removes_its_clean_worktree_and_clears_the_pointer() 
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn archiving_a_review_keeps_a_worktree_that_holds_work() {
     let (repo, first, _) = owner_checkout();
     let state = state_with_project(repo.path()).await;
@@ -343,6 +348,7 @@ async fn archiving_a_review_keeps_a_worktree_that_holds_work() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn copied_agent_configs_do_not_make_a_review_worktree_dirty() {
     let (repo, first, _) = owner_checkout();
     std::fs::write(repo.path().join(".mcp.json"), "{}").unwrap();
@@ -359,6 +365,7 @@ async fn copied_agent_configs_do_not_make_a_review_worktree_dirty() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn the_sweep_reclaims_archived_reviews_only() {
     let (repo, first, _) = owner_checkout();
     let state = state_with_project(repo.path()).await;
@@ -419,6 +426,7 @@ async fn archiving_a_non_review_discussion_leaves_its_worktree_alone() {
 }
 
 #[test]
+#[serial_test::parallel]
 fn only_a_review_worktree_can_be_released() {
     let (repo, first, _) = owner_checkout();
     let review = crate::core::worktree::create_review_worktree(

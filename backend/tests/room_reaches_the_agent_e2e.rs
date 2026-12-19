@@ -47,6 +47,8 @@ fn test_app() -> (Router, Arc<kronn::db::Database>) {
         db.clone(),
         DEFAULT_MAX_CONCURRENT_AGENTS,
     );
+    // A discussion on an agent that cannot start is refused (KT-2323).
+    state.declare_installed(&[kronn::models::AgentType::ClaudeCode]);
     (build_router_with_auth(state, false), db)
 }
 

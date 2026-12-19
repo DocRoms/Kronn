@@ -1,8 +1,9 @@
-// DiscussionSidebar — re-pair a `needs_repair` contact (KT-1650).
+// DiscussionSidebar — re-pair a contact (KT-1650, KT-2370).
 //
-// A contact that predates pairing secrets gets a "Re-pair" action: it asks the
-// backend for a pairing code issued for THAT contact and shows it. Paired
-// contacts do not get the action.
+// A contact gets a "Re-pair" action: it asks the backend for a pairing code
+// issued for THAT contact and shows it. A paired contact gets it too (KT-2370):
+// the other side may have lost the pairing while this one still lists it. A
+// refused contact does not.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -33,7 +34,11 @@ const baseProps = {
   activeId: null,
   sendingMap: {},
   lastSeenMsgCount: {},
-  contacts: [contact('c-old', 'Old', 'needs_repair'), contact('c-ok', 'Ok', 'accepted')],
+  contacts: [
+    contact('c-old', 'Old', 'needs_repair'),
+    contact('c-ok', 'Ok', 'accepted'),
+    contact('c-no', 'No', 'refused'),
+  ],
   contactsOnline: {},
   wsConnected: true,
   isMobile: false,
@@ -62,7 +67,7 @@ describe('DiscussionSidebar — re-pair a contact', () => {
       <DiscussionSidebar {...baseProps} onContactRepair={onContactRepair} />,
     );
 
-    expect(queryByTestId('contact-repair-c-ok')).toBeNull();
+    expect(queryByTestId('contact-repair-c-no')).toBeNull();
     expect(queryByTestId('contact-repair-code-c-old')).toBeNull();
     await act(async () => {
       fireEvent.click(getByTestId('contact-repair-c-old'));
@@ -70,6 +75,21 @@ describe('DiscussionSidebar — re-pair a contact', () => {
 
     expect(onContactRepair).toHaveBeenCalledWith('c-old');
     expect(getByTestId('contact-repair-code-c-old')).toHaveTextContent(code);
+  });
+
+  it('re-pairs a paired contact in place when the other side lost the pairing', async () => {
+    const code = `kronn:me@127.0.0.1:3140#${'cd'.repeat(32)}`;
+    const onContactRepair = vi.fn().mockResolvedValue(code);
+    const { getByTestId } = render(
+      <DiscussionSidebar {...baseProps} onContactRepair={onContactRepair} />,
+    );
+
+    await act(async () => {
+      fireEvent.click(getByTestId('contact-repair-c-ok'));
+    });
+
+    expect(onContactRepair).toHaveBeenCalledWith('c-ok');
+    expect(getByTestId('contact-repair-code-c-ok')).toHaveTextContent(code);
   });
 
   it('reports a refusal and shows no code', async () => {

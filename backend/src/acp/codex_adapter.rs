@@ -62,6 +62,7 @@ pub struct CodexAcpAdapter {
     /// (KT-542 review: this was previously dropped on the adapter path).
     discussion_id: Option<String>,
     launch: AdapterLaunchOptions,
+    store: Option<crate::agents::runner::AcpSessionStore>,
 }
 
 impl CodexAcpAdapter {
@@ -90,7 +91,16 @@ impl CodexAcpAdapter {
             process: AdapterProcess::default(),
             discussion_id,
             launch: AdapterLaunchOptions::default(),
+            store: None,
         }
+    }
+
+    pub(crate) fn with_discussion_store(
+        mut self,
+        store: Option<crate::agents::runner::AcpSessionStore>,
+    ) -> Self {
+        self.store = store;
+        self
     }
 
     pub(crate) fn with_launch_options(mut self, launch: AdapterLaunchOptions) -> Self {
@@ -122,24 +132,159 @@ impl CodexAcpAdapter {
     pub fn permission_audit_log(&self) -> Vec<AcpAuditEntry> {
         self.broker.audit_log()
     }
+
+    /// The arguments a turn opens with: its command, the owner's configuration
+    /// switch, the thread it resumes.
+    fn turn_args(&self, known_thread: Option<&String>) -> Vec<String> {
+        let mut args: Vec<String> = self
+            .launch
+            .worker_args
+            .clone()
+            .unwrap_or_else(|| vec!["exec".into()]);
+        if self.launch.ignore_user_config {
+            crate::core::agent_user_config::apply_to_args(
+                &crate::models::AgentType::Codex,
+                &mut args,
+            );
+        }
+        if let Some(thread) = known_thread {
+            args.push("resume".into());
+            args.push(thread.clone());
+        }
+        args
+    }
+
+    /// The sandbox mode a turn passes. `codex exec resume` rejects `--sandbox`
+    /// and does not keep the first turn's mode, so a resumed turn passes it as a
+    /// config override. Worker and read-only-repo launches carry their own.
+    fn sandbox_args(&self, resumed: bool) -> Vec<String> {
+        if self.launch.worker_context.is_some() || self.launch.worker_args.is_some() {
+            return Vec::new();
+        }
+        match self.broker.session_policy().codex_sandbox {
+            Some(sandbox) if resumed => vec!["-c".into(), format!("sandbox_mode=\"{sandbox}\"")],
+            Some(sandbox) => vec![format!("--sandbox={sandbox}")],
+            None => Vec::new(),
+        }
+    }
+
+    fn spawn_launch<'a>(
+        &'a self,
+        args: &'a [String],
+        registered: &'a Result<crate::core::vault_guard::OutsideRoom, String>,
+    ) -> crate::agents::runner::ConfinedLaunch<'a> {
+        crate::agents::runner::ConfinedLaunch {
+            binary: &self.program,
+            npx_package: None,
+            args,
+            npx: false,
+            env_key: "OPENAI_API_KEY",
+            full_access: self.broker.full_access(),
+            task_worker: self.launch.worker_context.is_some(),
+            run_artifacts: &self.launch.run_artifacts,
+            codex_room: self.launch.codex_room.as_ref(),
+            codex_registered: registered,
+        }
+    }
+
+    fn registered(&self) -> Result<crate::core::vault_guard::OutsideRoom, String> {
+        match &self.launch.codex_registered_unread {
+            Some(why) => Err(why.clone()),
+            None => Ok(self.launch.codex_registered_hidden.clone()),
+        }
+    }
+
+    /// The sandbox refusal this adapter's next turn in `cwd` would meet at its
+    /// spawn: checked before the session starts, so it is settled as a refusal.
+    pub(crate) async fn launch_refusal(&self, cwd: &std::path::Path) -> Option<String> {
+        let known = self.thread_id.lock().await.clone();
+        let mut args = self.turn_args(known.as_ref());
+        args.extend(self.sandbox_args(known.is_some()));
+        args.push("-".into());
+        let registered = self.registered();
+        crate::agents::runner::spawn_refusal(self.spawn_launch(&args, &registered), cwd)
+    }
 }
 
-/// Build a `-c mcp_servers={...}` override that REPLACES Codex's global
-/// `[mcp_servers]` table (`~/.codex/config.toml`, which merges EVERY synced
-/// project — `core::mcp_scanner::CodexSync` has no per-project support) with
-/// only THIS project's own command-only, non-secret-leaking servers plus the
-/// kronn-internal bridge. Without this, a Codex adapter session for project A
-/// would see every OTHER project's MCP servers (and their real credentials in
-/// `env`) merged into the same global file (KT-542 review). The candidate
-/// list is re-verified by the broker's own `authorize_mcp_servers` (defense
-/// in depth: never trust the freshly-read list is already correct). Returns
-/// `None` only when the kronn-internal bridge script itself can't be located
-/// on this host — mirrors `codex_task_worker_mcp_override`'s fail-closed
-/// shape rather than silently omitting the bridge.
+/// Captured from the approved project launch, never from model text or
+/// a tool's output. No command, arguments or secrets go into a question.
+#[derive(Default)]
+struct TurnPermissions {
+    known: crate::db::discussion_mcp::Permissions,
+    launches: std::collections::BTreeMap<String, String>,
+}
+
+impl TurnPermissions {
+    fn overrides(&mut self, cwd: &Path, server: &AcpMcpServer) -> Option<String> {
+        use base64::Engine as _;
+        use sha2::{Digest, Sha256};
+        let identity =
+            serde_json::to_vec(&(cwd, &server.id, &server.command, &server.args)).ok()?;
+        let fingerprint =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(identity));
+        let tools = self
+            .known
+            .approved
+            .iter()
+            .filter(|t| {
+                t.server == server.id && t.fingerprint == fingerprint && valid_tool(&t.tool)
+            })
+            .map(|t| format!(r#""{}"={{approval_mode="approve"}}"#, t.tool))
+            .collect::<std::collections::BTreeSet<_>>();
+        self.launches.insert(server.id.clone(), fingerprint);
+        if tools.is_empty() {
+            return None;
+        }
+        Some(format!(
+            ",tools={{{}}}",
+            tools.into_iter().collect::<Vec<_>>().join(",")
+        ))
+    }
+
+    fn denied(&self, server: String, tool: String) -> Option<crate::db::discussion_mcp::Tool> {
+        let fingerprint = self.launches.get(&server)?.clone();
+        let request = crate::db::discussion_mcp::Tool {
+            server,
+            tool,
+            fingerprint,
+        };
+        (!self.known.approved.contains(&request) && !self.known.pending.contains(&request))
+            .then_some(request)
+    }
+}
+
+fn valid_tool(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+}
+
+fn approval_denied(event: &Value) -> Option<(String, String)> {
+    let item = &event["item"];
+    if event["type"] != "item.completed"
+        || item["type"] != "mcp_tool_call"
+        || item["status"] != "failed"
+        || item.pointer("/error/message")?.as_str()?
+            != "MCP tool call cancelled: interactive approval is unavailable in exec mode"
+    {
+        return None;
+    }
+    let server = item["server"].as_str()?;
+    let tool = item["tool"].as_str()?;
+    (valid_tool(server) && valid_tool(tool)).then(|| (server.to_owned(), tool.to_owned()))
+}
+
+/// Codex merges this table into its host config. Only grant tools for
+/// project launches verified by the broker. For a matching host sync, use
+/// Codex's key and leave all launch settings (including secrets) on the host.
+/// A missing bridge fails the launch closed.
 fn codex_project_mcp_override(
     cwd: &Path,
     broker: &AcpPermissionBroker,
     step_tools: Option<&crate::models::StepTools>,
+    permissions: &mut TurnPermissions,
 ) -> Option<String> {
     // KT-908 — a step that declared its tools gets only Kronn's bridge,
     // narrowed to them, or no server at all.
@@ -166,9 +311,14 @@ fn codex_project_mcp_override(
             "mcp_servers={{\"kronn-internal\"={{command={command_json},args={args_json},env_vars={env_vars_json},startup_timeout_sec=30,enabled_tools={enabled_json},default_tools_approval_mode=\"approve\"}}}}"
         ));
     }
+    let mut synced = std::collections::HashMap::new();
     let mut project_servers: Vec<AcpMcpServer> =
         crate::core::mcp_scanner::read_mcp_json(&cwd.to_string_lossy())
             .map(|file| {
+                synced = crate::core::mcp_scanner::synced_codex_project_keys(
+                    &cwd.to_string_lossy(),
+                    &file,
+                );
                 file.mcp_servers
                     .into_iter()
                     .filter_map(|(id, entry)| {
@@ -181,7 +331,12 @@ fn codex_project_mcp_override(
                         }
                         let command = entry.command.clone()?;
                         (!command.trim().is_empty()
-                            && !crate::core::mcp_scanner::mcp_entry_leaks_secret(&entry))
+                            && (synced.contains_key(&id)
+                                || !crate::core::mcp_scanner::mcp_entry_leaks_secret(&entry))
+                            && !entry
+                                .args
+                                .as_deref()
+                                .is_some_and(crate::core::mcp_scanner::mcp_args_carry_secret))
                         .then_some(AcpMcpServer {
                             id,
                             command,
@@ -195,8 +350,19 @@ fn codex_project_mcp_override(
     project_servers.sort_by(|left, right| left.id.cmp(&right.id));
     let project_servers = broker.authorize_mcp_servers(project_servers);
 
+    // Codex exec cannot ask for MCP approval, even with an unrestricted
+    // filesystem sandbox. Use the broker's effective grant, never the sandbox
+    // flag (Docker also needs that flag for restricted sessions). Only servers
+    // authorized above get this per-turn default, including on resume.
     let mut entries = String::new();
-    for server in &project_servers {
+    for mut server in project_servers {
+        let host_key = synced.get(&server.id);
+        if let Some(key) = host_key {
+            if broker.audit_excludes(key) {
+                continue;
+            }
+            server.id.clone_from(key);
+        }
         // Codex's own MCP entry key charset (`^[a-zA-Z0-9_-]+$`); a project
         // server whose id doesn't match is skipped rather than producing
         // invalid TOML the whole override would then fail to parse.
@@ -217,9 +383,23 @@ fn codex_project_mcp_override(
         let Ok(args_json) = serde_json::to_string(&server.args) else {
             continue;
         };
-        entries.push_str(&format!(
-            "{id_json}={{command={command_json},args={args_json}}},"
-        ));
+        let approved;
+        let approval = if broker.full_access() {
+            r#",default_tools_approval_mode="approve""#
+        } else {
+            approved = permissions.overrides(cwd, &server);
+            approved.as_deref().unwrap_or_default()
+        };
+        if host_key.is_some() {
+            entries.push_str(&format!(
+                "{id_json}={{{}}},",
+                approval.trim_start_matches(',')
+            ));
+        } else {
+            entries.push_str(&format!(
+                "{id_json}={{command={command_json},args={args_json}{approval}}},"
+            ));
+        }
     }
 
     if broker.audit_excludes("kronn-internal") {
@@ -237,7 +417,6 @@ fn codex_project_mcp_override(
     let env_vars_json =
         serde_json::to_string(crate::agents::runner::KRONN_INTERNAL_CODEX_ENV_VARS).ok()?;
     // `codex exec` cannot ask: a Kronn tool left on `prompt` is refused (KT-953).
-    // Project servers keep Codex's default.
     entries.push_str(&format!(
         "\"kronn-internal\"={{command={command_json},args={args_json},env_vars={env_vars_json},startup_timeout_sec=30,default_tools_approval_mode=\"approve\"}}"
     ));
@@ -256,6 +435,7 @@ enum CodexLineEvent {
         id: Option<String>,
         name: String,
         trace: Option<crate::agents::tool_trace::ToolTraceUpdate>,
+        denied: Option<Box<(String, String)>>,
         ended: bool,
         /// The item's start or end, by category for the live views.
         activity: crate::agents::activity::ToolActivityUpdate,
@@ -328,6 +508,7 @@ fn parse_codex_line(line: &str) -> CodexLineEvent {
                         .and_then(|trace| trace.name.clone())
                         .unwrap_or_else(|| kind.to_owned()),
                     trace,
+                    denied: approval_denied(&json).map(Box::new),
                     ended: json["type"] == "item.completed",
                     activity,
                 }
@@ -461,37 +642,40 @@ impl AcpTransport for CodexAcpAdapter {
         })?;
         let known_thread = self.thread_id.lock().await.clone();
 
-        let mut args: Vec<String> = self
-            .launch
-            .worker_args
-            .clone()
-            .unwrap_or_else(|| vec!["exec".into()]);
-        if self.launch.ignore_user_config {
-            crate::core::agent_user_config::apply_to_args(
-                &crate::models::AgentType::Codex,
-                &mut args,
-            );
-        }
-        if let Some(thread) = &known_thread {
-            args.push("resume".into());
-            args.push(thread.clone());
-        }
+        let mut args = self.turn_args(known_thread.as_ref());
         args.push("--json".into());
         // Read-only workflow launches also reuse the direct argv, including
         // this flag, but still need the project MCP override below.
         if self.launch.worker_args.is_none() {
             args.push("--skip-git-repo-check".into());
         }
+        let store = self.store.as_ref().filter(|_| {
+            !self.broker.full_access()
+                && self.launch.worker_context.is_none()
+                && self.launch.worker_args.is_none()
+                && self.launch.workflow_step_context.is_none()
+                && self.launch.step_tools.is_none()
+                && self.launch.audit_run_id.is_none()
+        });
+        let mut permissions = TurnPermissions::default();
+        if let Some(store) = store {
+            permissions.known = store.mcp_permissions().await;
+        }
         if self.launch.worker_context.is_none() {
             args.push("-c".into());
             args.push(
-                codex_project_mcp_override(&cwd, &self.broker, self.launch.step_tools.as_ref())
-                    .ok_or_else(|| {
-                        AcpError::Transport(
-                            "Codex ACP adapter cannot build its project-scoped MCP configuration"
-                                .into(),
-                        )
-                    })?,
+                codex_project_mcp_override(
+                    &cwd,
+                    &self.broker,
+                    self.launch.step_tools.as_ref(),
+                    &mut permissions,
+                )
+                .ok_or_else(|| {
+                    AcpError::Transport(
+                        "Codex ACP adapter cannot build its project-scoped MCP configuration"
+                            .into(),
+                    )
+                })?,
             );
         }
         if let Some(model) = &self.model {
@@ -505,19 +689,7 @@ impl AcpTransport for CodexAcpAdapter {
                 serde_json::to_string(effort).unwrap_or_else(|_| "\"\"".into())
             ));
         }
-        // `codex exec resume` rejects `--sandbox` and does not keep the first
-        // turn's mode, so a resumed turn passes it as a config override.
-        // Worker and read-only-repo launches carry their own policy args.
-        if self.launch.worker_context.is_none() && self.launch.worker_args.is_none() {
-            if let Some(sandbox) = self.broker.session_policy().codex_sandbox {
-                if known_thread.is_none() {
-                    args.push(format!("--sandbox={sandbox}"));
-                } else {
-                    args.push("-c".into());
-                    args.push(format!("sandbox_mode=\"{sandbox}\""));
-                }
-            }
-        }
+        args.extend(self.sandbox_args(known_thread.is_some()));
         args.push("-".into());
 
         let mut child = crate::agents::runner::try_spawn_granted(
@@ -539,12 +711,8 @@ impl AcpTransport for CodexAcpAdapter {
             self.broker.full_access(),
             &self.launch.run_artifacts,
             self.launch.codex_room.as_ref(),
-            &match &self.launch.codex_registered_unread {
-                Some(why) => Err(why.clone()),
-                None => Ok(self.launch.codex_registered_hidden.clone()),
-            },
-        )
-        .map_err(AcpError::Transport)?;
+            &self.registered(),
+        )?;
         let mut stdin = child
             .stdin
             .take()
@@ -594,9 +762,16 @@ impl AcpTransport for CodexAcpAdapter {
                         id,
                         name,
                         trace,
+                        denied,
                         ended,
                         activity,
                     } => {
+                        if let (Some(store), Some(denied)) = (store, denied) {
+                            let (server, tool) = *denied;
+                            if let Some(request) = permissions.denied(server, tool) {
+                                store.request_tool(request);
+                            }
+                        }
                         let _ = events.send(AcpSessionEvent::ToolActivity(activity)).await;
                         let _ = events
                             .send(AcpSessionEvent::ToolCall {
@@ -983,12 +1158,22 @@ mod tests {
                 argv.display(),
             ),
         );
-        let adapter = std::sync::Arc::new(CodexAcpAdapter::new_with_program(
-            fixture.to_string_lossy(),
-            None,
-            true,
-            Some("th-persisted".into()),
-        ));
+        std::fs::write(
+            dir.path().join(".mcp.json"),
+            r#"{"mcpServers":{"Playwright":{"command":"npx","args":["@playwright/mcp"]}}}"#,
+        )
+        .unwrap();
+        let adapter = std::sync::Arc::new(CodexAcpAdapter {
+            program: fixture.to_string_lossy().into_owned(),
+            ..CodexAcpAdapter::new(
+                None,
+                None,
+                true,
+                Some("th-persisted".into()),
+                None,
+                AcpSessionScope::new(Some(dir.path().to_path_buf()), "resume"),
+            )
+        });
         let mut host = AcpHost::new(1, adapter.clone());
         host.negotiate(init_request(&dir.path().to_string_lossy()))
             .await
@@ -998,6 +1183,7 @@ mod tests {
         host.prompt(&target, "hello", tx).await.unwrap();
         let args = std::fs::read_to_string(argv).unwrap();
         assert!(args.contains("resume th-persisted"), "argv: {args}");
+        assert!(args.contains(r#""Playwright"={command="npx",args=["@playwright/mcp"],default_tools_approval_mode="approve"}"#), "argv: {args}");
         assert!(
             args.contains("sandbox_mode=\"danger-full-access\""),
             "argv: {args}"
@@ -1237,6 +1423,263 @@ exec sleep 30"#,
         }
     }
 
+    #[tokio::test]
+    async fn a_discussion_tool_approval_reaches_the_next_codex_turn() {
+        use crate::agents::runner::AcpSessionStore;
+        let dir = tempfile::tempdir().unwrap();
+        let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            conn.execute("INSERT INTO discussions (id,title,agent,created_at,updated_at) VALUES ('d','Test','Codex','now','now')", [])?;
+            Ok(())
+        }).await.unwrap();
+        std::fs::write(
+            dir.path().join(".mcp.json"),
+            r#"{"mcpServers":{"Playwright":{"command":"npx","args":["@playwright/mcp"]}}}"#,
+        )
+        .unwrap();
+        let fixture = crate::acp::test_support::write_fixture_script(
+            dir.path(),
+            r#"
+            cat >/dev/null
+            printf '%s\n' '{"type":"thread.started","thread_id":"th-test"}'
+            case "$*" in
+              *'"browser_navigate"={approval_mode="approve"}'*)
+                printf '%s\n' '{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"approved"}}' ;;
+              *)
+                printf '%s\n' '{"type":"item.completed","item":{"id":"i","type":"mcp_tool_call","server":"Playwright","tool":"browser_navigate","status":"failed","error":{"message":"MCP tool call cancelled: interactive approval is unavailable in exec mode"}}}' ;;
+            esac
+            printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
+        "#,
+        );
+        let turn = |store, resume| {
+            CodexAcpAdapter::new(
+                None,
+                None,
+                false,
+                resume,
+                Some("d".into()),
+                AcpSessionScope::new(Some(dir.path().to_path_buf()), "d"),
+            )
+            .with_program(&fixture)
+            .with_discussion_store(Some(store))
+        };
+        let store = AcpSessionStore::new(db.clone(), "d");
+        run_one_turn(turn(store.clone(), None), dir.path()).await;
+        let mut cards = store.take_tool_requests();
+        assert_eq!(cards.len(), 1);
+        let request = cards.pop().unwrap();
+        db.with_conn(move |conn| {
+            request.record(conn, "d", "m")?;
+            crate::db::discussion_mcp::approve(conn, "d", "m", &request.key, "Human")
+        })
+        .await
+        .unwrap();
+        let next = AcpSessionStore::new(db, "d");
+        let events = run_one_turn(turn(next.clone(), Some("th-test".into())), dir.path()).await;
+        assert!(events.contains(&AcpSessionEvent::TextDelta("approved".into())));
+        assert!(next.take_tool_requests().is_empty());
+    }
+
+    #[test]
+    fn only_a_native_approval_denial_requests_a_discussion_tool() {
+        let mut event = serde_json::json!({"type": "item.completed", "item": {
+            "id": "i1", "type": "mcp_tool_call", "server": "Playwright",
+            "tool": "browser_navigate", "status": "failed",
+            "error": {"message": "MCP tool call cancelled: interactive approval is unavailable in exec mode"}
+        }});
+        let (server, tool) = approval_denied(&event).unwrap();
+        event["item"]["type"] = "agent_message".into();
+        assert_eq!(approval_denied(&event), None);
+        event["item"]["type"] = "mcp_tool_call".into();
+        event["item"]["error"]["message"] = "Browser is missing".into();
+        assert_eq!(approval_denied(&event), None);
+
+        let mut turn = TurnPermissions::default();
+        let mut launch = AcpMcpServer {
+            id: server.clone(),
+            command: "npx".into(),
+            args: vec!["@playwright/mcp".into()],
+            allowed_tools: vec![],
+        };
+        let cwd = Path::new("workspace");
+        assert!(turn.denied(server.clone(), tool.clone()).is_none());
+        assert_eq!(turn.overrides(cwd, &launch), None);
+        let grant = turn.denied(server.clone(), tool.clone()).unwrap();
+        turn.known.pending.push(grant.clone());
+        assert!(turn.denied(server.clone(), tool.clone()).is_none());
+        assert_eq!(turn.overrides(cwd, &launch), None);
+        turn.known.pending.clear();
+        turn.known.approved.push(grant);
+        assert!(turn.denied(server, tool).is_none());
+        let approved = turn.overrides(cwd, &launch).unwrap();
+        let document = format!("Playwright={{command=\"npx\"{approved}}}");
+        let parsed = toml::from_str::<toml::Value>(&document).unwrap();
+        let entry = &parsed["Playwright"];
+        assert!(entry.get("default_tools_approval_mode").is_none());
+        assert_eq!(entry["tools"].as_table().unwrap().len(), 1);
+        assert_eq!(
+            entry["tools"]["browser_navigate"]["approval_mode"].as_str(),
+            Some("approve")
+        );
+        assert_eq!(turn.overrides(Path::new("other-project"), &launch), None);
+        launch.args.push("--isolated".into());
+        assert_eq!(turn.overrides(cwd, &launch), None);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn synced_project_tools_use_the_codex_key_without_exposing_credentials() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(project.path().join(".kronn")).unwrap();
+        let project_owner = project.path().join(".kronn/mcp-managed.json");
+        std::fs::write(
+            &project_owner,
+            r#"{"version":1,"files":{".mcp.json":["aws cloudwatch"]}}"#,
+        )
+        .unwrap();
+        let label = "aws cloudwatch";
+        let key = "aws-cloudwatch";
+        let entry = serde_json::json!({"command":"uvx","args":["mock-server"],
+            "env":{"FAKE_REGION":"test-only-value"}});
+        let write_project = |entries: Value| {
+            std::fs::write(
+                project.path().join(".mcp.json"),
+                serde_json::to_vec(&serde_json::json!({"mcpServers":entries})).unwrap(),
+            )
+            .unwrap();
+        };
+        write_project(serde_json::json!({label:entry}));
+        let config = r#"[mcp_servers.aws-cloudwatch]
+command = "uvx"
+args = ["mock-server"]
+env = { FAKE_REGION = "test-only-value" }
+"#;
+        let path = home.path().join("config.toml");
+        std::fs::write(&path, config).unwrap();
+        let ownership = home.path().join("kronn-mcp-state.json");
+        std::fs::write(&ownership, r#"{"version":1,"keys":["aws-cloudwatch"]}"#).unwrap();
+
+        let render = |full, turn: &mut TurnPermissions| {
+            let broker = AcpPermissionBroker::scoped(
+                full,
+                AcpSessionScope::new(Some(project.path().to_path_buf()), "discussion"),
+            );
+            let old = crate::core::child_env::var_os("CODEX_HOME");
+            crate::core::child_env::set_var("CODEX_HOME", home.path());
+            let rendered = codex_project_mcp_override(project.path(), &broker, None, turn);
+            if let Some(old) = old {
+                crate::core::child_env::set_var("CODEX_HOME", old);
+            } else {
+                crate::core::child_env::remove_var("CODEX_HOME");
+            }
+            let raw = rendered.unwrap();
+            assert!(!raw.contains("test-only-value") && !raw.contains("FAKE_REGION"));
+            toml::from_str::<toml::Value>(&raw).unwrap()["mcp_servers"]
+                .as_table()
+                .unwrap()
+                .clone()
+        };
+        let full = render(true, &mut TurnPermissions::default());
+        assert!(
+            full.contains_key(key),
+            "missing synced server under its Codex key"
+        );
+        assert_eq!(
+            full[key]["default_tools_approval_mode"].as_str(),
+            Some("approve")
+        );
+        assert!(!full.contains_key(label));
+        let mut turn = TurnPermissions::default();
+        let restricted = render(false, &mut turn);
+        assert!(restricted[key].get("default_tools_approval_mode").is_none());
+        let tool = "execute_log_insights_query";
+        let grant = turn
+            .denied(key.into(), tool.into())
+            .expect("offer a discussion grant");
+        turn.known.approved.push(grant);
+        let allowed = render(false, &mut turn);
+        assert_eq!(
+            allowed[key]["tools"][tool]["approval_mode"].as_str(),
+            Some("approve")
+        );
+        assert!(allowed[key].get("default_tools_approval_mode").is_none());
+
+        // A matching label alone never authorizes a different host launch.
+        let omitted = || assert!(!render(true, &mut TurnPermissions::default()).contains_key(key));
+        for changed in [
+            config.replace("test-only-value", "other"),
+            config.replace("mock-server", "other"),
+            config.replace("uvx", "other"),
+            format!("{config}enabled = false\n"),
+        ] {
+            std::fs::write(&path, changed).unwrap();
+            omitted();
+        }
+        std::fs::write(&path, config).unwrap();
+        write_project(serde_json::json!({label:entry,"aws_cloudwatch":entry}));
+        omitted();
+        write_project(serde_json::json!({label:entry}));
+        std::fs::remove_file(ownership).unwrap();
+        omitted();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn only_full_access_preapproves_the_projects_authorized_mcp_tools() {
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        for (dir, command) in [(&project, "npx"), (&other, "different-command")] {
+            std::fs::write(
+                dir.path().join(".mcp.json"),
+                serde_json::to_vec(&serde_json::json!({"mcpServers": {
+                    "Playwright": {"command": command, "args": ["@playwright/mcp"]},
+                    "invalid.name": {"command": "ignored"},
+                }}))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        for full_access in [false, true] {
+            let broker = AcpPermissionBroker::scoped(
+                full_access,
+                AcpSessionScope::new(Some(project.path().to_path_buf()), "discussion"),
+            );
+            let servers = |dir: &Path, tools| {
+                let config = codex_project_mcp_override(
+                    dir,
+                    &broker,
+                    tools,
+                    &mut TurnPermissions::default(),
+                )
+                .unwrap();
+                toml::from_str::<toml::Value>(&config).unwrap()["mcp_servers"]
+                    .as_table()
+                    .unwrap()
+                    .clone()
+            };
+            let own = servers(project.path(), None);
+            assert_eq!(own.len(), 2);
+            assert_eq!(own["Playwright"]["command"].as_str(), Some("npx"));
+            assert_eq!(
+                own["Playwright"]
+                    .get("default_tools_approval_mode")
+                    .and_then(toml::Value::as_str),
+                full_access.then_some("approve"),
+            );
+            assert_eq!(
+                own["kronn-internal"]["default_tools_approval_mode"].as_str(),
+                Some("approve")
+            );
+            assert!(!servers(other.path(), None).contains_key("Playwright"));
+            let step = crate::models::StepTools {
+                cli: vec![],
+                kronn_internal: vec!["disc_meta".into()],
+            };
+            assert!(!servers(project.path(), Some(&step)).contains_key("Playwright"));
+        }
+    }
+
     #[test]
     fn an_audit_session_override_has_no_kronn_internal_and_stays_valid_toml() {
         let dir = tempfile::tempdir().unwrap();
@@ -1250,7 +1693,9 @@ exec sleep 30"#,
             AcpSessionScope::new(Some(dir.path().to_path_buf()), "unbound-discussion"),
         );
         let _audit = crate::core::audit_mcp_filter::AuditSessionGuard::enter(dir.path());
-        let config = codex_project_mcp_override(dir.path(), &broker, None).unwrap();
+        let config =
+            codex_project_mcp_override(dir.path(), &broker, None, &mut TurnPermissions::default())
+                .unwrap();
         let parsed: toml::Value = toml::from_str(&config).expect("valid TOML");
         let servers = parsed["mcp_servers"].as_table().unwrap();
         assert_eq!(servers.keys().collect::<Vec<_>>(), ["Git"]);
@@ -1282,7 +1727,13 @@ exec sleep 30"#,
                     "project-with-internal-bridge",
                 ),
             );
-            let config = codex_project_mcp_override(dir.path(), &broker, None).unwrap();
+            let config = codex_project_mcp_override(
+                dir.path(),
+                &broker,
+                None,
+                &mut TurnPermissions::default(),
+            )
+            .unwrap();
             let parsed: toml::Value = toml::from_str(&config)
                 .expect("the project internal bridge must not duplicate the reserved TOML key");
             let servers = parsed["mcp_servers"].as_table().unwrap();
@@ -1411,11 +1862,14 @@ exec sleep 30"#,
         .unwrap()
         .unwrap();
         AdapterLaunchOptions {
-            worker_args: Some(crate::agents::runner::adapter_policy_args(
-                &crate::models::AgentType::Codex,
-                work,
-                &policy,
-            )),
+            worker_args: Some(
+                crate::agents::runner::adapter_policy_args(
+                    &crate::models::AgentType::Codex,
+                    work,
+                    &policy,
+                )
+                .unwrap(),
+            ),
             run_artifacts: policy.granted_dirs().to_vec(),
             ..AdapterLaunchOptions::default()
         }
@@ -1493,7 +1947,8 @@ exec sleep 30"#,
             own.parent().unwrap().to_path_buf(),
             &granted,
         )
-        .seatbelt_rules();
+        .seatbelt_rules()
+        .unwrap();
         assert!(
             rules.contains(&format!("(subpath \"{}\")", own.display())),
             "{rules}"
@@ -1568,48 +2023,54 @@ exec sleep 30"#,
     /// KT-1587 — the same turn, run for real behind Kronn's Seatbelt profile on
     /// macOS: the CLI reads its own run's file and is refused the other run's.
     /// Skipped where a sandbox cannot be applied (a sandboxed worker).
-    #[tokio::test]
-    #[serial_test::serial]
+    #[test]
     #[cfg(target_os = "macos")] // only on macOS: runs the CLI under sandbox-exec (Seatbelt)
-    async fn a_codex_turn_on_the_adapted_route_reads_its_own_run_behind_seatbelt() {
-        if crate::core::task_worker_sandbox::Mechanism::Seatbelt
-            .check_usable()
-            .is_err()
-        {
-            eprintln!("live read skipped: a sandbox cannot be applied from here");
-            return;
-        }
-        let own = run_dir(OWN_RUN);
-        let other = run_dir(OTHER_RUN);
-        std::fs::write(own.join("probe.txt"), "artifact-content").unwrap();
-        std::fs::write(other.join("probe.txt"), "other-run-content").unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let fixture = crate::acp::test_support::write_fixture_script(
-            dir.path(),
-            &format!(
-                r#"cat >/dev/null
+    fn a_codex_turn_on_the_adapted_route_reads_its_own_run_behind_seatbelt() {
+        crate::core::test_mode::in_own_process_async(
+            module_path!(),
+            "a_codex_turn_on_the_adapted_route_reads_its_own_run_behind_seatbelt",
+            || async {
+                if crate::core::task_worker_sandbox::Mechanism::Seatbelt
+                    .check_usable()
+                    .is_err()
+                {
+                    eprintln!("live read skipped: a sandbox cannot be applied from here");
+                    return;
+                }
+                let own = run_dir(OWN_RUN);
+                let other = run_dir(OTHER_RUN);
+                std::fs::write(own.join("probe.txt"), "artifact-content").unwrap();
+                std::fs::write(other.join("probe.txt"), "other-run-content").unwrap();
+                let dir = tempfile::tempdir().unwrap();
+                let fixture = crate::acp::test_support::write_fixture_script(
+                    dir.path(),
+                    &format!(
+                        r#"cat >/dev/null
 SEEN="$(cat '{own}/probe.txt' 2>/dev/null; cat '{other}/probe.txt' 2>/dev/null && echo LEAK-OTHER)"
 printf '%s\n' "{{\"type\":\"item.completed\",\"item\":{{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"$SEEN\"}}}}"
 printf '%s\n' '{{"type":"turn.completed"}}'"#,
-                own = own.display(),
-                other = other.display()
-            ),
+                        own = own.display(),
+                        other = other.display()
+                    ),
+                );
+                crate::core::vault_guard::set_test_wrap(true);
+                let events =
+                    run_one_turn(adapter_with(&fixture, dir.path(), &own), dir.path()).await;
+                crate::core::vault_guard::set_test_wrap(false);
+                let text: String = events
+                    .iter()
+                    .filter_map(|event| match event {
+                        AcpSessionEvent::TextDelta(text) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(text.contains("artifact-content"), "{text}");
+                assert!(!text.contains("other-run-content"), "{text}");
+                assert!(!text.contains("LEAK"), "{text}");
+                crate::workflows::run_artifacts::remove(OWN_RUN);
+                crate::workflows::run_artifacts::remove(OTHER_RUN);
+            },
         );
-        crate::core::vault_guard::set_test_wrap(true);
-        let events = run_one_turn(adapter_with(&fixture, dir.path(), &own), dir.path()).await;
-        crate::core::vault_guard::set_test_wrap(false);
-        let text: String = events
-            .iter()
-            .filter_map(|event| match event {
-                AcpSessionEvent::TextDelta(text) => Some(text.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert!(text.contains("artifact-content"), "{text}");
-        assert!(!text.contains("other-run-content"), "{text}");
-        assert!(!text.contains("LEAK"), "{text}");
-        crate::workflows::run_artifacts::remove(OWN_RUN);
-        crate::workflows::run_artifacts::remove(OTHER_RUN);
     }
 
     /// The personal-settings switch goes right after `exec`, ahead of `resume
