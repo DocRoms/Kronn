@@ -58,6 +58,6 @@ describe('ScopeNoteLine', () => {
 
   it('words a declined request', async () => {
     await renderIn('en', decline);
-    expect(screen.getByTestId('scope-note')).toHaveTextContent('« atelier-demo » · Request declined · by Camille');
+    expect(screen.getByTestId('scope-note')).toHaveTextContent('“atelier-demo” · Request declined · by Camille');
   });
 });

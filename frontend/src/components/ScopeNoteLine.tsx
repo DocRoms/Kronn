@@ -48,7 +48,7 @@ export function ScopeNoteLine({ note }: { note: ScopeNote }) {
     return (
       <div className="disc-scope-note" data-testid="scope-note" data-kind="request">
         <p>
-          <strong>« {note.name} »</strong> · {requestedText(t, note.access)} · {t('disc.scopeNote.by', note.by)} · {t('disc.scopeNote.waiting')}
+          <strong>{t('disc.scopeNote.quoted', note.name)}</strong> · {requestedText(t, note.access)} · {t('disc.scopeNote.by', note.by)} · {t('disc.scopeNote.waiting')}
         </p>
         <p>{note.reason}</p>
       </div>
@@ -58,7 +58,7 @@ export function ScopeNoteLine({ note }: { note: ScopeNote }) {
   if (note.kind === 'decline') {
     return (
       <p className="disc-scope-note" data-testid="scope-note" data-kind="decline">
-        <strong>« {note.name} »</strong> · {t('disc.scopeDeclined')} · {by}
+        <strong>{t('disc.scopeNote.quoted', note.name)}</strong> · {t('disc.scopeDeclined')} · {by}
       </p>
     );
   }

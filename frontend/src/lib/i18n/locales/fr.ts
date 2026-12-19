@@ -3159,6 +3159,7 @@ const fr: TranslationDict = {
   'disc.scopeNote.requestedPlan': 'Accès aux tâches demandé',
   'disc.scopeNote.requestedCode': 'Accès en écriture demandé',
   'disc.scopeNote.waiting': 'en attente d\'un humain',
+  'disc.scopeNote.quoted': '« {0} »',
   'disc.scopeGranted': 'Accès accordé',
   'disc.scopeDeclined': 'Demande refusée',
   'disc.scopeRevoked': 'Accès révoqué',
